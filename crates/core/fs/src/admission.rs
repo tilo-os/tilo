@@ -172,16 +172,41 @@ impl FileAdmission {
     }
 
     /// Whether `invoker` (the person at this device when `None`) may take the file action
-    /// `verb` on the tree's node `node`, or on the tree as a whole with no node named. Waits for
-    /// the workspace's policy while this device holds none, and is refused only once that wait
-    /// ends without one: no receiver could decide it either.
+    /// `verb` on the tree's node `node`, or on the tree as a whole with no node named, inside the
+    /// folders `above` (their nodes, nearest first). Waits for the workspace's policy while this
+    /// device holds none, and is refused only once that wait ends without one: no receiver could
+    /// decide it either.
+    ///
+    /// A Deny on writing the item or any folder above it is final
+    /// ([`tilo_action_policy::item`]): whatever the workspace grants at the file action's node,
+    /// nothing is written there.
     #[must_use]
-    pub fn admits(&self, invoker: Option<&Acting>, node: Option<&str>, verb: &str) -> bool {
+    pub fn admits(
+        &self,
+        invoker: Option<&Acting>,
+        (node, above): (Option<&str>, &[String]),
+        verb: &str,
+    ) -> bool {
         let Some((policy, signer)) = self.policy() else {
             return false;
         };
+        let workspace = policy.workspace.clone();
         let access = MemberAccess::new(policy, signer);
         let at = access.node(&fs_protocol::file_action::verb_node(node, verb));
+        let chain: Vec<TreePath> = (node.into_iter().chain(above.iter().map(String::as_str)))
+            .map(|item| fs_protocol::file_action::node_scope(&workspace, item))
+            .collect();
+        let cx = Context::at_time(tilo_clock::wall());
+        let denied = |access: &MemberAccess| {
+            (access.authority()).denied_on(&chain, ActionKind::Undoable, &cx)
+        };
+        if denied(&access)
+            || invoker
+                .and_then(|invoker| access.invoked_by(invoker))
+                .is_some_and(|invoked| denied(&invoked))
+        {
+            return false;
+        }
         // An ask is a refusal: nobody answers one for a file operation, and no receiver takes a
         // change on one.
         if let Some(invoker) = invoker {
@@ -192,7 +217,6 @@ impl FileAdmission {
             );
             (self.decides)(&access, invoker, &action, (&at, ActionKind::Undoable)) == Answer::Allow
         } else {
-            let cx = Context::at_time(tilo_clock::wall());
             access.answer(&at, ActionKind::Undoable, &cx) == Answer::Allow
         }
     }
@@ -266,7 +290,7 @@ pub(crate) mod tests {
                 Box::new(move |_, _, _, _| answer),
             )
             .expect("a person's key")
-            .admits(Some(&Acting::person(EDITOR)), None, verbs::WRITE)
+            .admits(Some(&Acting::person(EDITOR)), (None, &[]), verbs::WRITE)
         };
         assert!(decided(Answer::Allow));
         assert!(!decided(Answer::Ask));
@@ -278,9 +302,9 @@ pub(crate) mod tests {
         phase the_role_decides_what_the_person_at_this_device_changes;
         {
             for verb in verbs::ALL {
-                assert!(admission(OWNER, Some(policy())).admits(None, Some("n1"), verb));
-                assert!(admission(EDITOR, Some(policy())).admits(None, Some("n1"), verb));
-                assert!(!admission(VIEWER, Some(policy())).admits(None, Some("n1"), verb));
+                assert!(admission(OWNER, Some(policy())).admits(None, (Some("n1"), &[]), verb));
+                assert!(admission(EDITOR, Some(policy())).admits(None, (Some("n1"), &[]), verb));
+                assert!(!admission(VIEWER, Some(policy())).admits(None, (Some("n1"), &[]), verb));
             }
         }
 
@@ -300,34 +324,34 @@ pub(crate) mod tests {
             };
             assert!(known(Some(EDITOR)).reads());
             assert_eq!(known(Some(EDITOR)).person().as_deref(), Some(EDITOR));
-            assert!(known(Some(EDITOR)).admits(None, Some("n1"), verbs::WRITE));
+            assert!(known(Some(EDITOR)).admits(None, (Some("n1"), &[]), verbs::WRITE));
             assert!(known(Some(VIEWER)).reads());
-            assert!(!known(Some(VIEWER)).admits(None, Some("n1"), verbs::WRITE));
+            assert!(!known(Some(VIEWER)).admits(None, (Some("n1"), &[]), verbs::WRITE));
             // A workspace that names the device as no one's yet shows and takes nothing.
             assert!(!known(None).reads());
             assert_eq!(known(None).person(), None);
-            assert!(!known(None).admits(None, Some("n1"), verbs::WRITE));
+            assert!(!known(None).admits(None, (Some("n1"), &[]), verbs::WRITE));
         }
 
         phase nothing_is_written_while_no_policy_is_held;
         {
-            assert!(!admission(OWNER, None).admits(None, None, verbs::WRITE));
+            assert!(!admission(OWNER, None).admits(None, (None, &[]), verbs::WRITE));
         }
 
         phase a_first_write_waits_for_the_policy_instead_of_failing;
         {
             // The device has no policy for its first few reads, as right after a login.
             let admission = arriving(5, usize::MAX);
-            assert!(admission.admits(None, Some("n1"), verbs::WRITE));
+            assert!(admission.admits(None, (Some("n1"), &[]), verbs::WRITE));
         }
 
         phase a_policy_held_answers_while_the_source_cannot_be_read;
         {
             let admission = arriving(0, 1);
-            assert!(admission.admits(None, Some("n1"), verbs::WRITE));
+            assert!(admission.admits(None, (Some("n1"), &[]), verbs::WRITE));
             std::thread::sleep(POLICY_FRESH);
             assert!(
-                admission.admits(None, Some("n1"), verbs::WRITE),
+                admission.admits(None, (Some("n1"), &[]), verbs::WRITE),
                 "the newest policy held still answers"
             );
         }
@@ -341,9 +365,11 @@ pub(crate) mod tests {
                     .acting_for(Acting::person(person))
             };
             let for_editor = agent(EDITOR);
-            assert!(admission(EDITOR, Some(policy())).admits(Some(&for_editor), None, verbs::WRITE));
+            let editor = admission(EDITOR, Some(policy()));
+            assert!(editor.admits(Some(&for_editor), (None, &[]), verbs::WRITE));
             let for_viewer = agent(VIEWER);
-            assert!(!admission(VIEWER, Some(policy())).admits(Some(&for_viewer), None, verbs::WRITE));
+            let viewer = admission(VIEWER, Some(policy()));
+            assert!(!viewer.admits(Some(&for_viewer), (None, &[]), verbs::WRITE));
         }
 
         phase an_invoker_is_decided_as_the_workspace_decides_it;
@@ -366,8 +392,8 @@ pub(crate) mod tests {
             let admission =
                 FileAdmission::new(EDITOR, Box::new(move || Some(policy.clone())), decides)
                     .expect("a person's key");
-            assert!(admission.admits(Some(&run), Some("n1"), verbs::WRITE));
-            assert!(!admission.admits(Some(&run), Some("n1"), verbs::TRASH));
+            assert!(admission.admits(Some(&run), (Some("n1"), &[]), verbs::WRITE));
+            assert!(!admission.admits(Some(&run), (Some("n1"), &[]), verbs::TRASH));
             assert_eq!(
                 asked.lock_recover().first(),
                 Some(&tilo_actions::ActionKey::new(
@@ -391,7 +417,7 @@ pub(crate) mod tests {
                     let invoker = writer.invoker(Some(person)).expect("a program names itself");
                     let admits = admission(person, Some(policy())).admits(
                         Some(&invoker.acting),
-                        Some("n1"),
+                        (Some("n1"), &[]),
                         verbs::WRITE,
                     );
                     assert_eq!(admits, may, "{writer:?} for {person}");
@@ -415,8 +441,32 @@ pub(crate) mod tests {
                 .handed()
                 .acting_for(Acting::person(OWNER));
             let admission = admission(OWNER, Some(denied));
-            assert!(!admission.admits(Some(&agent), Some("n1"), verbs::WRITE));
-            assert!(admission.admits(None, Some("n1"), verbs::WRITE));
+            assert!(!admission.admits(Some(&agent), (Some("n1"), &[]), verbs::WRITE));
+            assert!(admission.admits(None, (Some("n1"), &[]), verbs::WRITE));
+        }
+
+        phase a_deny_on_writing_a_folder_refuses_every_write_inside_it;
+        {
+            let mut denied = policy();
+            denied.grants.push(tilo_action_policy::Grant::new(
+                "no-writes-in-f1",
+                tilo_action_policy::Grantee::person(EDITOR),
+                fs_protocol::file_action::node_scope("w", "f1"),
+                tilo_action_types::KindSet::UNDOABLE,
+                Answer::Deny,
+                tilo_action_policy::Grantee::person(OWNER),
+            ));
+            let editor = admission(EDITOR, Some(denied));
+            let inside = ["f1".to_owned()];
+            for verb in verbs::ALL {
+                assert!(!editor.admits(None, (Some("n1"), &inside), verb), "{verb} in f1");
+                assert!(!editor.admits(None, (Some("f1"), &[]), verb), "{verb} on f1");
+                assert!(editor.admits(None, (Some("n2"), &[]), verb), "{verb} beside f1");
+            }
+            let run = Acting::agent("claude", EDITOR)
+                .handed()
+                .acting_for(Acting::person(EDITOR));
+            assert!(!editor.admits(Some(&run), (Some("n1"), &inside), verbs::WRITE));
         }
     }
 }

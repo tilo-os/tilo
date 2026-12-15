@@ -2998,6 +2998,29 @@ impl Workspaces {
                 "You can share only what you can read",
             ));
         }
+        // A Deny is final: a share to edit where a rule keeps the person from changing the item
+        // would say they edit what they can't, so it is refused in words instead.
+        let grantee = tilo_action_policy::Grantee::member(member.clone());
+        let party = grantee.person_id().map_or_else(
+            || policy.party_of(grantee.clone()),
+            |person| policy.party(person),
+        );
+        let context = tilo_action_policy::Context::at_time(tilo_clock::wall());
+        let index = crate::files::access::TreeIndex::new(call.workspace, &tree);
+        if role == Some(tilo_action_policy::Role::Editor)
+            && party
+                .denied_on(
+                    &index.chain(&path),
+                    tilo_action_types::ActionKind::Undoable,
+                    &context,
+                )
+                .is_some()
+        {
+            return Err(ActionCallError::refused(format!(
+                "This can't be shared to edit: a rule keeps that person from changing “{path}”. \
+                 Share it to view, or take the rule away first."
+            )));
+        }
         let scope = TreePath::workspace(call.workspace)
             .joined(&fs_protocol::file_action::tree_node())
             .item(node);

@@ -2158,8 +2158,19 @@ impl QuickFS {
         name: &[u8],
         verb: &str,
     ) -> Result<WriterNote, i32> {
-        let ino = self.ns().lookup(parent, name).map(|attr| attr.ino.0);
-        self.admit_writer(pid, ino, verb)
+        let named = self.ns().lookup(parent, name).map(|attr| attr.ino.0);
+        match named {
+            Some(ino) => self.admit_writer(pid, Some(ino), verb),
+            None => self.admit_new(pid, parent, verb),
+        }
+    }
+
+    /// [`Self::admit_writer`] for a node not made yet, in the folder `parent`.
+    fn admit_new(&self, pid: u32, parent: u64, verb: &str) -> Result<WriterNote, i32> {
+        let _timing = OpTimer::new("admit");
+        let writing = self.writing(pid);
+        self.admit_within(writing.invoker.as_ref(), (None, Some(parent)), verb)?;
+        Ok(writing.noted())
     }
 
     /// Whether the workspace admits the file action `verb` on `ino` by `invoker` (the person
@@ -2170,13 +2181,38 @@ impl QuickFS {
         ino: Option<u64>,
         verb: &str,
     ) -> Result<(), i32> {
+        let parent = ino.and_then(|ino| self.ns().parent_ino(ino));
+        self.admit_within(invoker, (ino, parent), verb)
+    }
+
+    /// [`Self::admit_as`] for the node `ino` (none for one not made yet) in the folder `parent`:
+    /// decided with the folders it is in, as a Deny on one of them holds it off.
+    fn admit_within(
+        &self,
+        invoker: Option<&tilo_actions::ActionInvoker>,
+        (ino, parent): (Option<u64>, Option<u64>),
+        verb: &str,
+    ) -> Result<(), i32> {
         let Some(admission) = &self.admission else {
             return Ok(());
         };
-        let node = ino.and_then(|ino| self.ns().id_for_ino(ino).map(str::to_owned));
+        let (node, above) = {
+            let mut namespace = self.ns();
+            let node = ino.and_then(|ino| namespace.id_for_ino(ino).map(str::to_owned));
+            let mut above = Vec::new();
+            let mut at = parent;
+            while let Some(folder) = at.filter(|folder| *folder != crate::ROOT_INO) {
+                if let Some(id) = namespace.id_for_ino(folder) {
+                    above.push(id.to_owned());
+                }
+                at = namespace.parent_ino(folder);
+            }
+            drop(namespace);
+            (node, above)
+        };
         if admission.admits(
             invoker.map(|invoker| &invoker.acting),
-            node.as_deref(),
+            (node.as_deref(), &above),
             verb,
         ) {
             Ok(())

@@ -510,7 +510,7 @@ impl Peer {
                     shown: shown.showing.shown,
                     read_only: !shown.admission.admits(
                         None,
-                        None,
+                        (None, &[]),
                         fs_protocol::file_action::verbs::WRITE,
                     ),
                     local_bytes: status.local_bytes,

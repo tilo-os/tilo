@@ -1001,7 +1001,7 @@ impl QuickFS {
         let Node::Tree(parent) = self.layout.node(parent) else {
             return Err(EROFS);
         };
-        let _writer = self.admit_writer(pid, None, fs_protocol::file_action::verbs::NEW_FOLDER)?;
+        let _writer = self.admit_new(pid, parent, fs_protocol::file_action::verbs::NEW_FOLDER)?;
         self.check_new_name(parent, name)?;
         let ino = self.create_empty_dir(parent, name)?;
         self.set_mode(ino, mode)?;
@@ -1031,7 +1031,7 @@ impl QuickFS {
             return Err(EROFS);
         };
         let admits = tracing::trace_span!("folder.admit").entered();
-        let writer = self.admit_writer(pid, None, fs_protocol::file_action::verbs::NEW_FILE)?;
+        let writer = self.admit_new(pid, parent, fs_protocol::file_action::verbs::NEW_FILE)?;
         self.check_new_name(parent, name)?;
         drop(admits);
         let (_, attr, opened_path) = self.create_for_write(parent, name, mode)?;

@@ -479,3 +479,83 @@ async fn an_owner_lets_an_app_reach_part_of_the_workspace_and_takes_it_back() {
     );
     server.shutdown().await;
 }
+
+/// A Deny is final: an owner sharing a folder to edit with someone a rule keeps from changing it
+/// is told so in words, and the share isn't made. Shared to view, or the folder around it to
+/// edit, it is.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_share_to_edit_against_a_deny_on_writing_is_refused_in_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, id, host) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let paths = crate::files::paths::Paths::new(
+        workspaces.clone(),
+        None,
+        tokio::runtime::Handle::current(),
+    );
+    let made = workspace.clone();
+    tokio::task::spawn_blocking(move || {
+        paths.make_folder(&made, "trip").unwrap();
+        paths.make_folder(&made, "trip/private").unwrap();
+    })
+    .await
+    .unwrap();
+    let tree = workspaces
+        .tree_items(id)
+        .await
+        .expect("the tree is held here");
+    let private = tree
+        .iter()
+        .find(|(_, path, _)| path == "trip/private")
+        .map(|(node, ..)| node.clone())
+        .expect("the folder is made");
+    let ada_hex = hex::encode(ada.user_public_key);
+    let deny = tilo_action_policy::Grant::new(
+        "keep-ada-from-writing",
+        Grantee::person(ada_hex.clone()),
+        fs_protocol::file_action::node_scope(&workspace, &private),
+        tilo_action_types::KindSet::UNDOABLE,
+        tilo_action_policy::Answer::Deny,
+        Grantee::person(hex::encode(owner.user_public_key)),
+    );
+    workspaces
+        .change(
+            &workspace,
+            (&owner, [41; 32]),
+            tilo_action_policy::Change::Grant(deny),
+        )
+        .await
+        .unwrap();
+    let asked = Asked {
+        workspaces,
+        workspace: workspace.clone(),
+        id,
+        host,
+    };
+    let share = |path: &str, role: &str| json!({ "path": path, "member": {"person": ada_hex}, "role": role });
+    let share_file = tilo_actions::remote::WORKSPACE_SHARE_FILE;
+
+    let reason = refused(
+        asked
+            .call(&owner, share_file, share("trip/private", "editor"))
+            .await,
+    );
+    assert_eq!(
+        reason,
+        "This can't be shared to edit: a rule keeps that person from changing “trip/private”. \
+         Share it to view, or take the rule away first."
+    );
+    asked
+        .call(&owner, share_file, share("trip/private", "viewer"))
+        .await
+        .expect("a share to view stands beside a Deny on writing");
+    asked
+        .call(&owner, share_file, share("trip", "editor"))
+        .await
+        .expect("the folder around it is shared to edit");
+    server.shutdown().await;
+}
