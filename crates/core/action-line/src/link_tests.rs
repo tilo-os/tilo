@@ -429,6 +429,55 @@ fn a_call_in_flight_when_the_daemon_restarts_is_refused_or_asked_once_more() {
     relink.stop();
 }
 
+/// Once the reader has seen the socket close, a desktop must not hand a
+/// new write to that link. Stopping the keeper leaves no other thread to
+/// update its cached status on behalf of the reader.
+#[test]
+fn a_closed_socket_cannot_still_offer_the_desktop_a_link() {
+    let (_daemon, socket) = UnixStream::pair().unwrap();
+    let first = end(socket, named("session"), Caller::local_system());
+    let closed = first.closed();
+    let relink = Relink::keep(
+        first,
+        Box::new(|| panic!("a stopped link must not dial")),
+        Box::new(|_| panic!("no replacement")),
+    )
+    .unwrap();
+    assert_eq!(relink.status(), LinkStatus::Linked);
+    relink.stop();
+    assert!(closed.wait().is_some());
+    assert!(matches!(relink.link(), Err(LinkStatus::Reconnecting)));
+    assert_eq!(relink.status(), LinkStatus::Reconnecting);
+    let answer = block_on(relink.call(None, ask("shell", "write", json!({})), Again::Never));
+    assert!(matches!(answer, Err(ActionCallError::Unavailable { .. })));
+}
+
+/// A close callback runs on the reader. It can wait for a request on the
+/// same connection without holding up the very event that completes it.
+#[test]
+fn a_close_callback_can_collect_the_interrupted_call() {
+    let (daemon, socket) = UnixStream::pair().unwrap();
+    let parked = Parked::default();
+    let daemon = end(daemon, parked.clone(), Caller::local_person("ada"));
+    let session = end(socket, named("session"), Caller::local_system());
+    let request = session
+        .client()
+        .invoke(&Caller::local_system(), ask("shell", "write", json!({})));
+    until("the daemon taking the write", || {
+        !parked.asked.lock_recover().is_empty()
+    });
+    let (done, observed) = pending();
+    session.closed().then(move |_| {
+        done.complete(matches!(
+            request.wait_timeout(std::time::Duration::from_secs(5)),
+            Ok(Some(Err(ActionCallError::Unavailable { .. })))
+        ));
+    });
+    daemon.end();
+    assert_eq!(observed.wait(), Some(true));
+    assert_eq!(parked.asked.lock_recover().len(), 1);
+}
+
 /// A link that is done for good refuses what would wait for the next one.
 #[test]
 fn a_call_waiting_for_a_link_that_does_not_come_is_refused() {

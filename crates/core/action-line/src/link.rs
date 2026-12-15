@@ -79,18 +79,17 @@ struct Ended {
 }
 
 impl Ended {
-    fn end(&self, why: &str) {
+    /// Make the loss visible now. The reader wakes these waiters after
+    /// disconnecting the queues their continuations may themselves wait on.
+    fn mark(&self, why: &str) -> Vec<Completer<String>> {
         {
             let mut held = self.why.lock_recover();
             if held.is_some() {
-                return;
+                return Vec::new();
             }
             *held = Some(why.to_owned());
         }
-        let waiting = std::mem::take(&mut *self.waiting.lock_recover());
-        for waiting in waiting {
-            waiting.complete(why.to_owned());
-        }
+        std::mem::take(&mut *self.waiting.lock_recover())
     }
 }
 
@@ -332,11 +331,15 @@ impl Link {
             .name("tilo-link-route".into())
             .spawn(move || {
                 let why = route(&reading, &routed.0, &to_client, &to_serve);
-                // Both sides hear the end: the asks still waiting are answered with it, and the
-                // calls still running for the other end are cancelled.
+                // An interrupted call can wake the desktop immediately. Mark
+                // its link as ended before waking either side, even if the
+                // thread that dials the next link has not run yet.
+                let waiting = routed.1.mark(&why);
                 drop((to_client, to_serve));
                 let _ = shut.shutdown(std::net::Shutdown::Both);
-                routed.1.end(&why);
+                for waiter in waiting {
+                    waiter.complete(why.clone());
+                }
             })?;
         Ok(Self(Arc::new(Inner {
             client,
@@ -855,17 +858,29 @@ impl Relink {
     /// # Errors
     /// No link stands: it is being made again.
     pub fn link(&self) -> Result<Link, LinkStatus> {
-        self.0
-            .current
-            .read_recover()
-            .clone()
-            .ok_or_else(|| self.status())
+        let current = self.0.current.read_recover().clone();
+        current
+            .filter(|link| link.ended().is_none())
+            .ok_or_else(|| {
+                let status = self.0.status.lock_recover().clone();
+                match status {
+                    LinkStatus::Linked => LinkStatus::Reconnecting,
+                    status => status,
+                }
+            })
     }
 
     /// Whether the link reaches the other end now.
     #[must_use]
     pub fn status(&self) -> LinkStatus {
-        self.0.status.lock_recover().clone()
+        let status = self.0.status.lock_recover().clone();
+        if status == LinkStatus::Linked {
+            // The reader sees EOF before the keeper removes the old link.
+            // Callers checking whether to start a write see the same answer
+            // as a caller asking for the link itself.
+            return self.link().err().unwrap_or(LinkStatus::Linked);
+        }
+        status
     }
 
     /// Which link stands: a new one counts one more.
@@ -907,7 +922,7 @@ impl Relink {
         let (told, next) = pending();
         let mut again = self.0.again.lock_recover();
         match self.link() {
-            Ok(link) if not.is_none_or(|not| !not.same(&link)) && link.ended().is_none() => {
+            Ok(link) if not.is_none_or(|not| !not.same(&link)) => {
                 drop(again);
                 told.complete(Some(link));
             }
