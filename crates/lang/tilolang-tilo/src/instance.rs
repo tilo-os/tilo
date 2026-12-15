@@ -1876,6 +1876,15 @@ impl Instance {
             }
             return Some(host.clone());
         }
+        self.start_host()
+    }
+
+    fn start_host(&mut self) -> Option<Host> {
+        // A package refusal ends this instance. A second sync before teardown
+        // must neither reload it nor send its window the same failure twice.
+        if self.platform.load_refused().is_some() {
+            return None;
+        }
         let access = Rc::clone(&self.access);
         let built = Host::open(
             self.store.clone(),
@@ -1936,7 +1945,11 @@ impl Instance {
         host.set_words(PlatformWords::new(Rc::clone(&self.platform)));
         self.hand_outside(&host);
         self.generation = self.platform.load(&host);
-        if self.platform.load_refused().is_some() {
+        if let Some(why) = self.platform.load_refused() {
+            // No frame follows a failed load. Tell the window before the host
+            // drops the connection at the end of this turn.
+            self.say(ToUi::NotStarted(why));
+            self.flush();
             return None;
         }
         if let Some(builds) = self.platform.builds()

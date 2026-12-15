@@ -48,12 +48,24 @@ fn ids() -> &'static str {
     IDS.get_or_init(|| crate::common::compiled_ids(SOURCE, 23))
 }
 
-struct Shelf;
+#[derive(Default)]
+struct Shelf {
+    missing_package: bool,
+    refusal: std::cell::Cell<Option<&'static str>>,
+}
 
 impl Platform for Shelf {
     fn load(&self, host: &Host) -> u64 {
-        host.load_builtin(SOURCE, ids()).unwrap();
+        if self.missing_package {
+            self.refusal.set(Some(MISSING));
+        } else {
+            host.load_builtin(SOURCE, ids()).unwrap();
+        }
         0
+    }
+
+    fn load_refused(&self) -> Option<String> {
+        self.refusal.get().map(str::to_owned)
     }
 
     fn phrase(&self, id: &str, _args: &[(String, String)]) -> String {
@@ -125,10 +137,9 @@ fn text_prop(node: &ui::Node, name: &str) -> Option<String> {
     }
 }
 
-#[test]
-fn a_window_the_workspace_refuses_opens_on_why_in_its_words() {
-    let (app_end, mut window) = pair();
-    let mut instance = Instance::new(
+fn start(shelf: Shelf) -> (Instance, End) {
+    let (app_end, window) = pair();
+    let instance = Instance::new(
         Config {
             app: APP.to_owned(),
             me: "ada".into(),
@@ -141,10 +152,33 @@ fn a_window_the_workspace_refuses_opens_on_why_in_its_words() {
             sink: Some(Box::new(tilolang_tilo::runtime::MemorySink::new())),
             link_home: None,
         },
-        Rc::new(Shelf),
+        Rc::new(shelf),
         Rc::new(Alone),
         Box::new(app_end),
     );
+    (instance, window)
+}
+
+const MISSING: &str = "The catalogue needed by Shelf could not be loaded.";
+
+#[test]
+fn a_missing_package_reaches_the_window_before_the_instance_ends() {
+    let (mut instance, mut window) = start(Shelf {
+        missing_package: true,
+        ..Shelf::default()
+    });
+    instance.sync();
+    let batch = window.recv().unwrap().expect("a reason before teardown");
+    let messages = ui::decode_batch::<ToUi>(&batch).unwrap();
+    assert!(matches!(messages.as_slice(), [ToUi::NotStarted(why)] if why == MISSING));
+    instance.sync();
+    instance.flush();
+    assert!(window.recv().unwrap().is_none());
+}
+
+#[test]
+fn a_window_the_workspace_refuses_opens_on_why_in_its_words() {
+    let (mut instance, mut window) = start(Shelf::default());
     instance.sync();
     instance.flush();
 
