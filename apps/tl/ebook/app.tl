@@ -1434,27 +1434,23 @@ template view collection_commands(
 
 /// A collection is edited in place. Rows keep their positions as membership changes.
 view choose_books(lib: Library, g: BookCollection) {
-    ui.Scroll(fill_height: true) {
-        page {
-            stack(gap: .related) {
-                text("Choose books", role: .title)
-                text("Changes to “{g.name}” are saved as you go.", secondary: true)
-                ui.VirtualList(name: g.name) {
-                    for b in lib.books.sort_by(.title) {
-                        let included = b.groups.any(id -> id == g.id)
-                        ui.ListItem(value: b.id) {
-                            ui.ListRow(
-                                title: b.title,
-                                secondary: author_of(b),
-                                picture: b.cover,
-                                icon: .book_open,
-                            ) {
-                                on activate: set_membership(b, g, not included)
-                                trailing: {
-                                    ui.Toggle(shown: included, accessible_name: b.title) {
-                                        on check(checked): set_membership(b, g, checked)
-                                    }
-                                }
+    stack(fill, gap: .related, padding: .group) {
+        text("Choose books", role: .title)
+        text("Changes to “{g.name}” are saved as you go.", secondary: true)
+        ui.VirtualList(name: g.name, fill) {
+            for b in lib.books.sort_by(.title) {
+                let included = b.groups.any(id -> id == g.id)
+                ui.ListItem(value: b.id) {
+                    ui.ListRow(
+                        title: b.title,
+                        secondary: author_of(b),
+                        picture: b.cover,
+                        icon: .book_open,
+                    ) {
+                        on activate: set_membership(b, g, not included)
+                        trailing: {
+                            ui.Toggle(shown: included, accessible_name: b.title) {
+                                on check(checked): set_membership(b, g, checked)
                             }
                         }
                     }
@@ -1618,132 +1614,121 @@ view library(lib: Library) {
                     on act: file.choose(open_book(lib), accept: ["application/epub+zip"])
                 }
             } else {
-                ui.Scroll(fill_height: true) {
-                    page(full) {
-                        stack(gap: .group) {
-                            if let g = group {
-                                row(align: .center, gap: .related) {
-                                    stack(fill) {
-                                        text(g.name, role: .title)
-                                    }
-                                    ui.MenuButton(
-                                        "Collection options",
-                                        icon: .folder,
-                                        icon_only: true,
-                                        role: .plain,
-                                    ) {
-                                        ui.MenuItem("Choose books", icon: .book_open) {
-                                            on choose: set(showing, 3)
-                                        }
-                                        ui.MenuSeparator()
-                                        collection_commands(g, renaming, deleting, draft)
-                                    }
-                                }
+                stack(fill, gap: .group, padding: .group) {
+                    if let g = group {
+                        row(align: .center, gap: .related) {
+                            stack(fill) {
+                                text(g.name, role: .title)
                             }
-                            if let current = resume {
-                                let share = shelf_progress(current, invoker) ?? 0.0
-                                let pct = (share * 100.0).to_int()
-                                stack(max: 36rem, gap: .none) {
-                                    ui.Section("Continue reading") {
-                                        ui.ListRow(
-                                            item: current,
-                                            title: current.title,
-                                            secondary: "{author_of(current)} · {progress_of(current, invoker)}",
-                                            picture: current.cover,
-                                            icon: .book_open,
-                                            value: "{pct}%",
-                                            disclosure: true,
-                                        ) {
-                                            on activate: open(current)
-                                        }
-                                        ui.ProgressBar(
-                                            value: share,
-                                            accessible_name: "Reading progress",
+                            ui.MenuButton(
+                                "Collection options",
+                                icon: .folder,
+                                icon_only: true,
+                                role: .plain,
+                            ) {
+                                ui.MenuItem("Choose books", icon: .book_open) {
+                                    on choose: set(showing, 3)
+                                }
+                                ui.MenuSeparator()
+                                collection_commands(g, renaming, deleting, draft)
+                            }
+                        }
+                    }
+                    if let current = resume {
+                        let share = shelf_progress(current, invoker) ?? 0.0
+                        let pct = (share * 100.0).to_int()
+                        stack(max: 36rem, gap: .none) {
+                            ui.Section("Continue reading") {
+                                ui.ListRow(
+                                    item: current,
+                                    title: current.title,
+                                    secondary: "{author_of(current)} · {progress_of(current, invoker)}",
+                                    picture: current.cover,
+                                    icon: .book_open,
+                                    value: "{pct}%",
+                                    disclosure: true,
+                                ) {
+                                    on activate: open(current)
+                                }
+                                ui.ProgressBar(value: share, accessible_name: "Reading progress")
+                            }
+                        }
+                    }
+                    if books.is_empty() and group != .none {
+                        ui.EmptyState(
+                            "This collection is empty",
+                            icon: .folder,
+                            action: "Choose books",
+                            inline: true,
+                        ) {
+                            on act: set(showing, 3)
+                        }
+                    } else if books.is_empty() {
+                        ui.EmptyState(
+                            if active_scope == "favorites" {
+                                "No favorites yet"
+                            } else if active_scope == "unread" {
+                                "No unread books"
+                            } else if active_scope == "reading" {
+                                "No books in progress"
+                            } else if active_scope == "finished" {
+                                "No finished books yet"
+                            } else { "Finished books are hidden" },
+                            icon: if active_scope == "favorites" { .star } else { .book_open },
+                            message: if active_scope == "favorites" {
+                                .some("Choose Favorite from a book’s menu to keep it here.")
+                            } else { .none },
+                            action: "Show all books",
+                            inline: true,
+                        ) {
+                            on act: if active_scope == "" {
+                                set_hide_finished(lib, false)
+                            } else { set(scope, "") }
+                        }
+                    } else if listed {
+                        ui.VirtualList(name: "Books", fill) {
+                            for b in books {
+                                ui.ListItem(item: b, actions: []) {
+                                    book_row(b)
+                                    menu: {
+                                        shelf_commands(
+                                            b,
+                                            group,
+                                            editing,
+                                            edit_title,
+                                            edit_author,
+                                            edit_subject,
+                                            edit_language,
+                                            filing,
+                                            removing,
                                         )
                                     }
                                 }
                             }
-                            if books.is_empty() and group != .none {
-                                ui.EmptyState(
-                                    "This collection is empty",
-                                    icon: .folder,
-                                    action: "Choose books",
-                                    inline: true,
+                        }
+                    } else {
+                        ui.MediaGrid(size: .small, fill) {
+                            for b in books {
+                                ui.MediaCard(
+                                    item: b,
+                                    title: b.title,
+                                    picture: b.cover,
+                                    meta: [author_of(b), progress_of(b, invoker)],
+                                    progress: shelf_progress(b, invoker),
+                                    aspect: .portrait,
                                 ) {
-                                    on act: set(showing, 3)
-                                }
-                            } else if books.is_empty() {
-                                ui.EmptyState(
-                                    if active_scope == "favorites" {
-                                        "No favorites yet"
-                                    } else if active_scope == "unread" {
-                                        "No unread books"
-                                    } else if active_scope == "reading" {
-                                        "No books in progress"
-                                    } else if active_scope == "finished" {
-                                        "No finished books yet"
-                                    } else { "Finished books are hidden" },
-                                    icon: if active_scope == "favorites" {
-                                        .star
-                                    } else { .book_open },
-                                    message: if active_scope == "favorites" {
-                                        .some(
-                                            "Choose Favorite from a book’s menu to keep it here.",
+                                    menu: {
+                                        shelf_commands(
+                                            b,
+                                            group,
+                                            editing,
+                                            edit_title,
+                                            edit_author,
+                                            edit_subject,
+                                            edit_language,
+                                            filing,
+                                            removing,
                                         )
-                                    } else { .none },
-                                    action: "Show all books",
-                                    inline: true,
-                                ) {
-                                    on act: if active_scope == "" {
-                                        set_hide_finished(lib, false)
-                                    } else { set(scope, "") }
-                                }
-                            } else if listed {
-                                ui.VirtualList(name: "Books") {
-                                    for b in books {
-                                        ui.ListItem(item: b, actions: []) {
-                                            book_row(b)
-                                            menu: {
-                                                shelf_commands(
-                                                    b,
-                                                    group,
-                                                    editing,
-                                                    edit_title,
-                                                    edit_author,
-                                                    edit_subject,
-                                                    edit_language,
-                                                    filing,
-                                                    removing,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                ui.MediaGrid(size: .small) {
-                                    for b in books {
-                                        ui.MediaCard(
-                                            item: b,
-                                            title: b.title,
-                                            picture: b.cover,
-                                            meta: [author_of(b), progress_of(b, invoker)],
-                                            progress: shelf_progress(b, invoker),
-                                            aspect: .portrait,
-                                        ) {
-                                            menu: {
-                                                shelf_commands(
-                                                    b,
-                                                    group,
-                                                    editing,
-                                                    edit_title,
-                                                    edit_author,
-                                                    edit_subject,
-                                                    edit_language,
-                                                    filing,
-                                                    removing,
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }

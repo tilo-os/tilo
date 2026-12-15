@@ -1,4 +1,4 @@
-/// Three books added in the same day. The last one read is neither the first
+/// A shelf that scrolls at large text sizes. The last book read is neither the first
 /// alphabetically nor the most recently imported.
 scenario "returning to a book" {
     let lib = root Library
@@ -75,4 +75,21 @@ scenario "returning to a book" {
     invoke(rename_collection(club, "Winter reading"))
     invoke(set_membership(atlas, club, false))
     invoke(collect_book(hills, "Weekend reads"))
+    for title in [
+        "A Natural History of the North Atlantic Coast and Its Many Islands",
+        "Yesterday",
+        "The Edge of the Garden",
+        "Green Light",
+        "Orbit",
+        "Along the River",
+        "The House of Lost Things",
+        "Good Morning, Sun",
+        "Where the Wild Orchids Grow",
+        "Letters to a Friend",
+    ] {
+        let book = lib.books.insert(
+            Book(title: title, author: "M. Carver", subject: "", source: title, added: 2026-03-09),
+        )
+        book.chapters.insert(Chapter(title: "One", body: RichText("The sun rose."), book: book))
+    }
 }
