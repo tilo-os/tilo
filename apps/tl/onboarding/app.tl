@@ -143,7 +143,9 @@ fn codecs_outcome_title(s: session.Setup) -> Text {
 }
 
 fn codecs_outcome_message(s: session.Setup) -> Text {
-    if s.codecs_error != "" {
+    if s.codecs_state == "failed" {
+        "You can skip this step and install more formats later in Settings → Updates."
+    } else if s.codecs_error != "" {
         s.codecs_error
     } else if s.codecs_state == "not-installed" and s.codecs_running {
         "Setup can continue while the download runs. You will get a notification when it is ready."
@@ -151,15 +153,7 @@ fn codecs_outcome_message(s: session.Setup) -> Text {
         "{s.codecs_summary} Setup can continue while the download runs. You will get a notification when it is ready."
     } else if s.codecs_state == "waiting-for-network" {
         "This device is not connected to the internet. Your choice is saved: the download starts by itself once it is online, and you will get a notification."
-    } else if s.codecs_state == "installed" {
-        s.codecs_when
-    } else if s.codecs_state == "failed" {
-        if s.codecs_last_error == "" {
-            "Try again, or later from Settings, Updates."
-        } else {
-            "{s.codecs_last_error} Try again, or later from Settings, Updates."
-        }
-    } else { "" }
+    } else if s.codecs_state == "installed" { s.codecs_when } else { "" }
 }
 
 /// How far an install got, while it installs: 0 until the helper says.
@@ -791,20 +785,22 @@ template view key_answer(s: session.Setup, i: Int, typed: State<Text>) {
     }
 }
 
-/// The offer to play more formats: a centred title and one short line over a single large Install
-/// button, with a quiet way past it. Nothing is chosen until the person presses Install; once they
-/// did, the live result takes the button's place.
+/// Keep the result in view on small screens. The footer owns both choices.
 view codecs_page(s: session.Setup) {
     stack(gap: .section) {
-        row(distribute: .center) {
-            ui.Icon(.film, size: .large, accent: true)
+        if not codecs_failed(s) {
+            row(distribute: .center) {
+                ui.Icon(.film, size: .large, accent: true)
+            }
         }
-        ui.Text("Play more video and audio formats", role: .display, align: .center)
-        ui.Text(
-            "Downloaded to this device from the formats' publishers. You can turn it off in Settings.",
-            secondary: true,
-            align: .center,
-        )
+        ui.Text("Play more video and audio formats", role: .large_title, align: .center)
+        if not codecs_failed(s) {
+            ui.Text(
+                "Downloaded to this device from the formats' publishers. You can turn it off in Settings.",
+                secondary: true,
+                align: .center,
+            )
+        }
         if codecs_outcome_title(s) != "" {
             ui.Banner(
                 codecs_outcome_title(s),
@@ -819,26 +815,6 @@ view codecs_page(s: session.Setup) {
         }
         if codecs_progress_shows(s) {
             ui.ProgressBar(codecs_progress(s), accessible_name: "Installing more formats")
-        }
-        if codecs_choice(s) {
-            // The one way in is this button. It holds the keyboard, so Enter is the same
-            // deliberate press; it starts the download and never moves past the page by itself.
-            row(distribute: .center) {
-                ui.Button(
-                    if codecs_failed(s) { "Try again" } else { "Install" },
-                    icon: .download,
-                    role: .primary,
-                    size: .large,
-                    default_focus: true,
-                ) {
-                    on press: session.choose(s, option: "install-codecs")
-                }
-            }
-            row(distribute: .center) {
-                ui.Button(if codecs_failed(s) { "Skip" } else { "Not now" }, role: .plain) {
-                    on press: session.skip(s)
-                }
-            }
         }
     }
 }
@@ -1179,7 +1155,25 @@ view footer(s: session.Setup, full_screen: Bool) {
             }
         }
     } else if s.step == "codecs" {
-        if not codecs_choice(s) {
+        if codecs_choice(s) {
+            actions {
+                ui.Button(
+                    if codecs_failed(s) { "Skip" } else { "Not now" },
+                    key: "Escape",
+                    role: .plain,
+                ) {
+                    on press: session.skip(s)
+                }
+                ui.Button(
+                    if codecs_failed(s) { "Try again" } else { "Install" },
+                    icon: .download,
+                    role: .primary,
+                    default_focus: true,
+                ) {
+                    on press: session.choose(s, option: "install-codecs")
+                }
+            }
+        } else {
             actions {
                 ui.Button(
                     "Continue",

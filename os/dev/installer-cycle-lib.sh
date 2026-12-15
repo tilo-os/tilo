@@ -79,8 +79,8 @@ complete_first_login() {
   wait_screen "$prefix-after-backup" "$media|$ready" 60 2 \
     || die "Later did not advance past the backup choice"
   if ocr_flat "$out/$prefix-after-backup.txt" | grep -Eqi "$media"; then
-    # The optional formats page focuses Install. Choose Not now offline.
-    "$vm" keys tab ret
+    # Escape explicitly declines the optional download, whatever has focus.
+    "$vm" keys esc
   fi
   wait_screen "$prefix-oobe-ready" "$ready" 60 2 \
     || die "setup did not reach the workspace choices"
