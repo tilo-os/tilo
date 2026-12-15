@@ -4606,8 +4606,24 @@ default = false
 
 [[check]]
 name = "imager-journey-screenshots"
-egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "rm -rf /target/imager-journey-screenshots\nTILO_UI_SCREENSHOT_DIR=/target/imager-journey-screenshots bash tools/ci/nextest.sh \\\n  cargo nextest run -p imager --lib --no-fail-fast \\\n  -E 'test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/)'\n"
+# The installer scenarios live in the installation-enabled archive. Building the default
+# image writer here would silently omit every guided page.
+needs = ["font-seed", "imager-tests-build-x86_64"]
+requires = ["arch=x86_64"]
+isolation = "vm"
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_UI_SCREENSHOT_DIR = "/target/imager-journey-screenshots" }
+run = """
+set -eu
+mkdir -p /target/imager-journey-screenshots
+printf '[store]\\ndir = "/var/tmp/nextest"\\n' > /var/tmp/nextest-store.toml
+bash tools/test-env.sh cargo nextest run --profile ci --no-fail-fast \\
+  --tool-config-file t:/var/tmp/nextest-store.toml \\
+  --archive-file /target/vm/imager-tests-x86_64.tar.zst --workspace-remap /src \\
+  -E 'test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/)'
+for theme in light dark; do
+  test -s "/target/imager-journey-screenshots/installer-journey/installer-migrate-$theme-logical-size-1-1180x820.png"
+done
+"""
 outputs = ["/target/imager-journey-screenshots/**"]
 evidence = ["/target/imager-journey-screenshots/**"]
 timeout_secs = 3600
