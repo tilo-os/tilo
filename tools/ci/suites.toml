@@ -302,15 +302,21 @@ inputs = ["os/containers/tilo-lounge/integration/"]
 suites = ["os/containers/tilo-lounge/integration/waits.test.mjs"]
 
 [[group]]
-name = "native-store-autoclear"
-inputs = ["tools/ci/native-store-autoclear.py"]
-suites = ["tools/ci/test_native_store_autoclear.py"]
+name = "keep-page"
+inputs = ["crates/core/tilo-runtime/src/device/keep/web/"]
+suites = ["crates/core/tilo-runtime/src/device/keep/web/page/page.test.mjs"]
+
+[[group]]
+name = "figma-source"
+inputs = ["tools/figma/"]
+suites = ["tools/figma/source.test.mjs"]
 
 [[group]]
 name = "os-workflows"
 inputs = ["os/", "tools/ci/publish/"]
 suites = [
   "os/tests/test_ci_fast_images.py",
+  "tools/ci/publish/test_installer_target.py",
   "os/containers/tilo-server/test-contract.sh",
   "os/containers/tilo-lounge/test-entrypoint.sh",
   "os/containers/tilo-sh/test-native-env.sh",
@@ -753,14 +759,9 @@ readers = ["crates/ui/ui-video/src/tests.rs"]
 
 [[cargo]]
 package = "tilo-ui-model"
-# History's digest and system search are worded from the base's catalogue, and the library's
-# tests compile the app framework's shared test support as a module.
-inputs = [
-  "crates/ui/tilo-i18n/locales/",
-  "crates/ui/ui-app/tests/support/application.rs",
-]
+# History's digest and system search are worded from the base's catalogue.
+inputs = ["crates/ui/tilo-i18n/locales/"]
 readers = [
-  "crates/ui/ui-model/src/lib.rs",
   "crates/ui/ui-model/src/history_source/digest.rs",
   "crates/ui/ui-model/src/search/system/tests.rs",
 ]
@@ -1038,20 +1039,17 @@ readers = [
   "crates/lang/tilolang-tilo/tests/agent_queries.rs",
   "crates/lang/tilolang-tilo/tests/activity.rs",
   "crates/lang/tilolang-tilo/tests/assistant.rs",
-  "crates/lang/tilolang-tilo/tests/block_search.rs",
   "crates/lang/tilolang-tilo/tests/bundle.rs",
   "crates/lang/tilolang-tilo/tests/canvas.rs",
   "crates/lang/tilolang-tilo/tests/chat.rs",
-  "crates/lang/tilolang-tilo/tests/chat_agents.rs",
   "crates/lang/tilolang-tilo/tests/chat_ban.rs",
   "crates/lang/tilolang-tilo/tests/chat_calls.rs",
-  "crates/lang/tilolang-tilo/tests/chat_copylink.rs",
   "crates/lang/tilolang-tilo/tests/chat_emoji.rs",
   "crates/lang/tilolang-tilo/tests/chat_liveshare.rs",
   "crates/lang/tilolang-tilo/tests/chat_members.rs",
-  "crates/lang/tilolang-tilo/tests/chat_owed.rs",
   "crates/lang/tilolang-tilo/tests/chat_small.rs",
   "crates/lang/tilolang-tilo/tests/chat_persona_shot.rs",
+  "crates/lang/tilolang-tilo/tests/common/stubs.rs",
   "crates/lang/tilolang-tilo/tests/containers.rs",
   "crates/lang/tilolang-tilo/tests/db_client_search.rs",
   "crates/lang/tilolang-tilo/tests/device_view.rs",
@@ -1063,7 +1061,6 @@ readers = [
   "crates/lang/tilolang-tilo/tests/firewall.rs",
   "crates/lang/tilolang-tilo/tests/fixtures.rs",
   "crates/lang/tilolang-tilo/tests/gallery.rs",
-  "crates/lang/tilolang-tilo/tests/headings.rs",
   "crates/lang/tilolang-tilo/tests/link_editor.rs",
   "crates/lang/tilolang-tilo/tests/links.rs",
   "crates/lang/tilolang-tilo/tests/lock_screen.rs",
@@ -1072,20 +1069,12 @@ readers = [
   "crates/lang/tilolang-tilo/tests/messages.rs",
   "crates/lang/tilolang-tilo/tests/monitor.rs",
   "crates/lang/tilolang-tilo/tests/naming.rs",
-  "crates/lang/tilolang-tilo/tests/note_import.rs",
-  "crates/lang/tilolang-tilo/tests/settings_billing.rs",
-  "crates/lang/tilolang-tilo/tests/settings_displays.rs",
-  "crates/lang/tilolang-tilo/tests/settings_panes.rs",
   "crates/lang/tilolang-tilo/tests/settings_permissions.rs",
-  "crates/lang/tilolang-tilo/tests/settings_network.rs",
-  "crates/lang/tilolang-tilo/tests/settings_shell.rs",
   "crates/lang/tilolang-tilo/tests/shell_compiles.rs",
   "crates/lang/tilolang-tilo/tests/passwords_vault.rs",
   "crates/lang/tilolang-tilo/tests/private_window.rs",
   "crates/lang/tilolang-tilo/tests/shortcuts_parity.rs",
   "crates/lang/tilolang-tilo/tests/notes.rs",
-  "crates/lang/tilolang-tilo/tests/notes_checklist.rs",
-  "crates/lang/tilolang-tilo/tests/notes_export.rs",
   "crates/lang/tilolang-tilo/tests/support/export_probe.rs",
   "crates/lang/tilolang-tilo/tests/effects.rs",
   "crates/lang/tilolang-tilo/tests/example_background_task.rs",
@@ -1102,7 +1091,6 @@ readers = [
   "crates/lang/tilolang-tilo/tests/print_centre.rs",
   "crates/lang/tilolang-tilo/tests/readers.rs",
   "crates/lang/tilolang-tilo/tests/remote_drive.rs",
-  "crates/lang/tilolang-tilo/tests/removed.rs",
   "crates/lang/tilolang-tilo/tests/resource_store.rs",
   "crates/lang/tilolang-tilo/tests/rich_text.rs",
   "crates/lang/tilolang-tilo/tests/rust_actions.rs",
@@ -1115,12 +1103,8 @@ readers = [
   "crates/lang/tilolang-tilo/tests/written_views.rs",
   "crates/lang/tilolang-tilo/tests/contacts.rs",
   "crates/lang/tilolang-tilo/tests/asking_effects.rs",
-  "crates/lang/tilolang-tilo/tests/chat_export.rs",
   "crates/lang/tilolang-tilo/tests/shell_staged.rs",
   "crates/lang/tilolang-tilo/tests/shortcuts_draft.rs",
-  "crates/lang/tilolang-tilo/tests/settings_devices.rs",
-  "crates/lang/tilolang-tilo/tests/settings_mobile.rs",
-  "crates/lang/tilolang-tilo/tests/settings_storage.rs",
   "crates/lang/tilolang-tilo/tests/settings_themes.rs",
   "crates/lang/tilolang-tilo/tests/settings_vpn.rs",
   "crates/lang/tilolang-tilo/tests/totp_search.rs",
@@ -2095,6 +2079,11 @@ check = "os-acceptance-{arch}"
 suite = "os/dev/test-joined-device-startup.sh"
 reason = "boots two overlays of the guarded dev disk in VMs: one founds the person and issues a ticket, the other spends it and signs in at its greeter"
 check = "os-acceptance-{arch}"
+
+[[unrequired]]
+suite = "os/tests/raspberry_pi_boot.sh"
+reason = "checks both Pi firmware sets with the pinned ARM64 EFI loader and offline board assets"
+check = "os-raspberry-pi-boot"
 
 [[unrequired]]
 suite = "os/dev/test-installer-cycle.sh"

@@ -75,3 +75,7 @@ class InstallerRelease(unittest.TestCase):
             path.write_text(json.dumps(receipt | patch))
             with self.assertRaises(ValueError):
                 installer.from_receipts(self.root)
+
+
+if __name__ == "__main__":
+    unittest.main()
