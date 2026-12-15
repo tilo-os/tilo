@@ -25,11 +25,7 @@ package enum MacWindowReader {
             // When Screen Recording is off, CG omits an app's window title.
             // Use the title of the one unambiguous AX match in that case.
             guard !CaptureWindow.privateTitle(title) else { return .protected }
-            let matched = CaptureWindow(id: window.id, owner: window.owner, application: window.application,
-                                        title: title.isEmpty ? window.title : title, bundle: window.bundle,
-                                        frame: window.frame, primary: window.primary)
-            var scoped = matched
-            scoped.exposed = window.exposed
+            let scoped = window.withTitle(title)
             let result = WindowOutline.read(window: scoped, source: tree, root: root, until: deadline)
             guard !Task.isCancelled, allowed else { return .permission }
             guard tree.unchanged(root, title: title, frame: window.frame) else {

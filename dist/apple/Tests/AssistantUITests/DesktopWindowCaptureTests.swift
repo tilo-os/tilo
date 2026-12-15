@@ -79,6 +79,36 @@ final class DesktopWindowCaptureTests: XCTestCase {
         return try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
     }
 
+    func testFilteredSharingStateAllowsOnlyTheSeparatelyAuthorizedTextPath() async throws {
+        // Core Graphics returns zero across processes for an ordinary Finder
+        // window when Screen Recording is off. It also withholds the title.
+        for value in [0, nil] as [Int?] {
+            let row = WindowTarget.Candidate(owner: 11, number: 44, layer: 0, alpha: 1,
+                                             bounds: primary.frame, title: "", sharingState: value)
+            let target = row.target(application: "Finder", bundle: "com.apple.finder", browser: false, screenAccess: false)
+            XCTAssertThrowsError(try WindowSnapshot.prepare(target, accessibility: false, screen: false)) {
+                XCTAssertEqual($0 as? WindowSnapshot.Failure, .permission)
+            }
+            let capture = try WindowSnapshot.prepare(target, accessibility: true, screen: false)
+            let context = context(access: true, screen: false)
+            context.attach(capture)
+            try await until { !context.pending }
+            XCTAssertEqual(context.validatedSelection().first?.application, "Finder")
+            XCTAssertTrue(context.needsScreenAccess)
+            XCTAssertNil(context.image)
+            // A new grant cannot turn a previous text-only choice into a frame.
+            context.screenAccess = { true }
+            context.attach(capture)
+            try await until { !context.pending }
+            XCTAssertFalse(context.imagePending)
+            XCTAssertNil(context.image)
+            let blocked = row.target(application: "Finder", bundle: "com.apple.finder", browser: false, screenAccess: true)
+            XCTAssertThrowsError(try WindowSnapshot.prepare(blocked, accessibility: true, screen: true)) {
+                XCTAssertEqual($0 as? WindowSnapshot.Failure, .protected)
+            }
+        }
+    }
+
     func testNoScreenPermissionStillReadsOneWindowAndNoPermissionDoesNothing() async throws {
         let capture = WindowSnapshot(source: primary)
         let context = context(access: true, screen: false)
@@ -193,6 +223,40 @@ final class DesktopWindowCaptureTests: XCTestCase {
         XCTAssertLessThanOrEqual(max(result.width, result.height), 1_280)
         XCTAssertGreaterThan(result.width, 0)
         XCTAssertEqual(evidence.region, frame.bounds)
+    }
+
+    func testAConfirmedBrowserStillHonorsPrivateTextBeforePreparingAPreview() async throws {
+        let browser = WindowTarget.Candidate(owner: 11, number: 44, layer: 0, alpha: 1, bounds: primary.frame,
+                                             title: "Work", sharingState: 1)
+            .target(application: "Browser", bundle: "com.apple.Safari", browser: true, screenAccess: true)
+        var once = browser
+        once.source = try XCTUnwrap(browser.source?.confirmingRegularWindow())
+        let capture = try WindowSnapshot.prepare(once, accessibility: true, screen: true)
+        let sensitive = context(access: true, screen: true)
+        sensitive.read = { _ in
+            await Task.yield()
+            return .protected
+        }
+        sensitive.attach(capture)
+        try await until { !sensitive.pending && !sensitive.imagePending }
+        XCTAssertFalse(sensitive.canShare)
+        XCTAssertNil(sensitive.image)
+        let permitted = context(access: false, screen: true, frame: try pattern())
+        permitted.attach(try WindowSnapshot.prepare(once, accessibility: false, screen: true))
+        try await until { !permitted.imagePending }
+        XCTAssertNotNil(permitted.image)
+        XCTAssertFalse(permitted.canShare)
+        permitted.setIncludesImage(true)
+        XCTAssertTrue(permitted.validImageApproval)
+        let unconfirmed = try XCTUnwrap(browser.source)
+        permitted.visible = { _ in [unconfirmed] }
+        XCTAssertFalse(permitted.validImageApproval)
+        let protected = WindowTarget.Candidate(owner: 11, number: 44, layer: 0, alpha: 1, bounds: primary.frame,
+                                               title: "Private Browsing", sharingState: 1)
+            .target(application: "Browser", bundle: "com.apple.Safari", browser: true, screenAccess: true)
+        XCTAssertThrowsError(try WindowSnapshot.prepare(protected, accessibility: true, screen: true)) {
+            XCTAssertEqual($0 as? WindowSnapshot.Failure, .protected)
+        }
     }
 
     func testProtectedAndRedactedSourcesCannotExposePixels() async throws {

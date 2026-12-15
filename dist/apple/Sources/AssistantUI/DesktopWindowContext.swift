@@ -76,7 +76,7 @@ package final class DesktopWindowContext {
     var validImageApproval: Bool {
         guard let capture, includesImage, !checkingPrimary, !Task.isCancelled else { return false }
         if !capture.live { return frame != nil || preparedPNG != nil }
-        guard let primary, frame != nil, screenAccess(), !excluded.contains(primary.id),
+        guard let primary, primary.sharing == .available, frame != nil, screenAccess(), !excluded.contains(primary.id),
               !primary.protected, readings[primary.id]?.blocksImage != true else { return false }
         return currentWindows(capture, nearby: false).contains(primary)
     }
@@ -145,7 +145,7 @@ package final class DesktopWindowContext {
         }
         if snapshot.live {
             mode = .window
-            needsScreenAccess = !screenAccess()
+            needsScreenAccess = primary?.sharing != .available || !screenAccess()
         } else {
             frame = WindowSnapshot.Frame(png: snapshot.png)
             includesImage = !snapshot.png.isEmpty
@@ -486,7 +486,12 @@ package final class DesktopWindowContext {
 
     private func startFrame(_ window: CaptureWindow) {
         imagePending = true
+        // A web window may only reveal its private mode through AX. When
+        // available, let that check veto this one frame before taking it.
+        // Ordinary app text and pixels still start in parallel.
+        let privacyCheck = window.confirmedWebWindow ? tasks[window.id] : nil
         frameTask = Task { [weak self, captureFrame] in
+            await privacyCheck?.value
             guard !Task.isCancelled else { return }
             let result: WindowSnapshot.Frame?
             do { result = try await captureFrame(window) }

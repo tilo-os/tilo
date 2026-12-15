@@ -9,16 +9,31 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
     package let id: CGWindowID
     package let owner: pid_t
     package let application: String
-    package let title: String
+    package private(set) var title: String
     package let bundle: String
     package let frame: CGRect
     package let primary: Bool
     var exposed: [CGRect]
     package let eligible: Bool
+    package let sharing: Sharing
     private let browser: Bool
+    package private(set) var confirmedWebWindow = false
+
+    /// Without Screen Recording, Core Graphics filters the title and
+    /// sharing state of other processes. Even an ordinary read-only window
+    /// can report zero. Only Accessibility can supply text in this case.
+    package enum Sharing: Equatable, Sendable {
+        case available, textOnly, blocked
+
+        package init(state: Int?, screenAccess: Bool) {
+            guard screenAccess else { self = .textOnly; return }
+            self = state == 1 || state == 2 ? .available : .blocked
+        }
+    }
 
     package init(id: CGWindowID, owner: pid_t, application: String, title: String, bundle: String = "",
-                 frame: CGRect, primary: Bool, eligible: Bool = true, browser: Bool = false) {
+                 frame: CGRect, primary: Bool, eligible: Bool = true, browser: Bool = false,
+                 sharing: Sharing = .available) {
         self.id = id
         self.owner = owner
         self.application = application
@@ -26,17 +41,17 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
         self.bundle = bundle
         self.frame = frame
         self.primary = primary
-        self.eligible = eligible
+        self.sharing = sharing
+        self.eligible = eligible && sharing != .blocked
         self.browser = browser
         exposed = [frame]
     }
 
-    /// Neither the absence of a private badge nor a normal-looking tab title
-    /// establishes a browser's privacy mode. Until an adapter can attest it,
-    /// leave such windows out, including unfamiliar HTTP handlers.
-    @MainActor package static func browserOrUnknown(_ app: NSRunningApplication) -> Bool {
+    /// An editor can register for HTTP links too. This is a reason to ask
+    /// about a window, never proof that it is private or safe to read.
+    @MainActor package static func handlesWebLinks(_ app: NSRunningApplication) -> Bool? {
         guard let url = app.bundleURL, let bundle = Bundle(url: url),
-              bundle.bundleIdentifier != nil else { return true }
+              let identifier = bundle.bundleIdentifier, identifier == app.bundleIdentifier else { return nil }
         let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
         return types.contains { type in
             let schemes = type["CFBundleURLSchemes"] as? [String] ?? []
@@ -52,21 +67,55 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
             .contains(where: name.contains)
     }
 
-    /// Avoid the entire tree of credential managers and authorization dialogs.
-    /// Secure controls in other applications are separately excluded by the reader.
-    package var protected: Bool {
-        if browser || Self.privateTitle(title) { return true }
-        let identifiers = ["com.apple.passwords", "com.apple.keychainaccess", "com.apple.securityagent",
-                           "com.apple.coreauthui", "com.apple.security.keychain-circle-notification",
-                           "com.1password", "com.agilebits", "com.bitwarden", "com.dashlane",
-                           "org.keepassxc", "com.apple.loginwindow", "com.lastpass", "com.enpass",
-                           "me.proton.pass", "com.nordpass",
-                           "com.apple.safari", "com.apple.safaritechnologypreview", "com.google.chrome",
-                           "org.mozilla.firefox", "org.chromium.chromium", "com.microsoft.edgemac",
-                           "com.brave.browser", "company.thebrowser.browser", "company.thebrowser.dia",
-                           "com.operasoftware.opera", "com.vivaldi.vivaldi", "org.torproject.torbrowser"]
+    private func belongs(to identifiers: [String]) -> Bool {
         let identifier = bundle.lowercased()
         return identifiers.contains { identifier == $0 || identifier.hasPrefix($0 + ".") }
+    }
+
+    private var alwaysProtected: Bool {
+        sharing == .blocked || Self.privateTitle(title) || belongs(to: [
+            "com.apple.passwords", "com.apple.keychainaccess", "com.apple.securityagent",
+            "com.apple.coreauthui", "com.apple.security.keychain-circle-notification",
+            "com.1password", "com.agilebits", "com.bitwarden", "com.dashlane",
+            "org.keepassxc", "com.apple.loginwindow", "com.lastpass", "com.enpass",
+            "me.proton.pass", "com.nordpass", "org.torproject.torbrowser"
+        ])
+    }
+
+    private var mayBrowsePrivately: Bool {
+        browser || belongs(to: [
+            "com.apple.safari", "com.apple.safaritechnologypreview", "com.google.chrome",
+            "org.mozilla.firefox", "org.chromium.chromium", "com.microsoft.edgemac",
+            "com.brave.browser", "company.thebrowser.browser", "company.thebrowser.dia",
+            "com.operasoftware.opera", "com.vivaldi.vivaldi"
+        ])
+    }
+
+    package var protected: Bool { alwaysProtected || (mayBrowsePrivately && !confirmedWebWindow) }
+
+    package var canConfirmRegularWindow: Bool {
+        primary && eligible && !bundle.isEmpty && !alwaysProtected && mayBrowsePrivately && !confirmedWebWindow
+    }
+
+    /// One affirmative choice for this primary window only. There is no
+    /// per-app preference, exception for neighbors or override for a denial.
+    package func confirmingRegularWindow() -> Self? {
+        guard canConfirmRegularWindow else { return nil }
+        var copy = self
+        copy.confirmedWebWindow = true
+        return copy
+    }
+
+    func revalidated(for primary: Self) -> Self {
+        guard primary.confirmedWebWindow, let confirmed = confirmingRegularWindow(),
+              confirmed == primary else { return self }
+        return confirmed
+    }
+
+    func withTitle(_ name: String) -> Self {
+        var copy = self
+        if !name.isEmpty { copy.title = name }
+        return copy
     }
 
     func matches(_ other: Self) -> Bool {
@@ -83,7 +132,8 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
         let options: CGWindowListOption = nearby ? [.optionOnScreenOnly, .excludeDesktopElements] : .optionIncludingWindow
         guard let rows = CGWindowListCopyWindowInfo(options, nearby ? kCGNullWindowID : primary.id)
                 as? [[String: Any]] else { return [] }
-        var apps: [pid_t: (app: NSRunningApplication, browser: Bool)] = [:]
+        let screenAccess = CGPreflightScreenCaptureAccess()
+        var apps: [pid_t: (app: NSRunningApplication, browser: Bool?)] = [:]
         let stack = rows.compactMap { row -> Self? in
             guard let pid = row[kCGWindowOwnerPID as String] as? pid_t,
                   let id = row[kCGWindowNumber as String] as? CGWindowID,
@@ -95,17 +145,18 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
                   let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                   !frame.isEmpty, !frame.isInfinite else { return nil }
             if apps[pid] == nil, let app = NSRunningApplication(processIdentifier: pid) {
-                apps[pid] = (app, browserOrUnknown(app))
+                apps[pid] = (app, handlesWebLinks(app))
             }
             let app = apps[pid]?.app
             // Other floating panels and Tilo's own regular window can obscure
             // a neighbor. Only the transient capture overlay is ignored.
             let eligible = pid != mine && layer == 0 && app?.activationPolicy == .regular && app?.isTerminated == false &&
-                app?.isHidden == false && app?.bundleIdentifier != "so.tilo.assistant" &&
-                (row[kCGWindowSharingState as String] as? Int) != 0
+                app?.isHidden == false && app?.bundleIdentifier != "so.tilo.assistant" && apps[pid]?.browser != nil
             return Self(id: id, owner: pid, application: app?.localizedName ?? "App",
                         title: row[kCGWindowName as String] as? String ?? "", bundle: app?.bundleIdentifier ?? "",
-                        frame: frame, primary: primary.id == id, eligible: eligible, browser: apps[pid]?.browser ?? true)
+                        frame: frame, primary: primary.id == id, eligible: eligible, browser: apps[pid]?.browser ?? true,
+                        sharing: Sharing(state: row[kCGWindowSharingState as String] as? Int, screenAccess: screenAccess))
+                .revalidated(for: primary)
         }
         if !nearby {
             return stack.filter { primary.matches($0) && $0.eligible }

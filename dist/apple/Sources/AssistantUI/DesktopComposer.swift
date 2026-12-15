@@ -200,24 +200,52 @@ struct DesktopVoiceView: View {
 
 struct DesktopCaptureView: View {
     let layer: DesktopLayer
+
+    private func message(_ failure: WindowSnapshot.Failure) -> (title: String, detail: String) {
+        switch failure {
+        case .permission:
+            return ("Choose window access",
+                    "Allow Accessibility for text or Screen Recording for images. Then return to your app and use the shortcut again.")
+        case .confirmWindow:
+            let app = layer.target?.application ?? "This app"
+            return ("Is this a regular window?",
+                    "\(app) can open web pages. Tilo can’t tell if this window is private. Confirm only if it’s a regular window. This choice applies once.")
+        case .protected:
+            return ("Protected window", "This window stays private. Choose a safe excerpt or start from your workspace.")
+        case .unavailable, .capture:
+            return ("Window unavailable", "Return to the window and use the shortcut again, or continue without it.")
+        }
+    }
+
     var body: some View {
         if let failure = layer.captureFailure {
-            let denied = failure == .permission
-            DesktopHeader(layer: layer, title: failure == .protected ? "Protected window" :
-                            (denied ? "Window access is off" : "Window unavailable"))
-            Text(failure == .protected ? "This window stays private. Choose a safe excerpt or start from your workspace." :
-                    "You can choose recent work from your workspace, paste text or continue without this window.")
+            let explanation = message(failure)
+            DesktopHeader(layer: layer, title: explanation.title)
+            Text(verbatim: explanation.detail)
                 .desktopType(15, color: RosterColor.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .desktopStretch().padding(.horizontal, 22).frame(minHeight: 66)
+            if failure == .permission || failure == .confirmWindow {
+                HStack(spacing: 8) {
+                    if failure == .permission {
+                        DesktopButton("Allow text…", .secondary, action: layer.windowContext.allow)
+                        DesktopButton("Allow images…", .secondary, action: layer.allowImages)
+                    } else {
+                        DesktopButton("Review non-private window", .primary, action: layer.confirmRegularWindow)
+                    }
+                    Spacer(minLength: 0)
+                }.padding(.horizontal, 20).padding(.bottom, 12)
+                DesktopLine().padding(.horizontal, 20)
+            }
             if let problem = layer.problem {
                 Text(problem).desktopType(13, color: DesktopStyle.dim).desktopStretch().padding(.horizontal, 22)
             }
             HStack(spacing: 8) {
                 Spacer()
                 DesktopButton("Continue without it") { layer.withoutWindow(recent: false) }
-                if denied { DesktopButton("Allow access…", .secondary, action: layer.allowWindow) }
                 DesktopButton("Paste text", .secondary, action: layer.usePastedContext)
-                DesktopButton("Recent work", .primary) { layer.withoutWindow(recent: true) }
+                DesktopButton("Recent work", failure == .confirmWindow ? .secondary : .primary) {
+                    layer.withoutWindow(recent: true)
+                }
             }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
         }
     }

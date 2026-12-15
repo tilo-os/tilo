@@ -114,6 +114,7 @@ package final class DesktopLayer {
     @ObservationIgnored var cancelSnooze: (@MainActor (DesktopSnooze) async throws -> Void)?
     @ObservationIgnored var adjustLetterKeys: @MainActor (Bool) -> Void = { _ in }
     @ObservationIgnored var makeRecording: @MainActor () -> any DesktopRecording = DesktopSpeech.make
+    @ObservationIgnored var frontWindow: @MainActor () -> WindowTarget? = WindowTarget.frontmost
     @ObservationIgnored var takeWindow: (WindowTarget) async throws -> WindowSnapshot = WindowSnapshot.capture
     @ObservationIgnored private var path: [DesktopPage] = []
     @ObservationIgnored private var operation: Task<Void, Never>?
@@ -466,11 +467,28 @@ package final class DesktopLayer {
             return
         }
         guard let target else { captureFailure = .unavailable; return }
+        prepareWindow(target, original: target)
+    }
+
+    /// A browser or web-link handler cannot attest its privacy mode. Require
+    /// an explicit choice on this panel and re-resolve the exact original
+    /// window. Keep the unconfirmed target for any later shortcut.
+    func confirmRegularWindow() {
+        guard showing, page.hasField, !capturing, !busy, captureFailure == .confirmWindow,
+              let target, let confirmed = target.source?.confirmingRegularWindow() else { return }
+        guard frontWindow() == target else { captureFailure = .unavailable; return }
+        var once = target
+        once.source = confirmed
+        captureFailure = nil
+        prepareWindow(once, original: target)
+    }
+
+    private func prepareWindow(_ request: WindowTarget, original: WindowTarget) {
         capturing = true
         captureTask = Task { [weak self, takeWindow] in
             do {
-                let image = try await takeWindow(target)
-                guard !Task.isCancelled, self?.target == target else { return }
+                let image = try await takeWindow(request)
+                guard !Task.isCancelled, self?.target == original else { return }
                 self?.stage(image)
             } catch {
                 if !Task.isCancelled { self?.captureFailure = error as? WindowSnapshot.Failure ?? .capture }
@@ -483,7 +501,10 @@ package final class DesktopLayer {
         snapshotOwner = page.chat
         snapshot = image
         windowContext.attach(image)
-        if image.live { startHandoff() }
+        if image.live {
+            startHandoff()
+            if image.sources.first?.confirmedWebWindow == true { handoff?.expanded = true }
+        }
         focusRequest += 1
     }
 
@@ -572,10 +593,11 @@ package final class DesktopLayer {
         }
     }
 
-    func allowWindow() {
-        if CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() {
-            if showing { capture() }
-        } else if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+    func allowImages() {
+        // A permission change invalidates the filtered window description.
+        // Only a new shortcut can choose a fresh target and prepare pixels.
+        guard !CGPreflightScreenCaptureAccess(), !CGRequestScreenCaptureAccess() else { return }
+        if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(settings)
         }
     }

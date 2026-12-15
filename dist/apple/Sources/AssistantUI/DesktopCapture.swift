@@ -20,7 +20,14 @@ struct WindowTarget: Equatable, Sendable {
         let alpha: Double
         let bounds: CGRect
         let title: String
-        var shareable = true
+        var sharingState: Int?
+
+        func target(application: String, bundle: String, browser: Bool, screenAccess: Bool) -> WindowTarget {
+            let source = CaptureWindow(id: number, owner: owner, application: application, title: title,
+                                       bundle: bundle, frame: bounds, primary: true, browser: browser,
+                                       sharing: .init(state: sharingState, screenAccess: screenAccess))
+            return WindowTarget(owner: owner, number: number, application: application, source: source)
+        }
     }
 
     /// The list is ordered front to back. Some apps publish narrow decoration windows
@@ -49,7 +56,9 @@ struct WindowTarget: Equatable, Sendable {
     @MainActor static func frontmost() -> WindowTarget? {
         guard let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              !app.isTerminated, !app.isHidden,
+              !app.isTerminated, !app.isHidden, app.activationPolicy == .regular,
+              let bundle = app.bundleIdentifier, bundle != "so.tilo.assistant",
+              let browser = CaptureWindow.handlesWebLinks(app),
               let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                      kCGNullWindowID) as? [[String: Any]] else { return nil }
         let pid = app.processIdentifier
@@ -62,18 +71,14 @@ struct WindowTarget: Equatable, Sendable {
             return Candidate(owner: owner, number: number, layer: layer,
                 alpha: row[kCGWindowAlpha as String] as? Double ?? 1, bounds: rect,
                 title: row[kCGWindowName as String] as? String ?? "",
-                shareable: (row[kCGWindowSharingState as String] as? Int) != 0)
+                sharingState: row[kCGWindowSharingState as String] as? Int)
         }
         // Check eligibility after choosing the front window. A protected sheet
         // can never turn this into permission to capture the document behind it.
         guard let id = select(owner: pid, from: windows), let row = windows.first(where: { $0.number == id })
             else { return nil }
-        let appName = app.localizedName ?? "App"
-        let source = CaptureWindow(id: id, owner: pid, application: appName, title: row.title,
-                                   bundle: app.bundleIdentifier ?? "", frame: row.bounds, primary: true,
-                                   eligible: row.shareable && app.activationPolicy == .regular,
-                                   browser: CaptureWindow.browserOrUnknown(app))
-        return WindowTarget(owner: pid, number: id, application: appName, source: source)
+        return row.target(application: app.localizedName ?? "App", bundle: bundle,
+                          browser: browser, screenAccess: CGPreflightScreenCaptureAccess())
     }
 }
 
@@ -109,7 +114,7 @@ package struct WindowSnapshot: Equatable, Sendable, Identifiable {
         displays = []
     }
 
-    package enum Failure: Error, Equatable { case permission, unavailable, protected, capture }
+    package enum Failure: Error, Equatable { case permission, unavailable, protected, confirmWindow, capture }
 
     /// The window can be on a different display from the prompt. Use the capture
     /// filter's scale for the frame and leave fitting the preview to the view.
@@ -128,10 +133,15 @@ package struct WindowSnapshot: Equatable, Sendable, Identifiable {
     /// The owner starts the two independent reads together when it attaches this.
     static func capture(_ target: WindowTarget) async throws -> WindowSnapshot {
         try Task.checkCancellation()
+        return try prepare(target, accessibility: MacWindowReader.allowed, screen: CGPreflightScreenCaptureAccess())
+    }
+
+    static func prepare(_ target: WindowTarget, accessibility: Bool, screen: Bool) throws -> WindowSnapshot {
         guard let source = target.source, source.primary, source.owner == target.owner, source.id == target.number
             else { throw Failure.unavailable }
-        guard source.eligible, !source.protected else { throw Failure.protected }
-        guard MacWindowReader.allowed || CGPreflightScreenCaptureAccess() else { throw Failure.permission }
+        guard source.eligible, !source.protected || source.canConfirmRegularWindow else { throw Failure.protected }
+        guard accessibility || (screen && source.sharing == .available) else { throw Failure.permission }
+        if source.canConfirmRegularWindow { throw Failure.confirmWindow }
         return WindowSnapshot(source: source)
     }
 
@@ -140,17 +150,16 @@ package struct WindowSnapshot: Equatable, Sendable, Identifiable {
     @concurrent static func captureFrame(_ source: CaptureWindow) async throws -> Frame {
         try Task.checkCancellation()
         guard source.primary, source.eligible, !source.protected else { throw Failure.protected }
-        guard CGPreflightScreenCaptureAccess() else { throw Failure.permission }
+        guard source.sharing == .available, CGPreflightScreenCaptureAccess() else { throw Failure.permission }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         guard let window = content.windows.first(where: {
             $0.windowID == source.id && $0.owningApplication?.processID == source.owner &&
             $0.owningApplication?.bundleIdentifier == source.bundle && $0.isOnScreen && $0.windowLayer == 0
         }), window.frame.width > 0, window.frame.height > 0 else { throw Failure.unavailable }
-        let candidate = CaptureWindow(id: window.windowID, owner: source.owner, application: source.application,
-                                      title: window.title ?? "", bundle: source.bundle, frame: window.frame, primary: true)
-        guard !candidate.protected else { throw Failure.protected }
-        guard candidate == source else { throw Failure.unavailable }
+        let title = (window.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !CaptureWindow.privateTitle(title) else { throw Failure.protected }
+        guard title == source.title, window.frame == source.frame else { throw Failure.unavailable }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = configuration(windowSize: window.frame.size, pointPixelScale: filter.pointPixelScale)
         guard CGPreflightScreenCaptureAccess() else { throw Failure.permission }

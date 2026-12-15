@@ -156,6 +156,39 @@ final class WindowContextTests: XCTestCase {
         XCTAssertEqual(CaptureWindow.select(around: ordinary, stack: [ordinary, neighbor], displays: [desktop]), [ordinary])
     }
 
+    func testARegularWindowConfirmationIsBoundToOneExactPrimaryAndCannotOverrideProtection() throws {
+        let open = window(1, 0, 800, bundle: "com.apple.Safari")
+        let confirmed = try XCTUnwrap(open.confirmingRegularWindow())
+        XCTAssertFalse(confirmed.protected)
+        XCTAssertEqual(open.revalidated(for: confirmed), confirmed)
+        XCTAssertTrue(open.protected)
+        let tree = Tree()
+        tree.add(0, WindowElement(role: "AXWindow"), children: [1])
+        tree.add(1, WindowElement(role: "AXStaticText", bounds: .init(x: 10, y: 30, width: 125, height: 20)),
+                 value: "Sample document")
+        let readable = WindowOutline.read(window: confirmed.withTitle("Work"), source: tree, root: 0,
+                                          until: .now.advanced(by: .seconds(1)))
+        XCTAssertTrue(try XCTUnwrap(readable.context?.outline).contains("Sample document"))
+        let privateTitle = confirmed.withTitle("Private Browsing")
+        XCTAssertEqual(WindowOutline.read(window: privateTitle, source: tree, root: 0,
+                                          until: .now.advanced(by: .seconds(1))), .protected)
+        XCTAssertEqual(tree.requested, [1])
+        for changed in [window(1, 0, 800, app: 9, bundle: open.bundle),
+                        window(1, 0, 800, title: "Another tab", bundle: open.bundle),
+                        window(1, 0, 801, bundle: open.bundle),
+                        window(1, 0, 800, bundle: "org.mozilla.firefox")] {
+            XCTAssertTrue(changed.revalidated(for: confirmed).protected)
+        }
+        for locked in [window(2, 800, 600, bundle: open.bundle), privateTitle,
+                       window(1, 0, 800, title: "Incognito", bundle: open.bundle),
+                       window(1, 0, 800, bundle: open.bundle, eligible: false),
+                       window(1, 0, 800, bundle: "com.apple.Passwords"),
+                       window(1, 0, 800, bundle: "org.torproject.torbrowser")] {
+            XCTAssertNil(locked.confirmingRegularWindow())
+            XCTAssertTrue(locked.revalidated(for: confirmed).protected)
+        }
+    }
+
     func testMultilineSelectionAppearsOnceInItsFocusedEditorWithAVisibleParent() throws {
         let source = Tree()
         let box = CGRect(x: 50, y: 80, width: 400, height: 240)

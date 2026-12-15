@@ -234,7 +234,7 @@ final class DesktopPanelController: NSObject, NSWindowDelegate {
             // An unrecognized in-app surface must not fall through to some other app.
             layer.resourceTarget = layer.frontmostResource()
             let own = NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
-            let target = layer.resourceTarget == nil && !own ? WindowTarget.frontmost() : nil
+            let target = layer.resourceTarget == nil && !own ? layer.frontWindow() : nil
             layer.begin(command, target: target, from: origin)
         }
         show()

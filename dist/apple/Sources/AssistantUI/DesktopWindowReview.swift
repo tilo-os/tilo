@@ -229,8 +229,13 @@ struct DesktopWindowReview: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(explanation).desktopType(13, color: DesktopStyle.dim)
-                .fixedSize(horizontal: false, vertical: true).desktopStretch()
+            HStack(spacing: 10) {
+                Text(explanation).desktopType(13, color: DesktopStyle.dim)
+                    .fixedSize(horizontal: false, vertical: true).desktopStretch()
+                if context.needsScreenAccess {
+                    DesktopButton("Allow images…", .secondary, action: layer.allowImages)
+                }
+            }
             if context.needsAccess && !context.recognized {
                 HStack(spacing: 10) {
                     DesktopIcon("lock", 16)
@@ -264,7 +269,7 @@ struct DesktopWindowReview: View {
         }
         if context.needsAccess && context.image == nil { return "Paste text or describe the work in your message." }
         if context.needsAccess { return "Accessibility is off. Check the image for sensitive details before including it, or paste text instead." }
-        if context.needsScreenAccess { return "Screen Recording is off. You can share the window text below." }
+        if context.needsScreenAccess { return "Text only. To include an image, allow Screen Recording and use the shortcut again." }
         switch context.mode {
         case .image: return "Only the reviewed image area will be shared."
         case .window: return "Review the text below. The image stays on this Mac until you choose to include it."

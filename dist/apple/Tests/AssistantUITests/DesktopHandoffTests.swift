@@ -171,6 +171,62 @@ final class DesktopHandoffTests: XCTestCase {
         }
     }
 
+    func testAWebLinkHandlerNeedsAnExplicitFreshConfirmationBeforeAnyRead() async throws {
+        for scheme in [ColorScheme.light, .dark] {
+            let recorder = Recorder()
+            let (layer, source) = try await start(recorder)
+            layer.dismiss()
+            let row = WindowTarget.Candidate(owner: 11, number: 44, layer: 0, alpha: 1,
+                                             bounds: window.frame, title: "", sharingState: 0)
+            let editor = row.target(application: "T3 Code", bundle: "com.t3tools.t3code",
+                                    browser: true, screenAccess: false)
+            var front: WindowTarget? = editor
+            layer.frontWindow = { front }
+            layer.takeWindow = { try WindowSnapshot.prepare($0, accessibility: true, screen: false) }
+            layer.windowContext.captureFrame = { _ in XCTFail("No image grant"); throw CancellationError() }
+            let frame = CGRect(x: 0, y: 0, width: 640, height: 640)
+            let panel = HeldWindow.make(frame, [.borderless])
+            let drive = Drive(panel)
+            let host = NSHostingView(rootView: layer.surface(maximum: frame.size) { _ in }
+                .environment(\.colorScheme, scheme)
+                .frame(width: frame.width, height: frame.height))
+            panel.contentView = host
+            defer { layer.dismiss(); panel.contentView = nil; panel.close() }
+            layer.begin(.capture, target: editor)
+            await drive.until("the regular window choice") { drive.has("Review non-private window") }
+            let look = scheme == .light ? "light" : "dark"
+            drive.picture("mac-confirm-window-\(look)", of: host)
+            layer.submit()
+            XCTAssertNil(layer.snapshot)
+            XCTAssertNil(layer.handoff)
+            front = nil
+            drive.press("Review non-private window")
+            try await until { layer.captureFailure == .unavailable }
+            XCTAssertNil(layer.snapshot)
+            front = editor
+            layer.perform(.capture)
+            await drive.until("the original window choice") { drive.has("Review non-private window") }
+            drive.press("Review non-private window")
+            try await until { layer.canSubmit && layer.handoff != nil }
+            XCTAssertEqual(layer.windowContext.selected.first?.application, "T3 Code")
+            XCTAssertTrue(layer.handoff?.expanded == true)
+            layer.perform(.capture)
+            try await until { layer.captureFailure == .confirmWindow }
+            XCTAssertNil(layer.snapshot, "The previous confirmation must not apply twice")
+            layer.takeWindow = { try WindowSnapshot.prepare($0, accessibility: false, screen: false) }
+            layer.perform(.capture)
+            await drive.until("independent access choices") { drive.has("Allow text…") && drive.has("Allow images…") }
+            drive.picture("mac-window-access-\(look)", of: host)
+            XCTAssertFalse(drive.has("Review non-private window"))
+            drive.press("Continue without it")
+            XCTAssertNil(layer.snapshot)
+            XCTAssertTrue(layer.windowContext.selected.isEmpty)
+            XCTAssertTrue(source.items().isEmpty)
+            let sent = await recorder.requests
+            XCTAssertTrue(sent.isEmpty)
+        }
+    }
+
     func testExplicitPasteRequiresNoWindowPermissionAndNeverRestoresDeletedEvidence() async throws {
         let (layer, source) = try await start()
         let board = NSPasteboard.withUniqueName()
