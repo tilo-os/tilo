@@ -33,10 +33,12 @@ fn panel_height(s: session.Setup, large: Bool) -> Float {
         if large { 672.0 } else { 640.0 }
     } else if large {
         672.0
+    } else if s.step == "ready" {
+        432.0
     } else if s.step == "intro" {
         520.0
     } else {
-        // Restore, protection, backup, the recovery key, the formats offer and the hand-off hold
+        // Restore, protection, backup, the recovery key, and the formats offer hold
         // dense decisions and controls.
         560.0
     }
@@ -186,70 +188,80 @@ view setup(s: session.Setup) screen "Setup" {
     let scroll_choices = short and (s.step == "intro" or s.step == "existing")
     let full_screen = space.compact or short
     setup_card(s, full_screen, stage) {
-        // The guided page draws where the person is, the page under it that scrolls, and the
-        // ways forward that stay in view.
-        ui.GuidedPage(
-            stage: stage,
-            position: if s.step == "tour" {
-                "Step {s.tour} of 4"
-            } else {
-                "Step {step_number(s)} of {s.total_steps}"
-            },
-            progress: if s.step == "tour" {
-                s.tour.to_float() / 4.0
-            } else {
-                step_number(s).to_float() / s.total_steps.max(1).to_float()
-            },
-            progress_name: stage_described(s),
-            scroll_label: if s.step == "tour" { tour_stage(s) } else { stage_name(s) },
-            shows_bar: s.step != "backup",
-            reveals_focus: s.step == "backup",
-            fills_height: true,
-        ) {
-            // A form keeps the field Tab reaches in view; a page of explanation keeps its bar
-            // showing while there is more below.
-            body: {
-                ui.PageSlide(level: page_level(s)) {
-                    stack(gap: .section) {
-                        if s.progress_error != "" {
-                            ui.Banner(
-                                "Setup progress needs attention",
-                                message: s.progress_error,
-                                kind: .error,
-                            )
-                        }
-                        if s.step == "tour" {
-                            tour_page(s)
-                        } else if s.step == "intro" {
-                            intro_page(s)
-                        } else if s.step == "existing" {
-                            existing_page(s)
-                        } else if s.step == "nearby" {
-                            nearby_page(s, code)
-                        } else if s.step == "restore" {
-                            restore_page(s, backup_passphrase, path, picked)
-                        } else if s.step == "recovery-key" {
-                            recovery_key_page(s, words)
-                        } else if s.step == "protect" {
-                            protect_page(s)
-                        } else if s.step == "recovery-key-copy" {
-                            key_copy_page(s, first, second, third)
-                        } else if s.step == "backup" {
-                            backup_page(s, short, new_passphrase, confirmation)
-                        } else if s.step == "codecs" {
-                            codecs_page(s)
-                        } else {
-                            done_page(s, short)
-                        }
-                        if scroll_choices {
-                            footer(s, full_screen)
+        // The identity is ready. These choices are optional and have no remaining steps.
+        if s.step == "ready" {
+            ui.GuidedPage(
+                stage: stage_name(s),
+                scroll_label: stage_name(s),
+                shows_bar: true,
+                reveals_focus: true,
+                fills_height: true,
+            ) {
+                body: {
+                    done_page(s, short)
+                }
+                actions: {
+                    footer(s, full_screen)
+                }
+            }
+        } else {
+            // The guided page draws where the person is, the page under it that scrolls, and the
+            // ways forward that stay in view.
+            ui.GuidedPage(
+                stage: stage,
+                position: if s.step == "tour" {
+                    "Step {s.tour} of 4"
+                } else {
+                    "Step {step_number(s)} of {s.total_steps}"
+                },
+                progress: if s.step == "tour" {
+                    s.tour.to_float() / 4.0
+                } else {
+                    step_number(s).to_float() / s.total_steps.max(1).to_float()
+                },
+                progress_name: stage_described(s),
+                scroll_label: if s.step == "tour" { tour_stage(s) } else { stage_name(s) },
+                shows_bar: s.step != "backup",
+                reveals_focus: s.step == "backup",
+                fills_height: true,
+            ) {
+                // A form keeps the field Tab reaches in view; a page of explanation keeps its bar
+                // showing while there is more below.
+                body: {
+                    ui.PageSlide(level: page_level(s)) {
+                        stack(gap: .section) {
+                            progress_notice(s)
+                            if s.step == "tour" {
+                                tour_page(s)
+                            } else if s.step == "intro" {
+                                intro_page(s)
+                            } else if s.step == "existing" {
+                                existing_page(s)
+                            } else if s.step == "nearby" {
+                                nearby_page(s, code)
+                            } else if s.step == "restore" {
+                                restore_page(s, backup_passphrase, path, picked)
+                            } else if s.step == "recovery-key" {
+                                recovery_key_page(s, words)
+                            } else if s.step == "protect" {
+                                protect_page(s)
+                            } else if s.step == "recovery-key-copy" {
+                                key_copy_page(s, first, second, third)
+                            } else if s.step == "backup" {
+                                backup_page(s, short, new_passphrase, confirmation)
+                            } else if s.step == "codecs" {
+                                codecs_page(s)
+                            }
+                            if scroll_choices {
+                                footer(s, full_screen)
+                            }
                         }
                     }
                 }
-            }
-            actions: {
-                if not scroll_choices {
-                    footer(s, full_screen)
+                actions: {
+                    if not scroll_choices {
+                        footer(s, full_screen)
+                    }
                 }
             }
         }
@@ -276,7 +288,8 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
                 content
             }
         } else {
-            let width = (space.width * space.rem - 2.0 * gutter()).min(panel_width()).max(0.0)
+            let measure = if s.step == "ready" { 528.0 } else { panel_width() }
+            let width = (space.width * space.rem - 2.0 * gutter()).min(measure).max(0.0)
             let height = (space.height * space.rem - 2.0 * gutter())
                 .min(panel_height(s, space.rem > 16.0))
                 .max(0.0)
@@ -815,21 +828,30 @@ view codecs_page(s: session.Setup) {
     }
 }
 
+view progress_notice(s: session.Setup) {
+    if s.progress_error != "" {
+        ui.Banner("Setup progress needs attention", message: s.progress_error, kind: .error)
+    }
+}
+
 /// The hand-off: the identity is ready, or this device joined someone's.
 view done_page(s: session.Setup, short: Bool) {
     stack(gap: .section) {
-        if s.joined {
-            page_title(
-                if s.joined_label != "" and s.joined_person != "" {
-                    "{s.joined_label} is now one of {s.joined_person}’s devices."
-                } else { "Device added" },
-            )
-        } else if not short {
-            page_title("Welcome to Tilo")
-            paragraph("Use one identity to open your workspaces on every Tilo device.")
+        progress_notice(s)
+        stack(gap: .group) {
+            page_title("Make Tilo yours")
+            if s.joined {
+                paragraph(
+                    if s.joined_label != "" and s.joined_person != "" {
+                        "{s.joined_label} is now one of {s.joined_person}’s devices."
+                    } else { "Device added" },
+                )
+            } else if not short {
+                paragraph("Use one identity to open your workspaces on every Tilo device.")
+            }
         }
         // The migration engine can offer browsers and accounts even when no old disk was found.
-        ui.Section(title: "Make Tilo yours") {
+        ui.Section {
             ui.ListRow(
                 if s.old_system != "" {
                     "Bring your things from {s.old_system}"
