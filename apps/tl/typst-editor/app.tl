@@ -614,7 +614,8 @@ view page_sheet(
     to: State<Option<List<Float>>>,
 ) {
     let index = (d.pages.index_of(p) ?? 0) + 1
-    let width = if p.picture_width > 0 { p.picture_width.to_float() } else { 600.0 } * 1dp
+    let drawn = if p.picture_width > 0 { p.picture_width.to_float() } else { 600.0 }
+    let width = drawn * 1dp
     stack(gap: .related, max: width) {
         if p.picture == "" {
             ui.Skeleton(.media, aspect: .portrait)
@@ -633,8 +634,8 @@ view page_sheet(
                     selection_shapes(from, to),
                     meaning: .decoration,
                     label: "Page {index}, its words",
-                    max: width,
-                    aspect: p.width / p.height,
+                    width: drawn,
+                    height: drawn * (p.height / p.width),
                 ) {
                     on press_at(at: List<Float>): set(from, .some(at))
                         .then(set(to, .none))

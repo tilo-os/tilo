@@ -11,6 +11,8 @@ mod cases {
     use tilolang_runtime::{InvokeOutcome, ResourceRef, Runtime, Value, ViewInstance};
 
     const SOURCE: &str = include_str!("../../../../apps/tl/typst-editor/app.tl");
+    #[cfg(target_os = "linux")]
+    const IDS: &str = include_str!("../../../../apps/tl/typst-editor/app.ids");
 
     /// The PDF the engine typesets every document into.
     const TYPESET: &[u8] = b"%PDF-1.7 a document";
@@ -729,5 +731,212 @@ mod cases {
                 overlays.len()
             );
         }
+    }
+
+    /// Every widget the window lays out of `kind`, by its box, tallest first.
+    #[cfg(target_os = "linux")]
+    fn boxes_of(harness: &ui::headless::Driver, kind: &str) -> Vec<(f64, f64, f64, f64)> {
+        let mut boxes: Vec<(f64, f64, f64, f64)> = harness
+            .inspection()
+            .root
+            .nodes()
+            .into_iter()
+            .filter(|node| node.widget == kind && node.rect[2] > 0.0 && node.rect[3] > 0.0)
+            .map(|node| {
+                let [x, y, w, h] = node.rect;
+                (x, y, x + w, y + h)
+            })
+            .collect();
+        boxes.sort_by(|a, b| (b.3 - b.1).total_cmp(&(a.3 - a.1)));
+        boxes
+    }
+
+    /// What the window lays out, for a box it did not find: each widget with a box of its own.
+    #[cfg(target_os = "linux")]
+    fn laid_out(harness: &ui::headless::Driver) -> String {
+        harness
+            .inspection()
+            .root
+            .nodes()
+            .into_iter()
+            .filter(|node| node.rect[2] > 0.0 && node.rect[3] > 0.0)
+            .map(|node| format!("{} {:?}", node.widget, node.rect))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The box the first page is drawn in, as the window lays it out: the tallest picture.
+    #[cfg(target_os = "linux")]
+    fn page_box(harness: &ui::headless::Driver) -> (f64, f64, f64, f64) {
+        boxes_of(harness, "Image")
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("the window draws the page: {}", laid_out(harness)))
+    }
+
+    /// The box the first page's words are selected in, as the window lays it out.
+    #[cfg(target_os = "linux")]
+    fn words_box(harness: &ui::headless::Driver) -> (f64, f64, f64, f64) {
+        boxes_of(harness, "Drawing")
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("the window draws the words' box: {}", laid_out(harness)))
+    }
+
+    /// A wide window on one page, with the real window's layout: the document made through the
+    /// app's own action, drawn, and shown alone (`alone`) or beside its source.
+    #[cfg(target_os = "linux")]
+    fn laid_out_window(
+        alone: bool,
+    ) -> (
+        tilolang_tilo::instance::Instance,
+        ui::headless::Driver,
+        ResourceRef,
+    ) {
+        use tilolang_runtime::Actor;
+        use tilolang_tilo::host::RootView;
+        use tilolang_tilo::instance::{Config, Instance, Mode};
+        use tilolang_tilo::names::Installed;
+
+        const APP: &str = "so.tilo.typst-editor";
+        const WINDOW: (u32, u32) = (1280, 800);
+        const EXCHANGES: usize = 16;
+
+        let engine = Engine::default();
+        let files = Files::default();
+        let (app_end, window_end) = tilo_render_protocol::patch::local::pair();
+        let mut instance = Instance::new(
+            Config {
+                app: APP.to_owned(),
+                me: "ada".into(),
+                mode: Mode::Live,
+                device: None,
+                store: tilolang_tilo::resources::ResourceStore::in_memory(),
+                root: RootView::default(),
+                sink: None,
+                link_home: None,
+            },
+            Rc::new(
+                StaticPlatform::with_loader(move |host| {
+                    host.runtime()
+                        .set_engine(DeviceEngine::new(engine.clone(), &files));
+                    host.load_builtin(SOURCE, IDS).expect("the Typst package");
+                    0
+                })
+                .with_now("2026-12-15T09:00:00Z"),
+            ),
+            Rc::new(Installed),
+            Box::new(app_end),
+        );
+        instance.sync();
+        let ada = Actor::from(tilolang_runtime::ids::MemberId::person("ada"));
+        let host = instance.host().expect("the window opened");
+        let id = |name: &str| {
+            host.package(APP)
+                .expect("the Typst package")
+                .meta
+                .actions
+                .iter()
+                .find(|action| action.name == name)
+                .unwrap_or_else(|| panic!("the app declares {name}"))
+                .id
+                .clone()
+        };
+        let call = |action: &str, args: Vec<Value>| match host
+            .runtime()
+            .invoke_action(&ada, (action, args))
+            .unwrap_or_else(|why| panic!("{action}: {why}"))
+        {
+            InvokeOutcome::Done(value) => value,
+            other => panic!("{action} is done: {other:?}"),
+        };
+        let root = host.root_of(APP).expect("the app's root");
+        let Value::Ref(made) = call(&id("new_document"), vec![Value::resource(&root)]) else {
+            panic!("a new document is made");
+        };
+        let d = Rc::unwrap_or_clone(made.target);
+        // What the person's press made opens: the document's page window.
+        instance.opens_what_it_made(tilolang_tilo::naming::resource_id(APP, &d.id_string()));
+        instance.show_ran();
+        let next = id("draw_next");
+        call(&next, vec![Value::resource(&d)]);
+        call(&next, vec![Value::resource(&d)]);
+        if alone {
+            let preview = id("preview_view");
+            call(&preview, vec![Value::resource(&d)]);
+        }
+        instance.sync();
+        let window = tilo_app_window::AppWindow::new(Box::new(window_end), Vec::new());
+        let mut theme = tilo_ui_base::Theme::light();
+        theme.reduce_motion = true;
+        let mut harness =
+            ui::headless::Driver::new_with_theme(ui::State::new(), Box::new(window), WINDOW, theme);
+        harness.send(&ui::winit::event::WindowEvent::Focused(true));
+        harness.present_in_window_bar();
+        harness.host_window_controls();
+        crate::common::exchange_driver(&mut instance, &mut harness, EXCHANGES);
+        (instance, harness, d)
+    }
+
+    /// The window lays the page out at the page's own shape: a wide window on the page alone
+    /// draws a page, not a 48 px bar, and the page stands inside the column it is drawn in.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_in_a_wide_window_keeps_the_pages_shape() {
+        let (instance, harness, d) = laid_out_window(true);
+        let host = instance.host().expect("the window");
+        let pages = match host
+            .runtime()
+            .read(&d, "pages")
+            .expect("the document's pages")
+        {
+            Value::List(pages) => pages,
+            other => panic!("the document's pages read as {other:?}"),
+        };
+        let Some(Value::Ref(page)) = pages.first() else {
+            panic!("the document lays out a page");
+        };
+        let height = match host
+            .runtime()
+            .read(&page.target, "height")
+            .expect("its height")
+        {
+            Value::Float(height) => height,
+            other => panic!("a page's height reads as {other:?}"),
+        };
+        let width = match host
+            .runtime()
+            .read(&page.target, "width")
+            .expect("its width")
+        {
+            Value::Float(width) => width,
+            other => panic!("a page's width reads as {other:?}"),
+        };
+        let (x0, y0, x1, y1) = page_box(&harness);
+        assert!(
+            y1 - y0 > 48.0 + 1.0,
+            "the page is drawn as a page, taller than the 48 px a sheet holding only a drawing \
+             without a height takes: {}",
+            laid_out(&harness)
+        );
+        assert!(
+            ((y1 - y0) - (x1 - x0) * (height / width)).abs() < 1.0,
+            "the page keeps its shape {height}/{width}: {}",
+            laid_out(&harness)
+        );
+        assert!(
+            x0 >= 0.0 && x1 <= 1280.0,
+            "at the default zoom the page stands inside its column: {}",
+            laid_out(&harness)
+        );
+        let (wx0, wy0, wx1, wy1) = words_box(&harness);
+        assert!(
+            (wx0 - x0).abs() < 1.0
+                && (wy0 - y0).abs() < 1.0
+                && (wx1 - x1).abs() < 1.0
+                && (wy1 - y1).abs() < 1.0,
+            "the words are selected in the box the page is drawn in: {}",
+            laid_out(&harness)
+        );
     }
 }
