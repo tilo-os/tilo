@@ -1175,6 +1175,31 @@ impl Layout {
         }
     }
 
+    /// A companion is another published view of the same resource. Reopening
+    /// one focuses that exact view in the workspace in front.
+    fn companion_place(&self, resource: &str, view: &str) -> Result<Option<u64>, String> {
+        if !self
+            .catalog
+            .borrow()
+            .get(resource)
+            .is_some_and(|target| target.views.iter().any(|name| name == view))
+        {
+            return Err(format!("No view named {view} is available for {resource}"));
+        }
+        let records = self.window_resources();
+        Ok(self.handle.read(|tree| {
+            tree.active_workspace()?
+                .strips
+                .iter()
+                .flat_map(|row| &row.window_groups)
+                .flat_map(|group| &group.tabs)
+                .find(|tab| {
+                    tab.view == view && records.get(&tab.id).is_some_and(|id| id == resource)
+                })
+                .map(|tab| tab.id)
+        }))
+    }
+
     /// The system's `open` (`docs/designs/app-language/one-app-model.md` §3): stand `resource`
     /// with its view `view` (empty for its primary one) beside the place that shows `beside`'s
     /// resource — the turn that asked, by its [`turn_key`], or its conversation — or beside the
@@ -1193,30 +1218,8 @@ impl Layout {
         view: &str,
         beside: &str,
     ) -> Result<Option<u64>, String> {
-        // Two named views of the same resource can stand together. Reopening a
-        // companion focuses that exact view. Ordinary opens still reuse the root.
-        let companion = resource == beside && !view.is_empty();
-        let existing = if companion {
-            if !self
-                .catalog
-                .borrow()
-                .get(resource)
-                .is_some_and(|target| target.views.iter().any(|name| name == view))
-            {
-                return Err(format!("No view named {view} is available for {resource}"));
-            }
-            let records = self.window_resources();
-            self.handle.read(|tree| {
-                tree.active_workspace()?
-                    .strips
-                    .iter()
-                    .flat_map(|row| &row.window_groups)
-                    .flat_map(|group| &group.tabs)
-                    .find(|tab| {
-                        tab.view == view && records.get(&tab.id).is_some_and(|id| id == resource)
-                    })
-                    .map(|tab| tab.id)
-            })
+        let existing = if resource == beside && !view.is_empty() {
+            self.companion_place(resource, view)?
         } else {
             self.place_of_root(resource)
         };
