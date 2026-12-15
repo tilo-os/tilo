@@ -278,7 +278,7 @@ fn an_agent_missing_from_membership_is_not_an_invitation_to_create_another() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    assert_shows(&mut open, "No open tasks");
+    assert_shows(&mut open, "Give Assistant a first task");
     // Agent membership comes from policy, independently of the roster reading.
     let mut members = ada.host.runtime().member_policy();
     members.retain(|member| member.who() != assistant());
@@ -294,12 +294,43 @@ fn an_agent_missing_from_membership_is_not_an_invitation_to_create_another() {
 }
 
 #[test]
+fn the_setup_checklist_is_opt_in_and_stays_dismissed_after_completion() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    let tasks = ada.host.root_of("so.tilo.tasks").unwrap();
+    assert_eq!(ada.read(&tasks, "items"), Value::List(vec![]));
+    let plan = shown(&mut open)
+        .into_iter()
+        .find(|line| line.starts_with("Draft a Tilo setup checklist"))
+        .unwrap();
+    let offer = key_of(&open, "ui.EmptyState");
+    open.fire(&offer, "act").unwrap();
+    open.poll_patches().unwrap();
+    let Value::List(items) = ada.read(&tasks, "items") else {
+        panic!("task list")
+    };
+    assert_eq!(items.len(), 1);
+    let task = target(&items[0]);
+    assert_eq!(ada.read(&task, "title"), Value::text(plan));
+    assert_eq!(
+        ada.read(&task, "assignee"),
+        Value::some(Value::Actor(assistant()))
+    );
+    ada.call("so.tilo.tasks", "check", items);
+    ada.commit();
+    let mut reopened = window(&ada);
+    assert_shows(&mut reopened, "No open tasks");
+}
+
+#[test]
 fn assignments_are_independent_tasks_and_follow_changes_outside_assistant() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    assert_shows(&mut open, "No open tasks");
+    assert_shows(&mut open, "Give Assistant a first task");
     for title in ["Review launch notes", "Check the invoice"] {
         let input = key_of(&open, "ui.TextInput");
         open.edit(&input, &Value::text(title)).unwrap();
