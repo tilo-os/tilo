@@ -600,10 +600,15 @@ fn device_answers(
         }
     });
     let apply = {
-        let workspaces = workspaces.clone();
+        // The grants keep both callbacks. Neither may keep the old
+        // workspace store and its endpoint alive after a device stops.
+        let workspaces = workspaces.downgrade();
+        let runtime = tilo_rt::part().handle().clone();
         move |action: tilo_resource::Invoke<DeviceAnswers>| {
-            let workspaces = workspaces.clone();
-            tilo_rt::part().spawn(async move {
+            let Some(workspaces) = workspaces.upgrade().filter(|held| !held.stopped()) else {
+                return;
+            };
+            runtime.spawn(async move {
                 let applied =
                     person_workspace::apply_when_held(&workspaces, DEVICE_ANSWERS, action).await;
                 if let Err(error) = applied {
@@ -5124,7 +5129,7 @@ fn shell_services(
     }
     // While no shell is linked, no Tilo session draws a tilolang app's window: the daemon opens it.
     #[cfg(target_os = "linux")]
-    parts.apps.see_shells(Arc::clone(parts.shell_links));
+    parts.apps.see_shells(parts.shell_links);
     services.shell = Some(Arc::new(super::shell::services(
         parts.workspaces,
         parts.shell_links,
@@ -5301,12 +5306,12 @@ fn shell_processes(
         // What each window's process serves as `workspace.content`: the limits this device's
         // person reads and the refusals they read, from the workspace service the daemon holds.
         let content: Arc<dyn super::processes::ContentOf> =
-            Arc::new(DeviceContent(workspaces.copies().clone()));
+            Arc::new(DeviceContent(workspaces.copies().downgrade()));
         processes.read_content_from(content);
         follow_content_changes(&processes, workspaces.copies());
         processes.decide_verdicts_with(Arc::new(DeviceVerdicts {
-            workspaces: workspaces.copies().clone(),
-            apps: Arc::clone(apps),
+            workspaces: workspaces.copies().downgrade(),
+            apps: Arc::downgrade(apps),
         }));
         // What a session handed over ends with it: a process serves one seat's windows, and a
         // launch after that seat's session ends starts a process of its own.
@@ -5330,7 +5335,7 @@ fn shell_processes(
 /// What a workspace serves as its content root to this device's person: its owners' limits on
 /// what members post there and the refusals the person reads, read from the workspace service.
 #[cfg(target_os = "linux")]
-struct DeviceContent(tilo_workspace_service::workspaces::Workspaces);
+struct DeviceContent(tilo_workspace_service::workspaces::WeakWorkspaces);
 
 #[cfg(target_os = "linux")]
 impl super::processes::ContentOf for DeviceContent {
@@ -5338,6 +5343,7 @@ impl super::processes::ContentOf for DeviceContent {
         let workspaces = self.0.clone();
         let workspace = workspace.to_owned();
         Box::pin(async move {
+            let workspaces = workspaces.upgrade()?;
             let reader = workspaces.device_person();
             let reading = workspaces.content_reading(&workspace, reader).await;
             serde_json::to_string(&reading).ok()
@@ -5345,22 +5351,32 @@ impl super::processes::ContentOf for DeviceContent {
     }
 }
 
-/// What this device says of an app's declared actions, for the person at a window of it.
+/// The app registry owns the processes that ask for these decisions.
+/// Keeping it here too would hold the old device and its sockets open.
 #[cfg(target_os = "linux")]
 struct DeviceVerdicts {
-    workspaces: tilo_workspace_service::workspaces::Workspaces,
-    apps: Arc<apps::Apps>,
+    workspaces: tilo_workspace_service::workspaces::WeakWorkspaces,
+    apps: std::sync::Weak<apps::Apps>,
 }
 
 #[cfg(target_os = "linux")]
 impl super::processes::VerdictsOf for DeviceVerdicts {
-    fn declared(&self, workspace: &str, person: &str, app: &str, uses: &[&str]) -> String {
-        let decisions =
-            super::shown::declared(&self.workspaces, &self.apps, person, workspace, (app, uses));
+    fn declared(
+        &self,
+        workspace: &str,
+        person: &str,
+        app: &str,
+        uses: &[&str],
+    ) -> io::Result<String> {
+        let stopped =
+            || io::Error::other("this device stopped before it could check the app's actions");
+        let workspaces = self.workspaces.upgrade().ok_or_else(stopped)?;
+        let apps = self.apps.upgrade().ok_or_else(stopped)?;
+        let decisions = super::shown::declared(&workspaces, &apps, person, workspace, (app, uses));
         if decisions.is_empty() {
-            return String::new();
+            return Ok(String::new());
         }
-        serde_json::to_string(&decisions).unwrap_or_default()
+        serde_json::to_string(&decisions).map_err(io::Error::other)
     }
 }
 

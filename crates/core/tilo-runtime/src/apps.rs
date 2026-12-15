@@ -222,7 +222,7 @@ pub struct Apps {
     /// The person's shell links, once the device serves shells: while one stands, a Tilo session
     /// draws a tilolang app's window, else this daemon opens it on the person's display.
     #[cfg(target_os = "linux")]
-    shells: OnceLock<Arc<tilo_app_host::shell::ShellLinks>>,
+    shells: OnceLock<std::sync::Weak<tilo_app_host::shell::ShellLinks>>,
     /// The launches ordered of the seat's shell that it has not taken yet.
     orders: Arc<executor::SeatOrders>,
     /// Every launch this daemon decided, by ticket: what a connection is admitted as.
@@ -489,8 +489,9 @@ impl Apps {
 
     /// Read whether a Tilo session runs from `shells` from now on: the device's shell links.
     #[cfg(target_os = "linux")]
-    pub(crate) fn see_shells(&self, shells: Arc<tilo_app_host::shell::ShellLinks>) {
-        let _ = self.shells.set(shells);
+    pub(crate) fn see_shells(&self, shells: &Arc<tilo_app_host::shell::ShellLinks>) {
+        // The shell's launch callbacks already own the app registry.
+        let _ = self.shells.set(Arc::downgrade(shells));
     }
 
     /// Sign each press of the person at a window this daemon opens with `signs` from now on.
@@ -1716,7 +1717,16 @@ impl Apps {
     /// person's Wayland display ([`linux::launch`]), and watches it.
     #[cfg(target_os = "linux")]
     fn start_tilolang_window(&self, app: &str, workspace: &str) -> Result<(), String> {
-        if self.shells.get().is_some_and(|shells| shells.any_live()) {
+        let shells = self
+            .shells
+            .get()
+            .map(|links| {
+                links
+                    .upgrade()
+                    .ok_or_else(|| "the device stopped serving windows".to_owned())
+            })
+            .transpose()?;
+        if shells.is_some_and(|shells| shells.any_live()) {
             let started = self.instances.start_window(
                 app,
                 workspace,

@@ -61,8 +61,9 @@ pub struct DeviceJobs {
     /// part that serves it, and let go of as that part ends ([`Self::let_go`]), since it reaches
     /// the part's broker back.
     effects: std::sync::RwLock<Option<Arc<dyn JobEffects>>>,
-    /// The processes that run the jobs, bound by the daemon: what a cancelled job is told.
-    processes: OnceLock<Arc<dyn JobProcesses>>,
+    /// Processes keep this job table. A cancellation can reach a running
+    /// process without keeping the whole device alive after shutdown.
+    processes: OnceLock<std::sync::Weak<dyn JobProcesses>>,
 }
 
 /// One job as it stands, and the counter a reader following it wakes on.
@@ -186,7 +187,7 @@ impl DeviceJobs {
     }
 
     /// The processes that run the jobs, bound by the daemon: what a cancelled job is told.
-    pub fn serve_processes(&self, processes: Arc<dyn JobProcesses>) {
+    pub fn serve_processes(&self, processes: std::sync::Weak<dyn JobProcesses>) {
         let _ = self.processes.set(processes);
     }
 
@@ -390,7 +391,7 @@ impl DeviceJobs {
             drop(records);
             (ended, running)
         };
-        if let Some(processes) = self.processes.get() {
+        if let Some(processes) = self.processes.get().and_then(std::sync::Weak::upgrade) {
             for (process, job) in &processes_running {
                 processes.cancel(process, job);
             }

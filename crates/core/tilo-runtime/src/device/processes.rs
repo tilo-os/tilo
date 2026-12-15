@@ -467,7 +467,13 @@ pub(crate) trait ContentOf: Send + Sync {
 pub(crate) trait VerdictsOf: Send + Sync {
     /// The decisions of `app`'s declared actions for `person` in `workspace` now, and of anything
     /// of each app in `uses` (the packages it uses that are installed as apps).
-    fn declared(&self, workspace: &str, person: &str, app: &str, uses: &[&str]) -> String;
+    fn declared(
+        &self,
+        workspace: &str,
+        person: &str,
+        app: &str,
+        uses: &[&str],
+    ) -> std::io::Result<String>;
 }
 
 /// The tilolang processes this device runs, by workspace, app and runtimes.
@@ -684,7 +690,8 @@ impl Processes {
     /// reports is written there as the device's record, and a job cancelled there is told to the
     /// process that runs it.
     pub fn serving_jobs(self: &Arc<Self>, jobs: Arc<super::jobs::DeviceJobs>) -> Arc<Self> {
-        jobs.serve_processes(Arc::clone(self) as Arc<dyn super::jobs::JobProcesses>);
+        let running = Arc::downgrade(self);
+        jobs.serve_processes(running);
         let _ = self.jobs.set(jobs);
         Arc::clone(self)
     }
@@ -1412,10 +1419,12 @@ impl Processes {
         instance: &Instance,
         installed: &std::collections::BTreeMap<String, String>,
     ) -> std::io::Result<(u64, Option<Descriptor>)> {
-        let verdicts = self.verdicts_of.get().map_or_else(String::new, |verdicts| {
-            let uses: Vec<&str> = installed.keys().map(String::as_str).collect();
-            verdicts.declared(&instance.workspace, &instance.person, &instance.app, &uses)
-        });
+        let Some(decisions) = self.verdicts_of.get() else {
+            return Ok((0, None));
+        };
+        let uses: Vec<&str> = installed.keys().map(String::as_str).collect();
+        let verdicts =
+            decisions.declared(&instance.workspace, &instance.person, &instance.app, &uses)?;
         if verdicts.is_empty() {
             return Ok((0, None));
         }
@@ -3059,6 +3068,18 @@ mod tests {
             no_launcher(),
             Box::new(|_, _, _| Err("no package store here".to_owned())),
         )
+    }
+
+    #[test]
+    fn a_device_job_reader_does_not_keep_its_processes_alive() {
+        let data = tempfile::tempdir().unwrap();
+        let running = processes(data.path().to_owned());
+        let jobs = crate::device::jobs::DeviceJobs::new([4; 32]);
+        running.serving_jobs(Arc::clone(&jobs));
+        let previous = Arc::downgrade(&running);
+        drop(running);
+        assert!(previous.upgrade().is_none());
+        assert_eq!(jobs.cancel_invocation("already ended"), 0);
     }
 
     /// A run that holds an app's connection for its holder keeps the line its device attested it

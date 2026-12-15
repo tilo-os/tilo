@@ -2034,12 +2034,19 @@ fn stopping_a_part_frees_what_it_served() {
         .expect("the person's services run");
     let services = running.services(Duration::from_secs(120)).unwrap();
     let workspaces = Arc::downgrade(services.serving());
+    let copies = services.serving().copies().downgrade();
+    let processes = services
+        .apps()
+        .processes()
+        .ok()
+        .map(|running| Arc::downgrade(&running));
     let endpoint = services.serving().endpoint();
     assert!(
         endpoint.bound_sockets().iter().any(|at| at.port() == port),
         "the part that serves bound {:?}, not the port {port} this computer names",
         endpoint.bound_sockets()
     );
+    drop(endpoint);
     // A thread working for the part outside its runtime, as host search's does: it keeps the
     // workspaces, hears the part end, and finishes the call into the part it was making then,
     // on the part's runtime, before it lets go.
@@ -2059,6 +2066,14 @@ fn stopping_a_part_frees_what_it_served() {
         alive, 0,
         "the stop returned while the part's workspaces were still alive: {alive} references"
     );
+    assert!(
+        copies.upgrade().is_none(),
+        "the old workspace store still holds this device's endpoint"
+    );
+    assert!(
+        processes.is_none_or(|running| running.upgrade().is_none()),
+        "the part's process registry survived the stop"
+    );
     let panics = panicked
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2075,7 +2090,11 @@ fn stopping_a_part_frees_what_it_served() {
         0,
         "the stopped part's runtime still runs tasks it spawned"
     );
-    drop(endpoint);
+    assert_endpoint_rebinds(port);
+    drop(environment);
+}
+
+fn assert_endpoint_rebinds(port: u16) {
     let bound = tilo_rt::app().block_on(async {
         iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(iroh::SecretKey::from_bytes(&[0x42; 32]))
@@ -2088,7 +2107,6 @@ fn stopping_a_part_frees_what_it_served() {
         bound.is_ok(),
         "the port the stopped part was reached at is still taken: {bound:?}"
     );
-    drop(environment);
 }
 
 const STARTS_AGAIN_TEST: &str =
