@@ -263,7 +263,7 @@ fi
   || die "no RPMS_REF — publish set-<fingerprint> via snapshot-rpms or follow os/docs/rpm-snapshot-packaging.md"
 # The env-runtime environment image the system app store ships, resolved the
 # way CI resolves it (by the fingerprint of os/Containerfile.env-runtime). An
-# explicit ENV_RUNTIME_REF wins; with none published yet the image ships none.
+# explicit ENV_RUNTIME_REF wins. Release payloads need an offline shell.
 if [ -z "${ENV_RUNTIME_REF:-}" ] && [ -n "${TILO_LAYER_TARGET:-}" ] \
   && ! grep -Fq 'FROM ${ENV_RUNTIME_REF}' "${TILO_CONTAINERFILE:-}"; then
   # One layer action whose piece builds nothing from it doesn't ask the registry for it: an
@@ -273,6 +273,8 @@ elif [ -z "${ENV_RUNTIME_REF:-}" ] && [ "${TILO_SKIP_BUILD:-0}" != 1 ]; then
   if ! ENV_RUNTIME_REF="$("$TILO_OS_DIR/dev/resolve-env-runtime.sh")"; then
     "$TILO_OS_DIR/dev/resolve-env-runtime.sh" --exists \
       && die "the published env-runtime does not verify"
+    [ "${TILO_OS_FLAVOUR:-dev}" != release ] \
+      || die "release images require an offline shell: publish release-env-runtime for this revision first"
     warn "no env-runtime published for os/Containerfile.env-runtime: this image ships none"
     ENV_RUNTIME_REF=scratch
   fi

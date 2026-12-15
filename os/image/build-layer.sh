@@ -427,6 +427,8 @@ cmd_image() {
   if [[ $flavour == dev ]]; then
     printf '{"secret_key_hex":"%s"}\n' "$dev_owner_secret" > "$scratch/publisher.json"
     layer_args+=(--secret "id=publisher_identity,src=$scratch/publisher.json")
+  elif [[ $name == payload ]]; then
+    layer_args+=(--build-arg TILO_REQUIRE_ENV_RUNTIME=1)
   fi
   for target in $(layer_field "$name" targets); do
     image=localhost/tilo-image:$name-$target

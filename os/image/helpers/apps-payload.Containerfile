@@ -268,6 +268,7 @@ RUN --mount=type=secret,id=publisher_identity \
 
 # Buildah leaves the env-runtime mount out of the layer cache key; this ARG keys it on ENV_RUNTIME_REF.
 ARG ENV_RUNTIME_REF
+ARG TILO_REQUIRE_ENV_RUNTIME=0
 # The env-runtime environment image joins the apps in the read-only store, so
 # the first environment opens offline. It takes the path every image takes on
 # a device (`app image add`); see os/scripts/install-env-runtime.sh.

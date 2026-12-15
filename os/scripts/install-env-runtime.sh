@@ -20,8 +20,7 @@
 # its signature, its publisher and its tree are checked exactly as on a
 # device. A SOURCE without a runtime for this architecture (a build with no
 # runtime published yet, ENV_RUNTIME_REF=scratch) is reported and skipped
-# unless TILO_REQUIRE_ENV_RUNTIME=1; environments then fetch the runtime from
-# the registry on first use.
+# only in optional builds. Release payloads set TILO_REQUIRE_ENV_RUNTIME=1.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -39,7 +38,7 @@ tapp="$source_dir/env-runtime-$arch.tapp"
 if [ ! -f "$tapp" ]; then
     [ "${TILO_REQUIRE_ENV_RUNTIME:-0}" != 1 ] \
         || die "no env-runtime for $arch in $source_dir"
-    msg "warning: no published env-runtime for $arch; environments fetch it on first use"
+    msg "warning: no published env-runtime for $arch; offline environments will be unavailable"
     exit 0
 fi
 [ -x "$install_bin" ] || die "$install_bin not found or not executable"
