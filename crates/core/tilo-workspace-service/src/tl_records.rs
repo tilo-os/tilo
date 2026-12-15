@@ -251,6 +251,10 @@ pub trait Records: Send + Sync {
 
     /// Serve the records of every app built into the build on `workspaces`, from now on.
     fn serve(&self, workspaces: &Workspaces);
+
+    /// Release any cached readings of stores that have stopped. Providers
+    /// that open each reading for one request have nothing to release.
+    fn release_stopped(&self) {}
 }
 
 /// A moment one of an app's triggers lands on this device (`at r.when on r.device`): what the
@@ -372,6 +376,12 @@ pub struct Record {
 }
 
 impl Record {
+    /// Which service holds this reading and when its store stops serving.
+    #[must_use]
+    pub fn stops_changed(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.workspaces.stops_changed()
+    }
+
     /// The person the record reads as.
     #[must_use]
     pub fn reader(&self) -> &str {

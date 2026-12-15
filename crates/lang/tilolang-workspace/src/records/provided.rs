@@ -1767,6 +1767,55 @@ action ran(b: Bridge, at: Text) {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_cached_record_lets_go_of_its_stopped_store_while_another_stays_readable() {
+        let language = crate::host();
+        let open = |path: std::path::PathBuf| {
+            let language = language.clone();
+            async move {
+                let (key, owner) = hosting_device();
+                let server = test_host(&path, &key, &owner).await;
+                let workspaces = server.workspaces();
+                workspaces.provide_tilolang(language).unwrap();
+                tilo_app_host::test_support::decide_record_reads(workspaces);
+                let workspace = workspaces.create("Reading").await.unwrap().workspace;
+                let person = hex::encode(owner.user_public_key);
+                let tasks = tasks_with_a_task(workspaces, &workspace, &person).await;
+                let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+                    .in_workspace(workspace);
+                assert!(
+                    !page_of(&tasks, &caller, CatalogueQuery::default())
+                        .await
+                        .rows
+                        .is_empty()
+                );
+                (server, tasks, caller)
+            }
+        };
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let (one, tasks, _) = open(first.path().to_owned()).await;
+        let (other, live, caller) = open(second.path().to_owned()).await;
+        let previous = one.workspaces().downgrade();
+        drop(tasks);
+        one.shutdown().await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while previous.upgrade().is_some() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("an idle reader kept the stopped store");
+        assert!(
+            !page_of(&live, &caller, CatalogueQuery::default())
+                .await
+                .rows
+                .is_empty()
+        );
+        drop(live);
+        other.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_bounded_independent_assignment_has_one_task_and_a_readable_worker_receipt() {
         use serde_json::{Value, json};
         use tilo_actions::remote::RemoteActionTarget;

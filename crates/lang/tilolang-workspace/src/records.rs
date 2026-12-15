@@ -1219,6 +1219,10 @@ impl Records for crate::Service {
         provided::register(workspaces);
     }
 
+    fn release_stopped(&self) {
+        self.kept.release_stopped();
+    }
+
     fn root(
         &self,
         record: Record,

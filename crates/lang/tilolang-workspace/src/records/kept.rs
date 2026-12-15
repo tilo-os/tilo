@@ -26,10 +26,50 @@ type Key = (String, String, String);
 /// What a reading's thread runs: an ask, which answers its caller itself.
 type Ask = Box<dyn FnOnce(&mut Option<Reading>) + Send>;
 
-/// The readings kept on this device, each on its own thread.
+type Threads = Arc<Mutex<HashMap<Key, mpsc::Sender<Ask>>>>;
+
+/// Two stores can hold the same record for the same person. Each
+/// must open its own reading and release it when that store stops.
 #[derive(Default)]
 pub(crate) struct Kept {
-    threads: Arc<Mutex<HashMap<Key, mpsc::Sender<Ask>>>>,
+    stores: Mutex<Vec<Store>>,
+}
+
+struct Store {
+    stopped: tokio::sync::watch::Receiver<bool>,
+    threads: Threads,
+}
+
+impl Kept {
+    fn threads(&self, stopped: tokio::sync::watch::Receiver<bool>) -> Result<Threads, String> {
+        let mut stores = self
+            .stores
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *stopped.borrow() {
+            return Err("the workspace stopped serving this record".to_owned());
+        }
+        if let Some(store) = stores
+            .iter()
+            .find(|store| store.stopped.same_channel(&stopped))
+        {
+            return Ok(Arc::clone(&store.threads));
+        }
+        let threads = Threads::default();
+        stores.push(Store {
+            stopped,
+            threads: Arc::clone(&threads),
+        });
+        drop(stores);
+        Ok(threads)
+    }
+
+    pub(crate) fn release_stopped(&self) {
+        self.stores
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|store| !*store.stopped.borrow());
+    }
 }
 
 /// A record opened for its reader, with the writes the workspace told of since it was read.
@@ -63,6 +103,7 @@ impl Kept {
             record.app().to_owned(),
             record.reader().to_owned(),
         );
+        let readers = self.threads(record.stops_changed())?;
         let (answer, answered) = mpsc::sync_channel(1);
         let ask: Ask = Box::new(move |kept: &mut Option<Reading>| {
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -74,8 +115,7 @@ impl Kept {
             }
             let _ = answer.send(ran);
         });
-        let mut threads = self
-            .threads
+        let mut threads = readers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Sent under the lock: a thread that goes idle leaves the map under it, and runs what was
@@ -84,11 +124,12 @@ impl Kept {
             Entry::Occupied(kept) => kept.into_mut(),
             Entry::Vacant(none) => {
                 let key = none.key().clone();
-                none.insert(spawn(&self.threads, key)?)
+                none.insert(spawn(&readers, key)?)
             }
         };
         let sent = sender.send(ask).is_ok();
         drop(threads);
+        drop(readers);
         if !sent {
             return Err("a record's reading stopped before it was asked".to_owned());
         }
@@ -167,12 +208,11 @@ fn caught_up(reading: &mut Reading, workspace: &str, app: &str) {
 ///
 /// # Errors
 /// The device gives no thread.
-fn spawn(
-    threads: &Arc<Mutex<HashMap<Key, mpsc::Sender<Ask>>>>,
-    key: Key,
-) -> Result<mpsc::Sender<Ask>, String> {
+fn spawn(threads: &Threads, key: Key) -> Result<mpsc::Sender<Ask>, String> {
     let (sender, asks) = mpsc::channel::<Ask>();
-    let threads = Arc::clone(threads);
+    // The worker must not own the sender it waits on. Dropping the
+    // store disconnects the channel once outstanding asks have run.
+    let threads = Arc::downgrade(threads);
     std::thread::Builder::new()
         .name("tl-record-reading".to_owned())
         .spawn(move || {
@@ -181,10 +221,12 @@ fn spawn(
                 match asks.recv_timeout(IDLE) {
                     Ok(ask) => ask(&mut reading),
                     Err(mpsc::RecvTimeoutError::Timeout) => {
-                        threads
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .remove(&key);
+                        if let Some(threads) = threads.upgrade() {
+                            threads
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .remove(&key);
+                        }
                         // What was sent before it left the map is still answered.
                         while let Ok(ask) = asks.try_recv() {
                             ask(&mut reading);

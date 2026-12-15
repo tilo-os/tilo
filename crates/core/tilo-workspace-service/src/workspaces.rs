@@ -2399,6 +2399,12 @@ impl Workspaces {
             puts.let_go();
         }
         self.inner.stops.send_replace(true);
+        // An idle record reader can keep this store and its network
+        // endpoint alive until the next request or its idle timeout.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(language) = self.inner.tilolang.get() {
+            language.records.release_stopped();
+        }
         // The links to the devices serving this device's member copies end with the part: a
         // link left running would hold the endpoint it was dialled from open.
         self.let_go_members();
