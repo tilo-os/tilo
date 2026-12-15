@@ -13,7 +13,9 @@
 //! A caller reads the invocations its grants let it read now, each record checked on its own:
 //! a call on a record by that record's node and the Read answer there, a call on no record by a
 //! Read across the workspace. Who asked does not decide it; a member invited into a workspace
-//! reads the calls on what the workspace's grants open to them.
+//! reads the calls on what the workspace's grants open to them. Agents follow
+//! their own approval questions. A shared status alone grants no access to
+//! another caller's tool output or a result from an unidentified window.
 
 use std::sync::Arc;
 
@@ -161,10 +163,13 @@ impl AppBrokerState {
             .ok_or_else(|| ActionCallError::Unavailable {
                 reason: "this workspace's dispatch keeps no record of its invocations".into(),
             })?;
-        let listed = records.listed(workspace);
+        // Apply visibility before linking a turn to its steps. A child the
+        // caller cannot read must not appear by id in another record either.
+        let mut listed = records.listed(workspace);
+        listed.retain(|recorded| self.reads_invocation(caller, workspace, recorded));
         let mut items: Vec<Invocation> = listed
             .iter()
-            .filter_map(|recorded| self.invocation_of(caller, workspace, recorded, &listed))
+            .map(|recorded| self.invocation_of(caller, workspace, recorded, &listed))
             .collect();
         items.sort_by_key(|invocation| std::cmp::Reverse(key(invocation)));
         let items = of_invocation(items, query.invocation.as_deref());
@@ -214,27 +219,43 @@ impl AppBrokerState {
             .to_owned()
     }
 
-    /// The invocation `recorded` was asked for, as `caller` reads it: `None` when the caller's
-    /// grants do not let them read the record it addressed now.
+    fn reads_invocation(&self, caller: &Caller, workspace: &str, recorded: &Recorded) -> bool {
+        let target = &recorded.request.target;
+        if caller.acting().is_agent()
+            && (recorded.waiting || tilo_actions::remote::asked::is_resolve(target))
+            && !caller.follows_by_identity(&recorded.caller)
+        {
+            return false;
+        }
+        let addressed = tilo_actions::remote::names_app(&target.provider)
+            .then_some((target.provider.as_str(), target.address.resource.as_str()));
+        self.may_read(caller, workspace, addressed)
+    }
+
+    /// The invocation as its admitted reader sees it. Keep shared activity
+    /// visible without handing an agent another caller's private result.
     fn invocation_of(
         &self,
         caller: &Caller,
         workspace: &str,
         recorded: &Recorded,
         listed: &[Recorded],
-    ) -> Option<Invocation> {
+    ) -> Invocation {
         let target = &recorded.request.target;
-        let addressed = tilo_actions::remote::names_app(&target.provider)
-            .then_some((target.provider.as_str(), target.address.resource.as_str()));
-        if !self.may_read(caller, workspace, addressed) {
-            return None;
-        }
         let action = described_action(self.services.providers.as_ref(), recorded);
         let mut invocation = described(recorded, action, listed);
+        if caller.acting().is_agent()
+            && (target.provider == tilo_action_services::agent_tools::PROVIDER
+                || !tilo_actions::remote::names_app(&target.provider))
+            && !caller.follows_by_identity(&recorded.caller)
+        {
+            invocation.output = None;
+            invocation.made.clear();
+        }
         invocation.executing_device = recorded
             .executing_device
             .map(|device| executing_device(self.membership.as_deref(), workspace, device));
-        Some(invocation)
+        invocation
     }
 
     /// Whether `caller`'s grants let them read what a call addressed now: the resource of `app` at
@@ -300,7 +321,15 @@ impl AppBrokerState {
         let kept = listed.len();
         with_questions(&mut listed, waiting.to_vec(), None);
         let total = total.saturating_add(listed.len().saturating_sub(kept));
-        let rows = tilo_action_services::workspace_invocations::tree_rows(&listed);
+        let mut rows = tilo_action_services::workspace_invocations::tree_rows(&listed);
+        if caller.acting().is_agent() {
+            // An agent can follow the question it asked but can never approve it.
+            rows.retain(|row| {
+                row.action.as_ref().is_none_or(|action| {
+                    action.address.action != tilo_actions::remote::asked::RESOLVE
+                })
+            });
+        }
         Ok(CataloguePage::from_rows(total.to_string(), rows, query))
     }
 }
@@ -807,6 +836,85 @@ mod tests {
             tilo_action_services::workspace_invocations::WaitingReason::NoAllowedDevice,
         );
         request.invocation
+    }
+
+    #[test]
+    fn shared_activity_keeps_other_agents_questions_and_tool_results_private() {
+        use tilo_action_services::agent_tools;
+        let mut workspace = Workspace::new(WorkspaceId::from_u128(42), "Design");
+        workspace.policy.set_owner("owner");
+        let id = workspace.id().to_string();
+        let mut tree = WorkspaceTree::default();
+        tree.workspaces.push(workspace);
+        let membership = tree.shared();
+        let state =
+            AppBrokerState::test_state_only(Some(membership.authority()), membership.services());
+        let records = Arc::new(Invocations::default());
+        state.serve_invocations(Arc::clone(&records));
+
+        let owner = Caller::local_person("owner").in_workspace(&id);
+        let first = owner.clone().delegated_to("first").in_new_execution();
+        let second = owner.clone().delegated_to("second").in_new_execution();
+        let result = |target, label: &str| {
+            let invocation = asked(&records, &first, &id, target);
+            records.answered(tilo_actions::remote::InvocationState::new(
+                invocation,
+                InvocationUpdate::Succeeded {
+                    invocation,
+                    output: tilo_actions::ActionOutput {
+                        value: Some(serde_json::json!({"label":label})),
+                        resources: vec![label.to_owned()],
+                    },
+                },
+            ));
+            invocation
+        };
+        let shared = result(("so.tilo.notes", "notes.one", "read"), "shared note");
+        let tool = result(
+            (
+                agent_tools::PROVIDER,
+                agent_tools::RESOURCE,
+                agent_tools::CALL,
+            ),
+            "private tool answer",
+        );
+        let window = result(("12", "page", "read_page"), "window answer");
+        let question = asked(
+            &records,
+            &first,
+            &id,
+            ("so.tilo.notes", "notes.one", "print"),
+        );
+        records.note_waiting(&question);
+        let read = |caller: &Caller, invocation: tilo_actions::InvocationId| {
+            state
+                .invocation_listing(
+                    &id,
+                    caller,
+                    &InvocationsQuery {
+                        invocation: Some(invocation.0.to_string()),
+                        ..InvocationsQuery::default()
+                    },
+                )
+                .unwrap()
+                .items
+                .into_iter()
+                .next()
+        };
+        for caller in [&owner, &first] {
+            assert!(read(caller, question).is_some());
+            assert!(read(caller, tool).unwrap().output.is_some());
+            assert!(read(caller, window).unwrap().output.is_some());
+        }
+        assert!(read(&second, question).is_none());
+        for invocation in [tool, window] {
+            let status = read(&second, invocation).unwrap();
+            assert_eq!(status.status, InvocationStatus::Ended);
+            assert!(status.output.is_none() && status.made.is_empty());
+        }
+        let note = read(&second, shared).unwrap();
+        assert_eq!(note.output.unwrap()["label"], "shared note");
+        assert_eq!(note.made, ["shared note"]);
     }
 
     /// An agent's turn lists, as its steps, the calls made under the run it noted, read through

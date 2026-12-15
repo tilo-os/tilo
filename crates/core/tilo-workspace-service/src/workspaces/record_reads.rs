@@ -406,10 +406,11 @@ impl RecordReads {
             .and_then(WeakWorkspaces::upgrade)
             .and_then(|workspaces| workspaces.asked_store())
             .map(|store| {
-                if caller
-                    .acting()
-                    .app()
-                    .is_none_or(|app| app.as_str() == tilo_app_id::apps::SHELL)
+                if caller.acting().is_agent()
+                    || caller
+                        .acting()
+                        .app()
+                        .is_none_or(|app| app.as_str() == tilo_app_id::apps::SHELL)
                 {
                     store.waiting_for_caller(&address.workspace, caller)
                 } else {

@@ -1511,6 +1511,14 @@ impl AskedStore {
         let answered_here = self.answered_here();
         let kept = self.kept.lock_recover();
         let theirs = |record: &&Record| {
+            // A program's agent follows its own question in this workspace. Its
+            // person's root does not make it the reader of other approval cards.
+            if let Some(agent) = caller.filter(|caller| caller.acting().is_agent()) {
+                return !record.local
+                    && record.at.workspace == workspace
+                    && agent.workspace() == Some(workspace)
+                    && agent.follows_by_identity(&record.caller);
+            }
             if record.local {
                 return record.at.workspace == workspace
                     && reader == Some(record.person.as_str())
