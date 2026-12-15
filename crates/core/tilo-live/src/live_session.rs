@@ -2256,9 +2256,16 @@ async fn receive_track(shared: &Arc<Shared>, device: [u8; 32], track: Track, del
             continue;
         }
         if was_delivered && !shared.ended() {
-            // A page can be withdrawn while the device stays online.
+            // A page or an input publisher can go away even while
+            // the same device is still online.
             match track {
                 Track::Page(tab) => shared.lose_page(device, tab),
+                Track::Input => shared.deliver(Heard {
+                    sender: device,
+                    track,
+                    sequence: 0,
+                    body: Vec::new(),
+                }),
                 _ => shared.deliver(Heard::left(device)),
             }
         }
@@ -2447,7 +2454,7 @@ fn take_frame(
                 sequence,
                 body,
             });
-            track == Track::Presence
+            matches!(track, Track::Presence | Track::Input)
         }
         Err(refusal) => {
             shared.refused(device, &refusal);

@@ -931,14 +931,17 @@ impl Session {
         }
         // The person's one keyboard and pointer, across the screens of their devices.
         let shared_input = fabric.as_ref().map(|link| {
+            // The live link carries input. The same device record used for
+            // continuity carries the request, the grant and its withdrawal.
+            let carrier = sync.as_ref().and_then(|client| client.own_devices());
+            let hands = carrier
+                .as_ref()
+                .and(owner_devices.as_ref())
+                .map(|devices| devices.record().0.shared());
             Arc::new(crate::shared_input::SharedInput::new(
                 Arc::clone(link),
-                sync.as_ref()
-                    .and_then(|sync| sync.own_devices())
-                    .map(|own| Arc::new(own) as Arc<dyn crate::shared_input::Carrier>),
-                sync.as_ref()
-                    .and_then(|sync| sync.person_devices())
-                    .map(|(record, _)| record),
+                carrier.map(|own| Arc::new(own) as Arc<dyn crate::shared_input::Carrier>),
+                hands,
                 continuity.clone(),
                 placed,
             ))

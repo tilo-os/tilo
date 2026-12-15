@@ -58,9 +58,6 @@ pub(crate) struct Local {
     /// The devices each workspace's topic carries to this session: those heard on it, and its
     /// hosts, which the members they reach are behind.
     topologies: RefCell<std::collections::BTreeMap<WorkspaceId, Topology>>,
-    /// The record of the person's devices in their own workspace, as the session follows it at
-    /// the device's daemon, and this device's certificate there.
-    person: Option<(PersonDevicesRecord, tilo_user_identity::DeviceCert)>,
     /// The workspaces' live resources, told which devices this session reaches in each: a row
     /// live on a device that went away goes with it.
     live_rows: tilo_workspace_service::live::LiveRows,
@@ -357,20 +354,6 @@ impl Local {
         let runtime = runtime.or_else(|| self.live().and_then(|live| live.runtime()));
         let _entered = runtime.as_ref().map(tokio::runtime::Handle::enter);
         live_session.show(sender, tracks);
-    }
-
-    /// Send one message of `surface`'s stream on the topic of the workspace it is shared in, to
-    /// `viewers` alone: over the authenticated route to each of them, never fanned out to the
-    /// workspace.
-    #[cfg(target_os = "linux")]
-    /// The person's own workspace's resources, read and written through this device's daemon,
-    /// which keeps the workspace: the one place what is theirs alone is read and written.
-    #[must_use]
-    #[cfg(target_os = "linux")]
-    pub(crate) fn person_devices(
-        &self,
-    ) -> Option<(PersonDevicesRecord, tilo_user_identity::DeviceCert)> {
-        self.person.clone()
     }
 
     /// The workspaces' live session: what this session says into and hears from each of them, and the
@@ -770,12 +753,6 @@ impl Drop for Client {
         self.hosting.local.live.borrow_mut().take();
     }
 }
-
-/// The record of the person's devices, as the session follows it.
-#[cfg(target_os = "linux")]
-type PersonDevicesRecord = crate::followed_resource::SharedFollow<
-    tilo_workspace_service::workspaces::person_workspace::devices::Devices,
->;
 
 impl Client {
     /// A client on a transport another host brings, with this desktop's host beside it: a session
@@ -1177,16 +1154,6 @@ impl Client {
         self.hosting.local.view.replace(view);
     }
 
-    /// The person's own workspace's resources, which this session reads and writes what is theirs
-    /// alone through once its service holds the workspace.
-    #[must_use]
-    #[cfg(target_os = "linux")]
-    pub(crate) fn person_devices(
-        &self,
-    ) -> Option<(PersonDevicesRecord, tilo_user_identity::DeviceCert)> {
-        self.hosting.local.person_devices()
-    }
-
     /// The way to the person's other devices over the live link, and from them to this one;
     /// `None` when this session holds no workspaces.
     #[must_use]
@@ -1269,7 +1236,6 @@ impl Local {
             share_objects: RefCell::new(Vec::new()),
             view: RefCell::new(None),
             topologies: RefCell::new(std::collections::BTreeMap::new()),
-            person: None,
             live_rows: tilo_workspace_service::live::LiveRows::default(),
             live,
             #[cfg(test)]

@@ -28,6 +28,11 @@ pub(crate) enum Drive {
     Input(RemoteInput),
     /// What the pointer carried across in the middle of a drag: the drag goes on there.
     Carried(CarriedDrag),
+    /// The controller stopped driving. A cancellation never drops a
+    /// pending drag or finishes a gesture on the other screen.
+    Cancel,
+    /// A drag begun with a button other than the primary button.
+    CarriedBy { button: u32, drag: CarriedDrag },
 }
 
 impl Driven {
@@ -46,10 +51,24 @@ impl Driven {
             && match &driven.what {
                 Drive::Input(event) => event.validate(),
                 Drive::Carried(drag) => drag.valid(),
+                Drive::Cancel => true,
+                Drive::CarriedBy { button, drag } => (1..=0x3ff).contains(button) && drag.valid(),
             };
         valid.then_some(driven)
     }
 }
+
+impl Drive {
+    pub(crate) fn lifted(button: u32, drag: CarriedDrag) -> Self {
+        if button == PRIMARY {
+            Self::Carried(drag)
+        } else {
+            Self::CarriedBy { button, drag }
+        }
+    }
+}
+
+pub(crate) const PRIMARY: u32 = 0x110;
 
 /// A hand-over the driven device let in: `controller` drives `target` until `expires_unix_ms`.
 #[derive(Clone, Debug, PartialEq, Eq)]

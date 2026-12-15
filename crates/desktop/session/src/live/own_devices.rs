@@ -81,13 +81,102 @@ struct State {
     heard_from: BTreeMap<Lane, BTreeSet<[u8; 32]>>,
     /// What was heard on each lane and not yet read, with its sender.
     inbox: BTreeMap<Lane, Heard>,
+    /// Both lanes share the input track's counter. A gap can include
+    /// a missing key release, even while the other device stays nearby.
+    last: BTreeMap<[u8; 32], u32>,
+    lost_input: BTreeSet<[u8; 32]>,
 }
 
 enum Sending {
     /// The link toward the other device's scope is opening: what was sent meanwhile goes as it
     /// opens.
-    Opening(VecDeque<Vec<u8>>),
+    Opening(Opening),
     Open(Arc<Call>),
+}
+
+/// Do not play a gesture against a later frame after a long connection
+/// attempt. The clock is local to the sending device.
+const INPUT_WAIT: Duration = Duration::from_secs(2);
+const OPENING_LIMIT: usize = 256;
+
+struct Opening {
+    since: Instant,
+    waiting: VecDeque<Vec<u8>>,
+}
+
+impl Opening {
+    fn withdraw_input(&mut self) {
+        self.waiting
+            .retain(|body| body.first() != Some(&Lane::Input.tag()));
+    }
+
+    fn queue(&mut self, lane: Lane, body: Vec<u8>) -> bool {
+        if self.waiting.len() >= OPENING_LIMIT
+            || (lane == Lane::Input && self.since.elapsed() >= INPUT_WAIT)
+        {
+            if lane == Lane::Input {
+                self.withdraw_input();
+            }
+            return false;
+        }
+        self.waiting.push_back(body);
+        true
+    }
+}
+
+impl State {
+    fn interrupted(&mut self, sender: [u8; 32]) {
+        self.last.remove(&sender);
+        let input = self.inbox.entry(Lane::Input).or_default();
+        input.retain(|(device, _)| device != &sender);
+        self.lost_input.insert(sender);
+    }
+
+    fn collect(&mut self, heard: tilo_live::live_session::Heard) {
+        if heard.track != Track::Input {
+            return;
+        }
+        let from = heard.sender;
+        let mut body = heard.body;
+        if body.is_empty() {
+            self.interrupted(from);
+            return;
+        }
+        if self
+            .last
+            .get(&from)
+            .is_some_and(|last| last.checked_add(1) != Some(heard.sequence))
+        {
+            self.interrupted(from);
+        }
+        self.last.insert(from, heard.sequence);
+        let Some(lane) = Lane::of(body.remove(0)) else {
+            return;
+        };
+        let kept = self.inbox.entry(lane).or_default();
+        if kept.len() >= KEPT_PER_LANE {
+            let dropped = kept.pop_front();
+            if lane == Lane::Input
+                && let Some((sender, _)) = dropped
+            {
+                self.interrupted(sender);
+            }
+        }
+        self.inbox.entry(lane).or_default().push_back((from, body));
+    }
+
+    fn take(&mut self, lane: Lane, from: &BTreeSet<[u8; 32]>) -> Vec<([u8; 32], Vec<u8>)> {
+        let mut kept = self.inbox.remove(&lane).unwrap_or_default();
+        if lane == Lane::Input {
+            for from in std::mem::take(&mut self.lost_input) {
+                // Empty is a local withdrawal. Encoded input is never empty.
+                kept.push_front((from, Vec::new()));
+            }
+        }
+        kept.into_iter()
+            .filter(|(sender, _)| from.contains(sender))
+            .collect()
+    }
 }
 
 /// How long this device's own scope waits, after it was not joined, before a pass joins it
@@ -115,6 +204,30 @@ impl OwnDevices {
         }
     }
 
+    pub(crate) fn carries_input(&self, to: &[u8; 32]) -> bool {
+        match self.state.lock_recover().to.get(to) {
+            Some(Sending::Opening(opening)) => opening.since.elapsed() < INPUT_WAIT,
+            Some(Sending::Open(call)) => !call.ended(),
+            None => false,
+        }
+    }
+
+    /// A handback must never open a fresh stream just to cancel an old one.
+    pub(crate) fn end_input(&self, to: &[u8; 32], cancellation: &[u8]) {
+        let mut state = self.state.lock_recover();
+        match state.to.get_mut(to) {
+            Some(Sending::Opening(opening)) => opening.withdraw_input(),
+            Some(Sending::Open(call)) if !call.ended() => {
+                let mut body = vec![Lane::Input.tag()];
+                body.extend_from_slice(cancellation);
+                if let Err(error) = call.publish(Track::Input, 0, &body) {
+                    tracing::warn!(%error, "the input link ended before handback");
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Send `body` on `lane` to the person's device `to`, after what was sent to it before:
     /// `false` when it cannot go, because this session has no link to its daemon yet or the link
     /// toward the other device ended. The first message to a device opens the link, and goes
@@ -129,13 +242,16 @@ impl OwnDevices {
         let body = tagged;
         let mut state = self.state.lock_recover();
         match state.to.get_mut(&to) {
-            Some(Sending::Opening(waiting)) => {
-                waiting.push_back(body);
-                return true;
-            }
+            Some(Sending::Opening(opening)) => return opening.queue(lane, body),
             Some(Sending::Open(call)) if !call.ended() => {
                 if call.publish(Track::Input, 0, &body).is_ok() {
                     return true;
+                }
+                if lane == Lane::Input {
+                    // An ambiguous key or click must never be sent a
+                    // second time when the device reconnects.
+                    state.to.remove(&to);
+                    return false;
                 }
                 tracing::debug!(to = %hex::encode(to),
                     "the link to the person's other device ended: it is opened again");
@@ -146,17 +262,25 @@ impl OwnDevices {
             state.to.remove(&to);
             return false;
         };
-        state
-            .to
-            .insert(to, Sending::Opening(VecDeque::from([body])));
+        state.to.insert(
+            to,
+            Sending::Opening(Opening {
+                since: Instant::now(),
+                waiting: VecDeque::from([body]),
+            }),
+        );
         drop(state);
         let (shared, sent) = (Arc::clone(&self.shared), Arc::clone(&self.state));
         runtime.spawn(async move {
             let opened = open(&shared, to).await;
             let mut state = sent.lock_recover();
-            let Some(Sending::Opening(waiting)) = state.to.remove(&to) else {
+            let Some(Sending::Opening(mut opening)) = state.to.remove(&to) else {
                 return;
             };
+            if opening.since.elapsed() >= INPUT_WAIT {
+                opening.withdraw_input();
+            }
+            let waiting = opening.waiting;
             let Some(call) = opened else {
                 tracing::info!(to = %hex::encode(to),
                     dropped = waiting.len(),
@@ -190,8 +314,13 @@ impl OwnDevices {
                 return Vec::new();
             }
             Receiving::Open(_) | Receiving::Closed | Receiving::Missed { .. } => {
+                let last = std::mem::take(&mut state.last);
+                for source in last.into_keys() {
+                    state.interrupted(source);
+                }
+                let interrupted = state.take(lane, from);
                 let Some(runtime) = self.shared.runtime.get().cloned() else {
-                    return Vec::new();
+                    return interrupted;
                 };
                 state.here = Receiving::Opening;
                 let (shared, heard) = (Arc::clone(&self.shared), Arc::clone(&self.state));
@@ -213,29 +342,13 @@ impl OwnDevices {
                     drop(state);
                     (shared.wake)();
                 });
-                return Vec::new();
+                return interrupted;
             }
         };
         for heard in std::iter::from_fn(|| call.try_recv()) {
-            let Some((&tag, body)) = heard.body.split_first() else {
-                continue;
-            };
-            let (Some(other), Track::Input) = (Lane::of(tag), heard.track) else {
-                continue;
-            };
-            let kept = state.inbox.entry(other).or_default();
-            if kept.len() == KEPT_PER_LANE {
-                kept.pop_front();
-            }
-            kept.push_back((heard.sender, body.to_vec()));
+            state.collect(heard);
         }
-        state
-            .inbox
-            .remove(&lane)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(sender, _)| from.contains(sender))
-            .collect()
+        state.take(lane, from)
     }
 }
 
@@ -262,6 +375,55 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn a_slow_open_drops_the_whole_input_gesture_without_dropping_another_lane() {
+        let mut opening = Opening {
+            since: Instant::now(),
+            waiting: VecDeque::new(),
+        };
+        assert!(opening.queue(Lane::Input, vec![Lane::Input.tag(), 1]));
+        let separate = vec![Lane::RemoteUse.tag(), 2];
+        assert!(opening.queue(Lane::RemoteUse, separate.clone()));
+        opening.since -= INPUT_WAIT;
+        assert!(!opening.queue(Lane::Input, vec![Lane::Input.tag(), 3]));
+        assert_eq!(opening.waiting, [separate]);
+    }
+
+    #[test]
+    fn a_gap_cancels_only_the_missing_devices_gesture_across_both_lanes() {
+        let (phone, tablet) = ([3; 32], [7; 32]);
+        let both = BTreeSet::from([phone, tablet]);
+        let event = |sender, sequence, lane: Lane| tilo_live::live_session::Heard {
+            sender,
+            track: Track::Input,
+            sequence,
+            body: vec![lane.tag(), 1],
+        };
+        let mut state = State::default();
+        state.collect(event(phone, 0, Lane::Input));
+        state.collect(event(phone, 1, Lane::RemoteUse));
+        state.collect(event(tablet, 0, Lane::Input));
+        state.collect(event(phone, 2, Lane::Input));
+        assert_eq!(
+            state.take(Lane::Input, &both),
+            [(phone, vec![1]), (tablet, vec![1]), (phone, vec![1])]
+        );
+        state.collect(event(tablet, 1, Lane::Input));
+        state.collect(event(phone, 4, Lane::Input));
+        assert_eq!(
+            state.take(Lane::Input, &both),
+            [(phone, vec![]), (tablet, vec![1]), (phone, vec![1])]
+        );
+        state.collect(tilo_live::live_session::Heard {
+            sender: phone,
+            track: Track::Input,
+            sequence: 0,
+            body: Vec::new(),
+        });
+        assert_eq!(state.take(Lane::Input, &both), [(phone, vec![])]);
+        assert_eq!(state.take(Lane::RemoteUse, &both), [(phone, vec![1])]);
+    }
 
     /// A scope that does not join wakes no pass, and is not joined again by the passes after it
     /// while the devices it hears stay the same: a session that cannot join its own scope

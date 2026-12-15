@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::common::people::{Device, set_setting, show, two_devices_of_one_person, wait_shown};
+use crate::common::people::{
+    Device, at, setting_section, show, two_devices_of_one_person, wait_shown,
+};
 
 /// What `device` says of the person's one keyboard and pointer.
 fn shared(device: &Device) -> Value {
@@ -415,14 +417,24 @@ fn the_pointer_and_the_keyboard_cross_to_the_device_beside_this_one_and_come_bac
 
     // The person turns Display & input off on the phone: the hand-over it let in ends there at
     // once, and what the laptop still sends under it is not taken, before the laptop hears so.
-    set_setting(&phone, "continuity", "display_input", &json!(false));
+    let permission = at(
+        tilo_actions::remote::settings_resources::PROVIDER,
+        &setting_section(&phone, "continuity"),
+        "allow-capability",
+    );
+    let stopped = phone.act_confirming(
+        &permission,
+        &json!({"capability": "display_input", "on": false}),
+    );
+    assert_eq!(stopped["update"]["state"], "succeeded", "{stopped}");
     waited(
         "the phone letting nobody drive it",
         &[&laptop, &phone],
         || {
-            shared(&phone)["let_in"]
-                .as_array()
-                .is_some_and(Vec::is_empty)
+            phone.settings()["continuity"]["display_input"] == json!(false)
+                && shared(&phone)["let_in"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
         },
     );
     let taken = injected(&phone);
@@ -448,23 +460,53 @@ fn the_pointer_and_the_keyboard_cross_to_the_device_beside_this_one_and_come_bac
     assert_eq!(pointer(&phone), phone_now, "the phone's pointer stays put");
 }
 
-/// A point on the bar of the window titled `title` on `device`'s screen: on the tab the bar
-/// shows for a window of one tab, just above what the window draws. The app's own parts stand
-/// past the tab, and the window's controls at the bar's end.
+/// The frame and its bar have the same accessible name and width. Take
+/// the bar where no button stands, as a person picking up the window does.
 fn bar(device: &Device, title: &str) -> Option<(f64, f64)> {
-    let windows = device.ask(&json!({"op": "windows"}));
-    let rect: Vec<f64> = windows["answer"]["windows"]
-        .as_array()?
-        .iter()
-        .find(|window| window["title"] == title || window["app_id"] == title)?["rect"]
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_f64)
-        .collect();
-    let [x, y, _, _] = rect[..] else {
-        return None;
+    let window = window_of(device, title)?;
+    let name = window["title"].as_str().filter(|title| !title.is_empty())?;
+    let listed = device.ask(&json!({"op": "list_targets"}));
+    let controls = listed["targets"].as_array()?;
+    let rect = |target: &Value| -> Option<[f64; 4]> {
+        let [x, y, w, h] = target["rect"].as_array()?.as_slice() else {
+            return None;
+        };
+        Some([x.as_f64()?, y.as_f64()?, w.as_f64()?, h.as_f64()?])
     };
-    Some((x + 12.0, y - 20.0))
+    let named = controls.iter().filter(|target| {
+        target["name"]
+            .as_str()
+            .is_some_and(|label| label.starts_with(name))
+    });
+    let [left, top, width, height] = named
+        .clone()
+        .filter_map(rect)
+        .filter(|r| r[3] >= 100.0)
+        .max_by(|a, b| (a[2] * a[3]).total_cmp(&(b[2] * b[3])))?;
+    let [x, y, w, h] = named.filter_map(rect).find(|&[x, y, w, h]| {
+        h > 0.0
+            && h < 100.0
+            && (x - left).abs() < 1.0
+            && (w - width).abs() < 1.0
+            && y >= top
+            && y + h <= top + height
+    })?;
+    let middle = x + w / 2.0;
+    let free = |at: &f64| {
+        !controls.iter().filter_map(rect).any(|r| {
+            r[2] < w
+                && r[1] < y + h
+                && r[1] + r[3] > y
+                && *at >= r[0] - 4.0
+                && *at <= r[0] + r[2] + 4.0
+        })
+    };
+    (0_u16..1024)
+        .map(|step| f64::from(step) * 4.0)
+        .take_while(|by| *by < w / 2.0)
+        .flat_map(|by| [middle - by, middle + by])
+        .find(free)
+        .map(|at| (at, y + h / 2.0))
 }
 
 /// The row `device` lists for the window titled `title`.
@@ -493,8 +535,9 @@ const CHAT: &str = "so.tilo.chat";
 
 #[test]
 fn a_window_lifted_by_its_bar_crosses_with_the_pointer_and_lands_on_the_phone() {
-    // The bar a window is lifted by is the shell's frame.
-    let (site, _ada, laptop, phone) = two_devices_of_one_person();
+    // Both devices can run the Chat window of the workspace.
+    let (site, _ada, laptop, phone) =
+        crate::common::people::two_devices_of_one_person_running(&[CHAT]);
     let beside = Beside::arranged(&laptop, &phone);
     show(&laptop, &site);
     show(&phone, &site);
@@ -502,10 +545,21 @@ fn a_window_lifted_by_its_bar_crosses_with_the_pointer_and_lands_on_the_phone() 
     laptop.wait_for_window(CHAT);
     let _other = laptop.window("so.tilo.notes", "Stays behind");
     wait_shown(&site, &[&laptop, &phone], "Stays behind");
-    // A window's bar carries the resource the window shows, and its app says what that is a
-    // moment after the window stands: a bar that carries nothing is no drag at all.
-    waited("Chat's window saying what it shows", &[&laptop], || {
-        window_of(&laptop, CHAT).is_some_and(|window| window["resource"].is_string())
+    // The bar carries the place in the workspace's layout. The Channels
+    // window can show that place without opening a particular document.
+    let place = tilo_test_env::wait_for("both devices publishing Chat's place", || {
+        let tab = window_of(&laptop, CHAT)?["tab"].as_u64()?;
+        let place = tilo_session_core::layout::Item::Place.resource(&tab.to_string());
+        [&laptop, &phone]
+            .iter()
+            .all(|device| {
+                window_of(device, CHAT).is_some_and(|row| row["tab"] == tab)
+                    && device
+                        .children("shell:layout")
+                        .iter()
+                        .any(|row| row.resource.id == place)
+            })
+            .then_some(place)
     });
     picture(&laptop, "drag-1-laptop-before");
     picture(&phone, "drag-1-phone-before");
@@ -535,16 +589,11 @@ fn a_window_lifted_by_its_bar_crosses_with_the_pointer_and_lands_on_the_phone() 
                 && alike("Stays behind")
         },
     );
-    let onto = bar(&laptop, "Stays behind").expect("the other window's bar");
+    let onto = tilo_test_env::wait_for("the phone's receiving bar", || bar(&phone, "Stays behind"));
 
     // The laptop's pointer takes Chat's window by its bar and carries it to the edge toward the
     // phone, a step at a time, as a hand does.
-    let from = bar(&laptop, CHAT).unwrap_or_else(|| {
-        panic!(
-            "Chat's window stands on the laptop: {}",
-            laptop.ask(&json!({"op": "windows"}))
-        )
-    });
+    let from = tilo_test_env::wait_for("Chat's bar on the laptop", || bar(&laptop, CHAT));
     move_to(&laptop, from);
     button(&laptop, true);
     let to = beside.edge_at(from, 0.0);
@@ -556,7 +605,7 @@ fn a_window_lifted_by_its_bar_crosses_with_the_pointer_and_lands_on_the_phone() 
         );
     }
     waited("the laptop carrying the window", &[&laptop], || {
-        shared(&laptop)["carrying"]["resource"].is_string()
+        shared(&laptop)["carrying"]["resource"] == place
     });
     picture(&laptop, "drag-2-laptop-carrying");
     // Pushing on past the edge asks the phone for its input, then goes through with the window.

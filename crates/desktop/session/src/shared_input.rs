@@ -44,7 +44,9 @@ use crate::followed_resource::SharedFollow;
 
 use crate::platform::fabric::{Continuity, DeviceId, SharedLink, nonzero};
 
+mod receiving;
 mod wire;
+use receiving::{Arrival, Driver, ResourceDrag};
 
 use wire::{
     CarriedDrag, CarriedOffer, Drive, Driven, InputLease, MAX_CARRIED_OFFERS, MAX_INPUT_LEASE_MS,
@@ -56,6 +58,10 @@ use wire::{
 pub(crate) trait Carrier: Send + Sync {
     /// Send `body` to `to`, after what was sent to it before: `false` when it cannot go.
     fn send(&self, to: &DeviceId, body: Vec<u8>) -> bool;
+    /// Whether the crossing that already began is still carried.
+    fn connected(&self, to: &DeviceId) -> bool;
+    /// Stop a hand-over without starting a link for its last message.
+    fn cancel(&self, to: &DeviceId, body: Vec<u8>);
     /// What the devices `from` sent this one since the last ask, in order, each with its sender.
     fn heard(&self, from: &BTreeSet<DeviceId>) -> Vec<(DeviceId, Vec<u8>)>;
 }
@@ -63,6 +69,16 @@ pub(crate) trait Carrier: Send + Sync {
 impl Carrier for crate::live::OwnDevices {
     fn send(&self, to: &DeviceId, body: Vec<u8>) -> bool {
         key_of(to).is_some_and(|to| Self::send(self, to, crate::live::Lane::Input, body))
+    }
+
+    fn connected(&self, to: &DeviceId) -> bool {
+        key_of(to).is_some_and(|device| self.carries_input(&device))
+    }
+
+    fn cancel(&self, to: &DeviceId, body: Vec<u8>) {
+        if let Some(device) = key_of(to) {
+            self.end_input(&device, &body);
+        }
     }
 
     fn heard(&self, from: &BTreeSet<DeviceId>) -> Vec<(DeviceId, Vec<u8>)> {
@@ -113,6 +129,7 @@ struct Carried {
     what: Carrying,
     /// The buttons held as it crossed.
     buttons: BTreeSet<u32>,
+    button: u32,
     /// Whether the drag here was put back or ended; a release before then waits for it.
     ended_here: bool,
     released_here: Vec<u32>,
@@ -124,22 +141,8 @@ struct Carried {
     released_there: Vec<u32>,
 }
 
-/// What the devices driving this one sent, in the order they sent it.
-enum Arrived {
-    Input(RemoteInput),
-    /// A drag carried here.
-    Carried(CarriedDrag),
-}
-
 /// What the shell's drag bus names a drag carried here by.
 const CARRIED_HERE: &str = "carried-here";
-
-/// What a drag carried here does as the input behind it reaches the shell.
-enum Step {
-    Input(InputEvent),
-    /// The button came up: the resource lands where the pointer is.
-    Land(tilo_ui_base::dnd::DragPayload),
-}
 
 /// A drag that crossed here, waiting for its content.
 struct Landing {
@@ -197,9 +200,9 @@ impl PlacementWatch {
 struct State {
     local: Option<DeviceId>,
     layout: Layout,
-    /// The published generation of the person's displays, and of their placement, the layout
-    /// was made from.
-    generation: Option<(u64, u64)>,
+    /// A screen can become reachable before an action connection opens.
+    /// Recheck the person's devices as well as the screens and their placement.
+    generation: Option<(u64, u64, u64)>,
     locked: bool,
     /// What the devices this one drives granted it, by device.
     leases: BTreeMap<DeviceId, InputLease>,
@@ -220,7 +223,7 @@ struct State {
     /// How far the record of the person's devices moved as this device last read who drives whom.
     hands_read: Option<u64>,
     /// What the devices driving this one sent since the last pass, and when each said it.
-    incoming: std::collections::VecDeque<(DeviceId, Arrived, u64)>,
+    incoming: std::collections::VecDeque<Arrival>,
     /// What this desktop's pointer carries in a drag, as the last pass saw it.
     carrying: Option<Carrying>,
     /// A drag that crossed to the device this one drives, until it is handed over.
@@ -228,9 +231,9 @@ struct State {
     /// A drag that crossed here, waiting for its content.
     landing: Option<Landing>,
     /// A resource carried here, in flight on the shell's drag bus until the button comes up.
-    on_bus: Option<tilo_ui_base::dnd::DragPayload>,
-    /// The keys and buttons each device driving this one holds down here.
-    held: BTreeMap<DeviceId, (BTreeSet<u32>, BTreeSet<u32>)>,
+    on_bus: Option<ResourceDrag>,
+    /// Only this hand-over can finish a gesture begun on this desktop.
+    driver: Option<Driver>,
     injected: u64,
     /// The leases under which input reached this device: the first event under a new one is
     /// control arriving here.
@@ -317,6 +320,7 @@ impl SharedInput {
     /// this one drives, or ended that, and the desktop must not see it.
     pub(crate) fn observe(&self, input: ObservedInput) -> bool {
         let mut state = self.state.lock_recover();
+        self.finish_interrupted(&mut state);
         let taken = match input {
             ObservedInput::PointerMotion { x, y, dx, dy } => {
                 self.motion(&mut state, (x - dx, y - dy), (dx, dy))
@@ -346,10 +350,10 @@ impl SharedInput {
             return self.remote_motion(state, delta);
         }
         // A held button keeps the pointer here, unless it carries something across.
-        let carrying = if state.buttons.is_empty() {
-            None
-        } else {
+        let carrying = if state.buttons.len() == 1 {
             state.carrying.clone()
+        } else {
+            None
         };
         if state.locked || (!state.buttons.is_empty() && carrying.is_none()) {
             state.push = 0.0;
@@ -417,6 +421,9 @@ impl SharedInput {
     /// The pointer crossed to `device` carrying `what` : a resource goes on there at once, a drag's
     /// content once the pass read it.
     fn carry(&self, state: &mut State, device: &DeviceId, nonce: [u8; 16], what: Carrying) {
+        let Some(&button) = state.buttons.first() else {
+            return;
+        };
         let told = match &what {
             Carrying::Resource {
                 kind,
@@ -425,11 +432,14 @@ impl SharedInput {
             } => self.drive(
                 device,
                 nonce,
-                Drive::Carried(CarriedDrag::Resource {
-                    kind: kind.clone(),
-                    address: address.clone(),
-                    label: label.clone(),
-                }),
+                Drive::lifted(
+                    button,
+                    CarriedDrag::Resource {
+                        kind: kind.clone(),
+                        address: address.clone(),
+                        label: label.clone(),
+                    },
+                ),
             ),
             Carrying::Content(_) => false,
         };
@@ -442,6 +452,7 @@ impl SharedInput {
             nonce,
             what,
             buttons: state.buttons.clone(),
+            button,
             ended_here: false,
             released_here: Vec::new(),
             reads: Vec::new(),
@@ -622,30 +633,22 @@ impl SharedInput {
         true
     }
 
-    /// Control comes back here: what the other device still holds is let go there, and the
-    /// releases of those keys and buttons here are theirs.
+    /// Handback cancels. Inventing button or key releases could click
+    /// something, commit a drop or finish a shortcut on the other screen.
     fn end(&self, state: &mut State, active: Active) {
-        for &keycode in &active.keys {
-            let _ = self.send(
-                &active.device,
-                active.nonce,
-                RemoteInput::Key {
-                    keycode,
-                    pressed: false,
-                    modifiers: 0,
-                },
-            );
+        let cancelled = Driven {
+            lease_nonce: active.nonce,
+            issued_ms: tilo_clock::unix_now_ms(),
+            what: Drive::Cancel,
+        };
+        if let Some(carrier) = &self.carrier
+            && let Some(body) = cancelled.encode()
+        {
+            carrier.cancel(&active.device, body);
         }
-        for &button in &active.buttons {
-            let _ = self.send(
-                &active.device,
-                active.nonce,
-                RemoteInput::PointerButton {
-                    button,
-                    pressed: false,
-                },
-            );
-        }
+        state
+            .carried
+            .take_if(|carried| carried.device == active.device && carried.nonce == active.nonce);
         state.swallow_keys.extend(active.keys);
         state.swallow_buttons.extend(active.buttons);
         state.push = 0.0;
@@ -725,12 +728,20 @@ impl SharedInput {
         };
         let mut state = self.state.lock_recover();
         self.know_local(&mut state);
+        // The immediate path can run ahead of the next full frame.
+        // Never use the old permission just because a drag is waiting.
+        self.read_hands(&mut state);
         let drivers: BTreeSet<DeviceId> = state
             .issued
             .values()
             .map(|lease| lease.controller.clone())
             .collect();
+        drop(state);
         for (source, body) in carrier.heard(&drivers) {
+            if body.is_empty() {
+                self.state.lock_recover().interrupt(&source);
+                continue;
+            }
             let Some(driven) = Driven::decode(&body) else {
                 tracing::debug!(
                     source = source.as_str(),
@@ -738,29 +749,7 @@ impl SharedInput {
                 );
                 continue;
             };
-            let nonce = driven.lease_nonce;
-            match driven.what {
-                Drive::Input(event) => {
-                    if self.admits(&state, &source, &nonce, |lease| allowed(lease, &event)) {
-                        if state.entered.insert(nonce) {
-                            state.arrived = true;
-                        }
-                        state
-                            .incoming
-                            .push_back((source, Arrived::Input(event), driven.issued_ms));
-                    }
-                }
-                // A drag carried here by the pointer of a device driving this one.
-                Drive::Carried(drag) => {
-                    if self.admits(&state, &source, &nonce, |lease| lease.allow_pointer) {
-                        state.incoming.push_back((
-                            source,
-                            Arrived::Carried(drag),
-                            driven.issued_ms,
-                        ));
-                    }
-                }
-            }
+            self.queue(&mut self.state.lock_recover(), source, driven);
         }
     }
 
@@ -920,10 +909,10 @@ impl SharedInput {
             .map(Carrying::Content)
             .or_else(on_the_bus);
         self.read_hands(&mut state);
-        let released = self.hand_over(&mut state, compositor, shell);
         let generation = (
             PersonDisplays::published_generation(),
             self.placed.generation(),
+            self.fabric.revision(),
         );
         if state.generation != Some(generation) {
             state.generation = Some(generation);
@@ -931,13 +920,11 @@ impl SharedInput {
             state.layout = PersonDisplays::published()
                 .map(|view| view.layout(&placement))
                 .unwrap_or_default();
+            self.input_destinations(&mut state.layout);
         }
         state.locked = compositor.locked();
-        if state.locked
-            && let Some(active) = state.active.take()
-        {
-            self.end(&mut state, active);
-        }
+        self.finish_interrupted(&mut state);
+        let released = self.hand_over(&mut state, compositor, shell);
         if !self.continuity.display_input_permitted() && !state.issued.is_empty() {
             self.revoke(&mut state);
         }
@@ -1036,7 +1023,7 @@ impl SharedInput {
                     self.drive(
                         &carried.device,
                         carried.nonce,
-                        Drive::Carried(CarriedDrag::Content { workspace, offers }),
+                        Drive::lifted(carried.button, CarriedDrag::Content { workspace, offers }),
                     )
                 });
                 // What came up before it was told drops it now; nothing carried, nothing drops.
@@ -1053,195 +1040,41 @@ impl SharedInput {
         released
     }
 
-    /// Hand the compositor what the devices driving this one sent since the last look, the way
-    /// every remote input reaches it: as soon as it is here, not on the next pass. A drag carried
-    /// here goes on from where the pointer is with `shell` ; without it, or while its content is
-    /// on its way, what was sent after it waits. The drag moves with the compositor's pointer, in
-    /// the desktop's pixels, as the drag bus keeps it: each display's tree sees it in its own.
-    pub(crate) fn inject(&self, compositor: &mut Compositor, shell: Option<&Shell<'_>>) {
-        loop {
-            for step in self.take_input() {
-                let event = match step {
-                    Step::Input(event) => event,
-                    Step::Land(payload) => {
-                        let (x, y) = compositor.pointer_location();
-                        ui::widget::drag_bus::end(Some(ui::widget::Landed {
-                            source: CARRIED_HERE.to_owned(),
-                            payload,
-                            pointer: (x, y).into(),
-                        }));
-                        continue;
-                    }
-                };
-                if let Err(error) = compositor.input_remote(event) {
-                    tracing::warn!(%error, "input from another of the person's devices was not taken");
-                }
-            }
-            // A resource carried here follows the pointer over the shell.
-            if ui::widget::drag_bus::current().is_some_and(|flight| flight.source == CARRIED_HERE) {
-                let (x, y) = compositor.pointer_location();
-                ui::widget::drag_bus::moved(
-                    (x, y).into(),
-                    (CARRIED_HERE.to_owned(), ui::kurbo::Rect::default()),
-                );
-            }
-            let Some(shell) = shell else {
-                return;
-            };
-            if !self.land(compositor, shell) {
-                return;
-            }
-        }
-    }
-
-    /// The input the devices driving this one sent, up to the first drag they carried here, and the
-    /// releases of what a device that left held.
-    fn take_input(&self) -> Vec<Step> {
-        let mut state = self.state.lock_recover();
-        if state.incoming.is_empty() && state.held.is_empty() {
-            return Vec::new();
-        }
-        let mut steps: Vec<Step> = self
-            .departed(&mut state)
-            .into_iter()
-            .map(Step::Input)
-            .collect();
-        let now_ms = tilo_clock::unix_now_ms();
-        while let Some((_, Arrived::Input(_), _)) = state.incoming.front() {
-            let Some((device, Arrived::Input(event), issued_ms)) = state.incoming.pop_front()
-            else {
-                break;
-            };
-            let held = state.held.entry(device).or_default();
-            match event {
-                RemoteInput::Key {
-                    keycode, pressed, ..
-                } => {
-                    if pressed {
-                        held.0.insert(keycode);
-                    } else {
-                        held.0.remove(&keycode);
-                    }
-                }
-                RemoteInput::PointerButton { button, pressed } => {
-                    if pressed {
-                        held.1.insert(button);
-                    } else {
-                        held.1.remove(&button);
-                    }
-                }
-                RemoteInput::PointerMotion { .. } | RemoteInput::Scroll { .. } => {}
-            }
-            if state.latency.len() == LATENCY_SAMPLES {
-                state.latency.pop_front();
-            }
-            state.latency.push_back(now_ms.saturating_sub(issued_ms));
-            state.injected = state.injected.saturating_add(1);
-            if let RemoteInput::PointerButton { pressed: false, .. } = event
-                && let Some(payload) = state.on_bus.take()
-            {
-                steps.push(Step::Land(payload));
-            }
-            steps.push(Step::Input(injected(event)));
-        }
-        state
-            .held
-            .retain(|_, (keys, buttons)| !keys.is_empty() || !buttons.is_empty());
-        steps
-    }
-
-    /// Land the drag carried here that is next in what was sent: a resource goes on over the shell
-    /// from where the pointer is, content once it is here. Whether one landed, or was given up on.
-    fn land(&self, compositor: &mut Compositor, shell: &Shell<'_>) -> bool {
-        let mut state = self.state.lock_recover();
-        let content = match state.incoming.front() {
-            Some((
-                _,
-                Arrived::Carried(CarriedDrag::Resource {
-                    kind,
-                    address,
-                    label,
-                }),
-                _,
-            )) => {
-                let payload = tilo_ui_base::dnd::DragPayload::Custom {
-                    kind: kind.clone(),
-                    blob: address.clone().into_bytes(),
-                };
-                let (x, y) = compositor.pointer_location();
-                ui::widget::drag_bus::publish(ui::widget::InFlight {
-                    source: CARRIED_HERE.to_owned(),
-                    payload: payload.clone(),
-                    label: label.clone(),
-                    pointer: (x, y).into(),
-                    runs: Vec::new(),
-                });
-                state.incoming.pop_front();
-                state.on_bus = Some(payload);
-                state.landed = state.landed.saturating_add(1);
-                return true;
-            }
-            Some((_, Arrived::Carried(CarriedDrag::Content { workspace, offers }), _)) => {
-                (shell.content)(workspace).and_then(|store| {
-                    offers
-                        .iter()
-                        .map(|offer| Some((offer.mime.clone(), store.read(&offer.reference)?)))
-                        .collect::<Option<Vec<_>>>()
+    fn finish_interrupted(&self, state: &mut State) {
+        let lost = state.active.as_ref().is_some_and(|active| {
+            state.locked
+                || !state.leases.get(&active.device).is_some_and(|lease| {
+                    lease.nonce == active.nonce && lease.holds_at(tilo_clock::unix_now_ms())
                 })
-            }
-            Some((_, Arrived::Input(_), _)) | None => return false,
-        };
-        let since = state
-            .landing
-            .get_or_insert_with(|| Landing {
-                since: Instant::now(),
-            })
-            .since;
-        if content.is_none() && since.elapsed() < CONTENT_WAIT {
-            return false;
+                || !state.layout.displays.iter().any(|display| {
+                    display.is(active.device.as_str(), &active.output) && other_device(display)
+                })
+                || !self
+                    .carrier
+                    .as_ref()
+                    .is_some_and(|carrier| carrier.connected(&active.device))
+        });
+        if lost && let Some(active) = state.active.take() {
+            self.end(state, active);
         }
-        state.incoming.pop_front();
-        state.landing = None;
-        drop(state);
-        let Some(offer) = content else {
-            tracing::warn!(
-                "the content of a drag carried here did not arrive: it goes on without it"
-            );
-            return true;
-        };
-        match compositor.carry_drag_here(offer) {
-            Ok(true) => {
-                let mut state = self.state.lock_recover();
-                state.landed = state.landed.saturating_add(1);
-            }
-            Ok(false) => tracing::debug!("the drag carried here could not go on"),
-            Err(error) => tracing::warn!(%error, "the drag carried here did not go on"),
-        }
-        true
     }
 
-    /// Let go of what a device that left still holds down here.
-    fn departed(&self, state: &mut State) -> Vec<InputEvent> {
-        if state.held.is_empty() {
-            return Vec::new();
+    /// The live input link opens on first use. As for page continuity,
+    /// the daemon can already reach a certified device on the local network
+    /// before either device has called an action on the other.
+    fn reachable(&self) -> BTreeSet<DeviceId> {
+        let mut reachable = self.fabric.online_device_ids();
+        reachable.extend(self.fabric.nearby_device_ids());
+        reachable
+    }
+
+    /// Reachability lets the pointer ask for a lease. The other device
+    /// still decides whether to grant it and checks every input it takes.
+    fn input_destinations(&self, layout: &mut Layout) {
+        let reachable = self.reachable();
+        for display in layout.displays.iter_mut().filter(|d| !d.local) {
+            display.online = DeviceId::new(&display.device).is_ok_and(|id| reachable.contains(&id));
         }
-        let online = self.fabric.online_device_ids();
-        let mut releases = Vec::new();
-        state.held.retain(|device, (keys, buttons)| {
-            if online.contains(device) {
-                return true;
-            }
-            releases.extend(keys.iter().map(|&keycode| InputEvent::Key {
-                keycode,
-                pressed: false,
-            }));
-            releases.extend(buttons.iter().map(|&button| InputEvent::PointerButton {
-                button,
-                pressed: false,
-            }));
-            false
-        });
-        releases
     }
 
     /// The person turned Display & input off here: every lease this device granted ends.
@@ -1552,15 +1385,24 @@ mod tests {
     /// The person's fabric as the laptop sees it: which device it is.
     struct Recorded {
         local: DeviceId,
+        nearby: BTreeSet<DeviceId>,
     }
 
     /// What the laptop sent the devices it drives, in order.
     #[derive(Default)]
-    struct Sent {
+    pub(super) struct Sent {
         actions: std::sync::Mutex<Vec<(DeviceId, Drive)>>,
     }
 
     impl Carrier for Sent {
+        fn connected(&self, _: &DeviceId) -> bool {
+            true
+        }
+
+        fn cancel(&self, to: &DeviceId, body: Vec<u8>) {
+            self.send(to, body);
+        }
+
         fn send(&self, to: &DeviceId, body: Vec<u8>) -> bool {
             let driven = Driven::decode(&body).expect("what the laptop sends reads back");
             self.actions.lock_recover().push((to.clone(), driven.what));
@@ -1599,6 +1441,10 @@ mod tests {
             BTreeSet::new()
         }
 
+        fn nearby_device_ids(&self) -> BTreeSet<DeviceId> {
+            self.nearby.clone()
+        }
+
         fn local_device_fabric_identity(&self) -> Option<(DeviceId, String)> {
             Some((self.local.clone(), "Laptop".to_owned()))
         }
@@ -1629,11 +1475,12 @@ mod tests {
 
     /// The laptop's keyboard and pointer with the phone's screen to the right of its own, the
     /// phone having granted it its input, and what the laptop sent the phone.
-    fn laptop_beside_phone() -> (SharedInput, std::sync::Arc<Sent>, DeviceId) {
+    pub(super) fn laptop_beside_phone() -> (SharedInput, std::sync::Arc<Sent>, DeviceId) {
         let laptop = DeviceId::new("laptop").expect("a device id");
         let phone = DeviceId::new("phone").expect("a device id");
         let fabric = std::sync::Arc::new(Recorded {
             local: laptop.clone(),
+            nearby: BTreeSet::new(),
         });
         let recorded = std::sync::Arc::new(Sent::default());
         let shared = SharedInput::new(
@@ -1698,6 +1545,50 @@ mod tests {
                 )
             })
             .count()
+    }
+
+    #[test]
+    fn a_nearby_screen_can_be_asked_for_control_but_does_not_grant_it() {
+        let (mut shared, recorded, phone) = laptop_beside_phone();
+        let configure = |nearby| {
+            std::sync::Arc::new(Recorded {
+                local: DeviceId::new("laptop").expect("a device id"),
+                nearby,
+            }) as SharedLink
+        };
+        shared.fabric = configure(BTreeSet::from([phone.clone()]));
+        {
+            let mut state = shared.state.lock_recover();
+            state.leases.clear();
+            state.layout.displays.last_mut().expect("the phone").online = false;
+            shared.input_destinations(&mut state.layout);
+            let available = state.layout.displays.last().is_some_and(other_device);
+            drop(state);
+            assert!(available);
+        }
+        assert!(!push_right(&shared));
+        assert!(shared.state.lock_recover().active.is_none());
+        assert!(recorded.actions.lock_recover().is_empty());
+        shared.fabric = configure(BTreeSet::new());
+        let mut state = shared.state.lock_recover();
+        shared.input_destinations(&mut state.layout);
+        let available = state.layout.displays.last().is_some_and(other_device);
+        drop(state);
+        assert!(!available);
+    }
+
+    #[test]
+    fn returning_control_with_a_button_held_cancels_instead_of_clicking() {
+        let (shared, sent, _) = laptop_beside_phone();
+        assert!(push_right(&shared));
+        assert!(press(&shared, true));
+        assert!(shared.observe(ObservedInput::GiveBack));
+        assert!(press(&shared, false));
+        assert!(matches!(
+            sent.actions.lock_recover().last(),
+            Some((_, Drive::Cancel))
+        ));
+        assert_eq!(releases(&sent), 0);
     }
 
     #[test]
