@@ -186,7 +186,7 @@ impl Programs {
     /// still asking the same question can take the person's answer in its place.
     pub(crate) async fn admit(
         &self,
-        stream: &impl std::os::fd::AsRawFd,
+        stream: &(impl std::os::fd::AsRawFd + Sync),
         program: &peer_facts::Process,
         environment: Option<&str>,
         agent: Option<AgentRequest<'_>>,

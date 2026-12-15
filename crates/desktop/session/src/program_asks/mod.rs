@@ -217,6 +217,7 @@ impl ProgramAsks {
         let mut following = self.inner.following.lock_recover();
         if !matches!(*following, Following::Idle) {
             *following = Following::Again;
+            drop(following);
             return;
         }
         loop {
@@ -226,6 +227,7 @@ impl ProgramAsks {
             following = self.inner.following.lock_recover();
             if !matches!(*following, Following::Again) {
                 *following = Following::Idle;
+                drop(following);
                 return;
             }
         }

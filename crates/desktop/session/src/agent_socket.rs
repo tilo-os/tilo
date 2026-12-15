@@ -569,6 +569,30 @@ impl Handing {
             .map_err(|error| error.to_string())
     }
 
+    /// Ask about the agent's current permissions in the workspace it requested.
+    /// A device name is shown on the card and never changes the workspace id.
+    async fn approval_card<'a>(
+        &self,
+        (workspace, name): (&'a str, &str),
+        (agent, label): (&str, &str),
+        destination: Option<&'a str>,
+    ) -> crate::app_socket::AgentRequest<'a> {
+        let (at, them) = (workspace.to_owned(), agent.to_owned());
+        let now = self.on_loop(move |feed| feed.agent_answers(&at, &them));
+        let now = now.await.ok().flatten();
+        let where_asked = destination.map(|device| format!("{name} · {device}"));
+        let card = crate::agent_admission::Admission::new(
+            where_asked.as_deref().unwrap_or(name),
+            label,
+            now,
+        );
+        crate::app_socket::AgentRequest {
+            workspace,
+            destination,
+            card,
+        }
+    }
+
     /// Decide where `entering` works, ask the person about its program, and hand a connection
     /// they said yes to to the daemon over the shell link, as an agent session the shell keeps
     /// for as long as the connection lasts.
@@ -585,14 +609,6 @@ impl Handing {
         } else {
             refuse
         };
-        // Nothing is decided before the loop has looked, and a guest session lets no agent in
-        // until its operator grants it the authority it waits for.
-        while self.waiting() {
-            if gone(&stream, 0) {
-                return;
-            }
-            tokio::time::sleep(LOOK_WAITING).await;
-        }
         let (workspace, workspace_name) = match self
             .works_in(&stream, environment.as_deref(), hello.workspace.as_deref())
             .await
@@ -621,22 +637,13 @@ impl Handing {
         // decided when they started the session with it. Any other is asked about on a card that
         // says what the workspace already lets its agent do, or offers the presets it may join as.
         if hello.key.is_none() {
-            let (at, them) = (workspace.clone(), agent.clone());
-            let now = self.on_loop(move |feed| feed.agent_answers(&at, &them));
-            let now = now.await.ok().flatten();
-            let where_asked = destination
-                .as_deref()
-                .map(|device| format!("{workspace_name} · {device}"));
-            let card = crate::agent_admission::Admission::new(
-                where_asked.as_deref().unwrap_or(&workspace_name),
-                &label,
-                now,
-            );
-            let request = crate::app_socket::AgentRequest {
-                workspace: &workspace,
-                destination: destination.as_deref(),
-                card,
-            };
+            let request = self
+                .approval_card(
+                    (&workspace, &workspace_name),
+                    (&agent, &label),
+                    destination.as_deref(),
+                )
+                .await;
             let Some(answer) = self
                 .programs
                 .admit(&stream, &program, within, Some(request))
@@ -732,6 +739,13 @@ impl Handing {
         environment: Option<&environments::Environment>,
         asked: Option<&str>,
     ) -> Result<Option<(String, String)>, String> {
+        // A guest session waits for its operator's grant before choosing a workspace.
+        while self.waiting() {
+            if gone(stream, 0) {
+                return Ok(None);
+            }
+            tokio::time::sleep(LOOK_WAITING).await;
+        }
         let looking = Instant::now();
         loop {
             let found = {

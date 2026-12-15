@@ -74,6 +74,8 @@ struct Device {
     /// What the device waits for, once the session's provider asked for the person's yes, before
     /// it keeps the next call as its asked record, when a test says when.
     keeps: Mutex<Option<Pending<()>>>,
+    /// A test can hold the waiting receipt after the record becomes answerable.
+    receipt: Mutex<Option<Pending<()>>>,
     /// Whether the session's provider was asked about a call the device then waits to keep.
     waits_to_keep: AtomicBool,
     /// Whether the device's dispatch is up: a device's dispatch comes up after the shell's link,
@@ -110,6 +112,7 @@ impl Device {
             states: Mutex::default(),
             changes: Mutex::default(),
             keeps: Mutex::default(),
+            receipt: Mutex::default(),
             waits_to_keep: AtomicBool::default(),
             up: AtomicBool::new(true),
             moved: tokio::sync::watch::channel(0).0,
@@ -147,7 +150,15 @@ impl Device {
 
     /// The call `invocation` stands as `update` now.
     fn stands(&self, invocation: InvocationId, update: InvocationUpdate) {
-        self.states.lock().unwrap().insert(invocation, update);
+        // write_asked wakes the resolver before the waiting receipt is ready.
+        // As in DeviceWork::keep_asked, an answer already recorded must win.
+        let mut states = self.states.lock().unwrap();
+        if matches!(update, InvocationUpdate::Accepted { .. }) {
+            states.entry(invocation).or_insert(update);
+        } else {
+            states.insert(invocation, update);
+        }
+        drop(states);
         let changes = std::mem::take(&mut *self.changes.lock().unwrap());
         for change in changes {
             change.complete(());
@@ -242,6 +253,7 @@ impl ActionProvider for Device {
         let (done, answer) = pending();
         let device = self.states_handle();
         let keeps = self.keeps.lock().unwrap().take();
+        let release = self.receipt.lock().unwrap().take();
         let me = self.me.clone();
         self.asks.invoke(&ada(), request.clone()).then(move |sent| {
             let waiting = me.clone();
@@ -249,13 +261,10 @@ impl ActionProvider for Device {
                 let receipt = match sent {
                     Some(Err(ActionCallError::ConfirmationRequired(facts))) => {
                         match records.write_asked(&workspace, &ada(), &request, &facts) {
-                            Ok(_) => {
-                                device(invocation, InvocationUpdate::Accepted { invocation });
-                                Ok(InvocationReceipt {
-                                    invocation,
-                                    status: ReceiptStatus::Accepted,
-                                })
-                            }
+                            Ok(_) => Ok(InvocationReceipt {
+                                invocation,
+                                status: ReceiptStatus::Accepted,
+                            }),
                             Err(reason) => Err(ActionCallError::Refused { reason }),
                         }
                     }
@@ -264,10 +273,25 @@ impl ActionProvider for Device {
                         reason: "the provider went away".to_owned(),
                     }),
                 };
-                if let Some(me) = me.upgrade() {
-                    me.taken_up.fetch_add(1, Ordering::SeqCst);
+                let publish = move || {
+                    if matches!(
+                        &receipt,
+                        Ok(InvocationReceipt {
+                            status: ReceiptStatus::Accepted,
+                            ..
+                        })
+                    ) {
+                        device(invocation, InvocationUpdate::Accepted { invocation });
+                    }
+                    if let Some(me) = me.upgrade() {
+                        me.taken_up.fetch_add(1, Ordering::SeqCst);
+                    }
+                    done.complete(receipt);
+                };
+                match release {
+                    Some(ready) => ready.then(move |_| publish()),
+                    None => publish(),
                 }
-                done.complete(receipt);
             };
             match keeps {
                 Some(keeps) => {
@@ -798,6 +822,45 @@ async fn an_apps_network_question_denied_is_no() {
         .await
         .expect("the launch is told");
     assert!(answered.is_none(), "a denied app reaches nothing");
+}
+
+/// The person can answer an already visible record before the device
+/// hands the original caller its receipt. The late receipt must not
+/// bring the request back or leave the program waiting.
+#[tokio::test]
+async fn an_immediate_network_denial_survives_a_late_waiting_receipt() {
+    let (sender, device) = session();
+    let (release, held) = pending();
+    *device.receipt.lock().unwrap() = Some(held);
+    let answer = sender
+        .in_workspace("tube")
+        .ask(network_question("tube", "so.tilo.tube"));
+    let asked = device.asked().await;
+    device
+        .resolve(
+            &asked,
+            Resolve {
+                resolution: Offer::Decline,
+                ..Resolve::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(device.taken_up.load(Ordering::SeqCst), 0);
+    let cancelled = || {
+        let calls = device.states.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(matches!(
+            calls.values().next(),
+            Some(InvocationUpdate::Cancelled { .. })
+        ));
+    };
+    cancelled();
+    release.complete(());
+    assert!(tokio::time::timeout(WAIT, answer).await.unwrap().is_none());
+    assert_eq!(device.taken_up.load(Ordering::SeqCst), 1);
+    cancelled();
+    assert!(device.waiting().is_empty());
 }
 
 /// Whether `future` has resolved yet, without waiting on it.
