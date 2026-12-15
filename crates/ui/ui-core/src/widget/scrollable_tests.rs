@@ -672,6 +672,34 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase a_scale_in_a_focused_pane_gets_navigation_keys_first;
+    {
+        let scale = tilo_ui_base::LocalState::new(1.0);
+        let mut slider = crate::widget::Slider::from_state(&scale).range(0.8, 2.0);
+        slider.set_focus(true);
+        let mut column = Column::new().with_intrinsic_height().push(Box::new(slider));
+        for _ in 0..15 {
+            column = column.push(Box::new(Text::new("More settings")));
+        }
+        let mut scroll = Scrollable::new_vertical()
+            .with_height(150.0)
+            .with_child(Box::new(column));
+        let (tree, node) = crate::test_support::lay_out_measured(
+            &mut scroll,
+            400.0,
+            150.0,
+            &Theme::dark(),
+        );
+        assert!(scroll.vertical_overflows());
+        scroll.set_focus(true);
+        let mut sender = Dispatch::new().layout(&tree, node);
+        sender.send(&mut scroll, &named_key(NamedKey::End));
+        assert_eq!(scale.get(), 2.0);
+        assert_eq!(scroll.offset_y(), 0.0);
+        sender.send(&mut scroll, &named_key(NamedKey::Home));
+        assert_eq!(scale.get(), 0.8);
+    }
+
     phase keyboard_scrolling_and_focusability_require_scrollable_focus;
     {
         {

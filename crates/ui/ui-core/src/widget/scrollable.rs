@@ -2246,24 +2246,6 @@ impl Widget for Scrollable {
                     return;
                 }
             }
-            // A non-nav key (guard true, `on_navigation_key` false) falls
-            // through to the child below, same as an unfocused/released one.
-            // A page key is the innermost scroller's first: it falls through to
-            // the child, and this view pages only if the child does not move.
-            WindowEvent::KeyboardInput { event: ke, .. }
-                if self.focused
-                    && ke.state == ElementState::Pressed
-                    && !matches!(
-                        ke.logical_key,
-                        winit::keyboard::Key::Named(
-                            winit::keyboard::NamedKey::PageUp | winit::keyboard::NamedKey::PageDown
-                        )
-                    )
-                    && self.on_navigation_key(&ke.logical_key) =>
-            {
-                *ctx.handled = true;
-                return;
-            }
             _ => {}
         }
         if let WindowEvent::MouseWheel { delta, phase, .. } = event {
@@ -2355,34 +2337,36 @@ impl Widget for Scrollable {
         {
             child.handle_event(event, &mut ctx.reborrow(ctx.path, child_node));
         }
-        // A page key the focused content left alone (a note's paragraph, a
-        // form's field) pages the view holding it, as on any page; a view
-        // that cannot move further leaves it to the one around it.
+        // A focused control takes its own navigation keys first, even when the
+        // pane also has focus. End on a slider sets its maximum. Page keys
+        // left alone by a field can also page the surrounding view.
         if !*ctx.handled
             && let WindowEvent::KeyboardInput { event: ke, .. } = event
             && ke.state == ElementState::Pressed
-            && matches!(
+        {
+            let page = matches!(
                 ke.logical_key,
                 winit::keyboard::Key::Named(
                     winit::keyboard::NamedKey::PageUp | winit::keyboard::NamedKey::PageDown
                 )
-            )
-            && !ctx.modifiers.state().intersects(
-                winit::keyboard::ModifiersState::CONTROL
-                    | winit::keyboard::ModifiersState::ALT
-                    | winit::keyboard::ModifiersState::SUPER,
-            )
-            && (self.focused
-                || self
-                    .child
-                    .as_deref()
-                    .is_some_and(crate::widget::context_menu_area::focus_within))
-        {
-            let before = (self.offset_x, self.offset_y);
-            self.on_navigation_key(&ke.logical_key);
-            if (self.offset_x, self.offset_y) != before {
-                *ctx.handled = true;
-                return;
+            );
+            if page
+                && !ctx.modifiers.state().intersects(
+                    winit::keyboard::ModifiersState::CONTROL
+                        | winit::keyboard::ModifiersState::ALT
+                        | winit::keyboard::ModifiersState::SUPER,
+                )
+                && (self.focused
+                    || self
+                        .child
+                        .as_deref()
+                        .is_some_and(crate::widget::context_menu_area::focus_within))
+            {
+                let before = (self.offset_x, self.offset_y);
+                self.on_navigation_key(&ke.logical_key);
+                *ctx.handled = (self.offset_x, self.offset_y) != before;
+            } else if !page && self.focused {
+                *ctx.handled = self.on_navigation_key(&ke.logical_key);
             }
         }
         // An already-focused editor can consume a press without requesting
