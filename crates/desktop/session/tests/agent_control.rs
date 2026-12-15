@@ -56,6 +56,32 @@ fn a_control_connection_is_refused_even_from_an_admitted_agent() {
 /// Tilo's API, and when no yes comes it is refused in words before anything it sends is served.
 #[test]
 fn an_agent_program_nobody_confirmed_is_refused_and_acts_as_no_one() {
+    let answer = declined_program("agent_control::agent_program", None);
+    assert!(
+        answer.get("result").is_none(),
+        "nothing is served to a program nobody said yes to: {answer}"
+    );
+    assert_eq!(
+        answer.pointer("/error/message").and_then(Value::as_str),
+        Some("You didn’t let this program act as you."),
+        "it is refused in words: {answer}"
+    );
+}
+
+/// A forward asks about the actual connecting program before a remote device
+/// is looked up. A refusal belongs to the client waiting for its forward reply.
+#[test]
+fn a_program_needs_the_persons_consent_before_forwarding() {
+    let reply = declined_program("agent_control::forwarding_program", Some("Build box"));
+    assert_eq!(reply["answer"], "refused");
+    assert!(
+        reply["reason"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty())
+    );
+}
+
+fn declined_program(test: &str, destination: Option<&str>) -> Value {
     use std::os::unix::fs::PermissionsExt as _;
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
@@ -69,20 +95,14 @@ fn an_agent_program_nobody_confirmed_is_refused_and_acts_as_no_one() {
     let mut session = seeded_session(root.path());
 
     let mut connecting = std::process::Command::new(&program)
-        .args([
-            "--exact",
-            "agent_control::agent_program",
-            "--nocapture",
-            "--test-threads",
-            "1",
-            "-q",
-        ])
+        .args(["--exact", test, "--nocapture", "--test-threads", "1", "-q"])
         .env(PROGRAM_AT, &socket)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn_locked()
         .expect("the program starts");
     // Whatever the person is asked about it, they do not say yes.
+    let mut asked = false;
     until(&mut session, "the program to be answered", |_| {
         for question in crate::common::person_asked_now() {
             assert_eq!(question.kind, "session.api-program", "{question:?}");
@@ -91,6 +111,16 @@ fn an_agent_program_nobody_confirmed_is_refused_and_acts_as_no_one() {
                 json!(program.display().to_string()),
                 "the person is asked about the program that connected: {question:?}"
             );
+            if let Some(destination) = destination {
+                assert_eq!(question.details["agent"], "unconfirmed-agent");
+                assert!(
+                    question.details["workspace"]
+                        .as_str()
+                        .is_some_and(|label| label.ends_with(destination)),
+                    "the person sees where the program wants to work"
+                );
+            }
+            asked = true;
             crate::common::person_declines(&question.handle);
         }
         connecting.try_wait().expect("the program runs").is_some()
@@ -108,17 +138,9 @@ fn an_agent_program_nobody_confirmed_is_refused_and_acts_as_no_one() {
             },
             str::to_owned,
         );
-    let answer: Value =
-        serde_json::from_str(said.trim_start_matches("answered ")).expect("a JSON-RPC answer");
-    assert!(
-        answer.get("result").is_none(),
-        "nothing is served to a program nobody said yes to: {answer}"
-    );
-    assert_eq!(
-        answer.pointer("/error/message").and_then(Value::as_str),
-        Some("You didn’t let this program act as you."),
-        "it is refused in words: {answer}"
-    );
+    assert!(asked, "the person was asked about the executable first");
+    serde_json::from_str(said.trim_start_matches("answered "))
+        .expect("a refusal in the client's protocol")
 }
 
 /// A client the person lets in is their agent member for that program: the workspace lists it,
@@ -431,14 +453,7 @@ fn the_agents_card_lists_a_session_and_stopping_it_ends_it() {
 /// nothing.
 #[test]
 fn agent_program() {
-    let Some(socket) = std::env::var_os(PROGRAM_AT) else {
-        return;
-    };
-    let stream = UnixStream::connect(socket).expect("the agent socket");
-    stream
-        .set_read_timeout(Some(tilo_test_env::hang_bound()))
-        .expect("the program waits for the person");
-    let introduced = json!({
+    program_answer(&json!({
         "jsonrpc": "2.0",
         "id": 1,
         "method": "initialize",
@@ -447,7 +462,22 @@ fn agent_program() {
             "capabilities": {},
             "clientInfo": {"name": "an agent", "version": "test"}
         }
-    });
+    }));
+}
+
+#[test]
+fn forwarding_program() {
+    program_answer(&json!({"forward":{"device":"Build box"}}));
+}
+
+fn program_answer(introduced: &Value) {
+    let Some(socket) = std::env::var_os(PROGRAM_AT) else {
+        return;
+    };
+    let stream = UnixStream::connect(socket).expect("the agent socket");
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .expect("the program waits for the person");
     (&stream)
         .write_all(format!("{introduced}\n").as_bytes())
         .expect("the socket reads");

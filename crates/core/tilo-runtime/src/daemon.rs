@@ -6,6 +6,7 @@ use crate::device::{
 };
 #[cfg(unix)]
 use crate::host;
+use crate::other_devices::Sender as ForwardSender;
 use crate::seats::{AppAt, Seated, Seats};
 use crate::{BLOB_SOCKET, COLLAB_SOCKET, IDENTITY_SOCKET, RuntimeServices};
 use serde::{Deserialize, Serialize};
@@ -1612,7 +1613,9 @@ fn the_persons(
         status: status_of(session),
         search,
         media: session.media(),
-        other_devices: session.other_devices(),
+        other_devices: session
+            .other_devices()
+            .map(|devices| devices.for_endpoint(session, ForwardSender::Client)),
         agents: None,
         frames: Frames::of_the_person(session),
         to_agents: Some(session.agents().clone()),
@@ -2687,7 +2690,9 @@ pub(crate) fn agents_endpoint(
         status: status_of(daemon),
         search: Arc::new(OnceLock::new()),
         media: daemon.media(),
-        other_devices: daemon.other_devices(),
+        other_devices: daemon
+            .other_devices()
+            .map(|devices| devices.for_endpoint(daemon, ForwardSender::Login(name))),
         agents: Some(agents),
         // An agent's connection is its own run, never the person's own act: an action frame it
         // sends acts as its person and what a workspace asks of them is put to them.
@@ -2711,12 +2716,15 @@ pub(crate) fn serve_agent_program(
     program: runtime_collab::wire::shell::VouchedProgram,
     stream: Stream,
 ) -> io::Result<()> {
+    let other_devices = daemon
+        .other_devices()
+        .map(|devices| devices.for_endpoint(daemon, ForwardSender::Program(program.clone())));
     let endpoint = Endpoint {
         session_factory: daemon.program_sessions(seat, program),
         status: status_of(daemon),
         search: Arc::new(OnceLock::new()),
         media: daemon.media(),
-        other_devices: None,
+        other_devices,
         agents: None,
         frames: Frames::of_a_persons_program(daemon),
         to_agents: None,
@@ -3048,7 +3056,7 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
             .strip_suffix(b"\n")
             .and_then(tilo_mcp::devices::forward_request)
         {
-            self.forward(stream, &forward, rest.is_empty());
+            self.forward(stream, &forward, rest.is_empty(), held.as_ref());
             return;
         }
         self.serve_session(
@@ -3145,9 +3153,15 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
     /// Carry `stream` to another of the person's devices' MCP server, as its first line asked,
     /// when that line is all it sent (`alone`): a client asks for nothing more before it is told
     /// whether the connection opened.
-    fn forward(&self, stream: Stream, forward: &tilo_mcp::devices::Forward, alone: bool) {
+    fn forward(
+        &self,
+        stream: Stream,
+        forward: &tilo_mcp::devices::Forward,
+        alone: bool,
+        held: Option<&HeldConnection>,
+    ) {
         match &self.other_devices {
-            Some(other_devices) if alone => other_devices.serve_forward(stream, forward),
+            Some(other_devices) if alone => other_devices.serve(stream, forward, held),
             Some(_) => tilo_mcp::devices::refuse_forward(
                 stream,
                 "a forward is the only line before its answer".into(),

@@ -1451,6 +1451,10 @@ api-program-admission = Let { $program } act as you
 api-program-admission-detail = The program at { $path } asks to use Tilo as you: to read and change what is in your workspaces. Allow it only if you started it.
 api-program-declined = You didn’t let this program act as you.
 api-program-unidentified = This computer couldn’t tell which program connected, so it isn’t served.
+agent-forward-device = Choose a device to connect to.
+agent-forward-confined = Agents in this environment can only work on this device.
+agent-forward-ended = This session is ending. Reconnect after signing in.
+agent-key-invalid = This agent key is invalid.
 api-program-nobody-asked = Nobody here can let this program act as you yet, so it isn’t served.
 
 ## The shortcut catalogue on the action API: every desktop shortcut with its

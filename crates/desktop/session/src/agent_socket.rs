@@ -200,6 +200,9 @@ struct Entering {
     environment: Option<Arc<environments::Environment>>,
     /// What its client said of itself.
     hello: tilo_mcp::session_api::Hello,
+    /// A request to work on another computer. The daemon reads the same
+    /// preface after the shell has admitted the program and pinned its run.
+    destination: Option<String>,
 }
 
 /// What a connection's thread takes it in with.
@@ -231,25 +234,57 @@ impl Entrance {
                 return refuse_control(stream, CONTROL_IN_APP_ONLY);
             }
         }
-        let hello = match tilo_mcp::session_api::parse_hello(first) {
-            Ok(hello) => hello,
-            // A client that asks what the server speaks before it initializes is answered by the
-            // daemon, and is known by its program alone.
-            Err(tilo_mcp::session_api::HelloError::Discover(_)) => unnamed(),
-            Err(tilo_mcp::session_api::HelloError::NotInitialize(_)) => {
-                return refuse(stream, NOT_INITIALIZE);
+        let forward = tilo_mcp::devices::forward_request(first);
+        let (hello, destination) = if let Some(forward) = forward {
+            if environment.is_some() {
+                return refuse_forward(stream, &crate::i18n::t("agent-forward-confined"));
             }
-            Err(tilo_mcp::session_api::HelloError::Io(error)) => {
-                return refuse(stream, &error.to_string());
-            }
+            let Some(destination) = tilo_actions::context::one_line(&forward.device, 64)
+                .filter(|name| name == forward.device.trim())
+            else {
+                return refuse_forward(stream, &crate::i18n::t("agent-forward-device"));
+            };
+            let Some(label) = program
+                .exe
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| tilo_actions::context::one_line(name, 64))
+            else {
+                return refuse_forward(stream, &crate::i18n::t("api-program-unidentified"));
+            };
+            let mut hello = unnamed();
+            hello.workspace = forward.workspace;
+            hello.client_name = label;
+            (hello, Some(destination))
+        } else {
+            let hello = match tilo_mcp::session_api::parse_hello(first) {
+                Ok(hello) => hello,
+                // A client that asks what the server speaks before it initializes is answered by the
+                // daemon, and is known by its program alone.
+                Err(tilo_mcp::session_api::HelloError::Discover(_)) => unnamed(),
+                Err(tilo_mcp::session_api::HelloError::NotInitialize(_)) => {
+                    return refuse(stream, NOT_INITIALIZE);
+                }
+                Err(tilo_mcp::session_api::HelloError::InvalidKey(_)) => {
+                    return refuse(stream, &crate::i18n::t("agent-key-invalid"));
+                }
+                Err(tilo_mcp::session_api::HelloError::Io(error)) => {
+                    return refuse(stream, &error.to_string());
+                }
+            };
+            (hello, None)
         };
         let entering = Entering {
             stream,
             program,
             environment,
             hello,
+            destination,
         };
         if let Err(refused) = self.entering.send(entering) {
+            if refused.0.destination.is_some() {
+                return refuse_forward(refused.0.stream, &crate::i18n::t("agent-forward-ended"));
+            }
             refuse(refused.0.stream, "this session is ending");
         }
     }
@@ -523,6 +558,11 @@ impl Handing {
     ) -> Result<(), String> {
         let process = peer_facts::peer_pidfd(&stream)
             .map_err(|error| format!("the kernel pins no process for the connection: {error}"))?;
+        // first_line bounded the introduction. This admitted program may
+        // now pause between requests. The daemon inherits the same socket.
+        stream
+            .set_read_timeout(None)
+            .map_err(|error| format!("the agent socket could not resume normal reads: {error}"))?;
         self.shell
             .hand_agent(std::os::fd::OwnedFd::from(stream), process, program)
             .await
@@ -538,7 +578,13 @@ impl Handing {
             program,
             environment,
             hello,
+            destination,
         } = entering;
+        let decline = if destination.is_some() {
+            refuse_forward
+        } else {
+            refuse
+        };
         // Nothing is decided before the loop has looked, and a guest session lets no agent in
         // until its operator grants it the authority it waits for.
         while self.waiting() {
@@ -553,7 +599,7 @@ impl Handing {
         {
             Ok(Some(found)) => found,
             Ok(None) => return,
-            Err(why) => return refuse(stream, &why),
+            Err(why) => return decline(stream, &why),
         };
         let within = environment
             .as_ref()
@@ -583,7 +629,14 @@ impl Handing {
             let (at, them) = (workspace.clone(), agent.clone());
             let now = self.on_loop(move |feed| feed.agent_answers(&at, &them));
             let now = now.await.ok().flatten();
-            let card = crate::agent_admission::Admission::new(&workspace_name, &label, now);
+            let where_asked = destination
+                .as_deref()
+                .map(|device| format!("{workspace_name} · {device}"));
+            let card = crate::agent_admission::Admission::new(
+                where_asked.as_deref().unwrap_or(&workspace_name),
+                &label,
+                now,
+            );
             match self.programs.admit(&program, within, Some(card)).await {
                 Ok(None) => {}
                 Ok(Some(preset)) => {
@@ -592,7 +645,7 @@ impl Handing {
                 }
                 Err(why) => {
                     tracing::info!(program = %program.exe.display(), %why, "an agent program is not let in");
-                    return refuse(stream, &why);
+                    return decline(stream, &why);
                 }
             }
         }
@@ -620,8 +673,15 @@ impl Handing {
             (self.wake)();
             return;
         }
-        // The session goes until its connection ends: the client leaves, the daemon ends it,
-        // or the person stops it.
+        self.follow_session(watching, session);
+    }
+
+    /// The session goes until its client leaves, the daemon ends it or the person stops it.
+    fn follow_session(
+        &self,
+        watching: io::Result<UnixStream>,
+        session: tilo_member_types::AgentSessionId,
+    ) {
         let (sessions, wake) = (Arc::clone(&self.sessions), self.wake.clone());
         let followed = watching.and_then(|watching| {
             std::thread::Builder::new()
@@ -892,6 +952,17 @@ fn first_line(stream: &UnixStream) -> io::Result<Vec<u8>> {
 /// connection closed on unread bytes is reset, and the client would lose the answer.
 fn refuse(mut stream: UnixStream, why: &str) {
     let reply = tilo_mcp::session_api::error_reply(&serde_json::Value::Null, why);
+    tell_refusal(&mut stream, &reply);
+}
+
+fn refuse_forward(mut stream: UnixStream, why: &str) {
+    let reply = serde_json::json!(tilo_mcp::devices::ForwardAnswer::Refused {
+        reason: why.to_owned()
+    });
+    tell_refusal(&mut stream, &reply);
+}
+
+fn tell_refusal(stream: &mut UnixStream, reply: &serde_json::Value) {
     if let Err(error) = stream.set_nonblocking(false) {
         tracing::warn!(%error, "a refused client's connection stays non-blocking");
     }

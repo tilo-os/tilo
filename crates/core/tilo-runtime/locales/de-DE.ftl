@@ -16,6 +16,17 @@ device-consent-deny = Nicht erlauben
 other-devices-none = Hier ist keines deiner anderen Geräte bekannt.
 other-devices-unknown = Keines deiner Geräte hier heißt { $device }. Deine Geräte hier: { $devices }.
 other-devices-name-workspace = { $device } ist hier in mehr als einem deiner Arbeitsbereiche. Nenne einen mit --workspace.
+other-devices-workspace = Wähle einen Arbeitsbereich, den der Agent auf beiden Geräten nutzen darf.
+other-devices-workspace-changed = Der angeforderte Arbeitsbereich hat sich geändert. Verbinde dich erneut mit dem gewählten Arbeitsbereich.
+other-devices-login = Auf diesem Computer gibt es keine gültige Anmeldung für diesen Agenten.
+other-devices-program = Dieses Programm darf von diesem Computer aus noch nicht in diesem Arbeitsbereich arbeiten.
+other-devices-key = Tilo konnte den Agentenschlüssel nicht prüfen. Prüfe, ob er für diesen Arbeitsbereich noch gültig ist.
+other-devices-key-changed = Ein zugelassenes Programm kann während der Verbindung nicht zu einem anderen Agentenschlüssel wechseln.
+other-devices-revoked = Du hast diesem Agenten den Zugriff entzogen.
+other-devices-ended = Die Sitzung des Agenten ist beendet. Verbinde dich erneut, um es noch einmal zu versuchen.
+other-devices-unavailable = Dieses Gerät ist in diesem Arbeitsbereich nicht verfügbar.
+other-devices-unreachable = Tilo konnte das Gerät nicht erreichen. Prüfe, ob es eingeschaltet und verbunden ist.
+other-devices-refused = Das andere Gerät hat die Verbindung des Agenten abgelehnt. { $reason }
 
 # Warum ein Gerät der Person nicht in ihren eigenen Arbeitsbereich gelassen wird: das Gerät, das
 # ihn hält, antwortet nicht. $device ist dieses Gerät, wie die Person es genannt hat.

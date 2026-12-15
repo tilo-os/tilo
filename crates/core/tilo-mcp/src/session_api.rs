@@ -150,6 +150,9 @@ pub enum HelloError {
     /// The client sent something before, or instead of, `initialize`: it is
     /// answered with this JSON-RPC id, then the connection closes.
     NotInitialize(serde_json::Value),
+    /// The client supplied a credential that cannot name a grant. Dropping it
+    /// would let the same request use the login's ambient authority instead.
+    InvalidKey(serde_json::Value),
     /// The client asked whether the server speaks a newer protocol before
     /// it initializes (MCP's `server/discover`). The server does not, so this
     /// request with this id is answered "method not found", and the client
@@ -184,6 +187,7 @@ const DISCOVER: &str = "server/discover";
 /// # Errors
 /// Returns [`HelloError::Discover`] for a discovery probe and
 /// [`HelloError::NotInitialize`] for anything else but `initialize`.
+/// A malformed explicit credential returns [`HelloError::InvalidKey`].
 pub fn parse_hello(line: &[u8]) -> Result<Hello, HelloError> {
     let request: serde_json::Value = serde_json::from_slice(line)
         .map_err(|_| HelloError::NotInitialize(serde_json::Value::Null))?;
@@ -208,7 +212,12 @@ pub fn parse_hello(line: &[u8]) -> Result<Hello, HelloError> {
         .pointer_mut("/params/capabilities/experimental/so.tilo")
         .and_then(serde_json::Value::as_object_mut)
         .and_then(|ours| ours.remove("key"))
-        .and_then(|key| key.as_str().and_then(key_text));
+        .map(|key| {
+            key.as_str()
+                .and_then(key_text)
+                .ok_or(HelloError::InvalidKey(id))
+        })
+        .transpose()?;
     let info = request.pointer("/params/clientInfo");
     Ok(Hello {
         key,
@@ -409,6 +418,14 @@ fn opening_hello(stream: &mut Stream, mut first: Option<Vec<u8>>) -> io::Result<
                 // A client that does not read its answers is not waited on.
                 use std::io::Write as _;
                 stream.write_all(format!("{}\n", not_found_reply(&id)).as_bytes())?;
+            }
+            Err(HelloError::InvalidKey(id)) => {
+                write_line(
+                    stream,
+                    &error_reply(&id, "the supplied agent key is invalid"),
+                );
+                finish_refusal(stream);
+                return Ok(None);
             }
             Err(HelloError::NotInitialize(id)) => {
                 write_line(
@@ -621,6 +638,19 @@ mod tests {
 
     tilo_test_env::scenario! {
         fn a_client_opens_its_server_with_initialize;
+
+        phase a_bad_explicit_key_is_not_a_keyless_admission;
+        {
+            for key in [serde_json::Value::Null, serde_json::json!(false),
+                        serde_json::json!(""), serde_json::json!("two words")] {
+                let request = serde_json::json!({
+                    "jsonrpc":"2.0", "id":9, "method":"initialize",
+                    "params":{"capabilities":{"experimental":{"so.tilo":{"key":key}}}}
+                });
+                assert!(matches!(parse_hello(request.to_string().as_bytes()),
+                    Err(HelloError::InvalidKey(id)) if id == 9));
+            }
+        }
 
         phase control_requests_are_told_from_mcp_by_their_op;
         {

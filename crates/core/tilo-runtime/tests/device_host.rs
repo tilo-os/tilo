@@ -17,8 +17,8 @@
 use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
+use iroh::Endpoint;
 use iroh::protocol::Router;
-use iroh::{Endpoint, EndpointAddr, EndpointId};
 use serde_json::{Value, json};
 use tilo_action_services::formats;
 use tilo_actions::remote::{
@@ -1046,7 +1046,7 @@ impl tilo_workspace_service::app_serving::AppActionServer for Answers {
 /// and where that device is.
 struct TestPlaces {
     workspace: String,
-    host: EndpointAddr,
+    endpoint: Endpoint,
     devices: Vec<DeviceCert>,
 }
 
@@ -1055,8 +1055,8 @@ impl Whereabouts for TestPlaces {
         vec![self.workspace.clone()]
     }
 
-    fn addr(&self, _id: EndpointId) -> EndpointAddr {
-        self.host.clone()
+    fn discovery(&self) -> Option<Endpoint> {
+        Some(self.endpoint.clone())
     }
 
     fn devices(&self, _workspace: &str) -> Vec<DeviceCert> {
@@ -1072,7 +1072,7 @@ struct ForwardedClient {
 }
 
 impl ForwardedClient {
-    fn over(stream: std::os::unix::net::UnixStream) -> Self {
+    fn opening(stream: std::os::unix::net::UnixStream, capabilities: Value) -> (Self, Value) {
         stream
             .set_read_timeout(Some(tilo_test_env::hang_bound()))
             .unwrap();
@@ -1092,12 +1092,11 @@ impl ForwardedClient {
             "method": "initialize",
             "params": {
                 "protocolVersion": "2025-06-18",
-                "capabilities": {},
+                "capabilities": capabilities,
                 "clientInfo": {"name": "Claude Code", "version": "1"}
             }
         }));
-        assert!(hello.get("result").is_some(), "{hello}");
-        client
+        (client, hello)
     }
 
     fn send(&mut self, request: &Value) -> Value {
@@ -1177,16 +1176,21 @@ impl Forwarded {
             root: Some(root.clone()),
             made: Mutex::default(),
         });
+        // Only the device's own endpoint knows this address. The agent's
+        // fresh endpoint must discover the route before it can dial.
+        let found = iroh::address_lookup::MemoryLookup::new();
+        found.add_endpoint_info(addr(&host_endpoint));
+        laptop_endpoint.address_lookup().unwrap().add(found);
         let places = Arc::new(TestPlaces {
             workspace: workspace.clone(),
-            host: addr(&host_endpoint),
+            endpoint: laptop_endpoint.clone(),
             devices: vec![host_cert.clone(), laptop_cert.clone()],
         });
         let other = tilo_runtime::other_devices::OtherDevices::new(
             tokio::runtime::Handle::current(),
             (person, laptop_cert.device_public_key),
             tilo_user_identity::RevocationList::new(),
-            keys,
+            keys.clone(),
             places,
         );
         let (local, remote) = std::os::unix::net::UnixStream::pair().unwrap();
@@ -1194,9 +1198,34 @@ impl Forwarded {
             device: "Build box".into(),
             workspace: Some(workspace.clone()),
         };
+        // A conflicting second workspace or unrecognized explicit key must fail
+        // before the host chooses any login identity or creates a signing key.
+        for identity in [
+            json!({"workspace":WorkspaceId::new().to_string()}),
+            json!({"workspace":null}),
+            json!({"key":"not-a-grant"}),
+            json!({"key":false}),
+        ] {
+            let (local, stream) = std::os::unix::net::UnixStream::pair().unwrap();
+            let (devices, asked) = (other.clone(), forward.clone());
+            let serving = std::thread::spawn(move || devices.serve_forward(stream, &asked));
+            let (client, reply) =
+                ForwardedClient::opening(local, json!({"experimental":{"so.tilo": identity}}));
+            assert!(reply.get("error").is_some(), "{reply}");
+            drop(client);
+            serving.join().unwrap();
+            assert!(keys.made.lock().unwrap().is_empty());
+        }
         let served = std::thread::spawn(move || other.serve_forward(remote, &forward));
+        let (client, reply) = ForwardedClient::opening(local, json!({}));
+        let admitted = tilo_actions::remote::device_agent_id(&person, "mcp");
+        assert_eq!(reply["result"]["serverInfo"]["agent"], admitted, "{reply}");
+        assert_ne!(
+            admitted,
+            tilo_actions::remote::device_agent_id(&person, "Claude Code")
+        );
         Self {
-            client: ForwardedClient::over(local),
+            client,
             host,
             answers,
             host_endpoint,
@@ -1253,7 +1282,8 @@ tilo_test_env::scenario! {
                 .call("tilo_do", &json!({"path": "notes/Notebook#pin"}));
             assert_eq!(done["result"]["isError"], false, "{done}");
             let caller = forwarded.last_invoker();
-            assert!(caller.acting().is_agent(), "it acts as the agent: {caller:?}");
+            let id = tilo_actions::remote::device_agent_id(caller.user_public_key().unwrap(), "mcp");
+            assert_eq!(caller.acting().agent_id(), Some(id.as_str()));
             forwarded.finish().await;
         });
     }

@@ -16,6 +16,17 @@ device-consent-deny = Don’t Allow
 other-devices-none = None of your other devices is known here.
 other-devices-unknown = None of your devices here is called { $device }. Your devices here: { $devices }.
 other-devices-name-workspace = { $device } is in more than one of your workspaces here. Name one with --workspace.
+other-devices-workspace = Choose a workspace the agent can use on both devices.
+other-devices-workspace-changed = The requested workspace changed. Reconnect using the workspace you chose.
+other-devices-login = This computer has no valid sign-in for this agent.
+other-devices-program = This program hasn’t been approved to work in this workspace from this computer.
+other-devices-key = Tilo couldn’t verify the agent key. Check that it’s still valid for this workspace.
+other-devices-key-changed = An approved program can’t switch to a different agent key on this connection.
+other-devices-revoked = You’ve revoked this agent’s access.
+other-devices-ended = The agent’s session ended. Reconnect to try again.
+other-devices-unavailable = That device isn’t available in this workspace.
+other-devices-unreachable = Tilo couldn’t reach that device. Check that it’s on and connected.
+other-devices-refused = The other device declined the agent’s connection. { $reason }
 
 # Why a device of the person's is not let into their own workspace: the device keeping it did not
 # answer. $device is that device as the person named it.

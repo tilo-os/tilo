@@ -90,7 +90,7 @@ const AGENT_KEY_REVOKED: &str =
 
 /// The name the person's devices list a local MCP client under: one agent, whichever client
 /// connects.
-const MCP_CLIENT: &str = "mcp";
+pub(crate) const MCP_CLIENT: &str = "mcp";
 
 /// The name a workspace VM's tenant connection goes by: no app and no agent was named, so the
 /// device gives it one of its own, the person's unnamed agent, which may do only what both an
@@ -2644,6 +2644,24 @@ impl Daemon {
         workspace: &str,
         session: Option<&str>,
     ) -> io::Result<tilo_mcp::McpServer<RuntimeActionProvider>> {
+        let (key, cert) = self.checked_agent_key(key, workspace)?;
+        let (host, caller) = self.key_tree(&key, &cert, Some(workspace))?;
+        let tasks = self.task_hosts(host.clone(), caller.clone(), &self.actor);
+        let server = tilo_mcp::McpServer::admitted(host, caller)?.with_task_hosts(tasks);
+        Ok(match session {
+            Some(session) if tilo_broker_core::services::is_agent_session(session) => {
+                server.with_agent_session(session.to_owned())
+            }
+            _ => server,
+        })
+    }
+
+    /// The explicit key a program presented, checked here before local or remote admission.
+    pub(crate) fn checked_agent_key(
+        &self,
+        key: &str,
+        workspace: &str,
+    ) -> io::Result<(SigningKey, DeviceCert)> {
         let refused = |why: String| io::Error::new(io::ErrorKind::PermissionDenied, why);
         let key = SigningKey::from_bytes(&tilo_mcp::session_api::agent_key_seed(key));
         let public = key.verifying_key().to_bytes();
@@ -2702,15 +2720,7 @@ impl Daemon {
                 crate::personal_devices::Refusal::OutOfScope.reason(),
             ));
         }
-        let (host, caller) = self.key_tree(&key, &cert, Some(workspace))?;
-        let tasks = self.task_hosts(host.clone(), caller.clone(), &self.actor);
-        let server = tilo_mcp::McpServer::admitted(host, caller)?.with_task_hosts(tasks);
-        Ok(match session {
-            Some(session) if tilo_broker_core::services::is_agent_session(session) => {
-                server.with_agent_session(session.to_owned())
-            }
-            _ => server,
-        })
+        Ok((key, cert))
     }
 
     /// A session of the agent `identity` names in `workspace`, one this device is a member of,
@@ -10958,6 +10968,10 @@ fn other_devices(
 struct Known(std::sync::Weak<ServiceWorkspaces>);
 
 impl crate::other_devices::Whereabouts for Known {
+    fn discovery(&self) -> Option<iroh::Endpoint> {
+        self.0.upgrade().map(|workspaces| workspaces.endpoint())
+    }
+
     fn devices(&self, workspace: &str) -> Vec<tilo_user_identity::DeviceCert> {
         self.0
             .upgrade()

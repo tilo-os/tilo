@@ -1461,6 +1461,10 @@ api-program-admission = { $program } als dich handeln lassen
 api-program-admission-detail = Das Programm unter { $path } möchte Tilo als dich nutzen: lesen und ändern, was deine Arbeitsbereiche enthalten. Erlaube es nur, wenn du es gestartet hast.
 api-program-declined = Du hast dieses Programm nicht als dich handeln lassen.
 api-program-unidentified = Dieser Computer konnte nicht erkennen, welches Programm sich verbunden hat, daher wird es nicht bedient.
+agent-forward-device = Wähle ein Gerät aus, mit dem du dich verbinden möchtest.
+agent-forward-confined = Agenten in dieser Umgebung können nur auf diesem Gerät arbeiten.
+agent-forward-ended = Diese Sitzung wird beendet. Verbinde dich nach der Anmeldung erneut.
+agent-key-invalid = Dieser Agentenschlüssel ist ungültig.
 api-program-nobody-asked = Hier kann dieses Programm noch niemand als dich handeln lassen, daher wird es nicht bedient.
 
 ## The shortcut catalogue on the action API: every desktop shortcut with its
