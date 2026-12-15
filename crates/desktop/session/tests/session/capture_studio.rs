@@ -1606,28 +1606,29 @@ fn the_wheel_zooms_about_the_pointer() {
             "points": ["160,160", "520,420"],
         }),
     );
-    settle(&mut session, 2);
-    let before = session
-        .compositor()
-        .screenshot("HEADLESS-1")
-        .expect("a picture of the editor");
-    let width = usize::try_from(before.width).unwrap();
-    let height = usize::try_from(before.height).unwrap();
-    let red = |frame: &tilo_compositor::Screenshot, x: usize, y: usize| {
-        let at = (y * width + x) * 4;
-        frame.rgba[at] > 190 && frame.rgba[at + 1] < 130 && frame.rgba[at + 2] < 130
+    // The top edge passes through (340, 160) in the original. Measure
+    // from there inside the picture, clear of the red toolbar swatch.
+    let (x, y, width, height) = published_control(&session, "Screenshot being marked up")
+        .expect("the picture")
+        .rect;
+    let ax = pixels(x + width * 340.0 / f64::from(WIDTH));
+    let ay = pixels(y + height * 160.0 / f64::from(HEIGHT));
+    let edge = |session: &mut Session| {
+        let frame = session.compositor().screenshot("HEADLESS-1").unwrap();
+        let stride = usize::try_from(frame.width).unwrap();
+        (ax..pixels(x + width).min(stride))
+            .take_while(|&column| {
+                let at = (ay * stride + column) * 4;
+                frame.rgba[at] > 190 && frame.rgba[at + 1] < 130 && frame.rgba[at + 2] < 130
+            })
+            .count()
     };
-    // The outline's top edge: the first row it draws a long run of, and the middle of it — a
-    // little way in, where the line is solid rather than the blur of its edge.
-    let mut anchor = None;
-    for y in 0..height.saturating_sub(4) {
-        let run: Vec<usize> = (0..width).filter(|&x| red(&before, x, y)).collect();
-        if run.len() >= 20 {
-            anchor = Some((run[run.len() / 2], y + 3));
-            break;
-        }
-    }
-    let (ax, ay) = anchor.expect("the outline draws on the picture");
+    // The action must paint before the first pointer event. Step on the
+    // editor's frame clock throughout, including while waiting for the mark.
+    until(&mut session, "the annotation appears before input", |s| {
+        edge(s) > pixels(width / 10.0)
+    });
+    let before = edge(&mut session);
 
     // Point at it and turn the wheel four notches up: the axis counts down as positive, and up
     // grows the picture.
@@ -1642,33 +1643,15 @@ fn the_wheel_zooms_about_the_pointer() {
         &mut session,
         InputEvent::PointerAxis(Scroll::Notches(0.0, -4.0)),
     );
-    until(&mut session, "the wheel grows the picture", |s| {
-        s.compositor()
-            .screenshot("HEADLESS-1")
-            .is_ok_and(|frame| frame.rgba != before.rgba)
+    until(&mut session, "the edge grows from the pointed pixel", |s| {
+        edge(s) > before + before / 2
     });
-    let after = session
-        .compositor()
-        .screenshot("HEADLESS-1")
-        .expect("a picture of the editor");
-    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
-    for y in 0..height {
-        for x in 0..width {
-            if red(&after, x, y) {
-                left = left.min(x);
-                right = right.max(x);
-                top = top.min(y);
-                bottom = bottom.max(y);
-            }
-        }
-    }
-    let at = (ay * width + ax) * 4;
-    assert!(
-        red(&after, ax, ay),
-        "the line stays under the pointer at {ax},{ay} while the picture grows: the red \
-         between ({left},{top}) and ({right},{bottom}), and {:?} at the pointer",
-        &after.rgba[at..at + 4]
-    );
+    ask_studio(&mut session, "markup-undo", &serde_json::json!({}));
+    until(&mut session, "undo clears the edge", |s| edge(s) == 0);
+    ask_studio(&mut session, "markup-redo", &serde_json::json!({}));
+    until(&mut session, "redo restores the zoomed edge", |s| {
+        edge(s) > before + before / 2
+    });
 }
 
 /// The editor a press opens arrives from the control pressed, as a view comes from the thing it

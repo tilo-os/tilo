@@ -279,7 +279,9 @@ impl Open {
     }
 
     fn due(&self) -> bool {
-        self.fresh || self.host.press.is_some() || self.host.owes()
+        // A root action or undo can change the record without a press in
+        // this view. The next turn delivers its patches to the window.
+        self.fresh || self.host.press.is_some() || self.host.owes() || self.host.record_moved()
     }
 
     /// Let the window and the instance answer each other until neither has more to say, and lay
