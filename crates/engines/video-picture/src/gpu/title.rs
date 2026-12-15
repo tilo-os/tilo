@@ -917,6 +917,7 @@ mod tests {
                 stroke: [0.14, 0.16, 0.24, 1.0],
                 stroke_width: 0.008,
                 corner_radius: 0.04,
+                shader_wgsl: String::new(),
             };
             let rgba = raster
                 .raster_shape(&shape, 128, 72)

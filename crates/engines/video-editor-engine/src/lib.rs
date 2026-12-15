@@ -1311,6 +1311,8 @@ struct ShotMedia {
     stroke_color: [f64; 4],
     #[serde(default)]
     stroke_width: f64,
+    #[serde(default)]
+    shader_wgsl: String,
 }
 
 fn backdrop_color_default() -> [f64; 4] {
@@ -1704,6 +1706,7 @@ fn media_item(media: ShotMedia, device: Option<&Device>) -> model::MediaItem {
             stroke: media.stroke_color,
             stroke_width: media.stroke_width,
             corner_radius: media.plate_radius,
+            shader_wgsl: media.shader_wgsl,
         }),
         has_audio: media.has_audio,
     }

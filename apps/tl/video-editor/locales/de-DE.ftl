@@ -3386,8 +3386,25 @@ d-jwgfwfqk = Form hinzufügen
     .w-animated-mesh = Animiertes Mesh
     .w-3d-perspective-grid = 3D-Perspektivraster
     .w-kinetic-bauhaus = Kinetisches Bauhaus
+    .w-studio-ember = Studio-Glut
+    .w-editorial-paper = Redaktionspapier
+    .w-calm-wallpaper = Ruhiger Hintergrund
+    .w-custom-shader = Eigener Shader
     .w-pointer-cursor = Mauszeiger
     .w-triangle = Dreieck
+
+d-7vxkpiub =
+    .did = hat eigenen Shader aktualisiert
+    .doc = Verknüpft benutzerdefinierten WGSL-Shader-Quellcode für dieses Projekt.
+
+d-7vxkpiub-wgsl = WGSL-Quellcode
+
+d-srenkoex = Eigener WGSL-Shader
+    .doc = Optionaler benutzerdefinierter WGSL-Shader-Quellcode für dieses Projekt.
+
+d-emf6mfv5 = Eigener WGSL-Shader
+
+d-rt66h4bf = Eigener WGSL-Shader
 
 d-jwgfwfqk-at = Bei
 

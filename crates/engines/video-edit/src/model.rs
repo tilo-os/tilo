@@ -978,6 +978,10 @@ pub struct ShapeSource {
     /// Corner radius as a fraction of the shape's shorter side (`0.0` = sharp).
     #[serde(default = "default_shape_radius")]
     pub corner_radius: f64,
+    /// Optional per-project custom WGSL shader source for `kind == "shader_custom"`.
+    /// Must define `fn custom_shader(uv: vec2<f32>, px: vec2<u32>, t: f32, primary: vec3<f32>, accent: vec3<f32>, fa: f32, grain: f32) -> vec3<f32>`.
+    #[serde(default)]
+    pub shader_wgsl: String,
 }
 
 fn default_shape_kind() -> String {
@@ -1004,6 +1008,7 @@ impl Default for ShapeSource {
             stroke: default_shape_stroke(),
             stroke_width: 0.0,
             corner_radius: default_shape_radius(),
+            shader_wgsl: String::new(),
         }
     }
 }
@@ -1018,8 +1023,13 @@ impl ShapeSource {
 
     pub fn raster_key(&self) -> String {
         format!(
-            "shape|{}|{:?}|{:?}|{:.4}|{:.4}",
-            self.kind, self.fill, self.stroke, self.stroke_width, self.corner_radius
+            "shape|{}|{:?}|{:?}|{:.4}|{:.4}|{}",
+            self.kind,
+            self.fill,
+            self.stroke,
+            self.stroke_width,
+            self.corner_radius,
+            self.shader_wgsl.len()
         )
     }
 }

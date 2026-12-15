@@ -88,6 +88,8 @@ type Media (title: name, untitled: "Untitled source") {
     shape_kind: Text = "rect"
     /// Shape stroke width (fraction of frame height).
     stroke_width: Float = 0.0
+    /// Optional per-project custom WGSL shader source for `shape_kind == "shader_custom"`.
+    shader_wgsl: Text = ""
 
     search {
         sort name a_z
@@ -444,6 +446,7 @@ type ShotMedia {
     plate_radius: Float = 0.012
     shape_kind: Text = "rect"
     stroke_width: Float = 0.0
+    shader_wgsl: Text = ""
 }
 
 type ShotTrack {
@@ -618,6 +621,7 @@ type SavedMedia {
     plate_radius: Float = 0.012
     shape_kind: Text = "rect"
     stroke_width: Float = 0.0
+    shader_wgsl: Text = ""
 }
 
 type SavedTrack {
@@ -824,6 +828,7 @@ fn shot_media(m: Media) -> ShotMedia {
         plate_radius: m.plate_radius,
         shape_kind: m.shape_kind,
         stroke_width: m.stroke_width,
+        shader_wgsl: m.shader_wgsl,
     )
 }
 
@@ -958,6 +963,7 @@ fn saved(p: Project) -> Saved {
                     plate_radius: m.plate_radius,
                     shape_kind: m.shape_kind,
                     stroke_width: m.stroke_width,
+                    shader_wgsl: m.shader_wgsl,
                 ),
             ),
         ),
@@ -3564,6 +3570,14 @@ action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
         std.say("3D perspective grid")
     } else if shape_kind == "shader_bauhaus_kinetic" {
         std.say("Kinetic Bauhaus")
+    } else if shape_kind == "shader_studio_ember" {
+        std.say("Studio ember")
+    } else if shape_kind == "shader_editorial_paper" {
+        std.say("Editorial paper")
+    } else if shape_kind == "shader_calm_wallpaper" {
+        std.say("Calm wallpaper")
+    } else if shape_kind == "shader_custom" {
+        std.say("Custom shader")
     } else if shape_kind == "cursor" {
         std.say("Pointer cursor")
     } else if shape_kind == "cursor_click" {
@@ -3575,6 +3589,10 @@ action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
         or shape_kind == "shader_mesh"
         or shape_kind == "shader_grid_3d"
         or shape_kind == "shader_bauhaus_kinetic"
+        or shape_kind == "shader_studio_ember"
+        or shape_kind == "shader_editorial_paper"
+        or shape_kind == "shader_calm_wallpaper"
+        or shape_kind == "shader_custom"
     let m = p.media.insert(
         Media(
             name: label,
@@ -3618,6 +3636,11 @@ action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
     let track = p.tracks.find(t -> t.form == .video)
     if let track = track { place(p, m, track, at) }
     m
+}
+
+/// Attaches per-project custom WGSL source to a `shader_custom` shape media item.
+action set_shader_wgsl(m: Media, wgsl: Text) (did: "updated custom shader") {
+    m.shader_wgsl = wgsl
 }
 
 /// Adds a marker at `at`.

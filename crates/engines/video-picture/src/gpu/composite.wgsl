@@ -71,7 +71,8 @@ struct Params {
     // y: shadows (-0.3..0.3), z: dip_white (0..1), w: unused.
     tone_ext: vec4<f32>,
     // 3D perspective + live procedural shader — x: tilt_x rad (pitch),
-    // y: tilt_y rad (yaw), z: shader_mode (0 off, 1 mesh, 2 grid_3d, 3 bauhaus_kinetic),
+    // y: tilt_y rad (yaw), z: shader_mode (0 off, 1 mesh, 2 grid_3d, 3 bauhaus_kinetic,
+    // 4 studio_ember, 5 editorial_paper, 6 calm_wallpaper, 7 custom_wgsl),
     // w: clip-local time in seconds.
     persp_3d: vec4<f32>,
     // per effect — x: kind, y: amount
@@ -335,6 +336,8 @@ fn bayer4(px: vec2<u32>) -> f32 {
     return (m + 0.5) / 16.0;
 }
 
+// __CUSTOM_SHADER_DEFS__
+
 // Time-animated procedural studio backdrops evaluated live per frame on the GPU.
 fn eval_procedural_shader(
     uv: vec2<f32>,
@@ -349,7 +352,7 @@ fn eval_procedural_shader(
     let grain = (hash12(vec2<f32>(f32(px.x), f32(px.y)) + vec2<f32>(t * 17.3, t * 9.7)) - 0.5) * 0.022;
 
     if (mode == 1) {
-        // Living organic 4-orb studio mesh gradient (Anthropic / Linear feel).
+        // Living organic 4-orb studio mesh gradient.
         let base_dark = primary * 0.55;
         let c1 = vec2<f32>(0.55 * sin(t * 0.55), 0.30 * cos(t * 0.42));
         let c2 = vec2<f32>(-0.50 * cos(t * 0.38 + 1.2), -0.28 * sin(t * 0.51));
@@ -360,10 +363,8 @@ fn eval_procedural_shader(
         let warm = vec3<f32>(accent.r * 0.85 + 0.12, accent.g * 0.65 + 0.06, accent.b * 0.95 + 0.05);
         let cool = vec3<f32>(primary.r * 1.35 + 0.04, primary.g * 1.45 + 0.06, primary.b * 1.85 + 0.14);
         var col = base_dark + accent * (w1 * 0.48) + cool * (w2 * 0.42) + warm * (w3 * 0.22);
-        // Subtle diagonal architectural light sweep.
         let sweep = exp(-pow((uv.x * 0.8 + uv.y * 0.4 - fract(t * 0.09) * 1.8 + 0.3), 2.0) * 14.0);
         col = col + vec3<f32>(0.10, 0.12, 0.16) * sweep;
-        // Soft radial studio vignette.
         let vig = 1.0 - smoothstep(0.45, 1.25, length(p_iso));
         col = col * (0.72 + 0.28 * vig) + vec3<f32>(grain);
         return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -384,7 +385,7 @@ fn eval_procedural_shader(
             col = floor_base + accent * (grid * 0.55 + h_glow * 0.45);
         }
         return clamp(col + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
-    } else {
+    } else if (mode == 3) {
         // Living Bauhaus ordered-dithered wave surface.
         let wave = 0.5 + 0.24 * sin(p_iso.x * 2.8 + t * 0.95) * cos(p_iso.y * 2.4 - t * 0.65)
                        + 0.16 * sin((p_iso.x - p_iso.y) * 3.6 + t * 1.25);
@@ -396,6 +397,48 @@ fn eval_procedural_shader(
         var col = select(lo, hi, field > thr);
         col = col + vec3<f32>(grain * 0.5);
         return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if (mode == 4) {
+        // Warm obsidian + ember studio softbox (Monody / editorial hardware feel).
+        let base_obs = primary * 0.75;
+        let key_c = vec2<f32>(0.42 + 0.08 * sin(t * 0.35), -0.26 + 0.06 * cos(t * 0.28));
+        let fill_c = vec2<f32>(-0.58 + 0.05 * cos(t * 0.22), 0.34);
+        let key_w = exp(-dot(p_iso - key_c, p_iso - key_c) * 1.45);
+        let fill_w = exp(-dot(p_iso - fill_c, p_iso - fill_c) * 1.9);
+        var col = base_obs + accent * (key_w * 0.34) + vec3<f32>(0.18, 0.11, 0.08) * (fill_w * 0.22);
+        let vig = 1.0 - smoothstep(0.48, 1.32, length(p_iso));
+        col = col * (0.68 + 0.32 * vig) + vec3<f32>(grain * 1.15);
+        return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if (mode == 5) {
+        // Warm archival editorial paper with subtle tactile fiber grain & drafting rules.
+        let paper = primary;
+        let drift = vec2<f32>(0.14 * sin(t * 0.18), 0.08 * cos(t * 0.14));
+        let warmth = exp(-dot(p_iso - drift, p_iso - drift) * 1.2);
+        let gx = 1.0 - smoothstep(0.0, 0.004, abs(fract(uv.x * 16.0) - 0.5));
+        let gy = 1.0 - smoothstep(0.0, 0.004, abs(fract(uv.y * 9.0) - 0.5));
+        let rules = max(gx, gy) * 0.045;
+        let fiber = (hash12(vec2<f32>(f32(px.x), f32(px.y))) - 0.5) * 0.024;
+        var col = mix(paper * 0.94, paper * 1.03, warmth) - vec3<f32>(rules) + vec3<f32>(fiber);
+        let vig = 1.0 - smoothstep(0.62, 1.42, length(p_iso));
+        col = col * (0.90 + 0.10 * vig);
+        return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if (mode == 6) {
+        // Calm atmospheric blurred desktop wallpaper (zero neon, zero grid).
+        let o1 = vec2<f32>(-0.38 + 0.09 * sin(t * 0.22), -0.22 + 0.07 * cos(t * 0.19));
+        let o2 = vec2<f32>(0.45 + 0.08 * cos(t * 0.17), 0.28 + 0.06 * sin(t * 0.24));
+        let o3 = vec2<f32>(0.05, -0.45);
+        let w1 = exp(-dot(p_iso - o1, p_iso - o1) * 1.15);
+        let w2 = exp(-dot(p_iso - o2, p_iso - o2) * 1.25);
+        let w3 = exp(-dot(p_iso - o3, p_iso - o3) * 1.6);
+        let sage = mix(primary, vec3<f32>(0.24, 0.30, 0.28), 0.45);
+        let sand = mix(accent, vec3<f32>(0.68, 0.56, 0.44), 0.35);
+        var col = primary * 0.85 + sage * (w1 * 0.38) + sand * (w2 * 0.28) + accent * (w3 * 0.18);
+        let vig = 1.0 - smoothstep(0.55, 1.38, length(p_iso));
+        col = col * (0.82 + 0.18 * vig) + vec3<f32>(grain * 0.8);
+        return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        // Per-project custom WGSL shader hook (compiled dynamically for `shader_custom`).
+        // __CUSTOM_SHADER_CALL__
+        return clamp(primary + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
     }
 }
 

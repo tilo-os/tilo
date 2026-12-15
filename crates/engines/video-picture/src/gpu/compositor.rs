@@ -21,6 +21,7 @@ const PARAMS_BYTES: usize = (18 + MAX_SHADER_EFFECTS) * 16;
 
 struct Gpu {
     layer_pipeline: wgpu::ComputePipeline,
+    pipeline_layout: wgpu::PipelineLayout,
     bgl: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     dummy: wgpu::TextureView,
@@ -62,6 +63,9 @@ pub struct VideoCompositor {
     /// An export reads back every frame at full resolution, 8 MB at 1080p, and the
     /// size only changes when the output size does.
     readback: Option<(wgpu::Buffer, u32, u32)>,
+    /// Per-project custom WGSL compute pipelines compiled on demand and cached by source hash.
+    /// `None` caches a failed compile so an invalid project shader falls back without retrying.
+    custom_shaders: std::collections::HashMap<u64, Option<wgpu::ComputePipeline>>,
 }
 
 impl VideoCompositor {
@@ -351,7 +355,13 @@ impl VideoCompositor {
     ) -> Option<SourceTexture> {
         if matches!(
             shape.kind.as_str(),
-            "shader_mesh" | "shader_grid_3d" | "shader_bauhaus_kinetic"
+            "shader_mesh"
+                | "shader_grid_3d"
+                | "shader_bauhaus_kinetic"
+                | "shader_studio_ember"
+                | "shader_editorial_paper"
+                | "shader_calm_wallpaper"
+                | "shader_custom"
         ) {
             return None;
         }
@@ -366,6 +376,65 @@ impl VideoCompositor {
         let tex = upload_rgba(device, queue, w, h, &rgba)?;
         self.title_textures.insert(key, tex.clone());
         Some(tex)
+    }
+
+    fn ensure_custom_shader(&mut self, device: &wgpu::Device, wgsl: &str) -> Option<u64> {
+        if wgsl.trim().is_empty() {
+            return None;
+        }
+        let hash = fnv1a_hash(wgsl.as_bytes());
+        if self.custom_shaders.contains_key(&hash) {
+            return Some(hash);
+        }
+        let layout = &self.gpu.as_ref()?.pipeline_layout;
+        let base = include_str!("composite.wgsl");
+        let combined = base
+            .replacen("// __CUSTOM_SHADER_DEFS__", wgsl, 1)
+            .replacen(
+                "// __CUSTOM_SHADER_CALL__",
+                "return clamp(custom_shader(uv, px, t, primary, accent, fa, grain), vec3<f32>(0.0), vec3<f32>(1.0));",
+                1,
+            );
+        let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("video-composite-custom"),
+            source: wgpu::ShaderSource::Wgsl(combined.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("video-composite-custom-layer"),
+            layout: Some(layout),
+            module: &module,
+            entry_point: Some("cs_layer"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
+        let validation_err = poll_error_scope(device, guard.pop());
+        if let Some(err) = validation_err {
+            tracing::warn!(error = %err, "custom project WGSL shader failed validation; falling back");
+            self.custom_shaders.insert(hash, None);
+        } else {
+            if self.custom_shaders.len() >= 16 {
+                self.custom_shaders.clear();
+            }
+            self.custom_shaders.insert(hash, Some(pipeline));
+        }
+        Some(hash)
+    }
+
+    fn resolve_custom_shaders(
+        &mut self,
+        device: &wgpu::Device,
+        layers: &[Layer],
+    ) -> Vec<Option<u64>> {
+        layers
+            .iter()
+            .map(|l| {
+                l.shape
+                    .as_ref()
+                    .filter(|s| s.kind == "shader_custom" && !s.shader_wgsl.trim().is_empty())
+                    .and_then(|s| self.ensure_custom_shader(device, &s.shader_wgsl))
+            })
+            .collect()
     }
 
     #[expect(
@@ -407,21 +476,22 @@ impl VideoCompositor {
             })
             .collect();
 
-        let gpu = self.gpu.as_ref().expect("gpu built above");
-        let accum = self.accum.as_ref().expect("accum built above");
-        let (buffer, _) = self.uniform.as_ref().expect("uniform built above");
-        // With no curve anywhere the dummy fills the slot, and no uniform names a
-        // row.
-        let lut_view: &wgpu::TextureView = match (has_lut, self.lut.as_ref()) {
-            (true, Some(l)) => &l.view,
-            _ => &gpu.dummy,
-        };
+        // Ensure any per-project custom WGSL shaders are compiled and cached before borrowing `gpu`.
+        let custom_keys = self.resolve_custom_shaders(device, layers);
 
         // With no layers the frame is letterbox black, but one clearing pass still
         // has to run so the accumulation is not stale.
         let passes = layers.len().max(1);
         let mut bind_groups = Vec::with_capacity(passes);
         let mut offsets = Vec::with_capacity(passes);
+
+        let gpu = self.gpu.as_ref().expect("gpu just ensured");
+        let accum = self.accum.as_ref().expect("accum just ensured");
+        let buffer = &self.uniform.as_ref().expect("uniform just ensured").0;
+        let lut_view: &wgpu::TextureView = match (has_lut, self.lut.as_ref()) {
+            (true, Some(l)) => &l.view,
+            _ => &gpu.dummy,
+        };
 
         for i in 0..passes {
             let tex = resolved.get(i).and_then(|t| t.as_ref());
@@ -474,12 +544,18 @@ impl VideoCompositor {
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("video-composite-layers"),
         });
-        for (bg, offset) in bind_groups.iter().zip(&offsets) {
+        for (idx, (bg, offset)) in bind_groups.iter().zip(&offsets).enumerate() {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("video-composite-layer"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&gpu.layer_pipeline);
+            let pipe = custom_keys
+                .get(idx)
+                .and_then(|k| *k)
+                .and_then(|k| self.custom_shaders.get(&k))
+                .and_then(Option::as_ref)
+                .unwrap_or(&gpu.layer_pipeline);
+            pass.set_pipeline(pipe);
             pass.set_bind_group(0, bg, &[*offset]);
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         }
@@ -606,6 +682,10 @@ fn layer_params(
         Some("shader_mesh") => 1.0_f32,
         Some("shader_grid_3d") => 2.0_f32,
         Some("shader_bauhaus_kinetic") => 3.0_f32,
+        Some("shader_studio_ember") => 4.0_f32,
+        Some("shader_editorial_paper") => 5.0_f32,
+        Some("shader_calm_wallpaper") => 6.0_f32,
+        Some("shader_custom") => 7.0_f32,
         _ => 0.0_f32,
     };
     if shader_mode > 0.5
@@ -870,6 +950,7 @@ fn build_gpu(device: &wgpu::Device) -> Gpu {
 
     Gpu {
         layer_pipeline,
+        pipeline_layout: layout,
         bgl,
         sampler,
         dummy,
@@ -993,6 +1074,31 @@ pub fn upload_rgba(
         width: w,
         height: h,
     })
+}
+
+fn fnv1a_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn poll_error_scope(
+    device: &wgpu::Device,
+    fut: impl std::future::Future<Output = Option<wgpu::Error>>,
+) -> Option<wgpu::Error> {
+    let mut fut = std::pin::pin!(fut);
+    let waker = std::task::Waker::noop();
+    let mut cx = std::task::Context::from_waker(waker);
+    for _ in 0..8 {
+        if let std::task::Poll::Ready(err) = fut.as_mut().poll(&mut cx) {
+            return err;
+        }
+        let _ = device.poll(wgpu::PollType::Poll);
+    }
+    None
 }
 
 #[cfg(test)]
