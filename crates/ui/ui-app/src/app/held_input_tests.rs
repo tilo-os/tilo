@@ -424,12 +424,11 @@ fn a_press_and_its_release_go_on_together() {
 }
 
 /// The window's own chrome takes what the person does in it at once, while keys wait for the
-/// app: its search and its History each take a key and a press straight away, and the key that
+/// app: its search and its Send box each take a key and a press straight away, and the key that
 /// waits still reaches the content.
 #[cfg(all(feature = "model", not(target_os = "android")))]
 #[test]
 fn the_windows_own_chrome_takes_what_is_done_in_it_while_keys_wait() {
-    use crate::host_chrome::model::CommandGroup;
     // The content is on its way, so the letter waits through every frame until it stands.
     let arriving = Arriving::<(), String>::pending(Source::Local);
     let heard = Heard::default();
@@ -473,20 +472,12 @@ fn the_windows_own_chrome_takes_what_is_done_in_it_while_keys_wait() {
     goes_at_once(&mut app, "search");
     app.close_action_palette();
 
-    let history = |app: &mut App| {
-        let toggle = app
-            .host_commands(false)
-            .into_iter()
-            .find(|command| command.group == CommandGroup::History)
-            .expect("the window has a History");
-        assert!(app.invoke_host_command(&toggle.invocation().expect("it can be run")));
-        frame(app);
-    };
-    history(&mut app);
-    assert!(app.history_open());
-    goes_at_once(&mut app, "History");
-    history(&mut app);
-    assert!(!app.history_open());
+    app.open_send_box(None, None, None, &[], &[]);
+    frame(&mut app);
+    assert!(app.window_box.is_open());
+    goes_at_once(&mut app, "Send");
+    app.window_box.close();
+    assert!(!app.window_box.is_open());
 
     arriving.stand(Arrival::Ready(()));
     frames(&mut app);

@@ -2158,9 +2158,8 @@ fn a_click_that_waits_reaches_nothing_under_what_was_drawn_over_it() {
     );
 }
 
-/// A dialog that opens over the control a click that waits was aimed at takes the click from it,
-/// and the dialog's own control of the same name does not take it either: the person agreed to
-/// neither.
+/// A queued click survives reflow of its own dialog. A different dialog with
+/// an identically labelled footer must never receive it.
 #[test]
 fn a_waiting_footer_click_follows_its_sheet_only() {
     use crate::widget::{DeclaredModal, ModalProps};
@@ -2189,7 +2188,14 @@ fn a_waiting_footer_click_follows_its_sheet_only() {
         app.surface_input(&TestWindow, mouse_press(), false);
         app.surface_input(&TestWindow, mouse_release(), false);
         assert!(answers.take().is_empty(), "the click waits for layout");
-        goes_on_showing(&mut driver, sheet(next));
+        app.root_widget = sheet(next);
+        app.layout.structure_dirty = false;
+        app.layout.layout_dirty = true;
+        assert!(
+            !app.release_held_input(&TestWindow),
+            "the footer needs bounds"
+        );
+        driver.poll_frame().expect("lay out the dialog");
         let taken = answers.take();
         if next == "reading" {
             assert_eq!(taken.len(), 1);

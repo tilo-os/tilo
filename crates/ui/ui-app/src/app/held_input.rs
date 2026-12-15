@@ -1218,6 +1218,17 @@ impl super::App {
         let pointer_now = self.input.pointer_replay.position();
         let mut clicked = false;
         while let Some(next) = self.input.held.queue.front() {
+            // Reflow can temporarily leave a control without bounds even when
+            // the tree kept its structure. Resolve a press aimed at a control
+            // after layout, without delaying unrelated pointer input.
+            if self.layout.layout_dirty
+                && let Held::Gesture(gesture) = next
+                && matches!(HeldInput::points(&gesture.event), Some((_, true)))
+                && let Some(index) = self.input.held.stroke_of(gesture.stroke)
+                && self.input.held.strokes[index].aim.is_some()
+            {
+                break;
+            }
             // The serial of the shell's input it comes after, and whether it waits for what the
             // window is about to show: the person's input and the shell's presses do, what the
             // bar and an assistive technology ask of the chrome does not.
