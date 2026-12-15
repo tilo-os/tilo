@@ -40,11 +40,14 @@ if [[ $1 == --preflight ]]; then
       printf '%s\n' "$frame" > "$out/observe.txt"
       printf '%s\n' "$out/observe.txt"
     }
-    frame=$'Terminal\nThis couldn’t be shown\nthe other side closed the connection'
-    if wait_screen broken Terminal 1 0 "" stop-at-view-error 2>"$work/diagnostic"; then
-      die "a disconnected Terminal was accepted"
-    fi
-    test -s "$out/broken-view-error.txt"
+    for failure in "This couldn’t be shown" "This couldn't be shown" "This couldnt be shown" \
+      "the other side closed the connection" "This app stopped responding" "This app could not be opened"; do
+      frame=$'Terminal\n'"$failure"
+      if wait_screen broken Terminal 1 0 "" stop-at-view-error 2>"$work/diagnostic"; then
+        die "a failed Terminal was accepted: $failure"
+      fi
+      grep -Fq "$failure" "$out/broken-view-error.txt"
+    done
     frame=$'Terminal\ncycle-tilo'
     wait_screen working Terminal 1 0 "" stop-at-view-error
     test -s "$out/working.txt"
