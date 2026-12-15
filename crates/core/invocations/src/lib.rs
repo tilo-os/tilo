@@ -133,7 +133,8 @@ pub struct Recorded {
     /// The device that carries it out: this one for a call it runs, another for one that device
     /// took ([`Invocations::record_elsewhere`]), `None` while no device runs it yet.
     pub executing_device: Option<[u8; 32]>,
-    /// Where it runs: `None` while no device runs it here ([`Self::waiting_reason`]).
+    /// Where it runs. Absent while no device runs it here or after
+    /// the part that supplied its provider has shut down.
     route: Option<Route>,
     /// How often the device itself said how it stands ([`Invocations::answered`]): what its
     /// provider was asked before that says is older, and is not kept over it.
@@ -324,6 +325,9 @@ pub struct Invocations {
 
 #[derive(Default)]
 struct Kept {
+    /// Shutdown is final for this log. A late response must not reconnect
+    /// it to a provider of the previous person.
+    routes_closed: bool,
     by_id: HashMap<InvocationId, Arc<Recorded>>,
     /// Every record kept, by where it was recorded: what a listing reads, oldest first.
     order: BTreeMap<u64, InvocationId>,
@@ -434,6 +438,30 @@ impl Invocations {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Check under the same lock as the change. Once the old providers
+    /// have gone, their calls must not become waiting or remote calls.
+    fn routing(&self) -> Option<std::sync::MutexGuard<'_, Kept>> {
+        let kept = self.kept();
+        (!kept.routes_closed).then_some(kept)
+    }
+
+    /// The part that served these calls has ended. Keep the receipts but
+    /// release their providers, which can themselves hold this log. Even
+    /// a completed invocation normally needs its route for undo or retry.
+    pub fn close_routes(&self) {
+        let mut kept = self.kept();
+        kept.routes_closed = true;
+        let routes = kept
+            .by_id
+            .values_mut()
+            .filter(|entry| entry.route.is_some())
+            .filter_map(|entry| Arc::make_mut(entry).route.take())
+            .collect::<Vec<_>>();
+        // A provider's teardown may itself finish calls in this log.
+        drop(kept);
+        drop(routes);
+    }
+
     /// Where a read or a listing takes up the work it does past the device's lock: deciding
     /// the caller it continues, copying the records and routes it answers with. A test's hook
     /// runs here and finds the lock free.
@@ -519,7 +547,9 @@ impl Invocations {
         reason: WaitingReason,
     ) {
         self.recorded(caller, caller, request, workspace, None, None);
-        let mut kept = self.kept();
+        let Some(mut kept) = self.routing() else {
+            return;
+        };
         let Some(recorded) = kept.by_id.get_mut(&request.invocation) else {
             return;
         };
@@ -547,7 +577,9 @@ impl Invocations {
         device: [u8; 32],
     ) {
         self.recorded(caller, caller, request, workspace, None, None);
-        let mut kept = self.kept();
+        let Some(mut kept) = self.routing() else {
+            return;
+        };
         let Some(recorded) = kept.by_id.get_mut(&request.invocation) else {
             return;
         };
@@ -569,7 +601,9 @@ impl Invocations {
     /// a call this device runs is told how it stands by its own route, never by this.
     pub fn ended_elsewhere(&self, state: InvocationState) {
         let id = state.invocation();
-        let mut kept = self.kept();
+        let Some(mut kept) = self.routing() else {
+            return;
+        };
         let elsewhere = kept.by_id.get(&id).is_some_and(|recorded| {
             recorded.route.is_none() && recorded.executing_device.is_some()
         });
@@ -592,7 +626,9 @@ impl Invocations {
     /// Forget `id` while no device runs it yet ([`Self::record_waiting`]): it waits no more, and
     /// a run of it is kept where it runs. One another device took stays, naming that device.
     pub fn forget_waiting(&self, id: &InvocationId) {
-        let mut kept = self.kept();
+        let Some(mut kept) = self.routing() else {
+            return;
+        };
         let Some(recorded) = kept.by_id.get(id) else {
             return;
         };
@@ -652,7 +688,9 @@ impl Invocations {
             told: 0,
             seq: 0,
         };
-        let mut kept = self.kept();
+        let Some(mut kept) = self.routing() else {
+            return;
+        };
         if let Some(known) = kept.by_id.get_mut(&id) {
             let known = Arc::make_mut(known);
             // A run that waited for a device turns into the run once one takes it.
@@ -1957,6 +1995,50 @@ mod tests {
                 "the device never heard how {id:?} stood"
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn closing_a_log_releases_its_providers_and_rejects_late_routes() {
+        let calls = Invocations::default();
+        calls.runs_on([4; 32]);
+        let person = Caller::local_person("ada").in_workspace("w1");
+        let call = request();
+        let invocation = call.invocation;
+        let runs = Arc::new(Runs::default());
+        let previous = Arc::downgrade(&runs);
+        calls.record(&person, &person, &call, Some("w1"), (runs, person.clone()));
+        let done = InvocationState::new(
+            invocation,
+            InvocationUpdate::Succeeded {
+                invocation,
+                output: tilo_actions::ActionOutput::default(),
+            },
+        );
+        calls.answered(done.clone());
+        assert!(calls.route_of(&person, &call.invocation).is_some());
+        assert!(previous.upgrade().is_some());
+        calls.close_routes();
+        assert!(previous.upgrade().is_none());
+        calls.record_waiting(&person, &call, Some("w1"), WaitingReason::NoAllowedDevice);
+        calls.record_elsewhere(&person, &call, Some("w1"), [5; 32]);
+        calls.ended_elsewhere(InvocationState::new(
+            invocation,
+            InvocationUpdate::Cancelled {
+                invocation,
+                message: None,
+            },
+        ));
+        let original = calls.get(&person, &invocation).unwrap();
+        assert_eq!(original.executing_device, Some([4; 32]));
+        assert!(original.waiting_reason.is_none());
+        assert_eq!(original.state, Some(done));
+        for late in [&call, &request()] {
+            let runs = Arc::new(Runs::default());
+            let previous = Arc::downgrade(&runs);
+            calls.record(&person, &person, late, Some("w1"), (runs, person.clone()));
+            assert!(calls.route_of(&person, &late.invocation).is_none());
+            assert!(previous.upgrade().is_none());
         }
     }
 

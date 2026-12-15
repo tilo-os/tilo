@@ -6002,6 +6002,12 @@ impl Daemon {
         self.shell_dispatch.forget_person();
     }
 
+    /// A recorded call may lead back to the device through its action
+    /// provider. No provider belongs to a later start of these services.
+    pub(crate) fn end_invocation_routes(&self) {
+        self.invocations.close_routes();
+    }
+
     /// Let go of what this part answers a job's invocation with, as it ends: that answer
     /// reaches the part's app broker back, so the broker outlives the part while it is kept.
     pub(crate) fn end_device_jobs(&self) {

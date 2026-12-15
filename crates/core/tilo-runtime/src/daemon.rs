@@ -1202,82 +1202,42 @@ fn serve_device(
         session.end_shell_dispatch();
         native.forget_the_person();
         if stop.told() {
-            // The devices at the other end must hear the close while the
-            // part's runtime still drives the connections its router accepted.
-            // Otherwise they can keep an old link through the next startup.
-            // A login below keeps its endpoint for the next part.
             stop.waiting_on("closing the connections its person's part served");
-            let closed = session.connections().end();
-            tracing::info!(closed, "the person's part closed the connections it served");
-            drop(session);
-            stop.waiting_on("closing this device's endpoint");
-            let ports = endpoint
-                .0
-                .take()
-                .map(crate::device::services::close_endpoint_now);
-            stop.waiting_on("ending the person's part");
-            part.end(PART_ENDS);
-            // The part held the last references to the UDP sockets.
-            if let Some(ports) = ports {
-                stop.waiting_on("releasing this device's port");
-                ports.wait();
-            }
-            return Ok(());
         }
         let closed = session.connections().end();
         tracing::info!(closed, "the person's part closed the connections it served");
-        let held = held.map_err(|error| io::Error::other(format!("{error:#}")))?;
-        // The endpoint outlives the part that served on it: the part that starts next takes it
-        // as it is, so the port this device is reached at is never bound a second time. Ending
-        // for good, it closes once the part let go of everything that kept it, and is awaited
-        // there, so the address it bound is free before the daemon ends.
-        // Its workspace service stops answering before the next part opens the same stores and
-        // enters as the same device: what it held is already written through, every change kept
-        // before the call that made it was answered. The step is bounded from inside, so it
-        // always ends and lets go of the service it ran.
-        let workspaces = Arc::clone(session.serving());
+        session.end_invocation_routes();
         let left = Arc::downgrade(&session);
-        crate::device::serve::ending_step(
-            Some(stop),
-            "the person's part's workspace service",
-            CLOSING_WORKSPACES,
-            move || {
-                crate::device::workspaces::block_on_owned(async move {
-                    let busy = closing_busy();
-                    let closing = async move {
-                        if let Some(busy) = busy {
-                            tokio::time::sleep(busy).await;
-                        }
-                        workspaces.shutdown_service().await;
-                    };
-                    if tokio::time::timeout(CLOSING_WORKSPACES, closing)
-                        .await
-                        .is_err()
-                    {
-                        tracing::error!(
-                            waited_ms = CLOSING_WORKSPACES.as_millis(),
-                            "the person's part's workspace service did not close in time; it is \
-                             left behind"
-                        );
-                    }
-                });
-            },
-        );
-        // What the part kept lets go here, on this thread, and what it spawned with its runtime.
-        // A stop is heard on a thread of its own, so a step that will not return cannot keep the
-        // daemon running.
+        // The holder normally closes the service on a stop. A login, an
+        // interrupted handover or a failed holder can leave it to us.
+        if !session.serving().copies().stopped() {
+            close_workspace_service(Arc::clone(session.serving()), stop);
+        }
         drop(session);
+        // A login keeps the endpoint. Otherwise the peers must hear the
+        // close while this part still drives its accepted connections.
+        let ports = if stop.told() || !matches!(&held, Ok(crate::device::Ended::LoggedIn(_))) {
+            stop.waiting_on("closing this device's endpoint");
+            endpoint
+                .0
+                .take()
+                .map(crate::device::services::close_endpoint_now)
+        } else {
+            None
+        };
+        stop.waiting_on("ending the person's part");
         part.end(PART_ENDS);
-        match held {
-            crate::device::Ended::Stopped => {
-                drop(DeviceEndpoint(endpoint.0.take()));
-                return Ok(());
-            }
+        if let Some(ports) = ports {
+            stop.waiting_on("releasing this device's port");
+            ports.wait();
+        }
+        if stop.told() {
+            return Ok(());
+        }
+        match held.map_err(|error| io::Error::other(format!("{error:#}")))? {
+            crate::device::Ended::Stopped => return Ok(()),
             crate::device::Ended::LoggedIn(device) => entered = Some(*device),
         }
-        // What still holds the part that ended keeps its workspaces' stores and links open,
-        // which the part that starts now opens again: said, so a start that waits on them
-        // names why.
         if left.strong_count() > 0 {
             tracing::error!(
                 held = left.strong_count(),
@@ -1286,6 +1246,40 @@ fn serve_device(
         }
         tracing::info!("this daemon's person's part starts again");
     }
+}
+
+/// Stop serving before a successor opens the same stores. An interrupted
+/// close is bounded, even while the service's own workers are busy.
+fn close_workspace_service(
+    workspaces: Arc<crate::device::workspaces::ServiceWorkspaces>,
+    stop: &crate::device::serve::Stop,
+) {
+    crate::device::serve::ending_step(
+        Some(stop),
+        "the person's part's workspace service",
+        CLOSING_WORKSPACES,
+        move || {
+            crate::device::workspaces::block_on_owned(async move {
+                let busy = closing_busy();
+                let closing = async move {
+                    if let Some(busy) = busy {
+                        tokio::time::sleep(busy).await;
+                    }
+                    workspaces.shutdown_service().await;
+                };
+                if tokio::time::timeout(CLOSING_WORKSPACES, closing)
+                    .await
+                    .is_err()
+                {
+                    tracing::error!(
+                        waited_ms = CLOSING_WORKSPACES.as_millis(),
+                        "the person's part's workspace service did not close in time; it is \
+                             left behind"
+                    );
+                }
+            });
+        },
+    );
 }
 
 /// This device's endpoint as the daemon keeps it between its person's parts: closed as the daemon
