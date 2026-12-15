@@ -458,6 +458,50 @@ tilo_test_env::scenario! {
     }
 }
 
+#[test]
+fn a_whole_row_choice_has_one_target_for_pointer_keyboard_and_assistive_input() {
+    use tilo_ui_base::a11y::{Action, Role};
+    let count = Rc::new(Cell::new(0));
+    let events = Rc::clone(&count);
+    let model = VecListModel::new(vec![1_u32], |key| *key).unwrap();
+    let mut list = VirtualList::new(model, 64.0, move |_, _, _| {
+        let events = Rc::clone(&events);
+        Box::new(
+            crate::widget::ListRow::new("book", "The Winter Sea")
+                .choice(false)
+                .on_open(move || events.set(events.get() + 1)),
+        )
+    })
+    .with_viewport_height(100.0)
+    .with_semantic_key(u32::to_string);
+    let _ = lay_out(&mut list, 320.0);
+    let tree = Widget::accessibility(&list).unwrap();
+    let [row] = tree.children.as_slice() else {
+        panic!("one book")
+    };
+    assert_eq!(row.role, Role::Checkbox);
+    assert_eq!(row.name.as_deref(), Some("The Winter Sea"));
+    assert_eq!(row.state.checked, Some(false));
+    assert!(row.children.is_empty());
+    let target = row.action_target.as_deref().unwrap();
+    assert!(semantic_action(&mut list, target, Action::ToggleCheck));
+    assert_eq!(count.get(), 1);
+    click_row(&mut list, 1, winit::keyboard::ModifiersState::empty());
+    assert_eq!(count.get(), 2);
+    list.set_focus(true);
+    assert!(list.reveal(&1));
+    let (taffy, node) = lay_out(&mut list, 320.0);
+    for key in [NamedKey::Space, NamedKey::Enter] {
+        assert!(dispatch(
+            &mut list,
+            &tilo_ui_base::synthetic_input::named_key(key),
+            &taffy,
+            node
+        ));
+    }
+    assert_eq!(count.get(), 4);
+}
+
 tilo_test_env::scenario! {
     fn the_keyboard_and_modified_clicks_choose_rows;
 

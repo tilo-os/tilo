@@ -159,6 +159,14 @@ pub fn badge_column_width(text: &mut TextRenderer, theme: &Theme, badges: &[&str
         .ceil()
 }
 
+/// A single-choice list marks just the current row. When several rows can
+/// be chosen, each row shows a box, including those still available to pick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowCheck {
+    Single(bool),
+    Multiple(bool),
+}
+
 fn row_fill(theme: &Theme, selected: bool, hovered: bool) -> Option<Color> {
     let state = SelectionState::new(selected, hovered, false);
     (selected || hovered).then(|| {
@@ -266,7 +274,7 @@ pub struct ListRowFace<'a> {
     faint: bool,
     disclosure: bool,
     disclosure_turn: f64,
-    checked: Option<bool>,
+    checked: Option<RowCheck>,
     emphasized: bool,
     selected: bool,
     join: RowJoin,
@@ -747,7 +755,7 @@ impl<'a> ListRowFace<'a> {
     /// See [`ListRowFace::checked`].
     #[must_use]
     pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = Some(checked);
+        self.checked = Some(RowCheck::Single(checked));
         self
     }
 
@@ -937,9 +945,8 @@ impl<'a> ListRowFace<'a> {
             .flatten(),
         );
         let checked = match (self.checked, self.leading) {
-            (Some(checked), _) | (None, Some(RowLeading::Checkbox { checked, .. })) => {
-                Some(checked)
-            }
+            (Some(RowCheck::Single(checked) | RowCheck::Multiple(checked)), _)
+            | (None, Some(RowLeading::Checkbox { checked, .. })) => Some(checked),
             _ => None,
         };
         let mut state = AccessState::new()
@@ -951,7 +958,12 @@ impl<'a> ListRowFace<'a> {
             state = state.checked(checked);
         }
         let target: String = action_target.into();
-        let mut node = AccessNode::new(Role::ListItem)
+        let role = if matches!(self.checked, Some(RowCheck::Multiple(_))) {
+            Role::Checkbox
+        } else {
+            Role::ListItem
+        };
+        let mut node = AccessNode::new(role)
             .with_name(self.spoken_name())
             .with_title(self.shown_title())
             .with_action_target(target.clone())
@@ -1206,7 +1218,7 @@ pub struct ListRow {
     quiet: bool,
     faint: bool,
     disclosure: bool,
-    checked: Option<bool>,
+    checked: Option<RowCheck>,
     emphasized: bool,
     selected: bool,
     join: RowJoin,
@@ -1899,14 +1911,22 @@ impl ListRow {
     /// See [`ListRowFace::checked`].
     #[must_use]
     pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = Some(checked);
+        self.checked = Some(RowCheck::Single(checked));
+        self
+    }
+
+    /// Show a trailing box for a choice in a set. The whole row activates
+    /// the choice, leaving its leading column available for artwork.
+    #[must_use]
+    pub fn choice(mut self, chosen: bool) -> Self {
+        self.checked = Some(RowCheck::Multiple(chosen));
         self
     }
 
     /// Move the check of a single-choice list.
     pub fn set_checked(&mut self, checked: bool) {
-        if self.checked != Some(checked) {
-            self.checked = Some(checked);
+        if self.checked != Some(RowCheck::Single(checked)) {
+            self.checked = Some(RowCheck::Single(checked));
             self.dirty = true;
         }
     }
@@ -2356,9 +2376,7 @@ impl ListRow {
         if let Some(count) = self.count {
             face = face.count(count);
         }
-        if let Some(checked) = self.checked {
-            face = face.checked(checked);
-        }
+        face.checked = self.checked;
         if let Some(width) = self.shared_after_trailing {
             face = face.trailing_after(width);
         }
@@ -3151,8 +3169,9 @@ impl Widget for ListRow {
             return;
         }
         let band = self.text_band();
-        let checked = match &self.leading {
-            Some(Leading::Checkbox { checked, .. }) => Some(*checked),
+        let checked = match (&self.leading, self.checked) {
+            (Some(Leading::Checkbox { checked, .. }), _) => Some(*checked),
+            (_, Some(RowCheck::Multiple(chosen))) => Some(chosen),
             _ => None,
         };
         if let Some(checked) = checked {
@@ -3443,6 +3462,9 @@ impl Widget for ListRow {
                                     .element
                                     .perform_action(action, key_path, state, path)
                             })
+                    }
+                    Action::ToggleCheck if matches!(self.checked, Some(RowCheck::Multiple(_))) => {
+                        self.activation.activate()
                     }
                     Action::ToggleCheck => self.toggle_checkbox(),
                     _ => false,

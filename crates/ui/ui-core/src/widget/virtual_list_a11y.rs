@@ -154,8 +154,14 @@ impl VirtualRows {
         // A row that is a control of its own — a task's box, say — keeps its state and what it
         // explains of itself on the node the list gives it, so a reader hears one row rather
         // than a row and an unnamed child of it.
-        if let Some(checked) = child.as_ref().and_then(|node| node.state.checked) {
+        if let Some(node) = child.as_ref()
+            && let Some(checked) = node.state.checked
+        {
             item.state.checked = Some(checked);
+            if node.role == Role::Checkbox && self.tree.is_none() {
+                item.role = Role::Checkbox;
+                item.action.clone_from(&node.action);
+            }
         }
         if let Some(description) = child.as_ref().and_then(|node| node.description.clone()) {
             item.description = Some(description);
@@ -388,15 +394,9 @@ impl VirtualRows {
                         .map_or(self.rect.center(), |row| row.center());
                     self.open_row_menu(key, point)
                 }
-                Action::ToggleCheck => self
-                    .mounted
-                    .iter_mut()
-                    .find(|mounted| mounted.key == key)
-                    .is_some_and(|mounted| {
-                        mounted
-                            .widget
-                            .perform_semantic_action(target, action, state, path)
-                    }),
+                // The list exposes the row under its stable key. The control
+                // inside it may use its own target, just as for activation.
+                Action::ToggleCheck => self.run_rows_own_activate(&key, action, state, path),
                 _ => false,
             };
         }

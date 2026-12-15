@@ -1934,6 +1934,13 @@
           "type": "bool"
         },
         {
+          "name": "choice",
+          "doc": "Whether this row is chosen in a set. The whole row is a single checkbox with a trailing mark. Change the choice on `activate`.",
+          "type": {
+            "option": "bool"
+          }
+        },
+        {
           "name": "motion",
           "doc": "The pace the row's own motion plays at: its mark coming and going, and the row arriving, leaving and changing places in its list.",
           "type": {

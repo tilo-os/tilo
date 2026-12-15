@@ -7,7 +7,8 @@ use vello::kurbo::{Affine, Circle, Point, Rect, RoundedRect, Stroke};
 use vello::peniko::{Color, Fill};
 
 use super::{
-    ListRowFace, RowGeometry, RowLeading, RowMark, RowMetrics, RowValue, SwipeAction, found_spans,
+    ListRowFace, RowCheck, RowGeometry, RowLeading, RowMark, RowMetrics, RowValue, SwipeAction,
+    found_spans,
 };
 use crate::widget::MediaArt;
 use tilo_ui_base::icons::Icon;
@@ -211,8 +212,25 @@ impl ListRowFace<'_> {
                 * Affine::translate(-centre.to_vec2());
             Icon::ChevronRight.draw(ctx.scene, turned, r, theme.text_tertiary);
         }
-        if let (Some(r), Some(true)) = (geo.check, self.checked) {
-            Icon::Check.draw(ctx.scene, ctx.transform, r, theme.text_primary);
+        if let (Some(r), Some(check)) = (geo.check, self.checked) {
+            match check {
+                RowCheck::Single(true) => {
+                    Icon::Check.draw(ctx.scene, ctx.transform, r, theme.text_primary)
+                }
+                RowCheck::Single(false) => {}
+                RowCheck::Multiple(chosen) => {
+                    let mut face = tilo_ui_controls::widget::checkbox::CheckboxFace::new(r, chosen);
+                    if let Some(pose) = self.check_pose {
+                        face = face.pose(pose);
+                    }
+                    tilo_ui_controls::widget::Checkbox::paint(
+                        ctx.scene,
+                        ctx.transform,
+                        theme,
+                        &face,
+                    );
+                }
+            }
         }
         if let (Some(status), Some(x)) = (self.status, geo.dot_x) {
             let cy = Self::dot_cy(&geo, row, extra, title_cy);

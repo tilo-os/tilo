@@ -89,6 +89,9 @@ pub struct ListRowProps {
     /// line that says why there is none. It is part of the row, read and pressed with it.
     #[component(part)]
     pub below: Option<Element>,
+    /// Whether this row is chosen in a set. The whole row is a single
+    /// checkbox with a trailing mark. Change the choice on `activate`.
+    pub choice: Option<bool>,
     /// A checkbox in the leading column, bound to whether the item is done.
     #[component(bind)]
     pub checkbox: Option<Bound<bool>>,
@@ -145,6 +148,7 @@ impl ListRowProps {
             leading: self.leading.clone(),
             trailing: None,
             below: None,
+            choice: self.choice,
             checkbox: self.checkbox.clone(),
             check: self.check.clone(),
             motion: self.motion,
@@ -173,6 +177,7 @@ impl Described for ListRow {
             || props.below.is_some()
             || self.below.is_some()
             || leading_kind(self.leading.as_ref()) != props_kind(&props)
+            || props.choice.is_some() != self.checked.is_some()
             || props.disclosure != self.disclosure
         {
             return false;
@@ -264,6 +269,7 @@ impl ListRow {
             leading,
             trailing,
             below,
+            choice,
             checkbox,
             check,
             motion,
@@ -308,6 +314,7 @@ impl ListRow {
                 glyph: avatar.glyph,
             }
         });
+        self.checked = choice.map(super::RowCheck::Multiple);
         self.selected = selected;
         self.quiet = quiet;
         self.disclosure = disclosure;
