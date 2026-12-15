@@ -167,6 +167,7 @@ pub struct MediaCardFace<'a> {
     creator: Option<tilo_ui_base::widget::AvatarFace<'a>>,
     badges: &'a [MediaBadge<'a>],
     hover_action: Option<Icon>,
+    more: bool,
     selected: bool,
     interaction: Interaction,
     /// It stands in a band as a pill: its art at the leading edge, its title beside it.
@@ -186,6 +187,7 @@ impl<'a> MediaCardFace<'a> {
             creator: None,
             badges: &[],
             hover_action: None,
+            more: false,
             selected: false,
             interaction: Interaction::default(),
             compact: false,
@@ -292,6 +294,7 @@ impl<'a> MediaCardFace<'a> {
             return (0.0, 0.0);
         };
         let lines = width.map_or(2, |width| {
+            let width = if self.more { width - m.compact } else { width };
             let wrap = tilo_ui_base::num::f32_of_f64(width.max(1.0));
             text.clamp_to_lines(title, &m.title, wrap, 2).len().max(1)
         });
@@ -375,7 +378,24 @@ impl<'a> MediaCardFace<'a> {
         let art = self.art_rect(rect);
         let radius = self.art_radius(&m, art);
         let name = self.title.or(self.seed).unwrap_or_default();
-        paint_art(ctx, &m, art, radius, self.art, name);
+        let book = self.aspect == MediaAspect::Portrait && !self.compact;
+        let art = if let (true, MediaArt::Image(image)) = (book, self.art) {
+            // Keep the entire cover visible, including the print near its edges.
+            let scale = (art.width() / f64::from(image.width.max(1)))
+                .min(art.height() / f64::from(image.height.max(1)));
+            let height = f64::from(image.height) * scale;
+            Rect::from_origin_size(
+                (art.x0, art.y1 - height),
+                (f64::from(image.width) * scale, height),
+            )
+        } else {
+            art
+        };
+        if book && matches!(self.art, MediaArt::Placeholder) && !name.is_empty() {
+            paint_binding(ctx, art, radius, name, self.meta[0].unwrap_or_default());
+        } else {
+            paint_art(ctx, &m, art, radius, self.art, name);
+        }
         inner_hairline(ctx, art, radius);
         if !self.compact {
             // Badges take the room a grid column's art has; a pill's art is a control high.
@@ -444,7 +464,9 @@ impl<'a> MediaCardFace<'a> {
         }
 
         if let Some(title) = self.title {
-            let width = tilo_ui_base::num::f32_of_f64(rect.width().max(1.0));
+            let width = tilo_ui_base::num::f32_of_f64(
+                (rect.width() - if self.more { m.compact } else { 0.0 }).max(1.0),
+            );
             let mut y = art.y1 + m.text_gap;
             let centred = self.aspect == MediaAspect::Circle;
             let start = |ctx: &mut PaintCtx<'_>, line: &str, style: &TextStyle, extra: f64| {
@@ -695,6 +717,69 @@ fn paint_art(
             }
         }
     }
+}
+
+/// A book without publisher artwork still has a title and a byline. Keep both
+/// on the cloth, within the same binding as an illustrated cover.
+fn paint_binding(ctx: &mut PaintCtx<'_>, art: Rect, radius: f64, title: &str, author: &str) {
+    use tilo_ui_base::num::f32_of_f64;
+    use tilo_ui_base::tokens::colors::{PresenceHue, mix8};
+    let colors = &ctx.theme.tokens.colors;
+    let dye = colors.presence.hue(PresenceHue::of_identity(title));
+    let cloth = mix8(colors.surfaces.raised, dye, 0.53);
+    let ink = colors.ink_on(cloth, ctx.theme.text_primary, 7.0);
+    let edge = mix8(cloth, ink, 0.48);
+    let w = art.width();
+    let h = art.height();
+    let x = art.x0 + w * 0.54;
+    let wash = Gradient::new_linear(art.origin(), Point::new(art.x1, art.y0)).with_stops([
+        (0.0_f32, mix8(cloth, ink, 0.20)),
+        (0.034, cloth),
+        (0.055, mix8(cloth, dye, 0.5)),
+        (0.070, edge),
+        (0.082, cloth),
+        (1.0, cloth),
+    ]);
+    ctx.scene.fill(
+        Fill::NonZero,
+        ctx.transform,
+        &Brush::Gradient(wash),
+        None,
+        &RoundedRect::from_rect(art, radius),
+    );
+    let width = f32_of_f64(w * 0.76);
+    let heading = TextStyle::new(f32_of_f64(w * 0.106))
+        .with_family(tilo_ui_base::text_render::FontChoice::Serif)
+        .strong();
+    let lines = ctx.text.clamp_to_lines(title, &heading, width, 4);
+    let leading = MediaMetrics::line(ctx.text, &heading);
+    let mut y = art.y0 + h * 0.39 - leading * tilo_ui_base::num::f64_of_usize(lines.len()) * 0.5;
+    for line in lines {
+        let (length, _) = ctx.text.measure_style(&line, None, &heading);
+        ctx.text(
+            &line,
+            &heading,
+            ink,
+            Point::new(x - f64::from(length) * 0.5, y),
+            None,
+        );
+        y += leading;
+    }
+    for (at, span) in [(0.12, 0.72), (0.66, 0.18), (0.88, 0.72)] {
+        let rule = Rect::from_center_size((x, art.y0 + at * h), (w * span, 1.0));
+        ctx.scene
+            .fill(Fill::NonZero, ctx.transform, edge, None, &rule);
+    }
+    let byline = TextStyle::new(f32_of_f64(w * 0.067));
+    let author = ctx.text.elide_to_width_style(author, width, &byline);
+    let (length, _) = ctx.text.measure_style(&author, None, &byline);
+    ctx.text(
+        &author,
+        &byline,
+        ink,
+        Point::new(x - f64::from(length) * 0.5, art.y0 + h * 0.745),
+        None,
+    );
 }
 
 fn paint_placeholder(
@@ -976,6 +1061,8 @@ impl HoverAction {
 }
 
 pub struct MediaCard {
+    pub(crate) menu: Vec<crate::widget::MenuPart>,
+    pub(crate) has_menu: bool,
     source: MediaSource,
     loaded: Option<peniko::ImageData>,
     aspect: MediaAspect,
@@ -1010,6 +1097,74 @@ pub struct MediaCard {
 }
 
 impl MediaCard {
+    // A worker finishing an image wakes the window without changing the model.
+    fn follow_pictures(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(creator) = &mut self.creator
+            && creator.image.is_none()
+            && let Some((store, url)) = &creator.image_url
+            && let Some(image) = store.get(url)
+        {
+            creator.image = Some(image);
+            changed = true;
+        }
+        // A picture that carries its own bytes in its address is here on the card's first
+        // frame, as a `ui.Image` of it is; any other waits for its store.
+        if self.loaded.is_none()
+            && let MediaSource::Url { store, url } = &self.source
+            && let Some(image) = store.get(url).or_else(|| crate::pictures::carried(url))
+        {
+            self.loaded = Some(image);
+            changed = true;
+        }
+        self.dirty |= changed;
+        changed
+    }
+
+    fn menu_target(&self) -> Option<Rect> {
+        let m = self.metrics.as_ref()?;
+        if !self.has_menu || self.compact || self.title.is_none() {
+            return None;
+        }
+        let art = self.with_face(|face| face.art_rect(self.rect));
+        let side = m.compact;
+        Some(Rect::from_origin_size(
+            (art.x1 - side, art.y1 + m.text_gap * 0.5),
+            (side, side),
+        ))
+    }
+
+    pub(crate) fn hits_menu(widget: &dyn Widget, at: Point) -> bool {
+        widget
+            .as_any()
+            .and_then(|any| any.downcast_ref::<Self>())
+            .and_then(Self::menu_target)
+            .is_some_and(|target| target.contains(at))
+    }
+
+    fn into_cell(mut self) -> Element {
+        let menu = std::mem::take(&mut self.menu);
+        if menu.is_empty() {
+            Box::new(self)
+        } else {
+            Box::new(
+                crate::widget::ContextMenuArea::of_menu(Box::new(self), menu)
+                    .with_trigger(Self::hits_menu),
+            )
+        }
+    }
+
+    fn from_cell(cell: &mut Element) -> Option<&mut Self> {
+        let any = cell.as_any_mut()?;
+        if any.is::<Self>() {
+            return any.downcast_mut();
+        }
+        any.downcast_mut::<crate::widget::ContextMenuArea>()?
+            .content_mut()
+            .as_any_mut()?
+            .downcast_mut()
+    }
+
     /// Take what `other`, the card these props make, shows and does, keeping where this card
     /// stands: the props a view gives the same key again are taken in place, so the person's
     /// selection, press and focus stay with it.
@@ -1031,6 +1186,8 @@ impl MediaCard {
             _ => None,
         };
         Self {
+            menu: Vec::new(),
+            has_menu: false,
             source,
             loaded,
             aspect: MediaAspect::Square,
@@ -1233,6 +1390,7 @@ impl MediaCard {
             .selected(self.selected)
             .compact(self.compact)
             .interaction(self.activation.state);
+        face.more = self.has_menu;
         if let Some(title) = &self.title {
             face = face.title(title);
         }
@@ -1312,23 +1470,15 @@ impl Widget for MediaCard {
         _state: &tilo_ui_base::widget::AppModel,
         _path: &tilo_ui_base::widget::ModelPath,
     ) {
-        if let Some(creator) = &mut self.creator
-            && creator.image.is_none()
-            && let Some((store, url)) = &creator.image_url
-            && let Some(image) = store.get(url)
-        {
-            creator.image = Some(image);
-            self.dirty = true;
-        }
-        // A picture that carries its own bytes in its address is here on the card's first
-        // frame, as a `ui.Image` of it is; any other waits for its store.
-        if self.loaded.is_none()
-            && let MediaSource::Url { store, url } = &self.source
-            && let Some(image) = store.get(url).or_else(|| crate::pictures::carried(url))
-        {
-            self.loaded = Some(image);
-            self.dirty = true;
-        }
+        self.follow_pictures();
+    }
+
+    fn update(
+        &mut self,
+        _state: &tilo_ui_base::widget::AppModel,
+        _path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        self.follow_pictures()
     }
 
     fn build_layout(
@@ -1452,6 +1602,11 @@ impl Widget for MediaCard {
                 rect,
             );
         });
+        if let Some(target) = self.menu_target() {
+            let side = f64::from(theme.tokens.metrics.icon_md);
+            let glyph = Rect::from_center_size(target.center(), (side, side));
+            Icon::MoreHorizontal.draw(scene, transform, glyph, theme.text_dim);
+        }
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
@@ -1768,12 +1923,23 @@ fn near(window: (f64, f64), top: f64, bottom: f64) -> bool {
     top < window.1 + margin && bottom > window.0 - margin
 }
 
+// Let a compact grid keep two columns on a phone while both still have
+// room for six lines of body type across. Keep the usual scale elsewhere.
+fn grid_columns(width: f64, extent: f64, gap: f64, size: MediaSize) -> usize {
+    let count = card_columns(width, extent, gap);
+    if size == MediaSize::Small && count == 1 && width >= extent * 1.5 + gap {
+        2
+    } else {
+        count
+    }
+}
+
 impl MediaGrid {
     /// Equal columns, as many as fit `size` cards.
     pub fn new(cards: Vec<MediaCard>) -> Self {
         Self {
             dirty: true,
-            cards: cards.into_iter().map(|c| Box::new(c) as Element).collect(),
+            cards: cards.into_iter().map(MediaCard::into_cell).collect(),
             nodes: Vec::new(),
             mode: GridMode::Columns,
             size: MediaSize::Regular,
@@ -1970,10 +2136,7 @@ impl MediaGrid {
 
     /// The cards the grid shows, where it stands.
     pub(crate) fn set_cards(&mut self, cards: Vec<MediaCard>) {
-        self.cards = cards
-            .into_iter()
-            .map(|card| Box::new(card) as Element)
-            .collect();
+        self.cards = cards.into_iter().map(MediaCard::into_cell).collect();
         self.nodes.clear();
         self.dirty = true;
     }
@@ -1982,26 +2145,21 @@ impl MediaGrid {
     #[must_use]
     pub fn take_card(&mut self, index: usize) -> Option<MediaCard> {
         let card = self.cards.get_mut(index)?;
-        card.as_any_mut()
-            .and_then(|any| any.downcast_mut::<MediaCard>())
-            .map(|card| {
-                std::mem::replace(
-                    card,
-                    MediaCard::new(String::new(), MediaSource::Placeholder),
-                )
-            })
+        MediaCard::from_cell(card).map(|card| {
+            std::mem::replace(
+                card,
+                MediaCard::new(String::new(), MediaSource::Placeholder),
+            )
+        })
     }
 
     fn cards_mut(&mut self) -> impl Iterator<Item = &mut MediaCard> {
-        self.cards.iter_mut().filter_map(|card| {
-            card.as_any_mut()
-                .and_then(|any| any.downcast_mut::<MediaCard>())
-        })
+        self.cards.iter_mut().filter_map(MediaCard::from_cell)
     }
 
     /// How many columns fit `width`.
     pub fn columns_for_width(&self, width: f64) -> usize {
-        card_columns(width, self.extent, self.column_gap)
+        grid_columns(width, self.extent, self.column_gap, self.size)
     }
 
     /// A grid of `cards` that are not all [`MediaCard`]s yet.
@@ -2058,16 +2216,13 @@ impl MediaGrid {
             let bottom = top
                 + row
                     .iter_mut()
-                    .filter_map(|card| card.as_any_mut()?.downcast_mut::<MediaCard>())
+                    .filter_map(MediaCard::from_cell)
                     .map(|card| held(card, text))
                     .fold(0.0, f64::max);
             let measure = near(window, top, bottom);
             let mut tallest = 0.0_f64;
             let mut art = 0.0_f64;
-            for card in row
-                .iter_mut()
-                .filter_map(|card| card.as_any_mut()?.downcast_mut::<MediaCard>())
-            {
+            for card in row.iter_mut().filter_map(MediaCard::from_cell) {
                 art = art.max(column / card.aspect.ratio());
                 let height = if measure {
                     changed |= card.text_estimated;
@@ -2256,7 +2411,7 @@ impl Widget for MediaGrid {
     ) {
         if let Some(inner) = self.inner.as_mut() {
             if let taffy::AvailableSpace::Definite(width) = width {
-                let count = card_columns(f64::from(width), self.extent, self.column_gap).max(1);
+                let count = grid_columns(f64::from(width), self.extent, self.column_gap, self.size);
                 if let Some(columns) = &self.columns {
                     columns.set_count(count);
                 }

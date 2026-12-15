@@ -381,6 +381,15 @@ impl VirtualRows {
     /// the heading over it, so the band comes off the top: a row's lift, focus ring and
     /// disclosure hang on the row, never on the heading above it.
     pub fn row_box(&self, index: usize) -> Option<Rect> {
+        // Grid entries share a line's height in the viewport index. Its fractional
+        // offsets are for scrolling only. Selection, focus and menus use the laid-out cell.
+        if self.grid.is_some() {
+            return self
+                .mounted
+                .iter()
+                .find(|row| row.index == index)
+                .map(|row| row.laid_out_widget().get_rect());
+        }
         let top = self.viewport.item_view_top(index)?;
         let height = self.viewport.item_height(index)?;
         let band = self.band_gap(index);

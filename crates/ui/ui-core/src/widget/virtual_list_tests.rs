@@ -1675,3 +1675,45 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+#[test]
+fn grid_menu_targets_the_named_cell_and_leaves_empty_space_alone() {
+    let columns = Rc::new(GridColumns::new());
+    columns.set_count(2);
+    columns.set_gap(16.0);
+    let chosen = Rc::new(Cell::new(None));
+    let heard = Rc::clone(&chosen);
+    let mut list = probe_list(vec![1, 2, 3], 70.0, 240.0)
+        .in_grid(columns)
+        .with_semantic_key(ToString::to_string)
+        .with_row_menu_reporter(move |key, _, _| heard.set(Some(key)));
+    let (tree, node) = lay_out(&mut list, 360.0);
+    let left = list.row_box(0).expect("first cover");
+    let right = list.row_box(1).expect("second cover");
+    assert!(left.x1 < right.x0);
+    let point = right.center();
+    assert_eq!(list.key_at_point(point), Some(2));
+    assert_eq!(
+        list.key_at_point(Point::new(point.x, list.row_box(2).unwrap().center().y)),
+        None
+    );
+    dispatch(
+        &mut list,
+        &tilo_ui_base::synthetic_input::cursor_moved(point.x, point.y),
+        &tree,
+        node,
+    );
+    dispatch(
+        &mut list,
+        &tilo_ui_base::synthetic_input::mouse_input(ElementState::Pressed, MouseButton::Right),
+        &tree,
+        node,
+    );
+    assert_eq!(chosen.take(), Some(2));
+    assert!(semantic_action(
+        &mut list,
+        "key:1",
+        tilo_ui_base::a11y::Action::ShowContextMenu
+    ));
+    assert_eq!(chosen.take(), Some(1));
+}

@@ -2092,6 +2092,20 @@
           "type": "bool"
         }
       ],
+      "parts": [
+        {
+          "name": "menu",
+          "doc": "Commands for this card in the grid, opened by secondary click, the Menu key or assistive technology.",
+          "accepts": {
+            "one_of": [
+              "MenuItem",
+              "MenuSeparator",
+              "EmojiBar"
+            ]
+          },
+          "many": true
+        }
+      ],
       "events": [
         {
           "name": "activate",

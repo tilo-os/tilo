@@ -1648,6 +1648,14 @@ impl VirtualRows {
         if !self.rect.contains(cursor) {
             return None;
         }
+        if self.grid.is_some() {
+            let row = self
+                .mounted
+                .iter()
+                .find(|row| row.laid_out_widget().get_rect().contains(cursor))?;
+            return matches!(self.model.row_state(row.index), Arrival::Ready(()))
+                .then(|| (row.index, row.key.clone()));
+        }
         let index = self
             .viewport
             .hit_test(cursor.y - self.rect.y0 - self.end_slack())?;

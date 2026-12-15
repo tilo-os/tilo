@@ -487,6 +487,7 @@ macro_rules! over_content {
 pub struct ContextMenuArea {
     content: Element,
     entries: ContentMenuEntries,
+    trigger: Option<fn(&dyn Widget, Point) -> bool>,
     /// Whether what is offered where a menu opens is on its way ([`Self::waiting_on`]).
     waits: Option<Box<dyn Fn(&dyn Widget, Option<Point>) -> bool>>,
     /// A menu asked for that waits for what it offers: it opens where it was asked once that
@@ -565,6 +566,7 @@ impl ContextMenuArea {
         Self {
             content,
             entries: Box::new(entries),
+            trigger: None,
             waits: None,
             pending: None,
             menu: ContextMenu::new(),
@@ -581,6 +583,13 @@ impl ContextMenuArea {
             picker_wanted: None,
             environment: tilo_ui_base::interaction::InteractionEnvironment::default(),
         }
+    }
+
+    /// A visible menu affordance on the content also opens the menu on a primary
+    /// press. Consume the press before the underlying item can become active.
+    pub(crate) fn with_trigger(mut self, hit: fn(&dyn Widget, Point) -> bool) -> Self {
+        self.trigger = Some(hit);
+        self
     }
 
     /// The area with `waits` saying whether what is offered at a point (or under the keyboard)
@@ -1054,6 +1063,22 @@ impl tilo_ui_base::widget::Decorator for ContextMenuArea {
         };
         if pressed {
             self.pending = None;
+        }
+        if matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            }
+        ) && self.content.get_rect().contains(self.cursor)
+            && self
+                .trigger
+                .is_some_and(|hit| hit(self.content.as_ref(), self.cursor))
+            && self.open_at(self.cursor, true)
+        {
+            *ctx.handled = true;
+            return;
         }
         if let Some((anchor, at_pointer)) = self.opens(event, ctx) {
             // A right-click reaches the content first, so it can take it

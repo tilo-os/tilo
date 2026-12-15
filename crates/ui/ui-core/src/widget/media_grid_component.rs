@@ -8,6 +8,7 @@ use std::rc::Rc;
 use crate::pictures::Pictures;
 use crate::widget::media_card::{CardSlot, MediaSize};
 use crate::widget::virtual_list::ListModel;
+use crate::widget::{ContextMenuArea, MenuPart};
 use crate::{widget::MediaCard, widget::MediaGrid, widget::MediaSource, widget::VirtualList};
 use tilo_ui_base::arriving::Arrival;
 use tilo_ui_base::collection_transition::ListModelChange;
@@ -104,6 +105,20 @@ impl DescribedCards {
 /// stands in as many columns as the grid's width holds, rendered as it is shown.
 struct Cards {
     rows: SharedRows,
+}
+
+impl Cards {
+    fn menu(&self, key: &str) -> Vec<MenuPart> {
+        let mut menu = Vec::new();
+        let result = self
+            .rows
+            .borrow_mut()
+            .read(key, &mut |source| menu.fill(source, "menu"));
+        if let Err(error) = result {
+            tracing::warn!(%error, "could not read media card menu");
+        }
+        menu
+    }
 }
 
 impl ListModel for Cards {
@@ -224,6 +239,9 @@ pub struct MediaCardProps {
     pub compact: bool,
     /// Whether it is the selected card.
     pub selected: bool,
+    /// Commands for this card in the grid, opened by secondary click, the Menu key or assistive technology.
+    #[component(part)]
+    pub menu: Vec<MenuPart>,
     /// It was pressed: open what it stands for.
     #[component(event(press))]
     pub activate: Event,
@@ -245,10 +263,13 @@ pub(crate) fn card(props: MediaCardProps) -> MediaCard {
         compact,
         selected,
         activate,
+        menu,
         pictures,
     } = props;
     let pictures = pictures.unwrap_or_else(Pictures::window);
     let mut card = MediaCard::new(key, art_of(picture, icon, &pictures));
+    card.has_menu = !menu.is_empty();
+    card.menu = menu;
     if let Some(title) = title {
         card = card.title(title);
     }
@@ -329,8 +350,30 @@ impl Described for MediaGrid {
                 )
                 .filling()
                 .in_grid(Rc::clone(&columns))
-                .with_id(key);
-                let mut grid = MediaGrid::hosting(Box::new(list));
+                .with_semantic_key(Clone::clone)
+                .with_id(key)
+                .with_menu_around(|cards, key| !cards.menu(key).is_empty());
+                let area = ContextMenuArea::over_content(Box::new(list), |content, at| {
+                    let Some(list) = content
+                        .as_any()
+                        .and_then(|any| any.downcast_ref::<VirtualList<Cards>>())
+                    else {
+                        return Vec::new();
+                    };
+                    let key = match at {
+                        Some(point) => list.key_at_point(point),
+                        None => list.focused_key().cloned(),
+                    };
+                    key.map_or_else(Vec::new, |key| {
+                        crate::widget::attached::menu_entries(list.model().menu(&key))
+                    })
+                })
+                .with_trigger(|content, point| {
+                    let mut hit = false;
+                    content.for_each_child(&mut |card| hit |= MediaCard::hits_menu(card, point));
+                    hit
+                });
+                let mut grid = MediaGrid::hosting(Box::new(area));
                 grid.set_size(size);
                 grid.set_columns(columns);
                 grid.set_range(Rc::clone(&range.order), Rc::clone(&range.hovered));
