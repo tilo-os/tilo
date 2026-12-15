@@ -30,6 +30,7 @@ enum WaitingFor {
     Approval,
     Unrelated,
     Disabled,
+    RestoredTitle,
     Cancelled,
 }
 
@@ -187,6 +188,9 @@ async fn check_review(host: &Host, process: OwnProcess, need: WaitingFor) {
     let _initial = pin(process, now);
     let (mut first, _changed) = Box::pin(during_work(host, owner, &model, process, need)).await;
     let changed = tilo_clock::unix_now_ms_i64();
+    if matches!(need, WaitingFor::RestoredTitle) {
+        super::facts::restore_title(host, &first).await;
+    }
     if matches!(need, WaitingFor::Disabled | WaitingFor::Cancelled) {
         let reader = host.member("Owner", host.workspace()).await;
         if matches!(need, WaitingFor::Disabled) {
@@ -258,6 +262,7 @@ async fn check_review(host: &Host, process: OwnProcess, need: WaitingFor) {
         WaitingFor::Fact => (5, 2),
         WaitingFor::Approval
         | WaitingFor::Unrelated
+        | WaitingFor::RestoredTitle
         | WaitingFor::Disabled
         | WaitingFor::Cancelled => (3, 1),
     };
@@ -329,5 +334,14 @@ fn cancelling_the_task_cancels_the_deferred_review() {
     run(
         "cancelling_the_task_cancels_the_deferred_review",
         WaitingFor::Cancelled,
+    );
+}
+
+#[test]
+#[ignore = "waits for the restarted daemon's real one-minute tick"]
+fn restoring_the_title_cancels_the_review_without_a_new_sync() {
+    run(
+        "restoring_the_title_cancels_the_review_without_a_new_sync",
+        WaitingFor::RestoredTitle,
     );
 }

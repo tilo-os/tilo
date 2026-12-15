@@ -120,6 +120,7 @@ impl Initiative {
                 && let Some(input) = services.context_for_revision(&asked.person, version).await
                 && services.is_current_open_loop(&asked.person, &input, item)
                 && crate::agents::device_context::late_question(
+                    self,
                     &self.inner.workspaces,
                     &asked.owner.0,
                     caller,

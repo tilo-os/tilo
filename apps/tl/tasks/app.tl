@@ -736,7 +736,10 @@ agents action take_assignment(t: Task, generation: Text, run: Text) -> Text uses
             personal: t.handoff?.submission != .none
                 and t.handoff?.review_of == .none
                 and t.handoff?.recipient == invoker
-                and assignment_requester(t) != .none,
+                and assignment_requester(t) != .none
+                and (t.handoff?.source != "assistant.context"
+                    or t.handoff?.requester != invoker
+                    or private_context_draft(t, invoker)),
             previous: if let d = last_draft {
                 .some(Clarification(question: d.finding ?? "", answer: instruction ?? ""))
             } else { .none },
@@ -1157,6 +1160,107 @@ agents action retire_assignment(
     "retired"
 }
 
+/// Check the same history, receipt and limits when considering a background
+/// review and again when its evidence arrives. Only a committed retry may
+/// refer to an older receipt.
+fn refresh_phase(
+    t: Task,
+    who: Actor,
+    previous_revision: Text,
+    question_generation: Text,
+    question_run: Text,
+    current: Bool,
+) -> Text {
+    let phase = context_draft_phase(t, who)
+    let guarded = question_generation != "" or question_run != ""
+    if guarded {
+        // On a lost reply the worker may already be asking its next question.
+        // Scope a retry to the receipt that the committed revision superseded.
+        let receipt = if current {
+            t.attempts
+                .filter(
+                    a -> a.archived_revision != .none and a.generation != t.assignment_generation,
+                )
+                .last()
+        } else { current_attempt(t) }
+        if not private_context_draft(t, who)
+            or question_generation.trim().is_empty()
+            or question_run.trim().is_empty()
+            or receipt?.generation != question_generation
+            or receipt?.run != question_run
+            or receipt?.question == .none
+            or receipt?.answer != .none
+            or receipt?.answered_by != .none
+            or receipt?.archived_snapshot == .none
+            or receipt?.archived_goal == .none
+            or receipt?.worked_ms == .none
+            or receipt?.archived_revision != previous_revision {
+            return "waiting"
+        }
+    }
+    if phase == "busy" {
+        return phase
+    }
+    if phase != "in_review" and phase != "needs_answer" {
+        return "waiting"
+    }
+    if current {
+        return "current"
+    }
+    if time_used(t) or money_used(t) or assignment_full(t) {
+        return "waiting"
+    }
+    if phase == "needs_answer" {
+        let w = work_of(t)
+        if not private_context_draft(t, who)
+            or current_attempt(t)?.question != t.waiting_for
+            or current_attempt(t)?.archived_revision != previous_revision
+            or current_attempt(t)?.worked_ms == .none
+            or current_attempt(t)?.archived_snapshot != t.handoff?.snapshot
+            or current_attempt(t)?.archived_goal != t.handoff?.goal
+            or w.session_since != .none
+            or w.sessions != t.attempts.len() {
+            return "waiting"
+        }
+        if not guarded {
+            // The new source may have arrived while the worker was still
+            // writing this question. No work starts without a later review.
+            return "needs_fact"
+        }
+    } else if guarded {
+        return "waiting"
+    }
+    phase
+}
+
+/// Let the same assistant compare new evidence with the exact selection
+/// already accepted for an unattended draft or a pending factual question.
+agents action assignment_for_review(
+    t: Task,
+    anchor: Text,
+    revision: Text,
+    generation: Text,
+    run: Text,
+) -> Text {
+    let receipt = current_attempt(t)
+    if not private_context_draft(t, invoker)
+        or anchor.trim().is_empty()
+        or t.handoff?.anchor != anchor
+        or t.handoff?.revision != revision
+        or generation.trim().is_empty()
+        or run.trim().is_empty()
+        or receipt?.generation != generation
+        or receipt?.run != run
+        or receipt?.stopped != .none {
+        return ""
+    }
+    let phase = refresh_phase(t, invoker, revision, "", "", false)
+    if phase == "needs_fact" or phase == "in_review" and receipt?.finding != .none {
+        return t.handoff?.snapshot ?? ""
+    }
+    ""
+}
+
 /// Revise the assistant's own draft when its source changes. Recheck the version
 /// and the last worker's receipt together before offering another turn.
 agents action refresh_assignment(
@@ -1190,66 +1294,19 @@ agents action refresh_assignment(
     if closed(t.status) {
         return "closed"
     }
-    let phase = context_draft_phase(t, invoker)
-    let current = t.handoff?.revision == revision
-    let guarded = question_generation != "" or question_run != ""
-    if guarded {
-        // On a lost reply the worker may already be asking its next question.
-        // Scope a retry to the receipt that the committed revision superseded.
-        let receipt = if current {
-            t.attempts
-                .filter(
-                    a -> a.archived_revision != .none and a.generation != t.assignment_generation,
-                )
-                .last()
-        } else { current_attempt(t) }
-        if not private_context_draft(t, invoker)
-            or question_generation.trim().is_empty()
-            or question_run.trim().is_empty()
-            or receipt?.generation != question_generation
-            or receipt?.run != question_run
-            or receipt?.question == .none
-            or receipt?.answer != .none
-            or receipt?.answered_by != .none
-            or receipt?.archived_snapshot == .none
-            or receipt?.archived_goal == .none
-            or receipt?.worked_ms == .none
-            or receipt?.archived_revision != previous_revision {
-            return "waiting"
-        }
+    let phase = refresh_phase(
+        t,
+        invoker,
+        previous_revision,
+        question_generation,
+        question_run,
+        t.handoff?.revision == revision,
+    )
+    if (phase == "needs_answer" or phase == "needs_fact") and t.handoff?.snapshot == snapshot {
+        return "waiting"
     }
-    if phase == "busy" {
+    if phase != "needs_answer" and phase != "in_review" {
         return phase
-    }
-    if phase != "in_review" and phase != "needs_answer" {
-        return "waiting"
-    }
-    if current {
-        return "current"
-    }
-    if time_used(t) or money_used(t) or assignment_full(t) {
-        return "waiting"
-    }
-    if phase == "needs_answer" {
-        let w = work_of(t)
-        if not private_context_draft(t, invoker)
-            or current_attempt(t)?.question != t.waiting_for
-            or current_attempt(t)?.archived_revision != previous_revision
-            or current_attempt(t)?.worked_ms == .none
-            or current_attempt(t)?.archived_snapshot != t.handoff?.snapshot
-            or current_attempt(t)?.archived_goal != t.handoff?.goal
-            or w.session_since != .none
-            or w.sessions != t.attempts.len()
-            or t.handoff?.snapshot == snapshot {
-            return "waiting"
-        }
-        if not guarded {
-            // The new source may have arrived while the worker was still
-            // writing this question. No work starts without a later review.
-            return "needs_fact"
-        }
-    } else if guarded {
-        return "waiting"
     }
     if let prior = current_attempt(t) {
         if prior.archived_revision == .none {

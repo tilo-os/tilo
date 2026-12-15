@@ -104,6 +104,48 @@ pub(super) struct Tracker {
     pub caller: Caller,
 }
 
+impl super::Initiative {
+    /// The index can identify an attempt. Only Tasks can check its full
+    /// history, including an edit that put a field back to its old value.
+    pub(in crate::agents) async fn assignment_for_review(
+        &self,
+        caller: &Caller,
+        item: &OpenLoopItem,
+        generation: &str,
+        run: &str,
+    ) -> Option<String> {
+        let link = item.linked_task.as_ref()?;
+        let workspace = tilo_server_protocol::WorkspaceId::parse(&link.workspace)?;
+        let asked = Self::asked(workspace, caller).ok()?;
+        if caller.turn().is_some()
+            || self.kept(&asked.owner).draft_seconds == 0
+            || !self.may_publish_as(&asked).await
+        {
+            return None;
+        }
+        let tracker = self.tracker(&asked)?;
+        let target = target_named(
+            &tracker.route(),
+            &triggered::published(TASKS, &link.task_id),
+            "assignment_for_review",
+        );
+        let args = Map::from_iter([
+            ("anchor".into(), json!(item.id)),
+            ("revision".into(), json!(link.evidence_hash)),
+            ("generation".into(), json!(generation)),
+            ("run".into(), json!(run)),
+        ]);
+        let answer = invoke_at(tracker.dispatch, caller, target, InvokeArgument::Json(args))
+            .await
+            .ok()?;
+        answer
+            .get("value")?
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    }
+}
+
 impl Tracker {
     fn route(&self) -> DocumentRoute {
         DocumentRoute {

@@ -809,6 +809,17 @@ d-jguge742-anchor = Stelle in der Quelle
 
 d-jguge742-revision = Quellversion
 
+d-qkzcy2ci = Auftrag zur Prüfung
+    .doc = Der Assistent vergleicht neue Informationen mit der Auswahl, die er für seinen Entwurf oder eine noch offene Rückfrage verwendet hat.
+
+d-qkzcy2ci-anchor = Stelle in der Quelle
+
+d-qkzcy2ci-revision = Quellversion
+
+d-qkzcy2ci-generation = Kennung der Zuweisung
+
+d-qkzcy2ci-run = Durchlauf
+
 d-dolcwp3x = Auftrag aktualisieren
     .doc = Der Assistent überarbeitet seinen Entwurf, wenn sich die Quelle ändert.
     .w-only-the-assistant-that-started-this = Nur der Assistent, der den Entwurf begonnen hat, kann ihn aktualisieren

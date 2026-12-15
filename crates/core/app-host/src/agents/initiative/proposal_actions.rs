@@ -235,6 +235,7 @@ impl Initiative {
             }
             tracker::Draft::NeedsFact => {
                 if let Some(key) = crate::agents::device_context::late_question(
+                    self,
                     &self.inner.workspaces,
                     &asked.owner.0,
                     asked.caller,

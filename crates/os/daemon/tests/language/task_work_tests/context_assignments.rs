@@ -5,6 +5,7 @@ mod early_fact;
 mod facts;
 mod late_changes;
 mod promise_clock;
+mod sharing;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

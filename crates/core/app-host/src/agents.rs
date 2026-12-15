@@ -2207,7 +2207,11 @@ impl ServerAgents {
             outcome
         };
         let settled = match task {
-            Some(task) => {
+            Some(mut task) => {
+                // The original handoff may name a person even after they
+                // shared the workspace. Only a currently private turn may
+                // mark a question for automatic follow-up.
+                task.personal &= draft_person.is_some();
                 // Inline workers charge their day directly. Include them once
                 // in the task's settlement, retaining costs from other models.
                 let task_cost = turn_budget

@@ -45,6 +45,57 @@ fn revise(host: &Host, at: &str, args: &Value) -> Value {
     as_agent(host, "scout", at, "refresh_assignment", args.clone()).unwrap()
 }
 
+fn claim(status: &Value) -> Value {
+    json!({
+        "anchor": status["anchor"], "revision": status["revision"],
+        "generation": status["generation"], "run": status["run"],
+    })
+}
+
+fn selection(host: &Host, at: &str, args: Value) -> Value {
+    as_agent(host, "scout", at, "assignment_for_review", args).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_original_assistant_can_read_the_current_selection_for_review() {
+    let host = Host::new().await;
+    let id = submit(&host, "calibration");
+    let at = triggered::published(TASKS, &id);
+    let generation = host.generation(&id).await;
+    ask(&host, &at, &generation, "samples", 200);
+    let waiting = host.assignment_status(&id).await;
+    let original = claim(&waiting);
+    assert_eq!(selection(&host, &at, original.clone()), "Initial forecast");
+    for field in ["anchor", "revision", "generation", "run"] {
+        for value in ["", "different"] {
+            let mut wrong = original.clone();
+            wrong[field] = json!(value);
+            assert_eq!(selection(&host, &at, wrong), "", "{field} = {value:?}");
+        }
+    }
+    let read = "assignment_for_review";
+    assert_eq!(
+        as_agent(&host, "critic", &at, read, original.clone()).unwrap(),
+        ""
+    );
+    assert_eq!(
+        host.act(&at, read, original.clone()).await.value,
+        Some(json!(""))
+    );
+    assert_eq!(host.assignment_status(&id).await, waiting);
+
+    let change = correction(&generation, "samples");
+    assert_eq!(revise(&host, &at, &change), "updated");
+    assert_eq!(selection(&host, &at, original.clone()), "");
+    draft(&host, &id, "revised", "Use eleven readings").await;
+    let revised = host.assignment_status(&id).await;
+    assert_eq!(revised["state"], "in_review");
+    assert_eq!(selection(&host, &at, original), "");
+    assert_eq!(selection(&host, &at, claim(&revised)), change["snapshot"]);
+    assert_eq!(host.assignment_status(&id).await, revised);
+    host.end().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_exact_factual_question_yields_once_and_keeps_its_original_receipt() {
     let host = Host::new().await;
@@ -172,6 +223,8 @@ async fn a_lost_refresh_reply_does_not_displace_the_next_question_or_a_persons_a
     next["question_run"] = json!("second");
     assert_eq!(revise(&host, &at, &next), "waiting");
     let input = draft(&host, &id, "answered", "Twelve readings").await;
+    let answered = host.assignment_status(&id).await;
+    assert_eq!(selection(&host, &at, claim(&answered)), "");
     assert!(input.contains("Twelve") && !input.contains("Ten"));
     assert_eq!(revise(&host, &at, &next), "waiting");
     assert_eq!(
@@ -196,6 +249,7 @@ async fn a_source_cannot_make_a_decision_or_override_edits_and_limits() {
     .await;
     let waiting = host.assignment_status(&id).await;
     assert_eq!(waiting["state"], "needs_answer");
+    assert_eq!(selection(&host, &at, claim(&waiting)), "");
     assert_eq!(
         host.receipt("decision").await.scalar("archived_revision"),
         Scalar::Null
@@ -206,17 +260,30 @@ async fn a_source_cannot_make_a_decision_or_override_edits_and_limits() {
     );
     assert_eq!(host.assignment_status(&id).await, waiting);
 
-    for (name, elapsed) in [("edited", 30), ("spent", 45_000)] {
+    for (name, elapsed) in [("edited", 30), ("reviewed", 30), ("spent", 45_000)] {
         let id = submit(&host, name);
         let at = triggered::published(TASKS, &id);
         let generation = host.generation(&id).await;
         ask(&host, &at, &generation, name, elapsed);
+        let before = host.assignment_status(&id).await;
         if name == "edited" {
             for title in ["My forecast", "Check the forecast"] {
                 host.act(&at, "retitle", json!({"title":title})).await;
+                assert_eq!(selection(&host, &at, claim(&before)), "", "{title}");
             }
+        } else if name == "reviewed" {
+            assert_eq!(selection(&host, &at, claim(&before)), "Initial forecast");
+            host.act(
+                &at,
+                "request_review",
+                json!({
+                    "who":{"agent":{"id":"critic","person":host.person}},
+                    "question":"Check the original evidence independently"
+                }),
+            )
+            .await;
         }
-        let before = host.assignment_status(&id).await;
+        assert_eq!(selection(&host, &at, claim(&before)), "", "{name}");
         assert_eq!(
             revise(&host, &at, &correction(&generation, name)),
             "waiting"
@@ -243,7 +310,7 @@ async fn marking_a_missing_fact_requires_a_self_started_private_question() {
     ] {
         let at = triggered::published(TASKS, &id);
         let generation = host.generation(&id).await;
-        as_agent(
+        let input = as_agent(
             &host,
             "scout",
             &at,
@@ -251,6 +318,10 @@ async fn marking_a_missing_fact_requires_a_self_started_private_question() {
             json!({"generation":generation,"run":id}),
         )
         .unwrap();
+        let input: Value = serde_json::from_str(input.as_str().unwrap()).unwrap();
+        assert_eq!(input["personal"], true);
+        let working = host.assignment_status(&id).await;
+        assert_eq!(selection(&host, &at, claim(&working)), "");
         let finish = json!({"generation":generation,"run":id,"finding":QUESTION,
             "clarification":clarification,"missing_fact":true});
         assert!(as_agent(&host, "scout", &at, "finish_assignment", finish).is_err());

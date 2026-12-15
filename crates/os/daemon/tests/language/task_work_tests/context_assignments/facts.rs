@@ -302,49 +302,84 @@ fn a_new_fact_revises_one_private_question_once_despite_reordered_evidence() {
     });
 }
 
+pub(super) async fn restore_title(host: &Host, status: &Value) {
+    let reader = host.member("Editor", host.workspace()).await;
+    let path = format!("tl:{TASKS}:{}", status["task"].as_str().unwrap());
+    for title in ["Review my changes", TITLE] {
+        call(
+            &reader,
+            task_action(&path, "retitle"),
+            json!({"title":title}),
+        )
+        .await;
+    }
+    reader.endpoint().close().await;
+}
+
 #[test]
 fn a_new_report_cannot_supply_the_persons_approval() {
-    host::run(|host| async move {
-        let host = host.as_ref();
-        let owner = host.member("Laboratory", host.workspace()).await;
-        let model = enable_drafts(host, &owner).await;
-        let brief = note("Calibration instructions", REQUEST);
-        let question = "Do you approve the extra fee for the Linden spectrometer calibration?";
-        let (hash, first) = scan(
-            host,
-            owner,
-            &model,
-            std::slice::from_ref(&brief),
-            &[
-                discovery(None, REQUEST, &["src:note-001"], None),
-                Reply::text(&json!({"question":question}).to_string()),
-            ],
+    host::run(|host| async move { protected_question(&host, false).await });
+}
+
+#[test]
+fn a_restored_title_keeps_the_old_question_out_of_the_review() {
+    host::run(|host| async move { protected_question(&host, true).await });
+}
+
+async fn protected_question(host: &Host, edited: bool) {
+    let owner = host.member("Laboratory", host.workspace()).await;
+    let model = enable_drafts(host, &owner).await;
+    let brief = note("Calibration instructions", REQUEST);
+    let (question, reply) = if edited {
+        (QUESTION, json!({"missingFact": QUESTION}))
+    } else {
+        let choice = "Do you approve the extra fee for the Linden spectrometer calibration?";
+        (choice, json!({"question": choice}))
+    };
+    let (hash, first) = scan(
+        host,
+        owner,
+        &model,
+        std::slice::from_ref(&brief),
+        &[
+            discovery(None, REQUEST, &["src:note-001"], None),
+            Reply::text(&reply.to_string()),
+        ],
+        None,
+    )
+    .await;
+    let original = read_question(host, &first).await;
+    assert_eq!(original["question"], question);
+    if edited {
+        restore_title(host, &original).await;
+    }
+    let report = note("Instrument service report", ANSWER);
+    let (_, held) = scan(
+        host,
+        host.member("Notebook", host.workspace()).await,
+        &model,
+        &[brief, report],
+        &[discovery(
+            Some(&first.id),
+            ANSWER,
+            &["src:note-001", "src:note-002"],
             None,
-        )
-        .await;
-        let original = read_question(host, &first).await;
-        assert_eq!(original["question"], question);
-        let report = note("Instrument service report", ANSWER);
-        let (_, held) = scan(
-            host,
-            host.member("Notebook", host.workspace()).await,
-            &model,
-            &[brief, report],
-            &[discovery(
-                Some(&first.id),
-                ANSWER,
-                &["src:note-001", "src:note-002"],
-                None,
-            )],
-            Some(&hash),
-        )
-        .await;
-        assert_eq!(held.id, first.id);
-        assert_eq!(read_question(host, &held).await, original);
-        assert_eq!(model.script.asked().len(), 3);
-        assert!(pending(&model, 2).is_empty());
-        let history = attempts(host).await;
+        )],
+        Some(&hash),
+    )
+    .await;
+    assert_eq!(held.id, first.id);
+    assert_eq!(read_question(host, &held).await, original);
+    assert_eq!(model.script.asked().len(), 3);
+    assert!(pending(&model, 2).is_empty());
+    let history = attempts(host).await;
+    if edited {
+        assert_eq!(
+            history[0].scalar("archived_revision").as_text(),
+            original["revision"].as_str()
+        );
+    } else {
         assert_eq!(history[0].scalar("archived_revision"), Scalar::Null);
-        assert_eq!(history[0].scalar("answer"), Scalar::Null);
-    });
+    }
+    assert_eq!(history[0].scalar("answer"), Scalar::Null);
 }
