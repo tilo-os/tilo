@@ -172,8 +172,10 @@ pub(crate) fn workspace(session: &Session) -> String {
 /// Place each of the first `count` notes in a window of its own on the shown strip; the windows in
 /// order, with the keyboard on the last.
 pub(crate) fn open(session: &mut Session, notes: &[String], count: usize) -> Vec<(GroupId, TabId)> {
+    // The launcher is available even when the bar is compact and the
+    // current style's name is not on screen.
     until(session, "the shell", |session| {
-        crate::common::on_screen(session, "Showing Strips").is_some()
+        crate::common::on_screen(session, "Open an app").is_some()
     });
     for note in notes.iter().take(count) {
         let before = windows(session).len();
