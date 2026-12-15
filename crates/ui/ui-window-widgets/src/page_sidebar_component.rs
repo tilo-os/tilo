@@ -70,6 +70,8 @@ pub struct DeclaredRail {
     cursor: Point,
     /// How many pages it was last laid out for: its height where nothing gives it one.
     laid_out: Option<usize>,
+    /// The pages the last draw showed as placeholders while their pictures were on their way.
+    waiting: Vec<usize>,
 }
 
 impl DeclaredRail {
@@ -95,7 +97,23 @@ impl DeclaredRail {
             rect: Rect::ZERO,
             cursor: Point::ZERO,
             laid_out: None,
+            waiting: Vec::new(),
         }
+    }
+
+    /// Whether a picture a placeholder waited for came, or failed, since the last draw.
+    fn picture_came(&self) -> bool {
+        let pictures = tilo_ui::pictures::Pictures::window();
+        let mut waiting = self
+            .waiting
+            .iter()
+            .filter_map(|page| self.pictures.get(*page));
+        waiting.any(|address| {
+            let source = tilo_ui::widget::PictureSource {
+                src: address.clone(),
+            };
+            pictures.loaded(&source).is_some() || pictures.failed(&source)
+        })
     }
 
     /// Report what the person asked since the last frame, as the view's events; `true` when
@@ -136,21 +154,9 @@ impl DeclaredRail {
 
 impl tilo_ui_base::widget::Widget for DeclaredRail {
     fn needs_redraw(&self) -> bool {
-        if self.rail.needs_redraw() || self.rail.needs_animation_frame() {
-            return true;
-        }
-        // A page's picture on its way here keeps the rail painting frames, so the placeholder
-        // becomes the page the moment its bytes are read.
-        let pictures = tilo_ui::pictures::Pictures::window();
-        self.pictures
-            .iter()
-            .filter(|address| !address.is_empty())
-            .any(|address| {
-                let source = tilo_ui::widget::PictureSource {
-                    src: address.clone(),
-                };
-                pictures.loaded(&source).is_none() && !pictures.failed(&source)
-            })
+        // A page's picture asks for no frame while it is on its way: its arrival wakes the
+        // window, and the frame it brings paints it.
+        self.rail.needs_redraw() || self.rail.needs_animation_frame() || self.picture_came()
     }
 
     fn mark_drawn(&mut self) {
@@ -252,6 +258,7 @@ impl tilo_ui_base::widget::Widget for DeclaredRail {
             .begin_frame_with_theme(theme, self.rect, self.count, self.current);
         let tones = &theme.tokens.colors;
         let radii = &theme.tokens.radii;
+        let mut waiting = Vec::new();
         let mut thumb = |scene: &mut vello::Scene,
                          _text: &mut tilo_ui_base::text_render::TextRenderer,
                          base: Affine,
@@ -267,11 +274,14 @@ impl tilo_ui_base::widget::Widget for DeclaredRail {
             );
             // The page's own picture stands on the tile once it is here; until then the tile is
             // the placeholder it always was.
-            if let Some(address) = self.pictures.get(i) {
-                paint_page_picture(scene, base, rect, radius, address);
+            if let Some(address) = self.pictures.get(i)
+                && paint_page_picture(scene, base, rect, radius, address)
+            {
+                waiting.push(i);
             }
         };
         self.rail.render(scene, transform, text, theme, &mut thumb);
+        self.waiting = waiting;
     }
 
     /// A page pressed is chosen, a page dragged moves, a page's menu duplicates or deletes it,
@@ -372,26 +382,27 @@ impl Described for DeclaredRail {
 
 /// Paint the page's picture at `address` on the tile `rect`, whole and centred, cut at the
 /// tile's rounded corners. Nothing is painted while its bytes are on their way or it names
-/// nothing: the tile stays the placeholder.
+/// nothing: the tile stays the placeholder. Whether it waits for the picture's bytes.
 fn paint_page_picture(
     scene: &mut vello::Scene,
     base: Affine,
     rect: Rect,
     radius: f64,
     address: &str,
-) {
+) -> bool {
     if address.is_empty() {
-        return;
+        return false;
     }
     let source = tilo_ui::widget::PictureSource {
         src: address.to_owned(),
     };
-    let Some(image) = tilo_ui::pictures::Pictures::window().get(&source) else {
-        return;
+    let pictures = tilo_ui::pictures::Pictures::window();
+    let Some(image) = pictures.get(&source) else {
+        return !pictures.failed(&source);
     };
     let (wide, tall) = (f64::from(image.width), f64::from(image.height));
     if wide <= 0.0 || tall <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
-        return;
+        return false;
     }
     let scale = (rect.width() / wide).min(rect.height() / tall);
     let (drawn_w, drawn_h) = (wide * scale, tall * scale);
@@ -412,4 +423,5 @@ fn paint_page_picture(
     let placement = Affine::translate((dest.x0, dest.y0)) * Affine::scale_non_uniform(scale, scale);
     scene.fill(Fill::NonZero, base, &brush, Some(placement), &dest);
     scene.pop_layer();
+    false
 }

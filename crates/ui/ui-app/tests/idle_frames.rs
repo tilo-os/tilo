@@ -212,3 +212,43 @@ fn a_picture_viewer_waiting_on_its_source_draws_no_frame() {
     );
     assert_eq!(clock.second(&mut window), 0, "and then it rests");
 }
+
+/// A rail of page thumbnails whose page picture has not arrived asks for no frame while it
+/// waits, and draws the page once its bytes come: their arrival wakes the window.
+#[test]
+fn a_page_rail_waiting_on_a_picture_draws_no_frame() {
+    use tilo_ui_base::component::Described;
+    let (answer, answered) = std::sync::mpsc::channel::<Vec<u8>>();
+    let answered = std::sync::Mutex::new(answered);
+    tilo_ui_app::pictures::set_remote_fetcher(Some(std::sync::Arc::new(move |_url: &str| {
+        answered.lock().ok()?.recv().ok()
+    })));
+    let mut clock = Clock::new();
+    let rail = tilo_ui_window_widgets::DeclaredRail::from_props(
+        "pages",
+        tilo_ui_window_widgets::PageSidebarProps {
+            aspect: 1.414,
+            count: 2,
+            current: 0,
+            pictures: vec!["https://pages.example/1.png".to_owned(), String::new()],
+            ..tilo_ui_window_widgets::PageSidebarProps::default()
+        },
+    );
+    let mut window =
+        clock.run(|| Driver::for_root(tilo_ui_app::State::new(), rail, (240, 900), Theme::dark()));
+    clock.second(&mut window);
+    let idle = clock.second(&mut window);
+    assert_eq!(
+        idle, 0,
+        "a rail waiting on a page's picture drew {idle} frames in a second"
+    );
+
+    // The page's bytes come: the window wakes and draws the page, then rests again.
+    let png = tilo_ui_app::png::encode_rgba8(4, 4, &[255; 4].repeat(16)).expect("a picture");
+    answer.send(png).expect("the source is waiting");
+    tilo_ui_app::pictures::Pictures::window()
+        .store()
+        .block_until_idle(std::time::Duration::from_secs(5));
+    assert!(clock.second(&mut window) > 0, "the page's picture is drawn");
+    assert_eq!(clock.second(&mut window), 0, "and then it rests");
+}
