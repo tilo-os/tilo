@@ -1534,7 +1534,8 @@ fn the_screen_is_laid_out_on_the_outputs_it_runs_on() {
             .with_displays(displays);
         let mut harness =
             ui::headless::Driver::for_root(ui::State::new(), greeter, (1472, 920), Theme::dark());
-        harness.tab(false);
+        // The passcode already owns the keyboard when the screen opens.
+        // A Tab here would move to Sign in before the monitor appears.
         assert_eq!(
             harness.focused_access_node().and_then(|node| node.name),
             Some("Password".to_string())
