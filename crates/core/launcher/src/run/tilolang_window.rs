@@ -18,6 +18,9 @@ use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
 use std::path::Path;
 use std::process::Command;
 
+mod renewal;
+pub use renewal::renew_page_connection;
+
 /// The subcommand the session starts a spare window with.
 pub const SUBCOMMAND: &str = "tilolang-window";
 
@@ -338,7 +341,7 @@ pub fn launch_tilolang_window(
         placed.push((service.host.as_raw_fd(), service.child_fd));
     }
     crate::inherit::hand_down(&mut command, placed, false);
-    let status = command.status()?;
+    let status = renewal::run(&mut command, manifest.as_ref(), page.as_ref(), opts)?;
     drop((link, clone3, baseline, render, page, clipboard));
     Ok(status)
 }
@@ -416,14 +419,8 @@ mod tests {
         );
     }
 
-    /// A window opened for an app that declares the web engine's sandbox runs in it: the engine's
-    /// user, PID and network namespaces are allowed, its id maps are writable under `/proc`, the
-    /// host network the app declares is shared, and its scratch directories are writable, so the
-    /// engine it starts can open `/dev/null` and put its profile in `/tmp`. The default window,
-    /// which a spare is, is refused every one of them.
-    #[test]
-    fn a_window_opened_for_the_browser_runs_in_the_apps_sandbox() {
-        let browser = crate::manifest::ManifestView::from_toml_str(&format!(
+    pub(super) fn browser_manifest() -> crate::manifest::ManifestView {
+        crate::manifest::ManifestView::from_toml_str(&format!(
             "[package]\nid = \"so.tilo.browser\"\nversion = \"0.1.0\"\nkind = \"app\"\n\
              [publisher]\nidentity = \"ed25519:{}\"\n\
              [sandbox]\nnamespaces = [\"user\", \"pid\", \"uts\", \"ipc\", \"mount\", \"net\"]\n\
@@ -433,7 +430,17 @@ mod tests {
              [entrypoint]\nbin = \"bin/tilolang-process\"\n",
             "00".repeat(32)
         ))
-        .expect("the browser's manifest");
+        .expect("the browser's manifest")
+    }
+
+    /// A window opened for an app that declares the web engine's sandbox runs in it: the engine's
+    /// user, PID and network namespaces are allowed, its id maps are writable under `/proc`, the
+    /// host network the app declares is shared, and its scratch directories are writable, so the
+    /// engine it starts can open `/dev/null` and put its profile in `/tmp`. The default window,
+    /// which a spare is, is refused every one of them.
+    #[test]
+    fn a_window_opened_for_the_browser_runs_in_the_apps_sandbox() {
+        let browser = browser_manifest();
         let argv = bwrap_argv(
             (Path::new("/system/tilolang"), "0.1.0+tilolang"),
             (Path::new("/system/tilo-runtime"), "0.1.0"),
