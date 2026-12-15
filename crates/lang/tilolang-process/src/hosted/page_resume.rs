@@ -223,6 +223,7 @@ fn show_page(hosted: &mut Hosted, window: &Window) -> String {
                 value => value,
             };
             assert_eq!(uri, &patch::Value::text(ADDRESS));
+            assert_address_field(tree, ADDRESS);
             return item;
         }
     }
@@ -526,6 +527,26 @@ fn a_delayed_root_read_sends_one_complete_recovery_offer_after_the_store_answers
     assert_eq!(window.probes.get(), 0);
 }
 
+/// Recovery can carry a local draft only when one editable address identifies
+/// the same committed URL, including its path, query and fragment.
+fn assert_address_field(tree: &patch::Node, committed: &str) {
+    let inputs = tree.of_kind("ui.TextInput");
+    let [address] = inputs.as_slice() else {
+        panic!("one address field belongs to the page");
+    };
+    assert!(
+        address
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.field.is_none())
+    );
+    assert_eq!(
+        address.props.get("web_address"),
+        Some(&patch::Value::text(committed))
+    );
+    assert!(address.events.contains_key("submit"));
+}
+
 fn blank_address(hosted: &Hosted, window: &Window) -> String {
     let item = window.item.borrow().clone().expect("a fresh page is bound");
     assert_eq!(window.opened.get(), 1);
@@ -534,16 +555,7 @@ fn blank_address(hosted: &Hosted, window: &Window) -> String {
     let root = window.root.borrow();
     let (_, tree) = root.as_ref().unwrap();
     assert!(tree.first_of_kind("ui.WebView").is_none());
-    let inputs = tree.of_kind("ui.TextInput");
-    let [address] = inputs.as_slice() else {
-        panic!("a fresh tab has one address field");
-    };
-    assert!(address.binding.is_some());
-    assert_eq!(
-        address.props.get("verbatim"),
-        Some(&patch::Value::Bool(true))
-    );
-    assert!(address.events.contains_key("submit"));
+    assert_address_field(tree, "");
     item
 }
 
