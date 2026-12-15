@@ -367,9 +367,7 @@ impl App {
             // took in while the person typed) left the layout map behind: a
             // press would name a control the map no longer reaches, and the
             // control it leaves would keep the keyboard.
-            if self.build_tree_before_input() {
-                self.lay_out_before_input(window);
-            }
+            self.prepare_tree_for_input(window);
             // A context-menu press or key names the item of the window it lands on (the focused
             // one, for a key), for the menu it opens.
             let pointed = (crate::widget::context_menu::context_gesture()
@@ -435,9 +433,7 @@ impl App {
             // The tree a widget builds takes up the way it is reached (a finger's target, a
             // hover's fade), so this event lands on the tree built for its modality: the frame
             // after the input would replace what the input itself opened.
-            if app.build_tree_before_input() {
-                app.lay_out_before_input(window);
-            }
+            app.prepare_tree_for_input(window);
         }
         let __prof_input = app
             .profiler
@@ -1399,6 +1395,15 @@ impl App {
         }
         self.rebuild_structure();
         true
+    }
+
+    /// The host may already have built the tree to find a focus target between
+    /// frames. Its children still need their places before a key can reach them.
+    /// A pending in-place remount also leaves the old routes out of date.
+    fn prepare_tree_for_input(&mut self, window: &dyn AppSurface) {
+        if self.build_tree_before_input() || self.layout.unsolved || self.layout.remount {
+            self.lay_out_before_input(window);
+        }
     }
 
     /// Lay out `window`'s tree now when it was rebuilt since the last frame, as the frame that
@@ -2570,6 +2575,26 @@ mod tests {
             self.redraw.set(true);
         }
         fn set_cursor(&self, _cursor: CursorIcon) {}
+    }
+
+    #[test]
+    fn typing_after_a_host_rebuild_reaches_the_new_layout_before_paint() {
+        let (mut app, _) = clicks_app();
+        let region = Region {
+            size: (320, 200),
+            redraw: Cell::new(false),
+        };
+        app.surface_frame(&region, &mut Scene::new());
+        app.layout.structure_dirty = true;
+        assert!(app.surface_build_tree(&mut SurfaceDamage::default()));
+        app.surface_input(
+            &region,
+            WindowEvent::Ime(winit::event::Ime::Commit("e".into())),
+            false,
+        );
+        let root = app.layout.root_node.unwrap();
+        let size = app.layout.taffy.layout(root).unwrap().size;
+        assert_eq!((size.width, size.height), (320.0, 200.0));
     }
 
     /// An app shown in a region of a host's scene lays out at the region's

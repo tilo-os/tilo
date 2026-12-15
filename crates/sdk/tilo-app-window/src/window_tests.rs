@@ -7385,7 +7385,7 @@ fn typing_a_note_survives_enabling_save_and_switching_the_theme() {
         echo("", 0),
     ]);
     harness.click_named("note").unwrap();
-    harness.type_text("Keep");
+    harness.type_text("Kee");
     drawn_window(&mut harness).flush();
     send(
         &mut app,
@@ -7402,6 +7402,9 @@ fn typing_a_note_survives_enabling_save_and_switching_the_theme() {
         ],
     );
     drawn_window(&mut harness).receive();
+    // The host can rebuild to locate a control between frames, before painting.
+    harness.app_mut().rebuild_structure();
+    harness.type_text("p");
     harness.set_theme(ui::Theme::dark());
     // Rebuild before the input method commit reaches the end of the turn.
     harness.commit_text(" th");
