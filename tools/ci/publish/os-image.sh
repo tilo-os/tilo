@@ -157,12 +157,16 @@ rpms_snapshot() {
 # The flashable disk of the sealed board image NAME, into DIR/disk.qcow2, never
 # booted: installed as build-image.sh installs a dev disk, following tilo-vm:BOARD-ci, which
 # os-board-publish.sh moves. The Orange Pi's disk carries the loader its mask ROM reads in front
-# of the ESP (build-image.sh builds it with os/dev/build-orangepi-uboot.sh) and is 16 GB, for an
-# SD card (its root grows on first boot); the Lenovo's 64 GB.
+# of the ESP (build-image.sh builds it with os/dev/build-orangepi-uboot.sh).
+# The Pi firmware starts U-Boot from the ESP. SD images grow on first boot.
 install_board_disk() {
-  local board=$1 name=$2 dir=$3 id size=64G loader=
+  local board=$1 name=$2 dir=$3 id size=64G loader= pi=
   id=$(podman image inspect --format '{{.Id}}' "$name")
-  if [[ $board == orangepi-3b-v2-1 ]]; then
+  if [[ $board == raspberry-pi-4b || $board == raspberry-pi-5 ]]; then
+    size=16G pi=$board
+    export TILO_ASSET_OFFLINE=1
+    command -v rpm2archive >/dev/null || dnf install -y --setopt=install_weak_deps=False /usr/bin/rpm2archive
+  elif [[ $board == orangepi-3b-v2-1 ]]; then
     size=16G loader=$scratch/rockchip-loader
     rpm -q bc bison flex gcc make dtc swig python3-devel python3-pyelftools python3-setuptools \
       gnutls-devel openssl-devel-engine >/dev/null 2>&1 \
@@ -175,7 +179,7 @@ install_board_disk() {
   mkdir -p "$dir"
   TILO_IMAGE=$name TILO_SKIP_BUILD=1 TILO_DISTROBOX= TILO_OUTPUT=$scratch/board-disk \
     TILO_RUN=$scratch/board-disk-run TILO_TARGET_IMGREF=registry.tilo.so/tilo/tilo-vm:$board-ci \
-    TILO_DISK_SIZE=$size TILO_ROCKCHIP_LOADER=$loader TILO_QCOW2_COMPRESS=1 \
+    TILO_DISK_SIZE=$size TILO_DISK_RASPBERRY_PI=$pi TILO_ROCKCHIP_LOADER=$loader TILO_QCOW2_COMPRESS=1 \
     TMPDIR=/var/tmp bash os/dev/build-image.sh
   # The image was sealed with the digest install computes: an install that resealed it would
   # leave a disk of another image than the one published.

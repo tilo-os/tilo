@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -101,8 +102,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", choices=BOARD_FILES)
     parser.add_argument("stage", type=Path)
-    parser.add_argument("--install", type=Path, metavar="ESP")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--install", type=Path, metavar="ESP")
+    mode.add_argument("--check-profile", action="store_true", help="check the image profile on stdin before staging")
     args = parser.parse_args()
+    if args.check_profile:
+        profile = json.load(sys.stdin)
+        if (not isinstance(profile, dict) or profile.get("schema_version") != 1
+                or profile.get("architecture") != "aarch64" or profile.get("id") != args.board):
+            raise ValueError(f"the image is not built for {args.board}")
     if args.install is None:
         prepare(args.board, args.stage)
     else:

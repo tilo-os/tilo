@@ -580,6 +580,8 @@ exit 0
             for path in ("os/usr/share/tilo/fixture", "os/etc/greetd/config.toml",
                          "os/etc/greetd/config.installer.toml"):
                 self.write(path, "fixture only\n")
+            provenance = "apps/imager/packaging/media-provenance.py"
+            self.write(provenance, (REPO / provenance).read_text())
             disk_args = self.root / "disk-arguments"
             self.write("os/dev/disk-image.sh", """\
 #!/bin/sh
@@ -590,7 +592,13 @@ exit 97
 #!/bin/sh
 case "$1 $2" in
   'image exists') exit 0 ;;
-  'image inspect') printf '%s\\n' "$TILO_TEST_IMAGE_BYTES" ;;
+  'image inspect')
+    case "$5" in
+      '{{.Id}} {{.Architecture}}') printf '%064d arm64\\n' 1 ;;
+      '{{.Size}}') printf '%s\\n' "$TILO_TEST_IMAGE_BYTES" ;;
+      *) exit 72 ;;
+    esac ;;
+  'run --rm') printf '%s\\n' "$TILO_TEST_PROFILE" ;;
   'build '*) exit 0 ;;
   'create '*) printf '%s\\n' helper-fixture ;;
   'cp '*) printf '%s\\n' 'fixture helper' > "$3" ;;
@@ -602,22 +610,37 @@ esac
             sentinel = output / "qcow2/existing.qcow2"
             gib = 1024**3
             mib = 1024**2
-            for compact, image_bytes, expected_fs, expected_root in (
-                (False, 10 * gib, "btrfs", "40G"),
-                (False, 17 * gib + 800 * mib, "btrfs", "54G"),
-                (True, 10 * gib, "ext4", "40G"),
-                (True, 17 * gib + 800 * mib, "ext4", "40G"),
+            for compact, image_bytes, expected_fs, expected_root, board in (
+                (False, 10 * gib, "btrfs", "40G", None),
+                (False, 17 * gib + 800 * mib, "btrfs", "54G", "raspberry-pi-4b"),
+                (True, 10 * gib, "ext4", "40G", "raspberry-pi-5"),
+                (True, 17 * gib + 800 * mib, "ext4", "40G", None),
             ):
-                with self.subTest(compact=compact, image_bytes=image_bytes):
+                with self.subTest(compact=compact, image_bytes=image_bytes, board=board):
+                    snapshot = {"profile_json": None, "definition": None}
+                    if board:
+                        path = f"os/hardware/profiles/{board}.json"
+                        self.write(path, (REPO / path).read_text())
+                        definition = json.loads((REPO / path).read_text())
+                        snapshot = {"definition": definition, "profile_json": json.dumps({
+                            "schema_version": 1, "id": board, "architecture": "aarch64",
+                            "devicetree": "/usr/lib/modules/test/dtb/" + definition["devicetree"],
+                            "devicetree_sha256": "a" * 64, "target_update_ref": TARGET_REF,
+                        })}
                     sentinel.parent.mkdir(parents=True, exist_ok=True)
                     sentinel.write_text("existing image")
                     disk_args.unlink(missing_ok=True)
                     args = ["--reuse-image-installer"] + (["--compact-ext4"] if compact else [])
                     result = self.run_builder(*args, TILO_TEST_IMAGE_BYTES=str(image_bytes),
+                                              TILO_TEST_PROFILE=json.dumps(snapshot),
                                               TILO_TEST_DISK_ARGS=str(disk_args))
                     self.assertNotEqual(result.returncode, 0, result.stderr)
                     self.assertTrue(disk_args.exists(), result.stderr)
                     arguments = disk_args.read_bytes().decode().split("\0")[:-1]
+                    if board:
+                        self.assertEqual(arguments[arguments.index("--raspberry-pi") + 1], board)
+                    else:
+                        self.assertNotIn("--raspberry-pi", arguments)
                     self.assertEqual(arguments[arguments.index("--root-min") + 1], expected_root)
                     self.assertEqual(arguments[arguments.index("--rootfs") + 1], expected_fs)
                     if compact:

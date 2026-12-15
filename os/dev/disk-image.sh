@@ -552,7 +552,9 @@ trap cleanup EXIT
 if [ -n "$PI_PROFILE" ]; then
   PI_HELPER="$(dirname "${BASH_SOURCE[0]}")/raspberry-pi-boot.py"
   PI_STAGE="$(mktemp -d)"
-  python3 -I "$PI_HELPER" "$PI_PROFILE" "$PI_STAGE"
+  [ -z "$SEALED_SOURCE_IMGREF" ] || die "Raspberry Pi firmware requires a local board image"
+  podman run --rm --network none --entrypoint /usr/bin/cat "$IMAGE" /usr/lib/tilo/hardware-profile.json |
+    python3 -I "$PI_HELPER" "$PI_PROFILE" "$PI_STAGE" --check-profile
 fi
 
 # --- the install source --------------------------------------------------------

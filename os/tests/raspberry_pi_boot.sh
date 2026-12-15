@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Exercise both SD firmware sets against a real ARM64 systemd-boot loader.
+# Exercise both SD firmware sets against an ARM64 EFI application.
 # No mounts, sudo or block devices. The shared asset cache can be read-only.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 helper="$repo/os/dev/raspberry-pi-boot.py"
-loader="${1:?supply a systemd-bootaa64.efi file}"
+loader="${1:?supply an ARM64 EFI application}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 for board in raspberry-pi-4b raspberry-pi-5; do
@@ -13,7 +13,19 @@ for board in raspberry-pi-4b raspberry-pi-5; do
   esp="$dir/esp"
   boot="$esp/EFI/BOOT/BOOTAA64.EFI"
   mkdir -p "$stage" "$esp/EFI/BOOT" "$dir/readback"
-  python3 -I "$helper" "$board" "$stage"
+  profile() {
+    printf '{"schema_version":1,"id":"%s","architecture":"%s"}\n' "$1" "$2" |
+      python3 -I "$helper" "$board" "$stage" --check-profile
+  }
+  other=raspberry-pi-4b
+  if [ "$board" = "$other" ]; then other=raspberry-pi-5; fi
+  if profile "$other" aarch64 2>"$dir/log" || profile "$board" x86_64 2>>"$dir/log"; then
+    echo "accepted firmware for a different model or architecture" >&2
+    exit 1
+  fi
+  test "$(grep -Fc "the image is not built for $board" "$dir/log")" = 2
+  test ! -e "$stage/u-boot.bin"
+  profile "$board" aarch64
   install=(python3 -I "$helper" "$board" "$stage" --install "$esp")
   refuse() {
     if "${install[@]}" >"$dir/log" 2>&1; then

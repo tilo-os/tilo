@@ -643,6 +643,19 @@ line makes a stuck CPU panic.
 
 ### Development SD images
 
+Run `t test os-raspberry-pi-boot` for a quick check of both boards. It stages
+the pinned boot files with an ARM64 EFI test application, rejects mismatched
+models and architectures, and reads the files back from a disposable FAT32
+image. It does not boot the board.
+
+To build the development system and check its size, run
+`t test os-board-size-raspberry-pi-4b` or `t test os-board-size-raspberry-pi-5`.
+The matching `os-board-<model>` job produces a compressed QCOW2 disk under
+`target/publish/os-board/<model>/disk/disk.qcow2`. Convert it to a raw file
+with `qemu-img convert -f qcow2 -O raw disk.qcow2 disk.raw` before writing
+it to a spare card. A 32 GB or larger card accommodates the 16 GiB disk.
+These jobs do not publish images or provide a signed update channel.
+
 On an ARM64 builder, select `TILO_HARDWARE_PROFILE=raspberry-pi-4b` or
 `TILO_HARDWARE_PROFILE=raspberry-pi-5` for the normal `./os/build.sh` disk
 build. Set `TILO_DISK_RAW=1` to keep the raw disk. The host needs
