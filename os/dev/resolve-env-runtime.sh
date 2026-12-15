@@ -48,7 +48,7 @@ fi
 # The runtime travels as a .tapp, and a device reads packages of exactly one
 # format (registry-types' PACKAGE_FORMAT_VERSION; docs/architecture/compatibility.md).
 # The format is part of the fingerprint, so a format change is a new runtime:
-# until one is published, images ship none and environments fetch it on first use.
+# release payloads wait for the corresponding signed package.
 format_source="$repo/crates/core/registry-types/src/lib.rs"
 package_format="$(sed -n 's/^pub const PACKAGE_FORMAT_VERSION: u32 = \([0-9][0-9]*\);$/\1/p' "$format_source")"
 [[ "$package_format" =~ ^[0-9]+$ ]] \

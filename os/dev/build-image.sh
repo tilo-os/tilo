@@ -271,8 +271,13 @@ if [ -z "${ENV_RUNTIME_REF:-}" ] && [ -n "${TILO_LAYER_TARGET:-}" ] \
   ENV_RUNTIME_REF=scratch
 elif [ -z "${ENV_RUNTIME_REF:-}" ] && [ "${TILO_SKIP_BUILD:-0}" != 1 ]; then
   if ! ENV_RUNTIME_REF="$("$TILO_OS_DIR/dev/resolve-env-runtime.sh")"; then
-    "$TILO_OS_DIR/dev/resolve-env-runtime.sh" --exists \
-      && die "the published env-runtime does not verify"
+    runtime_status=0
+    "$TILO_OS_DIR/dev/resolve-env-runtime.sh" --exists || runtime_status=$?
+    case $runtime_status in
+      0) die "the published env-runtime does not verify" ;;
+      1) ;;
+      *) die "could not check the env-runtime registry; retry when it is reachable" ;;
+    esac
     [ "${TILO_OS_FLAVOUR:-dev}" != release ] \
       || die "release images require an offline shell: publish release-env-runtime for this revision first"
     warn "no env-runtime published for os/Containerfile.env-runtime: this image ships none"

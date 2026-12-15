@@ -385,6 +385,29 @@ print(json.dumps({'signed_rootfs_id': identity}))
         self.assertIn(diagnostic, result.stderr)
         self.assertFalse(self.log.exists(), "invalid profile reached podman")
 
+    def test_release_payload_needs_a_verified_offline_runtime(self):
+        piece = self.write("scratch/apps.Containerfile", "FROM ${ENV_RUNTIME_REF} AS env-runtime\n")
+        payload = dict(TILO_LAYER_TARGET="apps-payload", TILO_CONTAINERFILE=str(piece))
+        release = dict(payload, TILO_OS_FLAVOUR="release")
+        args = self.build_arguments(self.run_builder(**release))
+        self.assertEqual(args["ENV_RUNTIME_REF"], ENV_RUNTIME_PIN)
+        self.write("os/dev/resolve-env-runtime.sh", """\
+#!/bin/bash
+if [ "$1" = --exists ]; then exit "$EXISTS_STATUS"; fi
+exit 1
+""", executable=True)
+        for status, reason in (("0", "does not verify"), ("1", "offline shell"),
+                               ("3", "could not check the env-runtime registry")):
+            with self.subTest(status=status):
+                self.assert_rejected_before_build(
+                    self.run_builder(**release, EXISTS_STATUS=status), reason)
+        args = self.build_arguments(self.run_builder(**payload, EXISTS_STATUS="1"))
+        self.assertEqual(args["ENV_RUNTIME_REF"], "scratch")
+        system = self.write("scratch/system.Containerfile", "FROM scratch AS system\n")
+        result = self.run_builder(TILO_LAYER_TARGET="system", TILO_CONTAINERFILE=str(system),
+                                  TILO_OS_FLAVOUR="release", EXISTS_STATUS="3")
+        self.assertEqual(result.returncode, BUILD_INTERCEPTED, result.stderr)
+
     def test_layer_action_leaves_whole_tree_preflights_to_their_checks(self):
         # A layer action is cached by what its own piece reads. The static
         # pre-flights read every Containerfile, COPY source and app manifest,
