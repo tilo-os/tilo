@@ -2,6 +2,7 @@
 //! files the task, runs the worker and handles later evidence on its own.
 
 mod late_changes;
+mod promise_clock;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

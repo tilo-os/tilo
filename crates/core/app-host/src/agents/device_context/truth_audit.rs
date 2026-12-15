@@ -1150,7 +1150,31 @@ impl DeterministicAudit {
             .trim()
             .parse::<jiff::Timestamp>()
             .ok()?;
-        self.cites_sent_promise(item).then(|| time.as_millisecond())
+        if !self.cites_sent_promise(item) {
+            return None;
+        }
+        // A generic promise to do work is not a reason to postpone it.
+        // Prefer the unambiguous time if the message gives an exact instant.
+        let mut instants = item
+            .promised
+            .split_whitespace()
+            .filter_map(|token| {
+                let Ok(at) = token
+                    .trim_matches(['(', ')', '.', ',', ';'])
+                    .parse::<jiff::Timestamp>()
+                else {
+                    // Most words of the quoted promise are not timestamps.
+                    return None;
+                };
+                Some(at)
+            })
+            .peekable();
+        if instants.peek().is_some() {
+            return instants.any(|at| at == time).then(|| time.as_millisecond());
+        }
+        let when = item.review_when.as_deref()?.trim();
+        (!when.is_empty() && when != item.promised.trim() && item.promised.contains(when))
+            .then(|| time.as_millisecond())
     }
 
     /// A draft may be retired only with a passage from a newer observation
@@ -1855,6 +1879,38 @@ mod tests {
             "We were not sure before. The supplies arrived! Thank you.",
             "The supplies arrived!"
         ));
+    }
+
+    #[test]
+    fn a_review_time_must_come_from_the_sent_promise() {
+        let due = "2027-04-06T14:00:00Z";
+        let result = |sent: &str, when: &str| {
+            let sections = DeviceContextSections {
+                mail: Some(vec![MailThreadItem {
+                    direction: "outbound".into(),
+                    sender: "Me".into(),
+                    mailbox: "Sent".into(),
+                    subject: "Sign replacement".into(),
+                    body: sent.into(),
+                    date_iso: "2027-04-05T13:00:00Z".into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            };
+            let item = CallToAction {
+                promised: sent.into(),
+                review_at: Some(due.into()),
+                review_when: Some(when.into()),
+                source_refs: vec!["src:mail-001".into()],
+                ..Default::default()
+            };
+            DeterministicAudit::analyze(&sections).promised_review(&item)
+        };
+        assert!(result("I will prepare the replacement instructions.", "").is_none());
+        assert!(result("I will prepare the replacement instructions.", "next week").is_none());
+        assert!(result("I will let you know by 2027-04-07T14:00:00Z.", "").is_none());
+        assert!(result("I will update you by 2027-04-06T16:00:00+02:00.", "").is_some());
+        assert!(result("I'll report back tomorrow afternoon.", "tomorrow afternoon").is_some());
     }
 
     #[test]

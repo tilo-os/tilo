@@ -679,6 +679,16 @@ impl PersonServices {
         due
     }
 
+    /// A due check lost the race to an analysis already using the same
+    /// person's context. Let the ordinary minute tick reconsider it once.
+    pub fn retry_busy_device_review(&self, person: &[u8; 32]) {
+        self.inner
+            .device_context_runtime
+            .with(person, |runtime, now| {
+                runtime.next_review_ms = Some(now);
+            });
+    }
+
     pub fn set_device_onboarding_hold(&self, person: &[u8; 32], held: bool) {
         self.inner.device_context_runtime.with(person, |e, now| {
             e.intro_held_until_ms = held.then(|| now.saturating_add(ONBOARDING_HOLD_TTL_MS));
@@ -1397,9 +1407,31 @@ impl PersonServices {
         life_summary: &str,
         facts_count: u32,
     ) -> Result<DeviceContextStatus, String> {
+        self.record_device_context_review(
+            person,
+            device_id,
+            record_hash,
+            life_summary,
+            facts_count,
+            DeviceContextRuntime::now_ms(),
+        )
+        .await
+    }
+
+    /// A check covers the deadlines considered at its decision time. A
+    /// deadline crossed while publishing must still wake the assistant.
+    pub async fn record_device_context_review(
+        &self,
+        person: &[u8; 32],
+        device_id: &str,
+        record_hash: &str,
+        life_summary: &str,
+        facts_count: u32,
+        reviewed_at_ms: i64,
+    ) -> Result<DeviceContextStatus, String> {
         let lock = person_sections_lock(person);
         let guard = lock.lock().await;
-        let now_ms = DeviceContextRuntime::now_ms();
+        let now_ms = reviewed_at_ms.min(DeviceContextRuntime::now_ms());
         let path = self.device_context_meta_path(person);
         let ((), store, _) = self.inner.device_context.mutate_strict(
             person,
@@ -2073,12 +2105,30 @@ mod tests {
         assert!(!tilo_clock::with_wall_ms(due - 1, || services.take_due_device_reviews()));
         assert!(tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
         assert!(!tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
+        // A check evaluated just before the deadline can finish publishing
+        // after it. The earlier decision did not review the due promise.
+        at(
+            due,
+            services.record_device_context_review(
+                person,
+                &pending.device_id,
+                &pending.record_hash,
+                "Waiting",
+                0,
+                i64::try_from(due.saturating_sub(1)).unwrap(),
+            ),
+        )
+        .await
+        .unwrap();
         let follow_up = at(due, check()).await.expect("the promised update is due");
         assert!(follow_up.is_live_reconcile);
         assert_eq!(follow_up.record_hash, pending.record_hash);
         assert_ne!(follow_up.content_hash, pending.content_hash);
         assert_eq!(follow_up.sections, pending.sections);
         assert!(at(due, check()).await.is_none());
+        services.retry_busy_device_review(person);
+        assert!(tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
+        assert!(!tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
         at(due, record()).await.unwrap();
         // Dropping transient hints simulates the next server's first scan.
         services

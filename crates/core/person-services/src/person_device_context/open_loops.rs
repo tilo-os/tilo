@@ -458,12 +458,42 @@ fn parse_iso_day(raw: &str) -> Option<i64> {
 /// The host supplies canonical UTC timestamps from cited observations. Older
 /// records with only a day can never prove a change on the day of closure.
 fn later_evidence(item: &OpenLoopItem, cand: &DistilledOpenLoop, now_ms: i64) -> bool {
+    item.resolved_at_ms
+        .is_some_and(|at| evidence_after(item, cand, at, now_ms))
+}
+
+/// A routine restatement cannot wake a promise early. New evidence can
+/// make real work possible before the scheduled update.
+fn apply_review_time(item: &mut OpenLoopItem, next: &DistilledOpenLoop, now_ms: i64) {
+    if item.review_at_ms.is_some_and(|at| at > now_ms)
+        && next.review_at_ms.is_none()
+        && next.state == OpenLoopState::Open
+        && !evidence_after(item, next, item.last_verified_at_ms, now_ms)
+    {
+        item.state = OpenLoopState::WaitingOnOther;
+        return;
+    }
+    if next.review_at_ms.is_some()
+        || next.state != OpenLoopState::WaitingOnOther
+        || item.state == OpenLoopState::Open
+    {
+        item.review_at_ms = next.review_at_ms;
+    }
+    item.state = next.state;
+}
+
+fn evidence_after(
+    item: &OpenLoopItem,
+    cand: &DistilledOpenLoop,
+    after_ms: i64,
+    now_ms: i64,
+) -> bool {
     let date = cand.evidence_date_iso.trim();
-    let Some((closed_ms, day)) = item.resolved_at_ms.zip(parse_iso_day(date)) else {
+    let Some(day) = parse_iso_day(date) else {
         return false;
     };
     if date.len() == 10 {
-        return day > closed_ms.div_euclid(86_400_000) && day <= now_ms.div_euclid(86_400_000);
+        return day > after_ms.div_euclid(86_400_000) && day <= now_ms.div_euclid(86_400_000);
     }
     let mut words = evidence_words(&cand.opened_evidence, &cand.source_refs).peekable();
     if cand.provenance != "source-verified"
@@ -493,7 +523,7 @@ fn later_evidence(item: &OpenLoopItem, cand: &DistilledOpenLoop, now_ms: i64) ->
         _ => return false,
     };
     let observed = at.saturating_add(ms);
-    closed_ms < observed && observed <= now_ms
+    after_ms < observed && observed <= now_ms
 }
 
 fn close_item(
@@ -1068,13 +1098,8 @@ impl OpenLoopsBook {
             if unqualified(&domain(&ex.area, &ex.sub_area)).is_none() {
                 (ex.area, ex.sub_area) = (area, sub_area);
             }
-            if cand.review_at_ms.is_some()
-                || cand.state != OpenLoopState::WaitingOnOther
-                || ex.state == OpenLoopState::Open
-            {
-                ex.review_at_ms = cand.review_at_ms;
-            }
-            (ex.title, ex.state) = (title, cand.state);
+            apply_review_time(ex, cand, now_ms);
+            ex.title = title;
             apply_non_empty(&mut ex.source, source);
             // An observation cannot borrow a previous citation or its verification
             // status. These three fields describe one piece of evidence.
@@ -2330,6 +2355,37 @@ mod tests {
         waiting.review_at_ms = None;
         let due = book.reconcile_distillation(&[waiting], &[], 150);
         assert_eq!(due.active[0].review_at_ms, None);
+    }
+
+    #[test]
+    fn a_routine_scan_preserves_a_future_review_until_new_evidence_arrives() {
+        let mut book = OpenLoopsBook::default();
+        let start = super::super::parse_iso_utc_epoch_ms("2027-03-23T10:00:00Z").unwrap();
+        let due = start.saturating_add(3_600_000);
+        let mut status = DistilledOpenLoop {
+            state: OpenLoopState::WaitingOnOther,
+            review_at_ms: Some(due),
+            evidence_date_iso: "2027-03-23T09:00:00Z".into(),
+            ..observation("I promised an update after the inspection")
+        };
+        let first = book.reconcile_distillation(std::slice::from_ref(&status), &[], start);
+        status.prior_loop_id = Some(first.active[0].id.clone());
+        status.state = OpenLoopState::Open;
+        status.review_at_ms = None;
+        status.opened_evidence = "The inspection result is still pending.".into();
+        let again = book.reconcile_distillation(
+            std::slice::from_ref(&status),
+            &[],
+            start.saturating_add(60_000),
+        );
+        assert_eq!(again.active[0].state, OpenLoopState::WaitingOnOther);
+        assert_eq!(again.active[0].review_at_ms, Some(due));
+        status.opened_evidence = "The inspector provided the signed result.".into();
+        status.evidence_date_iso = "2027-03-23T10:02:00Z".into();
+        let answered = book.reconcile_distillation(&[status], &[], start.saturating_add(180_000));
+        assert_eq!(answered.active[0].id, first.active[0].id);
+        assert_eq!(answered.active[0].state, OpenLoopState::Open);
+        assert_eq!(answered.active[0].review_at_ms, None);
     }
 
     #[test]
