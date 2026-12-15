@@ -1521,10 +1521,9 @@ fn passage_preview(words: Text) -> Text {
     if words.len() > 160 { "{words.slice(0, 160)}…" } else { words }
 }
 
-/// The same commands are offered for a cover and for a compact library row.
-template view shelf_commands(
+/// Keep a book's actions available while reading and on any shelf.
+template view book_commands(
     b: Book,
-    group: Option<BookCollection>,
     editing: State<Option<Book>>,
     original: State<List<Text>>,
     edit_title: State<Text>,
@@ -1533,9 +1532,6 @@ template view shelf_commands(
     edit_language: State<Text>,
     filing: State<List<Text>>,
 ) {
-    ui.MenuItem("Read", icon: .book_open) {
-        on choose: open(b)
-    }
     ui.MenuItem("Book details", icon: .pencil) {
         on choose: set(original, book_facts(b))
             .then(set(edit_title, b.title))
@@ -1551,13 +1547,40 @@ template view shelf_commands(
     ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
         on choose: toggle_finished(b)
     }
+    ui.MenuItem("Collections…", icon: .folder_open) {
+        on choose: set(filing, [b.id])
+    }
+}
+
+/// The same commands are offered for a cover and for a compact library row.
+template view shelf_commands(
+    b: Book,
+    group: Option<BookCollection>,
+    editing: State<Option<Book>>,
+    original: State<List<Text>>,
+    edit_title: State<Text>,
+    edit_author: State<Text>,
+    edit_subject: State<Text>,
+    edit_language: State<Text>,
+    filing: State<List<Text>>,
+) {
+    ui.MenuItem("Read", icon: .book_open) {
+        on choose: open(b)
+    }
+    book_commands(
+        b,
+        editing,
+        original,
+        edit_title,
+        edit_author,
+        edit_subject,
+        edit_language,
+        filing,
+    )
     if my_progress(b, invoker) != .none {
         ui.MenuItem("Mark unread", icon: .book_open) {
             on choose: mark_unread(b)
         }
-    }
-    ui.MenuItem("Collections…", icon: .folder_open) {
-        on choose: set(filing, [b.id])
     }
     if let g = group {
         ui.MenuItem("Remove from collection", icon: .minus) {
@@ -1584,12 +1607,8 @@ template view collection_commands(
 }
 
 /// A partial choice cycles through all, none and the original selection.
-view collection_picker(
-    lib: Library,
-    books: List<Book>,
-    filing: State<List<Text>>,
-    showing: State<Int>,
-) {
+/// Closing the picker keeps the selection or passage the reader came from.
+view collection_picker(lib: Library, books: List<Book>, filing: State<List<Text>>) {
     state creating: Bool = false
     state name: Text = ""
     state include: List<Text> = []
@@ -1667,7 +1686,6 @@ view collection_picker(
             .then(set(include, []))
             .then(set(exclude, []))
             .then(set(filing, []))
-            .then(set(showing, 0))
         on act_secondary: set(name, "")
             .then(set(creating, false))
             .then(set(include, []))
@@ -2150,7 +2168,7 @@ view library(lib: Library) {
     }
     if not filing.is_empty() {
         let targets = lib.books.filter(b -> filing.contains(b.id))
-        collection_picker(lib, targets, filing, showing)
+        collection_picker(lib, targets, filing)
     }
     if let b = editing {
         book_details(b, editing, original, edit_title, edit_author, edit_subject, edit_language)
@@ -2885,6 +2903,7 @@ view book_page(b: Book) {
     state comment_text: RichText = RichText("")
     // What the book's own details are edited to before they are saved.
     state details: Option<Book> = .none
+    state filing: List<Text> = []
     state original: List<Text> = []
     state edit_title: Text = ""
     state edit_author: Text = ""
@@ -2948,25 +2967,60 @@ view book_page(b: Book) {
                 on press: set(show_marks, not show_marks).then(set(show_settings, false))
             }
             ui.MenuButton("Book options", icon: .book_open, icon_only: true) {
-                ui.MenuItem("Book details", icon: .pencil) {
-                    on choose: set(original, book_facts(b))
-                        .then(set(edit_title, b.title))
-                        .then(set(edit_author, b.author))
-                        .then(set(edit_subject, b.subject))
-                        .then(set(edit_language, b.language))
-                        .then(set(details, b))
-                }
-                ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
-                    on choose: toggle_finished(b)
-                }
+                book_commands(
+                    b,
+                    details,
+                    original,
+                    edit_title,
+                    edit_author,
+                    edit_subject,
+                    edit_language,
+                    filing,
+                )
+            }
+        }
+        sidebar_actions: {
+            ui.Button(
+                "Favorite",
+                icon: .star,
+                icon_only: true,
+                role: .plain,
+                toggled: b.favorites.any(w -> w == invoker),
+            ) {
+                on press: toggle_favorite(b)
             }
         }
         sidebar: {
             ui.Scroll(fill_height: true) {
                 stack(gap: .related, padding: .related) {
                     stack(gap: .related, padding: .related) {
-                        if b.author != "" {
-                            text(b.author, secondary: true)
+                        row(align: .center, gap: .related) {
+                            stack(min: 4rem, max: 4rem) {
+                                ui.Image(
+                                    src: b.cover,
+                                    alt: "",
+                                    jacket_title: b.title,
+                                    jacket_author: author_of(b),
+                                    fit: .contain,
+                                    max: 4rem,
+                                )
+                            }
+                            stack(fill, gap: .tight) {
+                                text(passage_preview(b.title), role: .heading)
+                                text(author_of(b), role: .caption, secondary: true)
+                            }
+                            ui.ContextMenu {
+                                book_commands(
+                                    b,
+                                    details,
+                                    original,
+                                    edit_title,
+                                    edit_author,
+                                    edit_subject,
+                                    edit_language,
+                                    filing,
+                                )
+                            }
                         }
                         ui.ProgressBar(value: book_share, accessible_name: "Reading progress")
                         row(gap: .related, align: .center) {
@@ -3428,6 +3482,9 @@ view book_page(b: Book) {
         departure,
         show_marks,
     )
+    if not filing.is_empty() {
+        collection_picker(lib, [b], filing)
+    }
     if let target = details {
         book_details(
             target,

@@ -1653,6 +1653,11 @@ action open_window(resource: host.Resource) {
                 assert_eq!(flag_prop(of_kind(window.tree(), "ui.ModalDialog")[0], "primary_enabled"), Some(enabled));
             }
             close(&mut window, "act_primary");
+            let selection = of_kind(window.tree(), "ui.NavShell")[0];
+            assert_eq!(text_prop(selection, "title"), "2 selected");
+            let back = selection.key.clone();
+            window.fire_with(&back, "back", None).unwrap();
+            window.poll_patches().unwrap();
             let winter = of_kind(window.tree(), "ui.NavItem").into_iter()
                 .find(|row| text_prop(row, "label") == "Winter").unwrap();
             let winter_id = text_prop(winter, "key");
@@ -1878,6 +1883,55 @@ action open_window(resource: host.Resource) {
                 assert_eq!(books.said(&book, "cover"), url);
                 close(&mut window, event);
                 assert_eq!(books.said(&book, "cover"), if event == "dismiss" { &url } else { "" });
+            }
+        }
+
+        phase organizing_the_open_book_keeps_its_passage_and_updates_the_shelf;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let mut reader = books.book_window(&book);
+            let page = of_kind(reader.tree(), "ui.Reading")[0].key.clone();
+            let here = Value::List(vec![Value::Int(1), Value::Int(4)]);
+            reader.fire_with(&page, "showing", Some(&here)).unwrap();
+            reader.poll_patches().unwrap();
+            let star = of_kind(reader.tree(), "ui.Button").into_iter()
+                .find(|node| text_prop(node, "label") == "Favorite").unwrap();
+            assert_eq!(flag_prop(star, "toggled"), Some(false));
+            let key = star.key.clone();
+            reader.press(&key).unwrap();
+            reader.poll_patches().unwrap();
+            let jacket = of_kind(reader.tree(), "ui.Image")[0];
+            assert_eq!(text_prop(jacket, "jacket_title"), "The Tide Glass");
+            assert_eq!(text_prop(jacket, "jacket_author"), "Ada Ferrer");
+            let menu = of_kind(reader.tree(), "ui.ContextMenu").into_iter()
+                .find(|menu| of_kind(menu, "ui.MenuItem").iter()
+                    .any(|item| text_prop(item, "label") == "Collections…")).unwrap();
+            let items = of_kind(menu, "ui.MenuItem");
+            let favorite = items.iter().find(|item| text_prop(item, "label") == "Favorite").unwrap();
+            assert_eq!(flag_prop(favorite, "checked"), Some(true));
+            let file = items.iter().find(|item| text_prop(item, "label") == "Collections…").unwrap().key.clone();
+            reader.fire(&file, "choose").unwrap();
+            reader.poll_patches().unwrap();
+            let dialog = of_kind(reader.tree(), "ui.ModalDialog").into_iter()
+                .find(|node| text_prop(node, "title") == "Collections").unwrap();
+            let name = of_kind(dialog, "ui.TextInput")[0].key.clone();
+            let save = dialog.key.clone();
+            reader.edit(&name, &Value::text("Island stories")).unwrap();
+            reader.poll_patches().unwrap();
+            reader.fire(&save, "act_primary").unwrap();
+            reader.poll_patches().unwrap();
+            assert_eq!(of_kind(reader.tree(), "ui.Reading")[0].key, page);
+            assert_eq!(books.progress(&book, "character"), serde_json::json!(4));
+            let mut shelf = books.window("library", vec![Value::resource(&books.lib)]);
+            let group = of_kind(shelf.tree(), "ui.NavItem").into_iter()
+                .find(|node| text_prop(node, "label") == "Island stories").unwrap();
+            let group_id = text_prop(group, "key");
+            let list = of_kind(shelf.tree(), "ui.NavList")[0].key.clone();
+            for id in ["favorites", &group_id] {
+                shelf.fire_with(&list, "select", Some(&Value::text(id))).unwrap();
+                shelf.poll_patches().unwrap();
+                assert_eq!(text_prop(of_kind(shelf.tree(), "ui.MediaCard")[0], "title"), "The Tide Glass");
             }
         }
 

@@ -159,6 +159,20 @@
       ]
     },
     {
+      "id": "reader-collections",
+      "said": "Open collections from the book and cancel without leaving the chapter",
+      "ops": [
+        {"wait_for": "Chapter 2 of 2 · 52%"},
+        {"press": "Book options"},
+        {"wait_for": "Collections…"},
+        {"press": "Collections…"},
+        {"wait_for": "New collection"},
+        {"press": "Cancel"},
+        {"must_not": ["New collection"]},
+        {"wait_for": "Chapter 2 of 2 · 52%"}
+      ]
+    },
+    {
       "id": "location",
       "said": "Check the current chapter without leaving the page",
       "ops": [
