@@ -9,6 +9,18 @@ pub use tilo_actions::{ActionDescriptor, InputSpec};
 
 use crate::route::CrdtRoute;
 
+/// Whether the installed surface keeps this kind on its author's device. Before the
+/// package has loaded, a page window must still keep its page and prompts local.
+#[must_use]
+pub fn on_this_device(app: &str, kind: &str) -> bool {
+    collab_types::app_surface::Surfaces::process()
+        .kept_on_device(app, kind)
+        .unwrap_or_else(|| {
+            (kind == "Page" || kind.ends_with(".Page"))
+                && tilo_desktop_model::window_share::page_window(app)
+        })
+}
+
 /// A live application's complete, level-triggered action surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedSurface {

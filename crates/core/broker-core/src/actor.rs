@@ -6,14 +6,25 @@
 //! for decide one invocation, and every host decides it the same way — the
 //! Linux broker over its app sockets and the page over the apps it runs.
 
-use tilo_action_policy::{Answer, Authority, MemberAccess, TreePath};
+use tilo_action_policy::{Answer, Authority, GrantId, Level, MemberAccess, TreePath};
 use tilo_action_types::ActionKind;
 use tilo_actions::remote::Caller;
 use tilo_desktop_model::Workspace;
 use tilo_member_types::AppId;
 use tilo_member_types::{Acting, Actor, MemberId};
 
-use crate::published::{ActionDescriptor, PublishedSurface, canonical_document, published_node};
+use crate::published::{
+    ActionDescriptor, PublishedSurface, canonical_document, on_this_device, published_node,
+};
+
+/// A single-use grant can cover both reading the page and changing it.
+fn include_once(spent: &mut Vec<GrantId>, more: Vec<GrantId>) {
+    for id in more {
+        if !spent.contains(&id) {
+            spent.push(id);
+        }
+    }
+}
 
 /// The person a user root is, as the workspace's governance names them: the key in lowercase hex.
 #[must_use]
@@ -565,6 +576,21 @@ impl BrokerActor {
         self.admit_in(workspace, now, published, false)
     }
 
+    /// A page call can return the current page even when the action also writes its
+    /// activity record or reaches outside. An agent needs the read as well. The signed
+    /// package and the resolved kind cover old publishers and aliases without the tag.
+    /// The person's own responses to page prompts remain the person's actions.
+    fn needs_page_read(&self, node: &TreePath, kind: ActionKind, tagged: bool) -> bool {
+        if !self.is_agent() || kind == ActionKind::Read {
+            return false;
+        }
+        let (Some(app), Some(resource)) = (node.id_at(Level::App), node.id_at(Level::Kind)) else {
+            return false;
+        };
+        tilo_desktop_model::window_share::page_window(app)
+            && (tagged || on_this_device(app, resource))
+    }
+
     fn admit_in(
         &self,
         workspace: &Workspace,
@@ -590,21 +616,31 @@ impl BrokerActor {
         });
         let access = actor.access_in(workspace);
         // The broker reaches the person on their own device to ask them.
-        let (admission, spent) = tilo_action_policy::admit_invocation(
-            &access.authority(),
-            access.asker(true),
-            tilo_action_policy::Invocation {
-                node: &node,
-                kind: need.kind,
-                privileged: need.privileged,
-                attended: action.contract.is_attended(),
-                resource: record.as_ref(),
-                ceiling: self.ceiling,
-            },
-            &tilo_action_policy::Context::at_secs(now),
-        )
-        .map_err(|_| refused())?;
-        let asks = admission == tilo_action_policy::Admission::AsksFirst;
+        let authority = access.authority();
+        let admit = |kind, privileged, attended| {
+            tilo_action_policy::admit_invocation(
+                &authority,
+                access.asker(true),
+                tilo_action_policy::Invocation {
+                    node: &node,
+                    kind,
+                    privileged,
+                    attended,
+                    resource: record.as_ref(),
+                    ceiling: self.ceiling,
+                },
+                &tilo_action_policy::Context::at_secs(now),
+            )
+            .map_err(|_| refused())
+        };
+        let (admission, mut spent) =
+            admit(need.kind, need.privileged, action.contract.is_attended())?;
+        let mut asks = admission == tilo_action_policy::Admission::AsksFirst;
+        if self.needs_page_read(&node, need.kind, action.contract.uses_window_page()) {
+            let (read, grants) = admit(ActionKind::Read, false, false)?;
+            asks |= read == tilo_action_policy::Admission::AsksFirst;
+            include_once(&mut spent, grants);
+        }
         Ok((asks, spent))
     }
 
@@ -625,12 +661,25 @@ impl BrokerActor {
         now: u64,
     ) -> (Answer, Vec<tilo_action_policy::GrantId>) {
         self.with_authority_in(workspace, |authority| {
-            tilo_action_policy::answer_at(
-                authority,
-                (node, kind, privileged),
-                self.ceiling,
-                &tilo_action_policy::Context::at_secs(now),
-            )
+            let decide = |effect, privileged| {
+                tilo_action_policy::answer_at(
+                    authority,
+                    (node, effect, privileged),
+                    self.ceiling,
+                    &tilo_action_policy::Context::at_secs(now),
+                )
+            };
+            let (answer, mut spent) = decide(kind, privileged);
+            if !self.needs_page_read(node, kind, false) {
+                return (answer, spent);
+            }
+            let (read, grants) = decide(ActionKind::Read, false);
+            let answer = answer.min(read);
+            if answer == Answer::Deny {
+                return (answer, Vec::new());
+            }
+            include_once(&mut spent, grants);
+            (answer, spent)
         })
     }
 

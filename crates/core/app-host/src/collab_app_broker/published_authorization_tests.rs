@@ -63,6 +63,188 @@ mod tests {
         }
     }
 
+    mod page_access {
+        use super::*;
+        use tilo_action_policy::Answer::{Allow, Ask, Deny};
+        use tilo_action_policy::agent_answers::{AnswerScope, Preset, grant};
+        use tilo_action_types::ActionKind::{self, Outside, Read, Undoable};
+
+        const BROWSER: &str = tilo_app_id::apps::BROWSER;
+        const PAGE: &str = "tl.so.tilo.browser.Page";
+        const AGENT: &str = "reader";
+
+        fn operator() -> (Workspace, BrokerActor, PublishedSurface) {
+            let mut w = workspace();
+            let agent = BrokerActor::agent(AGENT, OWNER)
+                .for_person(OWNER)
+                .session_delegated();
+            let preset = Preset::Operator.grants(
+                &w.policy.workspace,
+                (AGENT, OWNER),
+                &Grantee::person(OWNER),
+            );
+            for grant in preset {
+                w.policy.grant(grant);
+            }
+            let mut browser = surface("", vec![]);
+            browser.app_id = BROWSER.into();
+            browser.route = CrdtRoute::record(BROWSER, WORKSPACE, "");
+            (w, agent, browser)
+        }
+
+        fn answer(
+            w: &mut Workspace,
+            app: &str,
+            kind: ActionKind,
+            said: tilo_action_policy::Answer,
+        ) {
+            w.policy.grant(grant(
+                &w.policy.workspace,
+                (AGENT, OWNER),
+                (&AnswerScope::app(app), kind),
+                said,
+                Grantee::person(OWNER),
+            ));
+        }
+
+        fn page(verb: &str, effect: ActionKind) -> ActionDescriptor {
+            let mut action = action(verb);
+            action.address.resource = "tl:so.tilo.browser:tab".into();
+            action.resource_kind = PAGE.into();
+            action.contract.kind = effect;
+            action
+        }
+
+        #[test]
+        fn an_agent_cannot_read_a_page_through_its_change_or_outside_grant() {
+            let (mut w, agent, browser) = operator();
+            let mut read = page("read_page", Undoable);
+            read.contract
+                .tags
+                .push(tilo_actions::WINDOW_PAGE_TAG.into());
+            let mut alias = page("another_name", Undoable);
+            alias.address.resource = format!(
+                "{}source:publication:{}",
+                tilo_actions::BOUND_RESOURCE_PREFIX,
+                hex::encode(&alias.address.resource)
+            );
+            // The tag is absent on an older publisher. The broker still knows the page's kind.
+            for offered in [
+                read,
+                page("ask_page", Undoable),
+                alias,
+                page("let_leave", Outside),
+                page("read", Read),
+            ] {
+                let emit = |w: &Workspace| agent.admit_published_in(w, 10, (&browser, &offered));
+                let target = (
+                    PAGE,
+                    offered.address.resource.as_str(),
+                    offered.address.action.as_str(),
+                );
+                let need = agent.need(&offered.contract);
+                let node = tilo_broker_core::published::published_node(&w, BROWSER, &offered);
+                assert!(emit(&w).is_ok(), "an operator can ask for {}", target.2);
+                answer(&mut w, BROWSER, Read, Deny);
+                assert_eq!(agent.action_answer_in(&w, BROWSER, target, &need, 10), Deny);
+                assert!(emit(&w).is_err(), "a page was read via {}", target.2);
+                assert!(
+                    agent
+                        .admit_kept_elsewhere_in(&w, 10, (&browser, &offered))
+                        .is_err()
+                );
+                assert!(
+                    !agent.may_in(&w, &node, need.kind, 10),
+                    "a continuation after withdrawal"
+                );
+                answer(&mut w, BROWSER, Read, Allow);
+            }
+        }
+
+        #[test]
+        fn reading_a_page_gives_no_right_to_change_it_or_let_a_request_leave() {
+            let (mut w, agent, browser) = operator();
+            let asks = |w: &Workspace, offered: &ActionDescriptor| {
+                agent
+                    .admit_published_in(w, 10, (&browser, offered))
+                    .map(|(asks, _)| asks)
+            };
+            let change = page("click_page", Undoable);
+            let outside = page("let_leave", Outside);
+            answer(&mut w, BROWSER, Undoable, Deny);
+            assert!(asks(&w, &change).is_err());
+            assert!(asks(&w, &page("ask_page", Undoable)).is_err());
+            assert_eq!(asks(&w, &page("read", Read)), Ok(false));
+            answer(&mut w, BROWSER, Undoable, Allow);
+            answer(&mut w, BROWSER, Outside, Deny);
+            assert!(asks(&w, &outside).is_err());
+            assert_eq!(asks(&w, &change), Ok(false));
+            answer(&mut w, BROWSER, Undoable, Ask);
+            assert_eq!(asks(&w, &change), Ok(true));
+            answer(&mut w, BROWSER, Undoable, Allow);
+            answer(&mut w, BROWSER, Read, Ask);
+            assert_eq!(asks(&w, &change), Ok(true));
+            assert!(asks(&w, &outside).is_err());
+            answer(&mut w, BROWSER, Read, Deny);
+            // An agent's refusal leaves the window owner and unrelated actions alone.
+            let person = BrokerActor::person(OWNER);
+            for offered in [
+                outside,
+                page("cancel_sign_in", Read),
+                page("stop_loading", Undoable),
+            ] {
+                assert!(
+                    person
+                        .admit_published_in(&w, 10, (&browser, &offered))
+                        .is_ok()
+                );
+            }
+            let mut bookmark = action("bookmark");
+            bookmark.resource_kind = "tl.so.tilo.browser.Browser".into();
+            assert_eq!(asks(&w, &bookmark), Ok(false));
+            answer(&mut w, WRITER, Read, Deny);
+            assert!(
+                agent
+                    .admit_published_in(&w, 10, (&surface("", vec![]), &action("edit")))
+                    .is_ok()
+            );
+        }
+
+        #[test]
+        fn a_page_call_spends_each_needed_grant_once() {
+            let (mut w, agent, browser) = operator();
+            let call = page("read_page", Undoable);
+            let once = |id, kinds| {
+                Grant::new(
+                    id,
+                    Grantee::agent(AGENT, OWNER),
+                    w.policy.node().app(BROWSER),
+                    kinds,
+                    Allow,
+                    Grantee::person(OWNER),
+                )
+                .with_lifetime(Lifetime::Once)
+            };
+            let both = once("both", KindSet::READ_UNDOABLE);
+            let read = once("read", KindSet::of(Read));
+            let write = once("write", KindSet::UNDOABLE);
+            for grants in [vec![both], vec![read, write]] {
+                let mut expected = Vec::new();
+                for grant in grants {
+                    expected.push(grant.id.clone());
+                    w.policy.grant(grant);
+                }
+                let (asks, mut spent) =
+                    agent.admit_published_in(&w, 10, (&browser, &call)).unwrap();
+                assert!(!asks);
+                expected.sort();
+                spent.sort();
+                assert_eq!(spent, expected);
+                assert!(w.policy.spend(&spent));
+            }
+        }
+    }
+
     tilo_test_env::scenario! {
         fn a_published_action_is_admitted_by_role_cap_grant_and_route_record;
 

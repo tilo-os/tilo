@@ -30,6 +30,7 @@ use tilo_actions::remote::{
     InvokeRequest, ReceiptStatus, RemoteActionMessage,
 };
 use tilo_actions::{InvocationId, InvocationUpdate};
+pub(super) use tilo_broker_core::published::on_this_device;
 use tilo_lock::MutexRecover as _;
 
 use super::AppBrokerState;
@@ -222,17 +223,6 @@ fn asked_here(app: &str, request: &InvokeRequest, facts: &AskedFacts) -> bool {
         || tilo_actions::remote::application_provider(provider)
             .is_some_and(|(_, target)| target == app);
     own && on_this_device(app, &facts.kind)
-}
-
-/// Whether the installed surface keeps this kind on its device. If the package is still
-/// being loaded, a page window must still keep its prompts local.
-pub(super) fn on_this_device(app: &str, kind: &str) -> bool {
-    collab_types::app_surface::Surfaces::process()
-        .kept_on_device(app, kind)
-        .unwrap_or_else(|| {
-            (kind == "Page" || kind.ends_with(".Page"))
-                && tilo_desktop_model::window_share::page_window(app)
-        })
 }
 
 /// How `invocation` ends without running: `message` says why.
