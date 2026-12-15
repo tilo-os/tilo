@@ -321,14 +321,20 @@ impl InstallerPreview {
                     InstallerPreviewEffect::OpenAccounts,
                 ),
             ] {
-                let mut card = self.migration_card(icon, &t(title), &t(description));
+                let mut row = ListRow::new(id, t(title))
+                    .icon(icon)
+                    .two_line_title()
+                    .disclosure()
+                    .with_enabled(!busy);
                 if self.live && !busy {
                     let commands = self.commands.clone();
-                    card = card.on_activate(id, move || {
+                    row = row.on_activate(move || {
                         commands.borrow_mut().push(effect.clone());
                     });
                 }
-                content = content.push(Box::new(card));
+                content = content.push(Box::new(row)).push(Box::new(
+                    Text::new(&t(description)).with_role(TextRole::Caption),
+                ));
             }
         }
         content
@@ -336,17 +342,13 @@ impl InstallerPreview {
 
     fn migration_login(&self) -> ui::widget::Column {
         let arrival = self.sign_in.arrival;
-        let mut content = layout::related()
-            .push(Box::new(
-                Text::new(&t("installer-preview-identity-heading")).with_role(TextRole::Title),
-            ))
-            .push(Box::new(
-                self.arrival_card(Arrival::New, arrival == Some(Arrival::New)),
-            ))
-            .push(Box::new(self.arrival_card(
-                Arrival::Returning,
-                arrival == Some(Arrival::Returning),
-            )));
+        let mut content = layout::related();
+        for choice in [Arrival::New, Arrival::Returning] {
+            content = content.push(Box::new(self.arrival_row(choice, arrival == Some(choice))));
+        }
+        if arrival == Some(Arrival::Returning) {
+            content = content.push(Box::new(Text::new(&t("installer-migrate-ticket-help"))));
+        }
         let (field, sign_in) = match arrival {
             Some(Arrival::New) => (
                 Some(self.field("name", &self.sign_in.name, TextInputKind::Name)),
@@ -368,14 +370,15 @@ impl InstallerPreview {
                     sign_in,
                     InstallerPreviewEffect::SignInForMigration,
                 )
+                .role(ButtonRole::Primary)
                 .with_enabled(self.live && !self.sign_in.busy() && self.sign_in.ready()),
             ));
         }
         content
     }
 
-    /// The answer `arrival` to whether the person used Tilo before, as a card that chooses it.
-    fn arrival_card(&self, arrival: Arrival, selected: bool) -> Card {
+    /// Choose whether to create an identity or use one from another device.
+    fn arrival_row(&self, arrival: Arrival, selected: bool) -> ListRow {
         let key = arrival.key();
         let title = t(&format!("installer-preview-{key}-title"));
         let description = t(&format!("installer-preview-{key}-body"));
@@ -384,45 +387,20 @@ impl InstallerPreview {
             Arrival::Returning => Icon::MonitorSmartphone,
         };
         let commands = self.commands.clone();
-        self.migration_card(icon, &title, &description)
+        ListRow::new(format!("installer.choice.{key}"), title)
+            .icon(icon)
+            .two_line_title()
+            .secondary(description)
+            .secondary_lines(3)
+            .emphasized(true)
             .selected(selected)
-            .on_activate(format!("installer.choice.{key}"), move || {
+            .on_activate(move || {
                 commands
                     .borrow_mut()
                     .push(InstallerPreviewEffect::ChoosePreview {
                         choice: key.to_owned(),
                     });
             })
-    }
-
-    fn migration_card(&self, icon: Icon, title: &str, description: &str) -> Card {
-        let compact = self.rect.width() < self.profile_breakpoint;
-        let title_role = if compact {
-            TextRole::Heading
-        } else {
-            TextRole::Title
-        };
-        let copy = layout::related()
-            .push(Box::new(Text::new(title).with_role(title_role)))
-            .push(Box::new(Text::new(description)));
-        let label = format!("{title}. {description}");
-        if compact {
-            return Card::new(Box::new(copy)).with_accessible_name(label);
-        }
-        let contents = Row::new()
-            .with_rhythm(Rhythm::Group)
-            .push(Box::new(
-                IconWidget::new(icon)
-                    .sized(ui::widget::IconSize::Large)
-                    .accent(),
-            ))
-            .push(Box::new(
-                Container::new()
-                    .with_no_padding()
-                    .with_flex_grow()
-                    .with_child(Box::new(copy)),
-            ));
-        Card::new(Box::new(contents)).with_accessible_name(label)
     }
 }
 

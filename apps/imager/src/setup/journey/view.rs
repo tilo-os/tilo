@@ -18,7 +18,9 @@ impl InstallerPreview {
         } else {
             TextRole::LargeTitle
         };
-        let heading = if j.page == Page::Devices && j.destination == Some(Destination::Another) {
+        let heading = if j.page == Page::Migrate && !self.sign_in.signed_in {
+            t("installer-preview-identity-heading")
+        } else if j.page == Page::Devices && j.destination == Some(Destination::Another) {
             t("installer-preview-devices-another-heading")
         } else {
             t(&format!("installer-preview-{key}-heading"))
@@ -47,9 +49,11 @@ impl InstallerPreview {
             title =
                 title.with_horizontal_padding(0.0, theme.tokens.spacing.rhythm.get(Rhythm::Group));
         }
-        let mut header = layout::stack()
-            .with_rhythm(Rhythm::Related)
-            .push(Box::new(title));
+        let mut header = layout::related();
+        if j.page == Page::Migrate && !self.sign_in.signed_in && self.room_for_illustration() {
+            header = header.push(Box::new(illustration::WorkspaceArt::default()));
+        }
+        header = header.push(Box::new(title));
         if !intro.is_empty() {
             let intro = Text::new(&intro)
                 .with_id("installer.intro")
@@ -58,7 +62,11 @@ impl InstallerPreview {
             header = header.push(Box::new(intro));
         }
         let mut body = layout::stack()
-            .with_rhythm(Rhythm::Sibling)
+            .with_rhythm(if j.page == Page::Migrate {
+                Rhythm::Section
+            } else {
+                Rhythm::Sibling
+            })
             .push(Box::new(header));
         match j.page {
             Page::Destination => {
@@ -562,6 +570,10 @@ impl InstallerPreview {
                 "installer-preview-save",
                 InstallerPreviewEffect::ContinuePreview,
             ),
+            Page::Migrate if !self.sign_in.signed_in => (
+                "installer-migrate-later",
+                InstallerPreviewEffect::ContinuePreview,
+            ),
             Page::Review if self.live => (
                 "installer-preview-continue",
                 InstallerPreviewEffect::ContinuePreview,
@@ -590,10 +602,16 @@ impl InstallerPreview {
                 && self.journey.destination == Some(Destination::Another))
             && !(self.live && self.journey.page == Page::Review && !self.journey.editing_choices())
         {
-            actions = actions.push(Box::new(
-                self.button("installer.next", label, effect)
-                    .role(ButtonRole::Primary),
-            ));
+            actions = actions.push(Box::new(self.button("installer.next", label, effect).role(
+                if self.journey.page == Page::Migrate
+                    && !self.sign_in.signed_in
+                    && self.sign_in.arrival.is_some()
+                {
+                    ButtonRole::Plain
+                } else {
+                    ButtonRole::Primary
+                },
+            )));
         }
         let mut content = layout::stack()
             .with_rhythm(Rhythm::Group)

@@ -333,12 +333,11 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
     assert_shows(
         &mut app,
         &[
-            t("installer-preview-migrate-heading"),
             t("installer-preview-migrate-intro"),
             t("installer-preview-identity-heading"),
             t("installer-preview-new-title"),
             t("installer-preview-returning-title"),
-            t("installer-preview-continue"),
+            t("installer-migrate-later"),
         ],
     );
     assert_refused(
@@ -388,6 +387,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
     assert_shows(
         &mut app,
         &[
+            t("installer-migrate-ticket-help"),
             t("installer-preview-ticket-label"),
             t("installer-migrate-sign-in"),
         ],
@@ -401,6 +401,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
     assert_shows(
         &mut app,
         &[
+            t("installer-preview-migrate-heading"),
             t("installer-migrate-signed-in"),
             t("installer-migrate-open"),
             t("installer-migrate-review"),
@@ -477,11 +478,27 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
         &t("installer-preview-storage-range-error"),
     );
     let stored = app
-        .effect(&InstallerPreviewEffect::SetStorageSize { gib: 100 })
+        .effect(&InstallerPreviewEffect::SetStorageSize { gib: 99 })
         .unwrap()
         .value
         .unwrap();
-    assert_eq!(stored["storage"]["size_gib"], 100);
+    assert_eq!(stored["storage"]["size_gib"], 99);
+    app.settle();
+    app.harness()
+        .perform_named(
+            "installer.storage.slider",
+            &tilo_ui_base::a11y::Action::Focus,
+        )
+        .unwrap();
+    app.settle();
+    app.harness().key("ArrowRight");
+    app.settle();
+    let adjusted = app
+        .effect(&InstallerPreviewEffect::ReadPreview)
+        .unwrap()
+        .value
+        .unwrap();
+    assert_eq!(adjusted["storage"]["size_gib"], 100);
 
     app.effect(&InstallerPreviewEffect::ContinuePreview)
         .unwrap();
@@ -796,7 +813,7 @@ fn the_preview_route_walks_every_page_and_writes_nothing() {
         choice: "computer".into(),
     })
     .unwrap();
-    assert_shows(&mut app, &[t("installer-preview-migrate-heading")]);
+    assert_shows(&mut app, &[t("installer-preview-identity-heading")]);
     app.effect(&InstallerPreviewEffect::ContinuePreview)
         .unwrap();
     assert_shows(&mut app, &[t("installer-preview-devices-heading")]);
@@ -822,7 +839,7 @@ fn the_preview_route_walks_every_page_and_writes_nothing() {
     // first; walking forward again reaches the same page.
     for heading in [
         "installer-preview-devices-heading",
-        "installer-preview-migrate-heading",
+        "installer-preview-identity-heading",
         "installer-preview-destination-heading",
     ] {
         app.effect(&InstallerPreviewEffect::BackInPreview).unwrap();

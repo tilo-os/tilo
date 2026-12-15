@@ -215,9 +215,11 @@ installer-preview-another-body = Make an install plan and carry it to that compu
 
 installer-preview-migrate-heading = Bring your things over
 
-installer-preview-migrate-intro = Sign in to Tilo or create your identity here. You can bring files and accounts over now or after setup.
+installer-preview-migrate-intro = One identity opens your workspaces on every device. You can bring files and accounts over now or later.
 
-installer-preview-ticket-label = Ticket
+installer-preview-ticket-label = Single-use ticket
+installer-migrate-ticket-help = On your other device, open Terminal and run tilo device add. Paste the ticket here, then approve this computer on that device.
+installer-migrate-later = Set up later
 
 installer-migrate-sign-in = Sign in
 
@@ -233,11 +235,11 @@ installer-migrate-arrival-required = Say whether you’ve used Tilo before.
 
 installer-migrate-login-required = Sign in before opening Migrations or Accounts.
 installer-migrate-next = Copy files, keep an account connected, or do both later.
-installer-migrate-review = Check who can access the destination workspace before copying personal files.
+installer-migrate-review = Check who can access the workspace before copying files.
 installer-migrate-accounts = Connect an account
-installer-migrate-accounts-review = Open Accounts in Tilo Settings to choose a service and review what the workspace can access.
+installer-migrate-accounts-review = Choose a service and review what your workspace can access.
 installer-migrate-accounts-failed = Open Tilo Settings and choose Accounts. If you’re still installing Tilo, you can do this after setup.
-installer-migrate-open = Open migrations
+installer-migrate-open = Copy files
 
 installer-migrate-signing-in = Signing in…
 
@@ -543,15 +545,15 @@ installer-preview-migrate-title = Migrate from this computer
 
 installer-preview-migrate-body = Make your documents, supported apps and accounts accessible in Tilo. Your originals stay unchanged.
 
-installer-preview-identity-heading = Have you used Tilo before?
+installer-preview-identity-heading = Your Tilo identity
 
-installer-preview-new-title = This is my first time
+installer-preview-new-title = I’m new to Tilo
 
-installer-preview-new-body = Create your Tilo identity and workspace here. Welcome!
+installer-preview-new-body = Create an identity and your first workspace.
 
 installer-preview-returning-title = I already use Tilo
 
-installer-preview-returning-body = Sign in with a ticket from `tilo device add` on one of your devices.
+installer-preview-returning-body = Sign in from another Tilo device.
 
 installer-preview-profile-heading = Your profile
 

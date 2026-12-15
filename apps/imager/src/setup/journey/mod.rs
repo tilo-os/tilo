@@ -16,6 +16,7 @@ mod draft;
 mod handoff;
 #[cfg(test)]
 mod harness;
+mod illustration;
 mod machine;
 #[cfg(test)]
 mod machine_tests;
@@ -462,6 +463,12 @@ impl InstallerPreview {
         super::internal_install_flow::live_install_allowed()
     }
 
+    // Reserve enough vertical space for the ticket, its instructions and
+    // sign-in action. The reference width grows with the person's UI scale.
+    fn room_for_illustration(&self) -> bool {
+        self.rect.height() >= self.profile_breakpoint * 1.2
+    }
+
     fn storage_content(&self) -> ui::widget::Column {
         let mut content = layout::stack();
         if !self.direct_route_enabled() {
@@ -489,27 +496,40 @@ impl InstallerPreview {
             }
 
             if let Some((min, max)) = self.storage.bounds {
-                content = content
-                    .push(Box::new(
-                        Field::new(
-                            t("installer-preview-storage-size-label"),
-                            NumberInput::from_state(&self.storage.size)
-                                .with_id("installer.storage.size")
-                                .with_range(min as f64, max as f64)
-                                .with_precision(0)
-                                .with_step(1.0)
-                                .with_suffix("GiB")
-                                .with_accessible_name(t("installer-preview-storage-size-label")),
-                        )
-                        .with_label_placement(Some(LabelPlacement::Above)),
-                    ))
-                    .push(Box::new(
-                        Text::new(&t_args(
-                            "installer-preview-storage-size-range",
-                            &[("min", min.into()), ("max", max.into())],
-                        ))
-                        .with_role(TextRole::Caption),
+                content = content.push(Box::new(
+                    Field::new(
+                        t("installer-preview-storage-size-label"),
+                        NumberInput::from_state(&self.storage.size)
+                            .with_id("installer.storage.size")
+                            .with_range(min as f64, max as f64)
+                            .with_precision(0)
+                            .with_step(1.0)
+                            .with_suffix("GiB")
+                            .with_accessible_name(t("installer-preview-storage-size-label")),
+                    )
+                    .with_label_placement(Some(LabelPlacement::Above)),
+                ));
+                if min < max {
+                    content = content.push(Box::new(
+                        ui::widget::Slider::from_state(&self.storage.size)
+                            .with_id("installer.storage.slider")
+                            .with_resolved_accessible_name(t(
+                                "installer-preview-storage-size-label",
+                            ))
+                            .range(min as f64, max as f64)
+                            .step(1.0)
+                            .value_text(|gib| sized((gib as u64) << 30, Units::Binary))
+                            .reads_out_while_held()
+                            .commits_on_release(),
                     ));
+                }
+                content = content.push(Box::new(
+                    Text::new(&t_args(
+                        "installer-preview-storage-size-range",
+                        &[("min", min.into()), ("max", max.into())],
+                    ))
+                    .with_role(TextRole::Caption),
+                ));
             }
             content = content.push(Box::new(
                 self.button(
@@ -1975,6 +1995,7 @@ impl Widget for InstallerPreview {
     }
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         let previous_rect = self.rect;
+        let illustrated = self.room_for_illustration();
         let profile_compact = self.rect.width() < self.profile_breakpoint;
         if let Ok(layout) = taffy.layout(node) {
             self.rect = Rect::from_origin_size(
@@ -1985,7 +2006,9 @@ impl Widget for InstallerPreview {
                 (f64::from(layout.size.width), f64::from(layout.size.height)),
             );
         }
-        if profile_compact != (self.rect.width() < self.profile_breakpoint) {
+        if profile_compact != (self.rect.width() < self.profile_breakpoint)
+            || (self.journey.page == Page::Migrate && illustrated != self.room_for_illustration())
+        {
             self.dirty = true;
         }
         if self.rect != previous_rect {
