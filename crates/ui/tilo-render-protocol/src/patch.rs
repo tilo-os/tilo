@@ -766,11 +766,24 @@ pub enum ToUi {
     },
 }
 
-/// The only provenance a window needs for a page action. This is for attribution
-/// alone. Neither credentials nor permissions travel with the actor.
+/// How far the broker admitted this particular request. This is never decoded
+/// from the JSON that the app supplied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PageAccess {
+    /// Only the page outline, changes, field review and activity log.
+    Inspect,
+    /// A call admitted for changes, or a local action of the window's person.
+    Operate,
+    /// The host matched and consumed the answer to one system question.
+    AnswerPrompt,
+}
+
+/// What the window needs to know of one page request. No credentials,
+/// approvals or standing grants travel with the actor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageInvoker {
     pub actor: tilo_actions::Actor,
+    pub access: PageAccess,
     /// The host verified a direct action of this window's own local person.
     pub local_owner: bool,
     /// The public key and certificate label where the host verified another device.

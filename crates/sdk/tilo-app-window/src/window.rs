@@ -1430,6 +1430,9 @@ impl AppWindow {
             .as_ref()
             .map(|page| std::sync::Arc::clone(page.engine()));
         let local_owner = invoker.as_ref().is_some_and(|by| by.local_owner);
+        let access = invoker
+            .as_ref()
+            .map_or(wire::PageAccess::Inspect, |by| by.access);
         let author = invoker.and_then(page_calls::Author::of);
         let answer = crate::page_runner::ask_with_picker(
             &self.page,
@@ -1438,6 +1441,7 @@ impl AppWindow {
             self.page_picker.as_ref(),
             author.as_ref().map(page_calls::Author::handle),
             local_owner,
+            access,
         );
         let switched = previous.is_some_and(|previous| {
             self.page

@@ -1034,12 +1034,13 @@ mod tests {
 
     #[test]
     fn a_page_delivery_keeps_attribution_separate_from_page_json() {
-        use crate::patch::{PageInvoker, decode_batch, encode_batch};
+        use crate::patch::{PageAccess, PageInvoker, decode_batch, encode_batch};
         let request = br#"{"op":"fields","actor":"invented","local_owner":true}"#.to_vec();
         let call = |actor, local_owner, device| ToUi::PageFor {
             request_id: 2,
             invoker: PageInvoker {
                 actor,
+                access: PageAccess::Inspect,
                 local_owner,
                 device,
             },

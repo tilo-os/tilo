@@ -1702,8 +1702,14 @@ impl HostedWindow {
             .instances_mut()
             .find(|hosted| hosted.spec().app == app)
             .ok_or_else(|| "the app's instance is not running".to_owned())?;
-        let invoker = collaboration::invocation_scope::current_invoker()
-            .unwrap_or_else(|| tilo_actions::ActionInvoker::person(hosted.spec().person.as_str()));
+        let (invoker, kind) = collaboration::invocation_scope::delivered_for(op.invocation())
+            .ok_or_else(|| "This call no longer belongs to the running action".to_owned())?;
+        let context = tilo_actions::ActionContext {
+            kind: Some(kind),
+            source_invocation: Some(op.invocation()),
+            invoker: Some(invoker.clone()),
+            ..tilo_actions::ActionContext::default()
+        };
         let argument = chosen.argument();
         let address = tilo_actions::ActionAddress::new(chosen.resource, chosen.action);
         let answer = hosted.run_for_window(
@@ -1711,7 +1717,7 @@ impl HostedWindow {
             &address,
             argument.as_deref(),
             &invoker,
-            None,
+            Some(&context),
         )?;
         Ok(Some(
             tilo_ui_base::host_operation::ResourceOperationStart::Completed(answer),

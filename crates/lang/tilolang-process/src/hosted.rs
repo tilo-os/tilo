@@ -2335,6 +2335,42 @@ struct Child {
 struct WaitingCaller {
     invoker: ActionInvoker,
     local_owner: bool,
+    admitted: tilo_actions::ActionKind,
+}
+
+impl WaitingCaller {
+    /// A resumed step inherits the admission of the original delivery.
+    /// An answer to a prompt is never reissued as part of a resume.
+    fn resume<R>(&self, served: Served, run: impl FnOnce() -> R) -> R {
+        tilolang_tilo::page::answering_for(
+            served.invocation(),
+            &self.invoker,
+            self.local_owner,
+            self.admitted,
+            (None, false),
+            None,
+            run,
+        )
+    }
+}
+
+/// Only the broker's bound for this exact delivery can permit page changes.
+/// Missing, stale or inconsistent evidence can never do so.
+fn page_admission(
+    invocation: tilo_actions::InvocationId,
+    invoker: &ActionInvoker,
+    context: Option<&ActionContext>,
+) -> tilo_actions::ActionKind {
+    context
+        .filter(|context| {
+            context.source_invocation.is_none_or(|id| id == invocation)
+                && context
+                    .invoker
+                    .as_ref()
+                    .map_or_else(|| invoker.acting.direct(), |named| named == invoker)
+        })
+        .and_then(|context| context.kind)
+        .unwrap_or(tilo_actions::ActionKind::Read)
 }
 
 /// What a run waiting on a call goes on as once it is answered: the person the served invocation
@@ -3006,22 +3042,9 @@ impl Hosted {
         invoker: &tilo_actions::ActionInvoker,
         ambient: Option<&ActionContext>,
     ) -> Result<tilo_actions::ActionOutput, String> {
-        let person = invoker
-            .acting
-            .by
-            .member_id()
-            .and_then(MemberId::person_id)
-            .or_else(|| invoker.acting.acted_for_person());
-        let route = self.connection.route();
-        let reaches = route
-            .document
-            .as_deref()
-            .and_then(collab_types::person_document_context)
-            .is_none()
-            || person.and_then(collab_types::person_workspace_of) == Some(route.cluster_id);
-        if !reaches {
-            return Err("permission_denied: this is another member's own document".to_owned());
-        }
+        let person = self
+            .invocation_person(invoker)
+            .map_err(|error| format!("{}: {}", error.code, error.message))?;
         let signed = ambient.and_then(|context| context.signed.clone());
         self.store.serve(Some(invocation.0.to_string()));
         self.store.serve_signed(signed);
@@ -3039,6 +3062,7 @@ impl Hosted {
             invocation,
             invoker,
             self.window_owner(invoker, ambient),
+            page_admission(invocation, invoker, ambient),
             (approval, pressed),
             prompt,
             || self.invoke(address, argument, invoker, ambient),
@@ -4682,6 +4706,34 @@ impl Hosted {
         }
     }
 
+    /// A member's own document is theirs alone, in both the app process and
+    /// the in-process window. Check this before reading any of the document.
+    fn invocation_person<'a>(
+        &self,
+        invoker: &'a ActionInvoker,
+    ) -> Result<Option<&'a str>, Refused> {
+        let person = invoker
+            .acting
+            .by
+            .member_id()
+            .and_then(MemberId::person_id)
+            .or_else(|| invoker.acting.acted_for_person());
+        let route = self.connection.route();
+        if route
+            .document
+            .as_deref()
+            .and_then(collab_types::person_document_context)
+            .is_some()
+            && person.and_then(collab_types::person_workspace_of) != Some(route.cluster_id)
+        {
+            return Err(Refused::new(
+                "permission_denied",
+                "this is another member's own document",
+            ));
+        }
+        Ok(person)
+    }
+
     /// Run the invocation the broker delivered, as the invoker it admitted: its action's code, or
     /// what it calls that answers later. Whether it changed the instance.
     fn serve(&mut self, delivered: Delivered) -> bool {
@@ -4707,29 +4759,13 @@ impl Hosted {
         // The invoker is who the broker admitted, with the member and the person it acts
         // for that the broker set in the delivery's context; nothing else is trusted.
         let invoker = ActionInvoker::delivered(&actor, context.as_deref());
-        // A member's own document is that person's alone: anyone else is refused before anything
-        // of it is read.
-        let person = invoker
-            .acting
-            .by
-            .member_id()
-            .and_then(MemberId::person_id)
-            .or_else(|| invoker.acting.acted_for_person());
-        let route = self.connection.route();
-        let profile_record = route
-            .document
-            .as_deref()
-            .and_then(collab_types::person_document_context);
-        let reaches = profile_record.is_none()
-            || person.and_then(collab_types::person_workspace_of) == Some(route.cluster_id);
-        if !reaches {
-            let update = failed(
-                invocation,
-                Refused::new("permission_denied", "this is another member's own document"),
-            );
-            self.answer_invocation(id, update);
-            return true;
-        }
+        let person = match self.invocation_person(&invoker) {
+            Ok(person) => person,
+            Err(refused) => {
+                self.answer_invocation(id, failed(invocation, refused));
+                return true;
+            }
+        };
         let attributed = context
             .as_deref()
             .map(|context| context.clone().with_invoker(invoker.clone()));
@@ -4764,6 +4800,7 @@ impl Hosted {
             host.authority().carry_role(&invoker.acting.by, *role);
         }
         let local_owner = self.window_owner(&invoker, context.as_deref());
+        let admitted = page_admission(invocation, &invoker, context.as_deref());
         let prompt = self.page_action(
             invocation,
             &address,
@@ -4775,6 +4812,7 @@ impl Hosted {
             invocation,
             &invoker,
             local_owner,
+            admitted,
             (approval, pressed),
             prompt,
             || self.invoke(&address, argument.as_deref(), &invoker, attributed.as_ref()),
@@ -4802,6 +4840,7 @@ impl Hosted {
                     Some(WaitingCaller {
                         invoker,
                         local_owner,
+                        admitted,
                     }),
                 );
                 self.waiting(on, run, Some(served), waits);
@@ -5370,14 +5409,7 @@ impl Hosted {
                 .acting_for(caller.on_behalf_of.clone(), caller.acting_for())
         });
         let outcome = match (served, &caller) {
-            (Some(served), Some(waiting)) => tilolang_tilo::page::answering_for(
-                served.invocation(),
-                &waiting.invoker,
-                waiting.local_owner,
-                (None, false),
-                None,
-                || step(host.runtime(), run),
-            ),
+            (Some(served), Some(waiting)) => waiting.resume(served, || step(host.runtime(), run)),
             _ => step(host.runtime(), run),
         };
         drop(acting);

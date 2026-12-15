@@ -47,12 +47,13 @@ impl AppBrokerState {
             .certificate_authority
             .get()
             .and_then(|authority| authority.device());
-        let page_origin =
-            if device_only || tilo_desktop_model::window_share::page_window(&offered.0.app_id) {
-                invoker::page_origin(caller, origin.as_ref(), device)?
-            } else {
-                None
-            };
+        let page_window =
+            device_only || tilo_desktop_model::window_share::page_window(&offered.0.app_id);
+        let page_origin = if page_window {
+            invoker::page_origin(caller, origin.as_ref(), device)?
+        } else {
+            None
+        };
         // Never trust an envelope's invoker: the host sets it.
         // A direct person may have sent no context to carry their device.
         let context = invoker::host_set_invoker(
@@ -462,6 +463,16 @@ impl AppBrokerState {
             Some(ceiling) if !confirmed => own.narrowed(ceiling),
             _ => own,
         };
+        // The live app can call its window while serving this action. Its ceiling
+        // is what this admission actually checked, including a device-local
+        // effect that needed only Read. Never forward a caller's claimed kind.
+        // A window may reach the page through a root or a nested action too.
+        let context = context
+            .or_else(|| page_window.then(Default::default))
+            .map(|mut context| {
+                context.kind = Some(reach.kind.min(actor.need(&offered.1.contract).kind));
+                context
+            });
         let pending = PendingInvocation {
             reach,
             caller: continuing,

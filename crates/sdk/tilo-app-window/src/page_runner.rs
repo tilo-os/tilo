@@ -11,8 +11,9 @@ use std::rc::Rc;
 
 pub use tilo_page_engine::Arrived;
 use tilo_page_engine::{PageSession, codec};
+use tilo_render_protocol::patch::PageAccess;
 use tilo_ui_webview as webview;
-use tilo_webview::{SharedEngine, WebViewCommand};
+use tilo_webview::{PageRequest, SharedEngine, WebViewCommand};
 
 /// The page of one window, made when the window first needs it.
 pub type Page = Rc<RefCell<Option<PageSession>>>;
@@ -122,8 +123,7 @@ pub enum Asked {
     Waiting(u32),
 }
 
-/// Ask the page `request` (JSON an app's action wrote) to do what it says. `accounts` opens the
-/// person's website accounts, where the window's host gave it one.
+/// An unnamed request can inspect an ordinary page but cannot operate it.
 ///
 /// # Errors
 /// The request is no JSON the page reads, or the window keeps no page.
@@ -132,7 +132,51 @@ pub fn ask(
     request: &str,
     accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
 ) -> Result<Asked, String> {
-    ask_with_picker(page, request, accounts, None, None, false)
+    ask_with_picker(
+        page,
+        request,
+        accounts,
+        None,
+        None,
+        false,
+        PageAccess::Inspect,
+    )
+}
+
+/// Check the operation the engine would actually receive, after decoding the
+/// app's request. New operations never become available to readers implicitly.
+fn permitted(access: PageAccess, operation: &codec::Ask) -> bool {
+    match access {
+        PageAccess::Inspect => matches!(
+            operation,
+            codec::Ask::Page(
+                PageRequest::Outline { .. }
+                    | PageRequest::Changes { .. }
+                    | PageRequest::Fields { .. }
+                    | PageRequest::Log { .. }
+            )
+        ),
+        PageAccess::Operate => true,
+        PageAccess::AnswerPrompt => matches!(
+            operation,
+            codec::Ask::Command(
+                WebViewCommand::PermissionDecision { allow: true, .. }
+                    | WebViewCommand::ExtensionPermissionDecision { allow: true, .. }
+                    | WebViewCommand::AnswerHttpAuth {
+                        credentials: Some(_),
+                        ..
+                    }
+                    | WebViewCommand::AnswerDownload {
+                        leaving: tilo_webview::Leaving::Allowed,
+                        ..
+                    }
+                    | WebViewCommand::AnswerDeparture {
+                        leaving: tilo_webview::Leaving::Allowed,
+                        ..
+                    }
+            )
+        ),
+    }
 }
 
 #[expect(
@@ -146,6 +190,7 @@ pub(crate) fn ask_with_picker(
     picker: Option<&std::sync::Arc<dyn crate::window::PagePicker>>,
     actor: Option<tilo_webview::PageActor>,
     local_owner: bool,
+    access: PageAccess,
 ) -> Result<Asked, String> {
     let operation = codec::decode(request)?;
     let owner = actor.as_ref().filter(|_| local_owner);
@@ -164,6 +209,31 @@ pub(crate) fn ask_with_picker(
             _ => codec::refused("This page is private"),
         };
         return Ok(Asked::Answered(answer));
+    }
+    let access = if actor.is_some() {
+        access
+    } else {
+        PageAccess::Inspect
+    };
+    if !permitted(access, &operation) {
+        // A legacy sender cannot establish a private profile with no owner.
+        // The first view must still be withheld, even if it arrives next.
+        if actor.is_none()
+            && matches!(operation, codec::Ask::Private | codec::Ask::Visitor)
+            && page.borrow().is_none()
+        {
+            page.borrow_mut().replace(PageSession::unavailable_private(
+                "This window could not verify who opened the page".to_owned(),
+            ));
+        }
+        return Ok(Asked::Answered(codec::refused(
+            "This call may only inspect the page",
+        )));
+    }
+    if access == PageAccess::Inspect && page.borrow().is_none() {
+        return Ok(Asked::Answered(codec::refused(
+            "This window has no page yet",
+        )));
     }
     match operation {
         // A page opened private starts its window's engine on a fresh, disposable profile. It is
@@ -689,6 +759,62 @@ mod tests {
     use super::*;
     use tilo_webview::{WebViewEvent, test_engine::TestEngine};
 
+    /// These controls are the window owner's, including profile selection
+    /// and sign-in requests. Exercise them through the same permission check.
+    fn owner_asks(
+        page: &Page,
+        request: &str,
+        accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
+    ) -> Result<Asked, String> {
+        let owner =
+            tilo_webview::PageActor::handle(&tilo_actions::ActionInvoker::person("ada").acting.by);
+        ask_with_picker(
+            page,
+            request,
+            accounts,
+            None,
+            owner,
+            true,
+            PageAccess::Operate,
+        )
+    }
+
+    #[test]
+    fn an_unnamed_page_request_cannot_operate_or_start_a_regular_profile() {
+        let empty = Page::default();
+        let Ok(Asked::Answered(answer)) = ask(
+            &empty,
+            r#"{"op":"navigate","url":"https://example.test"}"#,
+            None,
+        ) else {
+            panic!("the unnamed navigation must stop before the engine starts");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap()["ok"],
+            false
+        );
+        assert!(empty.borrow().is_none());
+        let _ = ask(&empty, r#"{"op":"private"}"#, None);
+        assert!(empty.borrow().as_ref().unwrap().withholds_captures());
+        let engine = TestEngine::new();
+        empty.borrow_mut().replace(PageSession::new(engine.clone()));
+        let Ok(Asked::Waiting(_)) = ask(&empty, r#"{"op":"outline"}"#, None) else {
+            panic!("an ordinary document can be inspected");
+        };
+        let Ok(Asked::Answered(answer)) = ask(
+            &empty,
+            r#"{"op":"fill","element":"d1e4","text":"ignored","access":"operate"}"#,
+            None,
+        ) else {
+            panic!("no actor requested this write");
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap()["ok"],
+            false
+        );
+        assert_eq!(engine.commands().len(), 1);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn every_vault_action_waits_on_its_own_invocation() {
@@ -707,7 +833,7 @@ mod tests {
             let mut session = PageSession::new(engine.clone());
             session.set_vault(vault());
             let page: Page = Rc::new(RefCell::new(Some(session)));
-            let Ok(Asked::Waiting(action)) = ask(&page, &request, None) else {
+            let Ok(Asked::Waiting(action)) = owner_asks(&page, &request, None) else {
                 panic!("the initiating invocation stays open");
             };
             assert!(answers(&page).is_empty());
@@ -760,7 +886,8 @@ mod tests {
                 if let Some(named) = stamp {
                     request[codec::ASKED_BY] = named.into();
                 }
-                let Ok(Asked::Answered(answer)) = ask(&page, &request.to_string(), None) else {
+                let Ok(Asked::Answered(answer)) = owner_asks(&page, &request.to_string(), None)
+                else {
                     panic!("a vault operation without a caller must stop at once");
                 };
                 let result: serde_json::Value = serde_json::from_str(&answer).unwrap();
@@ -791,7 +918,8 @@ mod tests {
                     "element": "d1e7", "form": "1", "capture": "3", "account": "vault.item:1",
                     "on_behalf_of": "52f8c510-23d4-4a71-9a3e-375240582941",
                 });
-                let Ok(Asked::Answered(answer)) = ask(&page, &request.to_string(), None) else {
+                let Ok(Asked::Answered(answer)) = owner_asks(&page, &request.to_string(), None)
+                else {
                     panic!("a private window must refuse at once");
                 };
                 let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
@@ -811,7 +939,7 @@ mod tests {
         let mut session = PageSession::new(engine.clone());
         session.set_vault(vault());
         let page: Page = Rc::new(RefCell::new(Some(session)));
-        let Ok(Asked::Answered(answer)) = ask(&page, r#"{"op":"sign_ins"}"#, None) else {
+        let Ok(Asked::Answered(answer)) = owner_asks(&page, r#"{"op":"sign_ins"}"#, None) else {
             panic!("the window answers its startup check");
         };
         let answer: serde_json::Value = serde_json::from_str(&answer).expect("an answer");
@@ -824,7 +952,7 @@ mod tests {
             "op": "credential", "credential": "list", "origin": "https://example.test",
             "on_behalf_of": tilo_actions::InvocationId::new(),
         });
-        let Ok(Asked::Waiting(call)) = ask(&page, &request.to_string(), None) else {
+        let Ok(Asked::Waiting(call)) = owner_asks(&page, &request.to_string(), None) else {
             panic!("a login request waits for the helper and vault");
         };
         let Some(WebViewCommand::Credentials(request)) = engine.commands().pop() else {
@@ -871,7 +999,7 @@ mod tests {
             page.borrow().is_some(),
             "the page starts before the window shows anything"
         );
-        let Ok(Asked::Answered(answer)) = ask(&page, r#"{"op":"sign_ins"}"#, None) else {
+        let Ok(Asked::Answered(answer)) = owner_asks(&page, r#"{"op":"sign_ins"}"#, None) else {
             panic!("a visitor's window answers at once");
         };
         let answer: serde_json::Value = serde_json::from_str(&answer).expect("JSON");
@@ -886,9 +1014,9 @@ mod tests {
             "the page browses on a profile of its own, not the person's"
         );
         // Going private may never restore the person's sign-ins or permit a live share.
-        let _ = ask(&page, r#"{"op":"private"}"#, None);
+        let _ = owner_asks(&page, r#"{"op":"private"}"#, None);
         assert!(page.borrow().as_ref().expect("kept").withholds_captures());
-        let Ok(Asked::Answered(again)) = ask(&page, r#"{"op":"sign_ins"}"#, None) else {
+        let Ok(Asked::Answered(again)) = owner_asks(&page, r#"{"op":"sign_ins"}"#, None) else {
             panic!("a visitor's window answers at once");
         };
         assert_eq!(again, codec::visitor());
@@ -896,7 +1024,7 @@ mod tests {
 
         // Nor does it open a website account of the person's, whatever the app asks.
         let accounts: std::sync::Arc<dyn AccountProfiles> = std::sync::Arc::new(Refused);
-        let Ok(Asked::Answered(account)) = ask(
+        let Ok(Asked::Answered(account)) = owner_asks(
             &page,
             r#"{"op":"account","account":"slack-1"}"#,
             Some(&accounts),
@@ -906,7 +1034,7 @@ mod tests {
         assert_eq!(account, codec::visitor());
         assert!(page.borrow().as_ref().expect("kept").is_private());
         // Nor does it remove one: no profile of the person's is touched.
-        let Ok(Asked::Answered(forgot)) = ask(
+        let Ok(Asked::Answered(forgot)) = owner_asks(
             &page,
             r#"{"op":"forget_account","account":"slack-1"}"#,
             Some(&accounts),
@@ -930,11 +1058,11 @@ mod tests {
         ))));
         let visit = r#"{"op":"visitor"}"#;
         let private = r#"{"op":"private"}"#;
-        assert!(ask(&page, visit, None).is_ok());
+        assert!(owner_asks(&page, visit, None).is_ok());
         assert!(visitor.holds_departures());
         assert!(webview::paint::share_capable());
         webview::paint::set_share_watched(true);
-        let _ = ask(&page, private, None);
+        let _ = owner_asks(&page, private, None);
         assert!(
             page.borrow()
                 .as_ref()
@@ -954,9 +1082,31 @@ mod tests {
             root(),
             person.clone(),
         ));
-        assert!(ask_with_picker(&page, visit, None, None, person.clone(), true).is_ok());
+        assert!(
+            ask_with_picker(
+                &page,
+                visit,
+                None,
+                None,
+                person.clone(),
+                true,
+                PageAccess::Operate
+            )
+            .is_ok()
+        );
         assert!(isolated.holds_departures());
-        assert!(ask_with_picker(&page, private, None, None, person, true).is_ok());
+        assert!(
+            ask_with_picker(
+                &page,
+                private,
+                None,
+                None,
+                person,
+                true,
+                PageAccess::Operate
+            )
+            .is_ok()
+        );
         assert!(page.borrow().as_ref().expect("kept").withholds_captures());
         assert!(!webview::paint::share_capable());
     }
@@ -987,7 +1137,7 @@ mod tests {
     fn an_account_page_waits_for_its_account_and_says_why_it_did_not_come() {
         let accounts: std::sync::Arc<dyn AccountProfiles> = std::sync::Arc::new(Refused);
         let page = Page::default();
-        let Ok(Asked::Answered(answer)) = ask(
+        let Ok(Asked::Answered(answer)) = owner_asks(
             &page,
             r#"{"op":"account","account":"slack-1"}"#,
             Some(&accounts),
@@ -1024,7 +1174,7 @@ mod tests {
 
         let page = Page::default();
         assert_eq!(
-            ask(&page, r#"{"op":"account","account":"slack-1"}"#, None).err(),
+            owner_asks(&page, r#"{"op":"account","account":"slack-1"}"#, None).err(),
             Some(NO_ACCOUNTS.to_owned())
         );
     }
@@ -1051,7 +1201,7 @@ mod tests {
     /// The navigation `page` asked for as `request`, waited on: the action the window holds
     /// until the page commits it, so the app's next action acts on the page it went to.
     fn navigation(page: &Page, request: &str) -> u32 {
-        match ask(page, request, None) {
+        match owner_asks(page, request, None) {
             Ok(Asked::Waiting(action)) => action,
             Ok(Asked::Answered(answer)) => panic!(
                 "a navigation answers only once the page commits it, not at once with {answer}"
@@ -1185,7 +1335,7 @@ mod tests {
 
         // A late private request replaces even a live ordinary profile and fails closed
         // when this test machine has no Chromium installed.
-        let _ = ask(&page, r#"{"op":"private"}"#, None);
+        let _ = owner_asks(&page, r#"{"op":"private"}"#, None);
         let private = engine_of(&page);
         assert!(page.borrow().as_ref().expect("page").withholds_captures());
         view.open_at(None);

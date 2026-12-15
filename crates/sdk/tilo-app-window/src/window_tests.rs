@@ -5864,7 +5864,8 @@ fn a_window_showing_a_protected_view_is_withheld_from_captures() {
 #[test]
 fn a_private_page_protects_the_first_frame_of_an_ordinary_view() {
     let page = [
-        ToUi::Page {
+        ToUi::PageFor {
+            invoker: page_owner(),
             request_id: 1,
             request: br#"{"op":"private"}"#.to_vec(),
         },
@@ -5891,11 +5892,13 @@ fn switching_profiles_answers_any_page_call_left_on_the_previous_profile() {
     send(
         &mut app,
         &[
-            ToUi::Page {
+            ToUi::PageFor {
+                invoker: page_owner(),
                 request_id: 40,
                 request: br#"{"op":"navigate","url":"https://example.test/first"}"#.to_vec(),
             },
-            ToUi::Page {
+            ToUi::PageFor {
+                invoker: page_owner(),
                 request_id: 41,
                 request: br#"{"op":"private"}"#.to_vec(),
             },
@@ -9166,12 +9169,124 @@ fn page_answer(
     panic!("no answer for request {id}")
 }
 
+fn page_owner() -> wire::PageInvoker {
+    wire::PageInvoker {
+        actor: tilo_actions::ActionInvoker::person("ada").acting.by,
+        access: wire::PageAccess::Operate,
+        local_owner: true,
+        device: None,
+    }
+}
+
 fn page_agent(name: &str, device: Option<(&str, &str)>) -> wire::PageInvoker {
     wire::PageInvoker {
         actor: tilo_actions::ActionInvoker::agent(name, "ada").acting.by,
+        access: wire::PageAccess::Operate,
         local_owner: false,
         device: device.map(|(id, name)| (id.to_owned(), name.to_owned())),
     }
+}
+
+#[test]
+fn a_page_reader_can_only_inspect_the_outline_changes_fields_and_log() {
+    use serde_json::json;
+    let (mut app, mut window) = window();
+    let engine = tilo_webview::test_engine::TestEngine::new();
+    window
+        .page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::new(engine.clone()));
+    let mut reader = page_agent("reader", None);
+    reader.access = wire::PageAccess::Inspect;
+    let mut id = 0_u32;
+    for op in ["outline", "changes", "fields", "log"] {
+        id = id.saturating_add(1);
+        let answer = page_answer(
+            &mut app,
+            &mut window,
+            id,
+            Some(reader.clone()),
+            &json!({"op":op}),
+        );
+        assert_eq!(answer["ok"], true, "{op}");
+    }
+    assert_eq!(engine.commands().len(), 4);
+    // A local person asking for a read has the same ceiling as an agent.
+    let mut person = page_owner();
+    person.access = wire::PageAccess::Inspect;
+    for by in [reader, person] {
+        for op in [
+            "fill",
+            "click",
+            "navigate",
+            "submit",
+            "capture",
+            "forms",
+            "network",
+            "console",
+            "cancel_download",
+            "download_again",
+            "reload",
+            "private",
+            "visitor",
+            "answer_permission",
+        ] {
+            id = id.saturating_add(1);
+            let request = json!({
+                "op":op,"element":"d1e1","text":"not written","ask_id":7,"allow":true,
+                "url":"https://example.test","job":"held","access":"operate","local_owner":true
+            });
+            let answer = page_answer(&mut app, &mut window, id, Some(by.clone()), &request);
+            assert_eq!(answer["ok"], false, "{op}");
+        }
+    }
+    assert_eq!(engine.commands().len(), 4);
+    let answer = page_answer(
+        &mut app,
+        &mut window,
+        id.saturating_add(1),
+        Some(page_owner()),
+        &json!({"op":"fill","element":"d1e1","text":"human edit"}),
+    );
+    assert_eq!(answer["ok"], true);
+    assert_eq!(engine.commands().len(), 5);
+}
+
+#[test]
+fn a_page_prompt_answer_cannot_operate_the_document() {
+    use serde_json::json;
+    let (mut app, mut window) = window();
+    let engine = tilo_webview::test_engine::TestEngine::new();
+    window
+        .page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::new(engine.clone()));
+    let mut by = page_agent("reader", None);
+    by.access = wire::PageAccess::AnswerPrompt;
+    let refused = page_answer(
+        &mut app,
+        &mut window,
+        1,
+        Some(by.clone()),
+        &json!({"op":"fill","element":"d1e1","text":"extra"}),
+    );
+    assert_eq!(refused["ok"], false);
+    assert!(engine.commands().is_empty());
+    let answer = page_answer(
+        &mut app,
+        &mut window,
+        2,
+        Some(by),
+        &json!({"op":"answer_permission","ask_id":42,"allow":true}),
+    );
+    assert_eq!(answer["ok"], true);
+    assert!(matches!(
+        engine.commands().as_slice(),
+        [tilo_webview::WebViewCommand::PermissionDecision {
+            id: 42,
+            allow: true
+        }]
+    ));
 }
 
 #[test]
@@ -9320,11 +9435,7 @@ fn a_private_page_refuses_agents_remote_owners_and_anonymous_calls_before_the_en
     use tilo_webview::PageActor;
     let (mut app, mut window) = window();
     let engine = tilo_webview::test_engine::TestEngine::new();
-    let owner = wire::PageInvoker {
-        actor: tilo_actions::ActionInvoker::person("ada").acting.by,
-        local_owner: true,
-        device: None,
-    };
+    let owner = page_owner();
     let mut away = owner.clone();
     away.local_owner = false;
     away.device = Some(("ab".repeat(32), "Away".into()));

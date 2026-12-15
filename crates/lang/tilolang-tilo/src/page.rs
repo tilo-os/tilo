@@ -24,8 +24,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use tilo_actions::{ActionInvoker, Actor, InvocationId};
-use tilo_render_protocol::patch::{self as ui, PageInvoker, ToApp, ToUi, Transport};
+use tilo_actions::{ActionInvoker, ActionKind, Actor, InvocationId};
+use tilo_render_protocol::patch::{self as ui, PageAccess, PageInvoker, ToApp, ToUi, Transport};
 
 thread_local! {
     /// The person's approve of the call being run on this thread, while it runs: what a sign-in
@@ -357,6 +357,7 @@ pub fn answering_for<R>(
     invocation: InvocationId,
     invoker: &ActionInvoker,
     local_owner: bool,
+    admitted: ActionKind,
     answer: (Option<tilo_actions::remote::asked::Approval>, bool),
     page_action: Option<(&str, &str)>,
     run: impl FnOnce() -> R,
@@ -369,6 +370,10 @@ pub fn answering_for<R>(
     }
     let by = PageInvoker {
         actor: invoker.acting.by.clone(),
+        access: match admitted {
+            ActionKind::Read => PageAccess::Inspect,
+            ActionKind::Undoable | ActionKind::Outside => PageAccess::Operate,
+        },
         local_owner,
         device: invoker
             .device
@@ -486,14 +491,21 @@ fn stamped(
     request: &str,
     serving: Option<String>,
     local_owner: bool,
-) -> Result<(std::borrow::Cow<'_, str>, bool), String> {
+) -> Result<(std::borrow::Cow<'_, str>, bool, bool), String> {
     let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(request) else {
-        return Ok((request.into(), false));
+        return Ok((request.into(), false, false));
     };
     // A request can contain arbitrary JSON, but no attribution. The window
     // takes that solely from the typed delivery alongside the request.
     let before = fields.len();
-    for key in ["actor", "invoker", "local_owner", "device", "device_name"] {
+    for key in [
+        "actor",
+        "invoker",
+        "local_owner",
+        "device",
+        "device_name",
+        "access",
+    ] {
         fields.remove(key);
     }
     let changed = fields.len() != before;
@@ -530,8 +542,8 @@ fn stamped(
     }
     let private = op == "private";
     let login = op == "credential";
-    if !typed && !login && !changed {
-        return Ok((request.into(), private));
+    if !typed && !login && !changed && !authorized {
+        return Ok((request.into(), private, false));
     }
     if typed && authorized && op == "answer_sign_in" {
         APPROVED.with(|slot| {
@@ -552,6 +564,7 @@ fn stamped(
     Ok((
         serde_json::Value::Object(fields).to_string().into(),
         private,
+        authorized,
     ))
 }
 
@@ -649,7 +662,7 @@ impl SharedPage {
         if admitted.is_none() && DELIVERY.with_borrow(Option::is_some) {
             return Err("This page call no longer belongs to the running action".to_owned());
         }
-        let invoker = actor.map(|actor| {
+        let mut invoker = actor.map(|actor| {
             let owner = self.0.owner.as_ref() == Some(actor)
                 && actor.person_id().is_some_and(|id| !id.is_empty());
             if let Some(mut by) = admitted {
@@ -658,9 +671,15 @@ impl SharedPage {
             }
             // A view's own actions run under the instance's person. An unnamed
             // request, a different delivery, or a delegated run has no such right.
+            let local_owner = owner && !is_unadmitted();
             PageInvoker {
                 actor: actor.clone(),
-                local_owner: owner && !is_unadmitted(),
+                access: if local_owner {
+                    PageAccess::Operate
+                } else {
+                    PageAccess::Inspect
+                },
+                local_owner,
                 device: None,
             }
         });
@@ -668,9 +687,18 @@ impl SharedPage {
         if self.0.private.get() && !local_owner {
             return Err("This page is private".to_owned());
         }
-        let (request, private) = stamped(request, serving, local_owner)?;
+        let (request, private, answered_prompt) = stamped(request, serving, local_owner)?;
+        // Only this command matched the still-pending question. The delivery
+        // remains at its original ceiling for any subsequent call in the run.
+        if answered_prompt && let Some(by) = invoker.as_mut() {
+            by.access = PageAccess::AnswerPrompt;
+        }
         if private {
-            if !local_owner {
+            if !local_owner
+                || invoker
+                    .as_ref()
+                    .is_none_or(|by| by.access != PageAccess::Operate)
+            {
                 return Err("This page is private".to_owned());
             }
             self.0.private.set(true);
@@ -883,12 +911,20 @@ mod tests {
         let owner = ActionInvoker::agent("writer", "ada").from_device(Some(device.clone()));
         let other = ActionInvoker::agent("reviewer", "ada");
         let ask = r#"{"op":"changes","actor":"fake","device":"lie","local_owner":true}"#;
-        answering_for(invocation, &owner, false, (None, false), None, || {
-            page.call_for(ask, &owner.acting.by).unwrap();
-            assert!(page.call_for(ask, &other.acting.by).is_err());
-            serving.replace(Some(InvocationId::new().0.to_string()));
-            assert!(page.call_for(ask, &owner.acting.by).is_err());
-        });
+        answering_for(
+            invocation,
+            &owner,
+            false,
+            ActionKind::Read,
+            (None, false),
+            None,
+            || {
+                page.call_for(ask, &owner.acting.by).unwrap();
+                assert!(page.call_for(ask, &other.acting.by).is_err());
+                serving.replace(Some(InvocationId::new().0.to_string()));
+                assert!(page.call_for(ask, &owner.acting.by).is_err());
+            },
+        );
         serving.replace(Some(invocation.0.to_string()));
         page.call_for(ask, &owner.acting.by).unwrap();
         page.call(ask).unwrap();
@@ -931,6 +967,7 @@ mod tests {
             InvocationId::new(),
             &remote,
             false,
+            ActionKind::Read,
             (None, false),
             None,
             || page.call_for(read, &remote.acting.by),
@@ -986,6 +1023,7 @@ mod tests {
                         invocation,
                         &agent,
                         false,
+                        ActionKind::Read,
                         (approval, false),
                         Some(("ask_page", r#"{"id":7}"#)),
                         || page.call_for(&command, &agent.acting.by),
@@ -1018,13 +1056,22 @@ mod tests {
         let send = |command| page.call_for(command, &agent.acting.by);
         let yes = r#"{"op":"answer_held_request","ask_id":7,"allow":true}"#;
         let target = Some(("let_leave", r#"{"id":7}"#));
-        answering_for(invocation, &agent, false, (None, false), target, || {
-            assert!(send(yes).is_err());
-        });
         answering_for(
             invocation,
             &agent,
             false,
+            ActionKind::Read,
+            (None, false),
+            target,
+            || {
+                assert!(send(yes).is_err());
+            },
+        );
+        answering_for(
+            invocation,
+            &agent,
+            false,
+            ActionKind::Read,
             (Some(approve(&[])), false),
             target,
             || {
@@ -1051,6 +1098,7 @@ mod tests {
             invocation,
             &agent,
             false,
+            ActionKind::Read,
             (Some(approve(&["ada", PASSWORD])), false),
             Some(("sign_in", r#"{"id":4,"asker":"a1"}"#)),
             || {
@@ -1214,6 +1262,7 @@ mod tests {
             invocation,
             &owner,
             true,
+            ActionKind::Read,
             (Some(approve(&["ada", PASSWORD])), false),
             Some(("sign_in", r#"{"id":4,"asker":"a1"}"#)),
             sign_in,

@@ -718,10 +718,13 @@ impl App {
                 deferred: None,
             },
         );
-        let invoker_scope = crate::invocation_scope::InvokerScope::delivered(
+        let invoker_scope = crate::invocation_scope::InvokerScope::delivered_with_kind(
             invoker,
             invocation,
             ambient_context.and_then(|context| context.approval.clone()),
+            ambient_context
+                .and_then(|context| context.kind)
+                .map_or(tilo_actions::ActionKind::Read, |kind| admitted.min(kind)),
         );
         let result = self.invoke_resource_action(
             ResourceInvocation::new(&address, actor)

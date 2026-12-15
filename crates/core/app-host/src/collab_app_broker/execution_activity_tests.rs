@@ -669,7 +669,13 @@ async fn a_page_window_receives_the_callers_verified_device() {
                     Some(hex::encode(HERE))
                 );
             } else {
-                assert!(delivered.context().is_none());
+                assert_eq!(
+                    delivered.context(),
+                    Some(&tilo_actions::ActionContext {
+                        kind: Some(tilo_actions::ActionKind::Undoable),
+                        ..Default::default()
+                    })
+                );
             }
         }
         let unnamed = local.clone().from_another_device();
@@ -678,6 +684,52 @@ async fn a_page_window_receives_the_callers_verified_device() {
             Some(Err(ActionCallError::Refused { .. }))
         ));
         assert!(window.try_recv().is_err());
+    }
+}
+
+/// The broker supplies the checked reach even when the request names a
+/// different kind, or asks a root action by an unrelated alias.
+#[tokio::test]
+async fn a_page_delivery_carries_only_the_admitted_action_kind() {
+    use tilo_actions::ActionKind::{Outside, Read, Undoable};
+    let (state, owner, mut window) = fixture();
+    let agent = owner.clone().delegated_to("reviewer");
+    for (kind, tagged, expected) in [
+        (Read, false, Read),
+        (Undoable, false, Undoable),
+        (Outside, true, Read),
+    ] {
+        let invoke = browser_action(&state, "Browser", "root", "entry");
+        let mut surface = state
+            .published_surfaces()
+            .into_iter()
+            .find(|offered| offered.peer_id == 7)
+            .unwrap();
+        let action = surface.actions.first_mut().unwrap();
+        action.contract.kind = kind;
+        action.contract.tags = if tagged {
+            vec![tilo_actions::OWN_DEVICE_SCOPE.into()]
+        } else {
+            vec![]
+        };
+        state.replace_published_surfaces_for_test(vec![surface]);
+        let mut request = invoke();
+        request.context = Some(tilo_actions::ActionContext {
+            kind: Some(if kind == Undoable { Read } else { Outside }),
+            ..Default::default()
+        });
+        let caller = if kind == Read { &agent } else { &owner };
+        state
+            .action_invoke(caller, None, None, &request)
+            .await
+            .unwrap()
+            .unwrap();
+        let delivery = window.try_recv().unwrap();
+        assert_eq!(delivery.invocation, request.invocation);
+        assert_eq!(
+            delivery.context().and_then(|context| context.kind),
+            Some(expected)
+        );
     }
 }
 

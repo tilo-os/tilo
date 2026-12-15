@@ -56,6 +56,7 @@ struct Invoked {
     invoker: tilo_actions::ActionInvoker,
     invocation: Option<tilo_actions::InvocationId>,
     approval: Option<tilo_actions::remote::asked::Approval>,
+    admitted: tilo_actions::ActionKind,
 }
 
 /// The invoker whose resource tree a delivered invocation resolves against,
@@ -75,6 +76,7 @@ impl InvokerScope {
                 invoker,
                 invocation: None,
                 approval: None,
+                admitted: tilo_actions::ActionKind::Read,
             });
         });
         Self(())
@@ -89,15 +91,41 @@ impl InvokerScope {
         invocation: tilo_actions::InvocationId,
         approval: Option<tilo_actions::remote::asked::Approval>,
     ) -> Self {
+        Self::delivered_with_kind(
+            invoker,
+            invocation,
+            approval,
+            tilo_actions::ActionKind::Read,
+        )
+    }
+
+    /// Carry the broker's ceiling alongside this one delivered invocation.
+    pub fn delivered_with_kind(
+        invoker: tilo_actions::ActionInvoker,
+        invocation: tilo_actions::InvocationId,
+        approval: Option<tilo_actions::remote::asked::Approval>,
+        admitted: tilo_actions::ActionKind,
+    ) -> Self {
         CURRENT_INVOKERS.with_borrow_mut(|invokers| {
             invokers.push(Invoked {
                 invoker,
                 invocation: Some(invocation),
                 approval,
+                admitted,
             });
         });
         Self(())
     }
+}
+
+/// The actor and ceiling of this delivery only, never an enclosing or earlier call.
+pub fn delivered_for(
+    invocation: tilo_actions::InvocationId,
+) -> Option<(tilo_actions::ActionInvoker, tilo_actions::ActionKind)> {
+    CURRENT_INVOKERS.with_borrow(|invokers| {
+        let held = invokers.last()?;
+        (held.invocation == Some(invocation)).then(|| (held.invoker.clone(), held.admitted))
+    })
 }
 impl Drop for InvokerScope {
     fn drop(&mut self) {
@@ -137,4 +165,33 @@ pub fn current_presence() -> Option<tilo_actions::PresenceId> {
             .last()
             .and_then(|invoked| invoked.invoker.presence.clone())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_actions::{ActionInvoker, ActionKind, InvocationId};
+
+    #[test]
+    fn a_window_only_obtains_the_current_deliveries_actor_and_ceiling() {
+        let owner = ActionInvoker::person("ada");
+        let agent = ActionInvoker::agent("reader", "ada");
+        let first = InvocationId::new();
+        let second = InvocationId::new();
+        let outer =
+            InvokerScope::delivered_with_kind(owner.clone(), first, None, ActionKind::Undoable);
+        assert_eq!(
+            delivered_for(first),
+            Some((owner.clone(), ActionKind::Undoable))
+        );
+        {
+            let _inner = InvokerScope::delivered(agent.clone(), second, None);
+            assert!(delivered_for(first).is_none());
+            assert_eq!(delivered_for(second), Some((agent, ActionKind::Read)));
+        }
+        assert_eq!(delivered_for(first), Some((owner, ActionKind::Undoable)));
+        assert!(delivered_for(second).is_none());
+        drop(outer);
+        assert!(delivered_for(first).is_none());
+    }
 }

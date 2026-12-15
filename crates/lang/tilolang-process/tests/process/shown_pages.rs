@@ -278,6 +278,19 @@ fn the_browser_delivers_each_agents_own_page_actor_and_verified_origin() {
     let (mut host, mut window, sent, inbox, _) = running_with(ADA, &app, bundle, Rc::default());
     settle(&mut host, &mut window);
     let page = sole_hosted(&host).instance().page_resource().unwrap();
+    for name in [
+        "read_page",
+        "read_page_changes",
+        "read_page_fields",
+        "read_page_record",
+    ] {
+        let read = sole_hosted(&host)
+            .published()
+            .iter()
+            .find(|action| action.address.resource == page && action.address.action == name)
+            .expect("a published page reading");
+        assert_eq!(read.contract.kind, tilo_actions::ActionKind::Read, "{name}");
+    }
     let read = tilo_actions::ActionAddress::new(page, "read_page_changes");
     let laptop = tilo_actions::InvokerDevice::certified([0x31; 32], "Laptop");
     for (id, name, device) in [
@@ -308,6 +321,7 @@ fn the_browser_delivers_each_agents_own_page_actor_and_verified_origin() {
             .unwrap();
         assert_eq!(by.actor, actor);
         assert_eq!(by.device, device.map(|from| (from.id, from.name)));
+        assert_eq!(by.access, patch::PageAccess::Inspect);
         assert!(!by.local_owner);
     }
 }
@@ -434,7 +448,131 @@ fn only_the_approved_page_question_reaches_the_engine_on_the_agents_call() {
         .find(|by| by.actor.agent_id().is_some())
         .unwrap();
     assert!(!remote.local_owner);
+    assert_eq!(remote.access, patch::PageAccess::AnswerPrompt);
     assert_eq!(remote.device.as_ref().unwrap().1, "Tablet");
+}
+
+/// A page reader whose nested action uses a reply from a different app as
+/// its request. The reply cannot make a suspended read into a write.
+fn suspended_reader() -> Bundle {
+    let service = compile(
+        r#"app test.provider "Provider"
+action command() -> Text { "response" }
+"#,
+        &tilolang::IdsLock::new(),
+        &[],
+    )
+    .unwrap();
+    let client = compile(
+        r#"app test.reader "Reader" (
+    engine: "tilo-runtime/2026.10.23-chromium",
+    document: desk.sheets,
+)
+use test.provider as source
+type Sheet (readers: author here) { title: Text }
+type Desk { sheets: Collection<Sheet> }
+root desk: Desk
+primary action blank(d: Desk) -> Sheet {
+    d.sheets.insert(Sheet(title: "Blank"))
+}
+action perform(s: Sheet, command: Text) -> Text uses page {
+    page.call(command)
+}
+action preview(s: Sheet) -> Text uses page {
+    let command = source.command()
+    perform(s, command)
+}
+default view desk_view for Desk
+default view content for Sheet
+view desk_view(d: Desk) {
+    state current: Option<Sheet> = .none kept
+    on show(s: Sheet): set(current, .some(s))
+    stack {
+        if let s = current { show(s) }
+    }
+}
+view content(s: Sheet) { ui.Text(s.title) }
+"#,
+        &tilolang::IdsLock::new(),
+        std::slice::from_ref(&service.meta),
+    )
+    .unwrap();
+    Bundle::new(&client, &[service])
+}
+
+#[test]
+fn a_suspended_page_read_keeps_its_ceiling_through_a_nested_action() {
+    use tilo_actions::remote::{InvocationReceipt, ReceiptStatus, RemoteActionMessage};
+    use tilo_actions::{ActionKind, ActionOutput, InvocationId};
+    let route = RouteSpec::app("test.reader", uuid::Uuid::new_v4());
+    let mut host = TilolangProcess::new(wake());
+    let mut attributes = spec(1, ADA, &route);
+    attributes
+        .installed
+        .insert("test.provider".to_owned(), String::new());
+    let (mut window, sent, inbox) = instance_on(
+        &mut host,
+        attributes,
+        suspended_reader(),
+        &route,
+        Rc::default(),
+        &Rc::default(),
+    );
+    settle(&mut host, &mut window);
+    let read = sole_hosted(&host)
+        .published()
+        .iter()
+        .find(|action| action.address.action == "preview")
+        .unwrap();
+    assert_eq!(read.contract.kind, ActionKind::Read);
+    let invocation = InvocationId::new();
+    let (actor, mut context) = agent_step("reviewer", ADA);
+    let device = tilo_actions::InvokerDevice::certified([0x34; 32], "Desk");
+    let facts = context.as_mut().unwrap();
+    facts.invoker.as_mut().unwrap().device = Some(device.clone());
+    facts.kind = Some(ActionKind::Read);
+    deliver_as(
+        &inbox,
+        36,
+        invocation,
+        &read.address,
+        actor.clone(),
+        context,
+    );
+    settle(&mut host, &mut window);
+    assert!(answered(&sent, 36).is_none());
+    let child = sent
+        .borrow()
+        .iter()
+        .find_map(|request| match request {
+            CollabRequest::RemoteAction {
+                message: RemoteActionMessage::Invoke(child),
+                ..
+            } if child.on_behalf_of == Some(invocation) => Some(child.invocation),
+            _ => None,
+        })
+        .expect("the action is waiting for its child");
+    let command =
+        serde_json::json!({"op":"fill","text":"sample","element":"d1e1","access":"operate"});
+    inbox.borrow_mut().push_back(CollabEvent::RemoteAction {
+        message: RemoteActionMessage::Receipt(InvocationReceipt {
+            invocation: child,
+            status: ReceiptStatus::Completed {
+                output: ActionOutput {
+                    value: Some(command.to_string().into()),
+                    resources: vec![],
+                },
+            },
+        }),
+    });
+    settle(&mut host, &mut window);
+    // This fixture observes the patch before the real window's typed
+    // operation check, which refuses a fill under this exact ceiling.
+    assert_eq!(window.page_calls.last().map(String::as_str), Some("fill"));
+    let held = window.page_invokers.last().expect("the invocation resumed");
+    assert_eq!(held.actor, actor);
+    assert_eq!(held.device, Some((device.id, device.name)));
+    assert_eq!(held.access, patch::PageAccess::Inspect);
 }
 
 #[test]
