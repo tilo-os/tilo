@@ -32,7 +32,86 @@ const UNANSWERED: &str = "Your computer's daemon did not answer";
 /// This process's connection to the daemon, the one the launcher handed it: `None` where it
 /// handed none.
 fn line() -> Option<(Arc<LineClient>, String)> {
-    tilo_action_line::handed::connection().map(|handed| (handed.line, handed.workspace))
+    let handed = tilo_action_line::handed::connection()?;
+    #[cfg(target_os = "linux")]
+    if let Some((_, line)) = &*RENEWED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        return Some((Arc::clone(line), handed.workspace));
+    }
+    Some((handed.line, handed.workspace))
+}
+
+/// A process is bound to one app and workspace for life. The same launcher
+/// may supply a new connection after its daemon ends. It cannot grant one
+/// to a process that started without one, or change the launch's workspace.
+#[cfg(target_os = "linux")]
+static RENEWED: std::sync::Mutex<Option<(u64, Arc<LineClient>)>> = std::sync::Mutex::new(None);
+
+#[cfg(target_os = "linux")]
+pub(crate) fn renew(generation: u64, workspace: &str, line: std::os::fd::OwnedFd) {
+    let Some(handed) = tilo_action_line::handed::connection() else {
+        return;
+    };
+    let mut renewed = RENEWED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Err(error) = replace_line(&mut renewed, &handed.workspace, generation, workspace, line) {
+        tracing::warn!(%error, "the window could not reconnect to Passwords");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn replace_line(
+    current: &mut Option<(u64, Arc<LineClient>)>,
+    original: &str,
+    generation: u64,
+    workspace: &str,
+    line: std::os::fd::OwnedFd,
+) -> std::io::Result<()> {
+    if original.is_empty()
+        || original != workspace
+        || generation == 0
+        || current
+            .as_ref()
+            .is_some_and(|(seen, _)| generation <= *seen)
+    {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    *current = Some((generation, Arc::new(LineClient::of_stream(line.into())?)));
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn page_recovery_only_accepts_a_newer_service_for_the_original_workspace() {
+    use std::io::Read as _;
+    use std::os::unix::net::UnixStream;
+    let mut current = None;
+    let (line, mut first) = UnixStream::pair().unwrap();
+    replace_line(&mut current, "lake", 2, "lake", line.into()).unwrap();
+    let original = Arc::clone(&current.as_ref().unwrap().1);
+    for (gen_number, workspace) in [(0, "lake"), (1, "lake"), (2, "lake"), (3, "other")] {
+        let (line, mut server) = UnixStream::pair().unwrap();
+        assert!(replace_line(&mut current, "lake", gen_number, workspace, line.into()).is_err());
+        assert!(Arc::ptr_eq(&original, &current.as_ref().unwrap().1));
+        assert_eq!(server.read(&mut [0_u8]).unwrap(), 0);
+    }
+    let (line, mut next) = UnixStream::pair().unwrap();
+    replace_line(&mut current, "lake", 3, "lake", line.into()).unwrap();
+    assert!(!Arc::ptr_eq(&original, &current.as_ref().unwrap().1));
+    // A replacement starts silent, even with a user of the first line.
+    next.set_nonblocking(true).unwrap();
+    assert_eq!(
+        next.read(&mut [0_u8]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    drop(original);
+    first
+        .set_read_timeout(Some(std::time::Duration::from_secs(1)))
+        .unwrap();
+    assert_eq!(first.read(&mut [0_u8]).unwrap(), 0);
 }
 
 /// The vault this window asks on its own connection, waking the window with `wake` as each call

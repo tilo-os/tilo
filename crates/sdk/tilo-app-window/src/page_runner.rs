@@ -77,10 +77,17 @@ pub fn panel_engine(page: &Page) -> Option<SharedEngine> {
 /// and waking the window that runs now as it answers. A page in a web browser has none: its
 /// window has no daemon to ask.
 #[cfg(not(target_arch = "wasm32"))]
-fn vault() -> std::rc::Rc<dyn tilo_page_engine::LoginVault> {
+pub(crate) fn vault() -> std::rc::Rc<dyn tilo_page_engine::LoginVault> {
     std::rc::Rc::new(crate::page_vault::NativeVault::new(
         tilo_process_services::wake::WakeHandle::new(),
     ))
+}
+
+/// Connect future requests from the confirmed window to the same
+/// launcher's new service. A call already in flight stays on its line.
+#[cfg(target_os = "linux")]
+pub fn renew_vault(generation: u64, workspace: &str, line: std::os::fd::OwnedFd) {
+    crate::page_vault::renew(generation, workspace, line);
 }
 
 /// The file beside the Browser's profile that names the sign-ins it holds.
@@ -313,10 +320,13 @@ pub(crate) fn ask_with_picker(
         // hands the engine the bytes.
         codec::Ask::ExtensionInstall { file } => {
             let bytes = package_bytes(&file)?;
-            engine_of(page).send(WebViewCommand::ExtensionInstall {
-                request_id: 1,
-                bytes,
-            });
+            let _ = engine_of(page);
+            session_of(page, |session| {
+                session.command(WebViewCommand::ExtensionInstall {
+                    request_id: 1,
+                    bytes,
+                });
+            })?;
             Ok(Asked::Answered(codec::accepted()))
         }
         // A login action names the page's document and site, which are the session's to know
@@ -424,17 +434,8 @@ pub(crate) fn ask_with_picker(
             session_of(page, |session| session.navigate_for(owner, url)).map(Asked::Waiting)
         }
         codec::Ask::Command(command) => {
-            let engine = engine_of(page);
-            if matches!(
-                command,
-                WebViewCommand::Reload
-                    | WebViewCommand::GoBack
-                    | WebViewCommand::GoForward
-                    | WebViewCommand::NavigateToHistoryEntry { .. }
-            ) {
-                if_session(page, PageSession::reset_logins);
-            }
-            engine.send(command);
+            let _ = engine_of(page);
+            session_of(page, |session| session.command(command))?;
             Ok(Asked::Answered(codec::accepted()))
         }
         codec::Ask::Asks => {
@@ -777,6 +778,54 @@ mod tests {
             true,
             PageAccess::Operate,
         )
+    }
+
+    #[test]
+    fn page_recovery_discards_delayed_print_and_extension_replies() {
+        use tilo_webview::WebViewEngine as _;
+        let engine = TestEngine::new();
+        let mut session = PageSession::new(engine.clone());
+        let url = "https://page.test/one";
+        session.open_at(url.into());
+        session.poll();
+        session.poll();
+        let _ = session.notes();
+        let page: Page = Rc::new(RefCell::new(Some(session)));
+        let print = r#"{"op":"print"}"#;
+        for request in [print, r#"{"op":"extension_update_check"}"#] {
+            assert!(matches!(
+                owner_asks(&page, request, None),
+                Ok(Asked::Answered(_))
+            ));
+        }
+        // Chromium has accepted both requests. Their callbacks haven't reached
+        // the window when the replacement takes over the same live engine.
+        let late = engine.drain_events();
+        assert!(matches!(
+            late.as_slice(),
+            [
+                WebViewEvent::PrintResult { .. },
+                WebViewEvent::ExtensionUpdates { .. }
+            ]
+        ));
+        assert!(page.borrow_mut().as_mut().unwrap().resume(url, || true));
+        for event in late {
+            engine.push_event(event);
+        }
+        assert!(
+            notes(&page).is_empty(),
+            "no old file or update reached the new host"
+        );
+        assert!(matches!(
+            owner_asks(&page, print, None),
+            Ok(Asked::Answered(_))
+        ));
+        let current = notes(&page);
+        assert_eq!(current.len(), 1);
+        let note: serde_json::Value = serde_json::from_str(&current[0]).unwrap();
+        assert_eq!(note["note"], "print");
+        assert_eq!(note["ok"], true);
+        assert!(notes(&page).is_empty());
     }
 
     #[test]

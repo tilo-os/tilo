@@ -80,6 +80,11 @@ pub struct Prompts {
 }
 
 impl Prompts {
+    /// An offer remains open after its change was reported to the app.
+    pub(super) fn pending(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     pub(super) fn offers_download(&self, id: u32) -> bool {
         self.open.contains(&key(PromptKind::Download, id))
     }

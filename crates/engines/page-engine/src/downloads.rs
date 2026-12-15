@@ -119,6 +119,10 @@ impl PageSession {
 }
 
 impl Transfers {
+    pub(super) fn pending(&self) -> bool {
+        !self.running.is_empty() || !self.choosing.is_empty()
+    }
+
     pub(super) const fn uses_picker(&self) -> bool {
         self.uses_picker
     }

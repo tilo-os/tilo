@@ -74,6 +74,11 @@ enum PrivateProfile {
 /// view shows.
 pub struct PageSession {
     engine: SharedEngine,
+    /// Commands answered immediately can produce a note much later. The
+    /// engine echoes the binding that asked, even after the app reconnects.
+    binding: u32,
+    /// The engine checks a chosen entry against the snapshot it published.
+    history_snapshot: u32,
     /// The id of the last page action asked about.
     next: u32,
     /// The actions whose answers have not come.
@@ -159,6 +164,8 @@ impl PageSession {
     pub fn new(engine: SharedEngine) -> Self {
         Self {
             engine,
+            binding: 1,
+            history_snapshot: 1,
             next: 0,
             waiting: BTreeSet::new(),
             navigating: HashMap::new(),
@@ -313,6 +320,85 @@ impl PageSession {
         .then_some(self.shown.as_str())
     }
 
+    /// Can this ordinary page stay in its window when the instance serving the same
+    /// document changes? The window verifies the document and its owner independently.
+    /// A permission or download the app already heard about can still be waiting on it.
+    #[must_use]
+    pub fn can_resume(&self, address: &str) -> bool {
+        self.continuable_address() == Some(address)
+            && !self.pending_work()
+            && !self.asks.loading
+            && self.asks.dialog.is_none()
+            && self.asks.menu.is_none()
+            && !self.prompts.pending()
+            && !self.downloads.pending()
+            && self.again.is_empty()
+            && self.quiet_sign_ins.is_empty()
+            && self.omnibox.state().is_none()
+    }
+
+    /// Finish a verified handover. Keep the live engine and its request counters.
+    /// Only the old view may consume its events or redeem what its calls left behind.
+    /// Check again after reading what arrived while the replacement was opening.
+    /// If the new instance cannot be acknowledged, leave the old session intact.
+    #[must_use]
+    pub fn resume(&mut self, address: &str, acknowledge: impl FnOnce() -> bool) -> bool {
+        if !self.can_resume(address) {
+            return false;
+        }
+        // Chromium carries a positive signed integer. Never reuse a binding.
+        let Some(next) = self
+            .binding
+            .checked_add(1)
+            .filter(|id| i32::try_from(*id).is_ok())
+        else {
+            return false;
+        };
+        self.poll();
+        if !self.can_resume(address) || !acknowledge() {
+            return false;
+        }
+        self.binding = next;
+        self.events.clear();
+        // The same document still shows its forms, login choices and any
+        // capture. Keep its identity and reset guard until it really changes,
+        // including a reload at the same URL. No pending vault call can pass
+        // can_resume, and no old reply can reach the new connection.
+        self.vault_answers = mpsc::channel();
+        self.vault = None;
+        tilo_engine_loader::kept::forget(self.keeper);
+        self.keeper = tilo_engine_loader::kept::owner();
+        true
+    }
+
+    /// Send a command admitted by the window that answers the app immediately.
+    /// Later replies naming an earlier binding cannot run actions in this one.
+    pub fn command(&mut self, mut command: WebViewCommand) {
+        match &mut command {
+            WebViewCommand::PrintToPdf { request_id }
+            | WebViewCommand::ExtensionList { request_id }
+            | WebViewCommand::ExtensionInstall { request_id, .. }
+            | WebViewCommand::ExtensionInstallStore { request_id, .. }
+            | WebViewCommand::ExtensionEnable { request_id, .. }
+            | WebViewCommand::ExtensionRemove { request_id, .. }
+            | WebViewCommand::ExtensionUpdateCheck { request_id }
+            | WebViewCommand::RequestSiteStatus { request_id, .. }
+            | WebViewCommand::SiteAction { request_id, .. }
+            | WebViewCommand::RequestNavigationHistory { request_id, .. } => {
+                *request_id = self.binding;
+            }
+            WebViewCommand::NavigateToHistoryEntry { request_id, .. } => {
+                *request_id = self.history_snapshot;
+                self.reset_logins();
+            }
+            WebViewCommand::Reload | WebViewCommand::GoBack | WebViewCommand::GoForward => {
+                self.reset_logins();
+            }
+            _ => {}
+        }
+        self.engine.send(command);
+    }
+
     /// Every incoming engine action, including a navigation, has its own
     /// answer even when the active profile refuses it before dispatch.
     fn start_page_call(&mut self, actor: Option<&PageActor>) -> bool {
@@ -430,6 +516,17 @@ impl PageSession {
         self.poll_logins(&events);
         for event in events {
             match &event {
+                WebViewEvent::PrintResult { request_id, .. }
+                | WebViewEvent::ExtensionList { request_id, .. }
+                | WebViewEvent::ExtensionOutcome { request_id, .. }
+                | WebViewEvent::ExtensionUpdates { request_id, .. }
+                | WebViewEvent::SiteResult { request_id, .. }
+                | WebViewEvent::SiteStatus(tilo_webview::SiteStatus { request_id, .. })
+                | WebViewEvent::NavigationHistory { request_id, .. }
+                    if *request_id != self.binding =>
+                {
+                    continue;
+                }
                 // A document finished loading: what video it shows is asked for once it is
                 // there, so the app can offer to float it and the window has it to hand.
                 WebViewEvent::LoadFinished | WebViewEvent::LoadFinishedAt { .. } => {
@@ -551,8 +648,11 @@ impl PageSession {
                     self.notes.push(codec::media_note());
                 }
                 WebViewEvent::NavigationHistory {
-                    direction, entries, ..
+                    request_id,
+                    direction,
+                    entries,
                 } => {
+                    self.history_snapshot = *request_id;
                     self.notes.push(codec::history_note(*direction, entries));
                 }
                 // What is installed and what installing, turning on or removing came to: the
@@ -1018,9 +1118,12 @@ impl PageSession {
     /// Whether the page has something for the window: an answer to carry, or an event to show.
     #[must_use]
     pub fn busy(&self) -> bool {
+        !self.events.is_empty() || self.pending_work()
+    }
+
+    fn pending_work(&self) -> bool {
         !self.waiting.is_empty()
             || !self.answers.is_empty()
-            || !self.events.is_empty()
             || self.prompts.changed()
             || !self.choosers.is_empty()
             || self.login_deadline().is_some()
@@ -1909,6 +2012,73 @@ mod tests {
     }
 
     #[test]
+    fn page_recovery_keeps_displayed_login_choices_bound_to_the_same_document() {
+        let site = "https://example.org";
+        let (engine, mut page, vault) = with_vault(FakeVault::default());
+        page.open_at(site.into());
+        page.poll();
+        page.poll();
+        let _ = page.notes();
+        page.login(site, LoginAsk::Engine(CredentialAction::Discover), None)
+            .unwrap();
+        engine.push_event(secure_status(&engine));
+        page.poll();
+        let mut discovered = reply(&engine, "discover", true, site, "4");
+        discovered.forms.push(tilo_webview::CredentialForm {
+            id: "form-1".into(),
+            username: "ada".into(),
+            kind: "login".into(),
+        });
+        engine.push_event(WebViewEvent::CredentialResult(discovered));
+        page.poll();
+        assert!(page.notes().iter().any(|note| note.contains("form-1")));
+
+        let listed = page
+            .login(site, LoginAsk::List, Some(CALLER))
+            .unwrap()
+            .unwrap();
+        engine.push_event(secure_status(&engine));
+        page.poll();
+        assert_login_completed(&mut page, listed);
+        assert!(
+            page.notes()
+                .iter()
+                .any(|note| note.contains("vault.item:1"))
+        );
+        page.login(
+            site,
+            LoginAsk::Engine(CredentialAction::Capture {
+                form: "form-1".into(),
+            }),
+            None,
+        )
+        .unwrap();
+        engine.push_event(secure_status(&engine));
+        page.poll();
+        let mut captured = reply(&engine, "capture", true, site, "4");
+        captured.capture = Some("candidate-1".into());
+        engine.push_event(WebViewEvent::CredentialResult(captured));
+        page.poll();
+        assert!(page.notes().iter().any(|note| note.contains("candidate-1")));
+
+        let before = engine.commands().len();
+        assert!(page.resume(site, || true));
+        page.open_at(site.into());
+        assert_eq!(engine.commands().len(), before);
+        assert!(page.notes().is_empty(), "the same document is still open");
+        assert_eq!(*vault.callers.borrow(), [CALLER]);
+        assert!(
+            page.vault.is_none(),
+            "the old vault connection was released"
+        );
+        engine.push_event(WebViewEvent::LoadFinishedAt { uri: site.into() });
+        page.poll();
+        assert_only_reset(&mut page);
+        assert_eq!(*vault.callers.borrow(), [CALLER], "no lookup was replayed");
+        assert!(engine.released_fills().is_empty());
+    }
+
+    #[test]
     fn out_of_order_vault_reads_and_deletes_keep_their_own_callers() {
         let site = "https://example.org";
         let other = LoginInvocation::from_u128(2);
@@ -2321,6 +2491,59 @@ mod tests {
     #[test]
     fn an_ordinary_page_is_not_private() {
         assert!(!PageSession::new(TestEngine::new()).is_private());
+    }
+
+    #[test]
+    fn page_recovery_needs_an_idle_ordinary_document_and_a_live_recipient() {
+        let address = "https://page.test/one";
+        let settled = |page: &mut PageSession| {
+            page.open_at(address.into());
+            page.poll();
+            page.poll();
+            let _ = page.notes();
+            assert!(page.shows_address(address));
+        };
+        let engine = TestEngine::new();
+        let mut page = PageSession::new(engine.clone());
+        settled(&mut page);
+        assert!(page.can_resume(address));
+        let held = tilo_engine_loader::kept::keep(page.keeper, "pending".into());
+        assert!(!page.resume(address, || false));
+        assert_eq!(
+            tilo_engine_loader::kept::redeem(&held).as_deref(),
+            Some("pending")
+        );
+        let action = page.ask(None, PageRequest::Fields { frame: None });
+        assert!(!page.resume(address, || panic!("a page call is still pending")));
+        page.poll();
+        assert!(matches!(page.answers().as_slice(), [(id, _)] if *id == action));
+        let held = tilo_engine_loader::kept::keep(page.keeper, "pending".into());
+        let before = engine.commands().len();
+        assert!(page.resume(address, || true));
+        page.open_at(address.into());
+        assert_eq!(engine.commands().len(), before, "no replay or second load");
+        assert_eq!(tilo_engine_loader::kept::redeem(&held), None);
+
+        let (send, arriving) = mpsc::channel();
+        let mut account = PageSession::new_arriving(TestEngine::new(), arriving);
+        send.send(Ok(Arrived {
+            engine: TestEngine::new(),
+            url: address.into(),
+            held: Box::new(()),
+        }))
+        .unwrap();
+        settled(&mut account);
+        assert!(!account.resume(address, || panic!("a website account cannot move")));
+        for visitor in [false, true] {
+            let root = tilo_webview::chromium::allocate_private_root().unwrap();
+            let mut isolated = if visitor {
+                PageSession::new_visitor(TestEngine::new(), root)
+            } else {
+                PageSession::new_private(TestEngine::new(), root)
+            };
+            settled(&mut isolated);
+            assert!(!isolated.resume(address, || panic!("a disposable profile cannot move")));
+        }
     }
 
     /// The page written as a PDF is the app's note, naming the file the engine wrote and what
