@@ -4747,7 +4747,7 @@ fn shown_url(url: Text) -> Text {
 /// One step of what was done in a page: what it was, what it acted on and how it ended.
 view step_row(s: PageStep) {
     ui.ListRow(
-        title: s.operation,
+        title: step_title(s),
         secondary: step_secondary(s),
         mark: if s.ok { .check } else { .triangle_alert },
     )
@@ -5285,18 +5285,76 @@ fn clamped_zoom(level: Float) -> Float {
     if level < 0.25 { 0.25 } else if level > 5.0 { 5.0 } else { level }
 }
 
-/// The person or agent and the field the step acted on, with the source device when known.
+/// Use the control's name when it is a label. An address and a sensitive field are
+/// described by their kind alone. No field value, message or destination is shown.
+fn step_target(s: PageStep) -> Text {
+    if s.secret ?? false {
+        return std.say("a sensitive field")
+    }
+    let label = s.element.trim()
+    if label != ""
+        and not label.contains(":")
+        and not label.contains("/")
+        and not label.lower().split(" ").any(word -> looks_like_site(word)) {
+        return "“{label}”"
+    }
+    if s.role == "button" {
+        std.say("a button")
+    } else if s.role == "link" {
+        std.say("a link")
+    } else if s.role == "checkbox" {
+        std.say("a checkbox")
+    } else if s.role == "combobox" or s.role == "listbox" {
+        std.say("a list")
+    } else if s.role == "textbox" or s.role == "searchbox" or s.operation == "fill" {
+        std.say("a field")
+    } else { std.say("an item") }
+}
+
+/// What happened, including when an operation failed or its name is unknown to this version.
+fn step_title(s: PageStep) -> Text {
+    let op = s.operation
+    if op == "fill" {
+        let target = step_target(s)
+        if s.ok { std.say("Filled in {target}") } else { std.say("Couldn’t fill in {target}") }
+    } else if op == "click" {
+        let target = step_target(s)
+        if s.ok { std.say("Clicked {target}") } else { std.say("Couldn’t click {target}") }
+    } else if op == "select" {
+        let target = step_target(s)
+        if s.ok {
+            std.say("Chose an option in {target}")
+        } else {
+            std.say("Couldn’t choose an option in {target}")
+        }
+    } else if op == "fill_form" {
+        if s.ok { std.say("Entered form details") } else { std.say("Couldn’t fill in the form") }
+    } else if op == "fill_files" {
+        if s.ok { std.say("Chose files") } else { std.say("Couldn’t choose files") }
+    } else if op == "submit" {
+        if s.ok { std.say("Asked to submit a form") } else { std.say("Couldn’t submit the form") }
+    } else if op == "press" {
+        if s.ok { std.say("Pressed a key") } else { std.say("Couldn’t press a key") }
+    } else if op == "scroll" {
+        if s.ok { std.say("Scrolled the page") } else { std.say("Couldn’t scroll the page") }
+    } else if op == "reader" {
+        if s.ok { std.say("Changed reader view") } else { std.say("Couldn’t change reader view") }
+    } else if op == "drag" {
+        if s.ok { std.say("Dragged on the page") } else { std.say("Couldn’t drag on the page") }
+    } else if op == "hover" or op == "pointer" or op == "path" {
+        if s.ok { std.say("Used the pointer") } else { std.say("Couldn’t use the pointer") }
+    } else if s.ok { std.say("Page action completed") } else { std.say("Page action failed") }
+}
+
+/// The person or agent, with the source device when known.
 fn step_secondary(s: PageStep) -> Text {
-    let detail = if s.element != "" {
-        if s.role == "" { s.element } else { "{s.role} {s.element}" }
-    } else if s.to_url != "" { s.to_url } else { s.message }
     if let actor = s.actor {
         let who = actor.name() ?? if actor.agent() != "" { actor.agent() } else { actor.person() }
         let device = if s.device_name != "" {
             s.device_name
         } else if s.device.len() > 8 { s.device.slice(0, 8) } else { s.device }
-        [who, device, detail].filter(word -> word != "").join(" · ")
-    } else { detail }
+        [who, device].filter(word -> word != "").join(" · ")
+    } else { std.say("Unknown actor") }
 }
 
 /// A first afternoon in the browser, as a person leaves it: a few pages visited, three saved, a

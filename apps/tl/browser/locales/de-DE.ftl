@@ -542,6 +542,44 @@ d-6g4xkj7w = Seitenaktivität
 
 d-pu2zdrbu = Schrittzeile
 
+d-fzlkl7qx = Ziel des Schritts
+    .w-a-sensitive-field = Vertrauliches Feld
+    .w-a-button = Schaltfläche
+    .w-a-link = Link
+    .w-a-checkbox = Kontrollkästchen
+    .w-a-list = Liste
+    .w-a-field = Feld
+    .w-an-item = Element
+
+d-ctbqeoyv = Bezeichnung des Schritts
+    .w-filled-in = { $target } ausgefüllt
+    .w-couldn-t-fill-in = { $target } konnte nicht ausgefüllt werden
+    .w-clicked = { $target } angeklickt
+    .w-couldn-t-click = { $target } konnte nicht angeklickt werden
+    .w-chose-an-option-in = Auswahl für { $target } getroffen
+    .w-couldn-t-choose-an-option-in = Auswahl für { $target } fehlgeschlagen
+    .w-entered-form-details = Angaben ins Formular eingetragen
+    .w-couldn-t-fill-in-the-form = Formular konnte nicht ausgefüllt werden
+    .w-chose-files = Dateien ausgewählt
+    .w-couldn-t-choose-files = Dateien konnten nicht ausgewählt werden
+    .w-asked-to-submit-a-form = Absenden des Formulars angefordert
+    .w-couldn-t-submit-the-form = Formular konnte nicht abgesendet werden
+    .w-pressed-a-key = Taste gedrückt
+    .w-couldn-t-press-a-key = Tastendruck fehlgeschlagen
+    .w-scrolled-the-page = Auf der Seite gescrollt
+    .w-couldn-t-scroll-the-page = Scrollen auf der Seite fehlgeschlagen
+    .w-changed-reader-view = Leseansicht geändert
+    .w-couldn-t-change-reader-view = Leseansicht konnte nicht geändert werden
+    .w-dragged-on-the-page = Auf der Seite gezogen
+    .w-couldn-t-drag-on-the-page = Ziehen auf der Seite fehlgeschlagen
+    .w-used-the-pointer = Mauszeiger verwendet
+    .w-couldn-t-use-the-pointer = Mauszeiger konnte nicht verwendet werden
+    .w-page-action-completed = Aktion auf der Seite abgeschlossen
+    .w-page-action-failed = Aktion auf der Seite fehlgeschlagen
+
+d-52unrlyf = Zusatz zum Schritt
+    .w-unknown-actor = Akteur unbekannt
+
 d-uppzh7ic = Lesezeichenseite
     .w-bookmark-name = Name des Lesezeichens
     .w-address = Adresse

@@ -1092,11 +1092,8 @@ pub(crate) mod cases {
             assert!(!serde_json::to_string(&history).unwrap().contains("Vienna"));
         }
         let view = b.view("page_activity", vec![Value::resource(&b.opened)]);
-        assert_eq!(
-            row_secondary(&view, "fill"),
-            "writer · Studio · textbox City"
-        );
-        assert_eq!(row_secondary(&view, "click"), "helper · checkbox Terms");
+        assert_eq!(row_secondary(&view, "Filled in “City”"), "writer · Studio");
+        assert_eq!(row_secondary(&view, "Clicked “Terms”"), "helper");
     }
 
     #[test]
@@ -1205,7 +1202,60 @@ pub(crate) mod cases {
         ] {
             assert!(!steps.to_string().contains(hidden), "{steps}");
         }
+        let view = b.view("page_activity", vec![Value::resource(&b.opened)]);
+        assert_eq!(
+            row_secondary(&view, "Couldn’t fill in a sensitive field"),
+            "me"
+        );
         assert!(!b.rt.readers_admit(&person("someone else"), &b.opened));
+    }
+
+    #[test]
+    fn page_activity_names_actions_without_showing_secrets_addresses_or_engine_details() {
+        let b = Browser::new();
+        for (seq, operation, ok, secret, role, name) in [
+            (1, "fill", true, true, "textbox", "secret value"),
+            (
+                2,
+                "click",
+                true,
+                false,
+                "link",
+                "https://private.example/path",
+            ),
+            (3, "click", false, false, "button", "Continue"),
+            (4, "future_operation", true, false, "internal_role", ""),
+            (5, "future_operation", false, false, "", ""),
+        ] {
+            let request = json!({"op":operation,"text":"entered value"});
+            b.page_answer(
+                &me(),
+                "ask_page",
+                &[("request", Value::text(request.to_string()))],
+                json!({"ok":ok,"actor":"me","record":{"seq":seq},"entry":{
+                    "seq":seq, "time_ms":1_780_000_000_000_i64 + seq, "actor":"me",
+                    "operation":operation, "ok":ok, "secret":secret,
+                    "target":{"name":name,"role":role}, "message":"internal diagnostic",
+                    "to_url":"https://private.example/result", "text":"entered value"
+                }}),
+            );
+        }
+        let view = b.view("page_activity", vec![Value::resource(&b.opened)]);
+        let rows = of_kind(view.tree(), "ui.ListRow");
+        let titles: Vec<_> = rows.iter().map(|row| text_prop(row, "title")).collect();
+        assert_eq!(
+            titles,
+            [
+                "Filled in a sensitive field",
+                "Clicked a link",
+                "Couldn’t click “Continue”",
+                "Page action completed",
+                "Page action failed",
+            ]
+        );
+        for row in rows {
+            assert_eq!(text_prop(row, "secondary"), "me");
+        }
     }
 
     #[test]
