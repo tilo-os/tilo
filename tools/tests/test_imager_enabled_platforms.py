@@ -2,6 +2,7 @@
 installed before anything is published, and the real release check refuses an
 incomplete, corrupt or (on a tag) unsigned set."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -55,6 +56,52 @@ def verify(directory, ref=""):
 
 
 class InstallerRelease(unittest.TestCase):
+    def test_install_and_package_share_a_disk_and_both_gate_the_bundle(self):
+        found = checks()
+        for arch in ARCHES:
+            disk = f"medium/disk-{arch}"
+            package = f"medium/imager-{arch}"
+            cycle = f"medium/cycle-{arch}"
+            self.assertIn(f"medium/target-{arch}", found[disk]["needs"])
+            self.assertIn(disk, found[package]["needs"])
+            self.assertIn(disk, found[cycle]["needs"])
+            self.assertNotIn(package, found[cycle]["needs"])
+            gates = found[f"publish-internal-bundle-{arch}"]["needs"]
+            self.assertIn(package, gates)
+            self.assertIn("release/internal-cycle-x86_64", gates)
+            for other in ARCHES:
+                self.assertIn(f"medium/cycle-{other}", gates)
+
+    def test_packaging_refuses_a_substituted_disk_or_hardware_record(self):
+        arch = os.uname().machine
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            disk = root / "disk.qcow2"
+            hardware = root / "disk.qcow2.hardware.json"
+            source = {
+                "architecture": arch,
+                "source_image_digest": "sha256:" + "a" * 64,
+                "medium_file": disk.name,
+                "medium_sha256": hashlib.sha256(b"original").hexdigest(),
+                "media_provenance_sha256": hashlib.sha256(b"record").hexdigest(),
+            }
+            (root / "source.json").write_text(json.dumps(source))
+            for replaced in (disk, hardware):
+                with self.subTest(file=replaced.name):
+                    disk.write_bytes(b"original")
+                    hardware.write_bytes(b"record")
+                    replaced.write_bytes(b"substitute")
+                    # A checksum regenerated after substitution cannot override provenance.
+                    digest = hashlib.sha256(disk.read_bytes()).hexdigest()
+                    (root / "disk.qcow2.sha256").write_text(f"{digest}  disk.qcow2\n")
+                    result = subprocess.run(
+                        ["bash", ROOT / "tools/ci/publish/installer-release-medium.sh",
+                         "--package", arch, root, root / "package"],
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("source.json does not match", result.stderr)
+
     def test_every_platform_is_built_and_installed_before_a_tag_publishes(self):
         found = checks()
         for arch in ARCHES:

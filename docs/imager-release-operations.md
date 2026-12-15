@@ -14,7 +14,10 @@ built, packaged and started on a machine that did not build it:
 | Windows x86-64, ARM64 | `build/windows-{arch}`, `package/windows-{arch}`: portable `.exe`, `.zip`, setup `.exe` | `wine/windows-x86_64-install` |
 | macOS Apple silicon, Intel | `package/macos-{arch}`: `.zip`, `.dmg` (Intel cross-built on Apple silicon) | `install/macos-{arch}` (Intel under Rosetta) |
 
-`medium/imager-{arch}` builds the installer medium the downloads write.
+`medium/disk-{arch}` builds and verifies the bootable installer disk.
+`medium/cycle-{arch}` boots that disk directly. In parallel,
+`medium/imager-{arch}` packages the same bytes as the download and USB-free
+bundle. The cycle can run by itself while working on first login.
 `release-assets/imager` gathers all of them into the release a person downloads
 and checks it is complete, with every checksum
 (`tools/ci/imager-release/assets.sh`). On main that is a dry run: it produces
@@ -26,7 +29,8 @@ bisects it.
 Run `t test medium/preflight-aarch64 medium/preflight-x86_64` or name just
 the architecture you need. Each check uses the same KVM sandbox, QEMU image,
 OCR data, native profile encoder and foreign EFI fixtures as the full cycle.
-It writes a setup profile to a disposable overlay and reads it back.
+It copies the firmware variables into the VM runtime directory, then writes
+a setup profile to a disposable overlay and reads it back.
 It needs neither an OS build nor a production signing key.
 
 The first run builds the worker image from the pinned Fedora release.
@@ -56,7 +60,8 @@ testing is possible. The release catalogue refuses these builds before signing.
    before saving the offline transport. A missing signature or a failed fetch
    stops assembly. Both the raw image and USB-free bundle come from the same
    disk with that transport and a sealed copy of its expected identity.
-3. Run `t test medium/cycle-aarch64 medium/cycle-x86_64`. Check encrypted
+3. Run `t test medium/cycle-aarch64 medium/cycle-x86_64 medium/imager-aarch64 medium/imager-x86_64`.
+   Check encrypted
    erase, prepared partitions and guided installation beside another OS.
    In the erase cycle, interrupt setup at identity backup. Unlock the disk,
    sign in and check that the backup choice resumes. Choose **Later** and,

@@ -2,7 +2,11 @@
 # The live installer medium a release publishes, from an OS release image this
 # tree composed, with its internal bundle and the release payload beside it.
 #
-#   installer-release-medium.sh ARCH IMAGE_DIR OUT [SELECTION_DIR]
+#   installer-release-medium.sh [--disk] ARCH IMAGE_DIR OUT [SELECTION_DIR]
+#   installer-release-medium.sh --package ARCH DISK_DIR OUT
+#
+# --disk stops at the verified live disk so its VM cycle can start while
+# --package prepares the download and internal bundle from the same bytes.
 #
 # IMAGE_DIR is an OS image build left: the OCI layout `oci/` and the digest that names it
 # (os/image/build-layer.sh compose). The medium itself is tools/ci/publish/installer-medium.sh's,
@@ -33,16 +37,15 @@ set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 cd "$repo_root"
 
+mode=all
+case ${1:-} in
+  --disk|--package) mode=${1#--}; shift ;;
+esac
 arch=${1:?usage: installer-release-medium.sh ARCH IMAGE_DIR OUT [SELECTION_DIR]}
 in=${2:?}
 out=${3:?}
 case $arch in x86_64|aarch64) ;; *) die "unknown architecture: $arch" ;; esac
 [[ $(uname -m) == "$arch" ]] || die "the $arch medium builds natively, not on $(uname -m)"
-[[ -f $in/oci/index.json ]] || die "$in holds no OS image layout (oci/)"
-[[ -f $in/digest ]] || die "$in names no image (digest)"
-source_digest=$(tr -d '[:space:]' < "$in/digest")
-[[ $source_digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "$in/digest does not name an image: $source_digest"
-
 # A tag run builds the release it names; any other run builds a dry run whose payload names no
 # release that could be published, and which every producer and verifier still reads.
 case ${T_REF:-} in
@@ -54,31 +57,59 @@ version=${TILO_INSTALLER_VERSION:-$default_version}
 channel=${TILO_INSTALLER_CHANNEL:-stable}
 [[ $release_tag =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || die "release tag is not a release identity: $release_tag"
 
-unset TILO_INSTALLER_RELEASE_TARGET_DIR
-if [[ -n ${4:-} ]]; then
-  TILO_INSTALLER_RELEASE_TARGET_DIR=$(python3 -I tools/ci/publish/installer_target.py select "$4" --arch "$arch")
-  export TILO_INSTALLER_RELEASE_TARGET_DIR
+if [[ $mode == package ]]; then
+  [[ $# == 3 && -z ${TILO_INSTALLER_TARGET_OCI:-} ]] || die 'package takes only a prepared release disk'
+  [[ -d $in && -f $in/source.json && ! -L $in/source.json ]] || die 'missing disk source record'
+  case "$(realpath -m "$in")/" in
+    "$(realpath -m "$out")/"*) die 'the package output must not contain its input' ;;
+  esac
+  source_digest=$(jq -er '.source_image_digest | select(test("^sha256:[0-9a-f]{64}$"))' "$in/source.json")
+  rm -rf "$out"
+  mkdir -p "$out"
+  for file in disk.qcow2 disk.qcow2.sha256 disk.qcow2.hardware.json source.json; do
+    [[ -f $in/$file && -s $in/$file && ! -L $in/$file ]] || die "missing regular file $file"
+    cp --reflink=auto "$in/$file" "$out/$file"
+  done
+  modprobe loop 2>/dev/null || true
+else
+  [[ -f $in/oci/index.json ]] || die "$in holds no OS image layout (oci/)"
+  [[ -f $in/digest ]] || die "$in names no image (digest)"
+  source_digest=$(tr -d '[:space:]' < "$in/digest")
+  [[ $source_digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "$in/digest does not name an image: $source_digest"
+
+  unset TILO_INSTALLER_RELEASE_TARGET_DIR
+  if [[ -n ${4:-} ]]; then
+    TILO_INSTALLER_RELEASE_TARGET_DIR=$(python3 -I tools/ci/publish/installer_target.py select "$4" --arch "$arch")
+    export TILO_INSTALLER_RELEASE_TARGET_DIR
+  fi
+
+  rm -rf "$out"
+  mkdir -p "$out"
+
+  # A medium only this run's own steps and the cycle's guest read: uncompressed, and with the
+  # Btrfs live root the internal bundle's export shrinks.
+  export TILO_INSTALLER_ROOTFS=btrfs TILO_QCOW2_COMPRESS=0
+  started=$SECONDS
+  bash tools/ci/publish/installer-medium.sh "$arch" "$in" "$out" \
+    || die "the $arch installer medium did not build"
+  printf 'TILO_INSTALLER_MEDIUM_TIMING phase=medium seconds=%s\n' "$((SECONDS - started))"
 fi
-
-rm -rf "$out"
-mkdir -p "$out"
-
-# A medium only this run's own steps and the cycle's guest read: uncompressed, and with the
-# Btrfs live root the internal bundle's export shrinks.
-export TILO_INSTALLER_ROOTFS=btrfs TILO_QCOW2_COMPRESS=0
-started=$SECONDS
-bash tools/ci/publish/installer-medium.sh "$arch" "$in" "$out" \
-  || die "the $arch installer medium did not build"
-printf 'TILO_INSTALLER_MEDIUM_TIMING phase=medium seconds=%s\n' "$((SECONDS - started))"
 
 [[ -s $out/disk.qcow2 ]] || die "no installer medium was written"
 [[ -f $out/disk.qcow2.hardware.json ]] || die "the medium carries no media provenance"
 medium_sha=$(sha256sum "$out/disk.qcow2" | awk '{print $1}')
 [[ $(awk '{print $1}' "$out/disk.qcow2.sha256") == "$medium_sha" ]] \
   || die "the medium's own checksum does not name its bytes"
-source_image=$(jq -er '.source_image_digest' "$out/source.json")
-[[ $source_image == "$source_digest" ]] \
-  || die "source.json names $source_image, not the image the medium was made from"
+jq -e --arg arch "$arch" --arg digest "$source_digest" --arg disk "$medium_sha" \
+  --arg hardware "$(sha256sum "$out/disk.qcow2.hardware.json" | awk '{print $1}')" '
+  .architecture == $arch and .source_image_digest == $digest and
+  .medium_file == "disk.qcow2" and .medium_sha256 == $disk and
+  .media_provenance_sha256 == $hardware' "$out/source.json" >/dev/null \
+  || die "source.json does not match the $arch image, disk or hardware record"
+if [[ $mode == disk ]]; then
+  printf 'verified the %s installer disk from %s\n' "$arch" "$source_digest"
+  exit 0
+fi
 
 if [ -n "${TILO_INSTALLER_TARGET_OCI:-}" ]; then
   # A preloaded target's medium is written to a disk by the Windows host; the raw payload and

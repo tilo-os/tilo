@@ -14,9 +14,19 @@ tesseract --list-langs | grep -Fx eng >/dev/null
 "$TILO_VM_BIN" --help >/dev/null
 export TILO_INSTALLER_CYCLE_STORAGE=/var/tmp/tilo-installer-cycle-$$
 [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+# t mounts a 16 MiB /run. The ARM firmware variables alone occupy 64 MiB.
+# Keep the directory private and short enough for the longest QMP socket.
+work=$(mktemp -d /var/tmp/vm.XXXXXXXX)
+trap 'rm -rf -- "$work"' EXIT
+export XDG_RUNTIME_DIR=$work
 if [[ $1 == --preflight ]]; then
-  work=$(mktemp -d /var/tmp/installer-host.XXXXXXXX)
-  trap 'rm -rf -- "$work"' EXIT
+  case $(uname -m) in
+    aarch64) vars=/usr/share/edk2/aarch64/vars-template-pflash.raw ;;
+    x86_64) vars=/usr/share/edk2/ovmf/OVMF_VARS_4M.qcow2 ;;
+  esac
+  # Write every byte, even where a sparse copy would fit a smaller mount.
+  cp --sparse=never --reflink=never "$vars" "$XDG_RUNTIME_DIR/vars.img"
+  cmp "$vars" "$XDG_RUNTIME_DIR/vars.img"
   # Exercise the same evidence filter as both installed-system tests.
   out="$work/evidence"
   mkdir "$out"
@@ -32,4 +42,4 @@ if [[ $1 == --preflight ]]; then
   exit 0
 fi
 printf 'Installer host ready in %ss on %s\n' "$SECONDS" "$(uname -m)"
-exec "$@"
+"$@"

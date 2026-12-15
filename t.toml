@@ -6972,14 +6972,31 @@ arch = ["x86_64", "aarch64"]
 # The medium carries no release signature: signing its boot artifacts is the release signer's
 # step, on the protected tag it runs on.
 [[check]]
-name = "medium/imager-{arch}"
+name = "medium/disk-{arch}"
 # Pinned: it runs in the OS assembler image, which carries the install's tools, and the disk
 # step installs from container storage, so it pulls no image.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash tools/ci/publish/installer-release-medium.sh {arch} /target/os/{arch}/release-image /target/imager-medium/{arch} /target/imager-target/{arch}"
+run = "bash tools/ci/publish/installer-release-medium.sh --disk {arch} /target/os/{arch}/release-image /target/imager-disk/{arch} /target/imager-target/{arch}"
 needs = ["medium/target-{arch}", "signing-tools", "os-release-image-{arch}", "bootc-alongside-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_GITHUB_ASSET_CACHE = "/target/signing-tools", TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/{arch}/bootc" }
+requires = ["arch={arch}", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/imager-disk/{arch}/**"]
+timeout_secs = 14400
+heavy = true
+default = false
+on = ["dispatch"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+# The VM reads the same disk as the packaging job. Only publication and
+# USB-free staging need the compressed download or exported bundle.
+[[check]]
+name = "medium/imager-{arch}"
+run = "bash tools/ci/publish/installer-release-medium.sh --package {arch} /target/imager-disk/{arch} /target/imager-medium/{arch}"
+needs = ["medium/disk-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/imager-medium/{arch}/**"]
@@ -7015,8 +7032,8 @@ arch = ["x86_64", "aarch64"]
 # modes also prove the foreign Windows and Linux partitions and their shared ESP are unchanged.
 [[check]]
 name = "medium/cycle-{arch}"
-run = "bash tools/ci/installer-cycle-host.sh bash tools/ci/installer-release-cycle.sh /target/imager-medium/{arch} /target/imager-medium-cycle/{arch}"
-needs = ["medium/imager-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}"]
+run = "bash tools/ci/installer-cycle-host.sh bash tools/ci/installer-release-cycle.sh /target/imager-disk/{arch} /target/imager-medium-cycle/{arch}"
+needs = ["medium/disk-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
