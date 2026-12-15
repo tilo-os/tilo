@@ -192,6 +192,8 @@ struct FnState {
     /// What the action call just checked answers, when it is an action a view applies: the type a
     /// handler's binding takes ([`Checker::handler_block`]).
     last_action: Option<Ty>,
+    /// The call whose answer this handler binds, for effects used without a receiving action.
+    binding_answer: Option<Span>,
     /// The locals holding a record value — one built with its fields, read from text, or taken from
     /// a list of them — rather than a resource the store keeps: a write to one edits the value,
     /// never the store.
@@ -1919,7 +1921,9 @@ impl Checker<'_> {
                 continue;
             }
             self.st.last_action = None;
+            let outer = self.st.binding_answer.replace(value.span);
             let answer = self.expr(value, None);
+            self.st.binding_answer = outer;
             let declared = self.st.last_action.take();
             if answer.ty != Ty::Action {
                 let ty = answer.ty.clone();

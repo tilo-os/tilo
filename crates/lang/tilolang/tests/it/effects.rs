@@ -509,6 +509,27 @@ tilo_test_env::scenario! {
         assert_eq!(codes(one), Vec::<String>::new());
     }
 
+    phase a_form_can_hold_one_read_only_file_until_save;
+    {
+        let form = r#"view details() {
+    state draft: Option<File> = .none
+    ui.Button("Choose") {
+        on press: {
+            let picked = file.choose(accept: ["image/*"])
+            set(draft, picked)
+        }
+    }
+}
+"#;
+        assert_eq!(codes(form), Vec::<String>::new());
+        for call in ["file.choose(edit: true)", "file.choose_folder()"] {
+            let invalid = form.replace(r#"file.choose(accept: ["image/*"])"#, call);
+            assert!(codes(&invalid).iter().any(|code| code == "E022"));
+        }
+        let discarded = "view details() { ui.Button(\"Choose\") { on press: file.choose() } }";
+        assert!(codes(discarded).iter().any(|code| code == "E022"));
+    }
+
     phase a_parameter_a_chooser_cannot_fill_says_so;
     {
         let text = "type N {\n    t: Text\n}\naction take(n: N, words: List<Text>) {\n    n.t = \"{words.len()}\"\n}\nview look(n: N) {\n    stack {\n        ui.Button(\"Choose\") {\n            on press: file.choose(take(n))\n        }\n    }\n}\n";

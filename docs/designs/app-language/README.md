@@ -358,6 +358,10 @@ arriving rather than showing nothing.
 
 `file.choose(a, accept: [...], then: c)` asks the person for files and runs `a` with what they
 chose: the one file the next parameter takes, or every file when it is a `List<File>`.
+A handler can also bind `let picked = file.choose(accept: ["image/*"])` to preview one file
+before saving a form. The answer is an `Option<File>`. Dismissing the chooser gives `.none`.
+A refusal fails the press and leaves the form alone. This form only asks for read access.
+
 `file.choose_folder(a, accept: [...], then: c)` asks for a folder and runs `a` with the files it
 holds, each with the path it stands at inside it (`file.path`); `file.path` is that path, or the
 reference the chooser answered for a file chosen alone — the name that opens or saves it back —

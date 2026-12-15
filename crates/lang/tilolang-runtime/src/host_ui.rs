@@ -572,7 +572,8 @@ impl Core {
     /// address, so history, replay and undo carry it.
     fn act_choose(&self, a: &Args<'_>, action_name: &str) -> HResult<Option<Wasm>> {
         let action = self.val(a.h(0)?)?;
-        if !matches!(action, Value::Action(_)) {
+        let answers_file = action_name == CHOOSE_ACTION && matches!(action, Value::Opt(None));
+        if !answers_file && !matches!(action, Value::Action(_)) {
             return trap(format!(
                 "`file.choose` takes the action it runs, not {}",
                 action.kind_name()

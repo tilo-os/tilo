@@ -2280,6 +2280,22 @@ impl Checker<'_> {
                 }
             }
         }
+        // A form can hold the picked file until Save. The answer is optional
+        // because closing the chooser leaves the form open.
+        if choosing
+            && !folder
+            && !edit
+            && action.is_none()
+            && then.is_none()
+            && self.st.binding_answer == Some(span)
+        {
+            action = Some(Ex::host(
+                Imp::NoneV,
+                Vec::new(),
+                Ty::Option(Box::new(Ty::Action)),
+            ));
+            self.st.last_action = Some(Ty::Option(Box::new(Ty::File)));
+        }
         let Some(action) = action else {
             self.err(
                 "E022",

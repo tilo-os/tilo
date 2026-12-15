@@ -1801,9 +1801,12 @@ impl ViewInstance {
         edit: bool,
     ) -> Result<InvokeOutcome, RuntimeError> {
         let (next, accept, then) = match aref.args.as_slice() {
-            [Value::Action(next), Value::List(accept)] => (next, accept, None),
+            [Value::Action(next), Value::List(accept)] => (Some(next), accept, None),
             [Value::Action(next), Value::List(accept), Value::Opt(after)] => {
-                (next, accept, after.as_deref())
+                (Some(next), accept, after.as_deref())
+            }
+            [Value::Opt(None), Value::List(accept), Value::Opt(None)] if !folder && !edit => {
+                (None, accept, None)
             }
             _ => return Err(RuntimeError::BadArgs("a malformed `file.choose`".into())),
         };
@@ -1836,9 +1839,13 @@ impl ViewInstance {
                 };
                 match chosen_files_value(chosen, many, &accept)? {
                     Some(value) => value,
+                    None if next.is_none() => return Ok(InvokeOutcome::Done(Value::none())),
                     None => return self.chooser_answered(then, true, ""),
                 }
             }
+        };
+        let Some(next) = next else {
+            return Ok(InvokeOutcome::Done(Value::some(filled_value)));
         };
         let filled = ActionRef {
             args: next
@@ -1856,40 +1863,44 @@ impl ViewInstance {
     /// device's chooser answers.
     fn chooser_asked(
         &self,
-        next: &ActionRef,
+        next: Option<&ActionRef>,
         folder: bool,
         edit: bool,
         accept: &[String],
     ) -> Result<(Filled, crate::blob::FileRequest), RuntimeError> {
-        let Some(package) = self.core.registry.borrow().action_package(&next.action) else {
-            return Err(RuntimeError::NotFound(format!("action {}", next.action)));
-        };
-        let Some(action) = package.action(&next.action) else {
-            return Err(RuntimeError::NotFound(format!("action {}", next.action)));
-        };
-        let next_param = action.params.get(next.args.len());
-        let fills =
-            next_param.and_then(|param| crate::meta::parse_ty(&param.ty, &package.meta.app).ok());
-        let filled = match (folder, fills) {
-            (false, Some(Ty::File)) => Filled::One,
-            (_, Some(Ty::List(inner))) if inner.as_ref() == &Ty::File => Filled::Many,
-            (true, Some(Ty::Text)) => Filled::Folder,
-            _ => {
-                return Err(RuntimeError::BadArgs(format!(
-                    "`{}` has no {} parameter next: {}",
-                    crate::platform::label_of(action),
-                    if folder { "folder" } else { "file" },
-                    if folder {
-                        "`file.choose_folder` fills a `Text` with the folder the person chose, \
+        let (filled, label) = if let Some(next) = next {
+            let Some(package) = self.core.registry.borrow().action_package(&next.action) else {
+                return Err(RuntimeError::NotFound(format!("action {}", next.action)));
+            };
+            let Some(action) = package.action(&next.action) else {
+                return Err(RuntimeError::NotFound(format!("action {}", next.action)));
+            };
+            let next_param = action.params.get(next.args.len());
+            let fills = next_param
+                .and_then(|param| crate::meta::parse_ty(&param.ty, &package.meta.app).ok());
+            let filled = match (folder, fills) {
+                (false, Some(Ty::File)) => Filled::One,
+                (_, Some(Ty::List(inner))) if inner.as_ref() == &Ty::File => Filled::Many,
+                (true, Some(Ty::Text)) => Filled::Folder,
+                _ => {
+                    return Err(RuntimeError::BadArgs(format!(
+                        "`{}` has no {} parameter next: {}",
+                        crate::platform::label_of(action),
+                        if folder { "folder" } else { "file" },
+                        if folder {
+                            "`file.choose_folder` fills a `Text` with the folder the person chose, \
                          or a `List<File>` with the files it holds"
-                    } else {
-                        "a file fills the parameter it stands for"
-                    }
-                )));
-            }
+                        } else {
+                            "a file fills the parameter it stands for"
+                        }
+                    )));
+                }
+            };
+            (filled, crate::platform::label_of(action))
+        } else {
+            (Filled::One, "Choose a file".to_owned())
         };
         let many = matches!(filled, Filled::Many);
-        let label = crate::platform::label_of(action);
         let request = crate::blob::FileRequest {
             title: if folder {
                 format!("Choose a folder for {label}")
