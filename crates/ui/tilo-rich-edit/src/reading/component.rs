@@ -17,6 +17,7 @@ use tilo_ui_base::{widget::TaffyTreeExt as _, widget::Widget};
 use ui::ColorCompat as _;
 
 mod swipe;
+mod visible;
 use swipe::Gesture;
 
 use super::from_rich;
@@ -653,33 +654,15 @@ impl Reading {
     /// The word under `point`, as a band: presses and drags select whole words.
     fn word_at(&self, point: vello::kurbo::Point) -> Option<Band> {
         let laid = self.laid.as_ref()?;
-        let content = self.text_rect(laid);
-        if !content.contains(point) {
-            return None;
-        }
-        let mut page = self.first_page();
-        let mut x = point.x - content.x0;
-        if self.mode == ReadingMode::TwoUp && x >= content.width() / 2.0 {
-            page += 1;
-            x -= content.width() / 2.0 + 24.0;
-        }
-        let start = *laid.layout.pages.get(page)?;
-        let y = point.y - content.y0 + f64::from(start + self.offset(laid));
-        let b = laid
-            .layout
-            .blocks
-            .iter()
-            .find(|block| y >= f64::from(block.top) && y < f64::from(block.bottom))?;
-        let line = b
-            .lines
-            .iter()
-            .find(|line| y >= f64::from(line.y) && y < f64::from(line.y + b.line_height))?;
-        let x = x - f64::from(b.indent);
-        let chars = line
-            .runs
-            .iter()
-            .find(|run| x >= f64::from(run.x) && x < f64::from(run.x + run.width))?
-            .char_start;
+        let window = self
+            .windows(laid)
+            .find(|window| window.rect.contains(point))?;
+        let (b, chars) = window.blocks(&laid.layout).iter().find_map(|block| {
+            window
+                .runs(block)
+                .find(|(_, rect)| rect.contains(point))
+                .map(|(run, _)| (block, run.char_start))
+        })?;
         let text = &b.text;
         let mut from = chars.min(text.chars().count());
         let mut to = from;
@@ -746,67 +729,6 @@ impl Reading {
     /// The flow's vertical offset in the page box for the mode and place shown.
     fn scroll_extent(&self, laid: &Laid) -> f64 {
         (f64::from(laid.layout.total_height) - self.content_rect().height()).max(0.0)
-    }
-
-    /// Expose the same lines as the painter, including the second column of a
-    /// spread. A block crossing the gutter has a separate target on each page.
-    fn visible_blocks<'a>(&self, laid: &'a Laid) -> impl Iterator<Item = (&'a LaidBlock, Rect)> {
-        let content = self.text_rect(laid);
-        let first = self.first_page();
-        let columns = if self.mode == ReadingMode::TwoUp {
-            2
-        } else {
-            1
-        };
-        let offset = self.offset(laid);
-        laid.layout
-            .pages
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(columns)
-            .flat_map(move |(page, top)| {
-                let origin = content.y0 - f64::from(top + offset);
-                let left = if page == first {
-                    content.x0
-                } else {
-                    content.center().x + 24.0
-                };
-                let end = laid
-                    .layout
-                    .pages
-                    .get(page + 1)
-                    .copied()
-                    .unwrap_or(f32::INFINITY);
-                laid.layout.blocks.iter().filter_map(move |block| {
-                    if block.bottom <= top + offset
-                        || block.top >= end
-                        || block.text.trim().is_empty()
-                    {
-                        return None;
-                    }
-                    let x = left + f64::from(block.indent);
-                    let mut bounds: Option<Rect> = None;
-                    for line in &block.lines {
-                        let y = origin + f64::from(line.y);
-                        let bottom = y + f64::from(block.line_height);
-                        if line.y < *top || line.y >= end || y >= content.y1 || bottom <= content.y0
-                        {
-                            continue;
-                        }
-                        for run in &line.runs {
-                            let rect = Rect::new(
-                                x + f64::from(run.x),
-                                y,
-                                x + f64::from(run.x + run.width),
-                                bottom,
-                            );
-                            bounds = Some(bounds.map_or(rect, |prior| prior.union(rect)));
-                        }
-                    }
-                    bounds.map(|rect| (block, rect.intersect(content)))
-                })
-            })
     }
 
     fn offset(&self, laid: &Laid) -> f32 {
@@ -1020,67 +942,25 @@ impl Reading {
                 &Rect::new(-2.5, -2.5, 2.5, 2.5),
             );
         }
-        match self.mode {
-            ReadingMode::TwoUp => {
-                let x = content.center().x;
-                scene.stroke(
-                    &vello::kurbo::Stroke::new(1.0),
-                    posed,
-                    paint.ink.with_alpha(0.13),
-                    None,
-                    &vello::kurbo::Line::new((x, content.y0), (x, content.y1)),
-                );
-                let gap = 24.0;
-                let half = content.width() / 2.0;
-                for (side, page) in [(0.0, start), (half + gap, start + 1)] {
-                    let rect = Rect::new(
-                        content.x0 + side,
-                        content.y0,
-                        content.x0 + side + half - gap,
-                        content.y1,
-                    );
-                    draw_blocks(
-                        scene,
-                        posed,
-                        text,
-                        &laid.layout,
-                        page,
-                        &PagePaint {
-                            rect,
-                            paper: None,
-                            ink: paint.ink,
-                            ink_dim: paint.ink_dim,
-                            base_family: paint.face,
-                            marks: paint.bands,
-                            offset: 0.0,
-                        },
-                    );
-                }
-            }
-            ReadingMode::Paged => draw_blocks(
+        if self.mode == ReadingMode::TwoUp {
+            let x = content.center().x;
+            scene.stroke(
+                &vello::kurbo::Stroke::new(1.0),
+                posed,
+                paint.ink.with_alpha(0.13),
+                None,
+                &vello::kurbo::Line::new((x, content.y0), (x, content.y1)),
+            );
+        }
+        for (page, rect) in self.columns(laid, start) {
+            draw_blocks(
                 scene,
                 posed,
                 text,
                 &laid.layout,
-                start,
+                page,
                 &PagePaint {
-                    rect: content,
-                    paper: None,
-                    ink: paint.ink,
-                    ink_dim: paint.ink_dim,
-                    base_family: paint.face,
-                    marks: paint.bands,
-                    offset: 0.0,
-                },
-            ),
-            ReadingMode::Continuous => draw_blocks(
-                scene,
-                posed,
-                text,
-                &laid.layout,
-                usize::MAX,
-                &PagePaint {
-                    rect: content,
+                    rect,
                     paper: None,
                     ink: paint.ink,
                     ink_dim: paint.ink_dim,
@@ -1088,7 +968,7 @@ impl Reading {
                     marks: paint.bands,
                     offset: self.offset(laid),
                 },
-            ),
+            );
         }
         if layered {
             scene.pop_layer();
@@ -1513,26 +1393,7 @@ impl Widget for Reading {
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         let laid = self.laid.as_ref()?;
-        let shown: Vec<_> = self.visible_blocks(laid).collect();
-        let words: Vec<&str> = shown.iter().map(|(block, _)| block.text.as_str()).collect();
-        // The page reads as a document of its paragraphs, each a line a reader meets in order,
-        // as the page sets them.
-        let mut node = tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Document)
-            .with_name(words.join("\n"));
-        node.children = shown
-            .iter()
-            .map(|(block, bounds)| {
-                let role = match block.kind {
-                    LayoutKind::Heading => tilo_ui_base::a11y::Role::Heading { level: block.level },
-                    LayoutKind::Separator => tilo_ui_base::a11y::Role::StaticText,
-                    _ => tilo_ui_base::a11y::Role::Paragraph,
-                };
-                tilo_ui_base::a11y::AccessNode::new(role)
-                    .with_name(block.text.clone())
-                    .with_bounds(*bounds)
-            })
-            .collect();
-        Some(node)
+        Some(self.document(laid))
     }
 
     /// Where each block the page shows stands, in the window: what a caller presses to mark a
@@ -1542,7 +1403,7 @@ impl Widget for Reading {
         let laid = self.laid.as_ref()?;
         self.visible_blocks(laid)
             .nth(*path.first()?)
-            .map(|(_, rect)| rect)
+            .map(|fragment| fragment.bounds)
     }
 }
 
@@ -1569,6 +1430,7 @@ fn mark_range(entry: &str) -> Option<(usize, usize, usize, Color)> {
 #[cfg(test)]
 mod tests {
     mod gestures;
+    mod visible;
     use tilo_ui_base::{component::Fired, component::Intent};
     use tilo_ui_controls::testing::dispatch;
     use tilo_ui_graph::rich::{Block as WireBlock, RichText};

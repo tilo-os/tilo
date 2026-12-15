@@ -12,7 +12,7 @@ use vello::kurbo::Affine;
 use vello::kurbo::{Line, Point, Rect, Stroke};
 use vello::peniko::{BlendMode, Color, Fill};
 
-use super::layout::{ChapterLayout, LaidBlock, LayoutKind};
+use super::layout::{ChapterLayout, LaidBlock, LaidLine, LayoutKind, LineRun};
 
 /// How a page is painted: where, in what ink, and which passages are marked.
 pub struct PagePaint<'a> {
@@ -33,6 +33,88 @@ pub struct PagePaint<'a> {
     pub offset: f32,
 }
 
+/// A page owns lines starting before the next page break. A scrolled
+/// viewport also includes the partially visible line above its top edge.
+pub(super) struct PageWindow {
+    pub rect: Rect,
+    start: f32,
+    end: f32,
+    offset: f32,
+}
+
+impl PageWindow {
+    pub fn new(layout: &ChapterLayout, page: usize, rect: Rect, offset: f32) -> Option<Self> {
+        let (start, end) = if page == usize::MAX {
+            (0.0, layout.total_height)
+        } else {
+            (
+                *layout.pages.get(page)?,
+                layout
+                    .pages
+                    .get(page + 1)
+                    .copied()
+                    .unwrap_or(layout.total_height),
+            )
+        };
+        Some(Self {
+            rect,
+            start,
+            end,
+            offset,
+        })
+    }
+
+    fn y(&self, flow: f32) -> f64 {
+        self.rect.y0 + f64::from(flow - self.start) - f64::from(self.offset)
+    }
+
+    fn before_bottom(&self, top: f32) -> bool {
+        top < self.end && self.y(top) < self.rect.y1
+    }
+
+    pub fn blocks<'a>(&self, layout: &'a ChapterLayout) -> &'a [LaidBlock] {
+        let blocks = &layout.blocks;
+        let first = blocks.partition_point(|b| self.y(b.bottom) <= self.rect.y0);
+        let rest = &blocks[first..];
+        &rest[..rest.partition_point(|b| self.before_bottom(b.top))]
+    }
+
+    pub fn lines<'a>(&self, block: &'a LaidBlock) -> &'a [LaidLine] {
+        let first = block.lines.partition_point(|line| {
+            line.y < self.start || self.y(line.y) + f64::from(block.line_height) <= self.rect.y0
+        });
+        let rest = &block.lines[first..];
+        &rest[..rest.partition_point(|line| self.before_bottom(line.y))]
+    }
+
+    pub fn runs<'a>(&self, block: &'a LaidBlock) -> impl Iterator<Item = (&'a LineRun, Rect)> {
+        let left = self.rect.x0 + f64::from(block.indent);
+        self.lines(block).iter().flat_map(move |line| {
+            let y = self.y(line.y);
+            line.runs.iter().filter_map(move |run| {
+                let x = left + f64::from(run.x);
+                let bounds = Rect::new(
+                    x,
+                    y,
+                    x + f64::from(run.width),
+                    y + f64::from(block.line_height),
+                )
+                .intersect(self.rect);
+                (bounds.area() > 0.0 && run.char_len > 0).then_some((run, bounds))
+            })
+        })
+    }
+
+    pub fn math_bounds(&self, block: &LaidBlock) -> Option<Rect> {
+        let math = block.math.as_ref()?;
+        let x = self.rect.x0 + f64::from(math.x);
+        let y = self.y(block.top + math.y_offset);
+        let rect =
+            Rect::new(x, y, x + math.layout.width, y + math.layout.height).intersect(self.rect);
+        (rect.area() > 0.0).then_some(rect)
+    }
+}
+
 /// Paint page `page` of `layout` into `paint.rect`; `usize::MAX` paints the flow from the top
 /// the paint's `offset` names, which is the continuous mode.
 pub fn draw_blocks(
@@ -43,27 +125,9 @@ pub fn draw_blocks(
     page: usize,
     paint: &PagePaint<'_>,
 ) {
-    let whole = page == usize::MAX;
-    if !whole && page >= layout.pages.len() {
-        // A spread's second page past the text's end: there is nothing to set there.
+    let Some(window) = PageWindow::new(layout, page, paint.rect, paint.offset) else {
         return;
-    }
-    let start = if whole {
-        0.0
-    } else {
-        layout.pages.get(page).copied().unwrap_or(0.0)
     };
-    let end = if whole {
-        layout.total_height
-    } else {
-        layout
-            .pages
-            .get(page.saturating_add(1))
-            .copied()
-            .unwrap_or(layout.total_height)
-    };
-    let shows = |top: f32, height: f32| top + height > start && top < end;
-
     if let Some(paper) = paint.paper {
         scene.fill(Fill::NonZero, transform, paper, None, &paint.rect);
     }
@@ -74,11 +138,8 @@ pub fn draw_blocks(
         transform,
         &paint.rect,
     );
-    let y = |flow: f32| paint.rect.y0 + f64::from(flow - start) - f64::from(paint.offset);
-    for block in &layout.blocks {
-        if !shows(block.top, block.bottom - block.top) {
-            continue;
-        }
+    let y = |flow| window.y(flow);
+    for block in window.blocks(layout) {
         if let Some(math) = &block.math {
             tilo_ui_math::draw_layout(
                 scene,
@@ -93,8 +154,8 @@ pub fn draw_blocks(
                 paint.ink,
             );
         }
-        draw_decoration(scene, transform, text, block, start, &y, paint);
-        draw_lines(scene, transform, text, block, start..end, &y, paint);
+        draw_decoration(scene, transform, text, block, window.start, &y, paint);
+        draw_lines(scene, transform, text, block, &window, paint);
     }
     scene.pop_layer();
 }
@@ -150,20 +211,11 @@ fn draw_lines(
     transform: Affine,
     text: &mut TextRenderer,
     block: &LaidBlock,
-    page: std::ops::Range<f32>,
-    y: &impl Fn(f32) -> f64,
+    window: &PageWindow,
     paint: &PagePaint<'_>,
 ) {
-    for line in &block.lines {
-        // A paragraph may continue on the next page. Clipping alone leaves
-        // a fragment of its next line visible in the bottom margin.
-        if line.y >= page.end {
-            break;
-        }
-        if line.y + block.line_height <= page.start {
-            continue;
-        }
-        let line_y = y(line.y);
+    for line in window.lines(block) {
+        let line_y = window.y(line.y);
         // The marks first, under the words they cover.
         for run in &line.runs {
             if run.char_len == 0 {
