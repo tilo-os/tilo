@@ -2668,11 +2668,11 @@ impl<C: Widget + 'static> Widget for ModalDialog<C> {
             if let Some(content) = self.host_content
                 && let Ok(mut style) = taffy.style(content).cloned()
             {
-                // The body stands the room above the answers, not the height of what it holds:
-                // a page taller than the sheet scrolls inside the body's box, so its box never
-                // runs under the answers.
-                style.size.height = taffy::Dimension::length(tilo_ui_base::num::f32_of_f64(cap));
-                style.max_size.height = style.size.height;
+                // Keep the content height the scroll view asked for. The available room
+                // is a ceiling, including on the first frame before the retained tree
+                // takes its limit from the scroll view itself.
+                style.max_size.height =
+                    taffy::Dimension::length(tilo_ui_base::num::f32_of_f64(cap));
                 let _ = taffy.set_style(content, style);
             }
             scroll.set_max_height(tilo_ui_base::num::f32_of_f64(cap));

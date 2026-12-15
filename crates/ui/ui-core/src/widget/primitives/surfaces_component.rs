@@ -124,7 +124,11 @@ impl DeclaredModal {
         let body = crate::widget::Scrollable::new_vertical()
             .fit_content_height()
             .with_child(Box::new(column(std::mem::take(&mut props.body))));
-        let mut dialog = ModalDialog::new(props.title.clone(), body).open(props.open);
+        // Use the same compact presentation as generated action forms. Short questions
+        // stay within thumb reach, and long forms still get the whole page.
+        let mut dialog = ModalDialog::new(props.title.clone(), body)
+            .with_foot_sheet()
+            .open(props.open);
         if let Some(icon) = props.icon {
             dialog = dialog.with_icon(icon);
         }
@@ -1710,6 +1714,43 @@ mod tests {
                 (reached - ends).abs() < 0.5,
                 "opened with {first} rows, holding {then}: the wheel stops at {reached} of {ends}"
             );
+        }
+    }
+
+    #[test]
+    fn a_short_declared_sheet_keeps_the_page_visible_on_a_phone() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = tilo_ui_base::theme::Theme::dark();
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        for count in [2, 30] {
+            let mut modal = DeclaredModal::new(ModalProps {
+                title: "Selected passage".into(),
+                open: true,
+                primary: Some("Highlight".into()),
+                secondary: Some("Dismiss".into()),
+                body: vec![rows(count)],
+                ..ModalProps::default()
+            });
+            let mut tree = taffy::TaffyTree::<()>::new();
+            let mut nodes = std::collections::HashMap::new();
+            let node = modal.build_layout(&mut tree, &theme, &mut nodes);
+            solve_in(
+                &mut modal,
+                &mut tree,
+                node,
+                &nodes,
+                &mut text,
+                (390.0, 844.0),
+            );
+            let dialog = modal.dialog();
+            let card = dialog.dialog_rect();
+            assert!((card.y1 - 844.0).abs() < 1.0, "{card:?}");
+            assert!(card.contains(dialog.primary_rect().center()));
+            if count == 2 {
+                assert!(card.y0 > 300.0, "{card:?}");
+            } else {
+                assert!(card.y0.abs() < 1.0, "{card:?}");
+            }
         }
     }
 
