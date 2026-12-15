@@ -109,11 +109,43 @@ pub(super) fn signed_by_request(
     Some(context)
 }
 
-/// `context` with the device the agent works from named on its invoker:
-/// `origin`, the device the host verified its agent session's connection
-/// came from, as the host's own record of the session keeps it. It follows
-/// [`host_set_invoker`], which discarded whatever device the envelope named,
-/// so an application is told of a device only by the host.
+/// A person's other device when they call into a window that keeps its page here.
+/// A call through an app may have shed the transport key, while its original
+/// admission still names it. The same person's other devices can be uncapped.
+/// An agent's connection has its own session provenance and key.
+pub(super) fn page_origin(
+    caller: Option<&tilo_actions::remote::Caller>,
+    origin: Option<&super::InvocationCaller>,
+    here: Option<[u8; 32]>,
+) -> Result<Option<tilo_actions::InvokerDevice>, &'static str> {
+    let caller = caller.ok_or("The page call has no admitted caller")?;
+    if !caller.acting().is_person() {
+        return Ok(None);
+    }
+    let certificate = origin.and_then(super::InvocationCaller::certificate);
+    let other = [
+        caller.device_public_key().copied(),
+        certificate.map(|cert| cert.device_public_key),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|key| Some(*key) != here)
+    .or_else(|| caller.forwarder().copied());
+    let Some(key) = other else {
+        return if caller.is_from_another_device() {
+            Err("The device that sent the page call could not be identified")
+        } else {
+            Ok(None)
+        };
+    };
+    let label = certificate
+        .filter(|cert| cert.device_public_key == key)
+        .map_or("", |cert| cert.device_label.as_str());
+    Ok(Some(tilo_actions::InvokerDevice::certified(key, label)))
+}
+
+/// Name the verified device of a person's page call or of an agent session.
+/// [`host_set_invoker`] has already discarded any device the envelope named.
 pub(super) fn working_from(
     mut context: Option<tilo_actions::ActionContext>,
     origin: Option<&tilo_actions::InvokerDevice>,

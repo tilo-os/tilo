@@ -574,11 +574,13 @@ fn asked_again(request: &InvokeRequest) -> InvokeRequest {
     }
 }
 
-/// A device-local page can be acted on directly or by a caller approved through another
-/// dispatch. Neither call is the handoff of an app's own waiting question.
-#[tokio::test]
-async fn a_page_prompt_guard_leaves_direct_and_approved_agent_calls_alone() {
-    let (state, person, mut page) = fixture_tagged(vec![tilo_actions::ATTENDED_TAG.to_owned()]);
+/// Publish one Browser action on the fixture's existing connection.
+fn browser_action(
+    state: &AppBrokerState,
+    kind: &str,
+    record: &str,
+    verb: &str,
+) -> impl Fn() -> InvokeRequest + use<> {
     let mut surface = state
         .published_surfaces()
         .into_iter()
@@ -587,15 +589,104 @@ async fn a_page_prompt_guard_leaves_direct_and_approved_agent_calls_alone() {
     surface.app_id = tilo_app_id::apps::BROWSER.to_owned();
     surface.route.app_id.clone_from(&surface.app_id);
     let action = surface.actions.first_mut().unwrap();
-    action.resource_kind = "tl.so.tilo.browser.Page".to_owned();
-    let address = tilo_actions::ActionAddress::new("tl:so.tilo.browser:page", "read_page");
+    action.resource_kind = format!("tl.so.tilo.browser.{kind}");
+    let address = tilo_actions::ActionAddress::new(format!("tl:so.tilo.browser:{record}"), verb);
     action.address = address.clone();
     state.replace_published_surfaces_for_test(vec![surface]);
-    let invoke = || {
+    move || {
         let mut call = request();
         call.target.address.clone_from(&address);
         call
-    };
+    }
+}
+
+/// The same person can act here or through another device. The whole window needs
+/// the distinction, even when the call addresses its root instead of the page.
+#[tokio::test]
+async fn a_page_window_receives_the_callers_verified_device() {
+    const HERE: [u8; 32] = [1; 32];
+    const THERE: [u8; 32] = [2; 32];
+    struct Device;
+    impl crate::certificate_authority::CertificateAuthority for Device {
+        fn authorize(
+            &self,
+            _: uuid::Uuid,
+            _: &tilo_user_identity::DeviceCert,
+        ) -> Result<(), String> {
+            Err("this fixture admits no new devices".into())
+        }
+
+        fn device(&self) -> Option<[u8; 32]> {
+            Some(HERE)
+        }
+    }
+
+    let (state, owner, mut window) = fixture();
+    state
+        .attach_certificate_authority(Some(Arc::new(Device)))
+        .unwrap();
+    let workspace = owner.workspace().unwrap();
+    let person = |device| Caller::authenticated([0xa1; 32], device).in_workspace(workspace);
+    let local = Caller::local_person("a1".repeat(32)).in_workspace(workspace);
+    for (kind, record, verb) in [("Page", "page", "read_page"), ("Browser", "root", "read")] {
+        let invoke = browser_action(&state, kind, record, verb);
+        for (caller, expected, supplied) in [
+            (local.clone(), None, false),
+            (person(HERE), None, true),
+            (person(THERE).from_another_device(), Some(THERE), false),
+            (person(THERE), Some(THERE), true),
+            (person(HERE).forwarded_by(THERE), Some(THERE), true),
+        ] {
+            assert!(!caller.is_foreign_device());
+            let mut request = invoke();
+            if supplied {
+                request.context = Some(
+                    tilo_actions::ActionContext::default()
+                        .with_invoker(
+                            tilo_actions::ActionInvoker::person("elsewhere").from_device(Some(
+                                tilo_actions::InvokerDevice::certified([3; 32], "Other"),
+                            )),
+                        )
+                        .carried_out_by(THERE),
+                );
+            }
+            state
+                .action_invoke(&caller, None, None, &request)
+                .await
+                .unwrap()
+                .unwrap();
+            let delivered = window.try_recv().unwrap();
+            let invoker =
+                tilo_actions::ActionInvoker::delivered(&delivered.actor, delivered.context());
+            assert_eq!(invoker.acting.direct_person(), owner.acting().person_id());
+            assert_eq!(
+                invoker.device.map(|device| device.id),
+                expected.map(hex::encode)
+            );
+            if supplied || expected.is_some() {
+                assert_eq!(
+                    delivered.context().unwrap().executing_device,
+                    Some(hex::encode(HERE))
+                );
+            } else {
+                assert!(delivered.context().is_none());
+            }
+        }
+        let unnamed = local.clone().from_another_device();
+        assert!(matches!(
+            state.action_invoke(&unnamed, None, None, &invoke()).await,
+            Some(Err(ActionCallError::Refused { .. }))
+        ));
+        assert!(window.try_recv().is_err());
+    }
+}
+
+/// A device-local page can be acted on directly or by a caller approved through another
+/// dispatch. Neither call is the handoff of an app's own waiting question.
+#[tokio::test]
+async fn a_page_prompt_guard_leaves_direct_and_approved_agent_calls_alone() {
+    let (state, person, mut page) = fixture_tagged(vec![tilo_actions::ATTENDED_TAG.to_owned()]);
+    let invoke = browser_action(&state, "Page", "page", "read_page");
     let direct = invoke();
     state
         .action_invoke(&person, None, None, &direct)

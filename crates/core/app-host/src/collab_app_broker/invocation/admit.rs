@@ -39,22 +39,35 @@ impl AppBrokerState {
         let owner = self.invocation_owner(origin.as_ref(), &offered.0.route.cluster_id, actor)?;
         owner.validate()?;
         let session = self.agent_session_of(caller, &offered.0.route.cluster_id);
+        // Use the installed package and the resolved action. A window can also
+        // answer about its page through the root, history and other resources.
+        let device_only =
+            super::super::app_asks::on_this_device(&offered.0.app_id, &offered.1.resource_kind);
+        let device = self
+            .certificate_authority
+            .get()
+            .and_then(|authority| authority.device());
+        let page_origin =
+            if device_only || tilo_desktop_model::window_share::page_window(&offered.0.app_id) {
+                invoker::page_origin(caller, origin.as_ref(), device)?
+            } else {
+                None
+            };
         // Never trust an envelope's invoker: the host sets it.
+        // A direct person may have sent no context to carry their device.
         let context = invoker::host_set_invoker(
-            context,
+            context.or_else(|| page_origin.as_ref().map(|_| Default::default())),
             original_request,
             actor,
             caller,
             execution.as_ref(),
         )?;
         let context = invoker::holding_connection(context, (actor, caller), &offered.0.app_id);
-        // Where an agent works from is what the host verified of its
-        // connection: an envelope names no device.
         let context = invoker::working_from(
             context,
             match &session {
                 Some(Ok(going)) => going.origin.as_ref(),
-                _ => None,
+                _ => page_origin.as_ref(),
             },
         );
         // The person's own call that their press on the shell's own surfaces made (a palette's
@@ -72,10 +85,6 @@ impl AppBrokerState {
             }),
         };
         // The device that carries the call out is this host's own, never one a caller named.
-        let device = self
-            .certificate_authority
-            .get()
-            .and_then(|authority| authority.device());
         let context = context.map(|context| match device {
             Some(device) => context.carried_out_by(device),
             None => tilo_actions::ActionContext {
@@ -297,10 +306,6 @@ impl AppBrokerState {
             ),
             [],
         )));
-        // Decide this from the installed package and the resolved action, never from the
-        // caller's description. Keep the ordinary live envelope intact.
-        let device_only =
-            super::super::app_asks::on_this_device(&offered.0.app_id, &offered.1.resource_kind);
         let public_context = device_only.then(|| {
             let mut public = receipt_context.clone();
             if let Some(resource) = &mut public.resource {
