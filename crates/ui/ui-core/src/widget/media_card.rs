@@ -1,5 +1,7 @@
 //! `MediaCard` and `MediaGrid`: albums, videos, books, photos, apps.
 
+mod binding;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -300,6 +302,11 @@ impl<'a> MediaCardFace<'a> {
         tilo_ui_base::num::f32_of_f64((width - inset).max(1.0))
     }
 
+    fn menu_disc(target: Rect, m: &MediaMetrics) -> Rect {
+        let side = (m.icon + m.inset).min(target.width());
+        Rect::from_center_size(target.center(), (side, side))
+    }
+
     fn menu_target(&self, rect: Rect, m: &MediaMetrics) -> Option<Rect> {
         if !self.more || self.compact || self.title.is_none() {
             return None;
@@ -437,7 +444,18 @@ impl<'a> MediaCardFace<'a> {
             art
         };
         if book && matches!(self.art, MediaArt::Placeholder) && !name.is_empty() {
-            paint_binding(ctx, art, radius, name, self.meta[0].unwrap_or_default());
+            binding::paint(
+                ctx,
+                art,
+                radius,
+                name,
+                self.meta[0].unwrap_or_default(),
+                self.menu_target(rect, &m)
+                    .filter(|_| self.corner_menu(&m, rect.width()))
+                    .map_or(0.0, |target| {
+                        Self::menu_disc(target, &m).y1 - slot.y0 + m.inset
+                    }),
+            );
         } else {
             paint_art(ctx, &m, art, radius, self.art, name);
         }
@@ -515,12 +533,11 @@ impl<'a> MediaCardFace<'a> {
             let menu = self.menu_target(rect, &m);
             if let Some(target) = menu {
                 let ink = if self.corner_menu(&m, rect.width()) {
-                    let side = (m.icon + m.inset).min(target.width());
-                    let disc = Rect::from_center_size(target.center(), (side, side));
+                    let disc = Self::menu_disc(target, &m);
                     tilo_ui_base::part_paint::material::paint_material(
                         ctx.scene,
                         ctx.transform,
-                        &RoundedRect::from_rect(disc, side / 2.0),
+                        &RoundedRect::from_rect(disc, disc.width() / 2.0),
                         tilo_ui_base::part_paint::material::Material::Floating,
                         theme,
                     );
@@ -795,84 +812,6 @@ fn paint_art(
     }
 }
 
-/// A book without publisher artwork still has a title and a byline. Keep both
-/// on the cloth, within the same binding as an illustrated cover.
-fn paint_binding(ctx: &mut PaintCtx<'_>, art: Rect, radius: f64, title: &str, author: &str) {
-    use tilo_ui_base::num::f32_of_f64;
-    use tilo_ui_base::tokens::colors::{PresenceHue, mix8};
-    let colors = &ctx.theme.tokens.colors;
-    let dye = colors.presence.hue(PresenceHue::of_identity(title));
-    let cloth = mix8(colors.surfaces.raised, dye, 0.53);
-    let ink = colors.ink_on(cloth, ctx.theme.text_primary, 7.0);
-    let edge = mix8(cloth, ink, 0.48);
-    let w = art.width();
-    let h = art.height();
-    let x = art.x0 + w * 0.54;
-    let wash = Gradient::new_linear(art.origin(), Point::new(art.x1, art.y0)).with_stops([
-        (0.0_f32, mix8(cloth, ink, 0.20)),
-        (0.034, cloth),
-        (0.055, mix8(cloth, dye, 0.5)),
-        (0.070, edge),
-        (0.082, cloth),
-        (1.0, cloth),
-    ]);
-    ctx.scene.fill(
-        Fill::NonZero,
-        ctx.transform,
-        &Brush::Gradient(wash),
-        None,
-        &RoundedRect::from_rect(art, radius),
-    );
-    let width = f32_of_f64(w * 0.76);
-    let heading = TextStyle::new(f32_of_f64(w * 0.106))
-        .with_family(tilo_ui_base::text_render::FontChoice::Serif)
-        .strong();
-    let lines = ctx.text.clamp_to_lines(title, &heading, width, 4);
-    let leading = MediaMetrics::line(ctx.text, &heading);
-    let mut y = art.y0 + h * 0.39 - leading * tilo_ui_base::num::f64_of_usize(lines.len()) * 0.5;
-    for line in lines {
-        let (length, _) = ctx.text.measure_style(&line, None, &heading);
-        ctx.text(
-            &line,
-            &heading,
-            ink,
-            Point::new(x - f64::from(length) * 0.5, y),
-            None,
-        );
-        y += leading;
-    }
-    // A small rising sun stamped into the binding below the title.
-    let horizon = art.y0 + h * 0.67;
-    let sun = vello::kurbo::Circle::new((x, horizon), w * 0.074);
-    ctx.scene
-        .fill(Fill::NonZero, ctx.transform, edge, None, &sun);
-    for line in 0..4 {
-        let span = w * (0.33 - f64::from(line) * 0.046);
-        let y = horizon + f64::from(line) * h * 0.015;
-        let water = Rect::from_center_size((x, y), (span, h * 0.015));
-        ctx.scene
-            .fill(Fill::NonZero, ctx.transform, cloth, None, &water);
-        let glint = Rect::from_center_size((x, y), (span, h * 0.005));
-        ctx.scene
-            .fill(Fill::NonZero, ctx.transform, edge, None, &glint);
-    }
-    for (at, span) in [(0.12, 0.72), (0.88, 0.72)] {
-        let rule = Rect::from_center_size((x, art.y0 + at * h), (w * span, 1.0));
-        ctx.scene
-            .fill(Fill::NonZero, ctx.transform, edge, None, &rule);
-    }
-    let byline = TextStyle::new(f32_of_f64(w * 0.067));
-    let author = ctx.text.elide_to_width_style(author, width, &byline);
-    let (length, _) = ctx.text.measure_style(&author, None, &byline);
-    ctx.text(
-        &author,
-        &byline,
-        ink,
-        Point::new(x - f64::from(length) * 0.5, art.y0 + h * 0.745),
-        None,
-    );
-}
-
 fn paint_placeholder(
     ctx: &mut PaintCtx<'_>,
     m: &MediaMetrics,
@@ -990,7 +929,7 @@ fn paint_badge(ctx: &mut PaintCtx<'_>, m: &MediaMetrics, art: Rect, badge: Media
             tilo_ui_base::part_paint::material::paint_material(
                 ctx.scene,
                 ctx.transform,
-                &RoundedRect::from_rect(disc, side / 2.0),
+                &RoundedRect::from_rect(disc, disc.width() / 2.0),
                 tilo_ui_base::part_paint::material::Material::Floating,
                 theme,
             );
