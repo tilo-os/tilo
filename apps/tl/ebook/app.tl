@@ -2447,7 +2447,7 @@ view book_page(b: Book) {
                     }
                 }
             }
-            row(gap: .group, align: .center) {
+            row(gap: .group, align: .center, padding: .tight) {
                 ui.ColorSwatchPicker(
                     swatches: highlight_colours(),
                     columns: 5,
@@ -2549,7 +2549,7 @@ view mark_line(
                 .then(set(reveal, m.block))
                 .then(show_passage(b, m.chapter, m.block))
         }
-        row(gap: .related, align: .center, wrap: true) {
+        row(gap: .related, align: .center, wrap: true, padding: .tight) {
             ui.ColorSwatchPicker(
                 swatches: highlight_colours(),
                 columns: 5,
