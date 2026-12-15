@@ -101,7 +101,7 @@ COPY os/usr/lib/systemd/system/tilo-node-server@.service \
      os/usr/lib/systemd/system/tilo-node-session@.service \
      os/usr/lib/systemd/system/tilo-node-session@.path /tilo/os/usr/lib/systemd/system/
 COPY os/scripts/unseal-rootfs.py os/scripts/check-dev-kernel.sh os/scripts/builder-packages.txt \
-     os/scripts/clean-dnf-layer-state.sh \
+     os/scripts/clean-dnf-layer-state.sh os/scripts/clean-bootc-transient-state.py \
      os/scripts/install-components.py os/scripts/finalize-dev-image.py \
      os/scripts/verify-boot-ordering.sh os/scripts/install-dev-toolchain.sh \
      os/scripts/install-env-runtime.sh os/scripts/ensure-dev-env-runtime.sh \
@@ -298,6 +298,8 @@ RUN --network=none \
 
 # base.json for the device's layer checks, the dev-only update policy and the
 # `dev` build; then proof that every piece above is really in place.
+# The package and service checks recreate transient state after the base
+# was cleaned. Apply the base image's cleanup again before bootc walks /var.
 #
 # The session this image ships is the one it built: a release dev-overrides
 # build, which stamps the dev image's marker (crates/desktop/session). The
@@ -324,6 +326,7 @@ RUN --mount=type=bind,from=dev-inputs,source=/tilo,target=/run/tilo-dev \
     && /usr/sbin/sshd -t -h /run/tilo-dev-hostkey \
     && rm -f /run/tilo-dev-hostkey /run/tilo-dev-hostkey.pub \
     && bash /run/tilo-dev/os/scripts/verify-boot-ordering.sh \
+    && python3 -I /run/tilo-dev/os/scripts/clean-bootc-transient-state.py \
     && bootc container lint
 
 # The production base it was built FROM, as base.json records it: tilo-vm reads these from the
