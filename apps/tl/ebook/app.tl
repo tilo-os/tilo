@@ -1491,13 +1491,9 @@ view choose_books(lib: Library, g: BookCollection) {
                         secondary: author_of(b),
                         picture: b.cover,
                         aspect: .portrait,
+                        choice: included,
                     ) {
                         on activate: set_membership(b, g, not included)
-                        trailing: {
-                            ui.Toggle(shown: included, accessible_name: b.title) {
-                                on check(checked): set_membership(b, g, checked)
-                            }
-                        }
                     }
                 }
             }
@@ -1526,18 +1522,9 @@ template view manage_books(
                             secondary: author_of(b),
                             picture: b.cover,
                             aspect: .portrait,
+                            choice: picked.contains(b.id),
                         ) {
                             on activate: set(picked, toggle_pick(picked, b.id))
-                            trailing: {
-                                ui.Toggle(shown: picked.contains(b.id), accessible_name: b.title) {
-                                    on check(checked): set(
-                                        picked,
-                                        if checked == picked.contains(b.id) {
-                                            picked
-                                        } else { toggle_pick(picked, b.id) },
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -1697,7 +1684,6 @@ view library(lib: Library) {
             if selecting {
                 ui.Button(
                     if chosen.len() == books.len() { "Clear selection" } else { "Select all" },
-                    icon: .check,
                     role: .plain,
                 ) {
                     on press: if chosen.len() == books.len() {
@@ -1736,15 +1722,19 @@ view library(lib: Library) {
                             }
                         }
                     }
-                    ui.Button(
-                        if listed { "Show covers" } else { "Show list" },
-                        icon: if listed { .layout_grid } else { .list },
-                        icon_only: true,
-                        role: .plain,
-                    ) {
-                        on press: set(listed, not listed)
-                    }
                 }
+            }
+            if selecting or on_shelf and not lib.books.is_empty() {
+                ui.Button(
+                    if listed { "Show covers" } else { "Show list" },
+                    icon: if listed { .layout_grid } else { .list },
+                    icon_only: true,
+                    role: .plain,
+                ) {
+                    on press: set(listed, not listed)
+                }
+            }
+            if on_shelf {
                 if not books.is_empty() {
                     ui.Button("Select books", icon: .circle_check, in_menu: true) {
                         on press: set(picked, [])

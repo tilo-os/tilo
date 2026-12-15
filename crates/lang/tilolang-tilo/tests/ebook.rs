@@ -1445,6 +1445,17 @@ action open_window(resource: host.Resource) {
             window.fire(&card, "activate").unwrap();
             window.poll_patches().unwrap();
             assert_eq!(flag_prop(of_kind(window.tree(), "ui.MediaCard")[0], "selected"), Some(true));
+            press(&mut window, "Show list");
+            let rows = of_kind(window.tree(), "ui.ListRow");
+            assert_eq!(rows.iter().map(|row| flag_prop(row, "choice")).collect::<Vec<_>>(),
+                       [Some(true), Some(false)]);
+            let other = rows[1].key.clone();
+            window.fire(&other, "activate").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(text_prop(of_kind(window.tree(), "ui.NavShell")[0], "title"), "2 selected");
+            press(&mut window, "Show covers");
+            assert!(of_kind(window.tree(), "ui.MediaCard").iter().all(|c| flag_prop(c, "selected") == Some(true)));
+            press(&mut window, "Clear selection");
             press(&mut window, "Select all");
             assert!(of_kind(window.tree(), "ui.MediaCard").iter().all(|c| flag_prop(c, "selected") == Some(true)));
             assert_eq!(text_prop(of_kind(window.tree(), "ui.NavShell")[0], "title"), "2 selected");
@@ -1532,10 +1543,12 @@ action open_window(resource: host.Resource) {
             let empty = of_kind(window.tree(), "ui.EmptyState")[0].key.clone();
             window.fire_with(&empty, "act", None).unwrap();
             window.poll_patches().unwrap();
-            let toggle = of_kind(window.tree(), "ui.Toggle")[0].key.clone();
-            window.fire_with(&toggle, "check", Some(&Value::Bool(true))).unwrap();
+            let choice = of_kind(window.tree(), "ui.ListRow")[0];
+            assert_eq!(flag_prop(choice, "choice"), Some(false));
+            let key = choice.key.clone();
+            window.fire(&key, "activate").unwrap();
             window.poll_patches().unwrap();
-            assert_eq!(flag_prop(of_kind(window.tree(), "ui.Toggle")[0], "shown"), Some(true));
+            assert_eq!(flag_prop(of_kind(window.tree(), "ui.ListRow")[0], "choice"), Some(true));
             let shell = of_kind(window.tree(), "ui.NavShell")[0].key.clone();
             window.fire_with(&shell, "back", None).unwrap();
             window.poll_patches().unwrap();
