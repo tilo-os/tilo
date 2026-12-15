@@ -235,22 +235,27 @@ rm -rf "$work"
 # The canonical provenance validator reads the finished qcow2 again and names its installer
 # image and update origin. It records build provenance, never a signature or boot proof.
 phase provenance
-python3 apps/imager/packaging/media-provenance.py validate "$medium" "$arch" generic >/dev/null \
+validated=$(python3 apps/imager/packaging/media-provenance.py validate "$medium" "$arch" generic) \
   || die "the medium does not match the media provenance the disk step recorded"
 
-sha256sum "$medium" | awk '{print $1 "  disk.qcow2"}' > "$medium.sha256"
-python3 - "$medium" "$medium.hardware.json" "$out/source.json" "$arch" "$actual_digest" "$rootfs" "$target_json" <<'PY'
+# The validator just hashed the finished disk. Use that result for both records
+# instead of streaming another two full copies. Packaging checks the bytes afresh.
+python3 - "$validated" "$medium" "$medium.hardware.json" "$out/source.json" "$arch" "$actual_digest" "$rootfs" "$target_json" <<'PY'
 import hashlib
 import json
 import os
 from pathlib import Path
 import sys
 
-medium, hardware, destination, arch, digest, rootfs, target = sys.argv[1:]
+validated, medium, hardware, destination, arch, digest, rootfs, target = sys.argv[1:]
 medium_path = Path(medium)
-with medium_path.open("rb") as stream:
-    medium_digest = hashlib.file_digest(stream, "sha256").hexdigest()
-record = json.loads(Path(hardware).read_text())
+proof = json.loads(validated)
+medium_digest = proof["input_qcow2_sha256"]
+metadata = Path(hardware).read_bytes()
+record = json.loads(metadata)
+if (medium_digest != record["qcow2_sha256"] or proof["source_image_id"] != record["source_image_id"]
+        or medium_path.stat().st_size != record["qcow2_size"]):
+    raise SystemExit("Installer disk or hardware record changed after validation")
 target = json.loads(Path(target).read_text()) if target else None
 source = {
     "schema": "tilo.dev-installer-medium.v1",
@@ -262,7 +267,7 @@ source = {
     "medium_file": "disk.qcow2",
     "medium_sha256": medium_digest,
     "medium_size": medium_path.stat().st_size,
-    "media_provenance_sha256": hashlib.sha256(Path(hardware).read_bytes()).hexdigest(),
+    "media_provenance_sha256": hashlib.sha256(metadata).hexdigest(),
     "target": None if target is None else {
         key: target[key]
         for key in ("repository", "target_digest", "architecture",
@@ -274,6 +279,7 @@ source = {
 if directory := os.environ.get("TILO_INSTALLER_RELEASE_TARGET_DIR"):
     source["trust"] = "unsigned-live-signed-target"
     source["os_release"] = json.loads((Path(directory).parent / "selection.json").read_text())
+Path(medium + ".sha256").write_text(f"{medium_digest}  disk.qcow2\n")
 Path(destination).write_text(json.dumps(source, indent=2, sort_keys=True) + "\n")
 PY
 printf 'built %s from %s\n' "$medium" "$actual_digest"
