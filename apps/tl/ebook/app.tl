@@ -952,15 +952,19 @@ fn chapter_lines(b: Book, chapter: Int) -> List<Text> {
 
 /// Every occurrence in source coordinates, including repeats within one paragraph.
 fn hits_in(b: Book, chapter: Int, words: Text) -> List<List<Int>> {
-    let query = words.trim()
-    if query == "" {
-        []
-    } else {
-        match b.chapters.at(chapter) {
-            .some(c) => c.body.match_ranges(query),
-            .none => [],
-        }
+    match b.chapters.at(chapter) {
+        .some(c) => chapter_matches(c, words),
+        .none => [],
     }
+}
+
+fn chapter_matches(c: Chapter, words: Text) -> List<List<Int>> {
+    let query = words.trim()
+    if query == "" { [] } else { c.body.match_ranges(query) }
+}
+
+fn passage_bands(marks: List<Mark>) -> List<Text> {
+    marks.filter(m -> m.kind == "highlight" or m.kind == "note").flat_map(m -> bands_of(m))
 }
 
 /// How far through the matching words the reader is.
@@ -2778,11 +2782,7 @@ view book_page(b: Book) {
                         active_match: hits.at(hit.clamp(0, (hits.len() - 1).max(0))) ?? [],
                         paper: paper_of(lib),
                         ink: ink_of(lib),
-                        highlights: chapter_marks
-                            .filter(
-                                m -> m.kind == "highlight" or m.kind == "note",
-                            )
-                            .flat_map(m -> bands_of(m)),
+                        highlights: passage_bands(chapter_marks),
                         fill,
                     ) {
                         on turned(p: Int, top: Int): record_at(b, chapter, top, p, 0.0)
@@ -3229,28 +3229,97 @@ view mark_line(
 /// the book it belongs to.
 view chapter_page(c: Chapter) {
     let lib = root Library
+    state find: Text = ""
+    state hit: Int = 0
+    state place: Float = 0.0
+    state reveal: List<Int> = []
+    state visible: List<Int> = []
+    state origin: List<Int> = []
+    let hits = chapter_matches(c, find)
+    let location = if reveal.is_empty() { visible } else { reveal }
+    let departure = if origin.is_empty() { visible } else { origin }
+    let chapter = match c.book {
+        .some(b) => b.chapters.index_of(c) ?? 0,
+        .none => 0,
+    }
     ui.NavShell(content_kind: .reading, title: c.title) {
+        on search(words: Text): set(
+                origin,
+                if chapter_matches(c, words).is_empty() { origin } else { departure },
+            )
+            .then(set(find, words))
+            .then(set(hit, 0))
+            .then(set(reveal, chapter_matches(c, words).at(0) ?? []))
         actions: {
-            if let b = c.book {
-                ui.Button("Read in {b.title}", icon: .file_text) {
-                    on press: read_chapter(b, c).then(open(b))
-                }
-            }
+            ui.SearchButton(item: c, label: c.title)
         }
         content: {
-            ui.Scroll(fill_height: true) {
-                page {
-                    ui.Reading(
-                        value: c.body,
-                        scale: reading_scale(lib),
-                        spacing: lib.line_spacing,
-                        justified: lib.justified,
-                        face: face_of(lib),
-                        mode: "continuous",
-                        paper: paper_of(lib),
-                        ink: ink_of(lib),
-                        fill,
-                    )
+            stack(fill, gap: .none, padding: .none) {
+                if find.trim() != "" {
+                    find_line(hits, hit, reveal, origin, departure)
+                }
+                ui.Reading(
+                    value: c.body,
+                    scale: reading_scale(lib),
+                    spacing: lib.line_spacing,
+                    justified: lib.justified,
+                    face: face_of(lib),
+                    language: match c.book {
+                        .some(b) => b.language,
+                        .none => "",
+                    },
+                    mode: "continuous",
+                    flush: true,
+                    margin: lib.margin,
+                    paper: paper_of(lib),
+                    ink: ink_of(lib),
+                    place: place,
+                    reveal: reveal.at(0),
+                    reveal_character: reveal.at(1),
+                    active_match: hits.at(hit.clamp(0, (hits.len() - 1).max(0))) ?? [],
+                    highlights: match c.book {
+                        .some(b) => passage_bands(b.marks.filter(m -> m.chapter == chapter)),
+                        .none => [],
+                    },
+                    fill,
+                ) {
+                    on moved(p: Float): set(place, p).then(set(reveal, []))
+                    on showing(seeing: List<Int>): set(visible, seeing)
+                }
+                if c.book != .none or not origin.is_empty() {
+                    row(align: .center, gap: .related, padding: .related) {
+                        spacer()
+                        if not origin.is_empty() {
+                            ui.Button(
+                                "Return to passage",
+                                icon: .undo_2,
+                                icon_only: true,
+                                role: .plain,
+                            ) {
+                                on press: set(reveal, origin).then(set(origin, []))
+                            }
+                        }
+                        if let b = c.book {
+                            let label = "Read in {b.title}"
+                            ui.Button(
+                                if label.len().to_float() > space.width - 6.0 {
+                                    "Read"
+                                } else { label },
+                                description: label,
+                                icon: .book_open,
+                                role: .plain,
+                            ) {
+                                on press: show_passage(
+                                        b,
+                                        chapter,
+                                        location.at(0) ?? 0,
+                                        location.at(1) ?? 0,
+                                    )
+                                    .then(open(b))
+                            }
+                        }
+                        spacer()
+                    }
                 }
             }
         }

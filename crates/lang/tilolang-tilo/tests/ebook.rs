@@ -1296,14 +1296,35 @@ action open_window(resource: host.Resource) {
             let book = books.open();
             let chapter = books.chapter(&book, 1);
             assert_eq!(books.said(&chapter, "title"), "The Tide");
-            let window = books.window("chapter_page", vec![Value::resource(&chapter)]);
+            let mut window = books.window("chapter_page", vec![Value::resource(&chapter)]);
             let shell = window.tree();
             assert_eq!(text_prop(shell, "title"), "The Tide", "the page is the chapter's");
-            assert_eq!(
-                of_kind(shell, "ui.Reading").len(),
-                1,
-                "the chapter's words are read on its page"
-            );
+            assert!(of_kind(shell, "ui.Scroll").is_empty(), "the reader owns the scroll");
+            let reading = of_kind(shell, "ui.Reading")[0];
+            assert_eq!(flag_prop(reading, "flush"), Some(true));
+            let key = reading.key.clone();
+            let shell_key = shell.key.clone();
+            let here = Value::List(vec![Value::Int(1), Value::Int(4)]);
+            window.fire_with(&key, "showing", Some(&here)).unwrap();
+            window.poll_patches().unwrap();
+            window.fire_with(&shell_key, "search", Some(&Value::text("Tide"))).unwrap();
+            window.poll_patches().unwrap();
+            let page = of_kind(window.tree(), "ui.Reading")[0];
+            assert_eq!(number_prop(page, "reveal"), Some(0));
+            assert_eq!(number_prop(page, "reveal_character"), Some(4));
+            let press = |window: &mut ViewInstance, label: &str| {
+                let key = of_kind(window.tree(), "ui.Button").into_iter()
+                    .find(|button| prop(button, "label") == label ||
+                        button.props.get("description").and_then(Value::as_text) == Some(label))
+                    .unwrap().key.clone();
+                window.press(&key).unwrap();
+                window.poll_patches().unwrap();
+            };
+            press(&mut window, "Return to passage");
+            press(&mut window, "Read in The Tide Glass");
+            assert_eq!(books.progress(&book, "chapter"), serde_json::json!(1));
+            assert_eq!(books.progress(&book, "block"), serde_json::json!(1));
+            assert_eq!(books.progress(&book, "character"), serde_json::json!(4));
         }
 
         phase a_marks_page_and_row_show_what_was_marked;
