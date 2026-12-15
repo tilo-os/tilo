@@ -128,7 +128,7 @@ const USAGE: &[(&str, &str)] = &[
     (
         "check|fmt|ids",
         "\
-  tilolang check|fmt|ids [DIR] [--json] [--watch] [--write-ids] [--path DIR]... [--check] [--rename OLD NEW] [--help]
+  tilolang check|fmt|ids [DIR] [--json] [--watch] [--write-ids] [--checkout DIR] [--path DIR]... [--check] [--rename OLD NEW] [--help]
       the package's errors, its canonical form and its ids lock (check, fmt, ids); `use` also
       finds native apps and the platform's packages in --path",
     ),

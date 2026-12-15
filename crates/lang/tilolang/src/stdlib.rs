@@ -152,11 +152,19 @@ impl Library {
         };
         crate::package::parse(&source.text).map_err(render)?;
         let ids = IdsLock::parse(&source.ids).map_err(|e| format!("{}: {e}", source.path))?;
+        // The seed is the library's own digest, so a declaration its lock lacks draws the same id
+        // in the compiler that bundles it and the one that compiles an app against it, without
+        // landing on an id another package drew from seed 0.
+        let seed = source
+            .digest
+            .get(..DIGEST_LEN)
+            .and_then(|digits| u64::from_str_radix(digits, 16).ok())
+            .unwrap_or(0);
         let compiled = crate::package::compile_package_source_with(
             &PackageSource::single(&source.text),
             &ids,
             &[],
-            &mut SeededEntropy(0),
+            &mut SeededEntropy(seed),
         )
         .map_err(render)?;
         // The templates a package expands, parsed again where their errors are placed in this file.

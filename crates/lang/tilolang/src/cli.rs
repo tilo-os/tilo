@@ -14,8 +14,8 @@ use crate::meta::PackageMeta;
 use crate::package::parse_package_files;
 use crate::print::print_file;
 use crate::source::{
-    BuildError, BuiltPackage, PackageSource, Stamp, apps_of, compile_package,
-    dependency_order_with, ids_current, read_ids, search_of, write_ids,
+    BuildError, BuiltPackage, PackageSource, Stamp, apps_of, checked_ids, compile_package,
+    dependency_order_with, ids_current, read_ids, search_of, write_ids_checked,
 };
 
 /// Finds the published packages that are no tilolang package directory among the directories imports
@@ -24,7 +24,7 @@ use crate::source::{
 pub type Published = fn(&[PathBuf]) -> Result<Vec<PackageMeta>, String>;
 
 pub const USAGE: &str = "usage:
-  tilolang check [dir] [--json] [--watch] [--write-ids] [--path <dir>]...
+  tilolang check [dir] [--json] [--watch] [--write-ids] [--checkout <dir>] [--path <dir>]...
   tilolang catalogue [dir] [--path <dir>]...
   tilolang fmt [dir] [--check]
   tilolang ids [dir] [--rename <old> <new>]
@@ -32,7 +32,10 @@ pub const USAGE: &str = "usage:
 [dir] is a package directory (default: the current directory). Every .tl file in it is part of
 the package. `use` imports are found among the package's sibling directories and in each
 --path, which names a package directory or a directory of packages. `check` fails while the
-package's ids lock (app.ids) is out of date and says what changed; --write-ids writes it.
+package's ids lock (app.ids) is out of date and says what changed; it refuses an id its lock
+holds that another app's tracked lock holds, whether or not it writes. --write-ids writes the
+lock, refusing the same. --checkout names a staged copy's checkout, which must be the top of
+one, and a checkout that cannot be listed refuses the write before anything moves.
 `catalogue` prints the source catalogue the build writes from the package's sources.
 `tilolang build` compiles the package into a signed Tilo app.";
 
@@ -47,6 +50,7 @@ struct Options {
     watch: bool,
     check: bool,
     write_ids: bool,
+    checkout: Option<PathBuf>,
     search: Vec<PathBuf>,
     rename: Option<(String, String)>,
     published: Option<Published>,
@@ -61,6 +65,11 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             "--watch" => o.watch = true,
             "--check" => o.check = true,
             "--write-ids" => o.write_ids = true,
+            "--checkout" => {
+                o.checkout = Some(PathBuf::from(
+                    it.next().ok_or("--checkout needs a directory")?,
+                ));
+            }
             "--path" => o
                 .search
                 .push(PathBuf::from(it.next().ok_or("--path needs a directory")?)),
@@ -182,7 +191,7 @@ fn check_once(dir: &Path, o: &Options) -> Result<bool, String> {
             if o.write_ids {
                 for b in &built {
                     let changes = lock_changes(b);
-                    if write_ids(b)? {
+                    if write_ids_checked(b, o.checkout.as_deref())? {
                         if changes.is_empty() {
                             eprintln!(
                                 "{}: the ids lock updated: its entries in the order the tool writes them",
@@ -214,67 +223,20 @@ fn check_once(dir: &Path, o: &Options) -> Result<bool, String> {
                     }
                     current = false;
                 }
-            }
-            for b in &built {
-                for (id, name, other) in ids_held_elsewhere(b) {
-                    eprintln!(
-                        "{}: id `{id}` of `{name}` is also {other}'s; packages load together, so remove its line from app.ids, write a fresh one with `tilolang check --write-ids`, and move its translations to the new key",
-                        b.dir.display()
-                    );
-                    current = false;
+                // A check that writes nothing still refuses an id its lock holds that another
+                // app's tracked lock holds: a copy is refused here rather than when two packages
+                // load together.
+                for b in &built {
+                    if let Err(refusal) = checked_ids(b, o.checkout.as_deref()) {
+                        eprintln!("{refusal}");
+                        current = false;
+                    }
                 }
             }
             Ok(current)
         }
         Err(error) => failed(error, o.json),
     }
-}
-
-/// The ids of `b`'s lock that another package already holds: the standard library's, or a
-/// package's beside it. Packages load into one registry, which refuses an id declared twice, so a
-/// lock drawn from a fixed seed (every package drawing the same ids) fails here rather than when
-/// a device loads the two together.
-fn ids_held_elsewhere(b: &BuiltPackage) -> Vec<(String, String, String)> {
-    let library = crate::stdlib::compiled();
-    let mut held: std::collections::HashMap<String, String> =
-        if library.meta.app == b.compiled.meta.app {
-            std::collections::HashMap::new()
-        } else {
-            library
-                .ids
-                .entries()
-                .map(|(_, id)| (id.to_owned(), "the standard library".to_owned()))
-                .collect()
-        };
-    let siblings = b
-        .dir
-        .parent()
-        .and_then(|parent| std::fs::read_dir(parent).ok())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|dir| dir.is_dir() && *dir != b.dir);
-    for dir in siblings {
-        let Ok(lock) = crate::source::read_ids(&dir) else {
-            continue;
-        };
-        for (_, id) in lock.entries() {
-            held.entry(id.to_owned())
-                .or_insert_with(|| dir.display().to_string());
-        }
-    }
-    // The lock as committed: an id a check draws for a declaration the lock lacks yet is drawn
-    // from a fixed seed and never written, so only what the lock holds can collide.
-    let Ok(lock) = crate::source::read_ids(&b.dir) else {
-        return Vec::new();
-    };
-    lock.entries()
-        .filter_map(|(name, id)| {
-            held.get(id)
-                .map(|other| (id.to_owned(), name.to_owned(), other.clone()))
-        })
-        .collect()
 }
 
 fn lock_changes(b: &BuiltPackage) -> Vec<(char, String)> {

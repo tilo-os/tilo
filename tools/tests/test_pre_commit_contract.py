@@ -204,11 +204,11 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         """Run the real hook over the staged package, as a commit would."""
         return self.run_hook()
 
-    def stage_package(self):
-        package = self.root / "apps/tl/thing/app.tl"
+    def stage_package(self, rel="apps/tl/thing"):
+        package = self.root / rel / "app.tl"
         package.parent.mkdir(parents=True)
         package.write_text('app so.tilo.thing "Thing"\n', encoding="utf-8")
-        self.git("add", "--", "apps/tl/thing")
+        self.git("add", "--", rel)
 
     def offer_kept_compiler(self, system, machine):
         self.script(self.cargo.parent / "uname",
@@ -335,6 +335,39 @@ chmod +x "$dir/tilolang"
         self.assertTrue((self.root / "fresh-marked").exists())
         self.assertFalse((self.root / "fetched").exists())
         self.assertFalse(self.marked.exists())
+
+    def test_the_hook_checks_a_staged_package_against_the_tree_it_staged_from(self):
+        # The staged copy is outside the checkout, so the check names the tree it came from:
+        # without it the copy is compared with nothing and the commit would land. The examples
+        # are packages as the built-in apps are, and the refusal is shown whole, not as its
+        # last line.
+        compiler = self.root / "fresh/tilolang"
+        compiler.parent.mkdir()
+        recorded = self.root / "recorded-argv"
+        self.script(compiler,
+                    "if [ \"$1\" = check ]; then\n"
+                    f"  printf '%s\\n' \"$@\" >> '{recorded}'\n"
+                    "  for a in \"$@\"; do\n"
+                    "    [ \"$a\" = --checkout ] && "
+                    "{ printf 'two apps share an id\\nand a second clash\\n' >&2; exit 1; }\n"
+                    "  done\n"
+                    "fi\n"
+                    "exit 0\n")
+        self.cargo_saying(
+            "printf '%s\\n' '{\"reason\":\"compiler-artifact\",\"executable\":\""
+            f"{compiler}" + "\"}'\n"
+            "exit 0\n")
+        self.stage_package()
+        self.stage_package("examples/apps/example")
+        result = self.commit_staged()
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("couldn't write apps/tl/thing/app.ids", result.stderr)
+        self.assertIn("two apps share an id", result.stderr)
+        self.assertIn("and a second clash", result.stderr)
+        args = recorded.read_text(encoding="utf-8").splitlines()
+        self.assertIn("--checkout", args)
+        self.assertIn(str(self.root), args)
+        self.assertIn("examples/apps/example", args)
 
     def stage_widget(self):
         widget = self.root / "crates/ui/ui-base/src/a.rs"

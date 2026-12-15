@@ -585,9 +585,14 @@ tl_locked_packages=$(GIT_INDEX_FILE="$full_index" git diff --cached --name-only 
       case "$f" in
         (crates/lang/tilolang/std/*) printf '%s\n' crates/lang/tilolang/std ;;
         (apps/tl/*/locales/*.ftl) printf '%s\n' "${f%/locales/*}" ;;
+        (examples/apps/*/locales/*.ftl) printf '%s\n' "${f%/locales/*}" ;;
         (apps/tl/*/*) printf '%s\n' "${f%/*}" ;;
+        (examples/apps/*/*) printf '%s\n' "${f%/*}" ;;
       esac
     done | sort -u)
+# The packages whose lock this writes are the built-in apps, the examples people start from, and
+# the standard library. `examples/rust-tally` stages its Rust crate with the package, whose path
+# dependencies reach outside the staged copy, so the compiler's own test checks its lock instead.
 # The apps whose committed catalogue entry this commit can leave stale, each written below with
 # the compiler this hook builds: the app a staged file belongs to, and every app that uses the
 # package it changed (tools/apps/fleet_fix.py says which).
@@ -777,13 +782,14 @@ run 'tilolang check --write-ids <dir>' on each and commit again"
       tl_lock_dir=$(mktemp -d)
       GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/staged_ids_package.sh" "$d" "$tl_lock_dir"
       for c in "${tl_candidates[@]}"; do
-        # The package's own directory is the staged copy, and the packages it reads are the
-        # tree's: a `use` is resolved from `apps/tl` as the whole tree lays it out.
-        if tl_lock_out=$(cd "$tl_lock_dir" && "$c" check --write-ids "$d" --path "$root/apps/tl" 2>&1); then
+        # The package's own directory is the staged copy; the packages it reads and the tracked
+        # locks it is compared with are the tree's: `--checkout` names it, since the copy is
+        # outside it.
+        if tl_lock_out=$(cd "$tl_lock_dir" && "$c" check --write-ids "$d" --path "$root/apps/tl" --checkout "$root" 2>&1); then
           tl_lock_why=""
           break
         fi
-        tl_lock_why=$(printf '%s\n' "$tl_lock_out" | tail -n 1)
+        tl_lock_why="$tl_lock_out"
       done
       if [ -n "$tl_lock_why" ]; then
         rm -rf -- "$tl_lock_dir"
