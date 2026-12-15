@@ -171,6 +171,7 @@ cleanup() {
     kill "$browser_fixture_server" >/dev/null 2>&1 || true
     wait "$browser_fixture_server" 2>/dev/null || true
   fi
+  cycle_step cleanup || true
   copy_evidence "$phase" || true
   "$vm" stop >/dev/null 2>&1 || true
   if command -v qemu-img >/dev/null 2>&1 && [ -f "$TILO_TARGET_DISK" ]; then
@@ -456,6 +457,8 @@ prove_prepared_foreign_boot_entries() {
 }
 
 # Start from genuinely blank disk, TPM and UEFI variable-store state.
+: > "$out/cycle-timing.txt"
+cycle_step initialize
 "$vm" init-cycle
 [ "$install_mode" = erase ] || prepare_alongside_target
 
@@ -465,6 +468,7 @@ prove_prepared_foreign_boot_entries() {
 # live installer must discover this through its real pre-greetd extractor.
 # The CI path holds only the appended profile in a qcow2 overlay, avoiding two
 # full-disk conversions while keeping the released source immutable.
+cycle_step profile-medium
 source_hash_before="$(sha256sum "$medium" | awk '{print $1}')"
 profiled_medium="$cycle_dir/profiled-medium.qcow2"
 if [ "$build_profile_encoder" -eq 0 ]; then
@@ -506,6 +510,7 @@ printf 'medium=%s\ncustomized_medium=%s\narchitecture=%s\nuser=%s\nhostname=cycl
 # tilo-install lets it through the authority preflight only in a VM with the
 # install-proof port. A signed medium still runs the full preflight with the
 # port attached.
+cycle_step boot-installer
 medium_trust="$(python3 - "$(dirname "$medium")/source.json" <<'PY'
 import json, sys
 try:
@@ -531,6 +536,7 @@ field() { python3 "$dev_dir/installer-console.py" field "$@"; }
 # The installer is driven through the actions it publishes: the same
 # addresses its buttons invoke, reached over the console channel that only
 # this VM's command line attaches (a virtio-serial port; see vm.sh console).
+cycle_step wait-for-disk
 ic wait installer --timeout 600 --save "$out/01-disk.json" \
   || die "profiled live installer did not start at Disk"
 if [ "$selinux_audit_ssh" -eq 1 ]; then
@@ -551,6 +557,7 @@ wait_screen 01-disk 'Disk' 30 2 \
 
 # Select the method, refresh, then the only selectable disk (/dev/vdb). The
 # live /dev/vda is refused by the shipped disk identity rules.
+cycle_step select-disk
 method=erase
 [ "$install_mode" = erase ] || method=alongside
 ic invoke set-method@installer "{\"method\":\"$method\"}" \
@@ -590,6 +597,7 @@ field "$out/03-review.json" /options/hostname | grep -Eqi 'cycle.?tilo' \
 
 # Exact destructive confirmation -> recovery-key promise -> Begin Install.
 # From the begin on, the serial may carry the recovery key.
+cycle_step install
 install_started=1
 # Prepared alongside formats only partition 4; guided alongside confirms the
 # reviewed free-space operation with the whole disk because it appends p4+p5.
@@ -689,6 +697,7 @@ if [ "$install_only" -eq 1 ]; then
   exit 0
 fi
 
+cycle_step first-boot
 phase=target
 target_boot_started="$(date +%s)"
 if [ "$software_tpm" -eq 1 ]; then
@@ -776,6 +785,7 @@ fi
 grep -Eqi 'another[[:space:]]+device|code from your other device to sign in' "$out/07-first-boot-oobe.txt" \
   || die "first-boot backup does not offer joining from another device"
 
+cycle_step resume-setup
 # Simulate power loss at the durable identity/backup boundary.  The following
 # cold boot must resume this exact OOBE screen without recreating the identity.
 # It also proves that the initial_session cleanup survived an interrupted first
@@ -799,6 +809,7 @@ if ! ocr_flat "$out/10-oobe-backup-resumed.txt" | grep -Eqi "$backup_title"; the
   session_failure resume-problem
   die "the installed identity entered recovery instead of resuming backup"
 fi
+cycle_step finish-setup
 complete_first_login 11
 
 # Use the failure-only console path after setup too. Never proceed to
@@ -824,7 +835,9 @@ check_hostname() {
   wait_app_screen "$name" 'cycle.?tilo' 60 2 \
     || die "desktop terminal did not report the installed hostname"
 }
+cycle_step terminal
 check_hostname 16-desktop-config
+cycle_step browser
 
 # Exercise the installed Browser in this same target-only cold boot. The page
 # is served by the isolated QEMU worker through user networking's local gateway;
@@ -890,6 +903,7 @@ wait_app_screen 18-browser-offline 'Tilo[[:space:]]+browser[[:space:]]+offline[[
 # the completed account.  This is intentionally after OOBE so neither recovery
 # state nor a normal session can hide a persistent autologin defect.
 "$vm" stop
+cycle_step reboot
 target_reboot_started="$(date +%s)"
 if [ "$software_tpm" -eq 1 ]; then
   "$vm" boot-target "$display_arg" --tpm --serial-socket
@@ -904,6 +918,7 @@ printf 'cold_reboot_to_greeter_seconds=%s\n' \
 "$vm" login --passcode-only
 wait_screen 20-reboot-desktop 'Start[[:space:]]+something|Strip[[:space:]]+1|cycle.?tilo' 120 2 \
   || die "password authentication did not reopen the completed account"
+cycle_step terminal-after-reboot
 check_hostname 20-reboot-login
 
 copy_evidence target

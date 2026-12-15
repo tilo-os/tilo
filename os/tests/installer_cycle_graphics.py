@@ -76,7 +76,7 @@ unlock_target_to_greeter dummy-secret result
             self.assertNotIn('dummy-secret', result.stderr + result.stdout)
 
     def test_interrupted_setup_authenticates_before_resuming_identity_backup(self):
-        library = Path(__file__).resolve().parents[1] / 'dev/installer-screen.sh'
+        library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
         start = SCRIPT.index('unlock_target_to_greeter "$TILO_PASS" 09-')
         resume = SCRIPT[start:SCRIPT.index('complete_first_login 11', start)]
         script = r'''

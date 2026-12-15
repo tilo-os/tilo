@@ -3,6 +3,15 @@
 # shellcheck source=os/dev/installer-screen.sh
 source "$(dirname "${BASH_SOURCE[0]}")/installer-screen.sh"
 
+# Only fixed stage names reach the log. Keep cumulative times even when the
+# guest never reaches the next screen or the worker buffers the job output.
+cycle_step() {
+  local line
+  printf -v line 'installer-cycle elapsed=%ss step=%s' "$SECONDS" "$1"
+  printf '%s\n' "$line" >&2
+  printf '%s\n' "$line" >> "$out/cycle-timing.txt"
+}
+
 scrub_artifact_secrets() {
   local file leaked=0
   while IFS= read -r -d '' file; do
