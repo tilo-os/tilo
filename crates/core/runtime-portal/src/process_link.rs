@@ -211,6 +211,10 @@ pub enum ToProcess {
         /// starts for no app, so the launcher could hand it none.
         #[serde(default, with = "crate::packet::optional_fd")]
         chooser: Option<Descriptor>,
+        /// A separate document-media connection scoped to the bound app and workspace.
+        /// Decoding a cover must never race the instance for a reply on its connection.
+        #[serde(default, with = "crate::packet::optional_fd")]
+        content: Option<Descriptor>,
     },
     /// The workspace's members moved: someone joined, left or was renamed, an agent's grant was
     /// made or one was installed. The processes running windows of `workspace` read them again

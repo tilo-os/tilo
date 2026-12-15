@@ -156,12 +156,14 @@ impl Core {
                 return self.ret_h(Value::Opt(None));
             };
             let name = format!("cover.{}", media.rsplit('/').next().unwrap_or("bin"));
-            let made = self
-                .blobs
-                .borrow()
-                .as_ref()
-                .and_then(|blobs| made(blobs.as_ref(), &name, Held::Bytes(cover)).ok());
-            return self.ret_h(Value::Opt(made.map(|file| Box::new(Value::file(file)))));
+            let blobs = self.blobs.borrow();
+            let Some(store) = blobs.as_ref() else {
+                return trap("this host holds no content store");
+            };
+            return match made(store.as_ref(), &name, Held::Bytes(cover)) {
+                Ok(file) => self.ret_h(Value::Opt(Some(Box::new(Value::file(file))))),
+                Err(why) => trap(why),
+            };
         }
         if matches!(imp, Imp::FileBookInfo) {
             let facts = [

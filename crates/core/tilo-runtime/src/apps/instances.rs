@@ -918,7 +918,7 @@ impl Instances {
     /// The instance's content connection: the device's content store for `app` in `workspace`,
     /// as a window's instance is handed one, so a file it makes is kept in the workspace whoever
     /// an action answered it to reads it from; none where the daemon serves no document media.
-    fn content(&self, app: &str, workspace: &str) -> Option<Descriptor> {
+    pub(super) fn content(&self, app: &str, workspace: &str) -> Option<Descriptor> {
         #[cfg(unix)]
         {
             crate::host::connect_blobs(&self.blobs, app, workspace).map(descriptor_of)

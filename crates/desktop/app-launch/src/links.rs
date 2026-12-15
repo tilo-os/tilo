@@ -611,6 +611,11 @@ impl Reservation {
                         ),
                         surface,
                         chooser: chooser_for(app, workspace),
+                        content: launcher::services::resolve_blob_bind(app, Some(workspace), false)
+                            .inspect_err(|error| tracing::warn!(app, %error, "document media is unavailable"))
+                            .ok()
+                            .flatten()
+                            .map(|bind| bind.host),
                     }
                     .send(&link.ours)?;
                     Ok(hosted)

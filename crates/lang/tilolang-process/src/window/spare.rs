@@ -91,6 +91,7 @@ pub fn run() -> std::process::ExitCode {
         shell_ui,
         surface,
         chooser,
+        content,
     } = match bound(&link) {
         Ok(Some(bound)) => bound,
         Ok(None) => return std::process::ExitCode::SUCCESS,
@@ -131,6 +132,8 @@ pub fn run() -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     }
     let bind_took = bind_at.elapsed();
+    // A bound spare serves exactly one app in one workspace for its lifetime.
+    ui_core::pictures::lend_content(crate::store_of(content));
     install_window_services(&app, chooser);
     // A window bound with no shell beside it is one the daemon opened on a desktop that is not
     // Tilo's: no compositor of ours says when its first frame was shown, so it says so itself.
@@ -198,6 +201,7 @@ struct Bind {
     shell_ui: Option<Descriptor>,
     surface: Option<Descriptor>,
     chooser: Option<Descriptor>,
+    content: Option<Descriptor>,
 }
 
 /// What the session bound the spare to, with its first window's connections: the patch
@@ -220,6 +224,7 @@ fn bound(link: &Descriptor) -> Result<Option<Bind>, String> {
                 shell_ui,
                 surface,
                 chooser,
+                content,
             }) => {
                 return Ok(Some(Bind {
                     binding,
@@ -227,6 +232,7 @@ fn bound(link: &Descriptor) -> Result<Option<Bind>, String> {
                     shell_ui,
                     surface,
                     chooser,
+                    content,
                 }));
             }
             Some(other) => return Err(format!("it was sent {other:?} before it was bound")),

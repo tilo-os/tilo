@@ -279,6 +279,7 @@ pub(super) fn window(
             surface,
             // Nor a session's chooser: what a control asks for is answered as nobody there.
             chooser: None,
+            content: apps.instances.content(&app.app_id, workspace),
         },
     ]
     .into_iter()
