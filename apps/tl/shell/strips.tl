@@ -885,7 +885,7 @@ fn bar_anchor(at: List<Int>) -> Text {
 }
 
 /// A window's own controls, in the pill at the trailing end of its one bar: the window's menu and
-/// then maximize or restore and close. A bar shows one "…": every row of the menu is one action of
+/// then maximize or restore and close. Every row of the menu is one action of
 /// the session's, so a press and an agent change the shell the same way, and none of them ever
 /// asks for a bar of its own.
 view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, compact: Bool) {
@@ -1487,6 +1487,15 @@ action find_in_window(w: device.Window) {
     }
 }
 
+/// A window with history opens it in place. Otherwise show its workspace's activity.
+action show_window_history(w: device.Window) {
+    if w.history {
+        session.bar_action(tab: w.key, id: window_history())
+    } else {
+        session.activity(workspace: w.workspace_key, view: "catch-up", author: .none)
+    }
+}
+
 /// The local tab is the place a viewer watches. A second local view of the same app
 /// has its own key and must keep its own controls.
 fn watched_window(w: device.Window) -> Option<device.WatchedWindow> {
@@ -1537,11 +1546,21 @@ view share_control(shown: Option<LayoutPlace>, compact: Bool) {
                 stop_sharing(w.key, "")
             }
         } else if w.as_page and w.preview == "live" and (not compact or w.bar_field == "") {
-            ui.MenuButton("Share this window", icon: .eye, icon_only: true, role: .plain) {
-                ui.MenuItem("Share live with workspace", icon: .screen_share) {
-                    on choose: device.share(device.shares, tab: w.key)
+            ui.PopoverButton("Share this window", icon: .share, icon_only: true, trailing: true) {
+                stack(gap: .related, max: 24rem) {
+                    ui.Text("Share this window", role: .subheading)
+                    ui.Text(
+                        "Workspace members can follow this page as you browse. Only you can click or type.",
+                        secondary: true,
+                    )
+                    ui.Text(
+                        "Text and form entries are visible. Only recognized sensitive fields are masked.",
+                        secondary: true,
+                    )
+                    ui.Button("Share live with workspace", icon: .screen_share, role: .primary) {
+                        on press: device.share(device.shares, tab: w.key)
+                    }
                 }
-                ui.MenuItem("Viewers can follow your browsing and scrolling.", disabled: true)
             }
         } else if not compact and not w.as_page and w.preview != "withheld" {
             ui.Button("Share this window", icon: .eye, icon_only: true, role: .plain) {
@@ -1610,7 +1629,7 @@ view window_bar_actions(w: device.Window, waits: Bool) {
     // Where the window is, when its app names a place where that is not already its title: a
     // folder's path, the note it shows. The old bar read it beside the window's name, and a
     // person sees where they are without opening the field that edits it.
-    if w.bar_location != "" and w.bar_location != w.title {
+    if not w.as_page and w.bar_location != "" and w.bar_location != w.title {
         ui.Text(w.bar_location, role: .caption, secondary: true, lines: 1, truncate)
     }
     // What its app is doing: a turning mark while the window the place shows has not shown yet,
@@ -1644,26 +1663,21 @@ view window_bar_actions(w: device.Window, waits: Bool) {
             on press: session.open_app(app: w.app_key, beside: w.key)
         }
     }
-    ui.Button("Search this window", icon: .search, icon_only: true, role: .plain) {
-        on press: find_in_window(w)
-    }
-    // The window's History is the history of what it shows, when its app offers one: the press
-    // opens that, in the window. A window that shows nothing with a history of its own (a
-    // terminal, a foreign program) shows its workspace's.
-    ui.Button("History of this window", icon: .history, icon_only: true, role: .plain) {
-        on press: if w.history {
-            session.bar_action(tab: w.key, id: window_history())
-        } else {
-            session.activity(workspace: w.workspace_key, view: "catch-up", author: .none)
+    // A web page already shows its own navigation. Window commands remain together in
+    // its menu so a Back arrow in the page always means the previous web page.
+    if not w.as_page {
+        ui.Button("Search this window", icon: .search, icon_only: true, role: .plain) {
+            on press: find_in_window(w)
         }
-    }
-    // Back and forward through what the window showed: the app's own history, carried by the
-    // window, as the shell's Back and Forward always are.
-    ui.Button("Back in this window", icon: .arrow_left, icon_only: true, role: .plain) {
-        on press: session.history(tab: w.key, target: "back")
-    }
-    ui.Button("Forward in this window", icon: .arrow_right, icon_only: true, role: .plain) {
-        on press: session.history(tab: w.key, target: "forward")
+        ui.Button("History of this window", icon: .history, icon_only: true, role: .plain) {
+            on press: show_window_history(w)
+        }
+        ui.Button("Back in this window", icon: .arrow_left, icon_only: true, role: .plain) {
+            on press: session.history(tab: w.key, target: "back")
+        }
+        ui.Button("Forward in this window", icon: .arrow_right, icon_only: true, role: .plain) {
+            on press: session.history(tab: w.key, target: "forward")
+        }
     }
 }
 
@@ -1875,11 +1889,27 @@ fn menu_chord(id: Text) -> Text {
 view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool) {
     ui.MenuButton(
         "This window",
-        icon: .more_horizontal,
+        icon: if w.as_page { .app_window } else { .more_horizontal },
         icon_only: true,
         role: .plain,
         target: if let p = place { menu_resource(p, listed) },
     ) {
+        // A web page has a More button of its own, just below the window controls.
+        if w.as_page and not w.elsewhere {
+            ui.MenuItem("Search this window", icon: .search) {
+                on choose: find_in_window(w)
+            }
+            ui.MenuItem("History of this window", icon: .history, group: "Window history") {
+                on choose: show_window_history(w)
+            }
+            ui.MenuItem("Back in this window", icon: .arrow_left, group: "Window history") {
+                on choose: session.history(tab: w.key, target: "back")
+            }
+            ui.MenuItem("Forward in this window", icon: .arrow_right, group: "Window history") {
+                on choose: session.history(tab: w.key, target: "forward")
+            }
+            ui.MenuSeparator()
+        }
         ui.MenuItem(
             "Reveal",
             icon: .corner_up_right,

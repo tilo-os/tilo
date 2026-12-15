@@ -187,11 +187,15 @@ view window_elsewhere(w: device.Window) {
         } else if state == "away" {
             std.say("The other device is offline.")
         } else if open_here and watch {
-            std.say("Browse on your own or follow along live.")
+            std.say(
+                "Open here to browse independently. In live view, you can watch the presenter navigate and scroll.",
+            )
         } else if open_here {
-            std.say("Open the page here to browse at your own pace.")
+            std.say(
+                "Open a separate page with your sign-ins on this device. The other device keeps its place.",
+            )
         } else if watch {
-            std.say("Follow the page as it scrolls. This view is read-only.")
+            std.say("Follow the presenter’s navigation and scrolling. This view is read-only.")
         } else if w.as_page {
             std.say("Live sharing is off. Start sharing on the other device to watch here.")
         } else {

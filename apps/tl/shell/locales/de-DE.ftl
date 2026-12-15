@@ -1627,9 +1627,9 @@ d-n6arlzpq = Fenster auf einem anderen Gerät
     .w-connecting-to-the-live-view = Verbindung zur Live-Ansicht wird hergestellt…
     .w-the-other-device-has-left-the = Das andere Gerät hat den Arbeitsbereich verlassen.
     .w-the-other-device-is-offline = Das andere Gerät ist offline.
-    .w-browse-on-your-own-or-follow = Surfe selbst oder sieh live zu.
-    .w-open-the-page-here-to-browse = Öffne die Seite hier und lies in deinem eigenen Tempo.
-    .w-follow-the-page-as-it-scrolls = Folge der Seite beim Scrollen. Du kannst hier nur zusehen.
+    .w-open-here-to-browse-independently-in = Öffne die Seite hier, um selbst zu surfen. In der Live-Ansicht verfolgst du, wie die andere Person navigiert und scrollt.
+    .w-open-a-separate-page-with-your = Öffne eine eigene Seite mit deinen Anmeldungen auf diesem Gerät. Die Seite auf dem anderen Gerät bleibt an ihrer Stelle.
+    .w-follow-the-presenter-s-navigation-and = Verfolge, wie die andere Person navigiert und scrollt. Du kannst hier nur zusehen.
     .w-live-sharing-is-off-start-sharing = Die Live-Ansicht ist aus. Teile die Seite auf dem anderen Gerät, um hier zuzusehen.
     .w-this-window-runs-on-that-device = Dieses Fenster läuft auf dem anderen Gerät. Öffne es dort, um es zu sehen.
     .w-open-here = Hier öffnen
@@ -2157,6 +2157,11 @@ d-6zyejo5v = Fensterleisten-Aktionen
     .w-starting = Starte { $title } …
 
 d-vrlwh4vn = Dieses Fenster-Menü
+    .w-search-this-window = Dieses Fenster durchsuchen
+    .w-history-of-this-window = Verlauf dieses Fensters
+    .w-back-in-this-window = Zurück in diesem Fenster
+    .w-forward-in-this-window = Vor in diesem Fenster
+    .w-window-history = Fensterverlauf
     .w-this-window = Dieses Fenster
     .w-reveal = Zeigen
     .w-it-is-in-front-already = Es ist schon vorn
@@ -2466,7 +2471,8 @@ d-ktt65xag = Fenster teilen
     .w-starting-share = Teilen wird vorbereitet…
     .w-share-this-window = Dieses Fenster teilen
     .w-share-live-with-workspace = Live im Arbeitsbereich teilen
-    .w-viewers-can-follow-your-browsing-and = Andere können live mitverfolgen, wie du surfst und scrollst.
+    .w-workspace-members-can-follow-this-page = Mitglieder des Arbeitsbereichs können mitverfolgen, wie du surfst. Nur du kannst klicken oder tippen.
+    .w-text-and-form-entries-are-visible = Text und Formulareingaben sind sichtbar. Nur erkannte sensible Felder werden verdeckt.
 
 d-cdccfcjh = Teilen beenden
     .w-stop-sharing = Teilen von { $shown } beenden
@@ -2672,6 +2678,11 @@ d-okr3ibql = Im Fenster suchen
     .doc = Die Suchtaste der Fensterleiste: die eigene Suche des Fensters klappt das Feld der Leiste auf, wo seine App etwas an Ort und Stelle zu finden hat, und sonst öffnet sich die Systemsuche, eingeengt auf die App.
 
 d-okr3ibql-w = Fenster
+
+d-jrm7fqhd = Fensterverlauf anzeigen
+    .doc = Öffnet den Verlauf direkt im Fenster, sofern es einen hat.
+
+d-jrm7fqhd-w = Fenster
 
 d-pjy75m5i = Suche erweitern
     .doc = Erweitert die Suche eines Fensters und nimmt das Getippte mit: über alles, was seine App hält (`app`), oder über alles (`everywhere`), durch die Systemsuche, die die Shell für dieses Ziel öffnet. Das Feld der Leiste schließt sich mit ihr.

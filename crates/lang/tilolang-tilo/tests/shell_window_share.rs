@@ -172,6 +172,27 @@ fn the_page_is_watched_only_on_request_and_leaving_keeps_the_offer() {
 }
 
 #[test]
+fn narrow_live_views_keep_an_independent_exit_and_require_a_new_watch_after_leaving() {
+    let mut shell = desk(true, "none", (390, 844));
+    let mut share = offered_page();
+    share["watching"] = json!([{
+        "tab": SOURCE, "workspace": WORKSPACE, "host": LAPTOP, "shown_in": LOCAL,
+        "as_page": true, "pictured": true, "waiting_for": "",
+    }]);
+    sharing(&mut shell, &share);
+    assert!(well(&shell));
+    shell.press("Leave live view");
+    asked(&shell, "unwatch");
+    share["watching"] = json!([]);
+    sharing(&mut shell, &share);
+    assert!(!well(&shell));
+    assert!(!shell.ran("stop") && !shell.ran("watch"));
+    shell.press("Watch live");
+    asked(&shell, "watch");
+    assert!(!shell.ran("take"));
+}
+
+#[test]
 fn only_a_matching_offer_can_open_a_separate_page() {
     let mut shell = desk(true, "none", (320, 568));
     offers(&mut shell, LOCAL, WORKSPACE, LAPTOP);
@@ -285,7 +306,12 @@ fn a_small_window_can_close_find_without_stopping_a_share() {
 #[test]
 fn a_read_only_page_can_be_stopped_while_waiting_and_never_offers_control() {
     let mut shell = desk(false, "live", (1280, 800));
+    assert!(has_item(&shell, "Search this window"));
+    assert!(has_item(&shell, "History of this window"));
+    assert!(has_item(&shell, "Back in this window"));
     shell.press("Share this window");
+    assert!(shell.shows("Only you can click or type"));
+    assert!(shell.shows("Text and form entries are visible"));
     assert!(!shell.ran("share"));
     shell.press("Share live with workspace");
     assert_eq!(shell.called.called().1, "share");
