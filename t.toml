@@ -4607,8 +4607,9 @@ default = false
 [[check]]
 name = "imager-journey-screenshots"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "rm -rf /target/imager-journey-screenshots\nTILO_UI_SCREENSHOT_DIR=/target/imager-journey-screenshots bash tools/ci/nextest.sh \\\n  cargo nextest run -p imager --lib --no-fail-fast \\\n  -E 'test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/)' \\\n  || echo \"imager-journey-screenshots: some tests failed; the pictures taken are kept\"\n"
+run = "rm -rf /target/imager-journey-screenshots\nTILO_UI_SCREENSHOT_DIR=/target/imager-journey-screenshots bash tools/ci/nextest.sh \\\n  cargo nextest run -p imager --lib --no-fail-fast \\\n  -E 'test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/)'\n"
 outputs = ["/target/imager-journey-screenshots/**"]
+evidence = ["/target/imager-journey-screenshots/**"]
 timeout_secs = 3600
 default = false
 

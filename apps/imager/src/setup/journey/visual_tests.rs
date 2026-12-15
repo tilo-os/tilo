@@ -30,7 +30,7 @@ fn viewport_growth_keeps_logical_type_and_controls_and_pointer_mapping() {
             .into_iter()
             .find_map(|child| heading_font(child, theme))
     }
-    for theme in [Theme::dark(), Theme::light()] {
+    for (theme_name, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
         let mut unscaled: Option<(f32, f64, f64)> = None;
         for host_scale in [1.0, 1.5, 2.0] {
             let initial = match host_scale {
@@ -53,7 +53,7 @@ fn viewport_growth_keeps_logical_type_and_controls_and_pointer_mapping() {
                     "installer-migrate",
                     &["installer.ticket", "installer.next"],
                     viewport,
-                    &format!("logical-size-{host_scale}"),
+                    &format!("{theme_name}-logical-size-{host_scale}"),
                 );
                 let dimensions = app
                     .with_widget::<InstallerPreview, _>(|preview| {
@@ -124,7 +124,7 @@ fn viewport_growth_keeps_logical_type_and_controls_and_pointer_mapping() {
                         "installer.next",
                     ],
                     viewport,
-                    &format!("logical-size-{host_scale}"),
+                    &format!("{theme_name}-logical-size-{host_scale}"),
                 );
                 app.harness().click_named("installer.back").unwrap();
                 app.settle();

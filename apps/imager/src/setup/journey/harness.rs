@@ -199,11 +199,13 @@ pub(super) fn paint_app(
         "the actual scene must be rasterized"
     );
     let ground = pixels.get(..4).unwrap();
+    // Once 201 pixels differ, even a 5K frame has met the same threshold.
     let painted = pixels
         .chunks_exact(4)
         .filter(|pixel| *pixel != ground)
-        .count();
-    assert!(painted > 200, "{scenario}/{tag}: blank or unpainted frame");
+        .nth(200)
+        .is_some();
+    assert!(painted, "{scenario}/{tag}: blank or unpainted frame");
     if let Some(directory) = std::env::var_os("TILO_UI_SCREENSHOT_DIR") {
         let directory = PathBuf::from(directory).join("installer-journey");
         std::fs::create_dir_all(&directory).unwrap();
