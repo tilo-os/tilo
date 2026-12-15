@@ -1393,6 +1393,12 @@ impl Live {
         live
     }
 
+    /// Tell the relay's clients to reconnect while the host still drives
+    /// their carriers. Only the daemon's final stop ends its relay here.
+    pub(crate) async fn stop_relay(&self) {
+        self.relay.shutdown().await;
+    }
+
     /// This live session, while it runs.
     pub(super) fn weak(&self) -> std::sync::Weak<Self> {
         self.this.clone()

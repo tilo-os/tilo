@@ -1843,6 +1843,82 @@ async fn ask(
     .await
 }
 
+/// The host ends its admissions before giving up its endpoint. Keep the
+/// endpoint alive throughout so a transport timeout cannot signal the loss.
+#[tokio::test(flavor = "multi_thread")]
+async fn relay_shutdown_ends_presence_and_the_same_device_rejoins_its_replacement() {
+    let authority = Authority::new();
+    let host = endpoint().await;
+    let host_key = *host.id().as_bytes();
+    authority.admit_device(host_key);
+    let member = members(&authority, 1).await.pop().unwrap();
+    let keys = keys();
+    let roster = authority.roster();
+    let first = Relay::new(authority.clone());
+    let serving = Arc::new(Mutex::new(first.clone()));
+    let _router = native::serve(host.clone(), {
+        let serving = Arc::clone(&serving);
+        move |session| {
+            let relay = serving.lock().unwrap().clone();
+            async move { native::serve_on(&relay, session).await }
+        }
+    })
+    .unwrap();
+    let own = join(host_key, roster.clone(), keys.clone());
+    let here = LiveSession::local(&first, &own).unwrap();
+    let client = ask(
+        member,
+        addr(&host),
+        roster.clone(),
+        keys.clone(),
+        tilo_test_env::hang_bound(),
+    )
+    .await
+    .unwrap();
+    let hears = |publisher: &LiveSession, word: &[u8]| {
+        let mut sequence = 0_u32;
+        wait_until("the client hears this relay's publisher", || {
+            sequence = sequence.saturating_add(1);
+            publisher.publish(Track::Presence, sequence, word).unwrap();
+            heard(&client, Track::Presence)
+                .iter()
+                .any(|object| object.sender == host_key && object.body == word)
+        });
+    };
+    hears(&here, b"before");
+    first.shutdown().await;
+    wait_until("the client hears the old publisher leave", || {
+        heard(&client, Track::Presence)
+            .iter()
+            .any(|object| object.sender == host_key && object.body.is_empty())
+    });
+    assert!(!client.ended());
+    assert_eq!(first.counters().expired, 0);
+    assert_eq!(first.counters().lapsed, 0);
+
+    // An arrival while draining is told to retry. After the restart the
+    // workspace still decides admission from the device's own proof.
+    let stranger = strangers(1).await.pop().unwrap();
+    let try_stranger = || {
+        ask(
+            stranger.clone(),
+            addr(&host),
+            roster.clone(),
+            keys.clone(),
+            tilo_test_env::hang_bound(),
+        )
+    };
+    assert!(matches!(try_stranger().await, Err(LiveError::Busy)));
+    assert_eq!(admitted(&first), 1);
+    let next = Relay::new(authority);
+    let back = LiveSession::local(&next, &own).unwrap();
+    *serving.lock().unwrap() = next.clone();
+    assert!(matches!(try_stranger().await, Err(LiveError::Denied)));
+    hears(&back, b"after");
+    assert_eq!(admitted(&next), 1);
+    assert!(!client.ended());
+}
+
 /// How many sessions `relay` admitted so far.
 fn admitted(relay: &Relay) -> usize {
     usize::try_from(relay.counters().accepted).unwrap()

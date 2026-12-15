@@ -27,6 +27,8 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use std::time::{Duration, Instant};
+use tokio::sync::watch;
+use tokio::time::Instant as TokioInstant;
 
 use crate::authority::{AuthorityDriver, Verdict};
 use crate::carrier;
@@ -66,11 +68,9 @@ const MAX_VOICE_TRACKS: usize = 2;
 /// Longest an offered namespace whose publisher authority lapsed may stay
 /// offered to a subscriber before that subscriber fails closed.
 const LAPSED_OFFER_FENCE: Duration = Duration::from_millis(900);
-/// How long a revoked or expired session may stay open after the revocation
-/// notice so the client closes first, rather than having the session cut
-/// under it with streams in flight. No media flows
-/// to or from the session during this grace: its view and its publication are
-/// dropped when authority is lost.
+/// How long a client has to close after a revocation notice. When the relay
+/// itself stops, all clients share one grace period. Each session drops its
+/// view and publication before waiting for its client.
 pub const GOAWAY_GRACE: Duration = Duration::from_secs(1);
 /// Voice retention: late audio is dropped, never queued.
 const VOICE_RETAIN: Duration = Duration::from_millis(200);
@@ -320,8 +320,8 @@ struct Counters {
 /// measurements, and never expose the proof or device namespace.
 /// `rejected` counts sessions that were judged and not admitted, or that sent
 /// no usable preface; `busy` counts the ones closed unread because the places
-/// of their kind in admission were taken, or their endpoint held as many as
-/// one may ([`MAX_ADMITTING`]), which is nobody's refusal.
+/// of their kind in admission were taken, the relay was stopping, or their
+/// endpoint held as many as one may ([`MAX_ADMITTING_OF_ONE`]).
 /// `lapsed` counts publications closed because a subscriber observed their
 /// publisher authority lapse. `forwarded` and `dropped` count
 /// objects and bundles the relay copied or refused. The two maxima
@@ -491,7 +491,54 @@ pub struct Relay {
     counters: Arc<Counters>,
     admitting: Arc<Admitting>,
     publications: Publications,
+    /// Each session holds a receiver until its driver ends. A terminal
+    /// shutdown gives all of them the same deadline to tell their clients.
+    stopping: watch::Sender<Option<TokioInstant>>,
     _origin: Arc<carrier::OriginTask>,
+}
+
+/// Why the relay ends an admitted session while the carrier is still up.
+enum Closing {
+    Revoked,
+    Shutdown(TokioInstant),
+}
+
+impl Closing {
+    /// Keep the carrier running until the client hears the end of its
+    /// admission and closes its side, or the grace period runs out.
+    async fn finish<S: carrier::Carrier>(
+        self,
+        session: &moq_net::Session,
+        driver: impl Future<Output = moq_net::Error>,
+        mut admission: carrier::Admission<S>,
+        transport: &S,
+    ) {
+        let grace = match self {
+            Self::Revoked => {
+                admission.revoke().await;
+                tokio::time::sleep(GOAWAY_GRACE)
+            }
+            Self::Shutdown(until) => {
+                admission.finish();
+                tokio::time::sleep_until(until)
+            }
+        };
+        tokio::select! {
+            _ = session.closed() => {}
+            _ = driver => {}
+            () = grace => {}
+        }
+        match self {
+            Self::Revoked => {
+                session.abort(moq_net::Error::Unauthorized);
+                carrier::close(transport, carrier::CLOSE_REVOKED, "authority lapsed");
+            }
+            Self::Shutdown(_) => {
+                session.abort(moq_net::Error::Cancel);
+                carrier::close(transport, 0, "relay stopping");
+            }
+        }
+    }
 }
 
 struct Active(Arc<Counters>);
@@ -555,8 +602,27 @@ impl Relay {
             counters: Arc::default(),
             admitting: Arc::new(Admitting::new()),
             publications: Publications::default(),
+            stopping: watch::channel(None).0,
             _origin: Arc::new(task),
         }
+    }
+
+    /// End this relay and its clones before closing the host's endpoint.
+    /// Clients can redial a replacement relay with their existing grant.
+    /// A relay with no clients returns immediately. Even concurrent stops
+    /// wait only until the original deadline, at most [`GOAWAY_GRACE`].
+    pub async fn shutdown(&self) {
+        let now = TokioInstant::now();
+        let mut deadline = now.checked_add(GOAWAY_GRACE).unwrap_or(now);
+        self.stopping.send_if_modified(|stopping| {
+            if let Some(first) = *stopping {
+                deadline = first;
+                return false;
+            }
+            *stopping = Some(deadline);
+            true
+        });
+        let _ = tokio::time::timeout_at(deadline, self.stopping.closed()).await;
     }
 
     /// The origin every admitted session publishes into and hears from: what
@@ -616,6 +682,12 @@ impl Relay {
         peer: Peer,
         admitted: impl FnOnce() + Send,
     ) {
+        let mut stopping = self.stopping.subscribe();
+        if stopping.borrow().is_some() {
+            self.counters.busy.fetch_add(1, Ordering::Relaxed);
+            carrier::close(&transport, carrier::CLOSE_BUSY, "relay stopping");
+            return;
+        }
         // Which places the session waits in is told from the key its
         // handshake proved, before anything of it is read.
         let stranger = self.authority.stranger(peer);
@@ -656,13 +728,20 @@ impl Relay {
             }
             Some((server, scopes))
         };
-        let accepted = carrier::accept(transport, admit, admitted).await;
+        let accepted = tokio::select! {
+            result = carrier::accept(transport.clone(), admit, admitted) => result,
+            _ = stopping.changed() => {
+                carrier::close(&transport, carrier::CLOSE_BUSY, "relay stopping");
+                return;
+            }
+        };
+        drop(transport);
         drop(admitting);
         let Ok((accepted, scopes)) = accepted else {
             self.counters.rejected.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        self.run_session(accepted, scopes).await;
+        self.run_session(accepted, scopes, stopping).await;
     }
 
     async fn scopes(&self, peer: Peer, proof: &[u8]) -> Option<RelayScopes> {
@@ -789,12 +868,13 @@ impl Relay {
         &self,
         accepted: carrier::Accepted<S>,
         scopes: RelayScopes,
+        mut stopping: watch::Receiver<Option<TokioInstant>>,
     ) {
         let carrier::Accepted {
             session,
             driver,
             pace,
-            mut admission,
+            admission,
             transport,
         } = accepted;
         let RelayScopes {
@@ -802,7 +882,7 @@ impl Relay {
             mut authority,
             ingress,
             subscribe: _subscribe,
-            mut view,
+            view,
             downlink,
             mut offered,
         } = scopes;
@@ -823,7 +903,7 @@ impl Relay {
             .publication()
             .map(|name| self.register_publication(name));
         // The forwarder is the only path from this publisher to subscribers.
-        let mut forwarder = match (&ingress, authorization.publication()) {
+        let forwarder = match (&ingress, authorization.publication()) {
             (Some(ingress), Some(name)) => Some(crate::Task::spawn(forward(
                 self.origin.clone(),
                 ingress.origin.consume(),
@@ -843,14 +923,15 @@ impl Relay {
         let driver = pace.drive(driver);
         tokio::pin!(driver);
         let mut last_tick = Instant::now();
-        let lapsed = loop {
+        let end = loop {
             tokio::select! {
-                _ = session.closed() => break false,
-                _ = &mut driver => break false,
+                _ = session.closed() => break None,
+                _ = &mut driver => break None,
+                _ = stopping.changed() => break (*stopping.borrow()).map(Closing::Shutdown),
                 // Another session observed this publication's authority lapse.
                 () = &mut revoked => {
                     self.counters.lapsed.fetch_add(1, Ordering::Relaxed);
-                    break true;
+                    break Some(Closing::Revoked);
                 },
                 verdict = authority.next(|| {
                     let ticked = Instant::now();
@@ -861,30 +942,21 @@ impl Relay {
                     self.observe(authorization.as_ref(), offered.as_mut())
                 }) => match verdict {
                     Verdict::Continue => {}
-                    Verdict::Revoked => break true,
+                    Verdict::Revoked => break Some(Closing::Revoked),
                 },
             }
         };
-        if lapsed {
-            // Media stops at once in both directions: the session's own view
-            // (every track it is served) and its publication are dropped
-            // before the lapse counts and the client is told to close. The
-            // grace below only covers the transport teardown.
-            view.take();
-            forwarder.take();
-            self.counters.expired.fetch_add(1, Ordering::Relaxed);
-            admission.revoke().await;
-            tokio::select! {
-                _ = session.closed() => {}
-                _ = &mut driver => {}
-                () = tokio::time::sleep(GOAWAY_GRACE) => {}
-            }
-            session.abort(moq_net::Error::Unauthorized);
-            carrier::close(&transport, carrier::CLOSE_REVOKED, "authority lapsed");
-        } else {
+        let Some(end) = end else {
             session.abort(moq_net::Error::Cancel);
-        }
+            return;
+        };
+        // No more media in either direction, including during the grace period.
+        drop(view);
         drop(forwarder);
+        if matches!(end, Closing::Revoked) {
+            self.counters.expired.fetch_add(1, Ordering::Relaxed);
+        }
+        end.finish(&session, driver, admission, &transport).await;
     }
 }
 

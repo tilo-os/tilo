@@ -35,8 +35,9 @@
 //! A session that arrives while the host is admitting as many as it takes at
 //! once is closed with [`CLOSE_BUSY`] before anything of it is read: that is
 //! no answer about its grant, and the client asks again.
-//! The end of the admission stream after `ADMITTED` (host shut down, stream
-//! reset) means the same as `REVOKED`.
+//! The end of the admission stream after `ADMITTED` also ends the carrier.
+//! A relay shutting down finishes the stream without refusing the grant.
+//! Its client can present the grant again to the returning relay.
 
 use std::time::Duration;
 
@@ -132,6 +133,12 @@ pub fn refuse<S: Carrier>(session: &S, error: PrefaceError) {
 }
 
 impl<S: Carrier> Admission<S> {
+    /// The host is stopping. Its client already watches this stream for
+    /// the end of its admission, even while nobody is sending media.
+    pub(crate) fn finish(&mut self) {
+        let _ = self.send.finish();
+    }
+
     /// Tell the client it is admitted. Call only after origins are attached.
     pub async fn admit(&mut self) -> Result<(), PrefaceError> {
         write_all(&mut self.send, &[STATUS_ADMITTED])
@@ -160,7 +167,7 @@ impl<S: Carrier> Admission<S> {
     pub async fn revoke(&mut self) {
         let _ = tokio::time::timeout(Duration::from_millis(100), async {
             let _ = write_all(&mut self.send, &[STATUS_REVOKED]).await;
-            let _ = self.send.finish();
+            self.finish();
         })
         .await;
     }

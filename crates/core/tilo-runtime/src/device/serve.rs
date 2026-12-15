@@ -563,12 +563,26 @@ async fn serve_device(
     // part that starts next, or is told why it is not served.
     daemon.agents().withdraw();
     super::serving(None);
-    if let Some(peer) = peer() {
-        // Unmounting and keeping the trees wait for the mounts' and trees' own steps, which
-        // cannot be interrupted; both are bounded, so a stop ends inside the unit's timeout.
-        stop.waiting_on("unmounting the folders it served and keeping their trees");
-        peer.stop(STOPPING).await;
-    }
+    // Give every remote link the same chance to close before its endpoint
+    // goes away. A login keeps that endpoint for the part that follows.
+    let relay = async {
+        if matches!(held, super::Ended::Stopped)
+            && stop.told()
+            && let Some(live) = daemon.live_session()
+        {
+            stop.waiting_on("ending the live sessions this device relays");
+            live.stop_relay().await;
+        }
+    };
+    let folders = async {
+        if let Some(peer) = peer() {
+            // Unmounting and keeping the trees wait for the mounts' and trees' own steps, which
+            // cannot be interrupted; both are bounded, so a stop ends inside the unit's timeout.
+            stop.waiting_on("unmounting the folders it served and keeping their trees");
+            peer.stop(STOPPING).await;
+        }
+    };
+    tokio::join!(biased; relay, folders);
     // A stop ends the process, and its workspace service with it: what it holds is already
     // written through, every change kept before the call that made it was answered. Stopping it
     // here ends its sessions and stops it numbering changes, so nothing it served answers into a
@@ -784,13 +798,13 @@ impl Drop for Watching {
     }
 }
 
-/// How long a daemon told to stop takes at most to end: every wait of its stop together (the
-/// folders and trees, the workspace service ending, the session closing, the stores
-/// closing). Less than the user service gives a stop, so the service never has to
-/// kill it.
+/// The relay finishes alongside the folders and trees. Their longer bound
+/// plus the waits for the session and stores must fit the user service's
+/// timeout so the service never has to kill the daemon.
 pub(crate) const STOPPED_WITHIN: Duration = STOPPING
     .saturating_add(super::presence::CLOSING)
     .saturating_add(RELEASING);
+const _: () = assert!(tilo_live::relay::GOAWAY_GRACE.as_nanos() <= STOPPING.as_nanos());
 
 /// What ends this daemon from outside: the user service stopping it, or a person's Ctrl-C,
 /// heard from its first moment and through its whole life.

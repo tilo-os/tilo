@@ -156,6 +156,70 @@ fn voice(sequence: u64, payload: &[u8]) -> Vec<u8> {
     .unwrap()
 }
 
+/// Two admitted clients hear the end of their control streams but never
+/// close their transports. Neither should hold the relay past its deadline.
+#[tokio::test(start_paused = true)]
+async fn relay_shutdown_has_one_deadline_and_an_idle_relay_does_not_wait() {
+    use tilo_live::link::{End, Session};
+    use tilo_live::relay::GOAWAY_GRACE;
+    use tokio::time::{Instant, timeout};
+
+    let idle = Relay::new(Arc::new(Authority));
+    let start = Instant::now();
+    idle.shutdown().await;
+    assert_eq!(start.elapsed(), Duration::ZERO);
+
+    let relay = Relay::new(Arc::new(Authority));
+    let mut clients = Vec::new();
+    let mut servers = Vec::new();
+    for (peer, grant) in [(1, b"scope-a"), (2, b"scope-b")] {
+        let (near, far) = tokio::io::duplex(1 << 16);
+        let (read, write) = tokio::io::split(far);
+        let server = Session::new(read, write, End::Listener);
+        let serving = relay.clone();
+        servers.push(tokio::spawn(async move {
+            serving.serve_session(server, Peer([peer; 32])).await;
+        }));
+        let (read, write) = tokio::io::split(near);
+        let client = Session::new(read, write, End::Dialler);
+        let admission = carrier::present(&client, grant).await.unwrap();
+        // Drive SETUP and the transport, but omit the usual task that
+        // closes the connection when the admission stream ends.
+        let (session, driver) = moq_net::Client::new()
+            .with_versions(carrier::version().unwrap().into())
+            .connect_lite(Instant::now().into_std(), client)
+            .await
+            .unwrap();
+        clients.push((admission, session, tokio::spawn(moq_net::time::run(driver))));
+    }
+    until("both clients are admitted", || relay.counters().active == 2).await;
+    let start = Instant::now();
+    let stopping = relay.clone();
+    let shutdown = tokio::spawn(async move { stopping.shutdown().await });
+    timeout(Duration::from_millis(100), async {
+        for (admission, _, _) in &mut clients {
+            admission.revoked().await;
+        }
+    })
+    .await
+    .expect("both clients hear the end before the transport closes");
+    assert_eq!(relay.counters().active, 2);
+    tokio::time::advance(GOAWAY_GRACE).await;
+    shutdown.await.unwrap();
+    for server in servers {
+        server.await.unwrap();
+    }
+    assert!(start.elapsed() >= GOAWAY_GRACE);
+    assert!(start.elapsed() <= GOAWAY_GRACE.saturating_add(Duration::from_millis(10)));
+    assert_eq!(relay.counters().active, 0);
+    assert_eq!(relay.counters().expired, 0);
+    assert_eq!(relay.counters().rejected, 0);
+    for (_, _, driver) in clients {
+        driver.abort();
+        let _ = driver.await;
+    }
+}
+
 #[tokio::test]
 async fn native_carrier_admits_scopes_and_relays_their_sealed_tracks() {
     let relay_endpoint = endpoint().await;
