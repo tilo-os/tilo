@@ -68,6 +68,7 @@ class DevImageContractTests(unittest.TestCase):
             listed = (REPO / "os/scripts/builder-packages.txt").read_text(encoding="utf-8").split()
             self.assertNotIn("rust", listed)
             self.assertNotIn("cargo", listed)
+            self.assertNotIn("rust-std-static-wasm32-unknown-unknown", listed)
             self.assertIn("sccache", listed)
         with self.subTest(phase='builder package drift fails'):
             root = self.fixture()

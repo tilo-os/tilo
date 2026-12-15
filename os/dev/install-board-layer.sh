@@ -24,6 +24,9 @@ set -euo pipefail
 
 src=${1:?usage: install-board-layer.sh SOURCE}
 
+# The board base omits the VM acceptance clients and their test page.
+rm -f /usr/share/applications/tilo-acceptance-*.desktop /usr/share/tilo-vm/acceptance/text.html
+
 install -D -m 0644 "$src/os/usr/lib/systemd/system/sshd.service.d/20-tilo-board.conf" \
   /usr/lib/systemd/system/sshd.service.d/20-tilo-board.conf
 install -D -m 0644 "$src/os/etc/NetworkManager/conf.d/10-tilo-brcmfmac.conf" \

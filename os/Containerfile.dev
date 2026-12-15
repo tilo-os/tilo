@@ -74,7 +74,7 @@ ARG RPMS_REF
 # builder's packages, as the production binaries do, so their compile needs
 # neither BASE_IMAGE nor its rootfs and can run while BASE_IMAGE is built.
 ARG BASE_REF
-ARG RUST_TOOLCHAIN_IMAGE=registry.tilo.so/tilo/tilo-builder@sha256:568fca1f8b4a4b1700c871cca033d2d291a5eb02c4b3be9681410f456b5a7bc9
+ARG RUST_TOOLCHAIN_IMAGE=registry.tilo.so/tilo/tilo-builder@sha256:67dd1e7626599170108d1ad823fbe1c974a82d4879aaee50d33be419fa51e05c
 
 FROM ${RPMS_REF} AS rpms
 FROM ${RUST_TOOLCHAIN_IMAGE} AS rust-toolchain

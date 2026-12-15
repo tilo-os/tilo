@@ -7776,13 +7776,44 @@ requires = ["arch=aarch64"]
 timeout_secs = 180
 default = false
 
+# The four hardware images share the dev toolchain without VM test clients.
+[[check]]
+name = "os-board-packages-aarch64"
+# Pinned: it installs from the RPM snapshot rpm-snapshot-ARCH names (image-rpms-ARCH's copy of
+# it) and builds on the Rust toolchain image by digest.
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+run = "bash tools/ci/publish/os-image.sh board-packages aarch64 /target/os/aarch64/layers/trust/full /target/publish/os-board-packages/aarch64"
+needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-trust-aarch64", "signing-tools"]
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=aarch64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/publish/os-board-packages/aarch64/**"]
+timeout_secs = 3600
+default = false
+
+[[check]]
+name = "os-board-base-aarch64"
+# Pinned: it installs from the RPM snapshot rpm-snapshot-ARCH names (image-rpms-ARCH's copy of
+# it) and builds on the Rust toolchain image by digest.
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+run = "bash tools/ci/publish/os-image.sh dev aarch64 /target/os/aarch64/image /target/publish/os-board-base/aarch64 /target/os/aarch64/compiled-dev"
+needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-image-aarch64", "os-board-packages-aarch64", "os-compile-dev-aarch64", "env-runtime-dev-aarch64", "model-catalog-dev-aarch64", "signing-tools"]
+env = { TILO_DEV_PACKAGES = "/target/publish/os-board-packages/aarch64" }
+image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+requires = ["arch=aarch64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/publish/os-board-base/aarch64/**"]
+git = true
+timeout_secs = 3600
+default = false
+
 [[check]]
 name = "os-board-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/publish/os-image.sh board {board} /target/publish/os-dev/aarch64 /target/publish/os-board/{board}"
+run = "bash tools/ci/publish/os-image.sh board {board} /target/publish/os-board-base/aarch64 /target/publish/os-board/{board}"
 # Every board seals its own filesystem with the same ARM64 bootc.
-needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-dev-image-aarch64", "os-assets", "signing-tools", "bootc-reseal-aarch64"]
+needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets", "signing-tools", "bootc-reseal-aarch64"]
 env = { TILO_BOOTC_RESEAL = "/target/bootc-reseal/aarch64/bootc" }
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]

@@ -278,7 +278,11 @@ case ${1:-} in
       "$scratch/dev-fragment"
     printf '%s\n' "$revision" > "$out/revision"
     ;;
-  dev-packages)
+  dev-packages|board-packages)
+    # Hardware keeps the native build tools. Only VM acceptance runs need
+    # the additional desktop clients in the following Containerfile stage.
+    packages_stage=dev-packages
+    if [[ $1 == board-packages ]]; then packages_stage=dev-builder-packages; fi
     arch=${2:?usage: os-image.sh dev-packages ARCH BELOW OUT}
     below=${3:?}
     out=${4:?}
@@ -296,7 +300,7 @@ case ${1:-} in
     # over the files os/Containerfile.dev copies (os/dev/build-context.py).
     dev_context=$(python3 -I os/dev/build-context.py os/Containerfile.dev --epoch "$epoch") \
       || die 'could not stage the build context of os/Containerfile.dev'
-    podman build --jobs 4 --security-opt label=disable -f os/Containerfile.dev --target dev-packages \
+    podman build --jobs 4 --security-opt label=disable -f os/Containerfile.dev --target "$packages_stage" \
       --build-arg DEV_PACKAGES_BASE=localhost/tilo-below:ci --build-arg "RPMS_REF=$RPMS_REF" \
       --build-arg "SOURCE_DATE_EPOCH=$epoch" --source-date-epoch "$epoch" --rewrite-timestamp \
       --tag localhost/tilo-dev-packages:ci "$dev_context" 2>&1 | stamped

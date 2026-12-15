@@ -22,6 +22,14 @@
 set -eu
 dev=/run/tilo-dev
 
+# The CI builder also cross-compiles Windows and musl binaries. The dev
+# image and its tools extension need the host and browser targets only.
+copy_dev_toolchain() {
+  cp -a "/run/tilo-rust-toolchains/$toolchain" "$1"
+  rm -rf "$1/lib/rustlib/$(uname -m)-unknown-linux-musl" \
+    "$1/lib/rustlib/x86_64-pc-windows-msvc" "$1/lib/rustlib/aarch64-pc-windows-msvc"
+}
+
 case "${1:-}" in
   rust)
     channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$dev/rust-toolchain.toml")"
@@ -34,7 +42,7 @@ case "${1:-}" in
         "$channel" >&2
       exit 1
     fi
-    cp -a "/run/tilo-rust-toolchains/$toolchain" /usr/lib/rust-toolchain
+    copy_dev_toolchain /usr/lib/rust-toolchain
     for tool in /usr/lib/rust-toolchain/bin/*; do ln -s "$tool" "/usr/bin/${tool##*/}"; done
     actual="$(rustc --version | awk '{print $2}')"
     if [ "$actual" != "$channel" ]; then
@@ -59,7 +67,19 @@ case "${1:-}" in
     # build, so without this each build ships the whole layer anew.
     sh "$dev/os/scripts/clean-dnf-layer-state.sh"
     rm -rf /var/log/dnf5.log* /var/cache/libdnf5 /var/lib/dnf/system-repo.lock /run/dnf /etc/ld.so.cache
-    rustc --version && cargo --version && sccache --version
+    # A transitive RPM can replace the pinned links after the first check.
+    for tool in rustc cargo; do
+      if ! [ "/usr/bin/$tool" -ef "/usr/lib/rust-toolchain/bin/$tool" ]; then
+        echo "Installing dev packages replaced the pinned $tool" >&2
+        exit 1
+      fi
+    done
+    rustc --version
+    cargo --version
+    sccache --version
+    # Verify that rustc can actually load the matching browser standard library.
+    echo 'pub fn check() {}' | rustc --crate-type lib --target wasm32-unknown-unknown --emit metadata -o /run/tilo-wasm-check.rmeta -
+    rm -f /run/tilo-wasm-check.rmeta
     ;;
   tools-tree)
     dest="${2:?tools-tree needs a destination directory}"
@@ -69,7 +89,7 @@ case "${1:-}" in
     [ -x "/run/tilo-rust-toolchains/$toolchain/bin/rustc" ] \
       || { printf 'RUST_TOOLCHAIN_IMAGE has no %s toolchain\n' "$toolchain" >&2; exit 1; }
     mkdir -p "$dest/usr/lib" "$dest/usr/bin"
-    cp -a "/run/tilo-rust-toolchains/$toolchain" "$dest/usr/lib/rust-toolchain"
+    copy_dev_toolchain "$dest/usr/lib/rust-toolchain"
     for tool in "$dest"/usr/lib/rust-toolchain/bin/*; do
       ln -s "/usr/lib/rust-toolchain/bin/${tool##*/}" "$dest/usr/bin/${tool##*/}"
     done
