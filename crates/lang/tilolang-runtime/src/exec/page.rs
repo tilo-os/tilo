@@ -18,7 +18,7 @@ impl Core {
     /// The answer `request` gets, journaled: a replay answers from the journal, and a window
     /// with no page answers why.
     fn page(&self, request: &str) -> HResult<String> {
-        {
+        let actor = {
             let mut frames = self.frames.borrow_mut();
             let Some(run) = frames.run_mut() else {
                 return trap("a page call is only made in an action");
@@ -40,11 +40,12 @@ impl Core {
                 run.cursor = run.cursor.saturating_add(1);
                 return Ok(answer);
             }
-        }
+            run.invoker.clone()
+        };
         let answer = {
             let page = self.page.borrow();
             match page.as_ref() {
-                Some(page) => match page.call(request) {
+                Some(page) => match page.call_for(request, &actor) {
                     Ok(answer) => answer,
                     Err(why) => refused(&why),
                 },

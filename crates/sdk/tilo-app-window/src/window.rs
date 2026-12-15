@@ -13,6 +13,7 @@
 use std::cell::RefCell;
 mod keys;
 mod page;
+mod page_calls;
 #[cfg(target_os = "linux")]
 mod page_clipboard;
 use keys::{
@@ -299,7 +300,8 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::Form(_)
         | ToUi::Focus { .. }
         | ToUi::PageItem { .. }
-        | ToUi::Page { .. } => true,
+        | ToUi::Page { .. }
+        | ToUi::PageFor { .. } => true,
         ToUi::Activate
         | ToUi::ShowRun { .. }
         | ToUi::Desktop { .. }
@@ -482,7 +484,7 @@ pub struct AppWindow {
     /// page calls are asked here and answered on the next frame.
     page: crate::page_runner::Page,
     /// The app's page request each page action waits for the answer of, by the action.
-    page_asks: BTreeMap<u32, u32>,
+    page_asks: page_calls::Calls,
     /// The person's picker, which answers a page's file input: the host's chooser is the one
     /// place a person chooses a file, and a window the host gave none answers no chooser.
     page_picker: Option<std::sync::Arc<dyn PagePicker>>,
@@ -862,7 +864,7 @@ impl AppWindow {
             page,
             pip_window: None,
             pip_region_told: None,
-            page_asks: BTreeMap::new(),
+            page_asks: page_calls::Calls::default(),
             page_picker: None,
             #[cfg(target_os = "linux")]
             page_clipboard: None,
@@ -1412,7 +1414,12 @@ impl AppWindow {
 
     /// Do what the app asked of the window's page, and answer it: an operation the page answers
     /// at once is done here; one the page thinks about waits with the window's next frames.
-    fn page_asked(&mut self, request_id: u32, request: Vec<u8>) {
+    fn page_asked(
+        &mut self,
+        request_id: u32,
+        request: Vec<u8>,
+        invoker: Option<wire::PageInvoker>,
+    ) {
         let Ok(request) = String::from_utf8(request) else {
             self.refuse_page(request_id, "a page request is no text");
             return;
@@ -1421,13 +1428,16 @@ impl AppWindow {
             .page
             .borrow()
             .as_ref()
-            .filter(|_| !self.page_asks.is_empty())
             .map(|page| std::sync::Arc::clone(page.engine()));
+        let local_owner = invoker.as_ref().is_some_and(|by| by.local_owner);
+        let author = invoker.and_then(page_calls::Author::of);
         let answer = crate::page_runner::ask_with_picker(
             &self.page,
             &request,
             self.page_accounts.as_ref(),
             self.page_picker.as_ref(),
+            author.as_ref().map(page_calls::Author::handle),
+            local_owner,
         );
         let switched = previous.is_some_and(|previous| {
             self.page
@@ -1446,7 +1456,7 @@ impl AppWindow {
                 });
             }
             Ok(crate::page_runner::Asked::Waiting(action)) => {
-                self.page_asks.insert(action, request_id);
+                self.page_asks.wait(action, request_id, author);
             }
             Err(why) => self.refuse_page(request_id, &why),
         }
@@ -1455,7 +1465,7 @@ impl AppWindow {
     /// Page action numbers start again with a new profile. A late answer from a different
     /// page must never stand in for an old request or leave its caller waiting forever.
     fn refuse_previous_page_requests(&mut self) {
-        for request_id in std::mem::take(&mut self.page_asks).into_values() {
+        for request_id in std::mem::take(&mut self.page_asks).unfinished() {
             self.refuse_page(
                 request_id,
                 "The window changed pages before the request finished",
@@ -1483,7 +1493,7 @@ impl AppWindow {
         {
             return false;
         }
-        if let ToUi::Page { request_id, .. } = message {
+        if let ToUi::Page { request_id, .. } | ToUi::PageFor { request_id, .. } = message {
             self.refuse_page(*request_id, "this window shows no page");
         }
         true
@@ -1524,7 +1534,12 @@ impl AppWindow {
                 ToUi::Page {
                     request_id,
                     request,
-                } => self.page_asked(request_id, request),
+                } => self.page_asked(request_id, request, None),
+                ToUi::PageFor {
+                    request_id,
+                    invoker,
+                    request,
+                } => self.page_asked(request_id, request, Some(invoker)),
                 // Its page goes back to what the window shows ([`Self::compose`]).
                 ToUi::History(shown) => content |= self.shows_history(shown),
                 // What the window shows of people never stops it showing the app.
@@ -3320,14 +3335,7 @@ impl AppWindow {
         }
         // A page the app asked does its work in its own time: what it answered since the last
         // frame goes back to whoever asked.
-        for (action, answer) in crate::page_runner::answers(&self.page) {
-            if let Some(request_id) = self.page_asks.remove(&action) {
-                self.out.push(ToApp::PageAnswer {
-                    request_id,
-                    answer: answer.into_bytes(),
-                });
-            }
-        }
+        self.page_asks.answer(&self.page, &mut self.out);
         // What the page said of itself that the app's record keeps (a download moving, the pages
         // it can go to) goes to the app, which writes it into the page's record through its own
         // action: the record moves while the person looks.

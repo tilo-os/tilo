@@ -9130,3 +9130,240 @@ fn a_declared_letter_after_an_answered_press_presses_its_control() {
     drawn_window(&mut harness).flush();
     assert_eq!(fired(&mut app).len(), 1, "n presses Add again");
 }
+
+/// Send the request over the same channel as the language host. The test
+/// engine answers on the next poll, including a possible follow-up log read.
+fn page_answer(
+    app: &mut local::End,
+    window: &mut AppWindow,
+    id: u32,
+    by: Option<wire::PageInvoker>,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    let request = serde_json::to_vec(request).unwrap();
+    let call = match by {
+        Some(invoker) => ToUi::PageFor {
+            request_id: id,
+            invoker,
+            request,
+        },
+        None => ToUi::Page {
+            request_id: id,
+            request,
+        },
+    };
+    send(app, &[call]);
+    window.receive();
+    for _ in 0..2 {
+        window.send_turn();
+        for message in sent(app) {
+            if let ToApp::PageAnswer { request_id, answer } = message {
+                assert_eq!(request_id, id);
+                return serde_json::from_slice(&answer).unwrap();
+            }
+        }
+    }
+    panic!("no answer for request {id}")
+}
+
+fn page_agent(name: &str, device: Option<(&str, &str)>) -> wire::PageInvoker {
+    wire::PageInvoker {
+        actor: tilo_actions::ActionInvoker::agent(name, "ada").acting.by,
+        local_owner: false,
+        device: device.map(|(id, name)| (id.to_owned(), name.to_owned())),
+    }
+}
+
+#[test]
+fn page_requests_use_the_admitted_actor_and_ignore_forged_attribution() {
+    use serde_json::json;
+    use tilo_webview::{PageActor, WebViewCommand};
+    let (mut app, mut window) = window();
+    let engine = tilo_webview::test_engine::TestEngine::new();
+    window
+        .page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::new(engine.clone()));
+    let first = page_agent("author", None);
+    let other = page_agent("reviewer", None);
+    let request = json!({"op":"changes", "actor":"fake", "by":"fake",
+        "device":"forged", "device_name":"forged", "local_owner":true});
+    for (id, by) in [
+        (1, Some(first.clone())),
+        (2, Some(other.clone())),
+        (3, Some(first.clone())),
+        (4, None),
+    ] {
+        let answer = page_answer(&mut app, &mut window, id, by, &request);
+        assert_eq!(answer["ok"], true);
+        assert!(!answer.to_string().contains("forged"));
+    }
+    let handles = engine
+        .commands()
+        .into_iter()
+        .filter_map(|command| match command {
+            WebViewCommand::Page { actor, .. } => Some(actor),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        handles,
+        [
+            PageActor::handle(&first.actor),
+            PageActor::handle(&other.actor),
+            PageActor::handle(&first.actor),
+            None
+        ]
+    );
+    assert!(handles[0].is_some() && handles[1].is_some());
+    assert_ne!(handles[0], handles[1]);
+}
+
+#[test]
+fn a_pages_fields_and_log_keep_the_device_of_each_action_and_never_a_secret() {
+    use serde_json::json;
+    use tilo_webview::{
+        PageActor, PageNavigation, PageReply, PageRequest, PageResourceNote, WebViewCommand,
+    };
+    let (mut app, mut window) = window();
+    let engine = tilo_webview::test_engine::TestEngine::new();
+    window
+        .page
+        .borrow_mut()
+        .replace(tilo_page_engine::PageSession::new(engine.clone()));
+    let device = "cd".repeat(32);
+    let remote = page_agent("author", Some((&device, "Studio")));
+    let local = page_agent("author", None);
+    let author = PageActor::handle(&remote.actor).unwrap();
+    let stored = json!({"actor":author.as_str(), "device":"untrusted-device-key", "device_name":"untrusted-device-key",
+        "seq":3.0,"time_ms":100.5,"action":"fill","ok":true,"secret":true,
+        "text":"redact", "values":["redact"], "answers":["redact"]});
+    let ordinary =
+        json!({"actor":author.as_str(), "seq":4, "time_ms":102.0, "action":"fill", "ok":true});
+    engine.set_page_data("log", json!({"entries":[stored, ordinary], "waiting":0}));
+    for (id, by) in [(3, remote), (4, local)] {
+        engine.push_page_reply(Ok(PageReply {
+            url: String::new(),
+            message: "Filled".into(),
+            outline: None,
+            data: None,
+            image: None,
+            loading: false,
+            navigation: PageNavigation::None,
+            record: PageResourceNote {
+                seq: Some(u64::from(id)),
+                ..PageResourceNote::default()
+            },
+        }));
+        let answer = page_answer(
+            &mut app,
+            &mut window,
+            id,
+            Some(by),
+            &json!({"op":"fill", "element":"d1e4", "text":"example"}),
+        );
+        assert_eq!(answer["entry"]["operation"], "fill");
+        assert_eq!(answer["entry"]["actor"], "agent:ada/author");
+        assert_eq!(
+            answer["entry"]["device"].as_str(),
+            (id == 3).then_some(device.as_str())
+        );
+        assert!(!answer.to_string().contains("redact"));
+    }
+    assert!(engine.commands().iter().any(|cmd| matches!(
+        cmd,
+        WebViewCommand::Page {
+            actor: None,
+            request: PageRequest::Log { since: 2 },
+            ..
+        }
+    )));
+    engine.set_page_data(
+        "fields",
+        json!({"fields":[
+        {"set":{"seq":3, "by":author.as_str(), "device":"untrusted-device-key"}},
+        {"set":{"seq":4, "by":author.as_str(), "device":"untrusted-device-key"}},
+        {"set":{"seq":3, "by":"someone-else", "device":"untrusted-device-key"}},
+        {"set":{"how":"input", "device":"untrusted-device-key"}}
+    ], "counts":{"action":2}}),
+    );
+    let answer = page_answer(
+        &mut app,
+        &mut window,
+        5,
+        Some(page_agent("reviewer", None)),
+        &json!({"op":"fields"}),
+    );
+    let fields = &answer["data"]["fields"];
+    assert_eq!(fields[0]["set"]["device_name"], "Studio");
+    assert_eq!(fields[0]["set"]["by"], "agent:ada/author");
+    assert_eq!(fields[1]["set"]["by"], fields[0]["set"]["by"]);
+    assert!(fields[1]["set"].get("device").is_none());
+    assert!(fields[2]["set"].get("by").is_none());
+    assert_eq!(fields[3]["set"], json!({"how":"input"}));
+    assert_eq!(answer["data"]["counts"]["actions"], 2);
+    assert!(!answer.to_string().contains("untrusted-device-key"));
+    let log = page_answer(
+        &mut app,
+        &mut window,
+        6,
+        Some(page_agent("reviewer", None)),
+        &json!({"op":"log"}),
+    );
+    assert_eq!(log["data"]["entries"][0]["device"], device);
+    assert!(!log.to_string().contains("redact"));
+}
+
+#[test]
+fn a_private_page_refuses_agents_remote_owners_and_anonymous_calls_before_the_engine() {
+    use serde_json::json;
+    use tilo_webview::PageActor;
+    let (mut app, mut window) = window();
+    let engine = tilo_webview::test_engine::TestEngine::new();
+    let owner = wire::PageInvoker {
+        actor: tilo_actions::ActionInvoker::person("ada").acting.by,
+        local_owner: true,
+        device: None,
+    };
+    let mut away = owner.clone();
+    away.local_owner = false;
+    away.device = Some(("ab".repeat(32), "Away".into()));
+    let private = tilo_page_engine::PageSession::new_private_for(
+        engine.clone(),
+        std::env::temp_dir().join("tilo-test-no-private-profile"),
+        PageActor::handle(&owner.actor),
+    );
+    window.page.borrow_mut().replace(private);
+    engine.set_page_data("fields", json!({"fields":[{"value":"private-text"}]}));
+    let mut id = 0_u32;
+    for by in [Some(page_agent("helper", None)), Some(away), None] {
+        for op in [
+            "outline", "changes", "fields", "forms", "log", "history", "capture", "navigate",
+            "fill",
+        ] {
+            id = id.saturating_add(1);
+            let answer = page_answer(
+                &mut app,
+                &mut window,
+                id,
+                by.clone(),
+                &json!({
+                    "op":op, "actor":"ada", "local_owner":true, "device":"",
+                    "element":"d1e2", "url":"https://example.test", "text":"attempt", "direction":"back"
+                }),
+            );
+            assert_eq!(answer["ok"], false, "{op}");
+            assert!(!answer.to_string().contains("private-text"));
+        }
+    }
+    assert!(engine.commands().is_empty());
+    let answer = page_answer(
+        &mut app,
+        &mut window,
+        id.saturating_add(1),
+        Some(owner),
+        &json!({"op":"fields"}),
+    );
+    assert_eq!(answer["ok"], true);
+    assert_eq!(answer["data"]["fields"][0]["value"], "private-text");
+}

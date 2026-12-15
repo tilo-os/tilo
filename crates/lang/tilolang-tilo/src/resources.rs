@@ -315,6 +315,8 @@ struct Inner {
     /// a window's own action wakes no move of the store, and the page of what it removed closes
     /// all the same.
     removed: StdCell<bool>,
+    /// A program using this window's store cannot inherit the window's private pages.
+    program_reads: StdCell<bool>,
     /// Committed and not yet sent.
     unsent: RefCell<Vec<Command>>,
     txn: RefCell<Option<TxnState>>,
@@ -717,6 +719,18 @@ pub struct ActingFor {
     previous: Acted,
 }
 
+/// Restore the enclosing read scope even if a nested program failed.
+pub(crate) struct ProgramReads<'a> {
+    active: &'a StdCell<bool>,
+    previous: bool,
+}
+
+impl Drop for ProgramReads<'_> {
+    fn drop(&mut self) {
+        self.active.set(self.previous);
+    }
+}
+
 /// The person software acts for, and how it acts, as the writes made for it record them.
 #[derive(Clone, Debug, Default)]
 struct Acted {
@@ -745,6 +759,7 @@ impl ResourceStore {
                 local: RefCell::default(),
                 gone: RefCell::default(),
                 removed: StdCell::new(false),
+                program_reads: StdCell::new(false),
                 unsent: RefCell::default(),
                 txn: RefCell::default(),
                 next_txn: StdCell::new(1),
@@ -2378,9 +2393,103 @@ impl ResourceStore {
         }
     }
 
+    /// Scope a program's reads to what can be published. Both the runtime and the
+    /// host hold this store, so expressions, queries and action arguments agree.
+    pub(crate) fn program_reads(&self) -> ProgramReads<'_> {
+        let active = &self.inner.program_reads;
+        ProgramReads {
+            active,
+            previous: active.replace(true),
+        }
+    }
+
+    fn check_program_read(&self, at: &ResourceRef) -> Result<(), StoreError> {
+        if self.inner.program_reads.get() && self.private_page_item(at) {
+            return Err(not_found(id_of(at)));
+        }
+        Ok(())
+    }
+
+    fn filter_page_items(&self, ty: &str) -> bool {
+        self.inner.program_reads.get() && self.inner.kinds.borrow().page_item(ty)
+    }
+
+    /// A bound control commits its edit without going through the published planner.
+    /// Check the actual fields it changed, including those named by their internal id.
+    fn edits_protected_field(&self) -> bool {
+        let kinds = self.inner.kinds.borrow();
+        if !kinds.has_pages() {
+            return false;
+        }
+        let transaction = self.inner.txn.borrow();
+        let Some(state) = transaction.as_ref() else {
+            return false;
+        };
+        let local = self.inner.local.borrow();
+        state.touched.values().flatten().any(|key| {
+            let Some(held) = local.get(&key.resource).and_then(Option::as_ref) else {
+                return false;
+            };
+            let Some(ty) = kinds.of_kind(&held.kind) else {
+                return false;
+            };
+            let name = ty
+                .fields
+                .get(&key.field)
+                .map_or(&key.field, |field| &field.name);
+            !crate::surface::direct_field(&ty.app, &ty.name, name)
+        })
+    }
+
+    /// Whether publishing this record would reveal a private window. Resource ids are
+    /// flat, so a download's id alone cannot say whether the library or a page holds it.
+    /// Resolve the type in the store too, as a program can supply a type with its id.
+    pub(crate) fn private_page_item(&self, at: &ResourceRef) -> bool {
+        if !self.inner.kinds.borrow().has_pages() {
+            return false;
+        }
+        let id = id_of(at);
+        let Some(ty) = self.type_of_id(&id) else {
+            return self.inner.kinds.borrow().page_item(&at.ty);
+        };
+        if !self.inner.kinds.borrow().page_item(&ty) {
+            return false;
+        }
+        let Some(mut here) = ResourceRef::parse_id(&id, ty) else {
+            return true;
+        };
+        let mut seen = HashSet::new();
+        loop {
+            let kinds = self.inner.kinds.borrow();
+            if !kinds.page_item(&here.ty) {
+                return false;
+            }
+            if kinds.get(&here.ty).is_some_and(|entry| {
+                entry.app == tilo_app_id::apps::BROWSER && entry.name == "Page"
+            }) {
+                // Only an explicit ordinary page is publishable. A pending read, an
+                // unreadable marker or a removed page cannot demonstrate that.
+                return !matches!(
+                    self.cell_of(&here, "private_window", &[]),
+                    Ok(Some(Cell::One(Value::Bool(false))))
+                );
+            }
+            if !seen.insert(here.id_string()) {
+                return true;
+            }
+            let Ok(Some((holder, _))) = self.container(&here) else {
+                return true;
+            };
+            here = holder;
+        }
+    }
+
     /// What the field `at`'s type names its resources by holds: its first text, plain or rich.
     #[must_use]
     pub fn title_value(&self, at: &ResourceRef) -> Option<FieldValue> {
+        if self.private_page_item(at) {
+            return None;
+        }
         let spec = {
             let kinds = self.inner.kinds.borrow();
             let entry = kinds.get(&at.ty)?;
@@ -2444,6 +2553,9 @@ impl ResourceStore {
     /// resources by first, as its reader reads it.
     #[must_use]
     pub fn first_text(&self, at: &ResourceRef) -> Option<String> {
+        if self.private_page_item(at) {
+            return None;
+        }
         let specs: Vec<FieldSpec> = {
             let kinds = self.inner.kinds.borrow();
             let entry = kinds.get(&at.ty)?;
@@ -6547,6 +6659,7 @@ impl Store for ResourceStore {
     }
 
     fn type_of(&self, at: &ResourceRef) -> Result<TypeId, StoreError> {
+        self.check_program_read(at)?;
         let held = self.held_at(at)?;
         self.entry_of_kind(&held.kind)
             .map(|entry| entry.id)
@@ -6647,10 +6760,19 @@ impl Store for ResourceStore {
 
     fn apply(&mut self, txn: Txn, at: &ResourceRef, m: &Mutation) -> Result<Applied, StoreError> {
         let at = &*self.typed(at);
+        self.check_program_read(at)?;
         self.apply_to(txn, at, m)
     }
 
     fn commit(&mut self, txn: Txn, note: &ChangeNote) -> Result<(), StoreError> {
+        if (note.action == RUNTIME_EDIT || crate::publish::is_direct_edit(&note.action))
+            && self.edits_protected_field()
+        {
+            self.rollback(txn);
+            return Err(StoreError::Invalid(
+                "This field cannot be edited directly".into(),
+            ));
+        }
         // What the host notes of the run this commit is the first of goes with it.
         let marks: Vec<RunMark> = {
             let runs = self.inner.runs.borrow();
@@ -6925,6 +7047,7 @@ impl Store for ResourceStore {
 
     fn read(&self, at: &ResourceRef, field: &FieldSpec) -> Result<FieldValue, StoreError> {
         let at = &*self.typed(at);
+        self.check_program_read(at)?;
         let entry = self.field(&at.ty, &field.id);
         // The name it is held under now, and the ones an earlier version held it under.
         let (name, former) = entry.as_ref().map_or_else(
@@ -6964,6 +7087,7 @@ impl Store for ResourceStore {
 
     fn listing(&self, at: &ResourceRef, field: &FieldSpec) -> Result<Rc<Listing>, StoreError> {
         let at = &*self.typed(at);
+        self.check_program_read(at)?;
         let item_types = self
             .field(&at.ty, &field.id)
             .map(|entry| entry.items)
@@ -6989,10 +7113,16 @@ impl Store for ResourceStore {
         };
         // Writes not sent yet that place items here are read over the store's index; a write of
         // their other fields leaves the listing as the index has it.
-        if item_types.len() > 1 || renamed || self.places_written(&kind, &id_of(at)) {
+        let filter = item_types.iter().any(|ty| self.filter_page_items(ty));
+        if filter || item_types.len() > 1 || renamed || self.places_written(&kind, &id_of(at)) {
             let ids = self
                 .children(at, &field.id)?
                 .into_iter()
+                .filter(|(_, id)| {
+                    !filter
+                        || ResourceRef::parse_id(id, String::new())
+                            .is_some_and(|item| !self.private_page_item(&item))
+                })
                 .map(|(_, id)| Rc::from(item_of(&id)))
                 .collect();
             return Ok(Rc::new(Listing::from_items(ids)));
@@ -7083,6 +7213,11 @@ impl Store for ResourceStore {
         order: Option<&tilolang_runtime::query::Order>,
     ) -> Result<Rc<Listing>, StoreError> {
         let at = &*self.typed(at);
+        self.check_program_read(at)?;
+        if self.filter_page_items(item) {
+            let all = self.listing(at, field)?;
+            return self.evaluated(at, all.items(), item, pred, order);
+        }
         let kind = self.kind_of_type(item)?;
         if let Some(entry) = self.entry_of_kind(&kind) {
             let filters = match pred {
@@ -7135,6 +7270,10 @@ impl Store for ResourceStore {
         of: &FieldSpec,
     ) -> Result<Vec<String>, StoreError> {
         let at = &*self.typed(at);
+        self.check_program_read(at)?;
+        if self.filter_page_items(item) {
+            return tilolang_runtime::store::read_values(self, at, field, item, pred, of);
+        }
         let kind = self.kind_of_type(item)?;
         // The index answers from what the store holds, under the name the field is held by now:
         // writes not sent yet, and items holding it under an earlier name or kind, are read item
@@ -7199,10 +7338,12 @@ impl Store for ResourceStore {
             after: None,
             limit: PAGE,
         };
+        let filter = self.filter_page_items(ty);
         let refs: Vec<ResourceRef> = self
             .query_all(query)?
             .into_iter()
             .filter_map(|id| ResourceRef::parse_id(&id, ty.clone()))
+            .filter(|at| !filter || !self.private_page_item(at))
             .collect();
         if pushed {
             return Ok(refs);
@@ -7401,6 +7542,7 @@ impl Store for ResourceStore {
     }
 
     fn versions(&self, at: &ResourceRef) -> Result<Vec<Version>, StoreError> {
+        self.check_program_read(at)?;
         if let Some(read) = self
             .inner
             .versions
@@ -7425,6 +7567,7 @@ impl Store for ResourceStore {
     /// runtime's versions for the one at its end. What was made from `at` counts as its last
     /// change when it came after the store's last, as [`Self::read_versions`] places it.
     fn version_end(&self, at: &ResourceRef, last: bool) -> Result<Option<Version>, StoreError> {
+        self.check_program_read(at)?;
         if let Some(history) = self.inner.versions.borrow().get(&id_of(at)) {
             if let Some(all) = &history.all {
                 return Ok(if last { all.last() } else { all.first() }.cloned());
@@ -7524,6 +7667,7 @@ impl Store for ResourceStore {
         change: &str,
     ) -> Result<FieldValue, StoreError> {
         let at = &*self.typed(at);
+        self.check_program_read(at)?;
         let before = self.at_change(at, change, false)?;
         self.read_look(at, field, &before)
     }
@@ -7535,6 +7679,7 @@ impl Store for ResourceStore {
         change: &str,
     ) -> Result<FieldValue, StoreError> {
         let at = &*self.typed(at);
+        self.check_program_read(at)?;
         if field.kind == FieldKind::Collection {
             return Ok(FieldValue::Items(self.children_at(at, &field.id, change)?));
         }
@@ -7549,6 +7694,7 @@ impl Store for ResourceStore {
         (first, last): (&str, &str),
     ) -> Result<Vec<(FieldId, FieldValue, FieldValue)>, StoreError> {
         let at = &*self.typed(at);
+        self.check_program_read(at)?;
         let before = self.at_change(at, first, false)?;
         let after = self.at_change(at, last, true)?;
         let mut written = Vec::new();

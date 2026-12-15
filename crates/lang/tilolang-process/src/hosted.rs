@@ -2327,7 +2327,14 @@ struct Child {
     /// The served invocation's caller, when the broker delivered it: an agent's run goes on
     /// acting for its person, so what it writes once it goes on is that person's, as what it
     /// wrote before it waited was.
-    caller: Option<Caller>,
+    caller: Option<WaitingCaller>,
+}
+
+/// The broker delivery a suspended action resumes under. Keep the admitted
+/// invoker, including its device, but never the approval or anything typed.
+struct WaitingCaller {
+    invoker: ActionInvoker,
+    local_owner: bool,
 }
 
 /// What a run waiting on a call goes on as once it is answered: the person the served invocation
@@ -2337,7 +2344,7 @@ type Waits = (
     Option<String>,
     Option<ServedAction>,
     Option<Box<tilo_actions::remote::SignedCall>>,
-    Option<Caller>,
+    Option<WaitingCaller>,
 );
 
 /// The wake scope an instance's code runs in, the device's content store registered for it: an
@@ -3027,9 +3034,13 @@ impl Hosted {
         });
         let approval = ambient.and_then(|context| context.approval.clone());
         let pressed = ambient.is_some_and(|context| context.pressed);
-        let outcome = tilolang_tilo::page::answering((approval, pressed), || {
-            self.invoke(address, argument, invoker, ambient)
-        });
+        let outcome = tilolang_tilo::page::answering_for(
+            invocation,
+            invoker,
+            self.window_owner(invoker, ambient),
+            (approval, pressed),
+            || self.invoke(address, argument, invoker, ambient),
+        );
         SERVING.with(|slot| *slot.borrow_mut() = None);
         self.store.serve(None);
         self.store.serve_signed(None);
@@ -4750,9 +4761,14 @@ impl Hosted {
         if let Some((role, host)) = &carried {
             host.authority().carry_role(&invoker.acting.by, *role);
         }
-        let outcome = tilolang_tilo::page::answering((approval, pressed), || {
-            self.invoke(&address, argument.as_deref(), &invoker, attributed.as_ref())
-        });
+        let local_owner = self.window_owner(&invoker, attributed.as_ref());
+        let outcome = tilolang_tilo::page::answering_for(
+            invocation,
+            &invoker,
+            local_owner,
+            (approval, pressed),
+            || self.invoke(&address, argument.as_deref(), &invoker, attributed.as_ref()),
+        );
         if let Some((_, host)) = &carried {
             host.authority().drop_role(&invoker.acting.by);
         }
@@ -4773,7 +4789,10 @@ impl Hosted {
                     person.map(str::to_owned),
                     action,
                     signed,
-                    Some(Caller::from(&invoker)),
+                    Some(WaitingCaller {
+                        invoker,
+                        local_owner,
+                    }),
                 );
                 self.waiting(on, run, Some(served), waits);
                 None
@@ -5335,11 +5354,21 @@ impl Hosted {
         }
         // What it writes from here is made for the person its caller acts for, as what it wrote
         // before it waited was: an agent's record under `readers: author` is its person's.
-        let acting = caller.as_ref().map(|caller| {
+        let acting = caller.as_ref().map(|waiting| {
+            let caller = Caller::from(&waiting.invoker);
             self.store
                 .acting_for(caller.on_behalf_of.clone(), caller.acting_for())
         });
-        let outcome = step(host.runtime(), run);
+        let outcome = match (served, &caller) {
+            (Some(served), Some(waiting)) => tilolang_tilo::page::answering_for(
+                served.invocation(),
+                &waiting.invoker,
+                waiting.local_owner,
+                (None, false),
+                || step(host.runtime(), run),
+            ),
+            _ => step(host.runtime(), run),
+        };
         drop(acting);
         SERVING.with(|slot| *slot.borrow_mut() = None);
         self.store.serve(None);
@@ -5693,6 +5722,31 @@ impl Hosted {
         (address.clone(), encoded)
     }
 
+    /// A private window is for its person on this device. The broker supplies
+    /// the actor, any remote origin and the local device that executes a call.
+    /// A grant to an agent of that person cannot stand in for the person.
+    fn window_owner(&self, invoker: &ActionInvoker, context: Option<&ActionContext>) -> bool {
+        if self.spec.person.is_empty()
+            || tilolang_tilo::page::is_unadmitted()
+            || invoker.acting.direct_person() != Some(self.spec.person.as_str())
+            || invoker.acting.agent_session.is_some()
+            || invoker.device.is_some()
+            || invoker
+                .acting
+                .app()
+                .is_some_and(|app| app.as_str() != self.spec.app || !invoker.holds_connection)
+        {
+            return false;
+        }
+        if let Some(context) = context
+            && let Some(call) = context.signed.as_ref()
+        {
+            return context.executing_device.as_deref()
+                == Some(hex::encode(call.signed.statement().signer).as_str());
+        }
+        true
+    }
+
     /// Build the action `address` names for `invoker`, through the spec the instance publishes
     /// now, and run it: building it runs it, as the invoker's step, and its writes go to the
     /// store; the host's own vocabulary is answered by the runtime, as the invoker's.
@@ -5707,6 +5761,11 @@ impl Hosted {
         invoker: &ActionInvoker,
         ambient: Option<&ActionContext>,
     ) -> Result<Ran, Refused> {
+        // Decide this before resolving a verb or reading any part of the surface.
+        // It covers aliases, generic reads, history and the window outline too.
+        if self.instance.private_page() && !self.window_owner(invoker, ambient) {
+            return Err(Refused::new("permission_denied", "This page is private"));
+        }
         let surface = self
             .surface
             .borrow()
@@ -5719,6 +5778,17 @@ impl Hosted {
             .instance
             .host()
             .ok_or_else(|| Refused::new("action_unavailable", "the app has not started yet"))?;
+        // The directory of another window may still resolve a page or a
+        // download nested under it. Check the record before even building
+        // a generic edit, a history call or an action selected by its alias.
+        if tilolang_tilo::meta::window_page(&self.bundle.meta).is_some()
+            && !self.window_owner(invoker, ambient)
+            && let Some((_, item)) = tilolang_tilo::publish::split_published(&address.resource)
+            && let Some(at) = tilolang_tilo::runtime::ResourceRef::parse_id(item, String::new())
+            && host.private_page_item(&at)
+        {
+            return Err(Refused::new("permission_denied", "This page is private"));
+        }
         // An action's target can be addressable without being drawn. Page operations are
         // different: a live engine is the engine of exactly the document in this window.
         if tilolang_tilo::meta::window_page(&self.bundle.meta).is_some()

@@ -755,6 +755,27 @@ pub enum ToUi {
     /// The device-local document this page engine serves, or a second one the shell
     /// should open beside it. Only the item id goes to the shell.
     PageItem { item: String, beside: bool },
+    /// An action on the page, with the actor its host admitted. Keep the attribution
+    /// separate from the request the app wrote. Appending a variant leaves existing
+    /// postcard discriminants, including the unnamed [`Self::Page`], intact.
+    PageFor {
+        request_id: u32,
+        invoker: PageInvoker,
+        #[serde(with = "serde_bytes")]
+        request: Vec<u8>,
+    },
+}
+
+/// The only provenance a window needs for a page action. This is for attribution
+/// alone. Neither credentials nor permissions travel with the actor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageInvoker {
+    pub actor: tilo_actions::Actor,
+    /// The host verified a direct action of this window's own local person.
+    pub local_owner: bool,
+    /// The public key and certificate label where the host verified another device.
+    /// Both strings are written, even an empty label, as required by postcard.
+    pub device: Option<(String, String)>,
 }
 
 /// One of the workspace's emoji as a window is sent it ([`ToUi::Emoji`]): its name, without

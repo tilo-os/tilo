@@ -1022,6 +1022,7 @@ impl Host {
     /// # Errors
     /// The item names nothing in this workspace.
     pub fn read_values(&self, item: &str) -> Result<Json, String> {
+        let _scope = self.store().program_reads();
         let unknown = || format!("no resource `{item}` in this workspace");
         let probe = ResourceRef::parse_id(item, String::new()).ok_or_else(unknown)?;
         let Ok(ty) = self.store().type_of(&probe) else {

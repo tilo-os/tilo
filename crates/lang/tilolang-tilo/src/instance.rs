@@ -1562,7 +1562,20 @@ impl Instance {
             .page
             .as_ref()
             .ok_or_else(|| "this window shows no page yet".to_owned())?;
-        crate::page::SharedPage(Rc::clone(page)).call(request)
+        let station = crate::page::SharedPage(Rc::clone(page));
+        // This entry point has no invoker. The only private-window work
+        // outside an action is declining the window's own unanswered prompt.
+        if self.private_page() && crate::page::declines_prompt(request) {
+            return station.call_for(request, &self.me_actor());
+        }
+        station.call(request)
+    }
+
+    /// The engine has been asked to use a private profile, including while it
+    /// starts and if it failed. No action can turn this off.
+    #[must_use]
+    pub fn private_page(&self) -> bool {
+        self.page.as_ref().is_some_and(|page| page.private.get())
     }
 
     /// What the window's page started or stopped waiting on the person's yes for since the host
@@ -1813,10 +1826,10 @@ impl Instance {
     /// asked for the invocation the store says the calling code serves.
     fn page_station(&self) -> Rc<crate::page::PageStation> {
         let serving = self.store.clone();
-        Rc::new(crate::page::PageStation::new(
-            Rc::clone(&self.transport),
-            move || serving.serving(),
-        ))
+        let mut station =
+            crate::page::PageStation::new(Rc::clone(&self.transport), move || serving.serving());
+        station.owner = Some(self.me_actor());
+        Rc::new(station)
     }
 
     /// Hand a host built now what its embedder gave before it: the workspace's content, and what

@@ -259,11 +259,37 @@ impl<'a> Validator<'a> {
                 self.key(action)?;
                 self.carried(argument.len(), "over the limit of bytes in a message")
             }
-            ToUi::Page { request, .. } => {
+            ToUi::Page { request, .. } | ToUi::PageFor { request, .. } => {
                 if request.len() > super::MAX_PAGE_BYTES {
                     return Err(Refused::invalid(
                         "over the limit of bytes in a page request",
                     ));
+                }
+                if let ToUi::PageFor { invoker, .. } = message {
+                    self.key(invoker.actor.id())?;
+                    if let Some(person) = invoker
+                        .actor
+                        .member_id()
+                        .and_then(tilo_actions::MemberId::agent_person)
+                    {
+                        self.key(person.as_str())?;
+                    }
+                    if invoker.local_owner
+                        && (invoker.device.is_some()
+                            || invoker.actor.person_id().is_none_or(str::is_empty))
+                    {
+                        return Err(Refused::invalid("invalid page owner"));
+                    }
+                    if let Some((key, name)) = &invoker.device
+                        && (key.len() != 64
+                            || !key
+                                .bytes()
+                                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                            || name.chars().count() > 64
+                            || name.chars().any(char::is_control))
+                    {
+                        return Err(Refused::invalid("invalid page invoker device"));
+                    }
                 }
                 Ok(())
             }
@@ -1004,6 +1030,44 @@ mod tests {
             tilo_ui_graph::component::catalogue(),
             PatchLimits::default(),
         )
+    }
+
+    #[test]
+    fn a_page_delivery_keeps_attribution_separate_from_page_json() {
+        use crate::patch::{PageInvoker, decode_batch, encode_batch};
+        let request = br#"{"op":"fields","actor":"invented","local_owner":true}"#.to_vec();
+        let call = |actor, local_owner, device| ToUi::PageFor {
+            request_id: 2,
+            invoker: PageInvoker {
+                actor,
+                local_owner,
+                device,
+            },
+            request: request.clone(),
+        };
+        let person = tilo_actions::ActionInvoker::person("ada").acting.by;
+        let agent = tilo_actions::ActionInvoker::agent("helper", "ada")
+            .acting
+            .by;
+        let device = Some(("ac".repeat(32), String::new()));
+        let calls = [
+            ToUi::Page {
+                request_id: 1,
+                request: request.clone(),
+            },
+            call(agent.clone(), false, device.clone()),
+            call(person.clone(), true, None),
+        ];
+        let decoded = decode_batch::<ToUi>(&encode_batch(&calls).unwrap()).unwrap();
+        assert_eq!(decoded, calls);
+        validator().to_ui(&decoded).unwrap();
+        for invalid in [
+            call(agent.clone(), true, None),
+            call(person, true, device),
+            call(agent, false, Some(("bad key".into(), "unverified".into()))),
+        ] {
+            assert!(validator().to_ui(&[invalid]).is_err());
+        }
     }
 
     fn component(name: &str, key: &str, props: &[(&str, Value)]) -> Node {

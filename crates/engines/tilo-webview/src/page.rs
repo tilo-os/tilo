@@ -114,8 +114,9 @@ pub enum FormSubmit {
 ///
 /// The engine caps the name at [`MAX_ACTOR_UNITS`], which a person's root key alone fills, so
 /// the name is a handle: the first 128 bits of the BLAKE3 digest of the actor's bytes, in hex.
-/// One actor always gets the same handle and two actors two. [`PageActor::actor`] maps a handle
-/// back to the actor for every actor this process named.
+/// One actor always gets the same handle and two actors two. A window that keeps
+/// its own per-action provenance uses [`PageActor::handle`] without registering
+/// the actor in the process-wide table.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PageActor(String);
 
@@ -125,21 +126,26 @@ static NAMED: std::sync::LazyLock<
 > = std::sync::LazyLock::new(Default::default);
 
 impl PageActor {
-    /// The handle the engine keeps `actor` under; `None` for nobody (a person with no id), the
-    /// tab's one unnamed actor.
-    pub fn of(actor: &tilo_actions::Actor) -> Option<Self> {
+    /// The stable handle of one actor without retaining their identity.
+    #[must_use]
+    pub fn handle(actor: &tilo_actions::Actor) -> Option<Self> {
         let bytes = actor.actor_bytes();
         if bytes.is_empty() {
             return None;
         }
         let digest = blake3::hash(&bytes);
-        let handle = hex::encode(&digest.as_bytes()[..16]);
+        Some(Self(hex::encode(&digest.as_bytes()[..16])))
+    }
+
+    /// Name an actor for callers using [`Self::actor`] to look them up again.
+    pub fn of(actor: &tilo_actions::Actor) -> Option<Self> {
+        let handle = Self::handle(actor)?;
         NAMED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(handle.clone())
+            .entry(handle.0.clone())
             .or_insert_with(|| actor.clone());
-        Some(Self(handle))
+        Some(handle)
     }
 
     /// The handle the engine lists an actor under; `None` for the tab's one unnamed actor.
@@ -1320,6 +1326,13 @@ pub struct PageResourceNote {
 }
 
 impl PageResourceNote {
+    /// A log entry or a field attribution's place in the tab, including when
+    /// Chromium wrote the whole number as a double.
+    #[must_use]
+    pub fn sequence(entry: &serde_json::Value) -> Option<u64> {
+        whole_number(entry.get("seq")?).filter(|seq| *seq > 0)
+    }
+
     /// Whether the answer says nothing of the record: a read by an actor
     /// nobody else acted beside.
     pub fn is_empty(&self) -> bool {

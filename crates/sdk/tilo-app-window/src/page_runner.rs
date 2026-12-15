@@ -34,7 +34,7 @@ pub fn browse_as_visitor(page: &Page) {
     };
     // An agent starts afresh even if this window already showed a person's private page.
     // The unavailable session itself reports any failure to the window.
-    let _ = install_disposable(page, profile);
+    let _ = install_disposable(page, profile, None);
 }
 
 /// Engine events arrive between frames, including in a private or visitor window.
@@ -132,7 +132,7 @@ pub fn ask(
     request: &str,
     accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
 ) -> Result<Asked, String> {
-    ask_with_picker(page, request, accounts, None)
+    ask_with_picker(page, request, accounts, None, None, false)
 }
 
 #[expect(
@@ -144,8 +144,28 @@ pub(crate) fn ask_with_picker(
     request: &str,
     accounts: Option<&std::sync::Arc<dyn AccountProfiles>>,
     picker: Option<&std::sync::Arc<dyn crate::window::PagePicker>>,
+    actor: Option<tilo_webview::PageActor>,
+    local_owner: bool,
 ) -> Result<Asked, String> {
-    match codec::decode(request)? {
+    let operation = codec::decode(request)?;
+    let owner = actor.as_ref().filter(|_| local_owner);
+    // Check before *any* call into the active engine, including raw commands,
+    // navigation, a read of existing asks and profile switches.
+    if page
+        .borrow()
+        .as_ref()
+        .is_some_and(|session| !session.allows_page_call(owner))
+    {
+        let answer = match operation {
+            // These already answer only that this profile has no accounts.
+            codec::Ask::Account { .. } | codec::Ask::SignIns | codec::Ask::ForgetAccount { .. } => {
+                codec::visitor()
+            }
+            _ => codec::refused("This page is private"),
+        };
+        return Ok(Asked::Answered(answer));
+    }
+    match operation {
         // A page opened private starts its window's engine on a fresh, disposable profile. It is
         // the window's to make before anything else is asked. Never carry an ordinary profile
         // into a private page, even if something already asked the window for its engine.
@@ -156,7 +176,7 @@ pub(crate) fn ask_with_picker(
                 _ => Some(Disposable::Private),
             };
             if let Some(profile) = profile {
-                install_disposable(page, profile)?;
+                install_disposable(page, profile, owner.cloned())?;
             }
             Ok(Asked::Answered(codec::accepted()))
         }
@@ -171,7 +191,7 @@ pub(crate) fn ask_with_picker(
                 // it cannot make an existing private window reviewable.
                 engine.hold_departures();
             } else {
-                install_disposable(page, Disposable::Visitor)?;
+                install_disposable(page, Disposable::Visitor, None)?;
             }
             Ok(Asked::Answered(codec::accepted()))
         }
@@ -331,7 +351,7 @@ pub(crate) fn ask_with_picker(
         // action that reads the page next reads the page it went to.
         codec::Ask::Command(WebViewCommand::Navigate(url)) => {
             let _ = engine_of(page);
-            session_of(page, |session| session.navigate(url)).map(Asked::Waiting)
+            session_of(page, |session| session.navigate_for(owner, url)).map(Asked::Waiting)
         }
         codec::Ask::Command(command) => {
             let engine = engine_of(page);
@@ -362,7 +382,7 @@ pub(crate) fn ask_with_picker(
             let session = held
                 .as_mut()
                 .ok_or_else(|| "this window has no page".to_owned())?;
-            Ok(Asked::Waiting(session.ask(None, request)))
+            Ok(Asked::Waiting(session.ask(actor, request)))
         }
     }
 }
@@ -504,7 +524,11 @@ enum Disposable {
 
 /// A private window never advertises a page to the shell. An agent never loses its
 /// departure guard. A failed start must keep both out of the person's ordinary profile.
-fn install_disposable(page: &Page, profile: Disposable) -> Result<(), String> {
+fn install_disposable(
+    page: &Page,
+    profile: Disposable,
+    owner: Option<tilo_webview::PageActor>,
+) -> Result<(), String> {
     webview::paint::forget_share();
     let (engine, root) = match disposable_engine() {
         Ok(started) => started,
@@ -515,13 +539,13 @@ fn install_disposable(page: &Page, profile: Disposable) -> Result<(), String> {
         }
     };
     let session = match profile {
-        Disposable::Private => PageSession::new_private(engine, root),
+        Disposable::Private => PageSession::new_private_for(engine, root, owner),
         Disposable::Visitor => {
             PageSession::new_visitor(webview::paint::PaintEngine::streaming(engine), root)
         }
         Disposable::PrivateVisitor => {
             engine.hold_departures();
-            PageSession::new_private(engine, root)
+            PageSession::new_private_for(engine, root, owner)
         }
     };
     page.borrow_mut().replace(session);
@@ -923,11 +947,16 @@ mod tests {
         drop(retained);
 
         let isolated = TestEngine::new();
-        page.borrow_mut()
-            .replace(PageSession::new_private(isolated.clone(), root()));
-        assert!(ask(&page, visit, None).is_ok());
+        let person =
+            tilo_webview::PageActor::handle(&tilo_actions::ActionInvoker::person("ada").acting.by);
+        page.borrow_mut().replace(PageSession::new_private_for(
+            isolated.clone(),
+            root(),
+            person.clone(),
+        ));
+        assert!(ask_with_picker(&page, visit, None, None, person.clone(), true).is_ok());
         assert!(isolated.holds_departures());
-        assert!(ask(&page, private, None).is_ok());
+        assert!(ask_with_picker(&page, private, None, None, person, true).is_ok());
         assert!(page.borrow().as_ref().expect("kept").withholds_captures());
         assert!(!webview::paint::share_capable());
     }

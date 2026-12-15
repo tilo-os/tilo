@@ -132,6 +132,9 @@ pub struct PageSession {
     /// A private page's disposable root, which this session's engine started on and which goes
     /// when the session does: nothing a private window read or signed in to is kept.
     private_profile: Option<PrivateProfile>,
+    /// Only the authenticated local actor who opened a private profile can
+    /// operate its page. None means the engine accepts no such requests.
+    private_owner: Option<PageActor>,
     /// The page an extension showed beside this one, or the one it asked the person to sign in
     /// on: the window's second engine, and what it shows.
     panel: Option<PanelPage>,
@@ -179,6 +182,7 @@ impl PageSession {
             vault_answers: mpsc::channel(),
             vault_pending: 0,
             private_profile: None,
+            private_owner: None,
             panel: None,
             quiet_sign_ins: Vec::new(),
             omnibox: omnibox::Omnibox::default(),
@@ -193,8 +197,19 @@ impl PageSession {
     /// window closes.
     #[must_use]
     pub fn new_private(engine: SharedEngine, root: std::path::PathBuf) -> Self {
+        Self::new_private_for(engine, root, None)
+    }
+
+    /// A private window bound to the owner the app host authenticated at open.
+    #[must_use]
+    pub fn new_private_for(
+        engine: SharedEngine,
+        root: std::path::PathBuf,
+        owner: Option<PageActor>,
+    ) -> Self {
         let mut session = Self::new(engine);
         session.private_profile = Some(PrivateProfile::Open(root));
+        session.private_owner = owner;
         session
     }
 
@@ -216,6 +231,17 @@ impl PageSession {
             self.private_profile,
             Some(PrivateProfile::Open(_) | PrivateProfile::Unavailable)
         )
+    }
+
+    /// Check the live profile, even if a caller names an ordinary page.
+    /// Visitor profiles are disposable but can still be operated by agents.
+    #[must_use]
+    pub fn allows_page_call(&self, actor: Option<&PageActor>) -> bool {
+        !self.withholds_captures()
+            || self
+                .private_owner
+                .as_ref()
+                .is_some_and(|owner| Some(owner) == actor)
     }
 
     /// A private window whose profile could not be created. The reason reaches the view and
@@ -287,12 +313,28 @@ impl PageSession {
         .then_some(self.shown.as_str())
     }
 
+    /// Every incoming engine action, including a navigation, has its own
+    /// answer even when the active profile refuses it before dispatch.
+    fn start_page_call(&mut self, actor: Option<&PageActor>) -> bool {
+        self.next = self.next.wrapping_add(1);
+        if !self.allows_page_call(actor) {
+            self.answers.push((
+                self.next,
+                Err(PageFailure::new("refused", "This page is private")),
+            ));
+            return false;
+        }
+        self.waiting.insert(self.next);
+        true
+    }
+
     /// Ask the page to do something as `actor` (`None` for the one unnamed actor a window has
     /// always had), and answer its id: the answer comes in [`Self::poll`] and [`Self::answers`].
     pub fn ask(&mut self, actor: Option<PageActor>, request: PageRequest) -> u32 {
-        let request_id = self.next.wrapping_add(1);
-        self.next = request_id;
-        self.waiting.insert(request_id);
+        if !self.start_page_call(actor.as_ref()) {
+            return self.next;
+        }
+        let request_id = self.next;
         self.engine.send(WebViewCommand::Page {
             request_id,
             actor,
@@ -323,9 +365,16 @@ impl PageSession {
     /// did not. An action that reads the page next therefore reads the page it went to, never
     /// the one it left or a page still on its way.
     pub fn navigate(&mut self, url: String) -> u32 {
-        let request_id = self.next.wrapping_add(1);
-        self.next = request_id;
-        self.waiting.insert(request_id);
+        self.navigate_for(None, url)
+    }
+
+    /// Navigate for the caller the window admitted, under the same profile
+    /// check as a read or an operation in the document.
+    pub fn navigate_for(&mut self, actor: Option<&PageActor>, url: String) -> u32 {
+        if !self.start_page_call(actor) {
+            return self.next;
+        }
+        let request_id = self.next;
         // A navigation to another place in the document the page is on commits nothing: there
         // is no load to wait for, and a read after it reads that same document.
         if self.shown != url && without_fragment(&self.shown) == without_fragment(&url) {
@@ -2161,6 +2210,33 @@ mod tests {
         assert!(session.withholds_captures());
         drop(session);
         assert!(!root.exists(), "the private profile goes with the page");
+    }
+
+    #[test]
+    fn a_private_page_only_sends_its_owners_requests_to_the_engine() {
+        let engine = TestEngine::new();
+        let root = tilo_webview::chromium::allocate_private_root().expect("a private root");
+        let owner = PageActor::listed("owner");
+        let stranger = PageActor::listed("other");
+        let mut session = PageSession::new_private_for(engine.clone(), root, owner.clone());
+        let url = "https://example.test/denied";
+        let denied = [
+            session.ask(None, PageRequest::Log { since: 0 }),
+            session.ask(stranger.clone(), PageRequest::Fields { frame: None }),
+            session.navigate(url.to_owned()),
+            session.navigate_for(stranger.as_ref(), url.to_owned()),
+        ];
+        let answers = session.answers();
+        assert_eq!(answers.len(), denied.len());
+        for ((id, answer), expected) in answers.into_iter().zip(denied) {
+            assert_eq!(id, expected);
+            assert_eq!(answer.unwrap_err().code, "refused");
+        }
+        assert!(engine.commands().is_empty());
+        let read = session.ask(owner, PageRequest::Fields { frame: None });
+        session.poll();
+        assert!(matches!(session.answers().as_slice(), [(id, Ok(_))] if *id == read));
+        assert_eq!(engine.commands().len(), 1);
     }
 
     #[test]

@@ -519,6 +519,12 @@ pub fn accepted() -> String {
 /// A page operation's answer, as an app's action reads it.
 #[must_use]
 pub fn encode(result: &Result<PageReply, PageFailure>) -> String {
+    response(result).to_string()
+}
+
+/// The page's answer before the window attaches the provenance of the actions it served.
+#[must_use]
+pub fn response(result: &Result<PageReply, PageFailure>) -> serde_json::Value {
     match result {
         Ok(reply) => {
             let mut answer = serde_json::json!({
@@ -541,15 +547,14 @@ pub fn encode(result: &Result<PageReply, PageFailure>) -> String {
                         .into(),
                 );
             }
-            answer.to_string()
+            answer
         }
         Err(failure) => serde_json::json!({
             "ok": false,
             "code": &failure.code,
             "message": &failure.message,
             "record": record(&failure.record),
-        })
-        .to_string(),
+        }),
     }
 }
 

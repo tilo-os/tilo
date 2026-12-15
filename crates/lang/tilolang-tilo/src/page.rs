@@ -24,12 +24,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use tilo_render_protocol::patch::{self as ui, ToApp, ToUi, Transport};
+use tilo_actions::{ActionInvoker, Actor, InvocationId};
+use tilo_render_protocol::patch::{self as ui, PageInvoker, ToApp, ToUi, Transport};
 
 thread_local! {
     /// The person's approve of the call being run on this thread, while it runs: what a sign-in
     /// it answers is filled from.
     static APPROVED: RefCell<Option<tilo_actions::remote::asked::Approval>> =
+        const { RefCell::new(None) };
+    /// Only the delivery that supplied the certificate may say where an actor ran.
+    static DELIVERY: RefCell<Option<(InvocationId, PageInvoker)>> =
         const { RefCell::new(None) };
     /// Whether the call being run on this thread is one the person made with a press the host
     /// attested, while it runs.
@@ -275,6 +279,52 @@ pub fn answering<R>(
     ran
 }
 
+/// Run one broker delivery. A device is provenance, never the actor whose grants
+/// or vault are used. Bind it to both the delivery and its authenticated actor.
+pub fn answering_for<R>(
+    invocation: InvocationId,
+    invoker: &ActionInvoker,
+    local_owner: bool,
+    answer: (Option<tilo_actions::remote::asked::Approval>, bool),
+    run: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<(InvocationId, PageInvoker)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            DELIVERY.set(self.0.take());
+        }
+    }
+    let by = PageInvoker {
+        actor: invoker.acting.by.clone(),
+        local_owner,
+        device: invoker
+            .device
+            .as_ref()
+            .map(|device| (device.id.clone(), device.name.clone())),
+    };
+    let _restore = Restore(DELIVERY.replace(Some((invocation, by))));
+    answering(answer, run)
+}
+
+/// The provenance of the current run alone. Reusing the same actor on a
+/// later call does not reuse its predecessor's device or ownership.
+fn delivery(actor: &Actor, serving: Option<&str>) -> Option<PageInvoker> {
+    let invocation = serving?.parse::<InvocationId>().ok()?;
+    DELIVERY.with_borrow(|current| {
+        let (id, by) = current.as_ref()?;
+        (*id == invocation && by.actor == *actor).then(|| by.clone())
+    })
+}
+
+/// Whether this delivery was made by the local person. The plan checks that
+/// the person is its viewer. A real press can run without any broker delivery.
+pub(crate) fn local_owner(actor: &Actor, serving: Option<&str>) -> bool {
+    !is_unadmitted()
+        && actor.person_id().is_some_and(|person| !person.is_empty())
+        && (delivery(actor, serving).is_some_and(|by| by.local_owner && by.device.is_none())
+            || (pressed() && DELIVERY.with_borrow(Option::is_none)))
+}
+
 /// Run `run` as a call nobody admitted: one no press of the person's proves, on a window whose
 /// calls reach no dispatch to ask them first (a window with no workspace). The call is decided
 /// as its caller's, so what asks waits for the person's yes rather than running as theirs.
@@ -286,7 +336,8 @@ pub fn unadmitted<R>(run: impl FnOnce() -> R) -> R {
 }
 
 /// Whether this thread runs a call nobody admitted ([`unadmitted`]).
-pub(crate) fn is_unadmitted() -> bool {
+#[must_use]
+pub fn is_unadmitted() -> bool {
     UNADMITTED.with(std::cell::Cell::get)
 }
 
@@ -321,6 +372,26 @@ pub fn with_typed<R>(take: impl FnOnce(&[&str]) -> R) -> R {
 /// (`tilo_page_engine::codec::ASKED_BY`).
 const ASKED_BY: &str = "on_behalf_of";
 
+/// Exactly the negative answers a window sends when its prompt was
+/// declined or withdrawn. A sign-in refusal has no credentials.
+pub(crate) fn declines_prompt(request: &str) -> bool {
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(request) else {
+        return false;
+    };
+    if fields.len() != 3 || !fields.get("ask_id").is_some_and(serde_json::Value::is_u64) {
+        return false;
+    }
+    match fields.get("op").and_then(serde_json::Value::as_str) {
+        Some(
+            "answer_permission" | "answer_download" | "answer_held_request" | "answer_extension",
+        ) => fields.get("allow") == Some(&serde_json::Value::Bool(false)),
+        Some("answer_sign_in") => fields
+            .get("asker")
+            .is_some_and(serde_json::Value::is_string),
+        _ => false,
+    }
+}
+
 /// `request` as the window is asked it.
 ///
 /// - What the person typed is filled in where it asks for it (`"typed": true`): the first take
@@ -329,14 +400,23 @@ const ASKED_BY: &str = "on_behalf_of";
 /// - A login request names `serving`, the invocation this thread serves, as the call that asked
 ///   for it, in place of anything the app's code wrote there: the vault decides a fill as
 ///   whoever made that call, so an app's code never names who asked.
-fn stamped(request: &str, serving: Option<String>) -> std::borrow::Cow<'_, str> {
+fn stamped(request: &str, serving: Option<String>) -> (std::borrow::Cow<'_, str>, bool) {
     let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(request) else {
-        return request.into();
+        return (request.into(), false);
     };
+    // A request can contain arbitrary JSON, but no attribution. The window
+    // takes that solely from the typed delivery alongside the request.
+    let before = fields.len();
+    for key in ["actor", "invoker", "local_owner", "device", "device_name"] {
+        fields.remove(key);
+    }
+    let changed = fields.len() != before;
     let typed = fields.remove("typed") == Some(serde_json::Value::Bool(true));
-    let login = fields.get("op").and_then(serde_json::Value::as_str) == Some("credential");
-    if !typed && !login {
-        return request.into();
+    let op = fields.get("op").and_then(serde_json::Value::as_str);
+    let private = op == Some("private");
+    let login = op == Some("credential");
+    if !typed && !login && !changed {
+        return (request.into(), private);
     }
     if typed {
         APPROVED.with(|slot| {
@@ -354,7 +434,10 @@ fn stamped(request: &str, serving: Option<String>) -> std::borrow::Cow<'_, str> 
             fields.insert(ASKED_BY.to_owned(), serving.into());
         }
     }
-    serde_json::Value::Object(fields).to_string().into()
+    (
+        serde_json::Value::Object(fields).to_string().into(),
+        private,
+    )
 }
 
 /// One app window's page: the connection to the window, and what arrived while a call waited.
@@ -362,6 +445,10 @@ pub struct PageStation {
     transport: Rc<RefCell<Box<dyn Transport>>>,
     /// The item served by this engine for its whole lifetime, when the app declares one.
     pub(crate) document: std::cell::OnceCell<tilolang_runtime::ResourceRef>,
+    /// Bound by the instance, never by an action's arguments.
+    pub(crate) owner: Option<Actor>,
+    /// A private profile never becomes an ordinary one in the same window.
+    pub(crate) private: Cell<bool>,
     /// What the window sent while a call waited for its answer, oldest first.
     waiting: RefCell<VecDeque<ToApp>>,
     /// The id of the last call this station asked about.
@@ -382,6 +469,8 @@ impl PageStation {
         Self {
             transport,
             document: std::cell::OnceCell::new(),
+            owner: None,
+            private: Cell::new(false),
             waiting: RefCell::new(VecDeque::new()),
             next: Cell::new(0),
             serving: Box::new(serving),
@@ -428,15 +517,62 @@ impl tilolang_runtime::page::PageHost for SharedPage {
     }
 
     fn call(&self, request: &str) -> Result<String, String> {
+        self.send(request, None)
+    }
+
+    fn call_for(&self, request: &str, actor: &Actor) -> Result<String, String> {
+        self.send(request, Some(actor))
+    }
+}
+
+impl SharedPage {
+    fn send(&self, request: &str, actor: Option<&Actor>) -> Result<String, String> {
         let request_id = self.0.next.get().wrapping_add(1);
         self.0.next.set(request_id);
-        let batch = ui::encode_batch(&[ToUi::Page {
-            request_id,
-            request: stamped(request, (self.0.serving)())
-                .into_owned()
-                .into_bytes(),
-        }])
-        .map_err(|error| format!("the page request did not encode: {error}"))?;
+        let serving = (self.0.serving)();
+        let admitted = actor.and_then(|actor| delivery(actor, serving.as_deref()));
+        if admitted.is_none() && DELIVERY.with_borrow(Option::is_some) {
+            return Err("This page call no longer belongs to the running action".to_owned());
+        }
+        let invoker = actor.map(|actor| {
+            let owner = self.0.owner.as_ref() == Some(actor)
+                && actor.person_id().is_some_and(|id| !id.is_empty());
+            if let Some(mut by) = admitted {
+                by.local_owner &= owner && !is_unadmitted() && by.device.is_none();
+                return by;
+            }
+            // A view's own actions run under the instance's person. An unnamed
+            // request, a different delivery, or a delegated run has no such right.
+            PageInvoker {
+                actor: actor.clone(),
+                local_owner: owner && !is_unadmitted(),
+                device: None,
+            }
+        });
+        if self.0.private.get() && !invoker.as_ref().is_some_and(|by| by.local_owner) {
+            return Err("This page is private".to_owned());
+        }
+        let (request, private) = stamped(request, serving);
+        if private {
+            if !invoker.as_ref().is_some_and(|by| by.local_owner) {
+                return Err("This page is private".to_owned());
+            }
+            self.0.private.set(true);
+        }
+        let request = request.into_owned().into_bytes();
+        let message = match invoker {
+            Some(invoker) => ToUi::PageFor {
+                request_id,
+                invoker,
+                request,
+            },
+            None => ToUi::Page {
+                request_id,
+                request,
+            },
+        };
+        let batch = ui::encode_batch(&[message])
+            .map_err(|error| format!("the page request did not encode: {error}"))?;
         self.0
             .transport
             .borrow_mut()
@@ -491,26 +627,34 @@ mod tests {
     #[derive(Default)]
     struct Window {
         asked: Rc<RefCell<Vec<Vec<u8>>>>,
+        invokers: Rc<RefCell<Vec<Option<PageInvoker>>>>,
         answer: Option<Vec<u8>>,
     }
 
     impl Transport for Window {
         fn send(&mut self, batch: Vec<u8>) -> Result<(), tilo_render_protocol::WireError> {
             for message in ui::decode_batch::<ToUi>(&batch).unwrap() {
-                if let ToUi::Page {
-                    request_id,
-                    request,
-                } = message
-                {
-                    self.asked.borrow_mut().push(request);
-                    self.answer = Some(
-                        ui::encode_batch(&[ToApp::PageAnswer {
-                            request_id,
-                            answer: br#"{"ok":true}"#.to_vec(),
-                        }])
-                        .unwrap(),
-                    );
-                }
+                let (request_id, request, by) = match message {
+                    ToUi::Page {
+                        request_id,
+                        request,
+                    } => (request_id, request, None),
+                    ToUi::PageFor {
+                        request_id,
+                        invoker,
+                        request,
+                    } => (request_id, request, Some(invoker)),
+                    _ => continue,
+                };
+                self.invokers.borrow_mut().push(by);
+                self.asked.borrow_mut().push(request);
+                self.answer = Some(
+                    ui::encode_batch(&[ToApp::PageAnswer {
+                        request_id,
+                        answer: br#"{"ok":true}"#.to_vec(),
+                    }])
+                    .unwrap(),
+                );
             }
             Ok(())
         }
@@ -531,7 +675,7 @@ mod tests {
     impl Transport for LateWindow {
         fn send(&mut self, batch: Vec<u8>) -> Result<(), tilo_render_protocol::WireError> {
             for message in ui::decode_batch::<ToUi>(&batch).unwrap() {
-                if let ToUi::Page { request_id, .. } = message {
+                if let ToUi::Page { request_id, .. } | ToUi::PageFor { request_id, .. } = message {
                     self.answer = Some(
                         ui::encode_batch(&[ToApp::PageAnswer {
                             request_id,
@@ -606,6 +750,94 @@ mod tests {
     }
 
     const SIGN_IN: &str = r#"{"op":"answer_sign_in","id":4,"asker":"a1","typed":true}"#;
+
+    #[test]
+    fn a_page_never_carries_a_stale_delivery_or_another_actors_device() {
+        let window = Window::default();
+        let invokers = Rc::clone(&window.invokers);
+        let requests = Rc::clone(&window.asked);
+        let invocation = InvocationId::new();
+        let serving = Rc::new(RefCell::new(Some(invocation.0.to_string())));
+        let current = Rc::clone(&serving);
+        let page = SharedPage(Rc::new(PageStation::new(
+            Rc::new(RefCell::new(Box::new(window))),
+            move || current.borrow().clone(),
+        )));
+        let device = tilo_actions::InvokerDevice::certified([17; 32], "Studio");
+        let owner = ActionInvoker::agent("writer", "ada").from_device(Some(device.clone()));
+        let other = ActionInvoker::agent("reviewer", "ada");
+        let ask = r#"{"op":"changes","actor":"fake","device":"lie","local_owner":true}"#;
+        answering_for(invocation, &owner, false, (None, false), || {
+            page.call_for(ask, &owner.acting.by).unwrap();
+            assert!(page.call_for(ask, &other.acting.by).is_err());
+            serving.replace(Some(InvocationId::new().0.to_string()));
+            assert!(page.call_for(ask, &owner.acting.by).is_err());
+        });
+        serving.replace(Some(invocation.0.to_string()));
+        page.call_for(ask, &owner.acting.by).unwrap();
+        page.call(ask).unwrap();
+        let invokers = invokers.borrow();
+        let [Some(first), Some(later), None] = invokers.as_slice() else {
+            panic!("only the three calls that match their callers should arrive");
+        };
+        assert_eq!(first.actor, owner.acting.by);
+        assert_eq!(first.device, Some((device.id, device.name)));
+        assert!(!later.local_owner && later.device.is_none());
+        for request in requests.borrow().iter() {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(request).unwrap(),
+                serde_json::json!({"op":"changes"})
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_proven_local_person_reaches_the_private_page() {
+        let owner = ActionInvoker::person("ada");
+        let agent = ActionInvoker::agent("reviewer", "ada");
+        let window = Window::default();
+        let asked = Rc::clone(&window.asked);
+        let mut station = PageStation::new(Rc::new(RefCell::new(Box::new(window))), || None);
+        station.owner = Some(owner.acting.by.clone());
+        let page = SharedPage(Rc::new(station));
+        let read = r#"{"op":"outline","actor":"ada","local_owner":true}"#;
+        page.call_for(r#"{"op":"private"}"#, &owner.acting.by)
+            .unwrap();
+        assert!(page.call(read).is_err());
+        assert!(page.call_for(read, &agent.acting.by).is_err());
+        assert!(unadmitted(|| page.call_for(read, &owner.acting.by)).is_err());
+        let remote = owner
+            .clone()
+            .from_device(Some(tilo_actions::InvokerDevice::certified(
+                [17; 32], "Away",
+            )));
+        let refused = answering_for(InvocationId::new(), &remote, false, (None, false), || {
+            page.call_for(read, &remote.acting.by)
+        });
+        assert!(refused.is_err());
+        assert_eq!(asked.borrow().len(), 1);
+        page.call_for(read, &owner.acting.by).unwrap();
+        assert_eq!(asked.borrow().len(), 2);
+    }
+
+    #[test]
+    fn only_a_denial_can_end_an_unanswered_prompt_outside_a_private_page_action() {
+        assert!(declines_prompt(
+            r#"{"op":"answer_sign_in","ask_id":7,"asker":"site"}"#
+        ));
+        assert!(declines_prompt(
+            r#"{"op":"answer_download","ask_id":7,"allow":false}"#
+        ));
+        assert!(!declines_prompt(
+            r#"{"op":"answer_download","ask_id":7,"allow":true}"#
+        ));
+        assert!(!declines_prompt(
+            r#"{"op":"answer_sign_in","ask_id":7,"asker":"site","typed":true}"#
+        ));
+        assert!(!declines_prompt(
+            r#"{"op":"outline","ask_id":7,"allow":false}"#
+        ));
+    }
 
     /// A call names what the person typed and what the host holds by where they are: each is
     /// filled in on its way out, a held one once, and a call that asks has its answer held.

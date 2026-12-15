@@ -21,4 +21,14 @@ pub trait PageHost {
     ///
     /// Why the page could not be asked, or did not answer.
     fn call(&self, request: &str) -> Result<String, String>;
+
+    /// Ask for the actor of the running action. Its identity is separate from any
+    /// data the action supplies. A host without a live page can answer as before.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::call`].
+    fn call_for(&self, request: &str, _actor: &crate::Actor) -> Result<String, String> {
+        self.call(request)
+    }
 }

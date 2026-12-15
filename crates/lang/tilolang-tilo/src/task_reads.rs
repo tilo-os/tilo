@@ -110,7 +110,7 @@ impl TaskReads {
     pub fn query(&self, app: &str, request: &Json) -> Result<Json, String> {
         let request: ReadRequest = serde_json::from_value(request.clone())
             .map_err(|error| format!("the request is not one a program makes: {error}"))?;
-        self.with_host(app, |host| host.runtime().answer_read(&request))
+        self.with_host(app, |host| host.read_for_program(&request))
     }
 
     fn with_host<T>(

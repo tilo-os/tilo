@@ -417,7 +417,8 @@ pub fn published_refs(host: &Host, tree: &ResourceSpec) -> Vec<ResourceRef> {
     refs
 }
 
-/// The published resource `spec`, as the store names it; `None` for one of no type loaded here.
+/// The published resource `spec`, as the store names it. Private pages and the
+/// records held under them take no part in a root's history, diffs or restores.
 #[must_use]
 pub fn store_ref(host: &Host, spec: &ResourceSpec) -> Option<ResourceRef> {
     let (_, path) = split_published(spec.id.as_str())?;
@@ -426,7 +427,7 @@ pub fn store_ref(host: &Host, spec: &ResourceSpec) -> Option<ResourceRef> {
         .kinds()
         .of_kind(&spec.kind)
         .map(|entry| entry.id.clone())?;
-    ResourceRef::parse_id(path, ty)
+    ResourceRef::parse_id(path, ty).filter(|at| !host.private_page_item(at))
 }
 
 /// Call `visit` with `spec` and every resource published in it, depth first.

@@ -186,6 +186,8 @@ struct Window {
     emoji_added: Vec<Result<String, String>>,
     /// The operations this window received from the instance for its page engine.
     page_calls: Vec<String>,
+    /// Provenance supplied alongside each request by the instance.
+    page_invokers: Vec<patch::PageInvoker>,
     /// Items the window was told to open in another tab.
     beside: Vec<String>,
 }
@@ -214,6 +216,7 @@ impl Window {
             may_add_emoji: None,
             emoji_added: Vec::new(),
             page_calls: Vec::new(),
+            page_invokers: Vec::new(),
             beside: Vec::new(),
         }
     }
@@ -244,6 +247,9 @@ impl Window {
     fn take(&mut self) {
         while let Some(batch) = self.transport.recv().unwrap() {
             for message in patch::decode_batch::<ToUi>(&batch).unwrap() {
+                if let ToUi::PageFor { invoker, .. } = &message {
+                    self.page_invokers.push(invoker.clone());
+                }
                 match message {
                     ToUi::Open {
                         level: Level::Root,
@@ -332,7 +338,7 @@ impl Window {
                         self.may_add_emoji = Some(may_add);
                     }
                     ToUi::EmojiAdded(added) => self.emoji_added.push(added),
-                    ToUi::Page { request, .. } => {
+                    ToUi::Page { request, .. } | ToUi::PageFor { request, .. } => {
                         let asked: serde_json::Value = serde_json::from_slice(&request).unwrap();
                         self.page_calls
                             .push(asked["op"].as_str().unwrap().to_owned());

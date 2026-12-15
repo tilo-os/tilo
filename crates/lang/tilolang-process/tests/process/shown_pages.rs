@@ -30,7 +30,7 @@ impl Engine {
 impl patch::Transport for Engine {
     fn send(&mut self, batch: Vec<u8>) -> Result<(), tilo_render_protocol::WireError> {
         for message in patch::decode_batch::<ToUi>(&batch)? {
-            if let ToUi::Page { request_id, .. } = message {
+            if let ToUi::Page { request_id, .. } | ToUi::PageFor { request_id, .. } = message {
                 self.answer = Some(patch::encode_batch(&[ToApp::PageAnswer {
                     request_id,
                     answer: br#"{"ok":true,"outline":"A line on this page"}"#.to_vec(),
@@ -273,6 +273,46 @@ fn a_page_action_cannot_be_taken_by_an_idle_catalogue() {
 }
 
 #[test]
+fn the_browser_delivers_each_agents_own_page_actor_and_verified_origin() {
+    let (app, bundle) = shipped(&shipped_dir().join("browser"));
+    let (mut host, mut window, sent, inbox, _) = running_with(ADA, &app, bundle, Rc::default());
+    settle(&mut host, &mut window);
+    let page = sole_hosted(&host).instance().page_resource().unwrap();
+    let read = tilo_actions::ActionAddress::new(page, "read_page_changes");
+    let laptop = tilo_actions::InvokerDevice::certified([0x31; 32], "Laptop");
+    for (id, name, device) in [
+        (1, "writer", Some(laptop.clone())),
+        (2, "reviewer", None),
+        (3, "writer", None),
+    ] {
+        let (actor, mut context) = agent_step(name, ADA);
+        context.as_mut().unwrap().invoker.as_mut().unwrap().device = device.clone();
+        deliver_as(
+            &inbox,
+            id,
+            tilo_actions::InvocationId::new(),
+            &read,
+            actor.clone(),
+            context,
+        );
+        settle(&mut host, &mut window);
+        assert!(matches!(
+            answered(&sent, id),
+            Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+        ));
+        let by = window
+            .page_invokers
+            .iter()
+            .rev()
+            .find(|by| by.actor.agent_id().is_some())
+            .unwrap();
+        assert_eq!(by.actor, actor);
+        assert_eq!(by.device, device.map(|from| (from.id, from.name)));
+        assert!(!by.local_owner);
+    }
+}
+
+#[test]
 fn a_private_page_and_an_agents_read_reach_only_their_own_window() {
     let (app, bundle) = shipped(&shipped_dir().join("browser"));
     let bus = Rc::new(Bus::default());
@@ -357,6 +397,79 @@ fn a_private_page_and_an_agents_read_reach_only_their_own_window() {
     ));
     assert!(reader.page_calls.iter().any(|op| op == "outline"));
     assert!(!private.page_calls.iter().any(|op| op == "outline"));
+
+    private_access(
+        &mut host,
+        &mut reader,
+        &mut private,
+        &second,
+        &inbox_private,
+        &sent_private,
+    );
+}
+
+fn private_access(
+    host: &mut TilolangProcess,
+    reader: &mut Window,
+    private: &mut Window,
+    second: &str,
+    inbox_private: &Inbox,
+    sent_private: &Sent,
+) {
+    // Targeting the *correct* provider and private page does not confer
+    // permission. Both a delegated call and a remote owner stay outside.
+    for (id, verb) in [
+        (9, "read_page"),
+        (10, "read_page_changes"),
+        (11, "read_page_forms"),
+        (12, "read_page_record"),
+        (13, "read_page_fields"),
+        (14, "refresh_page"),
+        (15, "ask_page"),
+        (16, "read_back_history"),
+        (17, "capture_page"),
+    ] {
+        let (actor, context) = agent_step("helper", ADA);
+        let target = tilo_actions::ActionAddress::new(second, verb);
+        deliver_as(
+            inbox_private,
+            id,
+            tilo_actions::InvocationId::new(),
+            &target,
+            actor,
+            context,
+        );
+    }
+    let private_read = tilo_actions::ActionAddress::new(second, "read_page");
+    let remote = tilo_actions::ActionInvoker::person(ADA).from_device(Some(
+        tilo_actions::InvokerDevice::certified([0x91; 32], "Away"),
+    ));
+    deliver_as(
+        inbox_private,
+        18,
+        tilo_actions::InvocationId::new(),
+        &private_read,
+        remote.acting.by.clone(),
+        Some(Box::new(
+            tilo_actions::ActionContext::default().with_invoker(remote),
+        )),
+    );
+    settle_all(host, &mut [reader, private], |_| false);
+    for id in 9..=18 {
+        let Some(tilo_actions::InvocationUpdate::Failed { error, .. }) = answered(sent_private, id)
+        else {
+            panic!("the private page call {id} should have been refused");
+        };
+        assert_eq!(error.code, "permission_denied");
+    }
+    assert!(!private.page_calls.iter().any(|op| op == "outline"));
+    deliver(inbox_private, 19, &private_read, ADA);
+    settle_all(host, &mut [reader, private], |_| false);
+    assert!(matches!(
+        answered(sent_private, 19),
+        Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+    ));
+    assert!(private.page_calls.iter().any(|op| op == "outline"));
 }
 
 #[test]

@@ -241,7 +241,7 @@ fn even_a_nested_call_cannot_operate_on_the_engine_of_another_page() {
     let asked = |client: &mut End| {
         sent(client)
             .iter()
-            .any(|message| matches!(message, ToUi::Page { .. }))
+            .any(|message| matches!(message, ToUi::Page { .. } | ToUi::PageFor { .. }))
     };
     call("inspect", vec![Value::resource(&current)]).unwrap();
     assert!(asked(&mut client), "the engine hears its own page's call");

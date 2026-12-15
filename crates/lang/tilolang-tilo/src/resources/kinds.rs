@@ -8,7 +8,7 @@
 //! declares its values: an enum by its case's name, a reference by its id, nothing as nothing.
 //! Everything else (rich text, counters, maps, composite values) is the resource's content.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use collab_types::store::Value;
 use serde_json::Value as Json;
@@ -104,6 +104,9 @@ pub struct Kinds {
     types: HashMap<TypeId, TypeEntry>,
     by_kind: HashMap<String, TypeId>,
     by_key: HashMap<(String, String), TypeId>,
+    /// Types that can be a Browser window's document or held underneath one. A type
+    /// can also occur outside a page, so this only narrows where to check the holder.
+    page_items: HashSet<TypeId>,
     enums: HashMap<(String, String), EnumEntry>,
     /// The action ids of every loaded package's scenarios.
     scenarios: std::collections::HashSet<String>,
@@ -190,6 +193,32 @@ impl Kinds {
                 .map(|action| action.id.clone()),
         );
         self.take_former(&meta.app, former);
+        if meta.app == tilo_app_id::apps::BROWSER {
+            self.page_items.clear();
+            let mut pending: Vec<_> = meta
+                .types
+                .iter()
+                .filter(|ty| ty.name == "Page")
+                .map(|ty| ty.id.clone())
+                .collect();
+            while let Some(id) = pending.pop() {
+                if self.page_items.insert(id.clone())
+                    && let Some(entry) = self.get(&id)
+                {
+                    for field in entry.fields.values() {
+                        pending.extend(field.items.iter().chain(&field.held).cloned());
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn has_pages(&self) -> bool {
+        !self.page_items.is_empty()
+    }
+
+    pub(crate) fn page_item(&self, ty: &str) -> bool {
+        self.page_items.contains(ty)
     }
 
     /// Whether `action` is a loaded package's scenario, whose writes are its seed data.

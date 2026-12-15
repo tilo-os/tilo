@@ -32,7 +32,8 @@ use tilolang_runtime::words::Words;
 use crate::meta::{MetaExt as _, action_kind};
 use crate::naming::{HOST_RESOURCE, app_name, package_resource_id, resource_id};
 use crate::surface::{
-    Merge, editable_field_names, is_destructive, published_param, rich_field_names,
+    Merge, direct_edits, direct_field, editable_field_names, is_destructive, published_param,
+    rich_field_names,
 };
 
 /// What the declaration `id` is called in the reader's language: `source`, its words in the
@@ -1476,14 +1477,21 @@ impl Reader<'_> {
     fn holds_any(&self, at: &ResourceRef) -> bool {
         self.collections(at).iter().any(|(listing, items)| {
             listing.iter().any(|id| {
-                item_of(self.store, at, &id, items)
-                    .is_some_and(|item| self.store.kinds().get(&item.ty).is_some())
+                item_of(self.store, at, &id, items).is_some_and(|item| {
+                    self.store.kinds().get(&item.ty).is_some()
+                        && !self.store.private_page_item(&item)
+                })
             })
         })
     }
 
     /// The item `at`, published with its type's direct edits and actions, and its own items.
     fn item(&self, at: &ResourceRef, reached: Option<&Reached>) -> Option<ResourceSpec> {
+        // A window still needs the verbs on its own page for local presses. Only
+        // publish those on the window's route, under the type's untitled label.
+        if reached.is_none() && self.store.private_page_item(at) {
+            return None;
+        }
         let mut resource = self.item_alone(at)?;
         for child in self.items(at, reached) {
             resource = resource.with_child(child);
@@ -1646,7 +1654,8 @@ impl Level {
                     // A collection of one type whose length is known: every item publishes as
                     // many rows as the first does, so the page starts at the item holding the
                     // `skip`th row, found by counting.
-                    if let [_] = items.as_slice()
+                    if let [ty] = items.as_slice()
+                        && !store.kinds().page_item(ty)
                         && listing.len_is_exact()
                         && let Some(first) = listing.first()
                         && let Some(first) = item_of(store, holder, &first, items)
@@ -1668,6 +1677,9 @@ impl Level {
                         let Some(item) = item_of(store, holder, &id, items) else {
                             continue;
                         };
+                        if store.private_page_item(&item) {
+                            continue;
+                        }
                         let Some(name) = store.kinds().get(&item.ty).map(|kind| kind.name.clone())
                         else {
                             continue;
@@ -2426,6 +2438,9 @@ impl Publications {
         if item.is_some() {
             // The steps from the document down to it: each item, and the collection holding it.
             let mut here = ResourceRef::parse_id(path, store.type_of_id(path)?)?;
+            if store.private_page_item(&here) {
+                return None;
+            }
             let mut steps = Vec::new();
             while let Some(id) = here.item.clone() {
                 let (holder, field) = store.container(&here).ok()??;
@@ -2902,26 +2917,26 @@ pub fn edit_action(
     };
     // The field as the type declares it: by its name, the spelling the edit verbs offer, or
     // by its id, the spelling a bound control hands back.
-    let field_id = declared
+    let known = declared
         .fields
         .iter()
         .find(|known| known.name == field)
         .or_else(|| declared.fields.iter().find(|known| known.id == field))
-        .ok_or_else(no_field)?
-        .id
-        .clone();
+        .ok_or_else(no_field)?;
+    if !direct_field(&meta.app, &declared.name, &known.name) {
+        return Err(format!(
+            "the field `{}` cannot be edited directly",
+            known.name
+        ));
+    }
+    let field_id = known.id.clone();
     let kind = store
         .kinds()
         .get(&declared.id)
         .and_then(|entry| entry.fields.get(&field_id))
         .map(|entry| entry.kind)
         .ok_or_else(no_field)?;
-    let ty = declared
-        .fields
-        .iter()
-        .find(|known| known.id == field_id)
-        .map(|known| tilolang_runtime::meta::parse_ty(&known.ty, &meta.app))
-        .transpose()?;
+    let ty = tilolang_runtime::meta::parse_ty(&known.ty, &meta.app)?;
     let mutation = match (kind, value) {
         (FieldKind::Text, Json::String(text)) => Mutation::SetText {
             field: field_id.clone(),
@@ -2929,7 +2944,7 @@ pub fn edit_action(
         },
         (FieldKind::Register, value) => Mutation::SetRegister {
             field: field_id.clone(),
-            value: register_scalar(meta, field, ty.as_ref(), value)?,
+            value: register_scalar(meta, field, Some(&ty), value)?,
         },
         // Bytes as the stored form names them: the data itself when small, else the content
         // store's address of it, which the invoking side kept.
@@ -3003,6 +3018,9 @@ fn commit_edit(
         args,
         invoker,
     } = change;
+    if store.private_page_item(at) {
+        return Err("This page is private".to_owned());
+    }
     let mut store = store.clone();
     let txn = store.begin().map_err(|error| error.to_string())?;
     if let Err(error) = store.apply(txn, at, mutation) {
@@ -3375,6 +3393,9 @@ fn paragraph_at<'a>(meta: &Meta, id: &str, address: &'a str) -> Result<(&'a str,
 /// checkbox, and — for a type with rich text — the edits of one paragraph of it. The verbs and
 /// their arguments are [`DIRECT_EDITS`]' and [`BLOCK_EDITS`]'.
 fn edit_types(meta: &Meta, type_name: &str, planner: &Arc<dyn Planner>) -> Vec<Arc<ActionType>> {
+    if !direct_edits(&meta.app, type_name) {
+        return Vec::new();
+    }
     // The fields `edit-text` and `edit-flag` may set, by their names: a caller reads the list
     // in the parameter's description rather than guessing at an internal id. The parameter is
     // not restricted to them, though: a bound control's `$edit` hands the field's internal id
@@ -3384,7 +3405,7 @@ fn edit_types(meta: &Meta, type_name: &str, planner: &Arc<dyn Planner>) -> Vec<A
     let names = |flag: bool| -> Vec<String> {
         let merge = if flag { Merge::Flag } else { Merge::Text };
         meta.type_named(type_name)
-            .map(|declared| editable_field_names(declared, merge))
+            .map(|declared| editable_field_names(&meta.app, declared, merge))
             .unwrap_or_default()
     };
     let declared = meta.type_named(type_name).cloned();

@@ -439,14 +439,28 @@ fn verb(meta: &Meta, action: &ActionMeta, types: &mut TypeSet, targeted: bool) -
 /// The document unit, where an action writes unless it says otherwise.
 pub const RESOURCE_UNIT: &str = tilo_actions::surface::RESOURCE_UNIT;
 
+/// Only Browser's typed actions record page activity and set the engine's profile.
+/// The published choices and the writer both enforce the same restriction.
+pub(crate) fn direct_edits(app: &str, ty: &str) -> bool {
+    app != tilo_app_id::apps::BROWSER || ty != "PageStep"
+}
+
+pub(crate) fn direct_field(app: &str, ty: &str, name: &str) -> bool {
+    direct_edits(app, ty)
+        && !(app == tilo_app_id::apps::BROWSER
+            && ty == "Page"
+            && matches!(name, "private_window" | "visitor"))
+}
+
 /// The names of the fields of `ty` that `edit-text` and `edit-flag` can set, from the type's
 /// metadata: a text (or rich-text) field the first, a flag field the second, in declaration
 /// order. The edit verbs take these names, never the internal field ids the document stores
 /// them under — an agent, and anyone reading a surface, chooses a field by the name the app
 /// and its views use, and `edit_action` maps that name back to the id.
-pub(crate) fn editable_field_names(ty: &TypeMeta, merge: Merge) -> Vec<String> {
+pub(crate) fn editable_field_names(app: &str, ty: &TypeMeta, merge: Merge) -> Vec<String> {
     ty.fields
         .iter()
+        .filter(|field| direct_field(app, &ty.name, &field.name))
         .filter(|field| match merge {
             Merge::Text => matches!(
                 tilolang_runtime::meta::parse_ty(field.ty.trim(), ""),
@@ -536,7 +550,7 @@ fn contributed_verbs(meta: &Meta, declared: &TypeMeta) -> Vec<VerbSurface> {
 /// alone — what a person typed is the change itself — and a caller may name the value it sets,
 /// so the value is one it may give. The field is chosen by name, from the type's fields that edit
 /// sets ([`editable_field_names`]).
-fn edit_verbs(declared: &TypeMeta) -> Vec<VerbSurface> {
+fn edit_verbs(app: &str, declared: &TypeMeta) -> Vec<VerbSurface> {
     // The host creates a package's root resource on its own the first time a window wants it,
     // as a committed change of its own; receivers decide that change against this verb.
     let create = VerbSurface {
@@ -557,6 +571,9 @@ fn edit_verbs(declared: &TypeMeta) -> Vec<VerbSurface> {
         origin: None,
     };
     let mut verbs = vec![create];
+    if !direct_edits(app, &declared.name) {
+        return verbs;
+    }
     verbs.extend(DIRECT_EDITS.iter().map(|direct| {
         let (ty, schema) = direct_edit_value(direct.value);
         VerbSurface {
@@ -577,6 +594,7 @@ fn edit_verbs(declared: &TypeMeta) -> Vec<VerbSurface> {
                         "type": "string",
                         "description": "The name of the field to set.",
                         "enum": editable_field_names(
+                            app,
                             declared,
                             if direct.value == ParamType::Boolean { Merge::Flag } else { Merge::Text },
                         ),
@@ -841,7 +859,7 @@ pub fn package_surfaces(meta: &Meta, words: &dyn Words) -> Vec<Surface> {
             continue;
         }
         let mut types = TypeSet::new();
-        let mut verbs = edit_verbs(ty);
+        let mut verbs = edit_verbs(&meta.app, ty);
         verbs.extend(contributed_verbs(meta, ty));
         // A type an outside service keeps in step declares its origin (`imap.message`): the
         // surface's origin verb carries that kind, which every receiver judges an origin write

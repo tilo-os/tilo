@@ -91,7 +91,7 @@ struct InterruptedPage {
 impl Transport for InterruptedPage {
     fn send(&mut self, batch: Vec<u8>) -> Result<(), WireError> {
         for message in ui::decode_batch::<ToUi>(&batch)? {
-            if let ToUi::Page { request_id, .. } = message {
+            if let ToUi::Page { request_id, .. } | ToUi::PageFor { request_id, .. } = message {
                 let DuringCall { mut before, after } = self.next.take();
                 before.push(ToApp::PageAnswer {
                     request_id,

@@ -1068,6 +1068,9 @@ impl HostInner {
             .strip_prefix(&crate::naming::resource_id(&app, ""))
             .unwrap_or(resource);
         let target = ResourceRef::parse_id(id, declared)?;
+        if self.store.private_page_item(&target) {
+            return None;
+        }
         // What deciding the action read: what it shows, what applies decided, and what its
         // requirement did.
         let mut read = Reading::default();
@@ -1156,6 +1159,21 @@ impl HostInner {
 
     fn plan_in_mirror(&self, request: &PlanRequest<'_>) -> Result<DynAction, String> {
         let package = self.package_of(request.app)?;
+        let program = request
+            .caller
+            .filter(|caller| {
+                caller.actor != self.viewer
+                    || !crate::page::local_owner(&caller.actor, self.store.serving().as_deref())
+            })
+            .map(|_| self.store.program_reads());
+        if program.is_some()
+            && let Some(target) = request
+                .resource
+                .and_then(|id| ResourceRef::parse_id(id, String::new()))
+            && self.store.private_page_item(&target)
+        {
+            return Err("This page is private".to_owned());
+        }
         // An edit of a field an action settles is that action, given the value.
         if let Some(settled) = self.settled_plan(&package, request)? {
             return Ok(settled);
@@ -1664,6 +1682,13 @@ impl Host {
     #[must_use]
     pub fn store(&self) -> &ResourceStore {
         &self.inner.store
+    }
+
+    /// Whether `at` is a private Browser page or a record held by one. The window
+    /// may still use it locally, but a delegated reader must never see its contents.
+    #[must_use]
+    pub fn private_page_item(&self, at: &ResourceRef) -> bool {
+        self.store().private_page_item(at)
     }
 
     /// Host a window: the person's own part of what it invokes is what their device says
@@ -2717,6 +2742,12 @@ impl Host {
                     Err(_) => Vec::new(),
                 };
                 for doc in docs {
+                    if self.inner.store.kinds().page_item(&declared.id)
+                        && ResourceRef::parse_id(&doc, declared.id.clone())
+                            .is_none_or(|at| self.private_page_item(&at))
+                    {
+                        continue;
+                    }
                     out.push((Rc::clone(&package), declared.name.clone(), doc));
                 }
             }

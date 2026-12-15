@@ -291,7 +291,7 @@ fn withheld(shown: &mut Json, host: &Host, reads: &dyn Fn(&ResourceRef) -> bool)
     use tilolang_runtime::store::Store as _;
     match shown {
         Json::Object(fields) => {
-            let hidden = fields
+            let resource = fields
                 .get("id")
                 .and_then(Json::as_str)
                 .filter(|_| fields.contains_key("type"))
@@ -301,9 +301,15 @@ fn withheld(shown: &mut Json, host: &Host, reads: &dyn Fn(&ResourceRef) -> bool)
                         ty: host.store().type_of(&at).ok()?,
                         ..at
                     })
-                })
-                .is_some_and(|at| !reads(&at));
-            if hidden {
+                });
+            if resource
+                .as_ref()
+                .is_some_and(|at| host.private_page_item(at))
+            {
+                *shown = Json::Null;
+                return;
+            }
+            if resource.is_some_and(|at| !reads(&at)) {
                 fields.retain(|key, _| key == "id" || key == "type");
                 return;
             }
@@ -335,6 +341,7 @@ impl Host {
         }
         match effect {
             HostEffect::RunBlock { source } => {
+                let _scope = self.store().program_reads();
                 let block = self
                     .runtime()
                     .run_agent_block(agent, &source)
@@ -368,7 +375,7 @@ impl Host {
             HostEffect::ReadForProgram { request } => {
                 let request: ReadRequest = serde_json::from_str(&request)
                     .map_err(|error| format!("the request is not one a program makes: {error}"))?;
-                self.runtime().answer_read(&request).map(output)
+                self.read_for_program(&request).map(output)
             }
             HostEffect::Catalogue => Ok(output(Json::Array(
                 self.runtime()
@@ -385,6 +392,19 @@ impl Host {
                     .collect(),
             ))),
         }
+    }
+
+    /// The same read runs in a task's host or in the app window. A direct request
+    /// for a private page must fail before the runtime formats per-field errors.
+    pub(crate) fn read_for_program(&self, request: &ReadRequest) -> Result<Json, String> {
+        let _scope = self.store().program_reads();
+        if let ReadRequest::Read { id, .. } = request
+            && let Some(at) = ResourceRef::parse_id(id, String::new())
+            && self.private_page_item(&at)
+        {
+            return Err(unknown(id));
+        }
+        self.runtime().answer_read(request)
     }
 
     /// How to open the resource `anchor` (an id as [`publish_tree`](crate::publish::publish_tree)
@@ -576,6 +596,9 @@ impl Host {
         reads: &dyn Fn(&ResourceRef) -> bool,
     ) -> Result<Json, String> {
         use crate::meta::MetaExt as _;
+        // The API may already have resolved the delegate to the person whose grants
+        // apply. Their window's private records are outside every such read.
+        let reads = &|at: &ResourceRef| !self.private_page_item(at) && reads(at);
         let Some(item) = ask.item.as_deref() else {
             if ask.pages() {
                 return Err(
@@ -755,6 +778,10 @@ impl Host {
         reads: &dyn Fn(&ResourceRef) -> bool,
     ) -> Result<Json, String> {
         let item = at.id_string();
+        let reads = &|at: &ResourceRef| !self.private_page_item(at) && reads(at);
+        if !reads(at) {
+            return Err(unknown(&item));
+        }
         let app = self.app_of_type(&at.ty).ok_or_else(|| unknown(&item))?;
         let mut read = self.whole(at, &app, reads)?;
         published_ids(&mut read, &app);

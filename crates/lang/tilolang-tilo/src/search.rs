@@ -416,6 +416,11 @@ fn hit_of(
     at: &ResourceRef,
     values: impl IntoIterator<Item = (String, FieldValue)>,
 ) -> Option<Hit> {
+    // Both a window and the background index publish through here. A private page
+    // and its children must leave no title, text or link in the persistent index.
+    if holdings.host.private_page_item(at) {
+        return None;
+    }
     let type_name = meta
         .types
         .iter()
