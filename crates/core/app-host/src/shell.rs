@@ -460,6 +460,13 @@ pub trait ShellLauncher: Send + Sync {
     /// with it is admitted as.
     fn admitted(&self, ticket: u64) -> Option<AdmittedLaunch>;
 
+    /// Verify the original launcher of an ordinary, interpreted Browser
+    /// window. Launchers with no process proof cannot retain a page.
+    #[cfg(target_os = "linux")]
+    fn page_launch(&self, _ticket: u64) -> Result<PageLaunch, &'static str> {
+        Err("this device cannot verify a Browser launch")
+    }
+
     /// The link of a shell that was answered the launches `tickets` ended: each one whose process
     /// it never reported is forgotten, as nothing starts it now. A shell decides launches ahead of
     /// the opens that take them, so a link that ends leaves some behind.
@@ -495,6 +502,16 @@ pub struct AdmittedLaunch {
     pub window: Option<u64>,
     pub windowless: bool,
     pub member: Option<String>,
+}
+
+/// The daemon's own proof of a Browser window process, held across the
+/// store operation. A secondary window shares this launch and its profile.
+#[cfg(target_os = "linux")]
+pub struct PageLaunch {
+    pub workspace: String,
+    pub window: u64,
+    pub process: tilo_socket::peer::Pinned,
+    pub started: u64,
 }
 
 /// The writes a device takes to its workspaces' documents, as they come.

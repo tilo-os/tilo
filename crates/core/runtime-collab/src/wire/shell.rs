@@ -643,6 +643,29 @@ pub enum ShellCall {
     /// and otherwise once it moves, waiting at most `wait_ms`. A shell holds what it has to raise
     /// on the dispatch on this signal, never on a clock of its own.
     DispatchState { after: Option<u64>, wait_ms: u32 },
+    /// Attach this live Browser window's anonymous memory to its own local
+    /// record. The ticket supplies the workspace and launch identity. After
+    /// readmission, restore only the previously attached record.
+    #[cfg(target_os = "linux")]
+    RetainPage {
+        ticket: u64,
+        instance: u64,
+        item: String,
+        memory: u32,
+        restore: bool,
+    },
+    /// The seat saw this window close. Losing the shell link is a separate
+    /// event and leaves the live window's memory intact.
+    #[cfg(target_os = "linux")]
+    ReleasePage { ticket: u64, instance: u64 },
+    /// The same mapped window accepted the engine and record on the new
+    /// connection. This confirms only a pending restore on this shell link.
+    #[cfg(target_os = "linux")]
+    ConfirmPage {
+        ticket: u64,
+        instance: u64,
+        item: String,
+    },
 }
 
 /// One MCP request of an agent the device runs, asked of the daemon by the person's session
@@ -1016,6 +1039,15 @@ pub enum ShellReply {
     Agent(Result<Option<String>, String>),
     /// A [`ShellCall::DispatchState`]: the counter now.
     DispatchState(u64),
+    /// The daemon is following the window's local record.
+    #[cfg(target_os = "linux")]
+    PageRetained,
+    /// The daemon let go of the closed window's record.
+    #[cfg(target_os = "linux")]
+    PageReleased,
+    /// The daemon accepted the window's acknowledgment of its restored page.
+    #[cfg(target_os = "linux")]
+    PageConfirmed,
 }
 
 /// One change of a workspace's members as its governance names it: the change's hash, the
@@ -1194,6 +1226,18 @@ pub const SHELL_ACTION_NAMES: &[(&str, &str)] = &[
     ("started", "The process of an ordered launch started"),
     ("launch-event", "What became of a launch"),
     ("adopt", "Bind a process to a launch"),
+    #[cfg(target_os = "linux")]
+    (
+        "retain-page",
+        "Keep a live Browser window's record in memory",
+    ),
+    #[cfg(target_os = "linux")]
+    ("release-page", "Release a closed Browser window's record"),
+    #[cfg(target_os = "linux")]
+    (
+        "confirm-page",
+        "Confirm the restored page in a Browser window",
+    ),
     ("agent", "One request of an agent the device runs"),
     (
         "dispatch-state",
@@ -1265,6 +1309,25 @@ mod actions_tests {
             ShellCall::DispatchState {
                 after: Some(3),
                 wait_ms: 10,
+            },
+            #[cfg(target_os = "linux")]
+            ShellCall::RetainPage {
+                ticket: 9,
+                instance: 42,
+                item: "root-pages/one".into(),
+                memory: 7,
+                restore: true,
+            },
+            #[cfg(target_os = "linux")]
+            ShellCall::ReleasePage {
+                ticket: 9,
+                instance: 42,
+            },
+            #[cfg(target_os = "linux")]
+            ShellCall::ConfirmPage {
+                ticket: 9,
+                instance: 42,
+                item: "root-pages/one".into(),
             },
             ShellCall::Write {
                 workspace: "w".into(),

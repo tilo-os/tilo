@@ -380,6 +380,35 @@ impl ShellClient {
         *self.0.generation.borrow()
     }
 
+    /// Keep the link of this generation alone. Launch tickets and the descriptors they admit
+    /// belong to the daemon that issued them. Even a call polled after a reconnect must use
+    /// that same link or fail.
+    #[must_use]
+    pub fn for_generation(&self, generation: u64) -> Option<Self> {
+        let link = self.link().ok()?;
+        // A relink installs its link before reporting Linked to followers. Check the counter
+        // of the link itself too, after taking the link, to cover that interval.
+        if self.link_status() != ShellLink::Linked
+            || self.generation() != generation
+            || self
+                .0
+                .relink
+                .get()
+                .is_some_and(|kept| kept.generation() != generation)
+            || link.ended().is_some()
+        {
+            return None;
+        }
+        Some(Self(Arc::new(Shell {
+            first: link,
+            relink: OnceLock::new(),
+            served: Arc::clone(&self.0.served),
+            runtime: self.runtime(),
+            generation: tokio::sync::watch::channel(generation).0,
+            serve: self.0.serve,
+        })))
+    }
+
     /// Watch for a new link: reading the value says which link stands now.
     #[must_use]
     pub fn linking(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -807,6 +836,91 @@ impl ShellClient {
         }
     }
 
+    /// Attach a mapped Browser window's memory on the link that issued
+    /// `ticket`. A restart must make its own decision about the same launch.
+    #[cfg(target_os = "linux")]
+    pub async fn retain_page(
+        &self,
+        ticket: u64,
+        instance: u64,
+        item: &str,
+        memory: OwnedFd,
+        restore: bool,
+    ) -> Result<(), NotAvailable> {
+        if ticket == 0 || instance == 0 || !runtime_portal::process_link::page_item(item) {
+            return Err(NotAvailable::Refused(
+                "invalid Browser window or item".into(),
+            ));
+        }
+        let link = self.standing_link()?;
+        let call = ShellCall::RetainPage {
+            ticket,
+            instance,
+            item: item.to_owned(),
+            memory: link.hand(memory)?,
+            restore,
+        };
+        let output = link
+            .call(None, request_of(&call)?)
+            .await
+            .map_err(|error| unlinked(&error))?;
+        match reply_from(output)? {
+            ShellReply::PageRetained => Ok(()),
+            _ => Err(NotAvailable::Refused(
+                "unexpected Browser retention reply".into(),
+            )),
+        }
+    }
+
+    /// Confirm the renderer accepted this exact page on the same connection
+    /// as its tentative restoration. A confirmation is never sent again.
+    #[cfg(target_os = "linux")]
+    pub async fn confirm_page(
+        &self,
+        ticket: u64,
+        instance: u64,
+        item: &str,
+    ) -> Result<(), NotAvailable> {
+        if ticket == 0 || instance == 0 || !runtime_portal::process_link::page_item(item) {
+            return Err(NotAvailable::Refused(
+                "invalid Browser window or item".into(),
+            ));
+        }
+        let link = self.standing_link()?;
+        let call = ShellCall::ConfirmPage {
+            ticket,
+            instance,
+            item: item.to_owned(),
+        };
+        let output = link
+            .call(None, request_of(&call)?)
+            .await
+            .map_err(|error| unlinked(&error))?;
+        match reply_from(output)? {
+            ShellReply::PageConfirmed => Ok(()),
+            _ => Err(NotAvailable::Refused(
+                "unexpected Browser confirmation reply".into(),
+            )),
+        }
+    }
+
+    /// Release a closed window or a refused handover on this link alone.
+    #[cfg(target_os = "linux")]
+    pub async fn release_page(&self, ticket: u64, instance: u64) -> Result<(), NotAvailable> {
+        let link = self.standing_link()?;
+        let call = ShellCall::ReleasePage { ticket, instance };
+        let output = link
+            .call(None, request_of(&call)?)
+            .await
+            .map_err(|error| unlinked(&error))?;
+        match reply_from(output)? {
+            ShellReply::PageReleased => Ok(()),
+            _ => Err(NotAvailable::Refused(
+                "unexpected Browser release reply".into(),
+            )),
+        }
+    }
+
     /// The link that stands now, for a call whose descriptors and frame go on one link.
     fn standing_link(&self) -> Result<Link, NotAvailable> {
         self.link().map_err(|status| {
@@ -1151,4 +1265,48 @@ fn request_link(socket: &std::path::Path) -> Result<std::os::unix::net::UnixStre
         return Err(format!("{}no shell link: {answer}", complain("")));
     };
     Ok(std::os::unix::net::UnixStream::from(descriptor))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A call holding a launch ticket cannot switch to the new daemon, even if it is first
+    /// polled after a relink. The shell itself keeps following the new connection.
+    #[tokio::test]
+    async fn a_generation_holds_just_the_link_that_issued_its_tickets() {
+        use tokio::io::AsyncBufReadExt as _;
+        use tokio::time::timeout;
+
+        let dir = tilo_test_env::runtime_tempdir().unwrap();
+        let socket = dir.path().join("daemon");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let (near, far) = tokio::net::UnixStream::pair().unwrap();
+        let (shell, end) = ShellClient::open(near, tilo_action_calls::serve);
+        let mut linking = shell.linking();
+        shell.following(end, socket, None);
+        let first = shell.for_generation(0).unwrap();
+        assert!(shell.for_generation(1).is_none());
+        drop(far);
+        let bound = tilo_test_env::hang_bound();
+        let (mut asking, _) = timeout(bound, listener.accept()).await.unwrap().unwrap();
+        let mut request = String::new();
+        timeout(
+            bound,
+            tokio::io::BufReader::new(&mut asking).read_line(&mut request),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(request.contains(crate::wire::shell::SHELL_LINK));
+        let (next, peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        runtime_portal::fd_transport::send_with_fd(&asking, b"{}", next).unwrap();
+        timeout(bound, linking.changed()).await.unwrap().unwrap();
+        assert!(shell.for_generation(0).is_none());
+        assert!(first.link().is_err());
+        let second = shell.for_generation(1).unwrap();
+        assert!(second.link().unwrap().same(&shell.link().unwrap()));
+        shell.end();
+        drop(peer);
+    }
 }

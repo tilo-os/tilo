@@ -37,6 +37,112 @@ fn desktop(id: &str) -> HostEntry {
     }
 }
 
+/// Use a separate process for the signed Browser fixture: its package
+/// surface is registered for the lifetime of the test daemon.
+#[test]
+fn retained_pages_require_the_same_live_browser_launcher_after_adoption() {
+    use runtime_collab::wire::shell::{Adopt, LaunchKind};
+    use tilo_app_id::apps::BROWSER;
+
+    const CHILD: &str = "TILO_TEST_PAGE_TICKET";
+    if std::env::var_os(CHILD).is_none() {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                concat!(
+                    "apps::tests::executor_tests::",
+                    "retained_pages_require_the_same_live_browser_launcher_after_adoption"
+                ),
+            ])
+            .env(CHILD, "1")
+            .output_locked()
+            .unwrap();
+        assert!(
+            result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{result:?}"
+        );
+        return;
+    }
+    let (_temp, root) = canonical_temp();
+    let mut store = Store::new(&root);
+    let installed = store.install(
+        BROWSER,
+        &manifest(
+            BROWSER,
+            "gui",
+            "runtime = \"tilolang/1.0.0\"\n[capabilities]\nrequired = [\"webview\"]\n",
+        ),
+        &[
+            ("probe", b"binary"),
+            ("app.wasm", b"module"),
+            (
+                "surface.json",
+                br#"{"resources":[{"kind":"tl.so.tilo.browser.Page","label":"Page","version":1}]}"#,
+            ),
+        ],
+    );
+    let launcher = || {
+        DeviceLauncher(Arc::new(
+            apps(&store, &root, Vec::new()).ordering_of_the_seat(),
+        ))
+    };
+    let first = launcher();
+    let mut ask = LaunchAsk::package(BROWSER, WORKSPACE);
+    ask.window = Some(7);
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn_locked()
+        .unwrap();
+    let pid = child.id();
+    for invalid in [
+        LaunchAsk {
+            visitor: true,
+            ..ask.clone()
+        },
+        LaunchAsk {
+            member: Some("agent".into()),
+            ..ask.clone()
+        },
+    ] {
+        let ticket = first.launch(invalid).unwrap().ticket;
+        first.started(ticket, pid, None, pinned(&child)).unwrap();
+        assert!(first.page_launch(ticket).is_err());
+    }
+    let ticket = first.launch(ask).unwrap().ticket;
+    assert!(first.page_launch(ticket).is_err());
+    first.started(ticket, pid, None, pinned(&child)).unwrap();
+    let proof = first.page_launch(ticket).expect("the shell's own Browser");
+    assert!(proof.process.is(pid, proof.started));
+    assert_eq!((proof.workspace.as_str(), proof.window), (WORKSPACE, 7));
+    let second = launcher();
+    let adopted = second
+        .adopt(
+            Adopt {
+                app: BROWSER.into(),
+                workspace: WORKSPACE.into(),
+                kind: LaunchKind::Package,
+                window: Some(7),
+                windowless: false,
+                pid,
+                process: 0,
+            },
+            pinned(&child),
+        )
+        .unwrap();
+    let resumed = second
+        .page_launch(adopted)
+        .expect("same signed package and launcher");
+    assert_eq!(resumed.started, proof.started);
+    assert_eq!(resumed.process.pid(), pid);
+    std::fs::write(installed.payload_root.join("surface.json"), b"changed").unwrap();
+    assert!(second.page_launch(adopted).is_err());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!proof.process.alive());
+    assert!(!resumed.process.alive());
+    assert!(first.page_launch(ticket).is_err());
+}
+
 // The daemon decides and records every launch before a process of it exists, and a connection is
 // admitted by the record alone. The person's own launches are started by their shell, by the
 // order the daemon answers. One the daemon makes for an app or an agent that shows a window is

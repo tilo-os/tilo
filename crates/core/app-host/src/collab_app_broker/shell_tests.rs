@@ -798,6 +798,60 @@ async fn a_vouch_for_a_connection_never_handed_over_is_refused() {
     );
 }
 
+/// Knowing another window's number and ticket gives an unseated shell
+/// no attachment. Refusal also closes the descriptor it handed over.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn a_browser_page_cannot_be_retained_on_another_shell_link() {
+    use std::io::Read as _;
+    let device = device_with_shell().await;
+    let pid = std::process::id();
+    device
+        .launched
+        .record_in(pid, BROWSER, &device.workspace, Some(WINDOW));
+    let ticket = device
+        .launched
+        .ticket_of(pid, BROWSER, &device.workspace)
+        .unwrap();
+    for restore in [false, true] {
+        let (mut held, other) = tilo_socket::pair().unwrap();
+        held.set_read_timeout(Some(tilo_test_env::hang_bound()))
+            .unwrap();
+        let refusal = device
+            .shell
+            .retain_page(
+                ticket,
+                CHILD_WINDOW,
+                "root-pages/one",
+                other.into(),
+                restore,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("no matching live Browser window"),
+            "{refusal}"
+        );
+        assert_eq!(held.read(&mut [0]).unwrap(), 0);
+        assert!(
+            device
+                .shell
+                .confirm_page(ticket, CHILD_WINDOW, "root-pages/one")
+                .await
+                .is_err()
+        );
+        assert!(
+            device
+                .shell
+                .release_page(ticket, CHILD_WINDOW)
+                .await
+                .is_err()
+        );
+    }
+}
+
 /// A link of the shell's live session is one end of a pair the shell hands over on its own link:
 /// the daemon carries the other into the device's live session, and what the shell sends on its
 /// end comes back from there.

@@ -25,6 +25,9 @@ use tilo_peer_state::workspace_documents::DocumentWriting;
 use crate::services::{Caller as ServiceCaller, PublishedResources};
 use crate::shell::{ShellCaller, ShellServices};
 
+#[cfg(target_os = "linux")]
+mod pages;
+
 /// A connection the daemon's dispatch admitted as a person's shell.
 #[derive(Clone)]
 pub(super) struct Shell {
@@ -42,6 +45,9 @@ pub(super) struct Shell {
     /// The launches the device's launcher answered on this link whose process the shell has not
     /// reported yet: forgotten when the link ends ([`LinkLaunches`]).
     unstarted: Arc<std::sync::Mutex<Vec<u64>>>,
+    /// Only this authenticated connection can release its window records.
+    #[cfg(target_os = "linux")]
+    pages: Rc<RefCell<pages::Pages>>,
     /// The providers the shell serves on the device's dispatch, by name, for as long as the link
     /// lasts.
     served: Rc<RefCell<HashMap<String, super::shell_served::Served>>>,
@@ -153,6 +159,8 @@ pub(super) async fn serve(
         link,
         broker: Rc::new(broker),
         unstarted,
+        #[cfg(target_os = "linux")]
+        pages: Rc::default(),
         served: Rc::default(),
         running: Rc::default(),
     };
@@ -187,6 +195,8 @@ pub(super) async fn serve(
     // The link ended: what still runs for it stops, and its providers go, a call of one under
     // way failing.
     answering.abort_all();
+    #[cfg(target_os = "linux")]
+    shell.pages.borrow_mut().disconnect();
     for (_, served) in shell.served.borrow_mut().drain() {
         served.close();
     }
@@ -790,20 +800,51 @@ async fn launching(
             window,
         } => {
             let process = shell.taken(process, "started process")?;
-            shell
-                .unstarted
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|held| *held != ticket);
-            ShellReply::Started(launcher.started(ticket, pid, window, process))
+            let own = {
+                let mut pending = shell
+                    .unstarted
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let own = pending.iter().position(|held| *held == ticket);
+                if let Some(at) = own {
+                    pending.swap_remove(at);
+                }
+                drop(pending);
+                own.is_some()
+            };
+            let answer = launcher.started(ticket, pid, window, process);
+            #[cfg(target_os = "linux")]
+            if own && answer.is_ok() {
+                shell
+                    .pages
+                    .borrow_mut()
+                    .admit(&*launcher, ticket, pid, false);
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = own;
+            ShellReply::Started(answer)
         }
         ShellCall::LaunchEvent { ticket, event } => {
+            #[cfg(target_os = "linux")]
+            if matches!(event, runtime_collab::wire::shell::LaunchEvent::Ended(_)) {
+                shell.pages.borrow_mut().ended(ticket);
+            }
             ShellReply::Noted(launcher.event(ticket, event))
         }
         ShellCall::Adopt(adopt) => {
             let number = adopt.process;
             let process = shell.taken(number, "adopted process")?;
-            ShellReply::Adopted(launcher.adopt(adopt, process))
+            #[cfg(target_os = "linux")]
+            let browser = pages::adoption(&adopt, &process);
+            let answer = launcher.adopt(adopt, process);
+            #[cfg(target_os = "linux")]
+            if let (Some(pid), Ok(ticket)) = (browser, &answer) {
+                shell
+                    .pages
+                    .borrow_mut()
+                    .admit(&*launcher, *ticket, pid, true);
+            }
+            ShellReply::Adopted(answer)
         }
         other => return Err(format!("{other:?} is no launch")),
     })
@@ -903,6 +944,12 @@ fn asking(call: &ShellCall) -> String {
             record,
             ..
         } => shown(format_args!("Write of {app} {record} in {workspace}")),
+        #[cfg(target_os = "linux")]
+        ShellCall::RetainPage { .. } => "Retain Browser window".to_owned(),
+        #[cfg(target_os = "linux")]
+        ShellCall::ConfirmPage { .. } => "Confirm Browser window".to_owned(),
+        #[cfg(target_os = "linux")]
+        ShellCall::ReleasePage { .. } => "Release Browser window".to_owned(),
         other => shown(format_args!("{other:?}")),
     }
 }
@@ -1032,6 +1079,43 @@ async fn answered(shell: Shell, call: ShellCall) -> Result<ShellReply, String> {
                 Box::pin(kept(&services.workspaces, &services.device_itself, call)).await
             }
             ShellCall::Vouch(vouch) => vouch_for(&shell, vouch)?,
+            #[cfg(target_os = "linux")]
+            ShellCall::RetainPage {
+                ticket,
+                instance,
+                item,
+                memory,
+                restore,
+            } => {
+                let memory = shell
+                    .link
+                    .take(memory)
+                    .ok_or("Browser's page memory did not arrive")?;
+                Box::pin(pages::retain(
+                    &shell,
+                    ticket,
+                    instance,
+                    item,
+                    memory.into(),
+                    restore,
+                ))
+                .await?;
+                ShellReply::PageRetained
+            }
+            #[cfg(target_os = "linux")]
+            ShellCall::ReleasePage { ticket, instance } => {
+                pages::release(&shell, ticket, instance)?;
+                ShellReply::PageReleased
+            }
+            #[cfg(target_os = "linux")]
+            ShellCall::ConfirmPage {
+                ticket,
+                instance,
+                item,
+            } => {
+                pages::confirm(&shell, ticket, instance, &item).await?;
+                ShellReply::PageConfirmed
+            }
             call @ (ShellCall::Launch(_)
             | ShellCall::Orders
             | ShellCall::Started { .. }

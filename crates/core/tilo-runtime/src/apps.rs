@@ -1090,7 +1090,7 @@ impl Apps {
             let ticket = self.tickets.decide(
                 app_id,
                 workspace,
-                (None, true, None),
+                (None, true, None, false),
                 executor::Kind::Package,
             );
             // A connector serves every instance of the app, a window's as well as its
@@ -1211,9 +1211,12 @@ impl Apps {
     /// `workspace`: a connector, which the device starts for the app's origin.
     #[cfg(any(target_os = "macos", feature = "test-support"))]
     fn record_connection(&self, pid: u32, app: &str, workspace: &str) {
-        let ticket =
-            self.tickets
-                .decide(app, workspace, (None, true, None), executor::Kind::Package);
+        let ticket = self.tickets.decide(
+            app,
+            workspace,
+            (None, true, None, false),
+            executor::Kind::Package,
+        );
         if self.launched.record_showing(
             pid,
             (app, workspace, Shows::Connection, None),

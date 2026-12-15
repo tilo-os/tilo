@@ -107,7 +107,10 @@ enum Process {
     /// Started by the seat's shell as the pid it named, pinned by the pidfd it handed over.
     Seat {
         pid: u32,
-        #[expect(dead_code, reason = "held: it pins the process while the launch runs")]
+        #[cfg_attr(
+            not(target_os = "linux"),
+            expect(dead_code, reason = "held: it pins the process while the launch runs")
+        )]
         pinned: Arc<runtime_portal::descriptors::Owned>,
     },
 }
@@ -118,6 +121,11 @@ struct Ticketed {
     workspace: String,
     window: Option<u64>,
     windowless: bool,
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only the Linux seat retains local Browser pages")
+    )]
+    visitor: bool,
     member: Option<String>,
     kind: Kind,
     process: Process,
@@ -149,7 +157,7 @@ impl Tickets {
         &self,
         app: &str,
         workspace: &str,
-        (window, windowless, member): (Option<u64>, bool, Option<String>),
+        (window, windowless, member, visitor): (Option<u64>, bool, Option<String>, bool),
         kind: Kind,
     ) -> u64 {
         let ticket = self
@@ -163,6 +171,7 @@ impl Tickets {
                 workspace: workspace.to_owned(),
                 window,
                 windowless,
+                visitor,
                 member,
                 kind,
                 process: Process::Ordered,
@@ -429,7 +438,7 @@ impl super::Apps {
         let ticket = self.tickets.decide(
             &ask.app,
             &ask.workspace,
-            (ask.window, ask.windowless, ask.member.clone()),
+            (ask.window, ask.windowless, ask.member.clone(), ask.visitor),
             kind,
         );
         Ok((ticket, package))
@@ -893,6 +902,83 @@ impl tilo_app_host::shell::ShellLauncher for DeviceLauncher {
 
     fn admitted(&self, ticket: u64) -> Option<AdmittedLaunch> {
         self.0.tickets.admitted(ticket)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn page_launch(&self, ticket: u64) -> Result<tilo_app_host::shell::PageLaunch, &'static str> {
+        use tilo_app_id::apps::BROWSER;
+
+        const ENDED: &str = "Browser's original launcher is no longer active";
+        const WRONG_KIND: &str = "the launch was not an ordinary Browser window";
+        const NOT_INSTALLED: &str = "the installed Browser package could not be verified";
+        const NO_START: &str = "the daemon could not verify the Browser launcher's start time";
+        let apps = &self.0;
+        let (workspace, window, pid, pidfd) = {
+            let decided = apps.tickets.decided.lock_recover();
+            let launch = decided.get(&ticket).ok_or(ENDED)?;
+            let Process::Seat { pid, pinned } = &launch.process else {
+                return Err(WRONG_KIND);
+            };
+            if launch.visitor || launch.app != BROWSER {
+                return Err(WRONG_KIND);
+            }
+            let held = (
+                launch.workspace.clone(),
+                launch.window.filter(|id| *id != 0).ok_or(WRONG_KIND)?,
+                *pid,
+                Arc::clone(pinned),
+            );
+            drop(decided);
+            held
+        };
+        let process = pidfd
+            .try_clone()
+            .and_then(tilo_socket::peer::Pinned::from_pidfd)
+            .map_err(|_| ENDED)?;
+        if process.pid() != pid || !apps.has_browser_window(ticket, &workspace, pid) {
+            return Err(WRONG_KIND);
+        }
+        if !apps.launches_into(&workspace) {
+            return Err("Browser's workspace is unavailable on this device");
+        }
+        if !apps.window_is_interpreted(BROWSER) || !apps.declares(BROWSER, "webview") {
+            return Err("Browser's window lacks its page capability");
+        }
+        // A new daemon may not yet have opened Browser. Require the same
+        // signed surface the store will use to decide changes to its pages.
+        let package = apps.launchable(BROWSER).map_err(|_| NOT_INSTALLED)?;
+        let original = apps.original_launch(&package).map_err(|_| NOT_INSTALLED)?;
+        let surface = package_store::integrity::signed_surface(&original.installed)
+            .ok_or("Browser's surface could not be verified")?;
+        if apps.installed_surface(BROWSER).as_deref() != Some(surface.as_slice()) {
+            return Err("Browser's installed surface changed");
+        }
+        // No ancestry lookup: the exact launcher's own record and pidfd
+        // must agree even when the OS has recycled a process number.
+        let started = {
+            let running = apps.launched.0.lock_recover();
+            let record = running.get(&pid).ok_or(NO_START)?;
+            if record.ticket != ticket
+                || record.app != BROWSER
+                || record.workspace != workspace
+                || record.no_window
+                || record.connection
+            {
+                return Err("Browser's launcher belongs to another launch");
+            }
+            let started = record.process.start_time().ok_or(NO_START)?;
+            drop(running);
+            started
+        };
+        if !process.is(pid, started) || !apps.has_browser_window(ticket, &workspace, pid) {
+            return Err(ENDED);
+        }
+        Ok(tilo_app_host::shell::PageLaunch {
+            workspace,
+            window,
+            process,
+            started,
+        })
     }
 
     fn link_ended(&self, tickets: &[u64]) {
