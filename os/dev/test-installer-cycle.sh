@@ -791,16 +791,25 @@ if ! ocr_flat "$out/10-oobe-backup-resumed.txt" | grep -Eqi "$backup_title"; the
 fi
 complete_first_login 11
 
+# Use the failure-only console path after setup too. Never proceed to
+# typing commands or addresses when only the window title survived.
+wait_app_screen() {
+  if ! wait_screen "$@" "" stop-at-view-error; then
+    session_failure "$1-problem"
+    return 1
+  fi
+}
+
 # A new workspace opens on the start page. Open a terminal explicitly,
 # including after a restart where the Browser may have been restored.
 check_hostname() {
   local name=$1
   "$vm" keys ctrl-alt-t
-  wait_screen "$name-terminal" 'Terminal|cycle.?tilo' 60 2 \
+  wait_app_screen "$name-terminal" 'Terminal|cycle.?tilo' 60 2 \
     || die "the installed Terminal did not open"
   "$vm" type hostname
   "$vm" keys ret
-  wait_screen "$name" 'cycle.?tilo' 60 2 \
+  wait_app_screen "$name" 'cycle.?tilo' 60 2 \
     || die "desktop terminal did not report the installed hostname"
 }
 check_hostname 16-desktop-config
@@ -856,12 +865,12 @@ sleep 2
 wait_screen 16-browser-picker 'Browser' 60 1 \
   || die "installed Browser was absent from the desktop app picker"
 "$vm" keys ret
-wait_screen 17-browser-open 'Address[[:space:]]+and[[:space:]]+search' 120 2 \
+wait_app_screen 17-browser-open 'Address[[:space:]]+and[[:space:]]+search' 120 2 \
   || die "installed Browser did not launch into the desktop session"
 "$vm" keys ctrl-l ctrl-a backspace
 "$vm" type "$browser_fixture_url"
 "$vm" keys ret
-wait_screen 18-browser-offline 'Tilo[[:space:]]+browser[[:space:]]+offline[[:space:]]+ready' 120 2 \
+wait_app_screen 18-browser-offline 'Tilo[[:space:]]+browser[[:space:]]+offline[[:space:]]+ready' 120 2 \
   || die "installed Browser did not render the local offline acceptance page"
 
 # A second cold boot is the user-visible proof that the handoff was consumed:
@@ -871,9 +880,9 @@ wait_screen 18-browser-offline 'Tilo[[:space:]]+browser[[:space:]]+offline[[:spa
 "$vm" stop
 target_reboot_started="$(date +%s)"
 if [ "$software_tpm" -eq 1 ]; then
-  "$vm" boot-target "$display_arg" --tpm
+  "$vm" boot-target "$display_arg" --tpm --serial-socket
 else
-  "$vm" boot-target "$display_arg" --no-tpm
+  "$vm" boot-target "$display_arg" --no-tpm --serial-socket
 fi
 unlock_target_to_greeter "$TILO_PASS" 19-reboot-greeter \
   || die "second installed boot bypassed the password greeter"

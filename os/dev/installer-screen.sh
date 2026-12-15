@@ -46,6 +46,15 @@ wait_screen() {
         printf 'Withheld a vault field while waiting for %s\n' "$saved" >&2
         return 1
       fi
+      # A failed view still has its app's title. Check the error before
+      # accepting the title or sending any keystrokes to the broken view.
+      if [[ ${6:-} == stop-at-view-error ]] &&
+        ocr_flat "$out/observe.txt" | grep -Eqi "This couldn.t be shown|the other side closed the connection"; then
+        cp -f "$image" "$out/$saved-view-error.png"
+        cp -f "$out/observe.txt" "$out/$saved-view-error.txt"
+        printf 'App view failed while waiting for %s\n' "$saved" >&2
+        return 1
+      fi
       if screen_matches "$pattern"; then
         cp -f "$image" "$out/$saved.png" || return 1
         cp -f "$out/observe.txt" "$out/$saved.txt" || return 1

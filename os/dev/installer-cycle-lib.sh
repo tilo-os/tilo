@@ -44,6 +44,11 @@ session_failure_labels() {
     line ~ /user-identity/ { print "identity path" }
     line ~ /secret service|keyring/ { print "keyring" }
     line ~ /panicked at|core dumped/ { print "crash" }
+    line ~ /error while loading shared libraries|undefined symbol|symbol lookup error/ { print "loader error" }
+    line ~ /bad system call|sigsys|seccomp.*denied/ { print "system call denied" }
+    line ~ /sigsegv|segmentation fault/ { print "segmentation fault" }
+    line ~ /out of memory|oom-kill/ { print "memory exhausted" }
+    line ~ /other side closed the connection/ { print "view disconnected" }
     line ~ /authentication failure/ { print "authentication failure" }
     line ~ /session opened/ { print "session opened" }
     line ~ /session closed/ { print "session closed" }
@@ -59,8 +64,9 @@ prove_secret_scrubber() {
   printf '%s\n' 'bbbbbbbb-cccccccc-dddddddd-ffffffff-gggggggg-hhhhhhhh-jjjjjjjj-kkkkkkkk' > "$example"
   local labels
   labels=$(printf '%s\n' "identity did not verify: $(cat "$marker")" \
-    "path=/home/canary: Permission denied" "account=canary" | session_failure_labels)
-  [[ $labels == $'identity refused\npermission denied' ]] || die "unexpected serial diagnostic labels"
+    "path=/home/canary: Permission denied" "account=canary" \
+    "canary: undefined symbol: private_name" | session_failure_labels)
+  [[ $labels == $'identity refused\nloader error\npermission denied' ]] || die "unexpected serial diagnostic labels"
   if scrub_artifact_secrets; then
     die "artifact secret scrubber accepted its canaries"
   fi

@@ -33,6 +33,22 @@ if [[ $1 == --preflight ]]; then
   die() { echo "$*" >&2; exit 1; }
   source os/dev/installer-cycle-lib.sh
   prove_secret_scrubber
+  # Replay OCR from a disconnected view and a working one through the
+  # same observer. Both frames have the right title.
+  (
+    shot_ocr() {
+      printf '%s\n' "$frame" > "$out/observe.txt"
+      printf '%s\n' "$out/observe.txt"
+    }
+    frame=$'Terminal\nThis couldn’t be shown\nthe other side closed the connection'
+    if wait_screen broken Terminal 1 0 "" stop-at-view-error 2>"$work/diagnostic"; then
+      die "a disconnected Terminal was accepted"
+    fi
+    test -s "$out/broken-view-error.txt"
+    frame=$'Terminal\ncycle-tilo'
+    wait_screen working Terminal 1 0 "" stop-at-view-error
+    test -s "$out/working.txt"
+  )
   for kind in windows linux; do test -s "$TILO_EFI_FIXTURES/$kind.efi"; done
   qemu-img create -q -f qcow2 "$work/blank" 16M
   python3 os/dev/profile-installer-qcow2.py "$work/blank" "$work/profiled" \
