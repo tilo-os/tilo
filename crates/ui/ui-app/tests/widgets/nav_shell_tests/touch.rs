@@ -34,6 +34,41 @@ fn rect_of(node: &InspectionNode, id: &str) -> Option<Rect> {
     node.children.iter().find_map(|child| rect_of(child, id))
 }
 
+#[test]
+fn growing_counts_leave_phone_commands_in_place_and_remain_accessible() {
+    for width in [320, 390, 450] {
+        let shelf = NavShell::new()
+            .sidebar(TestLeaf::fill("drawer").boxed().0)
+            .content(TestLeaf::fill("shelf").boxed().0)
+            .content_header("All books", actions())
+            .content_kind(ContentKind::Grid)
+            .sidebar_collapse(SidebarCollapse::Drawer);
+        let mut h = harness(shelf, width, 800, Theme::light());
+        h.set_interaction_environment(InteractionEnvironment::TOUCH);
+        h.present_in_window_bar();
+        h.resize((width, 800)).expect("phone window");
+        settle(&mut h, width, 800);
+        let commands = |h: &Driver| {
+            let tree = h.inspection();
+            (0..10)
+                .map(|i| rect_of(&tree.root, &format!("act-{i}")))
+                .collect::<Vec<_>>()
+        };
+        let before = commands(&h);
+        assert!(before[0].is_some(), "first action at {width}");
+        h.root_mut::<NavShell>().set_content_count(Some(10_000));
+        settle(&mut h, width, 800);
+        assert_eq!(commands(&h), before, "commands at {width}");
+        let heading = h
+            .root::<NavShell>()
+            .test_part(Part::Title(Column::Content))
+            .and_then(Widget::accessibility)
+            .expect("content heading");
+        assert_eq!(heading.name.as_deref(), Some("All books"));
+        assert_eq!(heading.value.as_deref(), Some("10000"));
+    }
+}
+
 tilo_test_env::scenario! {
     fn on_touch_the_shell_keeps_bar_heights_and_keeps_drawer_access;
 

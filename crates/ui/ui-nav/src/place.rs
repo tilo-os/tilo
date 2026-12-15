@@ -191,16 +191,31 @@ fn place_header(
 
     // What the title says, measured once here (which also finds the least width its words read
     // in), since whether the row gives it room decides which of its actions stand beside it.
+    let count = inputs.actions.get(ci).copied().unwrap_or(0);
+    let status_row = column == g.status_column() && inputs.status_action;
+    let mut alternatives = (0.0, 0.0);
     let measured_title = match index_of(Part::Title(column)) {
         Some(index) => {
-            let (tw, th) = measure(ctx, index, None)?;
+            let (mut tw, th) = measure(ctx, index, None)?;
+            if let Some(title) = ctx
+                .widget(index)
+                .and_then(|widget| widget.as_any())
+                .and_then(|any| any.downcast_ref::<super::header_parts::HeaderTitle>())
+            {
+                alternatives = (title.name_width(), title.short_width());
+                // Reserve the words before fitting the actions. The title
+                // receives the spare width below and paints its count there
+                // when it fits. A changing count must never move a command.
+                if count > 0 && !inputs.actions_listed && !status_row {
+                    tw = tw.min(title.name_width().ceil());
+                }
+            }
             Some((index, tw, th))
         }
         None => None,
     };
     let title_whole = measured_title.map_or(0.0, |(_, tw, _)| tw);
 
-    let count = inputs.actions.get(ci).copied().unwrap_or(0);
     let mut items: Vec<(usize, f64, f64)> = Vec::with_capacity(count);
     let mut strips: Vec<bool> = Vec::with_capacity(count);
     let mut unread: Vec<bool> = Vec::with_capacity(count);
@@ -630,14 +645,6 @@ fn place_header(
     // title and its buttons as it always has.
     if inputs.window_controls.is_some() && title_whole > 0.0 && avail < NARROW_BAR {
         let long_words = title_whole;
-        let (name, short) = measured_title
-            .and_then(|(index, _, _)| {
-                ctx.widget(index)
-                    .and_then(|widget| widget.as_any())
-                    .and_then(|any| any.downcast_ref::<super::header_parts::HeaderTitle>())
-                    .map(|title| (title.name_width(), title.short_width()))
-            })
-            .unwrap_or_default();
         // What the row's buttons take at their narrowest: the primary, the controls and the
         // menu. The title gets what the bar leaves them.
         let floor = trailing(&compact, never);
@@ -648,7 +655,7 @@ fn place_header(
             .unwrap_or(0.0);
         let with_primary = |need: f64| need > 0.5 && need <= room + 0.5;
         let without_primary = |need: f64| need > 0.5 && need <= room + primary_w + 0.5;
-        // Try the complete title before the short form, dropping the count first.
+        let (name, short) = alternatives;
         let forms = [long_words, name, short];
         let (need, keep_primary) = forms
             .into_iter()
@@ -913,7 +920,6 @@ fn place_header(
     // own.
     // A column whose row holds a line of status keeps to what it says, and leaves the rest of
     // the row to the message: its title takes its words, never the message's room.
-    let status_row = column == g.status_column() && inputs.status_action;
     if let Some((index, width, tw, th)) = title {
         let end = if total > 0.0 { actions_x0 - gap } else { trail };
         let spare = (end - lead).clamp(0.0, avail);

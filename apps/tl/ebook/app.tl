@@ -1956,18 +1956,17 @@ view library(lib: Library) {
                 }
             }
             if on_shelf {
-                ui.SearchButton()
                 ui.Button(
                     if group != .none { "Import into collection" } else { "Add books" },
                     icon: .file_plus,
                     role: .plain,
-                    icon_only: true,
                 ) {
                     on press: file.choose(
                         import_books(lib, target, true),
                         accept: ["application/epub+zip", ".epub"],
                     )
                 }
+                ui.SearchButton()
                 if not lib.books.is_empty() {
                     ui.MenuButton(
                         "Sort and display",
