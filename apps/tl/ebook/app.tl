@@ -2113,7 +2113,9 @@ view library_settings(lib: Library) {
                 text("Reading settings", role: .title)
                 ui.Section("Text") {
                     stack(gap: .related) {
-                        type_controls(lib)
+                        type_sample(lib, "", "")
+                        type_sliders(lib)
+                        reading_options(lib)
                         row(gap: .related, align: .center, wrap: true) {
                             text("Page margins", role: .caption, secondary: true)
                             ui.ToggleGroup(
@@ -2502,37 +2504,72 @@ template view find_line(
     }
 }
 
-/// The same live type controls on the shelf and in the book.
-template view type_controls(lib: Library) {
+// Show the current passage without paging through a second copy of the chapter.
+fn type_excerpt(b: Book, chapter: Int, block: Int, character: Int) -> Text {
+    let lines = chapter_lines(b, chapter)
+    let line = lines.at(block) ?? ""
+    let start = character.clamp(0, line.len())
+    let here = line.slice(start, line.len()).trim()
+    let next = (lines.at(block + 1) ?? "").trim()
+    let heading = b.chapters.at(chapter)?.title ?? ""
+    passage_preview(if (here == "" or line.trim() == heading) and next != "" { next } else { here })
+}
+
+template view type_sample(lib: Library, words: Text, language: Text) {
+    ui.Reading(
+        sample: if words == "" {
+            "The last light lingered on the water. Across the bay, the first lamps appeared in the windows."
+        } else { words },
+        scale: reading_scale(lib),
+        spacing: lib.line_spacing,
+        justified: lib.justified,
+        face: face_of(lib),
+        margin: lib.margin,
+        language: language,
+        paper: paper_of(lib),
+        ink: ink_of(lib),
+    )
+}
+
+template view type_sliders(lib: Library) {
     stack(gap: .related) {
-        row {
-            text("Text size")
-            spacer()
-            text("{(lib.text_size * 100.0).to_int()}%", secondary: true)
+        row(gap: .related, align: .center) {
+            stack(min: 6rem, max: 6rem, gap: .none) {
+                text("Text size")
+                text("{(lib.text_size * 100.0).to_int()}%", role: .caption, secondary: true)
+            }
+            ui.Slider(
+                value: lib.text_size.clamp(0.8, 2.0),
+                label: "Text size",
+                min: 0.8,
+                max: 2.0,
+                step: 0.1,
+                fill,
+            ) {
+                on change(size): set_text_size(lib, size)
+            }
         }
-        ui.Slider(
-            value: lib.text_size.clamp(0.8, 2.0),
-            label: "Text size",
-            min: 0.8,
-            max: 2.0,
-            step: 0.1,
-        ) {
-            on change(size): set_text_size(lib, size)
+        row(gap: .related, align: .center) {
+            stack(min: 6rem, max: 6rem, gap: .none) {
+                text("Line spacing")
+                text("{(lib.line_spacing * 100.0).to_int()}%", role: .caption, secondary: true)
+            }
+            ui.Slider(
+                value: lib.line_spacing.clamp(0.95, 1.6),
+                label: "Line spacing",
+                min: 0.95,
+                max: 1.6,
+                step: 0.05,
+                fill,
+            ) {
+                on change(spacing): set_line_spacing(lib, spacing)
+            }
         }
-        row {
-            text("Line spacing")
-            spacer()
-            text("{(lib.line_spacing * 100.0).to_int()}%", secondary: true)
-        }
-        ui.Slider(
-            value: lib.line_spacing.clamp(0.95, 1.6),
-            label: "Line spacing",
-            min: 0.95,
-            max: 1.6,
-            step: 0.05,
-        ) {
-            on change(spacing): set_line_spacing(lib, spacing)
-        }
+    }
+}
+
+template view reading_options(lib: Library) {
+    stack(gap: .related) {
         ui.Toggle("Justified paragraphs", shown: lib.justified) {
             on check(on): set_justified(lib, on)
         }
@@ -2546,7 +2583,14 @@ template view type_controls(lib: Library) {
 }
 
 /// Typography, layout and colour are the same controls at every window size.
-view reader_settings_panel(lib: Library, show_settings: State<Bool>) {
+view reader_settings_panel(
+    lib: Library,
+    show_settings: State<Bool>,
+    b: Book,
+    chapter: Int,
+    block: Int,
+    character: Int,
+) {
     let themes = lib.schemes.sort_by(.name)
     let names = themes.map(s -> s.name)
     let current_theme = scheme_of(lib)?.name ?? lib.scheme
@@ -2559,6 +2603,9 @@ view reader_settings_panel(lib: Library, show_settings: State<Bool>) {
         on act_secondary: set(show_settings, false)
         on dismiss: set(show_settings, false)
         stack(gap: .related) {
+            if show_settings {
+                type_sample(lib, type_excerpt(b, chapter, block, character), b.language)
+            }
             row(gap: .related, align: .center, wrap: true) {
                 text("Theme")
                 spacer()
@@ -2576,6 +2623,7 @@ view reader_settings_panel(lib: Library, show_settings: State<Bool>) {
                     on change(i): choose_scheme(lib, names, i)
                 }
             }
+            type_sliders(lib)
             row(gap: .related, align: .center, wrap: true) {
                 text("Font")
                 spacer()
@@ -2629,7 +2677,7 @@ view reader_settings_panel(lib: Library, show_settings: State<Bool>) {
                     }
                 }
             }
-            type_controls(lib)
+            reading_options(lib)
             ui.Button("All settings", icon: .settings, role: .plain) {
                 on press: set(show_settings, false).then(open(lib, view: library_settings))
             }
@@ -3300,7 +3348,7 @@ view book_page(b: Book) {
             }
         }
     }
-    reader_settings_panel(lib, show_settings)
+    reader_settings_panel(lib, show_settings, b, chapter, block_here, character)
     annotations_panel(
         b,
         marks_filter,

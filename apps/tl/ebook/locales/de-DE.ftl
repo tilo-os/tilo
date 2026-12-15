@@ -602,6 +602,7 @@ d-yseykhty = Bibliothek
     .w-add = Hinzufügen
 
 d-cmr5ibgv = Leseeinstellungen
+    .w-the-last-light-lingered-on-the = Das letzte Licht lag noch auf dem Wasser. Am anderen Ufer der Bucht gingen die ersten Lampen in den Fenstern an.
     .w-hide-controls-while-reading = Bedienelemente beim Lesen ausblenden
     .w-animate-page-turns = Umblättern animieren
     .w-reading-settings = Leseeinstellungen
@@ -675,6 +676,7 @@ d-5ogtyowa = Buchvorschau
     .w-subjects = Themen
 
 d-tntic6tx = Buchseite
+    .w-the-last-light-lingered-on-the = Das letzte Licht lag noch auf dem Wasser. Am anderen Ufer der Bucht gingen die ersten Lampen in den Fenstern an.
     .w-custom-colour = Eigene Farbe
     .w-hide-controls-while-reading = Bedienelemente beim Lesen ausblenden
     .w-animate-page-turns = Umblättern animieren

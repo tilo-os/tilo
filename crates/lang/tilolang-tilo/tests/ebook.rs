@@ -1018,6 +1018,15 @@ action open_window(resource: host.Resource) {
             let books = Books::new();
             let book = books.open();
             let mut page = books.book_window(&book);
+            let surface = of_kind(page.tree(), "ui.Reading")[0];
+            let passage = match surface.props.get("value") {
+                Some(Value::Rich(text)) => text.written_text().lines().nth(1).unwrap().to_owned(),
+                other => panic!("missing chapter: {other:?}"),
+            };
+            let key = surface.key.clone();
+            let anchor = Value::List(vec![Value::Int(1), Value::Int(0)]);
+            page.fire_with(&key, "showing", Some(&anchor)).unwrap();
+            page.poll_patches().unwrap();
             let settings = of_kind(page.tree(), "ui.Button")
                 .into_iter()
                 .find(|node| text_prop(node, "label") == "Reading settings")
@@ -1042,6 +1051,19 @@ action open_window(resource: host.Resource) {
             let reading = of_kind(page.tree(), "ui.Reading")[0];
             assert_eq!(reading.props.get("paper"), Some(&paper));
             assert_eq!(reading.props.get("ink"), Some(&ink));
+            let slider = of_kind(page.tree(), "ui.Slider").into_iter()
+                .find(|slider| text_prop(slider, "label") == "Text size").unwrap().key.clone();
+            page.fire_with(&slider, "change", Some(&Value::Float(1.5))).unwrap();
+            page.poll_patches().unwrap();
+            let surfaces = of_kind(page.tree(), "ui.Reading");
+            let sample = surfaces.iter().find(|node| node.props.get("sample").and_then(Value::as_text).is_some()).unwrap();
+            let actual = surfaces.iter().find(|node| node.props.get("sample").and_then(Value::as_text).is_none()).unwrap();
+            for property in ["scale", "spacing", "face", "paper", "ink", "margin"] {
+                assert_eq!(prop(sample, property), prop(actual, property));
+            }
+            assert!(prop(sample, "scale").parse::<f64>().unwrap() > 1.4);
+            assert!(text_prop(sample, "sample").starts_with(&passage.chars().take(12).collect::<String>()));
+            assert_eq!(books.progress(&book, "block"), serde_json::json!(1));
             books.call("set_reading_mode", books.args("set_reading_mode", &[
                 ("lib", Value::resource(&books.lib)), ("mode", Value::text("continuous")),
             ]));
