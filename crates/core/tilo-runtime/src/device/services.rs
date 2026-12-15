@@ -3693,9 +3693,12 @@ impl Daemon {
         // land in a workspace under an agent's key: the device runs them, with the key it keeps.
         let shell_agents: Arc<super::shell::AgentSessions> = Arc::default();
         // No record of a call keeps what its action takes secret, nor what an action whose
-        // declaration says so answers.
+        // declaration says so answers: this device's own among them, wherever the call runs.
         invocations.keep_no_secrets(workspaces.copies().secret_parameters());
-        invocations.keep_secret_answers(workspaces.copies().secret_answers());
+        let declared = workspaces.copies().secret_answers();
+        invocations.keep_secret_answers(Arc::new(move |request: &InvokeRequest| {
+            Tickets::answers_a_secret(request) || declared(request)
+        }));
         invocations.drop_secret_answers();
         // The person's shortcuts, saved into the workspaces this device holds and run here: the
         // same store the trigger runner arms them from, so a computer keeps its shortcuts with no
@@ -7664,17 +7667,18 @@ impl AdmittedRuntimeSession {
     }
 }
 
-/// Run the device action `request` that `caller` was admitted to ask, on the one dispatch: the
-/// device's record of the invocation is written first, routed to `tickets`, so it is followed,
-/// listed and stopped as every other call is. A call whose answer is a secret is recorded as
-/// one: the record keeps neither its arguments nor its answer, only that it was given.
+/// Run the device action `request` that `caller` was admitted to ask, on the one dispatch, `own`
+/// where it is the person's own act ([`Tickets::own_act`]): the device's record of the invocation
+/// is written first, routed to `tickets`, so it is followed, listed and stopped as every other
+/// call is. A call whose answer is a secret is recorded as one: the record keeps neither its
+/// arguments nor its answer, only that it was given.
 ///
 /// What only the person's root signs runs on a computer that keeps that root; on any other it
 /// waits in its record for one of their devices that does.
 pub(crate) fn device_action(
     (invocations, asked): (&Arc<Invocations>, Option<&Arc<super::asked::DeviceAsked>>),
     tickets: &Tickets,
-    caller: &Caller,
+    (caller, own): (&Caller, bool),
     asked_by: &Caller,
     request: InvokeRequest,
     workspace: &str,
@@ -7702,9 +7706,9 @@ pub(crate) fn device_action(
     } else {
         caller
     };
-    // A program acts as the person and is never them: what only their root signs waits for
-    // their yes, whatever the action.
-    let person = (!program)
+    // Only the person's own act ([`Tickets::own_act`]) is theirs to sign here: a program, an
+    // agent, and any caller that names neither, waits for their yes, whatever the action.
+    let person = own
         .then(|| judged.acting().person_id())
         .flatten()
         .and_then(|person| hex::decode(person).ok())
@@ -8704,6 +8708,14 @@ impl RuntimeActionProvider {
         tickets: &Arc<Tickets>,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let own_shell = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.own_shell);
+        if let Some(refused) = Tickets::refused_to(&request, caller, own_shell) {
+            return Pending::ready(Err(refused));
+        }
+        let own = Tickets::own_act(caller, own_shell);
         // The run's own agent asked it, where a session asked: the record names the agent its
         // person reads, not the connection that carried the call.
         let asked_by = self
@@ -8718,7 +8730,7 @@ impl RuntimeActionProvider {
                 .as_ref()
                 .is_some_and(|session| session.admits(caller))
                 && (Tickets::only_reads(&request)
-                    // A ticket is the person's own to issue. An agent acting for them that
+                    // A ticket is the person's own to issue. An agent a seat handed over that
                     // asks for one hands the ask on to a device of theirs that keeps their
                     // root ([`device_action`]), which asks them once: it is never answered
                     // the ticket itself. Waiting for the ticket served last to be taken
@@ -8754,7 +8766,7 @@ impl RuntimeActionProvider {
             return device_action(
                 (&self.invocations, self.asked.as_ref()),
                 tickets,
-                caller,
+                (caller, own),
                 &asked_by,
                 request,
                 &self.workspace,
@@ -8772,7 +8784,7 @@ impl RuntimeActionProvider {
             device_action(
                 (&invocations, asked.as_ref()),
                 &tickets,
-                &caller,
+                (&caller, own),
                 &asked_by,
                 request,
                 &workspace,
@@ -9574,6 +9586,17 @@ impl ActionProvider for RuntimeActionProvider {
         // have several projections, whose ownership the invocation record checks.
         if let Some(session) = self.session.as_ref().filter(|run| run.agent.is_some()) {
             session.check(caller, &self.workspaces).ok()?;
+        }
+        // A secret answer is the call's own caller's alone: read where the call runs, since its
+        // record, which the workspace's listing reads too, keeps only that it was given.
+        if self
+            .invocations
+            .get(caller, id)
+            .is_some_and(|kept| kept.secret)
+            && let Some((provider, runs_as)) = self.invocations.route_of(caller, id)
+            && let Some(state) = provider.observe(&runs_as, id)
+        {
+            return Some(state);
         }
         if let Some(state) = self.invocations.observe(caller, id) {
             return Some(state);

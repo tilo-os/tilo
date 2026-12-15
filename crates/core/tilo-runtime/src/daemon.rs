@@ -548,6 +548,19 @@ impl Person {
     }
 }
 
+#[cfg(test)]
+impl Running {
+    /// The device's own actions as this daemon's endpoint answers them on a connection from
+    /// `seat`.
+    pub(crate) fn device_answers(
+        &self,
+        seat: crate::seats::Seat,
+    ) -> crate::device::unclaimed::DeviceOnly {
+        let seated = crate::seats::Seated::new(seat, Arc::clone(&self.endpoint.seats));
+        self.endpoint.answers.seated(seated)
+    }
+}
+
 impl Running {
     /// Start the daemon over `profile`, returning once its native endpoint is bound: it answers
     /// the device's own actions at once, and its person's once their services run, which they

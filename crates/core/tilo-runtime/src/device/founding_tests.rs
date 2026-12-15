@@ -203,24 +203,19 @@ fn a_terminals_program_founds_no_one() {
 }
 
 const PLAIN_CONNECTION_TEST: &str =
-    "device::founding_tests::a_plain_connection_to_a_founding_daemon_prints_a_device_ticket";
+    "device::founding_tests::a_plain_connection_to_a_founding_daemon_is_refused_a_ticket";
 
-/// The same computer, founded while its daemon serves, reached the way `tilo` and the SDKs reach
-/// it: a plain connection rather than the tools above. A program of the person's is never their
-/// own act, so `tilo device add`'s call waits on their asking card instead of printing a ticket,
-/// and the program's own answer is refused: only their yes, on their own session, issues it.
-#[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one program's call, from the socket to its person's yes and back, read top to bottom"
-)]
-fn a_plain_connection_to_a_founding_daemon_prints_a_device_ticket() {
-    use tilo_actions::remote::Caller;
-    use tilo_actions::remote::asked::{Offer, Resolve};
-
-    let Some(profile) = isolated_root(PLAIN_CONNECTION_TEST) else {
-        return;
-    };
+/// A computer founded while its daemon serves, as `test`'s isolated child runs it: its
+/// environment, the daemon, and the socket `tilo` and the SDKs reach it on. `None` in the parent,
+/// which runs the child.
+fn founded_while_serving(
+    test: &str,
+) -> Option<(
+    tilo_test_env::ScopedEnv,
+    crate::daemon::Running,
+    std::path::PathBuf,
+)> {
+    let profile = isolated_root(test)?;
     let environment = isolated_environment();
     let keys = tilo_api::calls::device_keys();
     reset_identity(&keys);
@@ -238,8 +233,34 @@ fn a_plain_connection_to_a_founding_daemon_prints_a_device_ticket() {
     running
         .wait_for_person(Duration::from_secs(120))
         .expect("the person's services run");
+    Some((environment, running, socket))
+}
 
-    let began = std::time::Instant::now();
+/// Whether the person founded on `running` was asked anything: a ticket refused is never put to
+/// them on its asker's behalf.
+fn asked_anything(running: &crate::daemon::Running) -> bool {
+    use tilo_actions::remote::asked::AskedRecords as _;
+
+    let services = running
+        .services(Duration::from_secs(120))
+        .expect("the person's services");
+    let store = services
+        .workspaces()
+        .asked_store()
+        .expect("the device keeps asked records");
+    let person = services.workspaces().device_cert().user_public_key;
+    !store.asked_of(&person).is_empty()
+}
+
+/// The same computer, reached the way `tilo` and the SDKs reach it: a plain connection rather
+/// than the tools above. A process that dialled the socket itself is a program no seat handed
+/// over, and only the person's own act issues a ticket: `tilo device add`'s call is refused in
+/// words, and the person is asked nothing on its behalf.
+#[test]
+fn a_plain_connection_to_a_founding_daemon_is_refused_a_ticket() {
+    let Some((environment, running, socket)) = founded_while_serving(PLAIN_CONNECTION_TEST) else {
+        return;
+    };
     let calls = tilo_rt::app()
         .handle()
         .block_on(async { tilo_api::calls::Calls::connect(Some(socket.as_path()), None).await })
@@ -258,94 +279,180 @@ fn a_plain_connection_to_a_founding_daemon_prints_a_device_ticket() {
             )
             .await
     });
-    let printed = printed.unwrap_or_else(|error| {
-        panic!(
-            "the person's own connection was refused after {:?}: {error:#}",
-            began.elapsed()
-        )
-    });
+    let refused = printed.expect_err("a program no seat handed over was answered a ticket");
     assert!(
-        printed["result"]["ticket"].is_null(),
-        "a program obtained a pairing ticket before approval"
-    );
-
-    // The call waits in their asked record, on the device that keeps their root.
-    let services = running
-        .services(Duration::from_secs(120))
-        .expect("the person's services");
-    let store = services
-        .workspaces()
-        .asked_store()
-        .expect("the device keeps asked records");
-    let invocation = printed["invocation"]
-        .as_str()
-        .unwrap_or_else(|| panic!("the waiting call names no invocation"));
-    let waited = std::time::Instant::now();
-    let at = loop {
-        if let Some(at) = store.record(invocation) {
-            break at;
-        }
-        assert!(
-            waited.elapsed() < Duration::from_secs(30),
-            "the call waits in no asked record"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    };
-
-    // Their root-only asks are answered from the moment this device serves them, which the
-    // person's part starts doing as it serves.
-    let served = std::time::Instant::now();
-    while !services.serves_at_root() {
-        assert!(
-            served.elapsed() < Duration::from_secs(60),
-            "this device keeps the root it founded and does not serve it"
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
-
-    // The program answers no question of its own: its resolve is refused.
-    let refused = tilo_rt::app()
-        .handle()
-        .block_on(calls.answer_asked(&format!("{}/{}", at.workspace, at.record), true))
-        .expect_err("a program answers no question of its own");
-    assert!(
-        refused
-            .to_string()
-            .contains(tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM),
-        "{refused:#}"
-    );
-
-    // Their yes, answered where their own session answers it, runs the call the ask kept.
-    let cert = services.workspaces().device_cert().clone();
-    let person = Caller::authenticated(cert.user_public_key, cert.device_public_key);
-    let yes = Resolve {
-        resolution: Offer::Approve,
-        ..Resolve::default()
-    };
-    let taken = tilo_rt::app()
-        .handle()
-        .block_on(store.resolve(&at, &person, &yes));
-    taken
-        .expect("decided at once")
-        .expect("the person's yes is taken");
-
-    // And the ticket comes back to the call that waited for it.
-    let followed = tilo_rt::app()
-        .handle()
-        .block_on(calls.invocation(None, invocation, 60));
-    let followed = followed.expect("the call that waited is followed");
-    assert_eq!(
-        followed["status"], "ok",
-        "the call the person's yes ran did not end"
+        format!("{refused:#}").contains(crate::device::ticket::NOT_ASKED_FOR),
+        "the ticket is refused in words: {refused:#}"
     );
     assert!(
-        followed["result"]["ticket"]
-            .as_str()
-            .is_some_and(|ticket| !ticket.is_empty()),
-        "the person's yes issued no ticket"
+        !asked_anything(&running),
+        "the person was asked on the program's behalf"
     );
     running.stop().unwrap();
     drop(environment);
+}
+
+const AGENT_LINE_TEST: &str =
+    "device::founding_tests::an_agent_line_is_refused_a_ticket_and_nobody_is_asked";
+
+/// A process that opens its connection with the agents' line (`tilo mcp`'s) and then sends an
+/// action frame names no program, agent or seat on the call it makes: it is still not the
+/// person's own act, so a ticket is refused to it and nobody is asked.
+#[test]
+fn an_agent_line_is_refused_a_ticket_and_nobody_is_asked() {
+    use tilo_actions::remote::ReceiptStatus;
+
+    let Some((environment, running, socket)) = founded_while_serving(AGENT_LINE_TEST) else {
+        return;
+    };
+    let services = running
+        .services(Duration::from_secs(120))
+        .expect("the person's services");
+    let workspace =
+        crate::RuntimeServices::workspace(services.as_ref()).expect("the person's workspace");
+    let (_, frame) = device_frame(tilo_device_identity::login::ISSUE, Some(workspace));
+    let stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .unwrap();
+    writeln!(&stream, "{}", tilo_api::daemon::AGENT_LINE).unwrap();
+    writeln!(&stream, "{frame}").unwrap();
+    let receipt = receipt_on(&mut std::io::BufReader::new(&stream));
+    let ReceiptStatus::Rejected { error } = &receipt.status else {
+        panic!(
+            "a ticket was issued on the agents' line: {:?}",
+            receipt.status
+        );
+    };
+    assert!(
+        error
+            .to_string()
+            .contains(crate::device::ticket::NOT_ASKED_FOR),
+        "the ticket is refused in words: {error}"
+    );
+    assert!(
+        !asked_anything(&running),
+        "the person was asked on the line's behalf"
+    );
+    running.stop().unwrap();
+    drop(environment);
+}
+
+const DEVICE_ENDPOINT_TEST: &str =
+    "device::founding_tests::the_devices_own_endpoint_hands_on_no_ticket_ask";
+
+/// A connection the device's own actions answer hands what they do not answer on to the
+/// person's part as their own connection. A ticket asked there by a program of their account,
+/// which redeemed no shell link, is refused instead, and nobody is asked.
+#[test]
+fn the_devices_own_endpoint_hands_on_no_ticket_ask() {
+    use tilo_actions::remote::{ActionCallError, ActionProvider as _, Caller, ReceiptStatus};
+    use tilo_api::daemon::admission::Admitted;
+
+    let Some((environment, running, _)) = founded_while_serving(DEVICE_ENDPOINT_TEST) else {
+        return;
+    };
+    let person = running
+        .services(Duration::from_secs(120))
+        .expect("the person's services")
+        .workspaces()
+        .device_cert()
+        .user_public_key;
+    let program = running.device_answers(crate::seats::Seat {
+        uid: crate::device::services::this_account_uid(),
+        pid: None,
+        admitted: Admitted::Person(person),
+        account: Admitted::Person(person),
+        app: None,
+        founding: false,
+        linked: false,
+    });
+    let (_, frame) = device_frame(tilo_device_identity::login::ISSUE, None);
+    let tilo_actions::remote::RemoteActionMessage::Invoke(request) =
+        tilo_actions::remote::RemoteActionFrame::decode(frame.as_bytes())
+            .expect("the frame decodes")
+            .message
+    else {
+        panic!("the frame asks the ticket");
+    };
+    let answered = program
+        .invoke(
+            &Caller::local_person(hex::encode(person)).from_program("probe"),
+            request,
+        )
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the device answers");
+    let refused = answered
+        .and_then(|receipt| match receipt.status {
+            ReceiptStatus::Rejected { error } => Err::<(), _>(error),
+            status => panic!("a ticket was handed on from the device's endpoint: {status:?}"),
+        })
+        .expect_err("the ticket is refused");
+    assert!(
+        matches!(&refused, ActionCallError::Refused { reason }
+            if reason == crate::device::ticket::NOT_ASKED_FOR),
+        "the ticket is refused in words: {refused:?}"
+    );
+    assert!(
+        !asked_anything(&running),
+        "the person was asked on the connection's behalf"
+    );
+    running.stop().unwrap();
+    drop(environment);
+}
+
+/// The action frame asking the device's `action`, in `workspace` (none: the device's own), and
+/// the call's id.
+fn device_frame(action: &str, workspace: Option<String>) -> (tilo_actions::InvocationId, String) {
+    use tilo_actions::remote::{
+        InvokeArgument, InvokeRequest, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget,
+    };
+
+    let invocation = tilo_actions::InvocationId::new();
+    let request = InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation,
+        target: RemoteActionTarget {
+            provider: tilo_device_identity::login::PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                tilo_device_identity::login::RESOURCE,
+                action,
+            ),
+        },
+        argument: InvokeArgument::Json(serde_json::Map::new()),
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let frame = RemoteActionFrame::new(RemoteActionMessage::Invoke(request))
+        .in_workspace(workspace)
+        .encode()
+        .expect("the frame encodes");
+    (
+        invocation,
+        String::from_utf8(frame).expect("a frame is text"),
+    )
+}
+
+/// The next receipt the daemon answers on `reading`.
+fn receipt_on(reading: &mut impl std::io::BufRead) -> tilo_actions::remote::InvocationReceipt {
+    use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+
+    loop {
+        let mut line = String::new();
+        reading.read_line(&mut line).expect("the daemon answers");
+        let answer = RemoteActionFrame::decode(line.trim_end().as_bytes())
+            .unwrap_or_else(|error| panic!("a frame answers ({error}): {line}"));
+        if let RemoteActionMessage::Receipt(receipt) = answer.message {
+            return receipt;
+        }
+    }
 }
 
 const FOLLOWED_FOUNDING_TEST: &str =

@@ -1140,6 +1140,30 @@ impl DeviceOnly {
 
     /// [`DEV_ID`]'s answer, one of the device's own: the id a development build of an app runs
     /// under, derived from the key this part keeps.
+    fn answer_log_in(
+        &self,
+        invocation: InvocationId,
+        argument: InvokeArgument,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let InvokeArgument::Json(argument) = argument else {
+            return Pending::ready(Err(ActionCallError::Refused {
+                reason: "a device action asks with its arguments".into(),
+            }));
+        };
+        let receipt = self.keep(invocation, InvocationUpdate::Accepted { invocation });
+        let answering = self.clone();
+        self.0.runtime.spawn(async move {
+            // The login enters what it brought here before it answers a running part: a
+            // future that big is boxed, so the task the runtime holds stays small.
+            let update = match Box::pin(answering.log_in(&Value::Object(argument))).await {
+                Ok(value) => succeeded(invocation, value),
+                Err(error) => failed(invocation, &format!("{error:#}")),
+            };
+            answering.keep(invocation, update);
+        });
+        Pending::ready(Ok(receipt))
+    }
+
     fn answer_dev_id(
         &self,
         invocation: InvocationId,
@@ -1806,6 +1830,12 @@ impl ActionProvider for DeviceOnly {
         {
             return cache.invoke(caller, request);
         }
+        // Handed on, the call reaches the person's part as their own connection's: only their
+        // session's own connection, the seat that redeemed its shell link, is that act here.
+        let linked = self.1.as_ref().is_some_and(|seated| seated.seat.linked);
+        if let Some(refused) = super::ticket::Tickets::refused_to(&request, caller, linked) {
+            return Pending::ready(Err(refused));
+        }
         let address = &request.target.address;
         if request.target.provider == crate::seats::PROVIDER {
             return self.answer_seat(invocation, address, request.argument);
@@ -1841,25 +1871,7 @@ impl ActionProvider for DeviceOnly {
                 invocation,
                 succeeded(invocation, device_info(&self.0.place, &self.0.key)),
             ))),
-            LOG_IN => {
-                let InvokeArgument::Json(argument) = request.argument else {
-                    return Pending::ready(Err(ActionCallError::Refused {
-                        reason: "a device action asks with its arguments".into(),
-                    }));
-                };
-                let receipt = self.keep(invocation, InvocationUpdate::Accepted { invocation });
-                let answering = self.clone();
-                self.0.runtime.spawn(async move {
-                    // The login enters what it brought here before it answers a running part: a
-                    // future that big is boxed, so the task the runtime holds stays small.
-                    let update = match Box::pin(answering.log_in(&Value::Object(argument))).await {
-                        Ok(value) => succeeded(invocation, value),
-                        Err(error) => failed(invocation, &format!("{error:#}")),
-                    };
-                    answering.keep(invocation, update);
-                });
-                Pending::ready(Ok(receipt))
-            }
+            LOG_IN => self.answer_log_in(invocation, request.argument),
             FOUND | RESTORE => {
                 let args = match &request.argument {
                     InvokeArgument::Json(argument) => Value::Object(argument.clone()),

@@ -2600,7 +2600,7 @@ fn the_shell_names_no_agent_under_a_key_this_device_did_not_make() {
 }
 
 const AGENT_TICKET_TEST: &str =
-    "device::services::tests::an_agent_asking_for_a_ticket_is_asked_of_its_person_and_gets_none";
+    "device::services::tests::an_agent_no_seat_handed_over_is_refused_a_ticket_in_words";
 
 /// The name the device's agent goes by in the ticket tests: an agent of the person's, as a
 /// computer of theirs makes one for the runs it serves.
@@ -2640,6 +2640,32 @@ fn the_devices_agent(
     (run, caller)
 }
 
+/// The agent a seat's shell here handed over once the person said yes to it there, as the
+/// program at `path`: the provider its calls go through, and the caller it is, its seat named.
+fn the_seats_agent(
+    daemon: &Arc<Daemon>,
+    workspace: &str,
+    path: &str,
+) -> (RuntimeActionProvider, Caller) {
+    let host = daemon
+        .provider_for(workspace)
+        .expect("the device serves its own workspace");
+    let admission = host.admission().expect("the person's run was admitted");
+    let time = daemon
+        .policy_origin
+        .capture()
+        .expect("the device's policy clock");
+    let (run, caller, _, _) = host
+        .agent_session_as(
+            admission,
+            &time,
+            |person| (device_agent_id(person, path), AGENT_TICKET_AGENT.to_owned()),
+            AgentOrigin::Program { seat: 7, path },
+        )
+        .expect("the device makes the seat's agent a key");
+    (run, caller)
+}
+
 /// The asked record the workspace keeps of the call `invocation` waits in, once the write that
 /// keeps it lands: the answer says it waits, and the record follows in the workspace's own
 /// document, which is written after the answer.
@@ -2664,14 +2690,14 @@ fn kept_ask(
     }
 }
 
-/// Adding a computer is the person's own act: an agent of theirs that asks for a ticket is
-/// answered none, and the call waits as their asking card, showing the agent that asks. Waiting
-/// for the ticket served last to be taken answers which computer took it, so it waits for them
-/// the same way: the agent is handed no key, label or certificate of it until they say yes.
+/// Adding a computer is the person's own act, on their own card: an agent of theirs that no seat
+/// handed over is refused a ticket in words, and the person is asked nothing on its behalf.
+/// Waiting for the ticket served last to be taken answers which computer took it, and issues
+/// nothing.
 #[test]
-fn an_agent_asking_for_a_ticket_is_asked_of_its_person_and_gets_none() {
-    use tilo_actions::remote::asked::AskedBy;
-    use tilo_actions::remote::{ActionProvider as _, ReceiptStatus};
+fn an_agent_no_seat_handed_over_is_refused_a_ticket_in_words() {
+    use tilo_actions::InvocationUpdate;
+    use tilo_actions::remote::ActionProvider as _;
 
     let Some(root) = isolated_root(AGENT_TICKET_TEST) else {
         return;
@@ -2680,10 +2706,9 @@ fn an_agent_asking_for_a_ticket_is_asked_of_its_person_and_gets_none() {
     let workspace = daemon.workspace().unwrap();
     let (provider, caller) = the_devices_agent(&daemon, &workspace, AGENT_TICKET_AGENT);
     assert!(
-        caller.acting().is_agent(),
-        "the device's agent asks: {caller:?}"
+        caller.acting().is_agent() && caller.handing_seat().is_none(),
+        "the device's agent asks, no seat's: {caller:?}"
     );
-    let person_key = daemon.workspaces.device_cert().user_public_key;
     let issue = |wait: bool| {
         let mut argument = serde_json::Map::new();
         argument.insert("server".into(), true.into());
@@ -2700,30 +2725,23 @@ fn an_agent_asking_for_a_ticket_is_asked_of_its_person_and_gets_none() {
 
     let request = issue(false);
     let invocation = request.invocation;
-    let receipt = provider
+    let answered = provider
         .invoke(&caller, request)
         .wait_timeout(tilo_test_env::hang_bound())
         .ok()
         .flatten()
-        .expect("the daemon answers the call")
-        .expect("the call is admitted");
+        .expect("the daemon answers the call");
     assert!(
-        !matches!(receipt.status, ReceiptStatus::Completed { .. }),
-        "the person is answered no ticket itself: {:?}",
-        receipt.status
+        matches!(&answered, Err(ActionCallError::Refused { reason })
+            if reason == crate::device::ticket::NOT_ASKED_FOR),
+        "the ticket is refused in words: {answered:?}"
     );
-    // It waits as the person's asked record, on a device that keeps their root.
-    let ask = kept_ask(&daemon, invocation, &receipt);
-    assert_eq!(ask.person, hex::encode(person_key));
-    assert_eq!(
-        ask.dispatch,
-        tilo_actions::remote::asked::AT_ROOT,
-        "the root of a device of theirs answers it"
-    );
+    let asks = tilo_rt::app()
+        .handle()
+        .block_on(daemon.workspaces.copies().asked_kept());
     assert!(
-        matches!(&ask.facts.by, AskedBy::Agent(named) if named.name == AGENT_TICKET_AGENT),
-        "an agent's call says which agent asks: {:?}",
-        ask.facts.by
+        asks.iter().all(|ask| ask.request.invocation != invocation),
+        "the person was asked on the agent's behalf: {asks:?}"
     );
 
     // Waiting for the ticket served last to be taken is theirs to allow too: the agent asks it,
@@ -2755,9 +2773,9 @@ fn an_agent_asking_for_a_ticket_is_asked_of_its_person_and_gets_none() {
     );
 }
 
-const AGENT_TICKET_ANSWER_TEST: &str = "device::services::tests::a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it";
+const AGENT_TICKET_ANSWER_TEST: &str = "device::services::tests::a_ticket_a_seats_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it";
 
-/// A ticket an agent of the person's asks for waits as their asking card on the device that
+/// A ticket an agent a seat handed over asks for waits as their asking card on the device that
 /// keeps their root: only their yes issues it, a no ends it with none, and stopping it withdraws
 /// the question.
 #[test]
@@ -2765,9 +2783,9 @@ const AGENT_TICKET_ANSWER_TEST: &str = "device::services::tests::a_ticket_an_age
     clippy::too_many_lines,
     reason = "one agent's ticket, from the ask to the person's yes and no, read top to bottom"
 )]
-fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
+fn a_ticket_a_seats_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     use tilo_actions::InvocationUpdate;
-    use tilo_actions::remote::asked::{AskedRecords as _, Offer, Resolve};
+    use tilo_actions::remote::asked::{AskedBy, AskedRecords as _, Offer, Resolve};
     use tilo_actions::remote::{ActionProvider as _, Caller, ReceiptStatus};
     use tilo_device_identity::login::{LOG_IN, RESOURCE};
     use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
@@ -2777,10 +2795,10 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     };
     let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
     let workspace = daemon.workspace().unwrap();
-    let (provider, caller) = the_devices_agent(&daemon, &workspace, AGENT_TICKET_AGENT);
+    let (provider, caller) = the_seats_agent(&daemon, &workspace, "/opt/tilo-tests/scout");
     assert!(
-        caller.acting().is_agent(),
-        "the device's agent asks: {caller:?}"
+        caller.acting().is_agent() && caller.handing_seat().is_some(),
+        "the seat's agent asks: {caller:?}"
     );
     let cert = daemon.workspaces.device_cert();
     let person = Caller::authenticated(cert.user_public_key, cert.device_public_key);
@@ -2838,7 +2856,8 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
             .expect("the call is admitted")
     };
 
-    // The agent asks, and is answered no ticket: the call waits as its person's to answer.
+    // The agent asks, and is answered no ticket: the call waits as its person's card, on a
+    // device that keeps their root, saying which agent asks.
     let request = issue(false);
     let invocation = request.invocation;
     let receipt = ask(request);
@@ -2846,6 +2865,18 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
         !matches!(receipt.status, ReceiptStatus::Completed { .. }),
         "the person is answered no ticket itself: {:?}",
         receipt.status
+    );
+    let kept = kept_ask(&daemon, invocation, &receipt);
+    assert_eq!(kept.person, hex::encode(person_key), "the person's card");
+    assert_eq!(
+        kept.dispatch,
+        tilo_actions::remote::asked::AT_ROOT,
+        "the root of a device of theirs answers it"
+    );
+    assert!(
+        matches!(&kept.facts.by, AskedBy::Agent(named) if named.name == AGENT_TICKET_AGENT),
+        "an agent's call says which agent asks: {:?}",
+        kept.facts.by
     );
     wait_until("the person is asked it", Box::new(|| requested(invocation)));
 
@@ -2931,8 +2962,8 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
         ended(invocation)
     );
 
-    // A program of theirs that dialled this daemon itself is asked the same way, and their yes
-    // on another device of theirs issues it the ticket.
+    // A program of theirs that dialled this daemon itself, which no seat handed over, is refused
+    // a ticket in words: the person is asked nothing on its behalf.
     let (program, as_program) = daemon
         .program_tree_from(Some(&workspace), "probe", None)
         .unwrap();
@@ -2940,39 +2971,16 @@ fn a_ticket_an_agent_asks_for_waits_for_its_person_and_only_a_yes_issues_it() {
     let invocation = request.invocation;
     let answer = program
         .invoke(&as_program, request)
-        .wait_timeout(tilo_test_env::hang_bound());
-    answer
+        .wait_timeout(tilo_test_env::hang_bound())
         .ok()
         .flatten()
-        .expect("the daemon answers")
-        .expect("the call is admitted");
-    wait_until("its person is asked", Box::new(|| requested(invocation)));
-    let at = store
-        .record(&invocation.0.to_string())
-        .expect("the record waits");
-    let yes = Resolve {
-        resolution: Offer::Approve,
-        ..Resolve::default()
-    };
-    let answer = tilo_rt::app()
-        .handle()
-        .block_on(store.resolve(&at, &person, &yes));
-    answer.expect("decided at once").expect("the yes is taken");
-    let program_ended = || {
-        daemon
-            .asked
-            .observe(&as_program, &invocation)
-            .map(|state| state.update)
-    };
-    wait_until(
-        "its ticket comes back",
-        Box::new(|| program_ended().is_some_and(|update| update.is_terminal())),
-    );
+        .expect("the daemon answers");
     assert!(
-        matches!(program_ended(), Some(InvocationUpdate::Succeeded { .. })),
-        "{:?}",
-        program_ended()
+        matches!(&answer, Err(ActionCallError::Refused { reason })
+            if reason == crate::device::ticket::NOT_ASKED_FOR),
+        "a program no seat handed over is refused the ticket in words: {answer:?}"
     );
+    assert!(!requested(invocation), "its person is asked nothing");
 
     let mut login = issue(false);
     login.target.address = tilo_actions::ActionAddress::new(RESOURCE, LOG_IN);
@@ -3351,6 +3359,174 @@ fn an_apps_host_resolve_cannot_answer_a_programs_key_ask() {
         &invocation,
         "an app's host.resolve",
         answered.as_ref(),
+    );
+}
+
+const HANDED_PROGRAM_TICKET_TEST: &str = "device::services::tests::a_program_a_seat_handed_over_is_answered_its_ticket_on_the_yes_and_nobody_else_reads_it";
+
+/// A program a seat's shell handed over asks for a ticket: it waits as the person's card on the
+/// device that keeps their root, the program cannot answer it itself, and the person's yes hands
+/// it the ticket. The workspace's listing of its calls, which any program of theirs reads, says
+/// only that a ticket was given.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one program's ticket, from the ask to the person's yes and the listing, read top to bottom"
+)]
+fn a_program_a_seat_handed_over_is_answered_its_ticket_on_the_yes_and_nobody_else_reads_it() {
+    use tilo_actions::remote::asked::{AskedBy, AskedRecords as _, Offer, Resolve};
+    use tilo_actions::remote::{ActionProvider as _, Caller, ReceiptStatus};
+
+    let Some(root) = isolated_root(HANDED_PROGRAM_TICKET_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let reached = daemon
+        .enter_handed_program(&workspace, (7, "/opt/tilo-tests/probe"), None)
+        .expect("the seat's shell hands the program over");
+    let program = reached.caller.clone().expect("the program's caller");
+    assert_eq!(program.handing_seat(), Some(7), "{program:?}");
+    let cert = daemon.workspaces.device_cert();
+    let person = Caller::authenticated(cert.user_public_key, cert.device_public_key);
+    let person_key = cert.user_public_key;
+    let store = super::asked_store(&daemon.workspaces).expect("the device keeps asked records");
+    let tickets = (*daemon.tickets).clone();
+    tilo_rt::app().handle().block_on(async {
+        daemon.asked.serve_at_root(&daemon.workspaces, tickets);
+    });
+    let mut argument = serde_json::Map::new();
+    argument.insert("server".into(), true.into());
+    let request = invoke_json(
+        tilo_device_identity::login::PROVIDER,
+        tilo_device_identity::login::RESOURCE,
+        tilo_device_identity::login::ISSUE,
+        argument,
+    );
+    let invocation = request.invocation;
+    let receipt = reached
+        .provider
+        .invoke(&program, request)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers the call")
+        .expect("the call is admitted");
+    assert!(
+        !matches!(receipt.status, ReceiptStatus::Completed { .. }),
+        "the program is answered no ticket before the person's yes: {:?}",
+        receipt.status
+    );
+    let kept = kept_ask(&daemon, invocation, &receipt);
+    assert_eq!(kept.person, hex::encode(person_key), "the person's card");
+    assert_eq!(kept.dispatch, tilo_actions::remote::asked::AT_ROOT);
+    assert!(
+        matches!(&kept.facts.by, AskedBy::Device(_)),
+        "the card names the computer whose program asks: {:?}",
+        kept.facts.by
+    );
+    let until = Instant::now() + Duration::from_secs(60);
+    let at = loop {
+        if let Some(at) = store.record(&invocation.0.to_string())
+            && store
+                .asked_of(&person_key)
+                .iter()
+                .any(|ask| ask.record.record == invocation.0.to_string())
+        {
+            break at;
+        }
+        assert!(Instant::now() < until, "the person is asked it");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+
+    // The program answers no question of its own.
+    let mut resolution = serde_json::Map::new();
+    resolution.insert("resolution".into(), "approve".into());
+    let resolve = InvokeRequest::plain(
+        tilo_actions::remote::RemoteActionTarget {
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(
+                &at.record,
+                tilo_actions::remote::asked::RESOLVE,
+            ),
+        },
+        resolution,
+    );
+    let refused = reached
+        .provider
+        .invoke(&program, resolve)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers the resolve");
+    assert!(
+        format!("{refused:?}").contains(tilo_actions::remote::asked::CONFIRMED_BY_THE_SYSTEM),
+        "a program answers no question of its own: {refused:?}"
+    );
+
+    // The person's yes issues the ticket, and the program that asked is handed it.
+    tilo_rt::app()
+        .handle()
+        .block_on(store.resolve(
+            &at,
+            &person,
+            &Resolve {
+                resolution: Offer::Approve,
+                ..Resolve::default()
+            },
+        ))
+        .expect("the answer is decided at once")
+        .expect("the person's yes is taken");
+    let until = Instant::now() + Duration::from_secs(60);
+    let ended = loop {
+        if let Some(state) = reached.provider.observe(&program, &invocation)
+            && state.update.is_terminal()
+        {
+            break state;
+        }
+        assert!(Instant::now() < until, "the program's call ends");
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let ReceiptStatus::Completed { output } = ended.receipt().status else {
+        panic!("the yes issues the program a ticket: {ended:?}");
+    };
+    let value = output.value.expect("the ticket is the answer");
+    let ticket = value["ticket"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the program is handed the ticket: {value}"))
+        .to_owned();
+    tilo_device_identity::login::Ticket::parse(&ticket).expect("the issued ticket is a ticket");
+
+    // Another connection of the person's reads the workspace's calls: that one is listed, and
+    // read, without its ticket.
+    let member = person.in_workspace(&workspace);
+    let broker = daemon.broker.fanout.app_broker().expect("the broker runs");
+    let listed = broker
+        .invocation_listing(
+            &workspace,
+            &member,
+            &tilo_action_services::workspace_invocations::InvocationsQuery {
+                invocation: Some(invocation.to_string()),
+                ..Default::default()
+            },
+        )
+        .expect("a member with Read lists the invocations");
+    let listed = serde_json::to_string(&listed).unwrap();
+    assert!(
+        listed.contains(&invocation.to_string()),
+        "the listing names the program's call: {listed}"
+    );
+    assert!(
+        !listed.contains(&ticket),
+        "the listing hands out the ticket: {listed}"
+    );
+    let read = broker
+        .read_invocations(&member, &workspace, &invocation.to_string(), Vec::new())
+        .expect("a member with Read reads the record");
+    let read = format!("{read:?}");
+    assert!(
+        !read.contains(&ticket),
+        "the record hands out the ticket: {read}"
     );
 }
 
@@ -6280,7 +6456,14 @@ fn the_run_a_persons_programs_are_handed_admits_them_until_the_device_is_revoked
             .flatten()
             .expect("the daemon answers the call")
     };
-    call(issue()).expect("the run admits the caller it handed the programs");
+    // The run admits the programs, and the device answers them itself: only the person adds a
+    // computer.
+    let first = call(issue());
+    assert!(
+        matches!(&first, Err(ActionCallError::Refused { reason })
+            if reason == crate::device::ticket::NOT_ASKED_FOR),
+        "the run admits the caller it handed the programs: {first:?}"
+    );
     let (again, admitted) = admits_again(&daemon.broker, &daemon.workspaces, &daemon.actor)(
         &crate::device::asked::Run::Own {
             workspace: workspace.clone(),

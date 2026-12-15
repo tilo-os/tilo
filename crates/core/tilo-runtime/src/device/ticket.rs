@@ -51,6 +51,9 @@ use tilo_peer_state::actions::{ActionService, NoActions};
 use tilo_session_client::device::Device as Entered;
 use tilo_user_identity::DeviceCert;
 
+/// Why a ticket is refused to a program or agent no seat's shell handed over.
+pub(crate) const NOT_ASKED_FOR: &str = "Only you add a computer, from a desktop you are signed \
+     in at: a program or agent asks for a ticket only once that desktop handed it over.";
 /// How long the issuer keeps serving once the computer is certified, for it to read its answer.
 const TELL_WAIT: Duration = Duration::from_secs(30);
 /// How long the issuer keeps serving after it told the computer how its call ended: an answer
@@ -1597,6 +1600,32 @@ impl Tickets {
     /// Whether `request` adds a computer: it asks for a ticket, and not only to wait for one.
     pub(crate) fn adds_a_device(request: &InvokeRequest) -> bool {
         Self::asks_for_a_ticket(request) && !Self::only_waits(request)
+    }
+
+    /// Whether `caller` is the person's own act, in a run that serves their own shell when
+    /// `own_shell`: their shell, or the one connection of their account the daemon knows as
+    /// their session's own ([`tilo_actions::remote::Caller::is_own_connection`]). Nothing else
+    /// is, whatever it lacks: a caller that names no program, agent or seat is not the person.
+    pub(crate) fn own_act(caller: &tilo_actions::remote::Caller, own_shell: bool) -> bool {
+        own_shell
+            || (caller.is_own_connection()
+                && caller.handed_program().is_none()
+                && !caller.acting().is_agent())
+    }
+
+    /// Why `request` is refused to `caller`, when it asks for a ticket that only the person's own
+    /// act ([`Self::own_act`]) issues. A program or agent a seat's shell handed over may ask, and
+    /// only the person's yes on their card issues it; any other is refused, and nobody is asked
+    /// on its behalf. Every dispatch that issues a ticket decides who may ask for one here.
+    pub(crate) fn refused_to(
+        request: &InvokeRequest,
+        caller: &tilo_actions::remote::Caller,
+        own_shell: bool,
+    ) -> Option<ActionCallError> {
+        (Self::adds_a_device(request)
+            && !Self::own_act(caller, own_shell)
+            && caller.handing_seat().is_none())
+        .then(|| refused(NOT_ASKED_FOR))
     }
 
     /// Whether `request` is `devices#issue` itself, in either of its forms.

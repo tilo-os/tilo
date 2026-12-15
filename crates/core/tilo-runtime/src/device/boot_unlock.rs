@@ -320,10 +320,11 @@ impl BootUnlock {
             signed: None,
         };
         let workspace = tilo_server_protocol::servers::person_workspace_id(&cert.user_public_key);
+        // The device's own code asks it, in process, for the person its certificate names.
         let receipt = super::services::device_action(
             (&self.invocations, Some(&self.asked)),
             &self.tickets,
-            &caller,
+            (&caller, true),
             &caller,
             request,
             &workspace,

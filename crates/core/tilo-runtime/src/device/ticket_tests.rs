@@ -2334,7 +2334,7 @@ async fn a_secret_handed_once(
     let refused = super::services::device_action(
         (invocations, None),
         tickets,
-        someone_else,
+        (someone_else, true),
         someone_else,
         request(InvocationId::new()),
         "workspace",
@@ -2349,7 +2349,7 @@ async fn a_secret_handed_once(
     let receipt = super::services::device_action(
         (invocations, None),
         tickets,
-        person,
+        (person, true),
         person,
         request(invocation),
         "workspace",
@@ -2628,7 +2628,7 @@ impl RevokeAtRoot {
         let receipt = super::services::device_action(
             (&self.rootless_invocations, Some(&self.rootless_asked)),
             &self.rootless,
-            &self.person,
+            (&self.person, true),
             &self.person,
             self.revoke.clone(),
             &self.workspace.to_string(),
@@ -2778,7 +2778,7 @@ impl RevokeAtRoot {
         let again = super::services::device_action(
             (&invocations, Some(&restarted)),
             &self.rootless,
-            &self.person,
+            (&self.person, true),
             &self.person,
             self.revoke.clone(),
             &self.workspace.to_string(),

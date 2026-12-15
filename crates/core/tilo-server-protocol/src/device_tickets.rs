@@ -78,6 +78,13 @@ pub fn descriptor(action: &str, label: String) -> Option<tilo_actions::ActionDes
     if matches!(action, ISSUE | REVOKE) {
         contract.tags.push(tilo_actions::ROOT_ONLY_TAG.to_owned());
     }
+    // A ticket lets whoever holds it in as one of the person's computers: it is handed to the
+    // caller that asked and kept in no record anyone else reads.
+    if action == ISSUE {
+        contract
+            .tags
+            .push(tilo_actions::SECRET_ANSWER_TAG.to_owned());
+    }
     Some(tilo_actions::ActionDescriptor {
         did: None,
         semantic_identity: None,
