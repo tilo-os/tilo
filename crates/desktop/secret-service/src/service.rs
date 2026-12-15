@@ -361,16 +361,14 @@ pub async fn publish(connection: &Connection, core: &Arc<Core>) -> zbus::Result<
             },
         )
         .await?;
-    let mut names = vec![LOGIN_COLLECTION.to_owned(), SESSION_COLLECTION.to_owned()];
-    if let Ok(collections) = core.store.collections() {
-        names.extend(collections.into_iter().map(|(name, _)| name));
-    }
-    names.sort();
-    names.dedup();
-    for name in &names {
+    for name in [LOGIN_COLLECTION, SESSION_COLLECTION] {
         publish_collection(server, core, name).await?;
     }
-    sync_objects(server, core).await?;
+    // Enumerating an empty store would ask the person to seal a trial
+    // vault before any client has requested a secret.
+    if !core.store.missing() {
+        sync_objects(server, core).await?;
+    }
     for alias in ["default", SESSION_COLLECTION] {
         server
             .at(

@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use tilo_seal::secret_service::{
     CallerKey, DH_ALGORITHM, Handshake, TransportKey, open_vault, seal_vault,
@@ -51,13 +51,14 @@ impl CallerResolver for Identity {
 /// key `[seed; 32]` while `seed` is not 0, none while it is (a device with no
 /// identity yet).
 #[derive(Clone)]
-struct DeviceKey(Arc<AtomicU8>);
+struct DeviceKey(Arc<AtomicU8>, Arc<AtomicUsize>);
 
 impl DeviceKey {
     const SALT: [u8; 32] = [4; 32];
     const ACCOUNT: &'static [u8] = b"1000";
 
     fn seed(&self) -> Result<[u8; 32], Locked> {
+        self.1.fetch_add(1, Ordering::SeqCst);
         match self.0.load(Ordering::SeqCst) {
             0 => Err(Locked::NoIdentity),
             seed => Ok([seed; 32]),
@@ -100,7 +101,10 @@ struct World {
 impl World {
     fn new(identity_present: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let device = DeviceKey(Arc::new(AtomicU8::new(u8::from(identity_present) * 5)));
+        let device = DeviceKey(
+            Arc::new(AtomicU8::new(u8::from(identity_present) * 5)),
+            Arc::default(),
+        );
         let store = Arc::new(Store::new(
             dir.path().join("vault"),
             Box::new(device.clone()),
@@ -258,6 +262,25 @@ fn error_name(error: &zbus::Error) -> String {
         zbus::Error::MethodError(name, _, _) => name.to_string(),
         other => format!("{other}"),
     }
+}
+
+#[tokio::test]
+async fn first_login_serves_the_bus_without_asking_to_encrypt_an_empty_vault() {
+    let world = World::new(true);
+    let client = world.client("binary:/usr/bin/chromium").await;
+    let source = tilo_secret_service::migrate::GnomeKeyring {
+        keyrings: world.dir.path().join("keyrings"),
+        control: None,
+    };
+    assert_eq!(source.migrate_at_login(&world.store).await, None);
+    assert_eq!(world.device.1.load(Ordering::SeqCst), 0);
+    assert!(!world.dir.path().join("vault").exists());
+
+    // A later client must still obtain permission to use the key.
+    world.device.0.store(0, Ordering::SeqCst);
+    let _session = dh_session(&client).await;
+    assert_eq!(world.store.locked(), Some(Locked::NoIdentity));
+    assert!(!world.dir.path().join("vault").exists());
 }
 
 #[tokio::test]

@@ -61,6 +61,16 @@ pub struct GnomeKeyring {
 }
 
 impl GnomeKeyring {
+    /// On a fresh account there is nothing to bring over and no vault
+    /// in which to record a migration. Check again on the next login.
+    pub async fn migrate_at_login(&self, store: &Store) -> Option<Outcome> {
+        if store.missing() && matches!(self.keyrings.join("login.keyring").try_exists(), Ok(false))
+        {
+            return None;
+        }
+        Some(migrate_once(store, self).await)
+    }
+
     #[must_use]
     pub fn from_environment() -> Self {
         let data = tilo_paths::xdg::data_home().unwrap_or_default();
@@ -74,7 +84,12 @@ impl GnomeKeyring {
 
 impl LegacySource for GnomeKeyring {
     async fn load(&self) -> Result<Vec<LegacyItem>, SourceError> {
-        if !self.keyrings.join("login.keyring").exists() {
+        if !self
+            .keyrings
+            .join("login.keyring")
+            .try_exists()
+            .map_err(unavailable)?
+        {
             return Err(SourceError::Absent);
         }
         let control = self

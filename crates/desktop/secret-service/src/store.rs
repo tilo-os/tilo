@@ -422,6 +422,12 @@ impl Store {
         self.keys.check_caller(challenge, caller, program, proof)
     }
 
+    /// A missing vault has no saved objects to publish. An inaccessible one
+    /// still goes through the normal locked-store path.
+    pub(crate) fn missing(&self) -> bool {
+        matches!(self.path.try_exists(), Ok(false))
+    }
+
     pub fn locked(&self) -> Option<Locked> {
         self.with_open(|_| Ok(()))
             .err()

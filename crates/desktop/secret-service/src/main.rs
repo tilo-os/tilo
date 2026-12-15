@@ -7,7 +7,7 @@ use std::sync::Arc;
 use clap::{Parser, Subcommand};
 use tilo_device_identity::login::daemon::DeviceActions;
 use tilo_device_identity::persist::IdentityPaths;
-use tilo_secret_service::migrate::{self, GnomeKeyring, Outcome};
+use tilo_secret_service::migrate::{GnomeKeyring, Outcome};
 use tilo_secret_service::service::{
     AppRow, BUS_NAME, BusResolver, Core, MANAGEMENT_PATH, Managers, publish,
 };
@@ -99,11 +99,6 @@ async fn serve() -> Result<(), String> {
     let daemon = device_daemon().map_err(|e| format!("the device service: {e}"))?;
     let keys = DeviceDaemon::new(daemon, dir.join("salt"), &uid.to_string());
     let store = Arc::new(Store::new(dir.join("vault.tseal"), Box::new(keys)));
-    match store.locked() {
-        None => info!("the store is open"),
-        Some(why) => info!("the store is locked until the device service can open it: {why}"),
-    }
-
     let connection = zbus::Connection::session()
         .await
         .map_err(|e| format!("session bus: {e}"))?;
@@ -117,10 +112,13 @@ async fn serve() -> Result<(), String> {
         .map_err(|e| format!("publishing objects: {e}"))?;
 
     // Before the name is ours: GNOME Keyring may still hold it.
-    match migrate::migrate_once(&store, &GnomeKeyring::from_environment()).await {
-        Outcome::Imported(count) => info!("imported {count} items from the older keyring"),
-        Outcome::AlreadyDone => {}
-        Outcome::Deferred(reason) => info!("the older keyring is not imported yet: {reason}"),
+    match GnomeKeyring::from_environment()
+        .migrate_at_login(&store)
+        .await
+    {
+        Some(Outcome::Imported(count)) => info!("imported {count} items from the older keyring"),
+        Some(Outcome::AlreadyDone) | None => {}
+        Some(Outcome::Deferred(reason)) => info!("the older keyring is not imported yet: {reason}"),
     }
 
     connection
