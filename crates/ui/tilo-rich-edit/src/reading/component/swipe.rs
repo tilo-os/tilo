@@ -1,8 +1,12 @@
 //! A finger and a precision trackpad both send phased pixel deltas. Keep the
 //! spread under the finger until release. Only a committed turn moves the bookmark.
-use super::{Affine, Laid, Pose, Reading, ReadingMode, Spread, TextRenderer};
-use vello::kurbo::{Line, Stroke};
+use super::{Affine, Pose, Reading, ReadingMode, Spread, TextRenderer};
+use vello::kurbo::{Line, Rect, Stroke};
+use vello::peniko::{Brush, Color, Fill, Gradient};
 use winit::event::{MouseScrollDelta, TouchPhase};
+
+// The sheet under the moving page travels only a fraction of its width.
+const PARALLAX: f64 = 0.18;
 
 #[derive(Default)]
 pub(super) enum Gesture {
@@ -67,7 +71,6 @@ impl Reading {
         };
         if matches!(self.gesture, Gesture::Across(_)) || x.abs() > y.abs() && x.abs() >= 6.0 {
             self.gesture = Gesture::Across(x);
-            self.pending_turn = 0.0;
             self.turn = None;
             self.dirty = true;
         } else if y.abs() >= line {
@@ -129,7 +132,7 @@ impl Reading {
             self.begin_turn(self.first_page(), distance > 0.0, None);
         }
         if let Some(turn) = &mut self.turn {
-            turn.slide = Some(offset);
+            turn.offset = offset;
         }
     }
 
@@ -140,60 +143,107 @@ impl Reading {
         if let Gesture::Across(distance) = self.gesture {
             return Some(self.offset_for(distance));
         }
-        self.turn
-            .as_ref()?
-            .slide
-            .map(|offset| offset * (1.0 - progress))
+        Some(self.turn.as_ref()?.offset * (1.0 - progress))
     }
 
+    /// The earlier page moves over the next one in both directions. On release
+    /// the current page can change, but the two sheets stay at the same pixels.
     pub(super) fn draw_slide(
         &self,
         scene: &mut vello::Scene,
         transform: Affine,
         text: &mut TextRenderer,
-        spread: &Spread<'_>,
-        laid: &Laid,
+        current: Spread<'_>,
         offset: f64,
     ) {
+        let other = match &self.turn {
+            Some(turn) if turn.previous.is_some() || turn.from_page != current.start => {
+                Some(turn.leaving(current))
+            }
+            _ => self.neighbour(offset).map(|page| Spread {
+                start: self.spread_start(page),
+                ..current
+            }),
+        };
         let width = self.rect.width();
-        let pose = |page: f64| Pose {
-            transform: Affine::translate(((page - offset) * width, 0.0)),
+        let pose = |fraction: f64| Pose {
+            transform: Affine::translate((fraction * width, 0.0)),
             ..Pose::REST
         };
-        scene.push_clip_layer(vello::peniko::Fill::NonZero, transform, &self.rect);
-        self.draw_spread(
-            scene,
-            transform,
-            text,
-            spread,
-            self.first_page(),
-            pose(0.0),
-            laid,
-        );
-        if let Some(page) = self.neighbour(offset) {
-            self.draw_spread(
-                scene,
-                transform,
-                text,
-                spread,
-                self.spread_start(page),
-                pose(offset.signum()),
-                laid,
-            );
-            let edge = if offset > 0.0 {
-                self.rect.x1
+        if let Some(other) = other {
+            let (top, below, progress) = if offset > 0.0 {
+                (current, other, offset)
             } else {
-                self.rect.x0
+                (other, current, 1.0 + offset)
             };
-            let x = edge - offset * width;
-            scene.stroke(
-                &Stroke::new(1.0),
-                transform,
-                spread.ink.with_alpha(0.13),
-                None,
-                &Line::new((x, self.rect.y0), (x, self.rect.y1)),
-            );
+            let edge = self.rect.x1 - width * progress;
+            if edge > self.rect.x0 {
+                self.draw_spread(scene, transform, text, top, pose(-progress));
+            }
+            if edge < self.rect.x1 {
+                // Only expose the part of the underlying page past the moving edge.
+                let exposed = Rect {
+                    x0: edge,
+                    ..self.rect
+                };
+                scene.push_clip_layer(Fill::NonZero, transform, &exposed);
+                self.draw_spread(
+                    scene,
+                    transform,
+                    text,
+                    below,
+                    pose(PARALLAX * (1.0 - progress)),
+                );
+                paper_edge(scene, transform, exposed, progress, current.ink);
+                scene.pop_layer();
+            }
+        } else {
+            // The chapter beyond the binding has not been loaded yet.
+            let shift = if offset > 0.0 {
+                -offset
+            } else {
+                -offset * PARALLAX
+            };
+            self.draw_spread(scene, transform, text, current, pose(shift));
         }
-        scene.pop_layer();
     }
+}
+
+/// A shallow shadow at the edge of the lifted sheet. It disappears as the
+/// sheet settles so a resting page always has its original paper colour.
+fn paper_edge(
+    scene: &mut vello::Scene,
+    transform: Affine,
+    exposed: Rect,
+    progress: f64,
+    ink: Color,
+) {
+    let lift = tilo_ui_base::num::f32_of_f64((4.0 * progress * (1.0 - progress)).sqrt());
+    let x = exposed.x0;
+    let depth = 32.0 * f64::from(lift);
+    if depth <= 0.0 {
+        return;
+    }
+    let shadow = Gradient::new_linear((x, exposed.y0), (x + depth, exposed.y0)).with_stops([
+        (0.0_f32, Color::BLACK.with_alpha(0.22 * lift)),
+        (0.28, Color::BLACK.with_alpha(0.09 * lift)),
+        (1.0, Color::BLACK.with_alpha(0.0)),
+    ]);
+    scene.fill(
+        Fill::NonZero,
+        transform,
+        &Brush::Gradient(shadow),
+        None,
+        &Rect {
+            x1: x + depth,
+            ..exposed
+        },
+    );
+    scene.stroke(
+        &Stroke::new(1.0),
+        transform,
+        ink.with_alpha(0.23 * lift),
+        None,
+        &Line::new((x, exposed.y0), (x, exposed.y1)),
+    );
 }

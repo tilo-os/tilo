@@ -178,9 +178,6 @@ pub struct Reading {
     toggle_controls: std::cell::Cell<bool>,
     /// The passage selected now, a band for each block it crosses.
     drawn: Vec<Band>,
-    /// The direction a page turn waits to start at, `0` for none: a motion starts where the theme
-    /// that draws it is known.
-    pending_turn: f64,
     turn: Option<Turn>,
     cursor: vello::kurbo::Point,
     dirty: bool,
@@ -195,24 +192,51 @@ struct Laid {
     frontispiece: bool,
 }
 
-/// A spread's colours and its bands, as one call carries them.
+/// Everything that moves with a sheet, including the marks on that page.
+#[derive(Clone, Copy)]
 struct Spread<'a> {
+    laid: &'a Laid,
+    start: usize,
     face: &'a FontChoice,
     ink: Color,
     ink_dim: Color,
     bands: &'a [(usize, usize, usize, Color)],
+    active_match: Option<(usize, usize, usize)>,
+    offset: f32,
 }
 
-/// A page turning: the page that left and the page that arrives, on the shared drill motion.
+/// A chapter can leave the view before its last frame leaves the screen.
+struct Previous {
+    laid: Laid,
+    bands: Vec<(usize, usize, usize, Color)>,
+    active_match: Option<(usize, usize, usize)>,
+    offset: f32,
+}
+
 struct Turn {
     anim: Presence,
-    /// `1` a forward turn, `-1` back: the side the incoming page arrives from.
-    dir: f64,
-    /// The first page of the spread that left.
     from_page: usize,
-    previous: Option<Laid>,
-    /// Signed distance in spreads remaining after a swipe.
-    slide: Option<f64>,
+    previous: Option<Previous>,
+    /// Remaining signed distance to the destination, in spreads.
+    offset: f64,
+}
+
+impl Turn {
+    fn leaving<'a>(&'a self, current: Spread<'a>) -> Spread<'a> {
+        let start = self.from_page;
+        if let Some(old) = &self.previous {
+            Spread {
+                start,
+                laid: &old.laid,
+                bands: &old.bands,
+                active_match: old.active_match,
+                offset: old.offset,
+                ..current
+            }
+        } else {
+            Spread { start, ..current }
+        }
+    }
 }
 
 const PAGE_TURN_KEYS: [NamedKey; 8] = [
@@ -456,7 +480,13 @@ impl Reading {
         };
         let leaving = self.first_page();
         self.page = page.min(self.bound());
-        if navigate && self.first_page() != leaving {
+        if navigate
+            && self.first_page() != leaving
+            && self
+                .turn
+                .as_ref()
+                .is_none_or(|turn| turn.previous.is_none())
+        {
             self.begin_turn(leaving, self.first_page() > leaving, None);
         }
         if navigate || self.first_page() != leaving {
@@ -552,17 +582,27 @@ impl Reading {
         true
     }
 
-    fn begin_turn(&mut self, from_page: usize, forward: bool, previous: Option<Laid>) {
+    fn begin_turn(&mut self, from_page: usize, forward: bool, previous: Option<Previous>) {
         if !self.animate_turns {
             return;
         }
-        self.pending_turn = if forward { 1.0 } else { -1.0 };
+        let direction = if forward { 1.0 } else { -1.0 };
+        // At a chapter boundary the app supplies the next layout asynchronously.
+        // Carry over the remaining pull while the outgoing page is settling.
+        let mut offset = -direction;
+        if previous.is_some()
+            && let Some(turn) = &self.turn
+            && turn.previous.is_none()
+            && turn.from_page == from_page
+            && turn.offset * direction > 0.0
+        {
+            offset += turn.offset * (1.0 - turn.anim.progress(tilo_ui_base::motion::frame_now()));
+        }
         self.turn = Some(Turn {
             anim: Presence::closed(),
-            dir: self.pending_turn,
+            offset,
             from_page,
             previous,
-            slide: None,
         });
     }
 
@@ -729,31 +769,31 @@ impl Reading {
     ) {
         let now = tilo_ui_base::motion::frame_now();
         let motion = theme.motion();
-        if self.pending_turn != 0.0 {
-            if let Some(turn) = &mut self.turn {
-                let spec = if turn.slide.is_some() {
-                    tilo_ui_base::motion::PanelSlide::SPEC
-                } else {
-                    Drill::SPEC
-                };
-                turn.anim
-                    .show(true, spec, motion, MotionSource::Pointer, now);
+        if let Some(turn) = &mut self.turn {
+            let spec = if self.mode == ReadingMode::Continuous {
+                Drill::SPEC
+            } else {
+                tilo_ui_base::motion::PanelSlide::SPEC
+            };
+            turn.anim
+                .show(true, spec, motion, MotionSource::Pointer, now);
+            if !turn.anim.is_moving(now) {
+                self.turn = None;
             }
-            self.pending_turn = 0.0;
             self.dirty = true;
         }
         let colors = &theme.tokens.colors;
         let ink = self.ink.unwrap_or(colors.text_primary);
         let ink_dim = self.ink.map_or(colors.text_dim, |ink| ink.with_alpha(0.6));
+        let sheet = vello::kurbo::RoundedRect::from_rect(
+            self.rect,
+            if self.flush || self.paper.is_none() {
+                0.0
+            } else {
+                f64::from(theme.tokens.radii.panel)
+            },
+        );
         if let Some(paper) = self.paper {
-            let sheet = vello::kurbo::RoundedRect::from_rect(
-                self.rect,
-                if self.flush {
-                    0.0
-                } else {
-                    f64::from(theme.tokens.radii.panel)
-                },
-            );
             scene.fill(vello::peniko::Fill::NonZero, transform, paper, None, &sheet);
         }
         self.ribbon.follow(self.bookmarked, motion);
@@ -787,75 +827,48 @@ impl Reading {
         }
         let bands = self.bands(ink);
         let face = self.face_choice();
-        let width = self.rect.width();
-        let turning = self.turn.as_ref().map(|turn| {
-            (
-                turn.anim.progress(now),
-                turn.anim.is_moving(now),
-                turn.dir,
-                turn.from_page,
-            )
-        });
-        if matches!(turning, Some((_, false, _, _))) {
-            self.turn = None;
-            self.dirty = true;
-        }
-        let turning = if self.turn.is_some() { turning } else { None };
-        let Some(laid) = &self.laid else {
-            return;
-        };
+        let Some(laid) = &self.laid else { return };
         let spread = Spread {
+            laid,
+            start: self.first_page(),
             face: &face,
             ink,
             ink_dim,
             bands: &bands,
+            active_match: self.active_match,
+            offset: self.viewport_offset(laid),
         };
-        if let Some(offset) = self.slide_offset(turning.map_or(0.0, |t| t.0)) {
-            if !motion.reduced() && offset.abs() > f64::EPSILON {
-                self.draw_slide(scene, transform, text, &spread, laid, offset);
-            } else {
-                self.draw_spread(
-                    scene,
-                    transform,
-                    text,
-                    &spread,
-                    self.first_page(),
-                    Pose::REST,
-                    laid,
-                );
-            }
-        } else if let Some((progress, _moving, dir, from)) = turning {
-            let leaving = Drill::pose(-dir * progress, width, motion);
-            let arriving = Drill::pose(dir * (1.0 - progress), width, motion);
-            let previous = self.turn.as_ref().and_then(|turn| turn.previous.as_ref());
+        let progress = self
+            .turn
+            .as_ref()
+            .map_or(0.0, |turn| turn.anim.progress(now));
+        if self.mode == ReadingMode::Continuous
+            && let Some(turn) = &self.turn
+        {
+            let pose = |position| Drill::pose(position, self.rect.width(), motion);
             self.draw_spread(
                 scene,
                 transform,
                 text,
-                &spread,
-                from,
-                leaving,
-                previous.unwrap_or(laid),
+                turn.leaving(spread),
+                pose(turn.offset * progress),
             );
             self.draw_spread(
                 scene,
                 transform,
                 text,
-                &spread,
-                self.first_page(),
-                arriving,
-                laid,
+                spread,
+                pose(-turn.offset * (1.0 - progress)),
             );
+        } else if !motion.reduced()
+            && let Some(offset) = self.slide_offset(progress)
+            && offset.abs() > f64::EPSILON
+        {
+            scene.push_clip_layer(vello::peniko::Fill::NonZero, transform, &sheet);
+            self.draw_slide(scene, transform, text, spread, offset);
+            scene.pop_layer();
         } else {
-            self.draw_spread(
-                scene,
-                transform,
-                text,
-                &spread,
-                self.first_page(),
-                Pose::REST,
-                laid,
-            );
+            self.draw_spread(scene, transform, text, spread, Pose::REST);
         }
         if self.mode == ReadingMode::Continuous
             && let Some(paper) = self.paper
@@ -927,11 +940,10 @@ impl Reading {
         scene: &mut vello::Scene,
         transform: Affine,
         text: &mut TextRenderer,
-        paint: &Spread<'_>,
-        start: usize,
+        paint: Spread<'_>,
         pose: Pose,
-        laid: &Laid,
     ) {
+        let laid = paint.laid;
         if !pose.is_visible() {
             return;
         }
@@ -979,7 +991,7 @@ impl Reading {
                 &vello::kurbo::Line::new((x, content.y0), (x, content.y1)),
             );
         }
-        for (page, rect) in self.columns(laid, start) {
+        for (page, rect) in self.columns(laid, paint.start) {
             draw_blocks(
                 scene,
                 posed,
@@ -993,8 +1005,8 @@ impl Reading {
                     ink_dim: paint.ink_dim,
                     base_family: paint.face,
                     marks: paint.bands,
-                    active_match: self.active_match,
-                    offset: self.viewport_offset(laid),
+                    active_match: paint.active_match,
+                    offset: paint.offset,
                 },
             );
         }
@@ -1049,7 +1061,6 @@ impl Described for Reading {
             pressed: None,
             toggle_controls: std::cell::Cell::new(false),
             drawn: Vec::new(),
-            pending_turn: 0.0,
             turn: None,
             cursor: vello::kurbo::Point::ZERO,
             dirty: true,
@@ -1140,6 +1151,7 @@ impl Described for Reading {
         let mode_changed = self.mode != mode;
         if mode_changed {
             self.cancel_gesture();
+            self.turn = None;
             self.reported = None;
             self.mode = mode;
         }
@@ -1154,8 +1166,6 @@ impl Described for Reading {
             .as_deref()
             .and_then(ui::color::parse_hex)
             .map(|c| Color::from_rgb8(c.r(), c.g(), c.b()));
-        self.highlights = highlights;
-        self.active_match = active_match;
         self.pages = pages;
         self.turned = turned;
         self.boundary = boundary;
@@ -1170,7 +1180,6 @@ impl Described for Reading {
         }
         self.animate_turns = animate_turns.unwrap_or(true);
         if !self.animate_turns && self.turn.take().is_some() {
-            self.pending_turn = 0.0;
             self.dirty = true;
         }
         self.moved = moved;
@@ -1214,7 +1223,15 @@ impl Described for Reading {
             let leaving = self.first_page();
             let forward = changed.map_or(page >= self.page, |(old, new)| new > old);
             let previous = if changed.is_some() {
-                self.laid.take()
+                self.laid
+                    .take()
+                    .filter(|_| self.animate_turns)
+                    .map(|laid| Previous {
+                        offset: self.viewport_offset(&laid),
+                        laid,
+                        bands: self.bands(self.ink.unwrap_or(Color::BLACK)),
+                        active_match: self.active_match,
+                    })
             } else {
                 None
             };
@@ -1232,6 +1249,8 @@ impl Described for Reading {
         }
         self.page = page;
         self.place = place;
+        self.highlights = highlights;
+        self.active_match = active_match;
         self.text = value;
         true
     }
@@ -1325,11 +1344,9 @@ impl Widget for Reading {
 
     fn needs_animation_frame(&self) -> bool {
         self.ribbon.is_moving()
-            || self.pending_turn != 0.0
-            || self
-                .turn
-                .as_ref()
-                .is_some_and(|turn| turn.anim.is_moving(tilo_ui_base::motion::frame_now()))
+            || self.turn.as_ref().is_some_and(|turn| {
+                !turn.anim.is_open() || turn.anim.is_moving(tilo_ui_base::motion::frame_now())
+            })
     }
 
     fn mark_drawn(&mut self) {
@@ -1841,7 +1858,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_moves_on_the_shared_drill() {
+    fn a_turn_requests_frames_until_the_page_lands() {
         let (mut reading, _) = reader(&long_text(), None);
         lay_out(&mut reading, 480.0, 320.0).expect("the page lays out");
         assert!(reading.turn.is_none(), "a page at rest does not move");

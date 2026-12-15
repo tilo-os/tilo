@@ -212,3 +212,69 @@ fn the_same_word_can_be_tapped_held_or_dragged() {
     assert_eq!(book.page, 1);
     assert_eq!(queue.take()[0].event, "turned");
 }
+
+/// A release changes the reading position before it changes the pixels. The
+/// preview and the first frame of the animation must agree on both sheets.
+#[test]
+fn the_sheet_stays_under_the_finger_on_release_in_either_direction() {
+    use TouchPhase::{Ended, Moved, Started};
+    let (mut book, queue) = reader(&long_text(), None);
+    lay_out(&mut book, 480.0, 360.0).unwrap();
+    let mut hand = TouchPointerEmulator::default();
+    let mut render = page_renderer();
+    let first = render(&mut book);
+    for (from, to, destination) in [(390.0, 150.0, 1), (80.0, 320.0, 0)] {
+        let _frame = tilo_ui_base::motion::pin_frame();
+        finger(&mut book, &mut hand, Started, Point::new(from, 120.0));
+        finger(&mut book, &mut hand, Moved, Point::new(to, 120.0));
+        let dragged = render(&mut book);
+        assert!(first != dragged, "a held page shows the turn");
+        let _ = queue.take();
+        finger(&mut book, &mut hand, Ended, Point::new(to, 120.0));
+        assert_eq!(book.page, destination);
+        assert_eq!(queue.take().len(), 1);
+        assert!(
+            dragged == render(&mut book),
+            "no jump when the finger lifts"
+        );
+    }
+}
+
+fn page_renderer() -> impl FnMut(&mut Reading) -> Vec<u8> {
+    let mut renderer = tilo_ui_base::offscreen::OffscreenRenderer::new(480, 360);
+    let mut text = TextRenderer::new();
+    let theme = tilo_ui_base::theme::Theme::light();
+    move |book| {
+        let mut scene = vello::Scene::new();
+        book.paint(&mut scene, Affine::IDENTITY, &mut text, &theme);
+        renderer.render(&scene, Color::WHITE)
+    }
+}
+
+#[test]
+fn a_chapter_keeps_its_own_marks_until_it_leaves_the_screen() {
+    let (mut book, _) = reader("The first chapter has a passage marked in gold.", None);
+    book.section = Some(1);
+    book.highlights = vec!["0:0:14:#f5d76e".to_owned()];
+    book.active_match = Some((0, 22, 29));
+    lay_out(&mut book, 480.0, 360.0).unwrap();
+    let mut render = page_renderer();
+    let before = render(&mut book);
+    let (next, _) = reader("Another chapter, another passage.", None);
+    let _frame = tilo_ui_base::motion::pin_frame();
+    book.set_props(ReadingProps {
+        section: Some(2),
+        value: next.text,
+        highlights: vec!["0:16:23:#44ccff".to_owned()],
+        ..ReadingProps::default()
+    });
+    lay_out(&mut book, 480.0, 360.0).unwrap();
+    assert!(
+        before == render(&mut book),
+        "the old words keep their marks"
+    );
+    let later = tilo_ui_base::motion::frame_now() + std::time::Duration::from_secs(1);
+    let _settled = tilo_ui_base::motion::pin_frame_at(later);
+    assert!(before != render(&mut book), "the new chapter arrives");
+    assert!(!book.needs_animation_frame());
+}
