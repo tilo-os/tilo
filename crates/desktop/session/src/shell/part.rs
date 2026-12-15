@@ -919,25 +919,37 @@ struct PictureFlight {
     progress: tilo_ui_base::motion::MotionValue<f64>,
 }
 
-/// Whether the part stands over its output, so a menu or a surface it shows covers it.
+/// What captures input over the windows and how much of the shell to draw above them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Cover {
     /// The part stands below the windows on its output.
     #[default]
     Below,
-    /// A menu or a surface the part shows stands over the output.
-    Over,
+    /// Just the open menu stands above the windows, leaving their content in view.
+    Menu,
+    /// The shell presents a full surface or a question over the windows.
+    Surface,
 }
 
 impl Cover {
-    /// How the part stands, over its output for `over`.
-    fn of(over: bool) -> Self {
-        if over { Self::Over } else { Self::Below }
+    /// An app's question can be a dialog in the view of a window, without a
+    /// corresponding entry in the session's stack of shell surfaces.
+    fn has_dialog(widget: &dyn tilo_ui_base::widget::Widget) -> bool {
+        if widget.traps_focus()
+            && widget
+                .accessibility()
+                .is_some_and(|node| node.role == tilo_ui_base::a11y::Role::Dialog)
+        {
+            return true;
+        }
+        let mut found = false;
+        widget.for_each_child(&mut |child| found = found || Self::has_dialog(child));
+        found
     }
 
-    /// Whether the part stands over its output.
-    fn over(self) -> bool {
-        matches!(self, Self::Over)
+    /// Outside presses belong to the shell even when only a menu is visible.
+    fn captures(self) -> bool {
+        self != Self::Below
     }
 }
 
@@ -1137,9 +1149,9 @@ impl ShellPart {
         let Some((name, (x, y, width, output_height))) = self.output.clone() else {
             return;
         };
-        self.host.widgets.lift_banners(!self.cover.over());
+        self.host.widgets.lift_banners(self.cover != Cover::Surface);
         let scale = self.output_scale;
-        if self.fullscreen.contains(&name) && !self.cover.over() {
+        if self.fullscreen.contains(&name) && !self.cover.captures() {
             // Nothing of the part stands there: the smallest placement keeps its layout cheap,
             // and `hidden` hands the compositor no layer and takes no pointer, so not a row of
             // it lies over the window.
@@ -1165,16 +1177,33 @@ impl ShellPart {
     fn follow_cover(&mut self) {
         // Only an open menu counts, never the closed one a place's frame carries: that would stand
         // the part over every window, so no press or key would reach one.
-        let menu = (self.host.widgets.host_mut().root_widget().modal_capture()).is_some();
+        let root = self.host.widgets.host().root_widget();
+        let modal = root.modal_capture().is_some();
         let surface = {
             let origin = self.origin.borrow();
             let shown = !matches!(origin.link.surface().as_str(), "" | "none");
             (shown && self.surface_stands_here(&origin.link)) || origin.link.asks()
         };
-        let cover = menu || surface;
-        if cover != self.cover.over() {
-            self.cover = Cover::of(cover);
+        // A question or a sheet keeps its whole surface in front even when it opens a menu.
+        let cover = if surface || (modal && Cover::has_dialog(root)) {
+            Cover::Surface
+        } else if modal {
+            Cover::Menu
+        } else {
+            Cover::Below
+        };
+        if cover != self.cover {
+            // The popover's primary action can still have focus after dismissal.
+            // Give the next shortcut and Enter back to the window it opened over.
+            let return_to_window = self.cover == Cover::Menu
+                && cover == Cover::Below
+                && !self.origin.borrow().link.on_seat()
+                && self.text_input().is_none();
+            self.cover = cover;
             self.place();
+            if return_to_window {
+                self.release_focus();
+            }
         }
     }
 
@@ -1668,7 +1697,7 @@ impl ShellPart {
     #[must_use]
     pub fn aside(&self) -> bool {
         self.output.as_ref().is_some_and(|(name, _)| {
-            !self.cover.over() && self.fullscreen.iter().any(|covered| covered == name)
+            !self.cover.captures() && self.fullscreen.iter().any(|covered| covered == name)
         })
     }
 

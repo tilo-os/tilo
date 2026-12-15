@@ -1997,6 +1997,15 @@ impl Driver {
     /// Take keyboard focus from every control.
     pub fn clear_focus(&mut self) {
         self.app.set_focused_node(None);
+        // A dismissed popover may still have a focused trigger in the live
+        // tree even if the old focus node belonged to a menu that just left.
+        // A later rebuild would find that trigger and take the keyboard back.
+        super::clear_stray_focus(self.app.root_widget.as_mut());
+        self.app.focus_anchor = None;
+        if self.app.root_widget.modal_capture().is_none() {
+            self.app.accessibility.focus_before_trap = None;
+            self.app.accessibility.anchor_before_trap = None;
+        }
         self.run_frame();
     }
 

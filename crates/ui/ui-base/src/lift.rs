@@ -254,8 +254,8 @@ pub fn over_windows(
     above(scene, transform, (key, bounds), pose, None, draw)
 }
 
-/// A shell drawn behind native windows lifts just its banner cards. While the shell itself
-/// covers the windows (a sheet or menu), normal paint order within the frame takes precedence.
+/// A shell drawn behind native windows lifts its banners and open menus. When the whole
+/// shell covers the windows (a sheet or a question), normal paint order takes precedence.
 pub fn with_banners_over_windows<T>(draw: impl FnOnce() -> T) -> T {
     struct Scope(Option<usize>);
     impl Drop for Scope {
@@ -265,6 +265,24 @@ pub fn with_banners_over_windows<T>(draw: impl FnOnce() -> T) -> T {
     }
     let _scope = Scope(BANNER_SLOT.replace(Some(0)));
     draw()
+}
+
+/// A menu in the desktop's top layer must stand above the client in its window well.
+/// Keep the desktop itself underneath. Submenus, scrims and shadows can extend beyond
+/// the panel's input bounds, so this pass uses the same viewport as the overlay.
+pub fn overlay(
+    scene: &mut Scene,
+    transform: Affine,
+    viewport: Rect,
+    modal: bool,
+    draw: impl FnOnce(&mut Scene, Affine),
+) {
+    if modal && BANNER_SLOT.get().is_some() {
+        let key = PartKey::new("ui.shell.overlay", ());
+        over_windows(scene, transform, (key, viewport), Pose::REST, draw);
+    } else {
+        draw(scene, transform);
+    }
 }
 
 /// Draw a banner, lifting its ink and its interactive body together on a shell that needs it.

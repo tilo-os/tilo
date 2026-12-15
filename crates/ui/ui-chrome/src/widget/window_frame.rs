@@ -779,6 +779,9 @@ impl WindowFrame {
             .push(Box::new(gutter));
         if let Some(glyph) = glyph {
             row = row.push(glyph);
+            if name.is_some() {
+                row = row.push(Box::new(Spacer::token(SpacingStep::S2)));
+            }
         }
         if let Some((name, focused)) = name {
             let mut title = Text::new(&name)

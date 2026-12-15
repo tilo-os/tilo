@@ -406,6 +406,18 @@ fn the_part_covers_the_screen_at_rest_and_while_its_menu_is_up() {
         "still the whole screen"
     );
     assert!(part.control_bounds("Studio").is_some(), "the menu is up");
+    assert!(
+        part.below_windows(),
+        "the open menu leaves the client visible"
+    );
+    assert!(
+        part.layers().iter().any(|layer| layer.over_windows),
+        "the menu itself must draw over the client"
+    );
+    assert!(
+        part.accepts_over_windows(900.0, 400.0),
+        "a press outside the menu must not reach the page beneath it"
+    );
     // A press away from the menu closes it.
     part.pointer_motion(900.0, 400.0);
     part.prepare_frame();
@@ -416,6 +428,7 @@ fn the_part_covers_the_screen_at_rest_and_while_its_menu_is_up() {
         part.prepare_frame();
     }
     assert!(part.control_bounds("Studio").is_none(), "the menu closed");
+    assert!(!part.accepts_over_windows(900.0, 400.0));
 }
 
 /// A menu the person opened stands while the layout under it changes: a workspace the session
@@ -987,6 +1000,60 @@ fn showing_one_window() -> (ShellPart, Rc<SessionLink>, ui::widget::Wells) {
         part.prepare_frame();
     }
     (part, link, wells)
+}
+
+#[test]
+fn dismissing_the_share_popover_returns_the_keyboard_to_the_page() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link, wells) = showing_one_window();
+    let mut page = super::tests_support::window("p1", "At sea", "Browser", "s1");
+    page["app_key"] = serde_json::json!("so.tilo.browser");
+    page["as_page"] = serde_json::json!(true);
+    page["preview"] = serde_json::json!("live");
+    page["workspace_key"] = serde_json::json!("w1");
+    super::tests_support::publish_windows(&link, &serde_json::json!([page]));
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    assert!(!ShellSurface::wants_keyboard(&part));
+    click(&mut part, "Share this window");
+    let (x, y, w, h) = part
+        .control_bounds("Share live with workspace")
+        .expect("explicit offer");
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    assert!(wells.well("p1").expect("the page").contains((x, y)));
+    assert!(part.below_windows(), "the page stays visible");
+    assert!(part.accepts_over_windows(x, y));
+    assert!(ShellSurface::wants_keyboard(&part));
+    for pressed in [true, false] {
+        part.key(&super::tests_support::key(XKB_ESCAPE, pressed));
+        part.prepare_frame();
+    }
+    assert!(part.control_bounds("Share live with workspace").is_none());
+    assert!(!part.accepts_over_windows(x, y));
+    assert!(
+        !ShellSurface::wants_keyboard(&part),
+        "Ctrl+L and Enter belong to the page"
+    );
+    part.set_theme(tilo_ui_base::Theme::dark());
+    for _ in 0..4 {
+        part.prepare_frame();
+    }
+    assert!(
+        !ShellSurface::wants_keyboard(&part),
+        "a new theme must not return the keyboard to Share (captured by {:?}, focused {:?}, pointer capture {})",
+        part.cover,
+        part.host
+            .widgets
+            .host()
+            .focused_access_node()
+            .and_then(|node| node.name),
+        part.host
+            .widgets
+            .host()
+            .root_widget()
+            .wants_pointer_capture()
+    );
 }
 
 /// The whole screen shows the person's layout between the bar and the dock, under the

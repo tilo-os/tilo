@@ -18,13 +18,10 @@ impl ShellSurface for ShellPart {
         self.host.widgets.layers()
     }
 
-    /// The whole screen lies under the windows, which stand in its wells; the bar rides over
-    /// them. A surface of the shell's (the overview, the switcher, the launcher) or a menu of
-    /// the part's stands over the windows instead: while one covers the outputs, the part and
-    /// the pictures it names are drawn above every window, as what it shows is the person's
-    /// to look at rather than a backdrop behind their windows.
+    /// Shell menus lift their own ink over the clients in the wells. A shell surface
+    /// (the overview, switcher or launcher) or question raises the entire part.
     fn below_windows(&self) -> bool {
-        self.host.widgets.below_windows() && !self.cover.over()
+        self.host.widgets.below_windows() && self.cover != super::Cover::Surface
     }
 
     /// The live pictures the part's views name: each window's own pixels, where the view would
@@ -89,7 +86,7 @@ impl ShellSurface for ShellPart {
         // the menu it closes it, as a press outside any menu does. The held Super's keys are a
         // picture over the windows, not one: a press there is the window's, so the shell takes
         // none of its display.
-        if self.cover.over()
+        if self.cover.captures()
             && !self.up_keeps_typing()
             && self.origin.borrow().link.surface() != tilo_session_core::shell::PEEK_SURFACE
             && let Some((_, (ox, oy, width, height))) = self.output
@@ -101,6 +98,9 @@ impl ShellSurface for ShellPart {
     }
 
     fn accepts_over_windows(&self, x: f64, y: f64) -> bool {
+        if self.cover == super::Cover::Menu {
+            return self.accepts_pointer(x, y);
+        }
         !self.hidden() && self.host.widgets.banner_at(x, y)
     }
 
@@ -239,7 +239,7 @@ impl ShellSurface for ShellPart {
         // It also takes them while the desktop's focus is its own (no window holds the
         // keyboard): an empty desktop's bar, dock and surfaces answer the person's keys, and a
         // direction they leave over hands the focus to a window.
-        self.cover.over()
+        self.cover.captures()
             || self.text_input().is_some()
             || self.host.widgets.takes_keys()
             || (!self.hidden() && self.origin.borrow().link.on_seat())

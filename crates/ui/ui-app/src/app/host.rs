@@ -145,14 +145,13 @@ fn draw_frame_content_owning(
     app.presence_ctx.clear_caret_tags();
     app.presence_ctx.clear_presence_marks();
     app.presence_ctx.clear_presence_paint();
+    let modal = app.root_widget.modal_capture().is_some();
     {
         // What stands over the widgets and takes the keys (an open menu, a
         // dialog, the send box) holds the keyboard: the field under it keeps
         // its place in the text, and only the field the keys go to paints a
         // caret.
-        let carets = tilo_ui_base::caret_owner::shown()
-            && app.root_widget.modal_capture().is_none()
-            && !app.window_box.is_open();
+        let carets = tilo_ui_base::caret_owner::shown() && !modal && !app.window_box.is_open();
         if carets != app.input.widget_carets {
             app.input.widget_carets = carets;
             app.root_widget.release_scene_cache();
@@ -212,7 +211,7 @@ fn draw_frame_content_owning(
     // open menus, popovers and modals composite above everything drawn so
     // far, so a modal's scrim covers the History bar and every region. The
     // window stays the presence viewport: a modal covers all of it.
-    {
+    tilo_ui_base::lift::overlay(scene, transform, window_rect, modal, |scene, transform| {
         app.root_widget
             .draw_overlay(&mut tilo_ui_base::draw::DrawCtx::new(
                 scene,
@@ -230,7 +229,7 @@ fn draw_frame_content_owning(
                 &app.theme,
                 app.presence_ctx.draw_env(),
             ));
-    }
+    });
     painted(scene, "an overlay of the app's widgets", &mut drawn);
     // Pointing at what a report is about covers the whole window, over every
     // layer: it is what the pointer and the keys reach until it is done.
