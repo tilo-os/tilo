@@ -126,8 +126,8 @@ pub struct ReadingProps {
     /// The passage the reader selected: carries the block, its first and last character.
     #[component(event(value = Vec<i64>))]
     pub selected: Event,
-    /// The first block the page shows, and the character it starts at, each time the page
-    /// changes: where a bookmark made now is kept.
+    /// The reading anchor as block and character, followed by its character offset in the
+    /// section and the section length. A paragraph break counts as one character.
     #[component(event(value = Vec<i64>))]
     pub showing: Event,
 }
@@ -189,6 +189,8 @@ struct Laid {
     width: f32,
     height: f32,
     layout: ChapterLayout,
+    // Character offsets in source order, with the section length at the end.
+    starts: Vec<usize>,
     frontispiece: bool,
 }
 
@@ -410,8 +412,21 @@ impl Reading {
                 }
             }
         }
+        // Count source characters once when laying out the section. A scroll
+        // through a long chapter can report a different line on every frame.
+        let mut starts = Vec::with_capacity(blocks.len() + 1);
+        let mut length = 0;
+        if let Some(text) = &self.text {
+            for block in &text.blocks {
+                length += usize::from(!starts.is_empty());
+                starts.push(length);
+                length += block.text.chars().count();
+            }
+        }
+        starts.push(length);
         self.reflow = true;
         self.laid = Some(Laid {
+            starts,
             frontispiece,
             key,
             width: w,
@@ -521,11 +536,15 @@ impl Reading {
             return;
         }
         self.focused = self.anchor;
-        if !self.showing.is_none() {
-            self.showing.fire(Some(Value::List(vec![
-                Value::Int(i64::try_from(block).unwrap_or(0)),
-                Value::Int(i64::try_from(character).unwrap_or(0)),
-            ])));
+        if !self.showing.is_none()
+            && let Some(laid) = &self.laid
+        {
+            let length = laid.starts.last().copied().unwrap_or_default();
+            let start = laid.starts.get(block).copied().unwrap_or_default();
+            let offset = start.saturating_add(character).min(length);
+            let position = [block, character, offset, length]
+                .map(|n| Value::Int(i64::try_from(n).unwrap_or(i64::MAX)));
+            self.showing.fire(Some(Value::List(position.into())));
         }
     }
 
@@ -1208,7 +1227,7 @@ impl Described for Reading {
         let changed = self.section.zip(section).filter(|(old, new)| old != new);
         self.section = section;
         if self.text.is_none() {
-            if let [block, character] = resume.as_slice() {
+            if let [block, character, ..] = resume.as_slice() {
                 self.anchor = usize::try_from(*block)
                     .ok()
                     .zip(usize::try_from(*character).ok());
@@ -1729,6 +1748,40 @@ mod tests {
     }
 
     #[test]
+    fn a_passages_position_counts_unicode_characters_in_every_layout() {
+        for mode in [
+            ReadingMode::Paged,
+            ReadingMode::TwoUp,
+            ReadingMode::Continuous,
+        ] {
+            let (mut reading, queue) = reader("Été 🌊", None);
+            reading.mode = mode;
+            reading.text.as_mut().unwrap().blocks.push(WireBlock {
+                kind: "paragraph".to_owned(),
+                text: "海の色".to_owned(),
+                ..WireBlock::default()
+            });
+            reading.showing = Event::View(Intent::new(&queue, "r", "showing"));
+            reading.reveal = Some((1, 2));
+            lay_out(&mut reading, 800.0, 480.0).unwrap();
+            let showing = queue
+                .take()
+                .into_iter()
+                .find(|e| e.event == "showing")
+                .unwrap();
+            assert_eq!(
+                showing.value,
+                Some(Value::List(vec![
+                    Value::Int(1),
+                    Value::Int(2),
+                    Value::Int(8),
+                    Value::Int(9),
+                ]))
+            );
+        }
+    }
+
+    #[test]
     fn a_passage_inside_a_long_paragraph_survives_reflow_and_reopening() {
         let (mut phone, queue) = reader(&long_text(), None);
         phone.showing = Event::View(Intent::new(&queue, "r", "showing"));
@@ -1743,10 +1796,21 @@ mod tests {
         let Some(Value::List(position)) = &here.value else {
             panic!("no reading position")
         };
-        let [Value::Int(0), Value::Int(character)] = position.as_slice() else {
+        let [
+            Value::Int(0),
+            Value::Int(character),
+            Value::Int(offset),
+            Value::Int(length),
+        ] = position.as_slice()
+        else {
             panic!("expected a character within the first paragraph")
         };
         assert!(*character > 0);
+        assert_eq!(offset, character);
+        assert_eq!(
+            usize::try_from(*length).unwrap(),
+            long_text().chars().count()
+        );
         let mut desk = Reading::from_props(
             "r",
             ReadingProps {

@@ -7327,7 +7327,7 @@
         },
         {
           "name": "showing",
-          "doc": "The first block the page shows, and the character it starts at, each time the page changes: where a bookmark made now is kept.",
+          "doc": "The reading anchor as block and character, followed by its character offset in the section and the section length. A paragraph break counts as one character.",
           "value": {
             "list": "int"
           }
