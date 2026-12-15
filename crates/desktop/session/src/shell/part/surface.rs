@@ -100,6 +100,10 @@ impl ShellSurface for ShellPart {
         self.host.widgets.accepts_pointer(x, y)
     }
 
+    fn accepts_over_windows(&self, x: f64, y: f64) -> bool {
+        !self.hidden() && self.host.widgets.banner_at(x, y)
+    }
+
     fn pointer_motion(&mut self, x: f64, y: f64) {
         self.pointer = (x, y);
         self.host.widgets.pointer_motion(x, y);
@@ -309,6 +313,11 @@ impl ShellSurface for ShellPart {
             SwitcherKey::Commit => self.ask("commit-switcher", &[]),
             SwitcherKey::Close => {
                 let up = self.origin.borrow().link.surface();
+                // On a notice, Escape is the view's Back to notifications.
+                // Only an Escape it leaves over puts the centre away.
+                if up == "centre" && self.host.widgets.key_input(key) {
+                    return;
+                }
                 self.ask("close-surface", &[("part", up.into())]);
             }
         }

@@ -2839,6 +2839,166 @@ fn a_person_row_opens_to_their_changes_and_join_keeps_its_place() {
     );
 }
 
+fn background_question(
+    part: &ShellPart,
+) -> tilo_action_services::workspace_invocations::Invocation {
+    use tilo_action_services::workspace_invocations::{Invocation, InvocationStatus};
+    use tilo_actions::remote::asked::{Asked, AskedBy, AskedFacts, Offer, RecordRef};
+
+    let person = match part.host.instance.host().expect("the shell runs").viewer() {
+        tilo_actions::Actor::Member(tilo_actions::MemberId::Person(person)) => person.to_string(),
+        other => panic!("the shell looks as its person, not {other:?}"),
+    };
+    let asked = Asked {
+        record: RecordRef {
+            workspace: "w1".to_owned(),
+            record: "3".to_owned(),
+            device: None,
+        },
+        workspace: "w1".to_owned(),
+        workspace_name: "Home".to_owned(),
+        app: "tilo.session.asks".to_owned(),
+        action: "tilo.session.asks#answer".to_owned(),
+        asked_at_ms: 1,
+        pressed: None,
+        offers: vec![Offer::Approve, Offer::Decline],
+        facts: AskedFacts {
+            name: "Connect to the workspace".to_owned(),
+            ..AskedFacts::by(AskedBy::Program {
+                name: "Field notes".to_owned(),
+                app_id: None,
+            })
+        },
+    };
+    Invocation {
+        id: Some("3".to_owned()),
+        status: InvocationStatus::Waiting,
+        started_ms: 1,
+        person: Some(person),
+        asked: Some(Box::new(asked)),
+        ..Default::default()
+    }
+}
+
+/// A background program has no window on this display. Its choice stands over the open app,
+/// but the app keeps the rest of its well. Removing the question returns that exact point.
+#[test]
+fn a_background_question_paints_and_accepts_a_press_over_an_open_window() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link, wells) = showing_one_window();
+    super::tests_support::publish_windows(
+        &link,
+        &serde_json::json!([super::tests_support::window(
+            "p1",
+            "Terminal",
+            "so.tilo.terminal",
+            "s1"
+        )]),
+    );
+    let publish = |items: serde_json::Value| {
+        link.publish_reading(
+            tilolang_tilo::runtime::foreign::LISTING,
+            "tilo.invocations#Invocation",
+            serde_json::json!({ "items": items }),
+        );
+    };
+    publish(serde_json::json!([background_question(&part)]));
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    let well = wells.well("p1").expect("the terminal has a well");
+    let (x, y, w, h) = part.control_bounds("Don't allow").expect("decline");
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    assert!(
+        well.contains((x, y)),
+        "the answer overlaps the app: {well:?}"
+    );
+    assert!(part.below_windows(), "the application is still usable");
+    assert!(part.layers().iter().any(|layer| {
+        let ((lx, ly), (lw, lh)) = (layer.location, layer.size);
+        layer.over_windows
+            && (f64::from(lx)..f64::from(lx + lw)).contains(&x)
+            && (f64::from(ly)..f64::from(ly + lh)).contains(&y)
+    }));
+    assert!(part.accepts_over_windows(x, y));
+    assert!(!part.accepts_over_windows(well.x0 + 12.0, y));
+    part.pressed_elsewhere(well.x0 + 12.0, y);
+    // Giving up focus can draw immediately, before the next display poll.
+    assert!(part.accepts_over_windows(x, y));
+    part.prepare_frame();
+    assert!(part.accepts_over_windows(x, y));
+    click(&mut part, "Don't allow");
+    let answers = link.take_answers();
+    let [(_, address, args)] = answers.as_slice() else {
+        panic!("the press must answer once: {answers:?}");
+    };
+    assert_eq!(address.action, "resolve");
+    assert_eq!(address.resource, "3");
+    assert_eq!(args.get("resolution"), Some(&serde_json::json!("decline")));
+    publish(serde_json::json!([]));
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    assert!(!part.accepts_over_windows(x, y));
+}
+
+/// A timer expires without any pointer motion. The patch that removes its banner
+/// can draw before the display poll, and must leave the waiting question above the app.
+#[test]
+fn a_background_question_stays_raised_when_the_notice_beside_it_expires() {
+    use tilo_device_surfaces::notifications::{NotificationsView, view::Notice};
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link, _wells) = showing_one_window();
+    let reminder = |up: bool| {
+        let reading = NotificationsView {
+            count: 1,
+            notices: vec![Notice {
+                number: 4,
+                title: "Timer finished".into(),
+                from: "Clocks".into(),
+                kind: "info".into(),
+                ..Notice::default()
+            }],
+            banner: up.then_some(4),
+            banners: if up { vec![4] } else { Vec::new() },
+            ..NotificationsView::default()
+        };
+        link.publish_reading(
+            "session:notifications",
+            "so.tilo.device#Notifications",
+            tilo_service::reading(&reading),
+        );
+    };
+    reminder(true);
+    for _ in 0..4 {
+        part.prepare_frame();
+    }
+    link.publish_reading(
+        tilolang_tilo::runtime::foreign::LISTING,
+        "tilo.invocations#Invocation",
+        serde_json::json!({ "items": [background_question(&part)] }),
+    );
+    for _ in 0..6 {
+        part.prepare_frame();
+    }
+    let (x, y, w, h) = part.control_bounds("Don't allow").expect("decline");
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    let raised = |part: &ShellPart| part.layers().iter().filter(|l| l.over_windows).count();
+    let both = raised(&part);
+    assert!(both >= 2 && part.accepts_over_windows(x, y));
+    reminder(false);
+    for _ in 0..6 {
+        part.prepare_frame();
+        assert!(
+            part.accepts_over_windows(x, y),
+            "the card still takes input"
+        );
+        assert!(raised(&part) > 0, "the card stayed over the window");
+    }
+    assert_eq!(raised(&part) + 1, both, "only the timed notice left");
+}
+
 /// A question a press in a window asked stands over that window: the part covers the windows
 /// while it is up, so its card is never drawn under the window it asks about, and goes back
 /// under them once it is answered.

@@ -992,6 +992,69 @@ fn surfaces_draw_above_windows_and_take_the_pointer_over_them() {
     assert!(client.seen.buttons.is_empty());
 }
 
+/// The shell is behind the client. A card and a decorative layer both rise
+/// over the client, but only the card can take its local press.
+#[test]
+fn a_banner_above_a_window_takes_only_its_own_press() {
+    struct Desktop(Square, Square);
+
+    impl ShellSurface for Desktop {
+        fn layers(&self) -> Vec<SurfaceLayer> {
+            let mut layers = self.0.layers();
+            layers.extend(self.1.layers());
+            for layer in &mut layers {
+                layer.over_windows = true;
+            }
+            layers
+        }
+
+        fn below_windows(&self) -> bool {
+            true
+        }
+
+        fn accepts_pointer(&self, _x: f64, _y: f64) -> bool {
+            true
+        }
+
+        fn accepts_over_windows(&self, x: f64, y: f64) -> bool {
+            self.0.accepts_pointer(x, y)
+        }
+
+        fn pointer_motion(&mut self, x: f64, y: f64) {
+            self.0.pointer_motion(x, y);
+        }
+
+        fn pointer_button(&mut self, button: u32, pressed: bool) {
+            self.0.pointer_button(button, pressed);
+        }
+    }
+
+    let mut compositor = headless(Box::new(StackPolicy));
+    let log = Rc::new(RefCell::new(HostLog::default()));
+    let card = Square::new((300, 220, 40, 40), [0, 255, 0, 255], Rc::clone(&log));
+    let readout = Square::new((240, 220, 40, 40), [0, 0, 255, 255], Rc::clone(&log));
+    compositor.add_surface(Rc::new(RefCell::new(Desktop(card, readout))));
+    let mut client = mapped_client(&mut compositor, "writing", (200, 100), [255, 0, 0, 255]);
+
+    assert_eq!(shown(&mut compositor, 320, 240), Some([0, 255, 0, 255]));
+    assert_eq!(shown(&mut compositor, 260, 240), Some([0, 0, 255, 255]));
+    assert_eq!(shown(&mut compositor, 290, 240), Some([255, 0, 0, 255]));
+    click(&mut compositor, 320.0, 240.0);
+    assert_eq!(log.borrow().buttons, [(BTN_LEFT, true), (BTN_LEFT, false)]);
+    click(&mut compositor, 260.0, 240.0);
+    click(&mut compositor, 290.0, 240.0);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.buttons.len() >= 4
+    });
+    assert_eq!(client.seen.buttons.len(), 4);
+    assert_eq!(log.borrow().buttons.len(), 2);
+
+    compositor.lock_now().expect("lock");
+    assert_eq!(shown(&mut compositor, 320, 240), Some(BACKGROUND));
+    click(&mut compositor, 320.0, 240.0);
+    assert_eq!(log.borrow().buttons.len(), 2, "the lock keeps the press");
+}
+
 #[test]
 fn a_surface_apps_drag_carries_its_icon_under_the_pointer() {
     let mut compositor = headless(Box::new(StackPolicy));

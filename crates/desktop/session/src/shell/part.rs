@@ -1137,6 +1137,7 @@ impl ShellPart {
         let Some((name, (x, y, width, output_height))) = self.output.clone() else {
             return;
         };
+        self.host.widgets.lift_banners(!self.cover.over());
         let scale = self.output_scale;
         if self.fullscreen.contains(&name) && !self.cover.over() {
             // Nothing of the part stands there: the smallest placement keeps its layout cheap,
@@ -2056,6 +2057,9 @@ impl ShellPart {
         }
         let up = self.origin.borrow().link.surface();
         if matches!(up.as_str(), "" | "none") {
+            return None;
+        }
+        if up == "centre" && (self.hidden() || self.sheet_elsewhere()) {
             return None;
         }
         if up == "switcher" && matches!(key.keysym, XKB_ALT_L | 0xffea) && !key.pressed {

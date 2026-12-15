@@ -175,6 +175,15 @@ fn whole_pixels(bounds: vello::kurbo::Rect, size: (u32, u32)) -> Option<((i32, i
     (rect.1.0 > 0 && rect.1.1 > 0).then_some(rect)
 }
 
+/// A tree is drawn on one side of the windows, except for a desktop that
+/// lifts its banner cards above them while the rest stays behind.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WindowOrder {
+    Above,
+    Below,
+    BannersAbove,
+}
+
 /// One widget tree shown on a rectangle of the desktop.
 pub struct WidgetSurface {
     host: Driver,
@@ -188,7 +197,7 @@ pub struct WidgetSurface {
     lifted: Vec<LiftedLayer>,
     /// Moves whenever the layer may show pixels of another frame entirely.
     generation: u64,
-    below: bool,
+    order: WindowOrder,
     /// Set by the tree while keys should come to it rather than to the
     /// focused window (an open menu or field).
     keyboard: Option<Rc<dyn Fn() -> bool>>,
@@ -289,7 +298,11 @@ impl WidgetSurface {
             whole: Some("a target nothing was drawn on"),
             lifted: Vec::new(),
             generation: 0,
-            below,
+            order: if below {
+                WindowOrder::Below
+            } else {
+                WindowOrder::Above
+            },
             keyboard: None,
             held: None,
             backdrops: Vec::new(),
@@ -425,7 +438,25 @@ impl WidgetSurface {
                 .filter_map(|(slot, image)| Some((slot, image.clone()?)))
                 .collect(),
         );
-        work(&mut self.host)
+        // An incoming view patch or input can draw a complete frame before the
+        // compositor's next poll. All three paths must lift the same cards.
+        if self.order == WindowOrder::BannersAbove {
+            tilo_ui_base::lift::with_banners_over_windows(|| work(&mut self.host))
+        } else {
+            work(&mut self.host)
+        }
+    }
+
+    /// A shell raised over the windows draws its banners in their ordinary order,
+    /// behind its own menus. Only a shell under the windows needs to lift them.
+    pub(crate) fn lift_banners(&mut self, lift: bool) {
+        if self.below_windows() {
+            self.order = if lift {
+                WindowOrder::BannersAbove
+            } else {
+                WindowOrder::Below
+            };
+        }
     }
 
     /// Cover every output, following them as they come and go: chrome
@@ -673,11 +704,28 @@ impl WidgetSurface {
         )
     }
 
+    /// The same clipped, transformed cards that left the shell's last frame.
+    /// Their shadows let a press through to the window underneath.
+    pub(crate) fn banner_at(&self, x: f64, y: f64) -> bool {
+        let point = self.local(x, y);
+        // The compositor clips the layer to this output. The edge of an arriving
+        // banner outside it cannot take a point on a neighbouring display.
+        let (width, height) = self.frames.size();
+        if !(0.0..f64::from(width)).contains(&point.0)
+            || !(0.0..f64::from(height)).contains(&point.1)
+        {
+            return false;
+        }
+        self.host.lifted().iter().any(|layer| {
+            layer.pose.opacity > 0.0 && layer.pointer.is_some_and(|rect| rect.contains(point))
+        })
+    }
+
     /// Give the keyboard up: no widget of the tree holds it. What a host asks
     /// of a field it drew when the person went elsewhere (a press in another
     /// surface, a window brought forward), so the field stops taking keys.
     pub fn clear_focus(&mut self) {
-        self.host.clear_focus();
+        self.with_reports(Driver::clear_focus);
         self.owe();
     }
 
@@ -820,9 +868,9 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
         _look: &mut tilo_session_core::surfaces::Look<'_>,
     ) -> Result<tilo_ui_base::host_operation::ResourceOperationStart, ui::tilo_actions::ApiError>
     {
-        let started = self
-            .host
-            .invoke_published(&address.resource, &address.action, arguments);
+        let started = self.with_reports(|host| {
+            host.invoke_published(&address.resource, &address.action, arguments)
+        });
         self.revision = self.revision.wrapping_add(1);
         self.owe();
         started
@@ -841,7 +889,7 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
         target: ui::accesskit::NodeId,
         action: &tilo_ui_base::a11y::Action,
     ) -> bool {
-        let acted = self.host.perform_a11y_action(target, action).is_ok();
+        let acted = self.with_reports(|host| host.perform_a11y_action(target, action).is_ok());
         self.revision = self.revision.wrapping_add(1);
         self.owe();
         acted
@@ -1013,8 +1061,7 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
     /// window bar's pill — activated as assistive technology activates it.
     fn press(&mut self, name: &str) -> Result<(), String> {
         if let Err(named) = self
-            .host
-            .perform_named(name, &tilo_ui_base::a11y::Action::Activate)
+            .with_reports(|host| host.perform_named(name, &tilo_ui_base::a11y::Action::Activate))
         {
             // A control of an app the tree shows as its own, by the id it
             // names it with, else an element of the accessibility tree.
@@ -1043,8 +1090,9 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
                     // Nothing of that name stands on the layer: the tree's own refusal says so.
                     return Err(named);
                 };
-                self.host
-                    .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)?;
+                self.with_reports(|host| {
+                    host.perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
+                })?;
             }
         }
         self.owe();
@@ -1072,8 +1120,9 @@ impl tilo_session_core::surfaces::Published for WidgetSurface {
             .find(|(_, node)| inside(node))
             .map(|(node, _)| node)
             .ok_or_else(|| format!("no control named {name} stands there"))?;
-        self.host
-            .perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)?;
+        self.with_reports(|host| {
+            host.perform_a11y_action(node, &tilo_ui_base::a11y::Action::Activate)
+        })?;
         self.owe();
         Ok(())
     }
@@ -1123,7 +1172,7 @@ impl ShellSurface for WidgetSurface {
     }
 
     fn below_windows(&self) -> bool {
-        self.below
+        self.order != WindowOrder::Above
     }
 
     fn backdrops(&self) -> Vec<tilo_session_core::surface::BackdropRequest> {
@@ -1174,7 +1223,7 @@ impl ShellSurface for WidgetSurface {
         if lx < 0.0 || ly < 0.0 {
             return false;
         }
-        if self.below {
+        if self.below_windows() {
             // The desktop under the windows takes the pointer wherever the
             // compositor offers it: there is nothing beneath it.
             let (width, height) = self.frames.size();

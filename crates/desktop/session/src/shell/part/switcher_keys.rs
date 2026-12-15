@@ -259,6 +259,51 @@ fn a_key_is_the_shells_only_where_a_surface_answers_it() {
 }
 
 #[test]
+fn escape_on_a_notice_runs_its_back_action_then_closes_only_the_list() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut part, link) = part_with(reading_with_windows().showing("centre"));
+    for (reading, resource, action) in [
+        (Some(1), "session:notifications", "close-reading"),
+        (None, OVERLAYS, "close-surface"),
+    ] {
+        link.publish_reading(
+            "session:notifications",
+            "so.tilo.device#Notifications",
+            serde_json::json!({
+                "count": 0, "reading": reading, "banners": [], "undo": false,
+                "notices": [{
+                    "number": 1, "title": "Tea is ready", "body": "Steeped four minutes",
+                    "from": "Clocks", "kind": "info", "seen": true, "preview": true,
+                    "actions": [], "age_seconds": 0
+                }]
+            }),
+        );
+        for _ in 0..8 {
+            part.prepare_frame();
+        }
+        assert_eq!(
+            part.control_bounds("Back to notifications").is_some(),
+            reading.is_some()
+        );
+        link.asked.borrow_mut().clear();
+        let key = escape();
+        assert_eq!(part.claim_key(&key, true, false), KeyClaim::Pass);
+        assert_eq!(part.claim_key(&key, false, false), KeyClaim::Take);
+        part.key(&key);
+        part.key(&let_go(key));
+        for _ in 0..8 {
+            part.prepare_frame();
+        }
+        let mut asked = Vec::new();
+        link.serve(|ask| {
+            asked.push((ask.resource.clone(), ask.action.clone()));
+            Ok(())
+        });
+        assert_eq!(asked, [(resource.to_owned(), action.to_owned())]);
+    }
+}
+
+#[test]
 fn a_surface_up_makes_the_part_cover_the_outputs() {
     let mut reading = super::tests_support::reading_with_windows();
     "launcher".clone_into(&mut reading.here);

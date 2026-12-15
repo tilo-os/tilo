@@ -797,6 +797,14 @@ impl SessionKeys {
             self.waiting_took.set(true);
             return KeyClaim::Take;
         }
+        // Escape goes to the centre's own view first: on a notice it
+        // means Back. A popup over the centre still closes before either.
+        if press.bare == Key::Named(NamedKey::Escape)
+            && self.overlays.here() == tilo_session_core::desktop::overlays::Overlay::Centre
+            && matches!(self.overlays.escape(), None | Some(Part::Centre))
+        {
+            return KeyClaim::Pass;
+        }
         if self.closes_the_top_surface(press).is_some() || self.closes_the_shell_surface(press) {
             return KeyClaim::Take;
         }

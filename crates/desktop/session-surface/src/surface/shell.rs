@@ -757,7 +757,7 @@ pub struct SurfaceLayer {
     pub pose: super::LayerPose,
     /// This layer stands over the windows even when its surface is drawn under them
     /// ([`ShellSurface::below_windows`]): other people's pointers over the window each is on.
-    /// It takes no input there; a press on it is the window's.
+    /// Only a region the shell expressly claims takes input there.
     pub over_windows: bool,
 }
 
@@ -852,6 +852,12 @@ pub trait ShellSurface {
     /// Whether the pointer at this logical point belongs to this surface rather than to what lies
     /// beneath it.
     fn accepts_pointer(&self, x: f64, y: f64) -> bool;
+
+    /// A surface below the windows may lift an interactive banner above them.
+    /// A decorative layer, such as another person's pointer, never takes input.
+    fn accepts_over_windows(&self, _x: f64, _y: f64) -> bool {
+        false
+    }
 
     /// The pointer moved to this logical point over the surface.
     fn pointer_motion(&mut self, x: f64, y: f64);
@@ -1129,6 +1135,7 @@ impl<T: ShellSurface + ?Sized> ShellSurface for Rc<RefCell<T>> {
         drawn_over_lock() -> bool;
         withholds_captures() -> bool;
         accepts_pointer(x: f64, y: f64) -> bool;
+        accepts_over_windows(x: f64, y: f64) -> bool;
         takes_fingers(x: f64, y: f64) -> bool;
         wants_keyboard() -> bool;
         text_input() -> Option<SurfaceTextInput>;

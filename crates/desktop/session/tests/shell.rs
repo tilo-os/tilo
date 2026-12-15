@@ -2741,6 +2741,54 @@ fn moving_a_window_to_a_strip_from_the_overview_carries_it_there() {
     );
 }
 
+/// The session sees Escape before the shell does. It must run the same Back
+/// as the button on the notice before it closes the centre itself.
+#[test]
+fn escape_returns_to_the_notification_list_before_closing_the_centre() {
+    const SUPER_A: &[u32] = &[125, 30];
+    const BACK: &str = "Back to notifications";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session();
+    until(&mut session, |session| says(session, &time(session).clock));
+    session.notices().post(
+        tilo_notifications_service::centre::Notification::new(
+            "Tea is ready",
+            "Steeped four minutes",
+        )
+        .with_app_name("Clocks"),
+    );
+    until(&mut session, |session| centre(session).notices.len() == 1);
+    let in_list = |session: &mut Session| {
+        here(session) == "centre"
+            && session.shell_control("Dismiss").is_some()
+            && session.shell_control(BACK).is_none()
+            && session.read("session:notifications").unwrap()["reading"].is_null()
+    };
+    crate::common::helpers::chord(&mut session, SUPER_A);
+    until(&mut session, in_list);
+    press(&mut session, "Tea is ready");
+    until(&mut session, |session| {
+        session.shell_control(BACK).is_some()
+            && session.read("session:notifications").unwrap()["reading"].is_number()
+    });
+    crate::common::key(&mut session, crate::common::KEY_ESCAPE);
+    until(&mut session, in_list);
+    crate::common::key(&mut session, crate::common::KEY_ESCAPE);
+    until(&mut session, |session| here(session) == "none");
+    crate::common::helpers::chord(&mut session, SUPER_A);
+    until(&mut session, in_list);
+    assert_eq!(
+        centre(&session).notices.len(),
+        1,
+        "the notice is still kept"
+    );
+    assert!(
+        session.shell_refusals().is_empty(),
+        "{:?}",
+        session.shell_refusals()
+    );
+}
+
 /// The centre's Undo brings back what a Clear all took, through the centre's `undo-clear`: the
 /// notices return and the cleared band goes.
 #[test]

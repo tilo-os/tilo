@@ -1028,7 +1028,11 @@ impl State {
         // The last surface draws on top, so it is asked first.
         let under = |below: bool| {
             self.surfaces.iter().rposition(|surface| {
-                surface.below_windows() == below && surface.accepts_pointer(point.x, point.y)
+                if surface.below_windows() == below {
+                    surface.accepts_pointer(point.x, point.y)
+                } else {
+                    !below && surface.accepts_over_windows(point.x, point.y)
+                }
             })
         };
         under(false).or_else(|| {
