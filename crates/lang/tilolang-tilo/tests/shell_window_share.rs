@@ -181,6 +181,8 @@ fn narrow_live_views_keep_an_independent_exit_and_require_a_new_watch_after_leav
     }]);
     sharing(&mut shell, &share);
     assert!(well(&shell));
+    assert!(has_item(&shell, "Fill the strip"));
+    assert!(!shell.shows("Maximize"));
     shell.press("Leave live view");
     asked(&shell, "unwatch");
     share["watching"] = json!([]);
@@ -306,6 +308,7 @@ fn a_small_window_can_close_find_without_stopping_a_share() {
 #[test]
 fn a_read_only_page_can_be_stopped_while_waiting_and_never_offers_control() {
     let mut shell = desk(false, "live", (1280, 800));
+    assert!(shell.shows("Maximize"));
     assert!(has_item(&shell, "Search this window"));
     assert!(has_item(&shell, "History of this window"));
     assert!(has_item(&shell, "Back in this window"));

@@ -433,11 +433,10 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
             person_menu()
         }
     } else if part.kind == .status {
-        // One cluster, so its controls stand a cluster gap apart and never the tightest: a bar
-        // control's press target is wider than its face (a finger's, and a mouse's), and two of
-        // them at the tightest gap would share the press between them. What the device does not
-        // publish is not drawn at all, so no gap stands for a control that is not there.
-        row(gap: .related, align: .center) {
+        // Sharing adds a way to stop beside the clock. Keep the compact bar's
+        // usual spacing here too so both the bell and the person's full touch
+        // target fit at the edge. Wider bars leave the cluster more room.
+        row(gap: if compact and sharing { .tight } else { .related }, align: .center) {
             // What is live now — a video playing, a timer running — by its own view, on every
             // bar, compact or not: it is what a glance at the bar is for while it lasts.
             live_pill(compact: compact, wide: wide)

@@ -889,12 +889,16 @@ fn bar_anchor(at: List<Int>) -> Text {
 /// the session's, so a press and an agent change the shell the same way, and none of them ever
 /// asks for a bar of its own.
 view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, compact: Bool) {
-    // The frame keeps the room for three controls at the bar's trailing end: the window's menu,
-    // the way bigger, and the close. A narrow window keeps the live controls as icons.
-    // Read the window's class at its strip. This view's own slot is one control wide.
+    // The frame keeps three places. On a compact page keep Share or Leave beside
+    // the window menu and Close. The menu already offers Fill the strip or Restore.
+    // When a field replaces the menu, keep the separate sizing button.
+    let current = shown_window_of(shown)
+    let size_in_menu = if let w = current {
+        compact and w.as_page and (w.elsewhere or w.bar_field == "")
+    } else { false }
     row(gap: .tight, align: .center) {
         if let p = shown {
-            if let w = shown_window(p) {
+            if let w = current {
                 // What the window's bar holds open, when its app or the person asked for it: the
                 // name field, the location the app edits, or — shown where the tabs stand — the
                 // window's search. Each stands in the bar, and the session's own verbs act on it.
@@ -930,6 +934,8 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
                     on press: session.close(place: the_place(p.key))
                 }
             }
+        }
+        if shell.window_buttons != .frameless and not size_in_menu {
             if s.maximized {
                 ui.Button(
                     "Restore",
@@ -951,28 +957,8 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
                     on press: session.maximize_strip(strip: the_strip(s.key), on: true)
                 }
             }
-        } else if shell.window_buttons != .frameless {
-            if s.maximized {
-                ui.Button(
-                    "Restore",
-                    icon: .minimize_2,
-                    icon_only: true,
-                    role: .plain,
-                    size: .small,
-                ) {
-                    on press: session.maximize_strip(strip: the_strip(s.key), on: false)
-                }
-            } else {
-                ui.Button(
-                    "Maximize",
-                    icon: .maximize_2,
-                    icon_only: true,
-                    role: .plain,
-                    size: .small,
-                ) {
-                    on press: session.maximize_strip(strip: the_strip(s.key), on: true)
-                }
-            }
+        }
+        if shell.window_buttons != .frameless and shell.window_buttons != .macos {
             if let p = shown {
                 ui.Button("Close", icon: .x, icon_only: true, role: .plain, size: .small) {
                     on press: session.close(place: the_place(p.key))
