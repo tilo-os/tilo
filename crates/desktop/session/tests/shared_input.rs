@@ -531,26 +531,42 @@ fn button(device: &Device, pressed: bool) {
 
 const CHAT: &str = "so.tilo.chat";
 
-#[test]
-fn a_window_lifted_by_its_bar_crosses_with_the_pointer_and_lands_on_the_phone() {
-    // Both devices can run the Chat window of the workspace.
-    let (site, _ada, laptop, phone) =
-        crate::common::people::two_devices_of_one_person_running(&[CHAT]);
-    // A copy can already be listed while the host is admitting this device.
-    // Let the invitation bring the workspace forward and confirm the join
-    // before starting Chat on the execution that will carry the drag.
+/// Join once as Ada. Her phone gets the workspace from her list, as it
+/// does when she opens a workspace she already joined on the laptop.
+fn chat_on_both_devices() -> (crate::common::people::Site, Device, Device) {
+    use crate::common::people::{Person, Site, hold_packages, show};
+    use tilo_server_protocol::workspaces::Role;
+
+    hold_packages(&[]);
+    let ada = Person::new("Ada");
+    let site = Site::start(&ada, "Studio");
+    let mut laptop = ada.device("Ada's laptop");
+    let mut phone = ada.device("Ada's phone");
+    for device in [&laptop, &phone] {
+        crate::common::dev_apps::install_named(&device.store(), &[CHAT]);
+    }
+    laptop.join(&site.invite(ada.public, Role::Editor));
+    laptop.wait_holding(&site.workspace);
+    laptop.wait_showing(&site.workspace);
     let joined = tilo_session_core::desktop::i18n::t_args(
         "session-joined-workspace",
         &[("name", site.name.clone().into())],
     );
-    for device in [&laptop, &phone] {
-        device.wait_showing(&site.workspace);
-        waited("the workspace confirming admission", &[device], || {
-            device.state()["state"]["notifications"]
-                .as_array()
-                .is_some_and(|notices| notices.iter().any(|notice| notice["title"] == joined))
-        });
-    }
+    waited("the workspace confirming admission", &[&laptop], || {
+        laptop.state()["state"]["notifications"]
+            .as_array()
+            .is_some_and(|notices| notices.iter().any(|notice| notice["title"] == joined))
+    });
+    phone.start();
+    phone.wait_holding(&site.workspace);
+    show(&phone, &site);
+    phone.wait_showing(&site.workspace);
+    (site, laptop, phone)
+}
+
+#[test]
+fn a_window_lifted_by_its_bar_crosses_with_the_pointer_and_lands_on_the_phone() {
+    let (site, laptop, phone) = chat_on_both_devices();
     let beside = Beside::arranged(&laptop, &phone);
     laptop.open(CHAT);
     laptop.wait_for_window(CHAT);
