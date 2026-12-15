@@ -7968,7 +7968,7 @@ egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-
 run = "bash os/image/compile.sh /target/os/x86_64/compiled-release"
 needs = ["font-seed", "test-assets", "os-chromium-x86_64"]
 image = { check = "os-builder-x86_64", path = "/target/os/x86_64/builder/builder-base/oci" }
-env = { TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/x86_64/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+env = { TILO_BOOT_GREETER = "apart", TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/x86_64/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
 outputs = ["/target/os/x86_64/compiled-release/**"]
 timeout_secs = 10800
@@ -7988,6 +7988,27 @@ requires = ["arch=x86_64"]
 outputs = ["/target/os/x86_64/compiled-dev/**"]
 timeout_secs = 10800
 default = false
+
+[[check]]
+name = "os-compile-boot-release-{arch}"
+# The initramfs resolves its own features and uses fat LTO. Keep the exact
+# same symbol trimming and hardening checks as the standalone release build.
+egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+run = """
+out=/target/os/{arch}/boot-release
+bash os/image/compile.sh --boot "$out" &&
+  os/scripts/trim-symbols.sh "$out" &&
+  os/scripts/verify-elf-hardening.sh "$out"
+"""
+needs = ["font-seed", "test-assets"]
+image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
+env = { TILO_RUST_LTO = "thin", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+requires = ["arch={arch}"]
+outputs = ["/target/os/{arch}/boot-release/tilo-greeter-boot"]
+timeout_secs = 5400
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-compile-boot-x86_64"
@@ -8105,11 +8126,15 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-compiled-image-release-{arch}"
-run = "bash os/image/compile.sh --image /target/os/{arch}/compiled-release /target/os/{arch}/compiled-release-image"
-# It packs what its need compiled for the architecture its name gives; the node only copies files,
-# so one result stands on both.
+# Join the two native builds only when packing the system programs. The
+# payload and desktop programs have no dependency on the early greeter.
+run = """
+out=/target/os/{arch}/compiled-release-image
+bash os/image/compile.sh --image /target/os/{arch}/compiled-release "$out" &&
+  cp -a /target/os/{arch}/boot-release/tilo-greeter-boot "$out/"
+"""
 requires = ["arch={arch}"]
-needs = ["os-compile-release-{arch}"]
+needs = ["os-compile-release-{arch}", "os-compile-boot-release-{arch}"]
 outputs = ["/target/os/{arch}/compiled-release-image/**"]
 cache = false
 default = false
@@ -8330,7 +8355,7 @@ egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-
 run = "bash os/image/compile.sh /target/os/aarch64/compiled-release"
 needs = ["test-assets", "os-chromium-aarch64"]
 image = { check = "os-builder-aarch64", path = "/target/os/aarch64/builder/builder-base/oci" }
-env = { TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/aarch64/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
+env = { TILO_BOOT_GREETER = "apart", TILO_RUST_LTO = "thin", TILO_RUST_DEBUGINFO = "0", TILO_WITH_BROWSER = "1", TILO_CHROMIUM_ENGINE = "/target/os/aarch64/chromium", TILO_CARGO_BUILD_JOBS = "8", TILO_TEST_ASSET_SEED = "/target/test-assets" }
 requires = ["arch=arm64"]
 outputs = ["/target/os/aarch64/compiled-release/**"]
 timeout_secs = 10800

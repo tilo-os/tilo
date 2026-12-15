@@ -230,20 +230,28 @@ For each of x86_64 and aarch64
 
   base + frozen RPMs
     ├── packages → kernel → system → trust ──────────────────────┐
-    └── builder → compile ┬── apps and runtimes → payload ──────┤
-                          ├── system components ────────────────┤
-                          │                               image layer
-                          │                                     │
-                          └── desktop programs ────────────→ compose
+    └── builder ┬── early-boot greeter ─────────────────────────┤
+                └── compile ┬── apps and runtimes → payload ────┤
+                            ├── system components ──────────────┤
+                            │                               image layer
+                            │                                   │
+                            └── desktop programs ──────────→ compose
                                                                 │
                                                         bootable OCI image
 ```
 
 [The compiler](../os/image/compile.sh) runs separately from image assembly.
 The builder provides the toolchain, and the assembler runs Podman to build
-layers. Neither helper image goes on the device. Release compilation uses thin
+layers. Neither helper image goes on the device. Most release programs use thin
 link-time optimization. The app packer reads the app portion of the compiled
 tree, so relinking a system program can leave the app package cache intact.
+
+The greeter inside the initial RAM filesystem has its own dependency set
+and uses full link-time optimization to keep it small. On t,
+`os-compile-boot-release-{arch}` builds it alongside the main compile.
+`os-compiled-image-release-{arch}` combines it with the system programs.
+The independent rebuild compiles both in sequence without the compiler cache.
+It must still produce the same image digest.
 
 [The layer builder](../os/image/build-layer.sh) records the files each stage
 adds or changes. Packages supply system libraries and utilities. The kernel
