@@ -1022,23 +1022,24 @@ fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
     let collection = lib.collections.any(g -> g.id == scope)
     let order = my_sort_by(lib, who)
     let hide = my_hide_finished(lib, who)
-    let shown = lib.books.filter(
-        b -> if collection {
-            b.groups.any(id -> id == scope)
-        } else if scope == "archive" {
-            archived(b, who)
-        } else if archived(b, who) {
-            false
-        } else if scope == "" {
-            not hide or not finished_by(b, who)
-        } else if scope == "unread" {
-            my_progress(b, who) == .none
+    let shown = if collection {
+        lib.books.filter(b -> b.groups.any(id -> id == scope))
+    } else if scope == "archive" {
+        lib.books.filter(b -> archived(b, who))
+    } else {
+        let active = lib.books.filter(b -> not archived(b, who))
+        if scope == "unread" {
+            active.filter(b -> my_progress(b, who) == .none)
         } else if scope == "reading" {
-            my_progress(b, who) != .none and not finished_by(b, who)
+            active.filter(b -> in_progress(b, who))
         } else if scope == "favorites" {
-            b.favorites.any(w -> w == who)
-        } else if scope == "finished" { finished_by(b, who) } else { false },
-    )
+            active.filter(b -> b.favorites.any(w -> w == who))
+        } else if scope == "finished" {
+            active.filter(b -> finished_by(b, who))
+        } else if hide {
+            active.filter(b -> not finished_by(b, who))
+        } else { active }
+    }
     if order == "author" {
         shown.sort_by(.author)
     } else if order == "added" {
@@ -1046,6 +1047,13 @@ fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
     } else if order == "recent" {
         shown.sort_by(b -> when_read(b, who), desc)
     } else { shown.sort_by(.title) }
+}
+
+fn in_progress(b: Book, who: Actor) -> Bool {
+    match my_progress(b, who) {
+        .some(held) => not held.finished,
+        .none => false,
+    }
 }
 
 /// Whether the person reading `b` finished it.
@@ -2081,15 +2089,10 @@ view library(lib: Library) {
         "My archive"
     } else if active_scope == "finished" { "Finished" } else { "All books" }
     let choosing = showing == 3 and group != .none
-    let books = if choosing { lib.books.sort_by(.title) } else { shelf(lib, invoker, active_scope) }
-    let resume = if active_scope == "" and books.len() > 1 {
-        books
-            .filter(
-                b -> my_progress(b, invoker) != .none and not finished_by(b, invoker),
-            )
-            .sort_by(b -> when_read(b, invoker), desc)
-            .first()
-    } else { .none }
+    let browsing = showing != 1 and showing != 2
+    let books: List<Book> = if not browsing {
+        []
+    } else if choosing { lib.books.sort_by(.title) } else { shelf(lib, invoker, active_scope) }
     let places = not lib.books.is_empty() or not lib.collections.is_empty()
     let destination = if active_scope == "" { "all" } else { active_scope }
     let target = group?.id ?? ""
@@ -2106,7 +2109,17 @@ view library(lib: Library) {
             } else { picked.contains(b.id) },
         )
     } else if selecting { books.filter(b -> picked.contains(b.id)) } else { [] }
-    let on_shelf = showing != 1 and showing != 2 and not choosing and not selecting
+    let on_shelf = browsing and not choosing and not selecting
+    let resume = if on_shelf and active_scope == "" and books.len() > 1 {
+        if my_sort_by(lib, invoker) == "recent" {
+            books.find(b -> in_progress(b, invoker))
+        } else {
+            books
+                .filter(b -> in_progress(b, invoker))
+                .sort_by(b -> when_read(b, invoker), desc)
+                .first()
+        }
+    } else { .none }
     ui.NavShell(
         content_kind: .grid,
         title: if choosing {
