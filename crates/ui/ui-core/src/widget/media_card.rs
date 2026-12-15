@@ -719,7 +719,7 @@ pub(super) fn paint_thumbnail(
     let radius = f64::from(ctx.theme.tokens.radii.detail);
     let (art, radius) = match aspect {
         MediaAspect::Portrait => {
-            let art = binding::fit(slot, kind);
+            let art = Rect::from_center_size(slot.center(), binding::fit(slot, kind).size());
             let radius = radius.min(art.width() * 0.1);
             if matches!(kind, MediaArt::Placeholder) {
                 binding::paint(ctx, art, radius, title, None, 0.0);
