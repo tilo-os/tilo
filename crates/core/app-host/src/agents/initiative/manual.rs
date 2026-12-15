@@ -95,7 +95,7 @@ impl Initiative {
         (primary.id == agent.id && primary.created_at == agent.created_at).then_some(policy)
     }
 
-    async fn primary_in_private_workspace(
+    pub(super) async fn primary_in_private_workspace(
         &self,
         workspace: &str,
         person: &[u8; 32],

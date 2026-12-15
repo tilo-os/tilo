@@ -403,6 +403,144 @@ async fn signed_requests_do_not_authorize_more_evidence_or_model_issued_commands
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn identical_editors_preserve_the_distinct_reviewed_histories_and_omit_withheld_context() {
+    let paired = Paired::open().await;
+    let route = paired.route().await;
+    let reference = "record:example.layout:root-frames/plate";
+    let editor = json!({
+        "id":"r_open", "kind":"resource", "label":"Layout", "text":"Untitled",
+        "reference":reference, "partial":true, "atMs":900
+    });
+    let mut input = json!({"route":route, "observedAtMs":950, "request":"", "observations":[]});
+    let mut approved = Vec::new();
+    // The test double only supplies a valid response. Inspect what the
+    // model actually saw, independently of what it claimed to have seen.
+    for (prior, other) in [
+        ("Hold this version", "Use the changes"),
+        ("Use the changes", "Hold this version"),
+    ] {
+        input["observations"] = json!([editor,
+            {"id":"c_next", "kind":"conversation", "label":"You", "text":prior,
+             "partial":false, "reference":reference, "atMs":440},
+            {"id":"c_other", "kind":"conversation", "label":"You", "text":other,
+             "partial":false, "reference":"record:example.layout:root-frames/unrelated", "atMs":230}
+        ]);
+        let reply = json!({"state":"An untitled layout is open.", "evidence":["r_open","c_next"],
+            "goals":[], "missing":"", "next":{"kind":"read","target":"r_open",
+            "summary":"Check the saved version.", "check":"Compare the saved state."}});
+        paired
+            .model
+            .then(Reply::text(&json!({"result":reply}).to_string()));
+        paired.assess(&input).await.unwrap();
+        let calls = paired.model.asked();
+        let [Content::Text { text }] = &calls.last().unwrap().request.messages[1].content[..]
+        else {
+            panic!("only the reviewed text")
+        };
+        assert!(!text.contains("root-frames"));
+        let body: Value =
+            serde_json::from_str(text.lines().find(|line| line.starts_with('{')).unwrap()).unwrap();
+        let rows = body["observations"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["text"], other);
+        assert_eq!(rows[1]["text"], prior);
+        assert!(rows[2]["subject"].is_number() && rows[2]["recheck"].is_string());
+        assert_eq!(rows[1]["subject"], rows[2]["subject"]);
+        assert_ne!(rows[0]["subject"], rows[2]["subject"]);
+        approved.push(rows[2].clone());
+    }
+    assert_eq!(approved[0], approved[1]);
+    input["observations"] = json!([editor]);
+    let answer = json!({"state":"Only a title is visible.", "evidence":["r_open"],"goals":[],
+        "missing":"Which version should be used?", "next":{"kind":"ask","target":"",
+        "summary":"Choose a version.", "check":"One version is identified."}});
+    paired
+        .model
+        .then(Reply::text(&json!({"result":answer}).to_string()));
+    assert_eq!(paired.assess(&input).await.unwrap()["next"]["kind"], "ask");
+    let calls = paired.model.asked();
+    assert_eq!(calls.len(), 3);
+    let seen = serde_json::to_string(&calls[2].request.messages[1].content).unwrap();
+    assert!(!seen.contains("Hold this version") && !seen.contains("Use the changes"));
+    paired.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_clarification_helps_interpret_a_short_answer_without_becoming_new_evidence() {
+    let paired = Paired::open().await;
+    let mut input = text_request(&paired.route().await);
+    input["question"] = json!("Which measurement should I check?");
+    assert!(
+        paired.assess(&input).await.is_err(),
+        "an answer is required"
+    );
+    input["request"] = json!("The second one");
+    input["question"] = json!("Q".repeat(1025));
+    assert!(paired.assess(&input).await.is_err());
+    assert!(paired.model.asked().is_empty());
+    input["question"] = json!("Which measurement should I check?");
+    paired
+        .model
+        .then(Reply::text(&json!({"result":prepared()}).to_string()));
+    paired.assess(&input).await.unwrap();
+    let asked = paired.model.asked();
+    let [Content::Text { text }] = &asked[0].request.messages[1].content[..] else {
+        panic!("text only")
+    };
+    let body: Value =
+        serde_json::from_str(text.lines().find(|line| line.starts_with('{')).unwrap()).unwrap();
+    assert_eq!(body["question"], input["question"]);
+    assert_eq!(body["request"], input["request"]);
+    assert_eq!(body["observations"].as_array().unwrap().len(), 1);
+    let mut repeated = prepared();
+    repeated["missing"] = json!("Which measurement should I check?");
+    repeated["next"] =
+        json!({"kind":"ask","target":"","check":"Check again.","summary":"Ask again."});
+    paired
+        .model
+        .then(Reply::text(&json!({"result":repeated}).to_string()));
+    assert!(paired.assess(&input).await.is_err());
+    assert_eq!(paired.model.asked().len(), 2);
+    paired.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fixed_visual_text_and_titles_cannot_be_promoted_to_live_proof() {
+    let paired = Paired::open().await;
+    let mut input = text_request(&paired.route().await);
+    input["observations"][0]["kind"] = json!("resource");
+    let mut reply = prepared();
+    reply["next"] = json!({"kind":"done","target":"","summary":"Already done.","check":"Checked."});
+    paired
+        .model
+        .then(Reply::text(&json!({"result":reply}).to_string()));
+    assert!(paired.assess(&input).await.is_err());
+    input["observations"].as_array_mut().unwrap().push(json!({
+        "id":"image_text", "kind":"window", "label":"OCR", "text":"Transient",
+        "partial":true
+    }));
+    reply["evidence"] = json!(["image_text"]);
+    reply["next"] =
+        json!({"kind":"read","target":"image_text","summary":"Verify.","check":"Compare."});
+    paired
+        .model
+        .then(Reply::text(&json!({"result":reply}).to_string()));
+    assert!(paired.assess(&input).await.is_err());
+    input["observations"][0]["kind"] = json!("window");
+    reply["goals"] = json!([]);
+    reply["next"]["target"] = json!("o1");
+    paired
+        .model
+        .then(Reply::text(&json!({"result":reply}).to_string()));
+    assert!(
+        paired.assess(&input).await.is_err(),
+        "an uncited target cannot be used"
+    );
+    assert_eq!(paired.model.asked().len(), 3);
+    paired.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_is_not_evidence_that_the_work_is_finished() {
     let paired = Paired::open().await;
     let mut input = json!({

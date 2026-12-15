@@ -3,7 +3,7 @@
 //! assessing them. Reads use the very caller the manual provider admitted.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::time::Duration;
 
@@ -27,6 +27,11 @@ use super::manual::VerifiedOwner;
 use super::{Initiative, tracker};
 use crate::agents::{task_work, triggered, turn_context};
 
+mod published;
+use published::exact_records;
+pub(super) use published::record;
+pub(super) use published::{assignment_offer, wait_for_change};
+
 const NOTE: &str = "tl.so.tilo.notes.Note";
 const RECORDS: [(&str, &str); 3] = [(TASKS, TASK), (NOTES, NOTE), (CHAT, MESSAGE)];
 const OPTIONAL: Duration = Duration::from_millis(750);
@@ -40,6 +45,16 @@ fn stale() -> ActionCallError {
 struct Candidate {
     rank: u32,
     item: SnapshotObservation,
+    links: Links,
+}
+
+/// Never put these identities on either wire. Only equality within the
+/// reviewed observations is useful, and only after reopening the originals.
+#[derive(Default)]
+pub(super) struct Links {
+    pub subject: Option<String>,
+    pub actor: Option<String>,
+    pub sequence: Option<String>,
 }
 
 impl Candidate {
@@ -69,7 +84,11 @@ impl Candidate {
         .ok()?;
         let hash = blake3::hash(&bytes).to_hex();
         item.id = format!("h_{offset:x}_{}", hash.get(..32)?);
-        Some(Self { rank, item })
+        Some(Self {
+            rank,
+            item,
+            links: Links::default(),
+        })
     }
 }
 
@@ -77,6 +96,8 @@ impl Candidate {
 enum Wanted<'a> {
     Words(&'a ActivityQuery),
     Resource(&'a str),
+    /// An explicit request for starting points, without a window or search terms.
+    Recent,
     Reviewed(&'a [&'a SnapshotObservation]),
 }
 
@@ -111,7 +132,37 @@ pub(super) async fn lookup(
         words = parsed;
         Wanted::Words(&words)
     };
+    ranked(service, asked, owner, wanted, limit).await
+}
+
+pub(super) async fn recent(
+    service: &Initiative,
+    asked: &Asked<'_>,
+    owner: &VerifiedOwner,
+) -> Result<Vec<SnapshotObservation>, ActionCallError> {
+    ranked(service, asked, owner, Wanted::Recent, MAX_ITEMS).await
+}
+
+async fn ranked(
+    service: &Initiative,
+    asked: &Asked<'_>,
+    owner: &VerifiedOwner,
+    wanted: Wanted<'_>,
+    limit: usize,
+) -> Result<Vec<SnapshotObservation>, ActionCallError> {
     let mut found = collect(service, asked, owner, wanted).await?;
+    if matches!(wanted, Wanted::Recent) {
+        // Avoid one active project consuming the entire unprompted list.
+        // Reserve room for recent attempts alongside still-open assignments.
+        found.sort_by_key(|row| Reverse(row.item.at_ms));
+        for (index, row) in found
+            .iter_mut()
+            .filter(|row| row.item.kind == "assignment")
+            .enumerate()
+        {
+            row.rank = if index < MAX_ITEMS / 2 { 2 } else { 0 };
+        }
+    }
     // Prefer stronger links, then the latest information within each score.
     // Show the selected sequence oldest first. Unknown dates stay unknown.
     found.sort_by_key(|row| Reverse((row.rank, row.item.at_ms)));
@@ -131,23 +182,24 @@ pub(super) async fn validate(
     asked: &Asked<'_>,
     owner: &VerifiedOwner,
     observations: &[SnapshotObservation],
-) -> Result<(), ActionCallError> {
+) -> Result<BTreeMap<String, Links>, ActionCallError> {
     let selected: Vec<_> = observations
         .iter()
         .filter(|item| item.id.starts_with("h_"))
         .collect();
     if selected.is_empty() {
-        return Ok(());
+        return Ok(BTreeMap::new());
     }
     let current = collect(service, asked, owner, Wanted::Reviewed(&selected)).await?;
-    if selected
-        .iter()
-        .all(|item| current.iter().any(|row| &row.item == *item))
-    {
-        Ok(())
-    } else {
-        Err(stale())
+    let mut links = BTreeMap::new();
+    for row in current {
+        if selected.contains(&&row.item) {
+            links.insert(row.item.id, row.links);
+        }
     }
+    (links.len() == selected.len())
+        .then_some(links)
+        .ok_or_else(stale)
 }
 
 async fn bounded<T>(work: impl Future<Output = Vec<T>>) -> Vec<T> {
@@ -179,7 +231,7 @@ async fn collect(
     let (mut found, calls, records) = tokio::join!(
         bounded(synced(&people, asked, wanted)),
         bounded(recent_calls(reads.as_deref(), asked, wanted)),
-        resources(reads.as_deref(), asked, wanted),
+        resources(reads.as_deref(), asked, owner, wanted),
     );
     if !active() || !turn_context::owns_workspace(workspaces, &asked.person, &asked.owner.0).await {
         return Err(stale());
@@ -203,7 +255,7 @@ async fn synced(people: &PersonServices, asked: &Asked<'_>, wanted: Wanted<'_>) 
             }
             ContextSearch::selected(selected)
         }
-        Wanted::Resource(_) => return Vec::new(),
+        Wanted::Resource(_) | Wanted::Recent => return Vec::new(),
     };
     let mut seen = BTreeSet::new();
     people
@@ -227,7 +279,12 @@ async fn synced(people: &PersonServices, asked: &Asked<'_>, wanted: Wanted<'_>) 
 
 fn passage(asked: &Asked<'_>, hit: SearchHit) -> Option<Candidate> {
     let mut text = hit.detail;
-    let at_ms = timestamp(&hit.date_iso);
+    // A due date or appointment is not the time the person learned of it.
+    // Leave it in the passage, outside the sequence of observed changes.
+    let at_ms = match hit.source {
+        ContextSource::Calendar | ContextSource::Reminders => None,
+        _ => timestamp(&hit.date_iso),
+    };
     let date = match hit.source {
         ContextSource::Calendar => "Scheduled",
         ContextSource::Reminders => "Due",
@@ -303,6 +360,8 @@ async fn recent_calls(
         .take(calls::MOST)
         .filter(|call| {
             call.id.as_ref().is_some_and(|id| !id.is_empty())
+                && (!matches!(wanted, Wanted::Recent)
+                    || (call.by.kind == "person" && call.by.id.as_deref() == Some(&asked.owner.1)))
                 && call.action.as_ref().is_some_and(|action| {
                     !action.starts_with("tilo.initiative#") && !action.starts_with("proposals#")
                 })
@@ -353,13 +412,36 @@ fn activity(
         // the person chose to send just one event from the sequence.
         let sequence: Vec<_> = group
             .iter()
-            .map(|call| (&call.id, call.status, call.ended_ms, &call.retries))
+            .map(|call| {
+                (
+                    &call.id,
+                    call.status,
+                    call.ended_ms,
+                    &call.retries,
+                    &call.action,
+                    &call.origin,
+                    &call.by.kind,
+                    &call.by.id,
+                )
+            })
             .collect();
         let Ok(revision) = serde_json::to_string(&sequence) else {
             continue;
         };
+        let sequence_id = group.first().and_then(|call| call.id.as_deref());
         for call in group {
-            if let Some(row) = receipt(asked, call, rank, &revision) {
+            // Apply the lookback after computing the revision. A retry of
+            // yesterday's attempt must validate against the same chain.
+            if matches!(wanted, Wanted::Recent)
+                && !(0..=86_400_000).contains(
+                    &tilo_clock::unix_now_ms_i64()
+                        .saturating_sub(call.ended_ms.unwrap_or(call.started_ms)),
+                )
+            {
+                continue;
+            }
+            if let Some(mut row) = receipt(asked, call, rank, &revision) {
+                row.links.sequence = sequence_id.map(str::to_owned);
                 found.push(row);
             }
         }
@@ -369,6 +451,11 @@ fn activity(
 
 /// A failed operation often has no returned value or client title. The
 /// resource it was launched from is still a precise connection to the work.
+fn origin_record(origin: &calls::Origin) -> Option<String> {
+    let (app, _) = origin.kind.strip_prefix("tl.")?.rsplit_once('.')?;
+    tilo_member_types::AppId::is_valid(app).then(|| triggered::published(app, &origin.id))
+}
+
 fn addressed(call: &Invocation, resource: &str) -> bool {
     call.action
         .as_deref()
@@ -376,9 +463,7 @@ fn addressed(call: &Invocation, resource: &str) -> bool {
         .is_some_and(|(target, _)| target == resource)
         || call.made.iter().any(|r| r == resource)
         || call.origin.as_ref().is_some_and(|origin| {
-            RECORDS.iter().any(|(app, kind)| {
-                *kind == origin.kind && triggered::published(app, &origin.id) == resource
-            }) || origin.address() == resource
+            origin_record(origin).as_deref() == Some(resource) || origin.address() == resource
         })
 }
 
@@ -410,6 +495,7 @@ fn relevance(
             })
         }
         Wanted::Resource(resource) => addressed(call, resource).then_some(u32::MAX),
+        Wanted::Recent => Some(1),
         Wanted::Reviewed(_) => reviewed
             .contains(&format!(
                 "{WORKSPACE_INVOCATIONS_PROVIDER}/{}",
@@ -458,15 +544,35 @@ fn receipt(asked: &Asked<'_>, call: &Invocation, rank: u32, revision: &str) -> O
             call.id.as_deref()?
         )),
     };
-    Candidate::of(asked, item, rank, revision, 0)
+    let mut row = Candidate::of(asked, item, rank, revision, 0)?;
+    // The origin is the work that launched this call. A produced resource
+    // might be entirely different and must never merge the two identities.
+    row.links.subject = call.origin.as_ref().and_then(origin_record).or_else(|| {
+        let (target, _) = call.action.as_deref()?.rsplit_once('#')?;
+        published::record(target).map(|_| target.to_owned())
+    });
+    row.links.actor = call
+        .by
+        .id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .map(|id| format!("{}:{id}", call.by.kind));
+    Some(row)
 }
 
 fn related(a: &Invocation, b: &Invocation) -> bool {
-    if a.retries == b.id || b.retries == a.id {
-        return true;
-    }
-    if a.by.kind != b.by.kind || a.by.id.is_none() || a.by.id != b.by.id {
+    if a.by.kind != b.by.kind || a.by.id.as_deref().is_none_or(str::is_empty) || a.by.id != b.by.id
+    {
         return false;
+    }
+    if a.retries
+        .as_ref()
+        .is_some_and(|id| Some(id) == b.id.as_ref())
+        || b.retries
+            .as_ref()
+            .is_some_and(|id| Some(id) == a.id.as_ref())
+    {
+        return true;
     }
     if a.step.as_ref().is_some_and(|step| !step.is_empty()) && a.step == b.step {
         return true;
@@ -488,6 +594,7 @@ fn related(a: &Invocation, b: &Invocation) -> bool {
 async fn resources(
     reads: Option<&dyn ResourceReads>,
     asked: &Asked<'_>,
+    owner: &VerifiedOwner,
     wanted: Wanted<'_>,
 ) -> Vec<Candidate> {
     let Some(reads) = reads else {
@@ -495,7 +602,7 @@ async fn resources(
     };
     // A slow reader of one kind must not discard evidence already obtained
     // from it or hold up the others.
-    futures::future::join_all(RECORDS.into_iter().map(|(app, kind)| async move {
+    let known = futures::future::join_all(RECORDS.into_iter().map(|(app, kind)| async move {
         let source = Source {
             reads,
             asked,
@@ -505,18 +612,16 @@ async fn resources(
         let mut rows = Vec::new();
         let _ = tokio::time::timeout(OPTIONAL, source.find(wanted, &mut rows)).await;
         rows
-    }))
-    .await
-    .into_iter()
-    .flatten()
-    .collect()
+    }));
+    let (known, exact) = tokio::join!(known, exact_records(reads, asked, owner, wanted));
+    known.into_iter().flatten().chain(exact).collect()
 }
 
 struct Source<'a> {
     reads: &'a dyn ResourceReads,
     asked: &'a Asked<'a>,
-    app: &'static str,
-    kind: &'static str,
+    app: &'a str,
+    kind: &'a str,
 }
 
 impl Source<'_> {
@@ -580,6 +685,31 @@ impl Source<'_> {
                     ids.push((id.to_owned(), 0));
                 }
             }
+            Wanted::Recent => {
+                if self.kind != TASK {
+                    return;
+                }
+                // One index page, with no notes, answers, or task attachments.
+                let command = Command::Fields {
+                    query: Query::of(TASK, 24).order(Order {
+                        descending: true,
+                        ..Order::by(tilo_resource_store::UPDATED)
+                    }),
+                    fields: vec!["assignee".into(), "status".into()],
+                };
+                let Some(Reply::Page(found)) = self.read("", command).await else {
+                    return;
+                };
+                for (id, fields) in found.resources {
+                    let task = task_work::Held::of(id, &fields);
+                    if self.ongoing(&task) {
+                        ids.push((task.id, 0));
+                        if ids.len() == MAX_ITEMS {
+                            break;
+                        }
+                    }
+                }
+            }
             Wanted::Reviewed(items) => {
                 ids.extend(items.iter().filter_map(|item| {
                     let id = item.reference.as_deref()?.strip_prefix(&prefix)?;
@@ -609,18 +739,29 @@ impl Source<'_> {
         versions.pop().filter(|version| !version.change.is_empty())
     }
 
-    async fn assignment(&self, task: &task_work::Held, version: &Version) -> Option<String> {
+    fn ongoing(&self, task: &task_work::Held) -> bool {
+        matches!(
+            task.status.as_str(),
+            "backlog" | "todo" | "in_progress" | "in_review"
+        ) && self.assigned_to(task).is_some()
+    }
+
+    fn assigned_to(&self, task: &task_work::Held) -> Option<&'static str> {
         let who = tracker::member(&task.assignee)?;
-        let assignment = if who.person_id() == Some(self.asked.owner.1.as_str()) {
-            "Assigned to you"
+        if who.person_id() == Some(self.asked.owner.1.as_str()) {
+            Some("Assigned to you")
         } else if who
             .agent_person()
             .is_some_and(|person| person.as_str() == self.asked.owner.1)
         {
-            "Assigned to your agent"
+            Some("Assigned to your agent")
         } else {
-            return None;
-        };
+            None
+        }
+    }
+
+    async fn assignment(&self, task: &task_work::Held, version: &Version) -> Option<String> {
+        let assignment = self.assigned_to(task)?;
         let mut detail = format!("{assignment} · {}", task.status);
         if version.fields.iter().any(|field| field == "status") {
             let command = Command::At {
@@ -658,6 +799,9 @@ impl Source<'_> {
             .to_owned();
         let (kind, detail) = if self.kind == TASK {
             let task = task_work::Held::of(id.into(), &fields);
+            if matches!(wanted, Wanted::Recent) && !self.ongoing(&task) {
+                return None;
+            }
             ("assignment", self.assignment(&task, &version).await?)
         } else {
             let content = Command::Content {
@@ -735,7 +879,8 @@ mod tests {
     };
     use tilo_actions::remote::person_initiative as pi;
     use tilo_actions::remote::{
-        Caller, InvokeRequest, ReadingAnswer, ReadsAnswer, ResourceReadRequest, TestProvider,
+        Caller, InvokeRequest, ReadingAnswer, ReadsAnswer, ResourceReadRequest, ResourceWake,
+        TestProvider,
     };
     use tilo_person_services::model_answers::scripted::Reply as ModelReply;
     use tilo_resource_store::{Stamp, Store};
@@ -743,6 +888,8 @@ mod tests {
     use super::super::manual_tests::{answer, ask, device_owner, manual, snapshot_model};
     use super::*;
     use crate::agents::device_turn_tests::scout_on_a_device;
+
+    mod follow_up;
 
     fn search(route: &Value, query: &str) -> InvokeRequest {
         let input = json!({"route":route, "query":query, "limit":6});
@@ -928,9 +1075,25 @@ mod tests {
         store: Mutex<Store>,
         calls: Mutex<Vec<Invocation>>,
         denied: AtomicBool,
+        watch: Mutex<Option<(ResourceAddress, ResourceWake)>>,
+        subscribed: tokio::sync::Notify,
     }
 
     impl ResourceReads for History {
+        fn watch<'a>(
+            &'a self,
+            caller: &'a Caller,
+            at: &'a ResourceAddress,
+            wake: &'a ResourceWake,
+        ) -> ReadsAnswer<'a, ()> {
+            Box::pin(async move {
+                self.check(caller, at)?;
+                *self.watch.lock().unwrap() = Some((at.clone(), wake.clone()));
+                self.subscribed.notify_one();
+                Ok(())
+            })
+        }
+
         fn read<'a>(
             &'a self,
             caller: &'a Caller,
@@ -981,6 +1144,17 @@ mod tests {
     }
 
     impl History {
+        fn new(caller: &Caller, calls: Vec<Invocation>) -> Arc<Self> {
+            Arc::new(Self {
+                caller: caller.clone(),
+                store: Mutex::new(Store::new(caller.workspace().unwrap())),
+                calls: Mutex::new(calls),
+                denied: AtomicBool::new(false),
+                watch: Mutex::new(None),
+                subscribed: tokio::sync::Notify::new(),
+            })
+        }
+
         fn check(&self, caller: &Caller, at: &ResourceAddress) -> Result<(), ActionCallError> {
             if self.denied.load(Ordering::Acquire)
                 || caller.device_public_key() != self.caller.device_public_key()
@@ -1070,12 +1244,7 @@ mod tests {
         let ws = host.workspaces();
         let owner = device_owner(ws, &workspace);
         let (model, _) = snapshot_model(ws, &workspace).await;
-        let archive = Arc::new(History {
-            caller: owner.clone(),
-            store: Mutex::new(Store::new(&workspace)),
-            calls: Mutex::new(history_calls(person)),
-            denied: AtomicBool::new(false),
-        });
+        let archive = History::new(&owner, history_calls(person));
         archive.task("mine", "*", "in_progress");
         archive.task("private", "another", "excluded");
         let broker = Arc::new(TestProvider::new());
@@ -1105,6 +1274,32 @@ mod tests {
         );
         assert_eq!(items[2]["kind"], "assignment");
         assert_eq!(items[2]["reference"], "tl:so.tilo.tasks:mine");
+        model.then(ModelReply::text(&json!({"result":{
+            "state":"An attempt was retried.", "goals":[], "evidence":[items[0]["id"], items[1]["id"]],
+            "missing":"", "next":{"kind":"wait","target":"","summary":"Wait for verification.",
+            "check":"Check the saved result."}
+        }}).to_string()));
+        answer(device, &owner, assess(route, items)).await.unwrap();
+        let asked = model.asked();
+        let [tilo_person_services::model_answers::protocol::Content::Text { text }] =
+            &asked[0].request.messages[1].content[..]
+        else {
+            panic!("text only")
+        };
+        assert!(!text.contains("so.tilo.tasks:mine") && !text.contains("excluded"));
+        let data: Value =
+            serde_json::from_str(text.lines().find(|line| line.starts_with('{')).unwrap()).unwrap();
+        let events = &data["observations"];
+        for key in ["actor", "sequence"] {
+            assert!(events[0][key].is_number());
+            assert_eq!(events[0][key], events[1][key]);
+        }
+        assert!(events[0]["subject"].is_number());
+        assert_eq!(events[0]["subject"], events[2]["subject"]);
+        assert!(
+            events[1].get("subject").is_none(),
+            "a retry alone cannot prove its target"
+        );
         archive.calls.lock().unwrap()[1].status = InvocationStatus::Undone;
         assert!(
             answer(device, &owner, assess(route, &json!([items[0]])))
@@ -1141,7 +1336,8 @@ mod tests {
                 .unwrap()["observations"],
             json!([])
         );
-        assert!(model.asked().is_empty() && broker.asked().is_empty());
+        assert_eq!(model.asked().len(), 1);
+        assert!(broker.asked().is_empty());
         host.shutdown().await;
     }
 }

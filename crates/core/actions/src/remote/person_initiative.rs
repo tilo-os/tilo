@@ -142,6 +142,29 @@ pub struct SnapshotLookup {
     pub limit: usize,
 }
 
+/// Follow-ups use the same protected, non-replayable lookup as a search.
+/// A check names complete host-issued observations, never a model-generated address.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotReview {
+    pub route: String,
+    pub operation: SnapshotOperation,
+    pub observations: Vec<SnapshotObservation>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SnapshotOperation {
+    /// Ask explicitly for the person's own recent attempts and open assignments.
+    Recent,
+    /// Reopen exactly the selected sources, independently of search rankings.
+    Verify,
+    /// One cancellable wait for a change to an already reviewed record.
+    Watch,
+    /// Check the sources and the current offer of independent work in Tasks.
+    Assignment,
+}
+
 /// The decoded secret argument of [`ASSESS`]. The person's request may be empty.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -149,6 +172,9 @@ pub struct SnapshotRequest {
     pub route: String,
     pub observed_at_ms: i64,
     pub request: String,
+    /// One visible question the person is answering. Never evidence or authority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
     pub observations: Vec<SnapshotObservation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<SnapshotImage>,
