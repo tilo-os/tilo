@@ -99,6 +99,7 @@ pub(crate) struct FileQuestion {
 
 #[derive(Default)]
 struct Inner {
+    following: Mutex<Following>,
     raised: Mutex<BTreeMap<String, Raised>>,
     /// What asks nothing, by its question's handle: told in a notice.
     shown: Mutex<BTreeMap<String, (Question, Shown)>>,
@@ -112,6 +113,16 @@ struct Inner {
     /// The workspace the person has in front, as the session's pass last saw it: where a
     /// question of a program no workspace runs is raised.
     in_front: Mutex<Option<String>>,
+}
+
+/// A withdrawal, foreground change or answer can arrive during a pass,
+/// including synchronously from a question the pass itself declined.
+#[derive(Default)]
+enum Following {
+    #[default]
+    Idle,
+    Running,
+    Again,
 }
 
 /// The programs' questions as asked records.
@@ -200,9 +211,29 @@ impl ProgramAsks {
     /// The questions waiting on programs here: raise what is new or changed, and take back what
     /// its program no longer asks.
     fn follow(&self) {
-        let Some(dispatch) = self.inner.dispatch.get().cloned() else {
+        let Some(dispatch) = self.inner.dispatch.get() else {
             return;
         };
+        let mut following = self.inner.following.lock_recover();
+        if !matches!(*following, Following::Idle) {
+            *following = Following::Again;
+            return;
+        }
+        loop {
+            *following = Following::Running;
+            drop(following);
+            self.follow_pending(dispatch);
+            following = self.inner.following.lock_recover();
+            if !matches!(*following, Following::Again) {
+                *following = Following::Idle;
+                return;
+            }
+        }
+    }
+
+    /// Only one pass applies a snapshot at a time. No lock protecting the
+    /// pass is held while asking, withdrawing, waking or calling the dispatch.
+    fn follow_pending(&self, dispatch: &Dispatch) {
         let pending = self.questions.pending();
         let (raise, gone) = {
             let raised = self.inner.raised.lock_recover();
@@ -210,10 +241,10 @@ impl ProgramAsks {
             let stands = |question: &Question| {
                 raised
                     .get(&question.handle)
-                    .is_some_and(|was| was.question.details == question.details)
+                    .is_some_and(|was| was.question == *question)
                     || shown
                         .get(&question.handle)
-                        .is_some_and(|(was, _)| was.details == question.details)
+                        .is_some_and(|(was, _)| was == question)
             };
             let raise: Vec<Question> = pending
                 .iter()
@@ -231,10 +262,10 @@ impl ProgramAsks {
             (raise, gone)
         };
         for handle in gone {
-            self.withdraw(&dispatch, &handle);
+            self.withdraw(dispatch, &handle);
         }
         for question in raise {
-            self.raise(&dispatch, question, None);
+            self.raise(dispatch, question, None);
         }
     }
 
@@ -246,6 +277,9 @@ impl ProgramAsks {
     )]
     fn raise(&self, dispatch: &Dispatch, question: Question, retry: Option<Retry>) {
         let handle = question.handle.clone();
+        if self.questions.question(&handle).as_ref() != Some(&question) {
+            return;
+        }
         self.withdraw(dispatch, &handle);
         // The call is the person's in the question's workspace: an asked record is kept by a
         // workspace, and the device answers no call that names none. A question about files
@@ -327,6 +361,9 @@ impl ProgramAsks {
             {
                 tracing::warn!(%error, "a program's question is offered to nobody");
             }
+            if !asks.still_waiting(&handle, invocation) {
+                return;
+            }
             // Subscribed before the call is made: a dispatch that moves while the call is on its
             // way wakes this at once, and one that moved before it was asked has already taken
             // the call.
@@ -358,13 +395,7 @@ impl ProgramAsks {
             // Taken back while it was being put (answered where it was asked, or its program
             // stopped asking): the withdrawal found no call to end yet, so the one just kept ends
             // here, and no question is left waiting for an answer nothing hands on.
-            let stands = asks
-                .inner
-                .raised
-                .lock_recover()
-                .get(&handle)
-                .is_some_and(|was| was.invocation == invocation);
-            if !stands {
+            if !asks.still_waiting(&handle, invocation) {
                 let _ = tilo_failure::ignored!(
                     "a question answered while it was being put may have ended already",
                     dispatch.actions.cancel(&dispatch.caller, &invocation).await
@@ -410,17 +441,9 @@ impl ProgramAsks {
                 );
                 tokio::time::sleep(WAIT_ON_MOVED).await;
             }
-            let stands = asks
-                .inner
-                .raised
-                .lock_recover()
-                .get(&handle)
-                .is_some_and(|was| was.invocation == invocation);
-            if !stands {
-                return;
+            if asks.take_raised(&handle, invocation).is_some() {
+                asks.follow();
             }
-            asks.inner.raised.lock_recover().remove(&handle);
-            asks.follow();
         });
     }
 
@@ -469,16 +492,30 @@ impl ProgramAsks {
         }
     }
 
+    fn still_waiting(&self, handle: &str, invocation: InvocationId) -> bool {
+        self.inner
+            .raised
+            .lock_recover()
+            .get(handle)
+            .is_some_and(|was| was.invocation == invocation)
+    }
+
+    /// A late answer or dispatch retry owns only the call it was waiting for.
+    /// Another call may already be using the same question handle.
+    fn take_raised(&self, handle: &str, invocation: InvocationId) -> Option<Raised> {
+        let mut raised = self.inner.raised.lock_recover();
+        if raised.get(handle)?.invocation != invocation {
+            return None;
+        }
+        raised.remove(handle)
+    }
+
     /// The call question `handle` waited in under `invocation` ended. Unless an approve answered
     /// it, or it was raised again since, its program is told no.
     fn ended(&self, handle: &str, invocation: InvocationId) {
-        let mut raised = self.inner.raised.lock_recover();
-        if raised
-            .get(handle)
-            .is_some_and(|was| was.invocation == invocation)
+        if let Some(was) = self.take_raised(handle, invocation)
+            && self.questions.question(handle).as_ref() == Some(&was.question)
         {
-            raised.remove(handle);
-            drop(raised);
             self.questions.decline(handle);
         }
     }
@@ -518,20 +555,15 @@ impl ProgramAsks {
         let gone = || ActionCallError::Refused {
             reason: crate::i18n::t("program-asks-gone"),
         };
-        let (answer, grant) = {
-            let raised = self.inner.raised.lock_recover();
-            let was = raised
-                .get(handle)
-                .filter(|was| was.invocation == invocation)
-                .ok_or_else(gone)?;
-            let answered = (was.reply.answer(answered), was.grant.clone());
-            drop(raised);
-            answered
-        };
-        match answer {
+        let was = self.take_raised(handle, invocation).ok_or_else(gone)?;
+        if self.questions.question(handle).as_ref() != Some(&was.question) {
+            return Err(gone());
+        }
+        match was.reply.answer(answered) {
             Ok(answer) => {
-                let grant = grant.filter(|_| answer.choice.is_some_and(Grant::kept_by));
-                self.inner.raised.lock_recover().remove(handle);
+                let grant = was
+                    .grant
+                    .filter(|_| answer.choice.is_some_and(Grant::kept_by));
                 if !self.questions.answer(handle, answer) {
                     return Err(gone());
                 }
@@ -543,15 +575,8 @@ impl ProgramAsks {
             }
             // The answer can't be taken as it is: the person is asked again, told why.
             Err(retry) => {
-                let question = self
-                    .inner
-                    .raised
-                    .lock_recover()
-                    .remove(handle)
-                    .map(|was| was.question)
-                    .ok_or_else(gone)?;
                 if let Some(dispatch) = self.inner.dispatch.get().cloned() {
-                    self.raise(&dispatch, question, Some(retry.clone()));
+                    self.raise(&dispatch, was.question, Some(retry.clone()));
                 }
                 Err(ActionCallError::Refused { reason: retry })
             }

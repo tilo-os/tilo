@@ -81,26 +81,76 @@ fn a_program_needs_the_persons_consent_before_forwarding() {
     );
 }
 
-fn declined_program(test: &str, destination: Option<&str>) -> Value {
+fn disposable_program(root: &Path) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let root = private_home();
-    let socket = root.path().join("agent.sock");
-    let program = root.path().join("unconfirmed-agent");
+    let program = root.join("unconfirmed-agent");
     std::fs::copy(std::env::current_exe().expect("this test"), &program)
         .expect("a copy of this test's program");
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
         .expect("the copy runs");
-    let program = std::fs::canonicalize(&program).expect("the copy's path");
-    let mut session = seeded_session(root.path());
+    std::fs::canonicalize(&program).expect("the copy's path")
+}
 
-    let mut connecting = std::process::Command::new(&program)
+fn asking_program(program: &Path, test: &str, socket: &Path) -> std::process::Child {
+    std::process::Command::new(program)
         .args(["--exact", test, "--nocapture", "--test-threads", "1", "-q"])
-        .env(PROGRAM_AT, &socket)
+        .env(PROGRAM_AT, socket)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn_locked()
-        .expect("the program starts");
+        .expect("the program starts")
+}
+
+/// A closed local client and a closed forward are both withdrawn, even
+/// though each left an entire unread introduction on the session's socket.
+#[test]
+fn only_the_program_still_waiting_keeps_its_approval_card() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("agent.sock");
+    let program = disposable_program(root.path());
+    // A program can ask at login, before the person has opened any apps.
+    let mut session = crate::common::api_session(root.path(), |_| Vec::new());
+    let mut local = asking_program(&program, "agent_control::agent_program", &socket);
+    let mut remote = asking_program(&program, "agent_control::forwarding_program", &socket);
+    until(&mut session, "one card for each process", |_| {
+        person_asked_now().len() == 2
+    });
+    let old = person_asked_now();
+    for child in [&mut local, &mut remote] {
+        child.kill().expect("the unapproved child still runs");
+        child.wait().expect("the child was reaped");
+    }
+    until(
+        &mut session,
+        "the two unanswered cards to disappear",
+        |_| person_asked_now().is_empty(),
+    );
+    let mut fresh = asking_program(&program, "agent_control::forwarding_program", &socket);
+    let question = crate::common::person_asked_next(&mut session);
+    for withdrawn in old {
+        assert_ne!(withdrawn.handle, question.handle);
+        assert!(!crate::common::person_declines(&withdrawn.handle));
+    }
+    assert!(crate::common::person_declines(&question.handle));
+    until(
+        &mut session,
+        "the fresh request to receive the person's answer",
+        |_| fresh.try_wait().unwrap().is_some(),
+    );
+    let response = fresh.wait_with_output().unwrap();
+    assert!(response.status.success(), "{response:?}");
+    assert!(person_asked_now().is_empty());
+}
+
+fn declined_program(test: &str, destination: Option<&str>) -> Value {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("agent.sock");
+    let program = disposable_program(root.path());
+    let mut session = crate::common::api_session(root.path(), |_| Vec::new());
+
+    let mut connecting = asking_program(&program, test, &socket);
     // Whatever the person is asked about it, they do not say yes.
     let mut asked = false;
     until(&mut session, "the program to be answered", |_| {

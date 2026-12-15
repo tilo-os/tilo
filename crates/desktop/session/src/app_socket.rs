@@ -11,7 +11,11 @@
 //! and the session's own services through the providers the session serves on the same link.
 //! This session decides nothing an app asks.
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
+
+use futures_util::FutureExt as _;
+use futures_util::future::{BoxFuture, Shared};
 
 use tilo_action_policy::agent_answers::Preset;
 use tilo_capabilities::DeviceCap;
@@ -126,16 +130,36 @@ pub(crate) struct Programs {
     /// The person's answers about this device: a yes to a run of a program stands there for this
     /// session.
     grants: tilo_capabilities::device_answers::DeviceGrants,
-    /// The connections of each run the person is being asked about, waiting for the answer.
-    waiting: std::sync::Mutex<std::collections::HashMap<peer_facts::Process, Vec<Told>>>,
+    /// Connections own the question. The last one leaving drops the exact
+    /// pending ask, even when the dispatch is still waiting to put it.
+    waiting: std::sync::Mutex<std::collections::HashMap<Scope, Weak<Decision>>>,
     /// The programs this session starts itself for the person (the files service): it is the
     /// person's own act that started them, so they act as them without a question, and no other
     /// program of the login does.
     started: std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
 }
 
-/// Where one waiting connection of a program is told the person's answer.
-type Told = tokio::sync::oneshot::Sender<Result<Option<Preset>, String>>;
+/// Share only equivalent questions. In particular, a grant for one workspace
+/// must never supply the answer to a different workspace's admission card.
+#[derive(PartialEq, Eq, Hash)]
+struct Scope {
+    program: peer_facts::Process,
+    environment: Option<String>,
+    workspace: Option<String>,
+    destination: Option<String>,
+}
+
+pub(crate) struct AgentRequest<'a> {
+    pub workspace: &'a str,
+    pub destination: Option<&'a str>,
+    pub card: crate::agent_admission::Admission,
+}
+
+struct Decision {
+    answer: Shared<BoxFuture<'static, Option<tilo_service::Answer>>>,
+    presets: bool,
+    applied: AtomicBool,
+}
 
 impl Programs {
     /// The runs of programs the person allowed, kept in `grants`, asked about through `questions`.
@@ -158,62 +182,71 @@ impl Programs {
         let _ = self.started.lock_recover().insert(program.to_path_buf());
     }
 
-    /// Whether the person lets `program` act as them: at once when they said so before, else
-    /// once they answer the question put to them. Connections of one run that come while it is
-    /// asked about wait for that one answer.
-    ///
-    /// The person is told the confined `environment` it runs in, by what they call it, when it
-    /// runs in one. A program that would work in a workspace as their agent is asked about on the
-    /// `card` that says where, which offers the presets an agent new there joins as: the one the
-    /// person chose comes back, once, for the workspace to keep.
-    ///
-    /// # Errors
-    /// What the program is told: the person declined it, or nobody here can be asked.
+    /// A connection that went away receives no decision. Another live caller
+    /// still asking the same question can take the person's answer in its place.
     pub(crate) async fn admit(
         &self,
+        stream: &impl std::os::fd::AsRawFd,
         program: &peer_facts::Process,
         environment: Option<&str>,
-        card: Option<crate::agent_admission::Admission>,
-    ) -> Result<Option<Preset>, String> {
+        agent: Option<AgentRequest<'_>>,
+    ) -> Option<Result<Option<Preset>, String>> {
+        let live = || !crate::agent_socket::gone(stream, 0) && program.runs();
+        if !live() {
+            return None;
+        }
         self.forget_ended();
         // A program this session started for the person is theirs already: the person's act was
         // starting it, and it is the same program the same session runs, whatever its pid.
         if self.started.lock_recover().contains(&program.exe) {
-            return Ok(None);
+            return Some(Ok(None));
         }
         let allowed = self
             .grants
             .given(&answers_of(program), DeviceCap::Api)
             .is_some_and(|(answer, _)| answer == tilo_action_policy::Answer::Allow);
         if allowed {
-            return Ok(None);
+            return Some(Ok(None));
         }
-        let (told, answer) = tokio::sync::oneshot::channel();
-        let first = {
-            let mut waiting = self.waiting.lock_recover();
-            let asked = waiting.entry(program.clone()).or_default();
-            asked.push(told);
-            let first = asked.len() == 1;
-            drop(waiting);
-            first
+        let Some(questions) = &self.questions else {
+            return Some(Err(crate::i18n::t("api-program-nobody-asked")));
         };
-        if first {
-            let decided = self.ask(program, environment, card).await;
-            let waiting = self
-                .waiting
-                .lock_recover()
-                .remove(program)
-                .unwrap_or_default();
-            // The preset is kept once: the other connections of the run join as what it set.
-            let rest = decided.clone().map(|_| None);
-            let mut first = Some(decided);
-            for told in waiting {
-                let _ = told.send(first.take().unwrap_or_else(|| rest.clone()));
-            }
+        let scope = Scope {
+            program: program.clone(),
+            environment: environment.map(str::to_owned),
+            workspace: agent.as_ref().map(|request| request.workspace.to_owned()),
+            destination: agent
+                .as_ref()
+                .and_then(|request| request.destination.map(str::to_owned)),
+        };
+        let decision = self.pending(scope, agent.map(|request| request.card), questions);
+        let answer = tokio::select! {
+            answer = decision.answer.clone() => answer,
+            () = async {
+                while live() {
+                    tokio::time::sleep(crate::agent_socket::LOOK_WAITING).await;
+                }
+            } => return None,
+        };
+        live().then(|| self.apply(program, &decision, answer.and_then(|answer| answer.choice)))
+    }
+
+    fn pending(
+        &self,
+        scope: Scope,
+        card: Option<crate::agent_admission::Admission>,
+        questions: &tilo_service::AskSender,
+    ) -> Arc<Decision> {
+        let mut waiting = self.waiting.lock_recover();
+        waiting.retain(|_, question| question.strong_count() > 0);
+        if let Some(held) = waiting.get(&scope).and_then(Weak::upgrade)
+            && held.answer.peek().is_none()
+        {
+            return held;
         }
-        answer
-            .await
-            .unwrap_or_else(|_| Err(crate::i18n::t("api-program-declined")))
+        let decision = Arc::new(Self::ask(&scope, card, questions));
+        waiting.insert(scope, Arc::downgrade(&decision));
+        decision
     }
 
     /// Take back the person's yes to every run of the program at `exe`: its next connection is
@@ -248,23 +281,24 @@ impl Programs {
         }
     }
 
-    /// Put `program` to the person, on the agent `card` where it has one, and keep their yes for
-    /// as long as they chose, at most this session.
-    async fn ask(
-        &self,
-        program: &peer_facts::Process,
-        environment: Option<&str>,
+    /// Bind an agent card to the workspace chosen when its program connected.
+    /// A later foreground change cannot move that question to another workspace.
+    fn ask(
+        scope: &Scope,
         card: Option<crate::agent_admission::Admission>,
-    ) -> Result<Option<Preset>, String> {
-        let Some(questions) = &self.questions else {
-            return Err(crate::i18n::t("api-program-nobody-asked"));
+        questions: &tilo_service::AskSender,
+    ) -> Decision {
+        let questions = match &scope.workspace {
+            Some(workspace) => questions.in_workspace(workspace),
+            None => questions.clone(),
         };
+        let program = &scope.program;
         let exe = &program.exe;
         let label = exe.file_name().map_or_else(
             || exe.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
-        let label = match environment {
+        let label = match scope.environment.as_deref() {
             Some(environment) => crate::i18n::words(
                 "api-program-in-environment",
                 &[("program", &label), ("environment", environment)],
@@ -279,18 +313,35 @@ impl Programs {
         })
         .unwrap_or_default();
         tracing::info!(program = %exe.display(), pid = program.pid, "API: asking the person about a program");
-        let answer = questions
-            .ask(tilo_service::Question {
-                handle: format!("api-program:{}", uuid::Uuid::new_v4().simple()),
-                kind: PROGRAM_KIND.to_owned(),
-                app_id: None,
-                label,
-                details,
-            })
-            .await;
-        let choice = answer.and_then(|answer| answer.choice);
+        let question = tilo_service::Question {
+            handle: format!("api-program:{}", uuid::Uuid::new_v4().simple()),
+            kind: PROGRAM_KIND.to_owned(),
+            app_id: None,
+            label,
+            details,
+        };
+        // AskSender wakes the session synchronously. Start the question on
+        // the first poll, after releasing the map of waiting programs.
+        let answer = async move { questions.ask(question).await }
+            .boxed()
+            .shared();
+        Decision {
+            answer,
+            presets,
+            applied: AtomicBool::new(false),
+        }
+    }
+
+    /// Keep the person's grant and deliver a chosen preset exactly once, to a
+    /// connection that is still waiting. Every waiter hears the same refusal.
+    fn apply(
+        &self,
+        program: &peer_facts::Process,
+        decision: &Decision,
+        choice: Option<usize>,
+    ) -> Result<Option<Preset>, String> {
         let (preset, chosen) = match choice {
-            Some(choice) if presets => match Preset::ALL.get(choice) {
+            Some(choice) if decision.presets => match Preset::ALL.get(choice) {
                 Some(&preset) => (Some(preset), Some(tilo_action_types::Lifetime::Session)),
                 None => (None, None),
             },
@@ -303,6 +354,7 @@ impl Programs {
         };
         match chosen {
             None => Err(crate::i18n::t("api-program-declined")),
+            Some(_) if decision.applied.swap(true, Ordering::AcqRel) => Ok(None),
             Some(tilo_action_types::Lifetime::Once | tilo_action_types::Lifetime::Until(_)) => {
                 Ok(preset)
             }
@@ -414,7 +466,10 @@ async fn hand_api(
                 refuse(stream, &crate::i18n::t("api-program-unidentified")).await;
                 return;
             };
-            if let Err(why) = programs.admit(&program, None, None).await {
+            let Some(answer) = programs.admit(&stream, &program, None, None).await else {
+                return;
+            };
+            if let Err(why) = answer {
                 tracing::info!(program = %program.exe.display(), %why, "API: a program is not let act as the person");
                 refuse(stream, &why).await;
                 return;
@@ -723,6 +778,84 @@ mod tests {
     use super::*;
     use tilo_test_env::SpawnUnderEnvLock as _;
 
+    /// Several connections of the same real process can ask together. The
+    /// first connection can disappear without making the others start over.
+    #[tokio::test]
+    async fn only_the_last_waiter_withdraws_a_program_question() {
+        use std::os::unix::net::UnixStream;
+        let (sender, person) = tilo_service::asks::channel();
+        let programs = Programs::new(
+            Some(sender),
+            tilo_capabilities::device_answers::DeviceGrants::unkept(),
+        );
+        let (a, first) = UnixStream::pair().unwrap();
+        let (_b, second) = UnixStream::pair().unwrap();
+        let (c, third) = UnixStream::pair().unwrap();
+        let (_d, fourth) = UnixStream::pair().unwrap();
+        let run = peer_facts::facts(&first).unwrap().process().unwrap();
+        let ask = |workspace| AgentRequest {
+            workspace,
+            destination: Some("Studio"),
+            card: crate::agent_admission::Admission::new("Project", "Editor", None),
+        };
+        let mut one = Box::pin(programs.admit(&first, &run, None, Some(ask("a"))));
+        let mut two = Box::pin(programs.admit(&second, &run, None, Some(ask("a"))));
+        let mut three = Box::pin(programs.admit(&third, &run, None, Some(ask("b"))));
+        let mut four = Box::pin(programs.admit(&fourth, &run, None, Some(ask("a"))));
+        for pending in [&mut one, &mut two, &mut three, &mut four] {
+            assert!(futures_util::poll!(pending).is_pending());
+        }
+        let [shared, other]: [tilo_service::Question; 2] = person.pending().try_into().unwrap();
+        assert_eq!(person.workspace_of(&shared.handle).as_deref(), Some("a"));
+        assert_eq!(person.workspace_of(&other.handle).as_deref(), Some("b"));
+        drop((a, c));
+        let (ended, left) = tokio::join!(one, three);
+        assert!(ended.is_none() && left.is_none());
+        assert_eq!(person.pending().as_slice(), std::slice::from_ref(&shared));
+        assert!(!person.decline(&other.handle));
+        assert!(person.answer(
+            &shared.handle,
+            tilo_service::Answer {
+                choice: Some(1),
+                ..Default::default()
+            }
+        ));
+        let (two, four) = tokio::join!(two, four);
+        let granted = [two.unwrap().unwrap(), four.unwrap().unwrap()];
+        assert!(granted.contains(&Some(Preset::Contributor)));
+        assert!(
+            granted.contains(&None),
+            "a preset reaches the workspace once"
+        );
+        assert!(person.pending().is_empty());
+    }
+
+    /// When another asker replaces a card, disconnecting the earlier program
+    /// cannot withdraw the newer card, even if both have the same handle.
+    #[tokio::test]
+    async fn closing_a_program_leaves_the_replacement_prompt_alone() {
+        let (sender, person) = tilo_service::asks::channel();
+        let programs = Programs::new(
+            Some(sender.clone()),
+            tilo_capabilities::device_answers::DeviceGrants::unkept(),
+        );
+        let (client, stream) = std::os::unix::net::UnixStream::pair().unwrap();
+        let run = peer_facts::facts(&stream).unwrap().process().unwrap();
+        let mut wait = Box::pin(programs.admit(&stream, &run, None, None));
+        assert!(futures_util::poll!(&mut wait).is_pending());
+        let mut replacement = person.pending().pop().unwrap();
+        replacement.label = "Another program".into();
+        let newer = sender.ask(replacement.clone());
+        drop(client);
+        assert!(wait.await.is_none());
+        assert_eq!(
+            person.pending().as_slice(),
+            std::slice::from_ref(&replacement)
+        );
+        assert!(person.decline(&replacement.handle));
+        assert!(newer.await.is_none());
+    }
+
     /// The programs a session starts itself for the person (the files service) act as them
     /// without a question, and the same session asks about every other program of the login.
     #[test]
@@ -731,26 +864,22 @@ mod tests {
             None,
             tilo_capabilities::device_answers::DeviceGrants::unkept(),
         );
-        let ours = std::path::PathBuf::from("/usr/bin/fs");
-        programs.started_here(&ours);
-        let run = |exe: &str| peer_facts::Process {
-            pid: 4242,
-            started: 99,
-            exe: std::path::PathBuf::from(exe),
-        };
+        let (_client, stream) = std::os::unix::net::UnixStream::pair().unwrap();
+        let run = peer_facts::facts(&stream).unwrap().process().unwrap();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let admitted = runtime.block_on(programs.admit(&run("/usr/bin/fs"), None, None));
+        let other = runtime.block_on(programs.admit(&stream, &run, None, None));
         assert!(
-            matches!(admitted, Ok(None)),
-            "the program this session started is handed over: {admitted:?}"
-        );
-        let other = runtime.block_on(programs.admit(&run("/usr/bin/other"), None, None));
-        assert!(
-            other.is_err(),
+            matches!(other, Some(Err(_))),
             "a program this session did not start is not: {other:?}"
+        );
+        programs.started_here(&run.exe);
+        let admitted = runtime.block_on(programs.admit(&stream, &run, None, None));
+        assert!(
+            matches!(admitted, Some(Ok(None))),
+            "the program this session started is handed over: {admitted:?}"
         );
     }
 

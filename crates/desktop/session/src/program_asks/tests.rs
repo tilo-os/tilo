@@ -864,6 +864,111 @@ async fn a_question_waits_for_the_dispatch_and_is_put_once_more_when_it_comes_up
     );
 }
 
+/// An agent that disconnects while dispatch is unavailable withdraws the
+/// original question. Switching workspaces afterwards cannot revive it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_program_that_left_while_dispatch_was_down_is_not_asked_about_again() {
+    let (sender, receiver) = tilo_service::asks::channel();
+    let asks = ProgramAsks::over(&receiver, tokio::runtime::Handle::current(), || {});
+    asks.in_front(Some("personal".to_owned()));
+    let device = Device::start(&asks);
+    device.up.store(false, Ordering::SeqCst);
+    let programs = crate::app_socket::Programs::new(
+        Some(sender.clone()),
+        tilo_capabilities::device_answers::DeviceGrants::unkept(),
+    );
+    let (client, stream) = std::os::unix::net::UnixStream::pair().unwrap();
+    let run = peer_facts::facts(&stream).unwrap().process().unwrap();
+    let card = crate::app_socket::AgentRequest {
+        workspace: WORKSPACE,
+        destination: Some("Studio"),
+        card: crate::agent_admission::Admission::new("Project", "Editor", None),
+    };
+    let mut waiting = Box::pin(programs.admit(&stream, &run, None, Some(card)));
+    assert!(!settled(&mut waiting));
+    tokio::time::timeout(WAIT, async {
+        while device.not_up.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the first question reached the unavailable dispatch");
+    let abandoned = receiver.pending().pop().unwrap();
+    assert_eq!(
+        receiver.workspace_of(&abandoned.handle).as_deref(),
+        Some(WORKSPACE)
+    );
+    drop(client);
+    assert!(tokio::time::timeout(WAIT, waiting).await.unwrap().is_none());
+    assert!(receiver.pending().is_empty());
+    asks.in_front(Some(WORKSPACE.to_owned()));
+    device.comes_up();
+    let fresh = sender.ask(network_question(WORKSPACE, "so.tilo.tube"));
+    let asked = device.asked().await;
+    assert_eq!(device.puts.load(Ordering::SeqCst), 2);
+    assert_eq!(device.waiting().len(), 1);
+    assert!(!receiver.decline(&abandoned.handle));
+    device.resolve(&asked, approve(&[])).await.unwrap();
+    assert!(tokio::time::timeout(WAIT, fresh).await.unwrap().is_some());
+}
+
+#[tokio::test]
+async fn declining_an_unsupported_prompt_can_reenter_the_question_list() {
+    let (sender, device) = session();
+    let mut unsupported = network_question(WORKSPACE, "so.tilo.tube");
+    unsupported.kind = "test.unavailable".into();
+    // Declining it synchronously calls the same receiver's change handler.
+    assert!(sender.ask(unsupported).await.is_none());
+    let answer = sender.ask(network_question(WORKSPACE, "so.tilo.tube"));
+    let asked = device.asked().await;
+    assert_eq!(device.puts.load(Ordering::SeqCst), 1);
+    device.resolve(&asked, approve(&[])).await.unwrap();
+    assert!(tokio::time::timeout(WAIT, answer).await.unwrap().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delayed_retry_cannot_remove_its_replacement_question() {
+    let (sender, receiver) = tilo_service::asks::channel();
+    let asks = ProgramAsks::over(&receiver, tokio::runtime::Handle::current(), || {});
+    asks.in_front(Some(WORKSPACE.to_owned()));
+    let device = Device::start(&asks);
+    device.up.store(false, Ordering::SeqCst);
+    let mut question = network_question(WORKSPACE, "so.tilo.tube");
+    let handle = question.handle.clone();
+    let first = sender.ask(question.clone());
+    let refused = async |count| {
+        tokio::time::timeout(WAIT, async {
+            while device.not_up.load(Ordering::SeqCst) < count {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    };
+    refused(1).await;
+    let original = asks
+        .inner
+        .raised
+        .lock()
+        .unwrap()
+        .get(&handle)
+        .unwrap()
+        .invocation;
+    question.label = "Updated request".into();
+    let current = sender.ask(question.clone());
+    assert!(first.await.is_none());
+    refused(2).await;
+    // The old dispatch's answer cannot take back the new card.
+    asks.ended(&handle, original);
+    assert_eq!(receiver.question(&handle), Some(question));
+    device.comes_up();
+    let asked = device.asked().await;
+    assert_eq!(device.puts.load(Ordering::SeqCst), 3);
+    assert_eq!(device.waiting().len(), 1);
+    device.resolve(&asked, approve(&[])).await.unwrap();
+    assert!(tokio::time::timeout(WAIT, current).await.unwrap().is_some());
+}
+
 /// polkit asks for no workspace: its question is asked in the workspace in front, and one asked
 /// while none is in front waits until one is.
 #[tokio::test(flavor = "multi_thread")]

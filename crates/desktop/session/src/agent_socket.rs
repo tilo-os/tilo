@@ -495,7 +495,7 @@ fn control(mut stream: UnixStream, pid: u32, entrance: &Entrance) {
 
 /// How often a connection waiting for the loop's first look, or for agents to be let in, looks
 /// again.
-const LOOK_WAITING: Duration = Duration::from_millis(100);
+pub(crate) const LOOK_WAITING: Duration = Duration::from_millis(100);
 
 /// What hands the connections the person said yes to over to the daemon.
 #[derive(Clone)]
@@ -610,11 +610,6 @@ impl Handing {
             .clone()
             .unwrap_or_else(|| hello.client_name.clone());
         let identity = program.exe.to_string_lossy().into_owned();
-        let session = self.sessions.joining(
-            environment
-                .as_ref()
-                .map(|environment| environment.entered()),
-        );
         let agent = match &hello.key {
             Some(key) => tilo_member_types::key_agent_id(&agent_key_public(key)),
             None => self
@@ -637,7 +632,19 @@ impl Handing {
                 &label,
                 now,
             );
-            match self.programs.admit(&program, within, Some(card)).await {
+            let request = crate::app_socket::AgentRequest {
+                workspace: &workspace,
+                destination: destination.as_deref(),
+                card,
+            };
+            let Some(answer) = self
+                .programs
+                .admit(&stream, &program, within, Some(request))
+                .await
+            else {
+                return;
+            };
+            match answer {
                 Ok(None) => {}
                 Ok(Some(preset)) => {
                     let (at, them, named) = (workspace.clone(), agent.clone(), label.clone());
@@ -649,6 +656,11 @@ impl Handing {
                 }
             }
         }
+        let session = self.sessions.joining(
+            environment
+                .as_ref()
+                .map(|environment| environment.entered()),
+        );
         self.sessions.admit(
             &session,
             &workspace,
@@ -893,8 +905,7 @@ async fn certify(
 
 /// Whether `stream`'s connection has ended, waiting at most `within` milliseconds (`-1`: until it
 /// does). Nothing it sends is read.
-fn gone(stream: &UnixStream, within: i32) -> bool {
-    use std::os::fd::AsRawFd as _;
+pub(crate) fn gone(stream: &impl std::os::fd::AsRawFd, within: i32) -> bool {
     let mut fds = [libc::pollfd {
         fd: stream.as_raw_fd(),
         events: libc::POLLRDHUP,
