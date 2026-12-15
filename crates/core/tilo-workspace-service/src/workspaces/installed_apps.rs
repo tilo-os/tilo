@@ -575,8 +575,6 @@ impl Workspaces {
         let installs_a_version = release
             .as_ref()
             .is_some_and(|release| release.pending.is_none());
-        let dev = release.as_ref().is_some_and(|release| release.dev);
-        let uninstalls = release.is_none();
         let defaults = match &release {
             Some(release) if installs_a_version => self.install_defaults(workspace, &app, release),
             _ => Ok(InstallDefaults::default()),
@@ -589,19 +587,14 @@ impl Workspaces {
                 request_id,
                 digest,
                 |peer| {
-                    let settles = defaults.settings;
-                    let network_changed =
-                        defaults.apply_network(peer, device, &app, &key, system_time(now))?;
-                    let changed = if installs_a_version && !dev {
-                        peer.grant_installed_app(device, &app, settles, &key, system_time(now))
-                    } else if installs_a_version {
-                        peer.grant_dev_build(device, &app, settles, &key, system_time(now))
-                    } else if uninstalls {
-                        peer.uninstall_app_records(device, &app, &key, system_time(now))
-                    } else {
-                        peer.revoke_app_records(device, &app, &key, system_time(now))
-                    }?;
-                    Ok(changed || network_changed)
+                    defaults.apply_install(
+                        peer,
+                        device,
+                        &app,
+                        release.as_ref(),
+                        &key,
+                        system_time(now),
+                    )
                 },
                 now,
             )

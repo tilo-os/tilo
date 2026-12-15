@@ -40,6 +40,25 @@ pub(super) fn eligible(
 }
 
 impl InstallDefaults {
+    pub(super) fn apply_install(
+        &self,
+        peer: &mut StatePeer,
+        device: &DeviceCert,
+        app: &str,
+        release: Option<&AppRelease>,
+        key: &SigningKey,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        let network_changed = self.apply_network(peer, device, app, key, now)?;
+        let records_changed = match release {
+            None => peer.uninstall_app_records(device, app, key, now),
+            Some(r) if r.pending.is_some() => peer.revoke_app_records(device, app, key, now),
+            Some(r) if r.dev => peer.grant_dev_build(device, app, self.settings, key, now),
+            Some(_) => peer.grant_installed_app(device, app, self.settings, key, now),
+        }?;
+        Ok(records_changed || network_changed)
+    }
+
     pub(in crate::workspaces) fn apply_network(
         &self,
         peer: &mut StatePeer,
