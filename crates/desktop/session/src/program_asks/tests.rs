@@ -854,6 +854,7 @@ async fn an_immediate_network_denial_survives_a_late_waiting_receipt() {
             calls.values().next(),
             Some(InvocationUpdate::Cancelled { .. })
         ));
+        drop(calls);
     };
     cancelled();
     release.complete(());

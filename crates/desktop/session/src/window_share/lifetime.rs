@@ -214,14 +214,16 @@ mod tests {
     }
 
     #[test]
-    fn only_the_ended_page_with_a_complete_grant_can_be_retired() -> io::Result<()> {
-        let dir = tempfile::tempdir()?;
+    fn only_the_ended_page_with_a_complete_grant_can_be_retired() {
+        use tilo_workspace_service::workspaces::fixtures::needed;
+
+        let dir = needed(tempfile::tempdir(), "a private login directory");
         let root = dir.path();
-        let ended = Lease::begin(root, page(1))?;
-        let running = Lease::begin(root, page(2))?;
-        let starting = Lease::begin(root, page(3))?;
-        ended.confirm()?;
-        running.confirm()?;
+        let ended = needed(Lease::begin(root, page(1)), "first publisher");
+        let running = needed(Lease::begin(root, page(2)), "second publisher");
+        let starting = needed(Lease::begin(root, page(3)), "unconfirmed publisher");
+        needed(ended.confirm(), "first grant receipt");
+        needed(running.confirm(), "second grant receipt");
         assert!(Lease::expired(root, page(1)).is_none());
         drop(ended);
         let retired = Lease::expired(root, page(1));
@@ -245,11 +247,10 @@ mod tests {
         let mut other = page(1);
         other.app = "so.example.another".into();
         assert!(Lease::expired(root, other).is_none());
-        let waiting = Lease::begin(root, page(1))?;
+        let waiting = needed(Lease::begin(root, page(1)), "replacement publisher");
         assert!(Lease::expired(root, page(1)).is_none());
         drop(waiting);
         assert!(Lease::expired(root, page(1)).is_none());
-        Ok(())
     }
 
     #[test]
