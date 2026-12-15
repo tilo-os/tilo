@@ -1533,13 +1533,16 @@ agent-environment-workspace-gone = The workspace this program asked to work in i
 
 ## A program of this login asks to work in a workspace as an agent.
 agent-admission = Work in “{ $workspace }” as the agent { $agent }
-agent-admission-detail = Choose what it may do here. The workspace keeps what you choose, and you can change it in the workspace’s settings at any time.
+agent-admission-detail = The workspace saves the role you choose. You can change it in Settings.
 agent-admission-known = { $agent } already works in this workspace. Admitting it again keeps the answers you gave it.
 agent-admission-now = What it may do now
 agent-admission-custom = Its permissions are set one by one in this workspace’s settings
-agent-preset-observer = Observer: reads what’s here; changes nothing
-agent-preset-contributor = Contributor: reads and makes changes that can be undone; reaching outside asks first
-agent-preset-operator = Operator: reads, changes and reaches outside; anything that must be confirmed still asks
+agent-preset-observer-name = Observer
+agent-preset-contributor-name = Contributor
+agent-preset-operator-name = Operator
+agent-preset-observer = An { $role } can only read.
+agent-preset-contributor = A { $role } can read and make changes you can undo. It asks before acting outside Tilo.
+agent-preset-operator = An { $role } can read, make changes and act outside Tilo. Required confirmations still apply.
 # The capture studio: what became of a screenshot on its way to one of the
 # person's other devices or into this workspace's files, and why a capture the
 # person took did not come out as they asked. The studio's words are its own

@@ -884,8 +884,15 @@ fn program(who: &str, details: Value) -> Kind {
         if let Some(now) = agent.now {
             facts.facts.push(fact(t("agent-admission-now"), now));
         } else {
+            // The shell wraps fact lines. A button has one line, so it carries only
+            // the role name. Keep each choice at its index in the socket's preset list.
             let choices = (0..agent.presets.len()).collect();
-            facts.choices = agent.presets;
+            facts.choices = tilo_action_policy::agent_answers::Preset::ALL
+                .into_iter()
+                .take(agent.presets.len())
+                .map(crate::agent_admission::preset_name)
+                .collect();
+            facts.facts.extend(agent.presets.into_iter().map(line));
             return Some((facts, Reply::Choose(choices)));
         }
     }

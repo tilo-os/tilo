@@ -1112,64 +1112,102 @@ async fn a_files_question_opens_in_the_workspaces_folder() {
     }
 }
 
-/// A client the workspace does not know is asked what it may do here, each choice saying what it
-/// allows in one line; one the workspace already keeps an agent for is asked to work again for a
-/// time, with the answers it holds said plainly beside it. What the answer means is the session's
-/// (`crates/desktop/session/src/app_socket.rs`), which reads the same choices back.
+/// A new agent's permissions wrap in the question above the role buttons. A returning
+/// agent keeps its permissions and is admitted for a duration instead.
 #[test]
 fn the_card_admitting_an_agent_offers_presets_or_the_answers_it_already_holds() {
+    use crate::agent_admission::Admission;
     use tilo_action_policy::agent_answers::Preset;
-    let ask = |details: serde_json::Value| {
+    use tilo_ui_base::i18n::I18nManager;
+    let ask = |agent| {
         let question = tilo_service::Question {
             handle: "agent-program:1".into(),
             kind: crate::app_socket::PROGRAM_KIND.into(),
             app_id: None,
             label: "Claude Code".into(),
-            details,
+            details: serde_json::to_value(crate::app_socket::ProgramAsked {
+                program: "/usr/bin/claude".into(),
+                agent,
+            })
+            .unwrap(),
         };
         match super::kinds::put(&question, None, Some("Studio")) {
-            Some(super::kinds::Put::Ask(raised)) => raised.facts,
+            Some(super::kinds::Put::Ask(raised)) => raised,
             _ => panic!("an admission is a question the person answers"),
         }
     };
-    let lines: Vec<String> = Preset::ALL
-        .into_iter()
-        .map(crate::agent_admission::preset_line)
-        .collect();
-    let fresh = ask(serde_json::json!({
-        "program": "/usr/bin/claude",
-        "workspace": "Studio",
-        "agent": "Claude Code",
-        "presets": lines,
-    }));
-    assert_eq!(
-        fresh.choices, lines,
-        "a client new here joins as the preset the person chooses, each said plainly"
-    );
-    assert!(
-        fresh.facts.iter().all(|fact| fact.label.is_empty()),
-        "nothing else is set above the choices: {:?}",
-        fresh.facts
-    );
+    crate::i18n::ensure();
+    let before = I18nManager::current_locale();
+    for (locale, names, caveats) in [
+        (
+            "en-US",
+            ["Observer", "Contributor", "Operator"],
+            [
+                "only read",
+                "asks before acting outside",
+                "confirmations still apply",
+            ],
+        ),
+        (
+            "de-DE",
+            ["Beobachter", "Mitwirkender", "Betreiber"],
+            [
+                "nur lesen",
+                "außerhalb von Tilo fragt er dich",
+                "Bestätigungen bleiben bestehen",
+            ],
+        ),
+    ] {
+        I18nManager::set_locale(locale);
+        let fresh = ask(Some(Admission::new("Studio", "Claude Code", None)));
+        assert_eq!(fresh.facts.choices, names);
+        let lines = &fresh.facts.facts;
+        assert_eq!(lines.len(), 4, "one introduction and three permissions");
+        assert!(lines.iter().all(|fact| fact.label.is_empty()));
+        for (index, ((name, caveat), fact)) in names
+            .into_iter()
+            .zip(caveats)
+            .zip(lines.iter().skip(1))
+            .enumerate()
+        {
+            let description = &fact.value;
+            assert!(
+                description.contains(name) && description.contains(caveat),
+                "{description}"
+            );
+            let answer = fresh
+                .reply
+                .answer(super::kinds::Answered {
+                    choice: Some(index),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(answer.choice, Some(index), "{name}");
+        }
+    }
+    I18nManager::set_locale(&before);
 
-    let known = ask(serde_json::json!({
-        "program": "/usr/bin/claude",
-        "workspace": "Studio",
-        "agent": "Claude Code",
-        "now": lines[0],
-    }));
-    let program = ask(serde_json::json!({"program": "/usr/bin/claude"}));
+    let known = ask(Some(Admission::new(
+        "Studio",
+        "Claude Code",
+        Some(Preset::Observer.answers()),
+    )));
+    let program = ask(None);
     assert_eq!(
-        known.choices, program.choices,
+        known.facts.choices, program.facts.choices,
         "an agent the workspace knows works here again for a time, no longer than any program's \
          yes, which lasts its login session at most"
     );
     let now = known
         .facts
+        .facts
         .iter()
         .find(|fact| fact.label == crate::i18n::t("agent-admission-now"))
         .expect("what it may do now is said");
-    assert_eq!(now.value, lines[0], "and says exactly what it holds");
+    assert_eq!(
+        now.value,
+        crate::agent_admission::preset_line(Preset::Observer)
+    );
 }
 
 /// A package asks to run its native part: the person reads what that gives it (a process of its

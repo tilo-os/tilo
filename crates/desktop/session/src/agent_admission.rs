@@ -1,9 +1,8 @@
 //! The words a person reads when a program of this login asks to work in one of their
 //! workspaces as their agent: what it may do where they already admitted it, and what each preset
-//! it may join as allows. One plain line each, so the choice is made from what it means, never
-//! from a name alone.
+//! it may join as allows. The card wraps each explanation above the short role buttons.
 
-use crate::i18n::t;
+use crate::i18n::{t, words};
 use tilo_action_policy::Answer;
 use tilo_action_policy::agent_answers::Preset;
 
@@ -42,13 +41,19 @@ impl Admission {
     }
 }
 
-/// What the preset `preset` allows, in one line.
+/// The same role name on the choice and in the explanation of its permissions.
+pub(crate) fn preset_name(preset: Preset) -> String {
+    t(&format!("agent-preset-{}-name", preset.key()))
+}
+
+/// What the preset allows, also shown when an agent returns to the workspace.
 pub(crate) fn preset_line(preset: Preset) -> String {
-    t(match preset {
+    let key = match preset {
         Preset::Observer => "agent-preset-observer",
         Preset::Contributor => "agent-preset-contributor",
         Preset::Operator => "agent-preset-operator",
-    })
+    };
+    words(key, &[("role", &preset_name(preset))])
 }
 
 /// What an agent the workspace already knows may do now, in one line: the preset its answers are,

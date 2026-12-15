@@ -1547,13 +1547,16 @@ agent-environment-workspace-gone = Der Arbeitsbereich, in dem dieses Programm ar
 ## Ein Programm dieser Anmeldung bittet darum, in einem Arbeitsbereich als Agent
 ## zu arbeiten.
 agent-admission = In „{ $workspace }“ als Agent { $agent } arbeiten
-agent-admission-detail = Wähle, was er hier tun darf. Der Arbeitsbereich behält deine Wahl, und du kannst sie jederzeit in seinen Einstellungen ändern.
+agent-admission-detail = Der Arbeitsbereich speichert die gewählte Rolle. Du kannst sie in den Einstellungen ändern.
 agent-admission-known = { $agent } arbeitet bereits in diesem Arbeitsbereich. Wenn du ihn erneut zulässt, bleiben die Antworten erhalten, die du ihm gegeben hast.
 agent-admission-now = Was er jetzt tun darf
 agent-admission-custom = Seine Berechtigungen sind in den Einstellungen des Arbeitsbereichs einzeln gesetzt
-agent-preset-observer = Beobachter: liest, was hier ist; ändert nichts
-agent-preset-contributor = Mitwirkender: liest und ändert, und Änderungen lassen sich rückgängig machen; nach außen fragt er zuerst
-agent-preset-operator = Betreiber: liest, ändert und reicht nach außen; was bestätigt werden muss, fragt weiterhin
+agent-preset-observer-name = Beobachter
+agent-preset-contributor-name = Mitwirkender
+agent-preset-operator-name = Betreiber
+agent-preset-observer = Ein { $role } darf nur lesen.
+agent-preset-contributor = Ein { $role } darf lesen und Änderungen vornehmen, die du rückgängig machen kannst. Vor Aktionen außerhalb von Tilo fragt er dich.
+agent-preset-operator = Ein { $role } darf lesen, Änderungen vornehmen und außerhalb von Tilo handeln. Erforderliche Bestätigungen bleiben bestehen.
 # Das Aufnahmestudio: was aus einem Bildschirmfoto wurde, das an eines der
 # anderen Geräte der Person unterwegs ist oder in die Dateien dieses
 # Arbeitsbereichs geschrieben wird, und warum eine Aufnahme nicht so ausfiel,
