@@ -595,6 +595,18 @@
       ]
     },
     {
+      "id": "large-covers",
+      "said": "Switch from a list to large covers without leaving Favorites",
+      "ops": [
+        {"press": "Show list"},
+        {"wait_for": "Show covers"},
+        {"press": "Sort and display"},
+        {"click": "Large covers"},
+        {"wait_for": "Show list"},
+        {"wait_for": {"shown": "The Tide Glass"}}
+      ]
+    },
+    {
       "id": "collect-book",
       "said": "File the favorite in a new collection from its cover menu",
       "ops": [

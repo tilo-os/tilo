@@ -1710,6 +1710,7 @@ template view manage_books(
     chosen: List<Book>,
     group: Option<BookCollection>,
     listed: Bool,
+    large_covers: Bool,
     picked: State<List<Text>>,
     showing: State<Int>,
     filing: State<List<Text>>,
@@ -1733,7 +1734,7 @@ template view manage_books(
                 }
             }
         } else {
-            ui.MediaGrid(size: .small, fill) {
+            ui.MediaGrid(size: if large_covers { .regular } else { .small }, fill) {
                 on select(items: List<Book>): set(picked, items.map(b -> b.id))
                 for b in books {
                     ui.MediaCard(
@@ -1796,6 +1797,7 @@ template view manage_books(
 view library(lib: Library) {
     state showing: Int = 0
     state listed: Bool = false
+    state large_covers: Bool = false
     state picked: List<Text> = []
     state scope: Text = ""
     state renaming: Option<BookCollection> = .none
@@ -1901,7 +1903,7 @@ view library(lib: Library) {
                 }
                 if not lib.books.is_empty() {
                     ui.MenuButton(
-                        "Sort",
+                        "Sort and display",
                         icon: .arrow_down_wide_narrow,
                         icon_only: true,
                         role: .plain,
@@ -1918,8 +1920,16 @@ view library(lib: Library) {
                         ui.MenuItem("Added last", checked: lib.sort_by == "added") {
                             on choose: set_shelf_sort(lib, "added")
                         }
+                        ui.MenuSeparator()
+                        ui.MenuItem(
+                            "Large covers",
+                            icon: .layout_grid,
+                            checked: large_covers and not listed,
+                        ) {
+                            on choose: set(large_covers, listed or not large_covers)
+                                .then(set(listed, false))
+                        }
                         if active_scope == "" {
-                            ui.MenuSeparator()
                             ui.MenuItem("Hide finished", checked: lib.hide_finished) {
                                 on choose: set_hide_finished(lib, not lib.hide_finished)
                             }
@@ -1957,7 +1967,7 @@ view library(lib: Library) {
             } else if showing == 2 {
                 found_books(lib, lib.found)
             } else if selecting {
-                manage_books(books, chosen, group, listed, picked, showing, filing)
+                manage_books(books, chosen, group, listed, large_covers, picked, showing, filing)
             } else if choosing {
                 if let g = group {
                     choose_books(lib, g)
@@ -2107,7 +2117,7 @@ view library(lib: Library) {
                             }
                         }
                     } else {
-                        ui.MediaGrid(size: .small, fill) {
+                        ui.MediaGrid(size: if large_covers { .regular } else { .small }, fill) {
                             for b in books {
                                 ui.MediaCard(
                                     item: b,

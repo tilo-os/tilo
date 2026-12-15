@@ -1564,6 +1564,12 @@ action open_window(resource: host.Resource) {
             };
             let press = |w: &mut ViewInstance, label: &str| act(w, "ui.Button", label, "press");
             assert_eq!(books.opened_books().len(), 2, "both editions remain on the shelf");
+            let cover_size = |window: &ViewInstance| of_kind(window.tree(), "ui.MediaGrid")[0].props["size"].clone();
+            let compact = cover_size(&window);
+            press(&mut window, "Show list");
+            act(&mut window, "ui.MenuItem", "Large covers", "choose");
+            let enlarged = cover_size(&window);
+            assert_ne!(compact, enlarged);
             books.call("show_passage", books.args("show_passage", &[
                 ("b", Value::resource(&first)), ("chapter", Value::Int(1)),
                 ("block", Value::Int(1)), ("character", Value::Int(0)),
@@ -1596,6 +1602,7 @@ action open_window(resource: host.Resource) {
             window.poll_patches().unwrap();
             assert_eq!(text_prop(of_kind(window.tree(), "ui.NavShell")[0], "title"), "2 selected");
             press(&mut window, "Show covers");
+            assert_eq!(cover_size(&window), enlarged, "selection keeps the chosen cover size");
             assert!(of_kind(window.tree(), "ui.MediaCard").iter().all(|c| flag_prop(c, "selected") == Some(true)));
             press(&mut window, "Clear selection");
             press(&mut window, "Select all");
