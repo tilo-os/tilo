@@ -273,6 +273,13 @@ async fn first_login_serves_the_bus_without_asking_to_encrypt_an_empty_vault() {
         control: None,
     };
     assert_eq!(source.migrate_at_login(&world.store).await, None);
+    let settings = world
+        .client("binary:/usr/libexec/tilo/tilo-secret-service")
+        .await;
+    let management = proxy(&settings, MANAGEMENT_PATH, "so.tilo.Secrets1").await;
+    let rows: Vec<(String, String, String, u64, u64, u64, u32)> =
+        management.call("ListApps", &()).await.unwrap();
+    assert!(rows.is_empty());
     assert_eq!(world.device.1.load(Ordering::SeqCst), 0);
     assert!(!world.dir.path().join("vault").exists());
 

@@ -124,6 +124,17 @@ async fn a_locked_keyring_is_retried_and_an_unlocked_one_imported_exactly_once()
 }
 
 #[tokio::test]
+async fn an_empty_login_keyring_does_not_create_a_vault_or_hide_a_later_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(dir.path());
+    let source = Fake::new(vec![Ok(Vec::new()), Ok(vec![legacy("wifi", b"one")])]);
+    assert_eq!(at_login(&store, &source).await, None);
+    assert!(store.missing());
+    assert_eq!(at_login(&store, &source).await, Some(Outcome::Imported(1)));
+    assert_eq!(at_login(&store, &source).await, Some(Outcome::AlreadyDone));
+}
+
+#[tokio::test]
 async fn no_older_keyring_is_recorded_as_done() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(dir.path());

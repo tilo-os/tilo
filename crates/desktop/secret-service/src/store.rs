@@ -425,7 +425,9 @@ impl Store {
     /// A missing vault has no saved objects to publish. An inaccessible one
     /// still goes through the normal locked-store path.
     pub(crate) fn missing(&self) -> bool {
-        matches!(self.path.try_exists(), Ok(false))
+        self.inner
+            .lock()
+            .is_ok_and(|inner| inner.open.is_none() && matches!(self.path.try_exists(), Ok(false)))
     }
 
     pub fn locked(&self) -> Option<Locked> {
@@ -906,6 +908,11 @@ impl Store {
     ///
     /// [`StoreError::Locked`] while locked.
     pub fn apps(&self) -> Result<Vec<AppInfo>> {
+        // The desktop inventories apps at login, before anyone needs a secret.
+        // An absent vault cannot have recorded an app.
+        if self.missing() {
+            return Ok(Vec::new());
+        }
         self.with_open(|open| {
             Ok(open
                 .vault

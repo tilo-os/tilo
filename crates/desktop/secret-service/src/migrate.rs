@@ -42,16 +42,31 @@ pub async fn migrate_once(store: &Store, source: &(impl LegacySource + Sync)) ->
         Ok(None) => {}
         Err(error) => return Outcome::Deferred(error.to_string()),
     }
+    import_loaded(store, source.load().await)
+}
+
+fn import_loaded(store: &Store, loaded: Result<Vec<LegacyItem>, SourceError>) -> Outcome {
+    let items = match loaded {
+        Ok(items) => items,
+        Err(SourceError::Absent) => Vec::new(),
+        Err(SourceError::Unavailable(reason)) => return Outcome::Deferred(reason),
+    };
+    match store.import(SOURCE_NAME, items) {
+        Ok(imported) => Outcome::Imported(imported),
+        Err(error) => Outcome::Deferred(error.to_string()),
+    }
+}
+
+async fn at_login(store: &Store, source: &(impl LegacySource + Sync)) -> Option<Outcome> {
+    if !store.missing() {
+        return Some(migrate_once(store, source).await);
+    }
+    // A password login can leave an empty login.keyring. Its presence
+    // alone does not warrant asking the person for a vault key.
     match source.load().await {
-        Ok(items) => match store.import(SOURCE_NAME, items) {
-            Ok(imported) => Outcome::Imported(imported),
-            Err(error) => Outcome::Deferred(error.to_string()),
-        },
-        Err(SourceError::Absent) => match store.import(SOURCE_NAME, Vec::new()) {
-            Ok(_) => Outcome::Imported(0),
-            Err(error) => Outcome::Deferred(error.to_string()),
-        },
-        Err(SourceError::Unavailable(reason)) => Outcome::Deferred(reason),
+        Err(SourceError::Absent) => None,
+        Ok(items) if items.is_empty() => None,
+        loaded => Some(import_loaded(store, loaded)),
     }
 }
 
@@ -64,11 +79,7 @@ impl GnomeKeyring {
     /// On a fresh account there is nothing to bring over and no vault
     /// in which to record a migration. Check again on the next login.
     pub async fn migrate_at_login(&self, store: &Store) -> Option<Outcome> {
-        if store.missing() && matches!(self.keyrings.join("login.keyring").try_exists(), Ok(false))
-        {
-            return None;
-        }
-        Some(migrate_once(store, self).await)
+        at_login(store, self).await
     }
 
     #[must_use]
