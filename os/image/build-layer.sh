@@ -255,8 +255,13 @@ board_env() {
   stage_board_firmware "$board"
   TILO_TARGET_IMGREF=code.tilo.so/tilo/tilo:$board-$(git rev-parse --verify HEAD) \
     || die 'a board release names its commit: git = true'
-  TILO_GENERATION=$(bash os/dev/board-generation.sh)
-  export TILO_HARDWARE_PROFILE=$board TILO_TARGET_IMGREF TILO_GENERATION
+  export TILO_HARDWARE_PROFILE=$board TILO_TARGET_IMGREF
+  # Only the image's rootfs piece seals the generation. Earlier layers use
+  # build-image.sh's unread marker and need no live generation lookup.
+  if [[ $1 == image ]]; then
+    TILO_GENERATION=$(bash os/dev/board-generation.sh)
+    export TILO_GENERATION
+  fi
 }
 
 # An image layout into podman's storage; its id.
@@ -440,7 +445,7 @@ cmd_layer() {
   guest_devices
   reads_rpms "$name" || rpms_read=0
   build_env
-  if board_layer "$name"; then board_env; fi
+  if board_layer "$name"; then board_env "$name"; fi
   phase load-given
   load_given "$name"
   # What it builds over: every layer below it, as one image under the name its piece

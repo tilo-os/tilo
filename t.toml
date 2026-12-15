@@ -8576,10 +8576,11 @@ outputs = ["/target/os/aarch64/release-size/**"]
 default = false
 
 [[check]]
+# All four board layers import pinned firmware from code.tilo.so.
 name = "os-layer-kernel-release-lenovo-83ed"
 # The kernel layer verifies the kernel's signature as it pulls it: cosign asks Sigstore's trust
 # root and transparency log, as `pins` does.
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"], pinned = true }
+egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"], pinned = true }
 run = "bash os/image/build-layer.sh layer kernel aarch64 /target/os/aarch64/board-layers/lenovo-83ed/kernel"
 needs = ["os-base-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
@@ -8609,7 +8610,7 @@ default = false
 
 [[check]]
 name = "os-layer-trust-release-lenovo-83ed"
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh layer trust aarch64 /target/os/aarch64/board-layers/lenovo-83ed/trust"
 needs = ["os-base-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-lenovo-83ed", "os-layer-system-release-lenovo-83ed"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
@@ -8623,7 +8624,8 @@ default = false
 
 [[check]]
 name = "os-layer-image-release-lenovo-83ed"
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+# The rootfs seals the board generation. Cosign verifies its signed series.
+egress = { to = ["tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443", "registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh layer image aarch64 /target/os/aarch64/board-layers/lenovo-83ed/image"
 needs = ["os-base-aarch64", "os-assets-image-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-lenovo-83ed", "os-layer-system-release-lenovo-83ed", "os-layer-trust-release-lenovo-83ed", "os-tools-aarch64", "os-compiled-image-release-aarch64", "os-payload-release-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
