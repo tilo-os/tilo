@@ -740,6 +740,9 @@ session_failure() {
   inspect='echo console-ready; '
   inspect+='test -s "/run/user/$(id -u)/tilo-session/desktop-ready" && echo desktop-started; '
   inspect+='for part in published waiting; do grep -q identity-ready "$HOME/.config/tilo/settings-$part.json" 2>/dev/null && echo "backup-$part"; done; '
+  # Only fixed labels from these process states survive session_failure_labels.
+  # No command lines, environment variables or terminal contents.
+  inspect+='ps -u "$(id -u)" -o comm=,stat=,tty=; '
   # Desktop startup can bury the launch error long before OCR times out.
   # Keep the serial request bounded even when an app floods its stderr.
   inspect+='pattern="so[.]tilo[.]terminal|tilolang[-_]process|instance did not start|engine is missing|openTerminal|ush: "; '
@@ -814,7 +817,9 @@ check_hostname() {
   "$vm" keys ctrl-alt-t
   wait_app_screen "$name-terminal" 'Terminal|cycle.?tilo' 60 2 \
     || die "the installed Terminal did not open"
-  "$vm" type hostname
+  # The offline runtime includes coreutils. It need not include the separate
+  # Fedora hostname package. Read the same kernel name through uname.
+  "$vm" type 'uname -n'
   "$vm" keys ret
   wait_app_screen "$name" 'cycle.?tilo' 60 2 \
     || die "desktop terminal did not report the installed hostname"

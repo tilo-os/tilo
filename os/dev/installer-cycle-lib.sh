@@ -25,6 +25,11 @@ scrub_artifact_secrets() {
 session_failure_labels() {
   LC_ALL=C awk '
     { line = tolower($0) }
+    $1 ~ /^(tilo-ush|ush|bash)$/ && $3 ~ /^pts\/[0-9]+$/ {
+      print "shell attached to terminal"
+      if ($2 ~ /^T/) print "shell stopped"
+      if ($2 ~ /[+]/) print "shell foreground"
+    }
     line ~ /console-ready/ { print "console ready" }
     line ~ /^desktop-started/ { print "desktop started" }
     line ~ /^backup-published/ { print "backup published" }
@@ -86,8 +91,9 @@ prove_secret_scrubber() {
     "ush: no default runtime to import ahead of its first use why=/home/canary" \
     "tilolang-process: Operation not permitted $(cat "$marker")" \
     "so.tilo.terminal: Connection reset by peer /home/canary" \
+    "tilo-ush S+ pts/1" "ush T pts/2" "tilo-ush Ss ?" "private_process S+ pts/1" \
     "so.tilo.terminal started" "unrelated permission denied" | session_failure_labels)
-  [[ $labels == $'app connection reset\napp operation denied\nidentity refused\nloader error\npermission denied\nshell launch failed\nshell preload skipped\nterminal action refused\nterminal launch failed' ]] \
+  [[ $labels == $'app connection reset\napp operation denied\nidentity refused\nloader error\npermission denied\nshell attached to terminal\nshell foreground\nshell launch failed\nshell preload skipped\nshell stopped\nterminal action refused\nterminal launch failed' ]] \
     || die "unexpected serial diagnostic labels"
   if scrub_artifact_secrets; then
     die "artifact secret scrubber accepted its canaries"
