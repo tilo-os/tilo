@@ -159,11 +159,11 @@ export function workspaceStage({stage, primary, pane, divider, open, close, loca
       choose.value = '';
       choose.disabled = items.length === 0;
     },
-    current(name, title) {
+    current(name, title, activate = true) {
       workspace.textContent = workspace.title = name;
       first.textContent = first.title = title;
       primary.setAttribute('aria-label', title);
-      if (mode === 'second') show(narrow.matches ? 'first' : 'both');
+      if (activate && mode === 'second') show(narrow.matches ? 'first' : 'both');
     },
     side(title) {
       companion = Boolean(title);

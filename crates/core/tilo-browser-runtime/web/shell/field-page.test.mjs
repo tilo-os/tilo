@@ -918,3 +918,40 @@ test('workspace stage preserves edits through focus, resizing and refused docume
   })()`);
   assert.deepEqual(result, {resized:true, hidden:true, focused:true, kept:true, refused:true, closed:true});
 });
+
+test('a phone gives each workspace view the full width and preserves the other draft', async t => {
+  const tab = await fixture(t, `
+    let handle = 0;
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:++handle, body:'<textarea></textarea>'});
+    }
+    export function web_close_app() {}
+  `, {'apps/tl/notes/app.tl': 'app so.tilo.notes "Notes" ()'});
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 844, deviceScaleFactor: 1, mobile: false,
+  });
+  const result = await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    const shell = mountWebShell({peer: {workspace: 'test'}});
+    try {
+      const bar = document.querySelector('.w-workbench-bar');
+      const [first, second, both] = bar.querySelectorAll('button');
+      const pane = document.querySelector('.w-split-pane');
+      const primary = document.querySelector('.w-split-primary');
+      const content = pane.parentElement;
+      shell.openSplitPane('so.tilo.notes');
+      for (let i = 0; i < 120 && !pane.querySelector('textarea'); i++) {
+        await new Promise(requestAnimationFrame);
+      }
+      const draft = pane.querySelector('textarea');
+      draft.value = 'Keep this';
+      const opened = both.hidden && primary.hidden && pane.offsetWidth === content.offsetWidth;
+      first.click();
+      const switched = pane.hidden && !primary.hidden && primary.offsetWidth === content.offsetWidth;
+      second.click();
+      return {opened, switched, kept: !pane.hidden && draft.isConnected && draft.value === 'Keep this'};
+    } finally { shell.dispose(); }
+  })()`);
+  assert.deepEqual(result, {opened:true, switched:true, kept:true});
+});

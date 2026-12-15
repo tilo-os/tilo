@@ -429,31 +429,6 @@ const SPLIT_STAGE_CSS = `
 .w-split-resizer[hidden] {
   display: none !important;
 }
-.w-split-header {
-  flex: 0 0 auto;
-  min-height: 44px;
-  padding: 6px 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-bottom: 1px solid var(--tilo-border, rgba(255,255,255,0.1));
-  background: var(--tilo-sidebar, var(--tilo-ground));
-}
-.w-split-title {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--tilo-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.w-split-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
 .w-split-body {
   flex: 1 1 0%;
   min-width: 0;
@@ -533,7 +508,6 @@ export function mountWebShell({
   let shellHandle = null;
   let pageViewer = null;
   let splitHandle = null;
-  let splitTarget = null;
   let activeVoiceChannel = null;
   let resizeRaf = 0;
 
@@ -724,7 +698,6 @@ export function mountWebShell({
   function closeSplitPane() {
     splitHandle?.dispose?.();
     splitHandle = null;
-    splitTarget = null;
     splitBody.innerHTML = '';
     workbench.side('');
   }
@@ -739,7 +712,7 @@ export function mountWebShell({
     const slug = appDir.replace(/^apps\/tl\//, '');
     if (!/^[a-z0-9-]+$/i.test(slug)) return false;
     closeSplitPane();
-    splitTarget = typeof target === 'object' && target ? {...target, slug} : {slug};
+    const splitTarget = typeof target === 'object' && target ? {...target, slug} : {slug};
     const matched = installedApps.find(a => resolveAppDir(a.key) === appDir);
     const title = splitTarget.title
       || matched?.name
@@ -1506,7 +1479,7 @@ export function mountWebShell({
       installedApps = installed;
       workbench.apps(installed);
       const active = installed.find(a => resolveAppDir(a.key) === resolveAppDir(activeSlug));
-      if (active) workbench.current(client.workspaceName || entry?.workspaceName || 'Tilo', active.name);
+      if (active) workbench.current(client.workspaceName || entry?.workspaceName || 'Tilo', active.name, false);
       setReading('session:apps', {installed});
       setReading('desktop:overlays', {here: overlayHere, spotlight: ''});
       const wsKey = client.workspace || 'current';
