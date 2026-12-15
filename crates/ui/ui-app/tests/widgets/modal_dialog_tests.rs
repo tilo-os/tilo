@@ -1165,6 +1165,7 @@ fn a_hosted_dialog_focuses_its_fields_by_pointer_and_its_footer_by_tab() {
             .map(|field| field.is_focused())
             .collect()
     };
+    assert_eq!(focused(&framed), [true, false], "typing starts in Name");
     let host = framed.content().children()[1].get_rect().center();
     let name = framed.content().children()[0].get_rect().center();
     assert!(

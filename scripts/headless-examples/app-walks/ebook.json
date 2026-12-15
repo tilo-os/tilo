@@ -279,6 +279,12 @@
           "says": "Keep this"
         },
         {
+          "type": " passage"
+        },
+        {
+          "says": "Keep this passage"
+        },
+        {
           "wait_for": "Save note"
         }
       ]
@@ -296,7 +302,7 @@
           "must_not": ["Save note"]
         },
         {
-          "says": "Keep this"
+          "says": "Keep this passage"
         },
         {
           "theme": false

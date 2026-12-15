@@ -130,7 +130,15 @@ impl Widget for FooterKey {
     }
 
     fn is_default_keyboard_focus(&self) -> bool {
-        self.leads && self.enabled
+        // A destructive confirmation starts on its safe answer even when it has a field.
+        self.leads && self.enabled && self.slot == Slot::Secondary
+    }
+
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        use tilo_ui_base::widget::Marks;
+        // An ordinary primary action follows the fields in the body. Enabling
+        // Save while typing must never make the next space submit the form.
+        Marks::NONE.with(Marks::MAIN_ANSWER, self.leads && self.enabled)
     }
 
     fn set_focus(&mut self, focused: bool) {
