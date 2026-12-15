@@ -8300,6 +8300,7 @@ impl RuntimeActionProvider {
         workspace: &str,
         key: &DeviceCert,
         policy_time: &tilo_app_host::policy_clock::PolicyTime,
+        peer: Option<&Caller>,
     ) -> io::Result<(Self, Caller)> {
         let (copies, named, cert) = (
             self.workspaces.copies().clone(),
@@ -8308,7 +8309,13 @@ impl RuntimeActionProvider {
         );
         // The member's device proved its key on the link that carries its calls, and the
         // workspace's roster admitted it there: its run presents nothing of its own.
+        let linked = peer.cloned();
         let admission = block_on_owned(async move {
+            // A named peer agent must already be listed. Preserve the authority the workspace
+            // verified on its link; never enlist a new agent or sign in its place here.
+            if let Some(peer) = linked {
+                return copies.admit_peer_agent(&named, &cert, &peer).await;
+            }
             let admission = copies.admit_key(&named, &cert, Vec::new()).await?;
             list_key_agent(&copies, &named, admission.caller(), &cert).await?;
             Ok::<_, String>(admission)
@@ -8319,13 +8326,18 @@ impl RuntimeActionProvider {
         // its evidence: what a host action the run reaches is owned by and decided as, never
         // this device. An agent's key is the agent the workspace's record lists, acting for its
         // person, each call signed by the key its client holds.
-        let provider = match caller.acting().agent_id() {
-            Some(agent) => self.broker.certified_agent_run(
+        use tilo_app_host::collab_broker::AgentsPerson;
+        let provider = match (peer, caller.acting().agent_id()) {
+            (peer, Some(agent)) => self.broker.certified_agent_run(
                 &caller,
-                tilo_app_host::collab_broker::AgentsPerson::Key(key),
+                match peer {
+                    Some(_) => AgentsPerson::PeerAgent(&admission),
+                    None => AgentsPerson::Key(key),
+                },
                 (agent, Some(key)),
             ),
-            None => self.broker.certified_key_run(&caller, key),
+            (None, None) => self.broker.certified_key_run(&caller, key),
+            (Some(_), None) => Err("the link admitted no agent".into()),
         }
         .map_err(io::Error::other)?;
         // What changed while the run was admitted (the agent taken out, the member removed)
@@ -11013,6 +11025,10 @@ fn agent_session_id(caller: &Caller) -> io::Result<String> {
 #[cfg(test)]
 #[path = "services_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "peer_agent_tests.rs"]
+mod peer_agent_tests;
 
 #[cfg(test)]
 #[path = "program_scope_tests.rs"]

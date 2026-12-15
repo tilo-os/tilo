@@ -34,6 +34,7 @@ use tilo_session_client::device::Device;
 use tilo_user_identity::{AgentScope, DeviceCapabilities, DeviceCert, sign_device_cert};
 use tilo_workspace_service::own_device;
 use tilo_workspace_service::service::{ServiceConfig, WorkspaceService};
+use tilo_workspace_service::workspaces::{FollowedAgents, fixtures::ask_agents};
 
 use super::actions_host::{Broker, NOTES, addr, endpoint};
 
@@ -82,15 +83,17 @@ impl Sessions for DeviceRuns {
             return Err(format!("no workspace {workspace} here"));
         }
         self.opened.lock().unwrap().push(key.clone());
-        // A key of the person's runs as their agent; a member's device, and a page in any
-        // browser, as its person.
+        // Keep the identity the certificate names and one live execution per run.
         let caller = match whose {
             tilo_runtime::personal_devices::Whose::Own => {
-                Caller::local_person("ada").delegated_to(tilo_mcp::devices::agent_id("agent", key))
+                tilo_workspace_join::key_caller::caller_of_key_here(key)
             }
-            tilo_runtime::personal_devices::Whose::Member => Caller::local_person("ada"),
+            tilo_runtime::personal_devices::Whose::Member => {
+                Caller::authenticated(key.user_public_key, key.device_public_key)
+            }
         }
-        .in_workspace(workspace.to_owned());
+        .in_workspace(workspace)
+        .in_new_execution();
         Ok((Arc::new(self.broker.clone()), caller))
     }
 }
@@ -106,6 +109,32 @@ struct Box_ {
     _router: Router,
     _keys: tilo_workspace_service::own_device::KeyService,
     _state: tempfile::TempDir,
+}
+
+/// Register the key's agent through the owner's workspace action. A local roster write updates
+/// the follower before it answers. The caller keeps that follower alive for the duration of the test.
+async fn list_key_agent(device: &Box_, cert: &DeviceCert) -> Arc<FollowedAgents> {
+    let workspaces = device.host.workspaces();
+    let roster = FollowedAgents::new(workspaces);
+    let id = tilo_member_types::key_agent_id(&cert.device_public_key);
+    ask_agents(
+        workspaces,
+        &device.workspace,
+        &device.cert,
+        (
+            tilo_actions::remote::WORKSPACE_AGENT_CREATE,
+            json!({"name": cert.device_label, "id": id, "mcp_client": cert.device_label}),
+        ),
+    )
+    .await
+    .expect("the owner lists this key's agent");
+    assert!(
+        roster
+            .listed(&device.workspace)
+            .iter()
+            .any(|agent| { agent.id == id && agent.acts_for == hex::encode(cert.user_public_key) })
+    );
+    roster
 }
 
 /// The workspace service of the device `key` and `cert` name, opened in `dir` as every device
@@ -285,10 +314,12 @@ async fn a_key_lists_enters_and_acts_in_a_workspace_its_persons_device_hosts() {
     );
 
     // Its agent surface acts there, on the device's broker, in a run of its own.
+    let _followed = list_key_agent(&device, &agent.1).await;
+    let id = tilo_member_types::key_agent_id(&agent.1.device_public_key);
     let entered = tilo_mcp::McpServer::for_agent(
         key.actions(workspace_id),
         device.workspace.clone(),
-        &tilo_mcp::devices::agent_id("agent", &agent.1),
+        &id,
         &hex::encode(agent.1.user_public_key),
     );
     let apps = entered
@@ -307,12 +338,63 @@ async fn a_key_lists_enters_and_acts_in_a_workspace_its_persons_device_hosts() {
         1,
         "it ran on the device"
     );
+    assert!(
+        device
+            .runs
+            .broker
+            .callers
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|caller| {
+                caller.acting().agent_id() == Some(id.as_str())
+                    && caller.device_public_key() == Some(&agent.1.device_public_key)
+            })
+    );
     let opened = device.runs.opened.lock().unwrap().clone();
     assert_eq!(
         opened,
         vec![agent.1.clone()],
         "one run, for the key that came in"
     );
+    key.close();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_independent_key_requires_a_registered_workspace_agent() {
+    let root = SigningKey::from_bytes(&[0x17; 32]);
+    let device = device_host(&root).await;
+    let grant = DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces);
+    let agent = certified(&root, 18, "Unlisted", grant.clone());
+    let key = session(&device, &agent).await;
+    let workspace = key
+        .enter_workspace(&device.workspace, "Unlisted")
+        .await
+        .unwrap();
+    let pin = || {
+        key.ask_host(
+            workspace,
+            tilo_actions::remote::RemoteActionTarget {
+                provider: "1".into(),
+                address: tilo_actions::ActionAddress::new("notes.notebook", "pin"),
+            },
+            serde_json::Map::new(),
+        )
+    };
+    let absent = pin()
+        .await
+        .expect_err("a device without a roster refuses the agent");
+    assert_eq!(absent.code, "refused");
+    assert!(absent.message.contains("doesn't run agents"), "{absent:?}");
+
+    let (_, other) = certified(&root, 19, "Listed", grant);
+    let _followed = list_key_agent(&device, &other).await;
+    let unlisted = pin()
+        .await
+        .expect_err("another key's listing grants nothing");
+    assert_eq!(unlisted.code, "refused");
+    assert!(unlisted.message.contains("no active agent"), "{unlisted:?}");
+    assert!(device.runs.broker.invoked.lock().unwrap().is_empty());
     key.close();
 }
 
@@ -376,6 +458,7 @@ async fn an_agents_grant_reads_no_persons_formats_where_a_server_key_does() {
         .enter_workspace(&device.workspace, "Visa backend #3")
         .await
         .unwrap();
+    let _followed = list_key_agent(&device, &agent.1).await;
     let refused = agent_key
         .ask_host(
             entered,

@@ -128,6 +128,19 @@ impl crate::key_sessions::Sessions for HostRuns {
     ) -> Result<(crate::key_sessions::SessionHost, Caller), String> {
         key_run(&self.provider()?, workspace, key, &self.policy_time)
     }
+
+    fn open_peer_agent(
+        &self,
+        workspace: &str,
+        key: &DeviceCert,
+        peer: &Caller,
+    ) -> Result<(crate::key_sessions::SessionHost, Caller), String> {
+        let (run, caller) = self
+            .provider()?
+            .member_session(workspace, key, &self.policy_time, Some(peer))
+            .map_err(|error| error.to_string())?;
+        Ok((Arc::new(run), caller))
+    }
 }
 
 /// The workspaces a keeping server holds: the person's keys' runs and the pages of each, its
@@ -188,7 +201,7 @@ pub(super) fn key_run(
     policy_time: &tilo_app_host::policy_clock::PolicyTime,
 ) -> Result<(crate::key_sessions::SessionHost, Caller), String> {
     let (run, caller) = provider
-        .member_session(workspace, key, policy_time)
+        .member_session(workspace, key, policy_time, None)
         .map_err(|error| error.to_string())?;
     Ok((Arc::new(run), caller))
 }

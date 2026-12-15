@@ -16,10 +16,10 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use tilo_actions::remote::Caller;
+use tilo_actions::remote::{Caller, ExecutionLease};
 use tilo_desktop_model::WorkspaceId;
 use tilo_lock::MutexRecover as _;
-use tilo_user_identity::DeviceCert;
+use tilo_user_identity::{AgentScope, DeviceCapabilities, DeviceCert};
 use tilo_workspace_join::TransportHint;
 
 use super::{Workspaces, system_time};
@@ -144,11 +144,26 @@ pub struct SessionAdmission {
     /// The grants the workspace held for the agent's key this run is, as the run was admitted:
     /// its calls carry them, so each call checks the workspace holds them still. `None` for a
     /// run whose calls carry no grant of the workspace's.
-    key_grants: Option<Vec<tilo_action_policy::Grant>>,
+    key_grants: Option<KeyGrants>,
     _registration: ExecutionRegistration,
 }
 
+struct KeyGrants {
+    granted: Vec<tilo_action_policy::Grant>,
+    /// A named agent was admitted on this exact peer link. Its workspace execution may
+    /// end independently, but may never outlive the link that proved the agent's key.
+    link: Option<ExecutionLease>,
+}
+
 impl SessionAdmission {
+    /// The agent the peer transport authenticated, while both its link and its run are live.
+    /// A personal admission and an independent key's own run have no such evidence.
+    #[must_use]
+    pub fn peer_agent(&self) -> Option<&Caller> {
+        let link = self.key_grants.as_ref()?.link.as_ref()?;
+        (link.is_live() && self.caller.execution_is_live()).then_some(&self.caller)
+    }
+
     /// The caller this run acts as, as the broker admits it.
     #[must_use]
     pub fn certificate(&self) -> &DeviceCert {
@@ -195,12 +210,20 @@ impl SessionAdmission {
             .held(&self.workspace.to_string())
             .and_then(|reading| {
                 reading.replica.read(|peer| {
-                    peer.permissions(key, system_time(tilo_clock::unix_now_ns()))
-                        .ok()
-                        .map(|permissions| permissions.granted)
+                    let permissions = peer
+                        .permissions(key, system_time(tilo_clock::unix_now_ns()))
+                        .ok()?;
+                    if let Some(link) = &admitted.link
+                        && (!link.is_live()
+                            || permissions.acting.by != self.caller.acting().by
+                            || peer.verified_device(&key).as_ref() != Some(&self.certificate))
+                    {
+                        return None;
+                    }
+                    Some(permissions.granted)
                 })
             });
-        if held.is_some_and(|held| admitted.iter().all(|grant| held.contains(grant))) {
+        if held.is_some_and(|held| admitted.granted.iter().all(|grant| held.contains(grant))) {
             return Ok(());
         }
         tracing::info!(
@@ -376,7 +399,10 @@ impl Workspaces {
                 )
                 .map_err(|_| "the workspace holds no grant for this key")?
                 .granted;
-            key_grants = Some(granted.clone());
+            key_grants = Some(KeyGrants {
+                granted: granted.clone(),
+                link: None,
+            });
             Ok(granted)
         })
         .await?
@@ -392,6 +418,79 @@ impl Workspaces {
         )
     }
 
+    /// Keep the named agent already authenticated on a peer link. Only a direct call of a
+    /// person's agent under its root-signed, single-workspace grant can use this route. The
+    /// peer has already attached the workspace grants. Re-read them before opening a run so
+    /// neither a caller with extra grants nor a stale link can use the admission.
+    ///
+    /// # Errors
+    /// The workspace, agent, certificate, grants or live link do not agree.
+    pub async fn admit_peer_agent(
+        &self,
+        workspace: &str,
+        key: &DeviceCert,
+        peer_caller: &Caller,
+    ) -> Result<Arc<SessionAdmission>, String> {
+        let selected = WorkspaceId::parse(workspace).ok_or("invalid exact workspace")?;
+        let Some(AgentScope::Agent(grant)) = &key.capabilities.agent else {
+            return Err("the link carries no named agent grant".into());
+        };
+        let scope = AgentScope::agent_in(*selected.as_uuid().as_bytes(), &grant.agent);
+        if self.member_material(selected).is_some()
+            || selected.to_string() != workspace
+            || key.user_public_key != self.device_cert().user_public_key
+            || key.issuer.is_some()
+            || key.capabilities != DeviceCapabilities::agent_grant(scope)
+            || tilo_member_types::key_of_agent(&grant.agent).is_some()
+            || tilo_user_identity::verify_device_cert_at(key, tilo_clock::unix_now_ns()).is_err()
+        {
+            return Err("the agent's key is not granted this workspace on this device".into());
+        }
+        let link = peer_caller
+            .execution_lease()
+            .filter(ExecutionLease::is_live)
+            .ok_or("the agent's link ended")?;
+        let held = self
+            .workspace(workspace)
+            .await
+            .map_err(|error| error.to_string())?;
+        let permissions = held
+            .lock()
+            .await
+            .peer()
+            .permissions(
+                key.device_public_key,
+                system_time(tilo_clock::unix_now_ns()),
+            )
+            .map_err(|_| "the workspace holds no grant for this agent's key")?;
+        let expected =
+            Caller::delegated_agent(&grant.agent, key.user_public_key, key.device_public_key)
+                .granting(permissions.granted.clone())
+                .in_workspace(workspace)
+                .from_another_device()
+                .from_foreign_device(peer_caller.is_foreign_device())
+                .in_execution(link.clone());
+        if *peer_caller != expected || permissions.acting.by != peer_caller.acting().by {
+            return Err("the caller is not the agent the workspace admitted on this link".into());
+        }
+        // A peer's run is always capped and carries only the grants its workspace gave it.
+        let caller = peer_caller
+            .clone()
+            .from_foreign_device(true)
+            .in_new_execution();
+        let grants = KeyGrants {
+            granted: permissions.granted,
+            link: Some(link),
+        };
+        self.admitted_run(
+            selected,
+            caller,
+            key,
+            (Pinned::Own, Some(grants)),
+            Vec::new(),
+        )
+    }
+
     /// Register `caller`'s run in `selected`, pinned to `pinned` with the key grants it carries,
     /// and check it once.
     fn admitted_run(
@@ -399,7 +498,7 @@ impl Workspaces {
         selected: WorkspaceId,
         caller: Caller,
         cert: &DeviceCert,
-        (pinned, key_grants): (Pinned, Option<Vec<tilo_action_policy::Grant>>),
+        (pinned, key_grants): (Pinned, Option<KeyGrants>),
         presentation: Vec<u8>,
     ) -> Result<Arc<SessionAdmission>, String> {
         // The one owner observer is already installed. Register this exact

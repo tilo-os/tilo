@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use tilo_actions::remote::{ActionCallError, ActionProvider, Caller, Pending, RemoteActionMessage};
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
-use tilo_user_identity::DeviceCert;
+use tilo_user_identity::{AgentScope, DeviceCert};
 use tilo_workspace_service::app_serving::AppActionServer;
 
 use crate::personal_devices::{PersonalDevices, Refusal, Whose};
@@ -60,6 +60,20 @@ pub trait Sessions: Send + Sync {
         key: &DeviceCert,
         whose: Whose,
     ) -> Result<(SessionHost, Caller), String>;
+
+    /// A named agent the workspace already admitted on this peer link. It can never be
+    /// opened as a personal device or as an independent key.
+    ///
+    /// # Errors
+    /// The host cannot verify the peer's admission.
+    fn open_peer_agent(
+        &self,
+        _workspace: &str,
+        _key: &DeviceCert,
+        _peer: &Caller,
+    ) -> Result<(SessionHost, Caller), String> {
+        Err("this host does not serve agents on peer links".into())
+    }
 }
 
 /// The record actions of the workspaces a device hosts, answered for its
@@ -91,20 +105,84 @@ struct Session {
     cert: DeviceCert,
     host: SessionHost,
     caller: Caller,
+    peer: Option<Caller>,
 }
 
-/// The sessions open, by workspace, key and whose run it is: a key's own calls and the pages its
-/// browser opens are runs apart.
-type OpenSessions = std::sync::Mutex<HashMap<(WorkspaceId, [u8; 32], Whose), Session>>;
+/// Named agents on separate peer links have separate executions, even under the same key.
+type SessionKey = (WorkspaceId, [u8; 32], Whose, Option<uuid::Uuid>);
+type OpenSessions = std::sync::Mutex<HashMap<SessionKey, Session>>;
+
+impl Session {
+    /// A second frame can use only the caller and link that opened the run. New grants do not
+    /// expand a live run. A narrower caller cannot borrow the run's older, wider grants.
+    fn serves(&self, incoming: Option<&Caller>) -> bool {
+        match (&self.peer, incoming) {
+            (None, None) => true,
+            (Some(held), Some(peer)) => {
+                let now = peer.granted();
+                held.execution_id() == peer.execution_id()
+                    && peer.execution_is_live()
+                    && held.kept() == peer.kept()
+                    && held.forwarder() == peer.forwarder()
+                    && held.granted().iter().all(|grant| now.contains(grant))
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Check the key's scope before opening or reusing a session. A named grant admits the agent
+/// the peer authenticated on this exact link. The peer cannot switch to an independent key or
+/// a personal device's run by changing evidence.
+fn peer_agent<'a>(
+    caller: &'a Caller,
+    key: &DeviceCert,
+    workspace: &str,
+    own_apps: bool,
+) -> Result<Option<&'a Caller>, ActionCallError> {
+    if key
+        .capabilities
+        .agent
+        .as_ref()
+        .is_some_and(|scope| !scope.reaches(workspace))
+        || !key.capabilities.reaches_workspace(workspace)
+    {
+        return Err(ActionCallError::Refused {
+            reason: Refusal::OutOfScope.reason(),
+        });
+    }
+    match &key.capabilities.agent {
+        Some(AgentScope::Agent(_))
+            if own_apps && caller.is_from_another_device() && caller.execution_is_live() =>
+        {
+            Ok(Some(caller))
+        }
+        Some(AgentScope::Agent(_) | AgentScope::AgentHash { .. }) => {
+            Err(ActionCallError::NotPermitted)
+        }
+        _ if caller.is_from_another_device()
+            && caller.acting().agent_id().is_some_and(|id| {
+                key.capabilities.agent.is_none()
+                    || key.capabilities.server_key
+                    || !tilo_member_types::is_key_agent(id, &key.device_public_key)
+                    || caller.user_public_key() != Some(&key.user_public_key)
+                    || caller.device_public_key() != Some(&key.device_public_key)
+            }) =>
+        {
+            Err(ActionCallError::NotPermitted)
+        }
+        _ => Ok(None),
+    }
+}
 
 /// What the session a key works in needs, to be opened: a key's first call, or its first under
 /// a renewed certificate.
 struct Opening {
     sessions: Arc<dyn Sessions>,
     workspace: String,
-    workspace_id: WorkspaceId,
+    at: SessionKey,
     key: DeviceCert,
-    whose: Whose,
+    peer: Option<Caller>,
 }
 
 /// The session a key's call runs in: open, or opened on a thread of its own because the call
@@ -119,30 +197,51 @@ enum Run {
 impl Opening {
     /// Open the session and keep it in `open`: the one another call opened meanwhile, when one
     /// did, and this one retired.
-    fn open(self, open: &OpenSessions) -> Result<(SessionHost, Caller), ActionCallError> {
-        let (host, caller) = self
-            .sessions
-            .open(&self.workspace, &self.key, self.whose)
-            .map_err(|reason| ActionCallError::Refused { reason })?;
-        let mut open = open.lock_recover();
-        let at = (self.workspace_id, self.key.device_public_key, self.whose);
-        if let Some(run) = open.get(&at)
+    fn open(self, sessions: &Arc<OpenSessions>) -> Result<(SessionHost, Caller), ActionCallError> {
+        let (host, caller) = match &self.peer {
+            Some(peer) => self
+                .sessions
+                .open_peer_agent(&self.workspace, &self.key, peer),
+            None => self.sessions.open(&self.workspace, &self.key, self.at.2),
+        }
+        .map_err(|reason| ActionCallError::Refused { reason })?;
+        let mut open = sessions.lock_recover();
+        if let Some(run) = open.get(&self.at)
             && run.cert == self.key
         {
-            let kept = (Arc::clone(&run.host), run.caller.clone());
+            let kept = (run.serves(self.peer.as_ref())
+                && (self.peer.is_none() || run.caller.execution_is_live()))
+            .then(|| (Arc::clone(&run.host), run.caller.clone()));
             drop(open);
             host.retire_execution(&caller);
-            return Ok(kept);
+            return kept.ok_or(ActionCallError::NotPermitted);
         }
+        let link = self.peer.as_ref().and_then(Caller::execution_lease);
         open.insert(
-            at,
+            self.at,
             Session {
                 cert: self.key,
                 host: Arc::clone(&host),
                 caller: caller.clone(),
+                peer: self.peer,
             },
         );
         drop(open);
+        if let Some(link) = link {
+            // The session key includes this exact transport execution. Closing the connection
+            // retires its observation and cancellation rights even if nobody sends another frame.
+            let sessions = Arc::downgrade(sessions);
+            let at = self.at;
+            tilo_rt::part().spawn(async move {
+                link.closed().await;
+                let ended = sessions
+                    .upgrade()
+                    .and_then(|open| open.lock_recover().remove(&at));
+                if let Some(run) = ended {
+                    run.host.retire_execution(&run.caller);
+                }
+            });
+        }
         Ok((host, caller))
     }
 }
@@ -170,6 +269,19 @@ impl KeySessions {
     pub fn end(&self) {
         *self.runs.serving.write_recover() = None;
         self.runs.open.lock_recover().clear();
+    }
+
+    /// The actual broker caller for the single agent link in a test.
+    #[cfg(test)]
+    pub(crate) fn admitted_peer(
+        &self,
+        workspace: WorkspaceId,
+        key: [u8; 32],
+    ) -> Option<(Caller, Caller)> {
+        self.runs.open.lock_recover().iter().find_map(|(at, run)| {
+            let peer = run.peer.as_ref()?;
+            (at.0 == workspace && at.1 == key).then(|| (peer.clone(), run.caller.clone()))
+        })
     }
 
     /// The workspaces' apps as web pages, which show apps' views through what
@@ -254,23 +366,26 @@ impl Runs {
                 });
             }
         }
-        if key
-            .capabilities
-            .agent
-            .as_ref()
-            .is_some_and(|scope| !scope.reaches(&workspace))
-            || !key.capabilities.reaches_workspace(&workspace)
-        {
-            return Err(ActionCallError::Refused {
-                reason: Refusal::OutOfScope.reason(),
-            });
-        }
+        let peer = peer_agent(
+            caller,
+            key,
+            &workspace,
+            whose == Whose::Own && !own_only && !page,
+        )?;
+        let at = (
+            workspace_id,
+            key.device_public_key,
+            whose,
+            peer.and_then(Caller::execution_id),
+        );
         let mut open = self.open.lock_recover();
-        let at = (workspace_id, key.device_public_key, whose);
         if let Some(run) = open.get(&at)
             && run.cert == *key
             && run.caller.execution_is_live()
         {
+            if !run.serves(peer) {
+                return Err(ActionCallError::NotPermitted);
+            }
             return Ok(Run::Open(Box::new((
                 Arc::clone(&run.host),
                 run.caller.clone(),
@@ -301,9 +416,9 @@ impl Runs {
         let opening = Opening {
             sessions: Arc::clone(&sessions),
             workspace,
-            workspace_id,
+            at,
             key: key.clone(),
-            whose,
+            peer: peer.cloned(),
         };
         // Opening admits the key in its workspace, which waits on the workspaces: never on the
         // part's runtime's own thread, whose every task would wait with it.
@@ -334,7 +449,7 @@ impl Runs {
             let mut open = self.open.lock_recover();
             let keys: Vec<_> = open
                 .keys()
-                .filter(|(workspace, key, _)| *workspace == workspace_id && key == device)
+                .filter(|(workspace, key, ..)| *workspace == workspace_id && key == device)
                 .copied()
                 .collect();
             let ended = keys.iter().filter_map(|key| open.remove(key)).collect();
@@ -370,6 +485,31 @@ impl AppActionServer for KeySessions {
         certificate: &DeviceCert,
         message: RemoteActionMessage,
     ) -> Option<Pending<RemoteActionMessage>> {
+        // Each invocation must also be signed by this exact agent key for this workspace.
+        // The peer service checks signed frames and replay; an unsigned invoke is insufficient
+        // even on a live link whose ordinary catalogue requests are authenticated.
+        if let Some(AgentScope::Agent(grant)) = &certificate.capabilities.agent
+            && let RemoteActionMessage::Invoke(request) = &message
+        {
+            let verified = self.runs.devices().is_some_and(|devices| {
+                tilo_server_protocol::invocation::verify_agent_invocation(
+                    &workspace_id.to_string(),
+                    request,
+                    (
+                        &certificate.user_public_key,
+                        &grant.agent,
+                        &certificate.device_public_key,
+                    ),
+                    &devices.revocations(),
+                    tilo_clock::unix_now_ns(),
+                )
+                .is_ok_and(|signer| signer == *certificate)
+            });
+            if !verified {
+                return tilo_actions::remote::refuse(&message, ActionCallError::NotPermitted)
+                    .map(Pending::ready);
+            }
+        }
         let own_only = crate::personal_devices::this_device_only(&message);
         match self
             .runs
@@ -416,7 +556,7 @@ impl AppActionServer for KeySessions {
             let mut open = self.runs.open.lock_recover();
             let keys: Vec<_> = open
                 .keys()
-                .filter(|(workspace, _, _)| *workspace == workspace_id)
+                .filter(|(workspace, ..)| *workspace == workspace_id)
                 .copied()
                 .collect();
             let ended = keys.iter().filter_map(|key| open.remove(key)).collect();

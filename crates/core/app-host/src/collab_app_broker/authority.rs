@@ -244,6 +244,9 @@ impl AppBrokerState {
                 admit_listed_agent(roster, &route.cluster_id, current, agent_id).map_err(
                     |error| format!("certified agent session is no longer admitted: {error}"),
                 )?;
+                // A named agent on a peer link was never handed a personal session. Its
+                // continuing admission must not acquire that delegation on a roster reread.
+                current.session_delegated &= admitted.session_delegated;
             }
             Ok(())
         })

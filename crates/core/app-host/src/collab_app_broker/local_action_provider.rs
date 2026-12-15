@@ -234,7 +234,7 @@ impl AppBrokerState {
     /// admission every agent's run goes through. `person` admits that person, by the signed
     /// admission their device presented for `caller`, them ([`AgentsPerson::Presented`]), or by
     /// the agent's key the link that carries `caller`, the agent, verified
-    /// ([`AgentsPerson::Key`]). The run carries that admission with the agent's delegation as its
+    /// ([`AgentsPerson::Key`] or [`AgentsPerson::PeerAgent`]). The run carries that admission with the agent's delegation as its
     /// origin, so a host action is owned by this agent acting for this person and nobody else,
     /// decided by what the person may now, capped as their device or the key is. The delegation
     /// is checked again, against the record, on every revalidation; the agent's own signature
@@ -250,7 +250,8 @@ impl AppBrokerState {
         person: impl Into<AgentsPerson<'a>>,
         (agent, grant): (&str, Option<&tilo_user_identity::DeviceCert>),
     ) -> Result<Arc<dyn ActionProvider + Send + Sync>, String> {
-        let (workspace, mut admitted, time) = match person.into() {
+        let person = person.into();
+        let (workspace, mut admitted, time) = match person {
             AgentsPerson::Presented(presentation) => {
                 let checked = self.checked_local_host(caller, presentation, false)?;
                 // A foreign device's agent is capped as the device is, as `certified_origin`
@@ -263,6 +264,25 @@ impl AppBrokerState {
                     checked.admission.policy_time.clone(),
                 )
             }
+            AgentsPerson::PeerAgent(run) => {
+                let certificate = run.certificate();
+                let workspace = caller
+                    .workspace()
+                    .ok_or("an exact admitted workspace is required")?;
+                if run.peer_agent() != Some(caller)
+                    || caller.acting().agent_id() != Some(agent)
+                    || grant != Some(certificate)
+                {
+                    return Err("caller is not the agent its peer link verified".into());
+                }
+                let time = self
+                    .registered_policy_time()?
+                    .ok_or("original policy clock unavailable")?;
+                let admitted = self
+                    .admit_certificate(&super::CrdtRoute::cluster(workspace), certificate, true)
+                    .map_err(|error| error.to_string())?;
+                (workspace.to_owned(), admitted, Some(time))
+            }
             AgentsPerson::Key(certificate) => {
                 // The agent its key's certificate names, acting for the person whose root
                 // certified it, as the link verified the key: its calls carry the key's own
@@ -271,9 +291,8 @@ impl AppBrokerState {
                     .workspace()
                     .ok_or("an exact admitted workspace is required")?;
                 let person = super::person_id_for_root(certificate.user_public_key);
-                // A key a device made for an agent it runs signs that agent's calls on that
-                // device; it never enters a workspace as an agent of its own. The check below
-                // refuses such a key too: this one only says why.
+                // A key a device made for an agent it runs is no independent agent key.
+                // On a peer link the live workspace admission is required as well.
                 if certificate.capabilities.agent.is_some()
                     && !tilo_member_types::is_key_agent(agent, &certificate.device_public_key)
                 {
@@ -317,6 +336,10 @@ impl AppBrokerState {
             .as_deref()
             .ok_or("this host reads no workspace's agents")?;
         super::agent_cert::admit_listed_agent(roster, &workspace, &mut admitted, agent)?;
+        if matches!(person, AgentsPerson::PeerAgent(_)) {
+            // The agent acts on its own grants. A peer link grants no personal session.
+            admitted.session_delegated = false;
+        }
         let origin = InvocationCaller::Local {
             route: super::CrdtRoute::cluster(&workspace),
             admitted: Box::new(admitted),
@@ -1047,7 +1070,7 @@ mod tests {
 }
 
 /// What admits the person an agent's run acts for ([`AppBrokerState::certified_agent_run`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub enum AgentsPerson<'a> {
     /// The person's own signed workspace admission, which their device presented: the run's
     /// caller is them.
@@ -1055,6 +1078,18 @@ pub enum AgentsPerson<'a> {
     /// The agent's key, as the link that carries its calls verified it: the run's caller is the
     /// agent the key is, and the key's certificate is the grant its person's root signed for it.
     Key(&'a tilo_user_identity::DeviceCert),
+    /// A named agent the peer transport and workspace both admitted on this live link.
+    PeerAgent(&'a tilo_workspace_service::workspaces::SessionAdmission),
+}
+
+impl std::fmt::Debug for AgentsPerson<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Presented(_) => "Presented",
+            Self::Key(_) => "Key",
+            Self::PeerAgent(_) => "PeerAgent",
+        })
+    }
 }
 
 impl<'a> From<&'a [u8]> for AgentsPerson<'a> {
