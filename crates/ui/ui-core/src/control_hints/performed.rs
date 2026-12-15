@@ -47,3 +47,9 @@ pub fn take() -> Vec<Performed> {
 pub fn pending() -> bool {
     PERFORMED.with(|log| !log.borrow().is_empty())
 }
+
+/// Whether the person did something since the last [`take`] that `heeds` answers for.
+#[must_use]
+pub fn pending_where(heeds: impl Fn(Performed) -> bool) -> bool {
+    PERFORMED.with(|log| log.borrow().iter().any(|what| heeds(*what)))
+}

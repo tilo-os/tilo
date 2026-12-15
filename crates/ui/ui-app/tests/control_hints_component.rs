@@ -174,6 +174,19 @@ impl Shell {
         self.host.relayout();
     }
 
+    /// The frames the shell draws in the second from `ms` milliseconds in: 63 steps of 16 ms, each
+    /// drawing a frame only when one is owed, as a display's frame clock does.
+    fn second_from(&mut self, ms: u64) -> usize {
+        (0..63)
+            .filter(|step| {
+                let at = self.start + Duration::from_millis(ms + 16 * step);
+                tilo_process_services::time::testing::with_monotonic_time(at, || {
+                    self.host.poll_frame().expect("a frame draws")
+                })
+            })
+            .count()
+    }
+
     /// The pointer moves to `(x, y)`: what a window's bar or a place's band hears as the pointer
     /// resting on it.
     fn hover(&mut self, x: f64, y: f64) {
@@ -483,4 +496,35 @@ fn a_canvas_that_resizes_by_an_edge_teaches_it_beside_the_window_in_front() {
     performed::note(Performed::ResizedWindow);
     shell.frame(2_000);
     assert_eq!(shell.told(), [told("learn", "resize-window")]);
+}
+
+/// A gesture the person already learned, noted again on every pass (as the shell notes search
+/// open on each pass while it stays open), changes no hint: the hints ask for no frame for it.
+/// A gesture that cues a hint still to learn is drawn: the hint comes.
+#[test]
+fn a_learned_gesture_noted_on_every_pass_draws_no_frame() {
+    let mut shell = Shell::new(ControlHintsProps {
+        known: vec!["open-from-search".to_owned()],
+        ..ControlHintsProps::default()
+    });
+    shell.frame(0);
+    shell.frame(16);
+    let mut drawn = 0;
+    for step in 0..63 {
+        performed::note(Performed::OpenedSearch);
+        let at = shell.start + Duration::from_millis(100 + 16 * step);
+        if tilo_process_services::time::testing::with_monotonic_time(at, || {
+            shell.host.poll_frame().expect("a frame draws")
+        }) {
+            drawn += 1;
+        }
+    }
+    assert_eq!(
+        drawn, 0,
+        "a learned gesture noted on every pass drew {drawn} frames in a second"
+    );
+    // The pointer rests on a window's bar: the move hint, still to learn, comes.
+    performed::note(Performed::HoveredWindowBar);
+    assert!(shell.second_from(1_200) > 0, "the hint draws as it arrives");
+    assert_eq!(shell.current(), Some("move-window"));
 }

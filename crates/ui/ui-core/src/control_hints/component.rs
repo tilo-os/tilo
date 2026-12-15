@@ -320,6 +320,13 @@ impl ControlHints {
         }
     }
 
+    /// Whether the person did something since the last frame that changes a hint: a gesture
+    /// already learned, noted again (search noted open on every pass it stays open), changes
+    /// nothing and asks for no frame.
+    fn heard(&self) -> bool {
+        performed::pending_where(|what| self.layer.coach().heeds(Signal::Did(what)))
+    }
+
     /// Advance to `now` with what this frame shows.
     fn update(&mut self, seen: &Seen, now: Instant, ink: bool) {
         for what in performed::take() {
@@ -572,7 +579,7 @@ impl Widget for ControlHints {
 
     fn needs_redraw(&self) -> bool {
         self.ink_frame.get()
-            || performed::pending()
+            || self.heard()
             || self
                 .layer
                 .needs_frame(tilo_ui_base::motion::frame_now(), self.motion)
@@ -580,9 +587,7 @@ impl Widget for ControlHints {
 
     fn needs_animation_frame(&self) -> bool {
         let now = tilo_ui_base::motion::frame_now();
-        self.ink_frame.replace(false)
-            || performed::pending()
-            || self.layer.needs_frame(now, self.motion)
+        self.ink_frame.replace(false) || self.heard() || self.layer.needs_frame(now, self.motion)
     }
 
     fn next_wake_deadline(&self) -> Option<Instant> {

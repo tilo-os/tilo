@@ -144,6 +144,18 @@ impl<S: Copy + PartialEq + 'static> Coach<S> {
         }
     }
 
+    /// Whether the person doing `signal` changes anything here: it teaches a hint not yet learned,
+    /// or is the moment for one still to show.
+    #[must_use]
+    pub fn heeds(&self, signal: S) -> bool {
+        self.specs.iter().any(|spec| {
+            !self.learned.knows(spec.id)
+                && (spec.learned_by.contains(&signal)
+                    || (spec.when.contains(&Cue::Saw(signal))
+                        && self.learned.showings(spec.id) < MAX_SHOWINGS))
+        })
+    }
+
     /// The hint on screen has nowhere to stand now: what it points at is covered, or everything
     /// beside it is text and controls. It goes, as one whose anchor went.
     pub fn dismiss(&mut self, now: Instant) {
