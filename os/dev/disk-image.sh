@@ -1177,6 +1177,13 @@ fi
 # bootc has finished writing the EFI loader. Use the same tree for native
 # vfat and for the staged mtools path, before either is finalized.
 if [ -n "$PI_PROFILE" ]; then
+  # bootc finalizes /boot read-only. The ESP is a separate mount, so
+  # remounting the installed root for account setup didn't unlock it.
+  if [ "$ESP_STAGED" = 1 ]; then
+    sudo -n mount -o remount,bind,rw,nosuid,nodev,noexec "$ESP_AT"
+  else
+    sudo -n mount -o remount,rw "$ESP_AT"
+  fi
   sudo -n python3 -I "$PI_HELPER" "$PI_PROFILE" "$PI_STAGE" --install "$ESP_AT"
 fi
 
