@@ -22,8 +22,17 @@ rm -rf "$cache" && mkdir -p "$cache"
 # Keyed by the buildroot alone, it compiles whatever the commit's patches and configuration
 # make, and a check or compile they fail leaves it with what compiled: the kernel build, keyed
 # by them, is what enforces them.
-b build --layers --timestamp 0 --file os/kernel/Containerfile --target compile-cache \
-  "${args[@]}" --build-arg TILO_KERNEL_CHECKS=advisory --volume "$cache:/work/compiler-cache" .
+# Both October buildroots predate ccache. Their compile-cache stage exits
+# empty after fetching and preparing the entire kernel. Keep the same empty
+# archive for those verified digests. A new pin takes the full path by default.
+case ${buildroot##*@} in
+  sha256:9c45310afeb49510c2ce16ba38420d0fd829e3c5a186ac42eac2e2fab8626a6d|\
+  sha256:67b339ffb515dd26fdacd37d72e4b5752cb648aeef833d762efbfbfccd5d546d)
+    echo "The pinned $host buildroot has no ccache. Leaving the compiler cache empty." ;;
+  *)
+    b build --layers --timestamp 0 --file os/kernel/Containerfile --target compile-cache \
+      "${args[@]}" --build-arg TILO_KERNEL_CHECKS=advisory --volume "$cache:/work/compiler-cache" . ;;
+esac
 # The same entries make the same archive: image-kernel is keyed by these bytes, and a cache
 # compiled again under the same key (another node, an evicted result) must not rebuild the kernel
 # for times, owners or the order the files were listed in.
