@@ -246,6 +246,15 @@ layers. Neither helper image goes on the device. Most release programs use thin
 link-time optimization. The app packer reads the app portion of the compiled
 tree, so relinking a system program can leave the app package cache intact.
 
+Terminal needs an environment even on the first boot offline. For each CPU
+architecture, `release-env-runtime` builds a filesystem from that architecture’s
+frozen RPMs. Before signing either package, the publisher checks both build
+records against their respective verified RPM digests. The two digests can
+differ. The publisher bundles the signed packages into a multi-platform image.
+The release payload verifies and installs the matching package. If the runtime
+is missing, publish the component for the current inputs before rebuilding the
+payload. `image-env-runtime-preview` exercises packaging with disposable keys.
+
 The greeter inside the initial RAM filesystem has its own dependency set
 and uses full link-time optimization to keep it small. On t,
 `os-compile-boot-release-{arch}` builds it alongside the main compile.
