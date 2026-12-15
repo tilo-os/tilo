@@ -257,8 +257,14 @@ title = "a folder that cannot be read"
 [[scenario]]
 name = "ebook/a-shelf-with-a-book"
 app = "ebook"
-file = ""
+file = "apps/tl/ebook/0001-a-shelf-with-a-book.scenario.tl"
 title = "a shelf with a book"
+
+[[scenario]]
+name = "ebook/returning-to-a-book"
+app = "ebook"
+file = "apps/tl/ebook/0002-returning-to-a-book.scenario.tl"
+title = "returning to a book"
 
 [[scenario]]
 name = "feeds/a-library-of-feeds"
