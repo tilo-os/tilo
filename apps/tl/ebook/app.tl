@@ -2433,35 +2433,39 @@ view book_page(b: Book) {
             if noting {
                 rich_input(bind: note_text, placeholder: "Write a note on the passage")
             } else {
-                row(gap: .related, align: .center, wrap: true) {
-                    ui.Button("Note", icon: .pencil) {
+                row(gap: .related, align: .center) {
+                    ui.Button("Note", icon: .pencil, icon_only: space.width < 26.0) {
                         on press: set(noting, true)
                     }
-                    ui.Button("Copy", icon: .copy) {
+                    ui.Button("Copy", icon: .copy, icon_only: space.width < 26.0) {
                         on press: copy_passage(passage_words(b, chapter, picked))
                             .then(set(picked, []))
                     }
-                    ui.Button("Bookmark", icon: .bookmark) {
+                    ui.Button("Bookmark", icon: .bookmark, icon_only: space.width < 26.0) {
                         on press: toggle_bookmark(b, chapter, picked.at(0) ?? 0)
                             .then(set(picked, []))
                     }
                 }
             }
-            ui.ColorSwatchPicker(
-                swatches: highlight_colours(),
-                columns: 5,
-                selected: highlight_colours().index_of(pick_color) ?? -1,
-                label: if noting { "Note colour" } else { "Highlight colour" },
-            ) {
-                on change(i): set(pick_color, highlighter_at(i))
+            row(gap: .group, align: .center) {
+                ui.ColorSwatchPicker(
+                    swatches: highlight_colours(),
+                    columns: 5,
+                    selected: highlight_colours().index_of(pick_color) ?? -1,
+                    label: if noting { "Note colour" } else { "Highlight colour" },
+                ) {
+                    on change(i): set(pick_color, highlighter_at(i))
+                }
+                ui.Button(
+                    "Custom colour",
+                    icon: .palette,
+                    icon_only: true,
+                    role: if custom_colour { .primary } else { .plain },
+                ) {
+                    on press: set(custom_colour, not custom_colour)
+                }
             }
-            ui.DisclosureRow(
-                title: "Custom colour",
-                icon: .palette,
-                expanded: custom_colour,
-                dense: true,
-            ) {
-                on toggle: set(custom_colour, not custom_colour)
+            if custom_colour {
                 ui.ColorPicker(
                     bind: pick_color,
                     label: if noting { "Note colour" } else { "Highlight colour" },

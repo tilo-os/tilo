@@ -183,6 +183,9 @@
         },
         {
           "click_any": ["Blue"]
+        },
+        {
+          "targets": true
         }
       ]
     },
@@ -228,6 +231,9 @@
           "theme": true
         },
         {
+          "says": "Keep this"
+        },
+        {
           "wait_for": "Save note"
         }
       ]
@@ -243,6 +249,9 @@
         },
         {
           "must_not": ["Save note"]
+        },
+        {
+          "says": "Keep this"
         },
         {
           "theme": false
