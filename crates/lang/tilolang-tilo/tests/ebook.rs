@@ -767,14 +767,26 @@ action open_window(resource: host.Resource) {
                     ),
                 )
             };
-            toggle(0);
             toggle(4);
+            toggle(0);
             let mut window = books.book_window(&book);
-            let row = of_kind(window.tree(), "ui.ListRow")
-                .into_iter()
-                .find(|row| text_prop(row, "title").starts_with("tide glass stood"))
-                .expect("the bookmark starts at the marked word")
-                .key.clone();
+            let annotations = of_kind(window.tree(), "ui.Button").into_iter()
+                .find(|node| text_prop(node, "label") == "Annotations").unwrap().key.clone();
+            window.press(&annotations).unwrap();
+            window.poll_patches().unwrap();
+            let dialog = of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                .find(|node| text_prop(node, "title") == "Annotations").unwrap();
+            let rows = of_kind(dialog, "ui.ListRow");
+            assert!(text_prop(rows[0], "title").starts_with("The tide glass"));
+            let excerpt = text_prop(rows[1], "title");
+            assert!(excerpt.starts_with("tide glass stood"));
+            let row = rows[1].key.clone();
+            let context = of_kind(dialog, "ui.ContextMenu")[1];
+            let copy = of_kind(context, "ui.MenuItem").into_iter()
+                .find(|item| text_prop(item, "label") == "Copy passage").unwrap().key.clone();
+            window.fire(&copy, "choose").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(books.device.clip.text(), excerpt);
             window.fire_with(&row, "activate", None).unwrap();
             window.poll_patches().unwrap();
             let reading = of_kind(window.tree(), "ui.Reading")[0];

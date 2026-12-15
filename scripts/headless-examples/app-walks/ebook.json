@@ -331,9 +331,10 @@
           ]
         },
         {
-          "press_any": [
-            "Comment"
-          ]
+          "click_any": ["Annotation options"]
+        },
+        {
+          "click": "Comment"
         },
         {
           "click_any": [

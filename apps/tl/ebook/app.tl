@@ -2685,6 +2685,11 @@ view reader_settings_panel(
     }
 }
 
+// Sort from the least to the most significant part of a passage address.
+fn reading_order(marks: List<Mark>) -> List<Mark> {
+    marks.sort_by(.start).sort_by(.block).sort_by(.chapter)
+}
+
 /// Filterable in-reader annotations & comments drawer for the open book.
 view annotations_panel(
     b: Book,
@@ -2707,77 +2712,58 @@ view annotations_panel(
     ui.ModalDialog(title: "Annotations", open: show_marks, secondary: "Close") {
         on act_secondary: set(show_marks, false)
         on dismiss: set(show_marks, false)
-        stack(gap: .group) {
-            ui.MenuButton(
-                if marks_filter == 1 {
-                    "Highlights"
-                } else if marks_filter == 2 {
-                    "Notes"
-                } else if marks_filter == 3 { "Bookmarks" } else { "All" },
-                icon: .list,
-            ) {
-                ui.MenuItem("All", checked: marks_filter == 0) {
-                    on choose: set(marks_filter, 0)
+        stack(gap: .related) {
+            row(gap: .related, align: .center) {
+                ui.MenuButton(
+                    if marks_filter == 1 {
+                        "Highlights"
+                    } else if marks_filter == 2 {
+                        "Notes"
+                    } else if marks_filter == 3 { "Bookmarks" } else { "All" },
+                    icon: .list,
+                ) {
+                    ui.MenuItem("All", checked: marks_filter == 0) {
+                        on choose: set(marks_filter, 0)
+                    }
+                    ui.MenuItem("Highlights", checked: marks_filter == 1) {
+                        on choose: set(marks_filter, 1)
+                    }
+                    ui.MenuItem("Notes", checked: marks_filter == 2) {
+                        on choose: set(marks_filter, 2)
+                    }
+                    ui.MenuItem("Bookmarks", checked: marks_filter == 3) {
+                        on choose: set(marks_filter, 3)
+                    }
                 }
-                ui.MenuItem("Highlights", checked: marks_filter == 1) {
-                    on choose: set(marks_filter, 1)
-                }
-                ui.MenuItem("Notes", checked: marks_filter == 2) {
-                    on choose: set(marks_filter, 2)
-                }
-                ui.MenuItem("Bookmarks", checked: marks_filter == 3) {
-                    on choose: set(marks_filter, 3)
-                }
+                spacer()
+                text("{filtered.len()}", role: .caption, secondary: true)
             }
             if filtered.is_empty() {
                 text(
-                    "No annotations yet. Select a passage to highlight or add a note.",
-                    role: .caption,
+                    if marks_filter == 3 {
+                        "No bookmarks yet. Use the bookmark on the page to save your place."
+                    } else if marks_filter == 2 {
+                        "No notes yet. Select a passage and choose Add note."
+                    } else if marks_filter == 1 {
+                        "No highlights yet. Select a passage and choose Highlight."
+                    } else {
+                        "No annotations yet. Select a passage to highlight or add a note."
+                    },
                     secondary: true,
                 )
             } else {
-                for m in filtered.sort_by(.chapter) {
-                    if m.kind == "bookmark" {
-                        ui.ListRow(
-                            item: m,
-                            title: m.excerpt,
-                            secondary: "Chapter {m.chapter + 1}",
-                            icon: .bookmark,
-                        ) {
-                            on activate: set(origin, departure)
-                                .then(set(show_marks, false))
-                                .then(set(chapter, m.chapter))
-                                .then(
-                                    set(reveal, [m.block, m.start]),
-                                )
-                                .then(
-                                    show_passage(b, m.chapter, m.block, m.start),
-                                )
-                            trailing: {
-                                ui.Button(
-                                    "Delete",
-                                    icon: .trash_2,
-                                    icon_only: true,
-                                    role: .destructive,
-                                    size: .small,
-                                ) {
-                                    on press: delete_mark(b, m)
-                                }
-                            }
-                        }
-                    } else {
-                        mark_line(
-                            b,
-                            m,
-                            commenting,
-                            comment_text,
-                            chapter,
-                            reveal,
-                            origin,
-                            departure,
-                            show_marks,
-                        )
-                    }
+                for m in reading_order(filtered) {
+                    mark_line(
+                        b,
+                        m,
+                        commenting,
+                        comment_text,
+                        chapter,
+                        reveal,
+                        origin,
+                        departure,
+                        show_marks,
+                    )
                 }
             }
         }
@@ -2927,7 +2913,7 @@ view book_page(b: Book) {
                     }
                     if not bookmarks.is_empty() {
                         ui.Section("Bookmarks") {
-                            for m in bookmarks.sort_by(.chapter) {
+                            for m in reading_order(bookmarks) {
                                 ui.ListRow(
                                     item: m,
                                     title: m.excerpt,
@@ -2950,7 +2936,7 @@ view book_page(b: Book) {
                     }
                     if not notes.is_empty() {
                         ui.Section("Notes") {
-                            for m in notes.sort_by(.chapter) {
+                            for m in reading_order(notes) {
                                 ui.ListRow(
                                     item: m,
                                     title: m.excerpt,
@@ -3473,8 +3459,38 @@ template view book_details(
     }
 }
 
-/// One mark of the open chapter, with its note and the comments on it, and the way to comment
-/// on it, recolour it or delete it.
+template view annotation_commands(
+    b: Book,
+    m: Mark,
+    editing: State<Bool>,
+    draft: State<RichText>,
+    colouring: State<Bool>,
+    commenting: State<Option<Mark>>,
+    comment_text: State<RichText>,
+) {
+    ui.MenuItem("Copy passage", icon: .copy) {
+        on choose: copy_passage(m.excerpt)
+    }
+    if m.kind != "bookmark" {
+        if m.kind == "note" and created(m)?.owner == invoker {
+            ui.MenuItem("Edit note", icon: .pencil) {
+                on choose: set(draft, m.text).then(set(editing, true))
+            }
+        }
+        ui.MenuItem("Change colour", icon: .palette) {
+            on choose: set(colouring, not colouring)
+        }
+        ui.MenuItem("Comment", icon: .message_square) {
+            on choose: set(commenting, m).then(set(comment_text, RichText("")))
+        }
+    }
+    ui.MenuSeparator()
+    ui.MenuItem("Delete", icon: .trash_2, destructive: true) {
+        on choose: delete_mark(b, m)
+    }
+}
+
+/// A saved passage and the actions available to its reader.
 view mark_line(
     b: Book,
     m: Mark,
@@ -3488,40 +3504,66 @@ view mark_line(
 ) {
     state editing: Bool = false
     state draft: RichText = m.text
+    state colouring: Bool = false
+    let name = b.chapters.at(m.chapter)?.title ?? ""
+    let location = if name == "" { "Chapter {m.chapter + 1}" } else { name }
     stack(gap: .tight) {
-        ui.ListRow(
-            item: m,
-            title: m.excerpt,
-            secondary: if m.text.text == "" { "Chapter {m.chapter + 1}" } else { m.text.text },
-            icon: if m.kind == "note" { .pencil } else { .highlighter },
-        ) {
-            on activate: set(origin, departure)
-                .then(set(show_marks, false))
-                .then(set(chapter, m.chapter))
-                .then(set(reveal, [m.block, m.start]))
-                .then(show_passage(b, m.chapter, m.block, m.start))
+        stack(gap: .none) {
+            ui.ListRow(
+                item: m,
+                title: m.excerpt,
+                wrap_title: true,
+                secondary: if m.kind == "note" { "Note · {location}" } else { location },
+                swatch: if m.kind == "bookmark" { .none } else { .some(m.color) },
+                icon: if m.kind == "bookmark" {
+                    .bookmark
+                } else if m.kind == "note" { .pencil } else { .highlighter },
+                description: if m.kind == "bookmark" {
+                    "Bookmark · {location}"
+                } else if m.kind == "note" {
+                    "Note · {location}"
+                } else { "Highlight · {location}" },
+            ) {
+                on activate: set(origin, departure)
+                    .then(set(show_marks, false))
+                    .then(set(chapter, m.chapter))
+                    .then(set(reveal, [m.block, m.start]))
+                    .then(show_passage(b, m.chapter, m.block, m.start))
+                trailing: {
+                    ui.MenuButton(
+                        "Annotation options",
+                        icon: .ellipsis,
+                        icon_only: true,
+                        role: .plain,
+                    ) {
+                        annotation_commands(
+                            b,
+                            m,
+                            editing,
+                            draft,
+                            colouring,
+                            commenting,
+                            comment_text,
+                        )
+                    }
+                }
+            }
+            ui.ContextMenu {
+                annotation_commands(b, m, editing, draft, colouring, commenting, comment_text)
+            }
         }
-        row(gap: .related, align: .center, wrap: true, padding: .tight) {
+        if colouring {
             ui.ColorSwatchPicker(
                 swatches: highlight_colours(),
                 columns: 5,
                 selected: highlight_colours().index_of(m.color) ?? -1,
                 label: if m.kind == "note" { "Note colour" } else { "Highlight colour" },
             ) {
-                on change(i): choose_highlighter(b, m, i)
+                on change(i): choose_highlighter(b, m, i).then(set(colouring, false))
             }
-            spacer()
-            ui.Button("Comment", icon: .message_square, icon_only: true, role: .plain) {
-                on press: set(commenting, m).then(set(comment_text, RichText("")))
-            }
-            if m.kind == "note" and created(m)?.owner == invoker {
-                ui.Button("Edit", icon: .pencil, icon_only: true, role: .plain) {
-                    on press: set(draft, m.text).then(set(editing, true))
-                }
-            }
-            ui.Button("Delete", icon: .trash_2, icon_only: true, role: .destructive) {
-                on press: delete_mark(b, m)
-            }
+        }
+        if not editing and m.text.text != "" {
+            text(m.text.text)
         }
         if editing {
             stack(gap: .related) {
@@ -3536,8 +3578,15 @@ view mark_line(
                 }
             }
         }
-        for c in comments_on(b, m) {
-            ui.ListRow(title: c.text.text, secondary: "Comment", icon: .message_square)
+        if m.kind != "bookmark" {
+            for c in comments_on(b, m) {
+                ui.ListRow(
+                    title: c.text.text,
+                    wrap_title: true,
+                    secondary: "Comment",
+                    icon: .message_square,
+                )
+            }
         }
         if let on = commenting {
             if on == m {
