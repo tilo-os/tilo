@@ -7403,7 +7403,11 @@ fn typing_a_note_survives_enabling_save_and_switching_the_theme() {
     );
     drawn_window(&mut harness).receive();
     harness.set_theme(ui::Theme::dark());
-    harness.type_text(" this");
+    // Rebuild before the input method commit reaches the end of the turn.
+    harness.commit_text(" th");
+    drawn_window(&mut harness).compose();
+    harness.relayout();
+    harness.type_text("is");
     harness.set_theme(ui::Theme::light());
     drawn_window(&mut harness).flush();
     send(&mut app, &[echo("Keep", 4)]);

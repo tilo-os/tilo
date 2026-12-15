@@ -2325,6 +2325,9 @@ impl AppWindow {
     /// Bring the shell up to date with the views: the root's shell with the view after it as its
     /// content, reconciled into the widgets it was built into.
     fn compose(&mut self) {
+        // Layout and shortcut changes can rebuild the view between an input and
+        // its flush. Record edits against the old tree before restoring bindings.
+        self.take_events();
         // A window that refused what its app sent shows the error state until the app opens its
         // root anew. Building the last view it took again (a layout that moved the sidebar, a
         // command the person moved) would show a page that looks alive while it takes nothing.
