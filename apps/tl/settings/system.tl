@@ -575,37 +575,91 @@ view continuity_pane() {
             }
         }
         setting("The clipboard", "What you copy here can be pasted there") {
-            ui.Toggle(bind: c.clipboard)
+            ui.Toggle(shown: c.clipboard, label: "The clipboard") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "clipboard",
+                    on: on,
+                )
+            }
         }
         setting("What you were told", "A message or a reminder reaches the device you are at") {
-            ui.Toggle(bind: c.notifications)
+            ui.Toggle(shown: c.notifications, label: "What you were told") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "notifications",
+                    on: on,
+                )
+            }
         }
         setting("What plays", "Sound follows you from one device to the next") {
-            ui.Toggle(bind: c.media)
+            ui.Toggle(shown: c.media, label: "What plays") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "media",
+                    on: on,
+                )
+            }
         }
         setting("Wi-Fi settings", "A network one device joined, the others know") {
-            ui.Toggle(bind: c.wifi_settings)
+            ui.Toggle(shown: c.wifi_settings, label: "Wi-Fi settings") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "wifi_settings",
+                    on: on,
+                )
+            }
         }
         setting(
             "The screen and input",
             "One device's screen and keyboard can be used from another",
         ) {
-            ui.Toggle(bind: c.display_input)
+            ui.Toggle(shown: c.display_input, label: "The screen and input") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "display_input",
+                    on: on,
+                )
+            }
         }
         setting("Files", "Send a file straight to a device beside you") {
-            ui.Toggle(bind: c.file_transfer)
+            ui.Toggle(shown: c.file_transfer, label: "Files") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "file_transfer",
+                    on: on,
+                )
+            }
         }
         setting("Live sessions", "Speak, watch or share a screen with someone") {
-            ui.Toggle(bind: c.realtime_sessions)
+            ui.Toggle(shown: c.realtime_sessions, label: "Live sessions") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "realtime_sessions",
+                    on: on,
+                )
+            }
         }
         setting("Gamepads", "A gamepad plugged in here works in a game there") {
-            ui.Toggle(bind: c.typed_gamepad)
+            ui.Toggle(shown: c.typed_gamepad, label: "Gamepads") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "typed_gamepad",
+                    on: on,
+                )
+            }
         }
         setting(
             "Windows that go on",
             "A window picked up on one device goes on where it was left on another",
         ) {
-            ui.Toggle(bind: c.app_continuations)
+            ui.Toggle(shown: c.app_continuations, label: "Windows that go on") {
+                on check(on): settings.allow_capability(
+                    settings.continuity,
+                    capability: "app_continuations",
+                    on: on,
+                )
+            }
         }
         setting(
             "A screen nearby becomes this one's input",

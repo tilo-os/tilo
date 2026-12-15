@@ -201,6 +201,87 @@ pub(crate) fn open_content_pane(host: &Host) -> ViewInstance {
     open_view(host, "content_pane")
 }
 
+/// The individual permissions share a device action. Each switch sends
+/// its own capability, and follows the reading the device publishes back.
+#[test]
+fn the_continuity_switches_call_their_device_action_in_both_directions() {
+    use crate::fixtures::set_reading;
+    use serde_json::json;
+    use tilolang_tilo::call::Callees;
+
+    const SECTIONS: &str = "so.tilo.settings.sections";
+    const RESOURCE: &str = "devices/{device}/settings/continuity";
+    let switches = [
+        ("The clipboard", "clipboard"),
+        ("What you were told", "notifications"),
+        ("What plays", "media"),
+        ("Wi-Fi settings", "wifi_settings"),
+        ("The screen and input", "display_input"),
+        ("Files", "file_transfer"),
+        ("Live sessions", "realtime_sessions"),
+        ("Gamepads", "typed_gamepad"),
+        ("Windows that go on", "app_continuations"),
+    ];
+    let (host, _) = settings();
+    let package =
+        tilolang_tilo::platform::platform_package(SECTIONS).expect("the Settings actions");
+    let callees = Callees {
+        apps: [(SECTIONS.to_owned(), package)].into_iter().collect(),
+        published: [SECTIONS.to_owned()].into_iter().collect(),
+        ..Callees::default()
+    };
+    let mut reading = json!({"enabled": true, "automatic_display_input": true, "audit": []});
+    for (_, key) in switches {
+        reading[key] = json!(true);
+    }
+    set_reading(&host, RESOURCE, &reading);
+    let mut view = open_view(&host, "continuity_pane");
+    let sent = Sent::new();
+    host.runtime().set_invoker(sent.clone());
+    let shown = |view: &ViewInstance, label: &str| {
+        let node = view
+            .tree()
+            .of_kind("ui.Toggle")
+            .into_iter()
+            .find(|node| node.props.get("label") == Some(&Value::text(label)))
+            .unwrap_or_else(|| panic!("no switch named {label}"));
+        match node.props.get("shown") {
+            Some(Value::Bool(on)) => *on,
+            Some(Value::Int(on)) => *on != 0,
+            other => panic!("{label} has no value: {other:?}"),
+        }
+    };
+    assert_eq!(view.tree().of_kind("ui.Toggle").len(), switches.len());
+    for (label, capability) in switches {
+        assert!(shown(&view, label));
+        for on in [false, true] {
+            let key = labelled(view.tree(), "ui.Toggle", label);
+            view.fire_with_answering(&host, &me(), &key, "check", Some(&Value::Bool(on)))
+                .expect("the switch answers");
+            let calls = sent.take();
+            let [call] = calls.as_slice() else {
+                panic!("{label} must send one command: {calls:?}");
+            };
+            assert_eq!(
+                callees.call(call).expect("the published permission action"),
+                json!({
+                    "app": SECTIONS, "resource": RESOURCE, "action": "allow-capability",
+                    "arguments": {"capability": capability, "on": on}, "published": true
+                }),
+                "{label}"
+            );
+            reading[capability] = json!(on);
+            set_reading(&host, RESOURCE, &reading);
+            view.poll_patches().expect("the updated permission arrives");
+            assert_eq!(
+                shown(&view, label),
+                on,
+                "{label} reflects the device's choice"
+            );
+        }
+    }
+}
+
 /// The settings window opened as its own view, on the pane its state has in front: the whole
 /// window, as the person sees it, so a pane found by its words reads as it does there.
 pub(crate) fn open_window(host: &Host) -> ViewInstance {
