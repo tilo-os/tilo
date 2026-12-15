@@ -27,6 +27,8 @@ pub struct ListRowProps {
     /// What the item is: its title. A row that names none shows its item's.
     #[component(positional)]
     pub title: String,
+    /// Use a second line when the title does not fit its column.
+    pub wrap_title: bool,
     /// A quiet word before the title, on the same line and in the weaker ink: where an item
     /// came from, what it answers.
     pub prefix: Option<String>,
@@ -64,6 +66,10 @@ pub struct ListRowProps {
     pub tone: Tone,
     /// A glyph in the leading column: what kind of item it is.
     pub icon: Option<Icon>,
+    /// A hex colour in the leading column, spoken by name. Takes the place of
+    /// the icon when the colour is valid.
+    #[component(data)]
+    pub swatch: Option<String>,
     /// A preview of the item in the leading column, where its picture's bytes are: a photo's
     /// thumbnail, a document's cover. A row given one leads with the picture; without one it
     /// leads with its kind's glyph.
@@ -127,6 +133,7 @@ impl ListRowProps {
         Some(Self {
             key: self.key.clone(),
             title: self.title.clone(),
+            wrap_title: self.wrap_title,
             prefix: self.prefix.clone(),
             item: self.item.clone(),
             edits: self.edits.clone(),
@@ -141,6 +148,7 @@ impl ListRowProps {
             mark: self.mark,
             tone: self.tone,
             icon: self.icon,
+            swatch: self.swatch.clone(),
             picture: self.picture.clone(),
             aspect: self.aspect,
             selected: self.selected,
@@ -193,6 +201,7 @@ impl Described for ListRow {
 enum Kind {
     None,
     Icon,
+    Swatch,
     Badge,
     Checkbox,
     Face,
@@ -205,6 +214,7 @@ fn leading_kind(leading: Option<&Leading>) -> Kind {
     match leading {
         None => Kind::None,
         Some(Leading::Icon(_)) => Kind::Icon,
+        Some(Leading::Swatch(_)) => Kind::Swatch,
         Some(Leading::Badge(_)) => Kind::Badge,
         Some(Leading::Checkbox { .. }) => Kind::Checkbox,
         Some(Leading::Face { .. }) => Kind::Face,
@@ -231,6 +241,13 @@ fn props_kind(props: &ListRowProps) -> Kind {
         .is_some_and(|badge| !badge.is_empty())
     {
         Kind::Badge
+    } else if props
+        .swatch
+        .as_deref()
+        .and_then(crate::color::parse_hex)
+        .is_some()
+    {
+        Kind::Swatch
     } else if props.icon.is_some() {
         Kind::Icon
     } else {
@@ -248,6 +265,7 @@ impl ListRow {
         let ListRowProps {
             key: _,
             title,
+            wrap_title,
             prefix,
             item: _,
             edits,
@@ -262,6 +280,7 @@ impl ListRow {
             mark,
             tone,
             icon,
+            swatch,
             picture,
             aspect,
             selected,
@@ -290,6 +309,7 @@ impl ListRow {
             .as_ref()
             .map(|at| tilo_actions::logical_resource_id(&at.resource).into_owned());
         self.edits = written.map(|at| at.action);
+        self.wrap_title = wrap_title;
         self.prefix = shown(prefix);
         self.secondary = shown(secondary);
         self.within = shown(within);
@@ -404,7 +424,11 @@ impl ListRow {
         } else if let Some(badge) = badge {
             Some(Leading::Badge(badge))
         } else {
-            icon.map(Leading::Icon)
+            swatch
+                .as_deref()
+                .and_then(crate::color::parse_hex)
+                .map(Leading::Swatch)
+                .or_else(|| icon.map(Leading::Icon))
         };
         if let Some(control) = trailing {
             *self = std::mem::replace(self, Self::new("", "")).trailing(control);
@@ -460,6 +484,24 @@ mod tests {
             disclosure,
             ..ListRowProps::default()
         }
+    }
+
+    #[test]
+    fn changing_the_swatch_changes_the_spoken_colour_and_keeps_the_title() {
+        use tilo_ui_base::widget::Widget;
+        let props = |color: &str| ListRowProps {
+            title: "At the pier".into(),
+            swatch: Some(color.into()),
+            ..ListRowProps::default()
+        };
+        let mut row = ListRow::from_props("passage", props("#f5d76e"));
+        let before = row.accessibility().unwrap();
+        assert!(row.set_props(props("#a8cdf5")));
+        let after = row.accessibility().unwrap();
+        assert_eq!(before.name, after.name);
+        assert_ne!(before.value, after.value);
+        let expected = crate::widget::ColorSwatch::new(crate::color::parse_hex("#a8cdf5").unwrap());
+        assert_eq!(after.value, Some(expected.spoken_name()));
     }
 
     #[test]

@@ -1803,6 +1803,11 @@
           "positional": true
         },
         {
+          "name": "wrap_title",
+          "doc": "Use a second line when the title does not fit its column.",
+          "type": "bool"
+        },
+        {
           "name": "prefix",
           "doc": "A quiet word before the title, on the same line and in the weaker ink: where an item came from, what it answers.",
           "type": {
@@ -1917,6 +1922,14 @@
           "type": {
             "option": "icon"
           }
+        },
+        {
+          "name": "swatch",
+          "doc": "A hex colour in the leading column, spoken by name. Takes the place of the icon when the colour is valid.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
         },
         {
           "name": "picture",

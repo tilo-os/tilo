@@ -944,6 +944,13 @@ impl<'a> ListRowFace<'a> {
             .into_iter()
             .flatten(),
         );
+        let swatch = match self.leading {
+            Some(RowLeading::Swatch(color)) => {
+                Some(crate::widget::ColorSwatch::new(color).spoken_name())
+            }
+            _ => None,
+        };
+        value.extend(swatch.as_deref());
         let checked = match (self.checked, self.leading) {
             (Some(RowCheck::Single(checked) | RowCheck::Multiple(checked)), _)
             | (None, Some(RowLeading::Checkbox { checked, .. })) => Some(checked),
@@ -1170,6 +1177,7 @@ pub struct ListRow {
     laid_out: bool,
     title_elided: bool,
     two_line_title: bool,
+    wrap_title: bool,
     title_family: Option<FontChoice>,
     subtitle: Option<String>,
     secondary: Option<String>,
@@ -1282,6 +1290,7 @@ impl ListRow {
             laid_out: false,
             title_elided: false,
             two_line_title: false,
+            wrap_title: false,
             title_family: None,
             subtitle: None,
             secondary: None,
@@ -2199,20 +2208,22 @@ impl ListRow {
         (!trailing.wrapped).then(|| trailing.element.get_rect().width())
     }
 
-    /// A portrait row may use a second line for a long title. Measure in the same
+    /// Wrapped titles and portrait rows use a second line only if needed. Measure in the same
     /// column as paint so the room used by a check, disclosure or fact is reserved.
     /// The band already excludes a trailing control, if there is one.
-    fn fit_portrait_title(&mut self, width: f64, text: &mut TextRenderer) {
+    fn fit_row_title(&mut self, width: f64, text: &mut TextRenderer) {
         if self.card || self.two_line_title {
             return;
         }
-        let lines = if matches!(
-            self.leading,
-            Some(Leading::Media {
-                aspect: MediaAspect::Portrait,
-                ..
-            })
-        ) && let (Some(m), Some(theme)) = (&self.metrics, &self.theme)
+        let lines = if (self.wrap_title
+            || matches!(
+                self.leading,
+                Some(Leading::Media {
+                    aspect: MediaAspect::Portrait,
+                    ..
+                })
+            ))
+            && let (Some(m), Some(theme)) = (&self.metrics, &self.theme)
         {
             let band = Rect::new(-m.bleed, 0.0, width + m.bleed, 1.0);
             self.with_face_over(None, None, |face| {
@@ -3078,7 +3089,7 @@ impl Widget for ListRow {
         if self.band.node.is_some()
             && let Some(area) = area
         {
-            self.fit_portrait_title(f64::from(area.size.width), text);
+            self.fit_row_title(f64::from(area.size.width), text);
         }
         if let Some(area) = area
             && let Some(lines) = self.secondary_lines_at(
@@ -3115,7 +3126,7 @@ impl Widget for ListRow {
                 .with_face(|face| face.card_title_lines(f64::from(width), text_renderer, &theme));
             self.measured_title_lines = lines;
         } else {
-            self.fit_portrait_title(f64::from(width), text_renderer);
+            self.fit_row_title(f64::from(width), text_renderer);
         }
         // A caption wraps at the width asked about, so the height answered is the one drawn.
         let lines = if self.has_parts() {
