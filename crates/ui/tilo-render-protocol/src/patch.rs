@@ -764,6 +764,9 @@ pub enum ToUi {
         #[serde(with = "serde_bytes")]
         request: Vec<u8>,
     },
+    /// After a device service restart, identify the retained document and
+    /// its verified owner without invoking any of the app's opening actions.
+    ResumePage { item: String, invoker: PageInvoker },
 }
 
 /// How far the broker admitted this particular request. This is never decoded
@@ -1136,6 +1139,11 @@ pub enum ToApp {
     /// workspace lets them moderate.
     RemoveEmoji {
         name: String,
+    },
+    /// The same window accepted the host's view of this existing page.
+    /// Only a host waiting for this exact item can finish a recovery.
+    PageResumed {
+        item: String,
     },
 }
 

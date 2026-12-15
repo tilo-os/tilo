@@ -611,6 +611,44 @@ impl PageStation {
         self.waiting.borrow_mut().drain(..).collect()
     }
 
+    /// A local view and a delivered call use the same owner bound by the
+    /// instance. A delivery can narrow that authority and never raises it.
+    fn invoker(&self, actor: &Actor, admitted: Option<PageInvoker>) -> PageInvoker {
+        let local_owner = self.owner.as_ref() == Some(actor)
+            && actor.person_id().is_some_and(|id| !id.is_empty())
+            && !is_unadmitted();
+        if let Some(mut by) = admitted {
+            by.local_owner &= local_owner && by.device.is_none();
+            return by;
+        }
+        PageInvoker {
+            actor: actor.clone(),
+            access: if local_owner {
+                PageAccess::Operate
+            } else {
+                PageAccess::Inspect
+            },
+            local_owner,
+            device: None,
+        }
+    }
+
+    /// A retained engine can reconnect only to its own local person, outside
+    /// any invocation. There is no command to deliver or credential to fill.
+    pub(crate) fn resume_owner(&self, actor: &Actor) -> Option<PageInvoker> {
+        if self.private.get()
+            || (self.serving)().is_some()
+            || DELIVERY.with_borrow(Option::is_some)
+            || !actor
+                .member_id()
+                .is_some_and(tilo_actions::MemberId::is_person)
+        {
+            return None;
+        }
+        let by = self.invoker(actor, None);
+        by.local_owner.then_some(by)
+    }
+
     /// The station already read messages the instance must take on its next turn, even if
     /// nothing else will arrive on the transport to wake it.
     pub(crate) fn has_waiting(&self) -> bool {
@@ -662,27 +700,7 @@ impl SharedPage {
         if admitted.is_none() && DELIVERY.with_borrow(Option::is_some) {
             return Err("This page call no longer belongs to the running action".to_owned());
         }
-        let mut invoker = actor.map(|actor| {
-            let owner = self.0.owner.as_ref() == Some(actor)
-                && actor.person_id().is_some_and(|id| !id.is_empty());
-            if let Some(mut by) = admitted {
-                by.local_owner &= owner && !is_unadmitted() && by.device.is_none();
-                return by;
-            }
-            // A view's own actions run under the instance's person. An unnamed
-            // request, a different delivery, or a delegated run has no such right.
-            let local_owner = owner && !is_unadmitted();
-            PageInvoker {
-                actor: actor.clone(),
-                access: if local_owner {
-                    PageAccess::Operate
-                } else {
-                    PageAccess::Inspect
-                },
-                local_owner,
-                device: None,
-            }
-        });
+        let mut invoker = actor.map(|actor| self.0.invoker(actor, admitted));
         let local_owner = invoker.as_ref().is_some_and(|by| by.local_owner);
         if self.0.private.get() && !local_owner {
             return Err("This page is private".to_owned());

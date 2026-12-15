@@ -68,6 +68,8 @@ use tilolang_tilo::used::UsedApp;
 use tilolang_tilo::{HostEffect, OpenEffect};
 
 mod contributed;
+#[cfg(test)]
+mod page_resume;
 mod presses;
 mod used;
 use contributed::PendingListFind;
@@ -2228,6 +2230,9 @@ pub struct Hosted {
     /// The launch's file, URI or device-local document. Its action runs once the instance
     /// has its workspace, its view and the device's decisions ([`Self::opened`]).
     opening: Option<Opening>,
+    /// The broker's acceptance this window's page belongs to. Rejoining even
+    /// the same route must not finish an earlier handover or close its page.
+    page_epoch: Option<uuid::Uuid>,
     /// The scenario a capture staged, until the device said what the window read: its steps are
     /// the person's, and a step is taken only once the device answered it.
     staged: Option<String>,
@@ -2744,6 +2749,25 @@ impl Drop for Hosted {
 }
 
 impl Hosted {
+    /// Page windows wait for an opening decision. Keep the route which
+    /// delivered it so a later connection cannot confirm an older request.
+    fn page_opening(
+        spec: &Spec,
+        bundle: &Bundle,
+        instance: &mut Instance,
+        connection: &Connection,
+    ) -> (Option<Opening>, Option<uuid::Uuid>) {
+        if spec.shows != Shows::View || tilolang_tilo::meta::window_page(&bundle.meta).is_none() {
+            return (None, None);
+        }
+        instance.defer_page();
+        let epoch = connection
+            .manager()
+            .primary_route()
+            .map(collaboration::AcceptedRoute::epoch);
+        (Some(Opening::Fresh), epoch)
+    }
+
     /// The instance `spec` of `bundle` on `connection`, its resources in `store` and their content
     /// in `content`, its words read by `phrases` and written in `formats`.
     #[must_use]
@@ -2787,12 +2811,7 @@ impl Hosted {
             &connection,
         );
         let presence = Presence::new(&spec.app, &spec.person);
-        let opening = (spec.shows == Shows::View
-            && tilolang_tilo::meta::window_page(&bundle.meta).is_some())
-        .then(|| {
-            instance.defer_page();
-            Opening::Fresh
-        });
+        let (opening, page_epoch) = Self::page_opening(&spec, &bundle, &mut instance, &connection);
         let calls = Calls::new(&spec.person);
         let invocations = Invocations::new(&spec.workspace);
         // The shell, shown where no session runs it (a web page of the workspace's desktop),
@@ -2861,6 +2880,7 @@ impl Hosted {
             early: Vec::new(),
             moved_records: Vec::new(),
             opening,
+            page_epoch,
             staged: None,
             stage_failed: None,
             files: kept.content.clone(),
@@ -2891,6 +2911,45 @@ impl Hosted {
         self.opening = Some(Opening::Uri(link));
     }
 
+    /// Reconnect only over the app's newly joined route in this workspace.
+    /// The engine still belongs to its retained window until that window accepts.
+    pub(crate) fn resume_page(&mut self, item: String) -> Result<(), crate::AdmitError> {
+        let route = self.connection.route();
+        if !matches!(self.opening, Some(Opening::Fresh))
+            || route.app_id != self.spec.app
+            || route.document.is_some()
+            || !uuid::Uuid::parse_str(&self.spec.workspace).is_ok_and(|id| id == route.cluster_id)
+            || !self.current_page_route()
+        {
+            return Err(crate::AdmitError::Open(
+                "the page has no matching workspace connection".into(),
+            ));
+        }
+        self.opening = None;
+        self.instance.resume_page(item);
+        Ok(())
+    }
+
+    fn current_page_route(&self) -> bool {
+        self.connection
+            .manager()
+            .primary_route()
+            .is_some_and(|joined| {
+                joined.route() == self.connection.route() && Some(joined.epoch()) == self.page_epoch
+            })
+    }
+
+    /// A terminal loss of this page's admitted broker leaves its window
+    /// without a command channel. Local windows and other instances do not
+    /// depend on this route. A transient join is not a terminal loss.
+    pub(crate) fn page_connection_ended(&self) -> bool {
+        self.page_epoch.is_some()
+            && matches!(
+                self.connection.manager().state(),
+                collaboration::CollaborationState::Offline(_)
+            )
+    }
+
     /// The device-local document named by this launch, until its engine starts.
     pub(crate) fn opening_page(&self) -> Option<&str> {
         match self.opening.as_ref()? {
@@ -2915,6 +2974,9 @@ impl Hosted {
     /// Show `anchor` where a person sees it: in this instance's window when it has one, as a search
     /// hit or an agent's `open` of it does, else in a window the system opens for the place.
     pub fn reveal(&mut self, anchor: String) {
+        if self.instance.resuming_page() {
+            return;
+        }
         if matches!(self.opening, Some(Opening::Fresh)) {
             self.opening = Some(Opening::Existing(anchor));
             return;
@@ -3042,6 +3104,9 @@ impl Hosted {
         invoker: &tilo_actions::ActionInvoker,
         ambient: Option<&ActionContext>,
     ) -> Result<tilo_actions::ActionOutput, String> {
+        if self.instance.resuming_page() {
+            return Err("the page has not reconnected".into());
+        }
         let person = self
             .invocation_person(invoker)
             .map_err(|error| format!("{}: {}", error.code, error.message))?;
@@ -3102,9 +3167,12 @@ impl Hosted {
 
     /// Run one batch of the job this app's own action runs: with or without a window.
     pub fn pump_step_job(&self) -> bool {
-        self.instance
-            .host()
-            .is_some_and(|host| host.runtime().pump_step_job())
+        !self.instance.resuming_page()
+            && !self.page_connection_ended()
+            && self
+                .instance
+                .host()
+                .is_some_and(|host| host.runtime().pump_step_job())
     }
 
     /// Stop the job `job` if this app's own action runs it: it ends after the batch it runs now.
@@ -3696,6 +3764,42 @@ impl Hosted {
         changed
     }
 
+    /// Follow access decisions and record changes while the window verifies
+    /// the binding. Serve no actions or directory until the following frame.
+    fn advance_page_resume(&mut self, events: Vec<CollabEvent>) -> bool {
+        self.hear_verdicts(&events);
+        for event in events {
+            match event {
+                CollabEvent::Invocation { id, invocation, .. } => self.answer_invocation(
+                    id,
+                    failed(
+                        invocation,
+                        Refused::new("action_unavailable", "the page has not reconnected"),
+                    ),
+                ),
+                CollabEvent::RecordsMoved { records } => self.instance.records_moved(&records),
+                CollabEvent::Handoff { request } => self.handoff(&request),
+                _ => {}
+            }
+        }
+        let changed = self.follow_verdicts();
+        self.verdicts.turned = true;
+        let decided = self.device_answered();
+        self.instance.advance_page_resume(decided) || changed
+    }
+
+    /// Establish the shell roots before a view draws, then deliver the
+    /// pending answers to record reads.
+    fn sync_window(&mut self) {
+        if let Some(shell) = &mut self.shell {
+            shell.seed(&mut self.instance);
+        }
+        self.instance.sync();
+        if self.connection.store_answered() {
+            self.instance.store_answered();
+        }
+    }
+
     /// One frame: what the connection delivered taken in, what the person did run (its writes
     /// sent to the store as it ran), what the broker delivered run, and the surface published.
     /// Whether anything changed.
@@ -3704,23 +3808,27 @@ impl Hosted {
         let _code = self.scope.enter();
         let mut events = std::mem::take(&mut self.early);
         events.extend(self.connection.poll());
+        if self.page_connection_ended() {
+            return false;
+        }
+        if self.instance.resuming_page() && !self.current_page_route() {
+            self.instance.refuse_page_resume();
+            return true;
+        }
         let mut changed = !events.is_empty();
         if let Some(emoji) = &mut self.emoji {
             events.retain(|event| !emoji.take(event));
         }
-        // The shell's own roots are made before its first frame reads them: a root nobody made
-        // reads as its type starts, so a page would open on a bar with no part on it and a dock
-        // with nothing to open, where a device's session makes them when it runs the shell.
-        if let Some(shell) = &mut self.shell {
-            shell.seed(&mut self.instance);
-        }
-        self.instance.sync();
-        // The store answered a record read a view gave up on while it drew its frame: the views
-        // that drew their waiting state for it run again on this frame, and read what it says.
-        if self.connection.store_answered() {
-            self.instance.store_answered();
-        }
+        self.sync_window();
         clock.mark("sync");
+        if self.instance.resuming_page() {
+            changed |= self.advance_page_resume(std::mem::take(&mut events));
+            if self.instance.resuming_page() {
+                return changed;
+            }
+            // The connection survived the acknowledgment turn. Process any
+            // input following it now, before a close can end this instance.
+        }
         self.prepare();
         clock.mark("prepare");
         // What the person picked and saw, as their own document keeps it, before the views run.
@@ -4051,6 +4159,9 @@ impl Hosted {
         &mut self,
         command: runtime_portal::process_link::MediaCommand,
     ) -> Result<(), String> {
+        if self.instance.resuming_page() {
+            return Err("the page has not reconnected".into());
+        }
         let host = self
             .instance
             .host()
@@ -6248,7 +6359,7 @@ impl Hosted {
     /// Publish what the instance offers, when it changed since the broker last took it: the app's
     /// own surface, and the system Edit actions beside it.
     fn publish(&mut self) {
-        if self.surface.borrow().is_none() {
+        if self.instance.resuming_page() || self.surface.borrow().is_none() {
             return;
         }
         self.publish_surface();
@@ -6926,7 +7037,15 @@ impl Hosted {
         if let Err(error) = self.connection.manager().stop_invocations() {
             tracing::debug!(%error, "an instance whose window closed takes invocations on");
         }
-        self.instance.window_closed();
+        // A disconnect during handover is not the person closing the retained
+        // window. An old host that lost its broker cannot release its page either.
+        if !self.instance.resuming_page()
+            && (self.instance.page_resource().is_none()
+                || self.connection.is_local()
+                || self.current_page_route())
+        {
+            self.instance.window_closed();
+        }
     }
 
     /// Whether this instance takes the invocations the device addresses to its app's document:
@@ -6934,7 +7053,7 @@ impl Hosted {
     /// finishes.
     #[must_use]
     pub fn takes_invocations(&self) -> bool {
-        !self.connection.manager().invocations_stopped()
+        !self.instance.resuming_page() && !self.connection.manager().invocations_stopped()
     }
 
     /// Whether the person's press is still on its way through the dispatch, or a run of the

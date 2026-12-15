@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::TilolangProcess;
 use crate::hosted::{Hosted, Spec};
@@ -28,6 +28,8 @@ use media::playback_bridge::{CollectionOutput, PlaybackBridge};
 use media::playback_cast::transport::ProjectorTransport;
 use media::playback_sink::SystemSinkFactory;
 use tilo_app_window::AppWindow;
+use tilo_app_window::window::PageRecovery;
+use tilo_process_services::time::{self, Instant};
 use tilolang_tilo::bundle::Bundle;
 use ui::widget::DrawChild;
 use ui::widget::{AppModel, ModelPath, Widget};
@@ -106,6 +108,10 @@ fn signed_press(
 /// would show what its instance sent only when something else woke it. Every pass of the
 /// window points the watch at the component running it ([`Watch::follow`]).
 struct Watch {
+    /// Also checked synchronously when the shell replaces a page's connection.
+    /// The watcher can still be waiting for us to take its previous wake.
+    #[cfg(target_os = "linux")]
+    channel: Arc<OwnedFd>,
     /// Marked by the thread when it woke the window; the window resumes it after reading.
     woke: Arc<Woken>,
     /// Set when the instance's end of the connection hung up: what the window waits for will
@@ -152,6 +158,10 @@ impl Watch {
         let (mut rearmed, rearm) = std::io::pipe().ok()?;
         let room = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let wants_room = Arc::clone(&room);
+        #[cfg(target_os = "linux")]
+        let channel = Arc::new(fd);
+        #[cfg(target_os = "linux")]
+        let fd = Arc::clone(&channel);
         let thread = std::thread::Builder::new()
             .name("tilolang-patches".into())
             .spawn(move || {
@@ -225,6 +235,8 @@ impl Watch {
             })
             .ok()?;
         Some(Self {
+            #[cfg(target_os = "linux")]
+            channel,
             woke: signalled,
             gone,
             resume,
@@ -312,6 +324,23 @@ impl Watch {
     }
 
     /// Whether the instance's end of the connection hung up: nothing more will arrive.
+    fn peer_closed(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            runtime_portal::process_link::hung_up(&self.channel)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn watch_page(&self, view: &mut AppWindow) {
+        let channel = Arc::clone(&self.channel);
+        view.watch_page_peer(move || runtime_portal::process_link::hung_up(&channel));
+    }
+
     fn gone(&self) -> bool {
         self.gone.load(std::sync::atomic::Ordering::Acquire)
     }
@@ -661,6 +690,9 @@ impl InProcess {
 struct Connected {
     view: AppWindow,
     watch: Option<Watch>,
+    /// The shell waits for acceptance of this candidate alone. Every other
+    /// outcome drops the stream with its connection, including a timeout.
+    accepted: Option<runtime_portal::process_link::Descriptor>,
     /// Where the app's playback plays: its `outputs` Collection, applied to the computer's sound
     /// devices and to a television a person casts to.
     playback: PlaybackBridge<SystemSinkFactory, ProjectorTransport>,
@@ -670,6 +702,31 @@ struct Connected {
 }
 
 impl Connected {
+    /// The renderer has handed this instance the original live document.
+    /// Consume its confirmation stream exactly once, even if the shell left.
+    fn page_resumed(&mut self) {
+        let Some(accepted) = self.accepted.take() else {
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        {
+            use std::io::Write as _;
+            let mut stream = std::os::unix::net::UnixStream::from(accepted);
+            if let Err(error) = stream.write_all(&[1]) {
+                tracing::warn!(%error, "the shell did not receive the page confirmation");
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        drop(accepted);
+    }
+
+    /// A later daemon may supersede an abandoned recovery of this very
+    /// item. A normal move or a live proposal keeps its place.
+    fn stale_proposal(&self, item: &str) -> bool {
+        self.view.recovering_item() == Some(item)
+            && self.watch.as_ref().is_some_and(Watch::peer_closed)
+    }
+
     /// What the window owes its instance, sent; what the connection has no room for yet waits
     /// for the watch to wake the window once it has.
     fn flush(&mut self) {
@@ -930,11 +987,36 @@ impl HostedWindow {
         let Some(instance) = self.instance else {
             return false;
         };
-        let Some((patch, presses)) =
+        let Some((patch, presses, recovery)) =
             ui::window_link::take_patch(instance, tilo_process_services::wake::WakeHandle::new())
         else {
             return false;
         };
+        let budget = if recovery.is_some() {
+            Self::RECONNECT_PAGE
+        } else {
+            Self::MOVE_SHOWS_OLD
+        };
+        // This process is bound once to one app in one workspace. Only the shell
+        // can replace the same instance's connection and attest its local item.
+        if let Some(proposal) = recovery.as_ref() {
+            let Some(old) = self.connected.as_ref() else {
+                return false;
+            };
+            if self.visitor
+                || presses.is_none()
+                || super::bound().is_none_or(|bound| bound.app != tilo_app_id::apps::BROWSER)
+                || old.watch.is_none()
+            {
+                return self.refuse_page_recovery();
+            }
+            if let Some((pending, _)) = &self.arriving {
+                if !pending.stale_proposal(&proposal.item) {
+                    return false;
+                }
+                self.arriving = None;
+            }
+        }
         let shown = self.connected.take();
         let connected = match patch_connection(patch) {
             Ok(channel) => {
@@ -942,6 +1024,7 @@ impl HostedWindow {
                 let connected = self.take_channel(
                     channel,
                     Arc::new(Mutex::new(tilo_process_services::wake::WakeHandle::new())),
+                    recovery.is_some(),
                 );
                 // The device signs each press of the person at the window, and only theirs: a
                 // window an agent works presses for the agent, so none of its presses is signed.
@@ -955,30 +1038,125 @@ impl HostedWindow {
                 false
             }
         };
+        if let Some(proposal) = recovery
+            && !self
+                .connected
+                .as_mut()
+                .zip(shown.as_ref())
+                .is_some_and(|(new, old)| {
+                    if new.watch.is_none()
+                        || !new.view.begin_page_recovery(&old.view, proposal.item)
+                    {
+                        return false;
+                    }
+                    new.accepted = Some(proposal.accepted);
+                    true
+                })
+        {
+            self.connected = shown;
+            return self.refuse_page_recovery();
+        }
         if shown.is_some() {
             tracing::info!(
                 instance,
                 "the window's instance moved: it shows it from its new process once that sends its view"
             );
-            self.arriving = std::mem::replace(&mut self.connected, shown)
-                .map(|arriving| (arriving, Instant::now()));
+            let now = time::now();
+            let deadline = now.checked_add(budget).unwrap_or(now);
+            self.arriving =
+                std::mem::replace(&mut self.connected, shown).map(|arriving| (arriving, deadline));
         }
         connected
+    }
+
+    fn refuse_page_recovery(&mut self) -> bool {
+        if let Some(shown) = self.connected.as_mut() {
+            shown.view.page_recovery_refused();
+        }
+        true
     }
 
     /// The longest the window shows what its instance showed before it moved, waiting for the
     /// process it moved to: past it, the window shows that process whatever it has.
     const MOVE_SHOWS_OLD: Duration = Duration::from_secs(5);
 
+    /// A fresh daemon can take a full workspace connection attempt
+    /// before it answers the host. Keep the original read-only view
+    /// until the first verified frame or this deadline. Leave time for
+    /// the receipt to reach the shell within its twenty-second wait.
+    const RECONNECT_PAGE: Duration = Duration::from_secs(15);
+
+    fn recovery_deadline(&self) -> Option<Instant> {
+        self.arriving
+            .as_ref()
+            .and_then(|(arriving, deadline)| arriving.view.recovering_page().then_some(*deadline))
+    }
+
+    fn expire_recovery(&mut self, now: Instant) -> bool {
+        if self
+            .recovery_deadline()
+            .is_some_and(|deadline| deadline <= now)
+        {
+            let received_view = self
+                .arriving
+                .as_ref()
+                .is_some_and(|(arrival, _)| arrival.view.composed().is_some());
+            let previous_closed = self
+                .connected
+                .as_ref()
+                .and_then(|active| active.watch.as_ref())
+                .is_some_and(Watch::peer_closed);
+            tracing::warn!(
+                received_view,
+                previous_closed,
+                "the page did not finish reconnecting in time"
+            );
+            self.arriving = None;
+            return self.refuse_page_recovery();
+        }
+        false
+    }
+
     /// Show the connection the instance moved to once it sent its view, or once it took too long:
     /// the old connection goes then, which ends what the old process ran. Whether it is shown now.
     fn arrive(&mut self) -> bool {
-        let Some((arriving, since)) = &mut self.arriving else {
+        if self.arriving.is_none() {
+            return false;
+        }
+        let now = time::now();
+        if self.expire_recovery(now) {
+            return true;
+        }
+        let Some((arriving, deadline)) = &mut self.arriving else {
             return false;
         };
         arriving.flush();
         Self::receive(arriving, &self.activation);
-        if arriving.view.composed().is_none() && since.elapsed() < Self::MOVE_SHOWS_OLD {
+        if arriving.view.recovering_page() {
+            let result = self
+                .connected
+                .as_mut()
+                .map_or(PageRecovery::Refused, |shown| {
+                    arriving.view.resume_page(&mut shown.view)
+                });
+            match result {
+                PageRecovery::Waiting => return false,
+                PageRecovery::Refused => {
+                    self.arriving = None;
+                    return self.refuse_page_recovery();
+                }
+                PageRecovery::Resumed => {
+                    // The new connection has its own press signer. No press, form
+                    // answer or queued gesture from the previous instance follows it.
+                    Self::page_services(&mut arriving.view, self.instance, self.visitor);
+                    arriving.page_resumed();
+                    tracing::info!("the window accepted its previous page");
+                    self.connected = self.arriving.take().map(|(arriving, _)| arriving);
+                    return true;
+                }
+            }
+        }
+        if arriving.view.composed().is_none() && now < *deadline {
             return false;
         }
         // What the person typed into the window's fields that the old process never took goes to
@@ -1002,6 +1180,7 @@ impl HostedWindow {
         window.take_channel(
             channel,
             Arc::new(Mutex::new(tilo_process_services::wake::WakeHandle::new())),
+            false,
         );
         window
     }
@@ -1110,7 +1289,7 @@ impl HostedWindow {
         identity: Option<runtime_portal::process_link::Descriptor>,
     ) -> Self {
         let mut window = Self::unconnected();
-        window.take_channel(channel, wake);
+        window.take_channel(channel, wake, false);
         // The window names the app it runs: the process installs no package, so nothing else here
         // would tell its actions and its surface which app they are.
         if let Some(connected) = &mut window.connected {
@@ -1232,10 +1411,12 @@ impl HostedWindow {
         };
         connected.flush();
         // While the instance moves, what the window waits for is its view from the new process.
-        if let Some((arriving, _)) = &mut self.arriving {
+        if let Some((arriving, deadline)) = &mut self.arriving {
             arriving.flush();
             if let Some(watch) = arriving.watch.as_ref().filter(|watch| !watch.gone()) {
-                watch.woke.wait(Some(Self::MOVE_SHOWS_OLD));
+                watch
+                    .woke
+                    .wait(Some(deadline.saturating_duration_since(time::now())));
             }
             return true;
         }
@@ -1309,6 +1490,7 @@ impl HostedWindow {
         &mut self,
         channel: PatchConnection,
         wake: Arc<Mutex<tilo_process_services::wake::WakeHandle>>,
+        recovering: bool,
     ) -> bool {
         match crate::patch_transport(channel) {
             Ok((transport, watched)) => {
@@ -1336,39 +1518,19 @@ impl HostedWindow {
                     view.set_app_id(app);
                     #[cfg(target_os = "linux")]
                     if app == tilo_app_id::apps::BROWSER
-                        && !self.visitor
                         && super::bound().is_some()
+                        && let Some(watch) = &watch
                     {
-                        use tilo_app_window::window::PageClipboard;
-                        use ui::winit::platform::wayland::KeyEventExtWayland as _;
-                        static CLIPBOARD: std::sync::LazyLock<PageClipboard> =
-                            std::sync::LazyLock::new(|| {
-                                PageClipboard::new(tilo_clipboard::system(), |key| {
-                                    key.wayland_serial_time().map(|(serial, _)| serial)
-                                })
-                            });
-                        view.set_page_clipboard(CLIPBOARD.clone());
+                        watch.watch_page(&mut view);
                     }
                 }
-                // Only the person's windows may ask where to save a download or choose a file
-                // for an input. A visitor gets no picker, even in a process serving both.
-                if let Some(picker) = PAGE_PICKERS
-                    .get()
-                    .and_then(|pickers| pickers.for_window(self.instance, self.visitor))
-                {
-                    view.set_page_picker(picker);
-                }
-                // The person's website accounts open in their own window, each on a profile of
-                // its own; a window an agent works opens none.
-                #[cfg(target_os = "linux")]
-                if !self.visitor {
-                    view.set_page_accounts(std::sync::Arc::new(
-                        super::accounts::Accounts::of_browser(),
-                    ));
+                if !recovering {
+                    Self::page_services(&mut view, self.instance, self.visitor);
                 }
                 self.connected = Some(Connected {
                     view,
                     watch,
+                    accepted: None,
                     playback: PlaybackBridge::new(SystemSinkFactory, ProjectorTransport::new()),
                     labels: std::collections::BTreeMap::new(),
                 });
@@ -1381,6 +1543,36 @@ impl HostedWindow {
         }
     }
 
+    /// The bound process's services for fresh gestures in this window. A
+    /// replacement gets none while its document and owner are still unknown.
+    fn page_services(view: &mut AppWindow, instance: Option<u64>, visitor: bool) {
+        if visitor {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if super::bound().is_some_and(|bound| bound.app == tilo_app_id::apps::BROWSER) {
+            use tilo_app_window::window::PageClipboard;
+            use ui::winit::platform::wayland::KeyEventExtWayland as _;
+            static CLIPBOARD: std::sync::LazyLock<PageClipboard> = std::sync::LazyLock::new(|| {
+                PageClipboard::new(tilo_clipboard::system(), |key| {
+                    key.wayland_serial_time().map(|(serial, _)| serial)
+                })
+            });
+            if let Some((generation, workspace, line)) = ui::window_link::take_page_service() {
+                tilo_app_window::page_runner::renew_vault(generation, &workspace, line);
+            }
+            view.set_page_clipboard(CLIPBOARD.clone());
+        }
+        if let Some(picker) = PAGE_PICKERS
+            .get()
+            .and_then(|pickers| pickers.for_window(instance, visitor))
+        {
+            view.set_page_picker(picker);
+        }
+        #[cfg(target_os = "linux")]
+        view.set_page_accounts(Arc::new(super::accounts::Accounts::of_browser()));
+    }
+
     /// What arrived, shown; the watch resumed. A request to come forward is kept for the
     /// runner, which brings the window forward.
     fn receive(connected: &mut Connected, activation: &std::cell::Cell<bool>) -> bool {
@@ -1388,6 +1580,12 @@ impl HostedWindow {
             watch.follow();
         }
         let received = connected.view.receive();
+        if connected.view.recovering_page() {
+            if let Some(watch) = &connected.watch {
+                watch.took();
+            }
+            return received;
+        }
         // The app's playback changed: its places play where the person put them, on this
         // computer's devices and on a television. A place that refuses is said, and the others
         // keep playing.
@@ -1486,6 +1684,11 @@ impl Drop for HostedWindow {
     /// A window running its instance in this process closes it as a session's host does: the
     /// patch connection goes first, and the instance ends, its document written to disk.
     fn drop(&mut self) {
+        // Only a hosted mount registers an instance. The two connections
+        // involved in a move belong to this one window until it closes.
+        if let Some(instance) = self.instance.take() {
+            ui::window_link::forget_patch(instance);
+        }
         if let Some(running) = self.in_process.take() {
             self.connected = None;
             running.close();
@@ -1932,10 +2135,19 @@ impl ui::widget::Decorator for HostedWindow {
             .as_ref()
             .and_then(|running| running.host.wakes_in())
             .and_then(|wait| tilo_process_services::time::now().checked_add(wait));
-        match (host, self.content().next_wake_deadline()) {
-            (Some(host), Some(content)) => Some(host.min(content)),
-            (host, content) => host.or(content),
-        }
+        [
+            host,
+            self.content().next_wake_deadline(),
+            self.recovery_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    fn serve_deadline(&mut self, now: Instant) -> bool {
+        let expired = self.expire_recovery(now);
+        self.content_mut().serve_deadline(now) || expired
     }
 
     fn take_structure_dirty(&mut self) -> bool {
@@ -2289,6 +2501,82 @@ mod move_tests {
         drop(window);
         ui::window_link::patch_arrived(instance, handed, None);
         crate::patch_transport(app).expect("a transport").0
+    }
+
+    #[test]
+    fn page_recovery_close_releases_only_this_windows_undelivered_patch() {
+        let instance = 0x7e57_3011;
+        let sibling = 0x7e57_3012;
+        let window = HostedWindow::new(Some(instance));
+        let mut other = HostedWindow::new(Some(sibling));
+        let mut abandoned = hand_patch(instance);
+        let mut retained = hand_patch(sibling);
+        drop(window);
+        assert_eq!(
+            abandoned.recv(),
+            Err(tilo_render_protocol::WireError::Closed)
+        );
+        assert_eq!(retained.recv(), Ok(None));
+        assert!(other.connect(), "only the sibling still has its connection");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn page_recovery_confirms_only_the_accepted_connection_once() {
+        use std::io::Read as _;
+        use std::os::unix::net::UnixStream;
+        let (host, end) = crate::patch_pair().expect("patch pair");
+        let mut window = HostedWindow::over(end);
+        let (abandoned, mut first) = UnixStream::pair().expect("first proposal");
+        let candidate = window.connected.as_mut().expect("candidate");
+        candidate.accepted = Some(abandoned.into());
+        // Closing a provisional window is never an acceptance.
+        drop(window);
+        drop(host);
+        first.set_nonblocking(true).expect("nonblocking");
+        assert_eq!(first.read(&mut [0; 1]).expect("unconfirmed EOF"), 0);
+
+        let (_host, end) = crate::patch_pair().expect("new patch pair");
+        let mut window = HostedWindow::over(end);
+        let (accepted, mut shell) = UnixStream::pair().expect("new proposal");
+        shell.set_nonblocking(true).expect("nonblocking");
+        let candidate = window.connected.as_mut().expect("candidate");
+        candidate.accepted = Some(accepted.into());
+        candidate.flush();
+        assert_eq!(
+            shell
+                .read(&mut [0; 1])
+                .expect_err("still provisional")
+                .kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        candidate.page_resumed();
+        candidate.page_resumed();
+        let mut answer = Vec::new();
+        shell.read_to_end(&mut answer).expect("one byte then EOF");
+        assert_eq!(answer, [1]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn page_recovery_ordinary_frames_discard_buffered_messages_on_hangup() {
+        let (host, window) = crate::patch_pair().expect("a pair");
+        let mut host = patch::unix::ChannelTransport::new(host).expect("a transport");
+        let mut window = HostedWindow::over(window);
+        let connected = window.connected.as_mut().expect("connected");
+        let watch = connected.watch.as_ref().expect("watching");
+        watch.watch_page(&mut connected.view);
+        host.send(patch::encode_batch(&note_page()).expect("a patch"))
+            .expect("sent");
+        assert!(!watch.peer_closed());
+        drop(host);
+        assert!(watch.peer_closed());
+        let model = automerge::AutoCommit::new();
+        ui::widget::Widget::sync(&mut window, &model, &automerge::ROOT);
+        let _ = ui::widget::Widget::update(&mut window, &model, &automerge::ROOT);
+        let view = window.view().expect("the window stayed open");
+        assert!(view.root_target().is_none(), "the old patch did not run");
+        assert!(view.failed().is_some());
     }
 
     /// A note's title and text, bound to its fields, under an Add that presses the app.

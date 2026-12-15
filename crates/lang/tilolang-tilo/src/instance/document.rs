@@ -2,11 +2,31 @@
 //! item. Its root can offer actions and other views without ever selecting another item
 //! from the workspace or replacing the document under a running engine.
 
-use tilo_render_protocol::patch::{self as ui, ToUi, Words};
+use tilo_render_protocol::patch::{self as ui, ToApp, ToUi, Words};
 
-use super::{Instance, Mode, wire};
+use super::{Instance, Mode, Shown, wire};
 use crate::meta::{returns_window_page, window_page};
+use crate::runtime::store::Store as _;
 use crate::runtime::{InvokeOutcome, ResourceRef, Value};
+
+pub(super) enum Resume {
+    Waiting(String),
+    Proposed {
+        binding: Box<Binding>,
+        acknowledged: bool,
+    },
+    Refused(&'static str),
+}
+
+/// The committed address stays here for comparison while the window checks
+/// its engine. Only the opaque item and the verified caller go in the marker.
+#[derive(PartialEq)]
+pub(super) struct Binding {
+    root: ResourceRef,
+    page: ResourceRef,
+    address: String,
+    invoker: ui::PageInvoker,
+}
 
 impl Instance {
     /// The engine and the window share a single binding.
@@ -18,6 +38,241 @@ impl Instance {
     /// device has answered. An instance with no window never starts a document of its own.
     pub fn defer_page(&mut self) {
         self.page_deferred = true;
+    }
+
+    /// The window already opened both its root and its item. Neither
+    /// opening action should run again when it replaces its connection.
+    pub fn resume_page(&mut self, item: String) {
+        self.defer_page();
+        self.opened_ran = true;
+        self.page_resume = Some(Resume::Waiting(item));
+    }
+
+    /// Until the window acknowledges this binding, it owns the document and
+    /// no action, including closing it, belongs to this instance.
+    #[must_use]
+    pub fn resuming_page(&self) -> bool {
+        self.page_resume.is_some()
+    }
+
+    /// A failed handover stays unconfirmed while the host drops the connection.
+    pub fn refuse_page_resume(&mut self) {
+        self.page_resume = Some(Resume::Refused("the workspace connection changed"));
+    }
+
+    /// The exact page of this root, as this person can read it now. Recheck
+    /// at acknowledgment in case the store moved while the window decided.
+    fn retained_page(&self, item: &str) -> Result<Binding, &'static str> {
+        if self.mode != Mode::Live || self.windowless {
+            return Err("this instance has no live window");
+        }
+        let host = self.host().ok_or("no page host")?;
+        let package = host.loaded(&self.app).ok_or("no page package")?;
+        let (_, root_type) = package.main().ok_or("no default page root")?;
+        let page = window_page(&package.meta).ok_or("no window page")?;
+        let at = ResourceRef::parse_id(item, page.id.clone()).ok_or("invalid page reference")?;
+        let invoker = self
+            .page
+            .as_ref()
+            .and_then(|page| page.resume_owner(host.viewer()))
+            .ok_or("no verified local window owner")?;
+        if at.item.is_none()
+            || at.id_string() != item
+            || host.store().holds(&at).as_ref() != Some(&page.id)
+        {
+            return Err("no matching stored page");
+        }
+        if !host.runtime().readers_admit(host.viewer(), &at) {
+            return Err("page reader not admitted");
+        }
+        if !host.reads_for(host.viewer())(&at) {
+            return Err("page read not allowed");
+        }
+        if host.private_page_item(&at) {
+            return Err("page privacy could not be verified");
+        }
+        if !host.runtime().allows_opening(host.viewer(), &at) {
+            return Err("page opening not allowed");
+        }
+        let (root, field) = host
+            .store()
+            .container(&at)
+            .ok()
+            .flatten()
+            .ok_or("no page container")?;
+        let collection = package
+            .meta
+            .type_named(&root.ty)
+            .ok_or("no declared root type")?
+            .fields
+            .iter()
+            .find(|entry| entry.id == field)
+            .ok_or("no declared page collection")?;
+        if root.ty != root_type
+            || root.item.is_some()
+            || root.doc != at.doc
+            || !host.reads_for(host.viewer())(&root)
+            || !package.meta.document_items.iter().any(|items| {
+                items.ty == page.id
+                    && items.field == collection.name
+                    && package
+                        .meta
+                        .named_roots
+                        .iter()
+                        .filter(|named| named.ty == root.ty)
+                        .any(|named| named.name == items.root)
+            })
+        {
+            return Err("page root does not match the package");
+        }
+        // Browser limits continuation to ordinary windows recording visits.
+        // An unreadable profile cannot establish an ordinary page.
+        if self.app == tilo_app_id::apps::BROWSER
+            && (!matches!(host.runtime().read(&at, "visitor"), Ok(Value::Bool(false)))
+                || !matches!(host.runtime().read(&at, "paused"), Ok(Value::Bool(false)))
+                || !matches!(host.runtime().read(&at, "account"), Ok(Value::Text(name)) if name.is_empty()))
+        {
+            return Err("page profile could not be verified");
+        }
+        let Ok(Value::Text(address)) = host.runtime().read(&at, "url") else {
+            return Err("page address unavailable");
+        };
+        (!address.is_empty())
+            .then_some(Binding {
+                root,
+                page: at,
+                address,
+                invoker,
+            })
+            .ok_or("no committed page address")
+    }
+
+    /// Bind the retained item to the already existing root without creating
+    /// resources, running either opened hook or asking the engine anything.
+    fn propose_page(&mut self, binding: &Binding) -> Result<(), &'static str> {
+        let mut view = self
+            .host()
+            .ok_or("page host ended")?
+            .open_view_beside(&self.app, &self.root_view, &self.root_beside, &binding.root)
+            .map_err(|_| "page root view could not open")?;
+        if !view
+            .show_retained(&binding.page)
+            .map_err(|_| "page selection failed")?
+        {
+            return Err("page selection was not the window's kept item");
+        }
+        // The first tree already holds the selection. There is no unbound
+        // view in which a window could choose its own default page.
+        view.poll_patches()
+            .map_err(|_| "page view could not update")?;
+        let mut root = Shown::new(binding.root.clone(), self.spaced(ui::Level::Root, view));
+        root.in_place = Some(binding.page.clone());
+        self.page
+            .as_ref()
+            .ok_or("missing page station")?
+            .document
+            .set(binding.page.clone())
+            .map_err(|_| "page station already bound")?;
+        self.root = Some(root);
+        self.started = true;
+        self.loading = false;
+        let item = binding.page.id_string();
+        self.out.push(ToUi::ResumePage {
+            item: item.clone(),
+            invoker: binding.invoker.clone(),
+        });
+        self.out.push(ToUi::PageItem {
+            item,
+            beside: false,
+        });
+        self.send_open(ui::Level::Root, None);
+        self.recheck_undoable();
+        self.flush();
+        Ok(())
+    }
+
+    /// Accept only the proposal the retained window acknowledged. Keep the
+    /// connection provisional for the host's hangup check at the end of that
+    /// turn. Input after the acknowledgment waits for the first live frame.
+    pub fn advance_page_resume(&mut self, decided: bool) -> bool {
+        let members = self.follow_members();
+        let Some(resume) = self
+            .page_resume
+            .replace(Resume::Refused("page acknowledgment did not match"))
+        else {
+            self.page_resume = None;
+            return false;
+        };
+        match resume {
+            refused @ Resume::Refused(_) => {
+                self.page_resume = Some(refused);
+                false
+            }
+            Resume::Waiting(item) => {
+                let early = self.take_arrived();
+                if early.iter().any(|m| matches!(m, ToApp::PageResumed { .. })) {
+                    return true;
+                }
+                if !decided {
+                    self.page_resume = Some(Resume::Waiting(item));
+                    return members || !early.is_empty();
+                }
+                self.page_resume = Some(
+                    match self.retained_page(&item).and_then(|binding| {
+                        self.propose_page(&binding)?;
+                        Ok(binding)
+                    }) {
+                        Ok(binding) => Resume::Proposed {
+                            binding: Box::new(binding),
+                            acknowledged: false,
+                        },
+                        Err(why) => Resume::Refused(why),
+                    },
+                );
+                true
+            }
+            Resume::Proposed {
+                binding,
+                acknowledged,
+            } => {
+                let item = binding.page.id_string();
+                if self.retained_page(&item).as_ref() != Ok(binding.as_ref())
+                    || self.page_document() != Some(&binding.page)
+                    || self.root.as_ref().and_then(|view| view.in_place.as_ref())
+                        != Some(&binding.page)
+                {
+                    return true;
+                }
+                if acknowledged {
+                    self.page_resume = None;
+                    return true;
+                }
+                let arrived = self.take_arrived();
+                let changed = members || !arrived.is_empty();
+                let mut messages = arrived.into_iter();
+                let ack = messages.find_map(|message| match message {
+                    ToApp::PageResumed { item } => Some(item),
+                    _ => None,
+                });
+                if let Some(confirmed) = &ack {
+                    if *confirmed != item
+                        || messages
+                            .as_slice()
+                            .iter()
+                            .any(|m| matches!(m, ToApp::PageResumed { .. }))
+                    {
+                        return true;
+                    }
+                    self.ahead
+                        .extend(self.rich_chains.coalesced(messages.collect()));
+                }
+                self.page_resume = Some(Resume::Proposed {
+                    binding,
+                    acknowledged: ack.is_some(),
+                });
+                changed
+            }
+        }
     }
 
     /// Open a fresh page through the primary action of the root, or of the page that asked

@@ -9393,6 +9393,531 @@ fn page_agent(name: &str, device: Option<(&str, &str)>) -> wire::PageInvoker {
     }
 }
 
+#[cfg(unix)]
+mod recovering_pages {
+    use super::*;
+    use std::sync::Arc;
+    use tilo_page_engine::PageSession;
+    use tilo_render_protocol::channel::Channel;
+    use tilo_webview::{WebViewCommand, WebViewEvent, test_engine::TestEngine};
+
+    const APP: &str = "so.tilo.browser";
+    const ITEM: &str = "root-pages/one";
+    const URL: &str = "https://page.test/one";
+
+    fn page(item: &str, url: &str) -> Vec<ToUi> {
+        let mut tree = UiNode::empty("stack", "content");
+        let mut address = UiNode::empty("ui.TextInput", "address");
+        address.binding = Some(crate::Binding {
+            field: None,
+            kind: None,
+            name: "Address".into(),
+        });
+        address.props.insert("verbatim".into(), Value::Bool(true));
+        address.props.insert("bind".into(), Value::text("value"));
+        for name in ["cancel", "changed", "submit"] {
+            address.events.insert(name.into(), wire::Event::default());
+        }
+        let mut web = UiNode::empty("ui.WebView", "page");
+        web.props.insert("uri".into(), Value::text(url));
+        web.props.insert("continuable".into(), Value::Bool(true));
+        tree.children = vec![address, web];
+        vec![
+            ToUi::PageItem {
+                item: item.into(),
+                beside: false,
+            },
+            ToUi::Open {
+                level: Level::Root,
+                target: ResourceRef {
+                    id: "root-pages".into(),
+                    ty: "Browser".into(),
+                },
+                tree,
+                front: None,
+                capture_protected: false,
+            },
+            ToUi::Bound {
+                level: Level::Root,
+                key: "address".into(),
+                value: Value::text(url),
+                acked: 0,
+            },
+        ]
+    }
+
+    fn opening(invoker: wire::PageInvoker, operation: &str) -> ToUi {
+        ToUi::PageFor {
+            request_id: 1,
+            invoker,
+            request: serde_json::json!({ "op": operation })
+                .to_string()
+                .into_bytes(),
+        }
+    }
+
+    fn resume(item: &str, invoker: wire::PageInvoker) -> ToUi {
+        ToUi::ResumePage {
+            item: item.into(),
+            invoker,
+        }
+    }
+
+    fn connected() -> (wire::unix::ChannelTransport, AppWindow, Arc<TestEngine>) {
+        let (app, view) = Channel::pair().unwrap();
+        let mut app = wire::unix::ChannelTransport::new(app).unwrap();
+        let view = wire::unix::ChannelTransport::new(view).unwrap();
+        let mut shown = AppWindow::new(Box::new(view), Vec::new());
+        shown.set_app_id(APP);
+        let engine = TestEngine::new();
+        shown
+            .page
+            .borrow_mut()
+            .replace(PageSession::new(engine.clone()));
+        let mut messages = vec![opening(page_owner(), "sign_ins")];
+        messages.extend(page(ITEM, URL));
+        app.send(wire::encode_batch(&messages).unwrap()).unwrap();
+        assert!(shown.receive());
+        assert!(shown.failed().is_none(), "{:?}", shown.failed());
+        shown.flush();
+        while app.recv().unwrap().is_some() {}
+        assert_eq!(engine.current_uri().as_deref(), Some(URL));
+        (app, shown, engine)
+    }
+
+    /// The original app connection really hangs up. The actual engine stays
+    /// in the window, even while an error covers its view.
+    fn disconnected() -> (AppWindow, Arc<TestEngine>) {
+        let (app, mut shown, engine) = connected();
+        shown.act(UiEvent::Edit("address".into(), "unsubmitted".into()));
+        shown.tell(ToApp::Undo);
+        drop(app);
+        shown.flush();
+        shown.receive();
+        assert!(shown.failed().is_some());
+        assert_eq!(
+            shown.bound_value("address"),
+            Some(Value::text("unsubmitted"))
+        );
+        (shown, engine)
+    }
+
+    fn replacement(shown: &AppWindow) -> (local::End, AppWindow) {
+        let (app, mut next) = window();
+        next.set_app_id(APP);
+        assert!(next.begin_page_recovery(shown, ITEM.into()));
+        (app, next)
+    }
+
+    #[test]
+    fn page_recovery_keeps_the_drawn_article_local_and_inert_during_an_outage() {
+        use tilo_ui_webview::paint;
+        let (first, mut shown, engine) = connected();
+        let closed = Rc::new(std::cell::Cell::new(false));
+        let peer = Rc::clone(&closed);
+        shown.watch_page_peer(move || peer.get());
+        let mut window = ui::headless::Driver::new(ui::State::new(), Box::new(shown), (640, 480));
+        window.relayout();
+        window.relayout();
+        let pixels = |window: &ui::headless::Driver| {
+            let colour = TestEngine::page_color(URL);
+            window
+                .render_rgba()
+                .chunks_exact(4)
+                .filter(|pixel| {
+                    pixel
+                        .iter()
+                        .zip(colour)
+                        .all(|(&actual, expected)| actual.abs_diff(expected) <= 2)
+                })
+                .count()
+        };
+        assert!(pixels(&window) > 16_000, "the article was on screen");
+        let shown = drawn_window(&mut window);
+        shown.act(UiEvent::Edit("address".into(), "next address".into()));
+        shown.flush();
+        paint::set_share_watched(true);
+        paint::queue_share(paint::SharedFrame::whole(vec![1], [0.0; 4], 1.0));
+        drop(first);
+        closed.set(true);
+        assert!(shown.receive());
+        assert!(shown.paused_page());
+        assert!(!paint::share_watched());
+        assert!(paint::take_share_frames().is_empty());
+        window.relayout();
+        assert!(
+            pixels(&window) > 16_000,
+            "the article survived the disconnect"
+        );
+        let before = engine.commands().len();
+        window.click_at(320.0, 220.0);
+        window.key("Enter");
+        drawn_window(&mut window).page_recovery_refused();
+        window.relayout();
+        assert!(
+            pixels(&window) > 16_000,
+            "a refused replacement kept the same article"
+        );
+        assert_eq!(engine.commands().len(), before, "no input reached the site");
+        let shown = drawn_window(&mut window);
+        assert_eq!(
+            shown.bound_value("address"),
+            Some(Value::text("next address"))
+        );
+        let (mut app, mut next) = replacement(shown);
+        send(&mut app, &[resume(ITEM, page_owner())]);
+        send(&mut app, &page(ITEM, URL));
+        next.receive();
+        assert_eq!(next.resume_page(shown), PageRecovery::Resumed);
+        assert_eq!(
+            next.bound_value("address"),
+            Some(Value::text("next address"))
+        );
+        let kept: tilo_webview::SharedEngine = engine;
+        assert!(Arc::ptr_eq(
+            &crate::page_runner::engine_of(&next.page),
+            &kept
+        ));
+    }
+
+    #[test]
+    fn page_recovery_never_keeps_an_ordinary_picture_after_a_profile_switch() {
+        let (host, mut shown, _) = connected();
+        let closed = Rc::new(std::cell::Cell::new(false));
+        let peer = Rc::clone(&closed);
+        shown.watch_page_peer(move || peer.get());
+        let mut window = ui::headless::Driver::new(ui::State::new(), Box::new(shown), (640, 480));
+        window.relayout();
+        window.relayout();
+        let shown = drawn_window(&mut window);
+        shown
+            .page
+            .borrow_mut()
+            .replace(PageSession::unavailable_private("private".into()));
+        drop(host);
+        closed.set(true);
+        assert!(shown.receive());
+        assert!(shown.capture_protected());
+        assert!(
+            !shown.paused_page(),
+            "the previous picture is no longer eligible"
+        );
+    }
+
+    #[test]
+    fn page_recovery_retains_the_live_engine_and_local_draft_after_hangup() {
+        let (mut shown, engine) = disconnected();
+        let (mut app, mut next) = replacement(&shown);
+        send(&mut app, &[resume(ITEM, page_owner())]);
+        next.receive();
+        next.flush();
+        assert!(sent(&mut app).is_empty());
+        assert!(next.page.borrow().is_none());
+        assert_eq!(next.resume_page(&mut shown), PageRecovery::Waiting);
+        next.act(UiEvent::Edit("address".into(), "not live yet".into()));
+        next.tell(ToApp::Undo);
+        send(&mut app, &page(ITEM, URL));
+        next.receive();
+        next.flush();
+        assert_eq!(next.resume_page(&mut shown), PageRecovery::Resumed);
+        assert!(matches!(sent(&mut app).as_slice(), [ToApp::PageResumed { item }] if item == ITEM));
+        assert!(shown.page.borrow().is_none());
+        let kept: tilo_webview::SharedEngine = engine.clone();
+        assert!(Arc::ptr_eq(
+            &crate::page_runner::engine_of(&next.page),
+            &kept
+        ));
+        assert_eq!(
+            next.bound_value("address"),
+            Some(Value::text("unsubmitted"))
+        );
+        next.flush();
+        assert!(
+            !sent(&mut app)
+                .into_iter()
+                .any(|message| press_of(&message).is_some())
+        );
+        let loads = engine
+            .commands()
+            .into_iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    WebViewCommand::Navigate(_)
+                        | WebViewCommand::ScopedNavigation { .. }
+                        | WebViewCommand::Reload
+                )
+            })
+            .count();
+        assert_eq!(loads, 1, "only the initial page loaded");
+        let answer = page_answer(
+            &mut app,
+            &mut next,
+            5,
+            Some(page_owner()),
+            &serde_json::json!({"op":"navigate", "url":"https://page.test/two"}),
+        );
+        assert_eq!(answer["ok"], true);
+        assert_eq!(
+            engine.current_uri().as_deref(),
+            Some("https://page.test/two")
+        );
+    }
+
+    #[test]
+    fn page_recovery_escape_restores_the_address_without_a_host_echo() {
+        let (mut shown, _) = disconnected();
+        let (mut app, mut next) = replacement(&shown);
+        send(&mut app, &[resume(ITEM, page_owner())]);
+        send(&mut app, &page(ITEM, URL));
+        next.receive();
+        assert_eq!(next.resume_page(&mut shown), PageRecovery::Resumed);
+        let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(next), (1280, 800));
+        harness.relayout();
+        harness.click_named("address").unwrap();
+        harness.relayout();
+        assert_eq!(field_text(&harness, "Address"), "unsubmitted");
+        let _ = sent(&mut app);
+        press(&mut harness, &[], "Escape");
+        harness.relayout();
+        assert_eq!(field_text(&harness, "Address"), URL);
+        let actions: Vec<_> = sent(&mut app)
+            .into_iter()
+            .filter(|message| press_of(message).is_some())
+            .collect();
+        assert!(
+            matches!(actions.as_slice(), [ToApp::Fire { event, .. }] if event == "cancel"),
+            "{actions:?}"
+        );
+    }
+
+    #[test]
+    fn page_recovery_waits_for_the_old_peer_and_discards_its_last_commands() {
+        let (mut app, mut shown, engine) = connected();
+        let closed = Rc::new(std::cell::Cell::new(false));
+        let watched = Rc::clone(&closed);
+        shown.watch_page_peer(move || watched.get());
+        let (mut new_host, mut next) = replacement(&shown);
+        send(&mut new_host, &[resume(ITEM, page_owner())]);
+        send(&mut new_host, &page(ITEM, URL));
+        next.receive();
+        assert_eq!(next.resume_page(&mut shown), PageRecovery::Waiting);
+        assert!(sent(&mut new_host).is_empty());
+        assert!(shown.page.borrow().is_some());
+        assert!(next.page.borrow().is_none());
+        let before = engine.commands().len();
+        app.send(wire::encode_batch(&[opening(page_owner(), "reload")]).unwrap())
+            .unwrap();
+        drop(app);
+        closed.set(true);
+        shown.receive();
+        assert_eq!(engine.commands().len(), before);
+        assert_eq!(next.resume_page(&mut shown), PageRecovery::Resumed);
+        assert!(matches!(
+            sent(&mut new_host).as_slice(),
+            [ToApp::PageResumed { .. }]
+        ));
+    }
+
+    #[test]
+    fn page_recovery_a_dead_proposal_never_consumes_the_retained_page() {
+        let (mut shown, engine) = disconnected();
+        let (mut abandoned, mut pending) = replacement(&shown);
+        send(&mut abandoned, &[resume(ITEM, page_owner())]);
+        send(&mut abandoned, &page(ITEM, URL));
+        pending.receive();
+        pending.watch_page_peer(|| true);
+        assert_eq!(pending.resume_page(&mut shown), PageRecovery::Refused);
+        assert!(sent(&mut abandoned).is_empty());
+        assert!(shown.page.borrow().is_some());
+        let (mut latest, mut next) = replacement(&shown);
+        send(&mut latest, &[resume(ITEM, page_owner())]);
+        send(&mut latest, &page(ITEM, URL));
+        next.receive();
+        assert_eq!(next.resume_page(&mut shown), PageRecovery::Resumed);
+        assert_eq!(engine.current_uri().as_deref(), Some(URL));
+        assert_eq!(
+            next.bound_value("address"),
+            Some(Value::text("unsubmitted"))
+        );
+    }
+
+    #[test]
+    fn page_recovery_keeps_the_authors_of_completed_entries_only() {
+        use serde_json::json;
+        use tilo_webview::{PageActor, PageNavigation, PageReply, PageResourceNote};
+        let (mut old, mut shown, engine) = connected();
+        let device = "ab".repeat(32);
+        let by = page_agent("editor", Some((&device, "Laptop")));
+        let author = PageActor::handle(&by.actor).unwrap();
+        engine.set_page_data(
+            "log",
+            json!({
+                "entries": [{"seq":7, "actor":author.as_str(), "action":"outline", "ok":true}],
+                "waiting":0
+            }),
+        );
+        engine.push_page_reply(Ok(PageReply {
+            url: URL.into(),
+            message: String::new(),
+            outline: None,
+            data: None,
+            image: None,
+            loading: false,
+            navigation: PageNavigation::None,
+            record: PageResourceNote {
+                seq: Some(7),
+                ..PageResourceNote::default()
+            },
+        }));
+        old.send(wire::encode_batch(&[opening(by, "outline")]).unwrap())
+            .unwrap();
+        shown.receive();
+        shown.flush();
+        shown.flush();
+        let reply = old.recv().unwrap().unwrap();
+        assert!(
+            wire::decode_batch::<ToApp>(&reply)
+                .unwrap()
+                .iter()
+                .any(|m| matches!(m, ToApp::PageAnswer { .. }))
+        );
+        drop(old);
+        shown.receive();
+        let (mut app, mut next) = replacement(&shown);
+        send(&mut app, &[resume(ITEM, page_owner())]);
+        send(&mut app, &page(ITEM, URL));
+        next.receive();
+        assert_eq!(next.resume_page(&mut shown), PageRecovery::Resumed);
+        assert!(matches!(
+            sent(&mut app).as_slice(),
+            [ToApp::PageResumed { .. }]
+        ));
+        let log = page_answer(
+            &mut app,
+            &mut next,
+            1,
+            Some(page_owner()),
+            &json!({"op":"log"}),
+        );
+        let entry = &log["data"]["entries"][0];
+        assert_eq!(entry["actor"], "agent:ada/editor");
+        assert_eq!(entry["device"], device);
+        assert_eq!(entry["device_name"], "Laptop");
+    }
+
+    #[test]
+    fn page_recovery_never_changes_person_document_profile_or_replays_a_call() {
+        let (mut shown, engine) = disconnected();
+        let mut other = page_owner();
+        other.actor = tilo_actions::ActionInvoker::person("bea").acting.by;
+        let proof = resume(ITEM, page_owner());
+        let before = engine.commands().len();
+        for (messages, item, url) in [
+            (vec![], ITEM, URL),
+            (vec![resume(ITEM, other)], ITEM, URL),
+            (vec![resume(ITEM, page_agent("agent", None))], ITEM, URL),
+            (vec![resume("root-pages/two", page_owner())], ITEM, URL),
+            (vec![proof.clone()], "root-pages/two", URL),
+            (vec![proof.clone()], ITEM, "https://page.test/other"),
+            (vec![proof.clone(), proof.clone()], ITEM, URL),
+            (vec![opening(page_owner(), "sign_ins")], ITEM, URL),
+            (
+                vec![proof.clone(), opening(page_owner(), "private")],
+                ITEM,
+                URL,
+            ),
+            (
+                vec![proof.clone(), opening(page_owner(), "visitor")],
+                ITEM,
+                URL,
+            ),
+            (
+                vec![proof.clone(), opening(page_owner(), "account")],
+                ITEM,
+                URL,
+            ),
+            (
+                vec![proof.clone(), opening(page_owner(), "reload")],
+                ITEM,
+                URL,
+            ),
+            (
+                vec![
+                    proof,
+                    ToUi::Page {
+                        request_id: 2,
+                        request: br#"{"op":"reload"}"#.to_vec(),
+                    },
+                ],
+                ITEM,
+                URL,
+            ),
+        ] {
+            let (mut app, mut next) = replacement(&shown);
+            send(&mut app, &messages);
+            send(&mut app, &page(item, url));
+            next.receive();
+            next.flush();
+            assert_eq!(next.resume_page(&mut shown), PageRecovery::Refused);
+            assert!(sent(&mut app).is_empty());
+            assert!(next.page.borrow().is_none());
+            assert!(shown.page.borrow().is_some());
+            assert_eq!(engine.current_uri().as_deref(), Some(URL));
+            assert_eq!(engine.commands().len(), before);
+        }
+        let (_, mut next) = window();
+        next.set_app_id(APP);
+        assert!(!next.begin_page_recovery(&shown, "root-pages/two".into()));
+        next.set_app_id("so.tilo.other");
+        assert!(!next.begin_page_recovery(&shown, ITEM.into()));
+    }
+
+    #[test]
+    fn page_recovery_refuses_a_download_even_after_its_prompt_was_reported() {
+        let (mut shown, engine) = disconnected();
+        let (mut app, mut next) = replacement(&shown);
+        engine.push_event(WebViewEvent::NativeDownloadRequested {
+            id: 7,
+            url: URL.into(),
+            name: "report.txt".into(),
+        });
+        assert_eq!(crate::page_runner::prompts(&shown.page).len(), 1);
+        send(&mut app, &[resume(ITEM, page_owner())]);
+        send(&mut app, &page(ITEM, URL));
+        next.receive();
+        next.flush();
+        assert_eq!(next.resume_page(&mut shown), PageRecovery::Refused);
+        assert!(shown.page.borrow().is_some());
+        assert!(sent(&mut app).is_empty());
+    }
+
+    #[test]
+    fn page_recovery_rechecks_the_document_and_active_requests_at_handover() {
+        for event in [
+            WebViewEvent::RendererTerminated,
+            WebViewEvent::UriChanged("https://page.test/changed".into()),
+            WebViewEvent::FileChooser(tilo_webview::FileChooser {
+                id: 4,
+                mode: tilo_webview::FileChooserMode::One,
+                title: "Upload".into(),
+                accept: Vec::new(),
+            }),
+        ] {
+            let (mut shown, engine) = disconnected();
+            let (mut app, mut next) = replacement(&shown);
+            send(&mut app, &[resume(ITEM, page_owner())]);
+            send(&mut app, &page(ITEM, URL));
+            next.receive();
+            next.flush();
+            engine.push_event(event);
+            assert_eq!(next.resume_page(&mut shown), PageRecovery::Refused);
+            assert!(shown.page.borrow().is_some());
+            assert!(sent(&mut app).is_empty());
+        }
+    }
+}
+
 #[test]
 fn a_page_reader_can_only_inspect_the_outline_changes_fields_and_log() {
     use serde_json::json;

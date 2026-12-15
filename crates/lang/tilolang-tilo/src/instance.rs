@@ -495,6 +495,8 @@ pub struct Instance {
     transport: Rc<RefCell<Box<dyn Transport>>>,
     /// The page this app's window shows, when one is asked: its calls go to the window.
     page: Option<Rc<crate::page::PageStation>>,
+    /// A retained engine owns the page until it accepts this instance on the new connection.
+    page_resume: Option<document::Resume>,
     /// What waits to be sent this frame.
     out: Vec<ToUi>,
     /// The lenses on each resource of the package, as presence last reported them.
@@ -751,6 +753,7 @@ impl Instance {
             detail_space: HashMap::new(),
             transport: Rc::new(RefCell::new(transport)),
             page: None,
+            page_resume: None,
             out: Vec::new(),
             lenses: HashMap::new(),
             spots: HashMap::new(),
@@ -1195,10 +1198,13 @@ impl Instance {
         Ok(())
     }
 
-    /// Why this instance is refused: a package it needs did not load, so its window is ended
-    /// with the reason instead of drawn on what is missing ([`Platform::load_refused`]).
+    /// Why this instance is refused. A required package did not load
+    /// ([`Platform::load_refused`]) or a retained page could not be verified.
     #[must_use]
     pub fn refused(&self) -> Option<String> {
+        if let Some(document::Resume::Refused(why)) = self.page_resume {
+            return Some(format!("the retained page could not be verified: {why}"));
+        }
         self.platform.load_refused()
     }
 
@@ -2933,7 +2939,8 @@ impl Instance {
             // A window draws no asking of its own: the shell's one asking view answers what was
             // asked, through the dispatch. And no page call waits for an answer yet: the window's
             // page runs nothing the app's actions ask of it.
-            ToApp::Answer(_) | ToApp::PageAnswer { .. } => Ok(()),
+            // A page acknowledgment belongs only to the outstanding handover.
+            ToApp::Answer(_) | ToApp::PageAnswer { .. } | ToApp::PageResumed { .. } => Ok(()),
             ToApp::PagePrompt { prompt } => {
                 self.page_prompts.push(prompt);
                 Ok(())
@@ -4080,6 +4087,11 @@ impl Instance {
     }
 
     fn frame(&mut self) {
+        // A recovery reads only the existing root and item. Its own first
+        // frame is built by advance_page_resume, without launch or migration.
+        if self.resuming_page() {
+            return;
+        }
         let Some(host) = self.host_for() else {
             return;
         };

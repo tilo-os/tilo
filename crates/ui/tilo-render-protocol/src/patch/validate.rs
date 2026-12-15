@@ -216,6 +216,17 @@ impl<'a> Validator<'a> {
             | ToUi::Undoable { .. }
             | ToUi::CloseWindow => Ok(()),
             ToUi::PageItem { item, .. } => self.key(item),
+            ToUi::ResumePage { item, invoker } => {
+                if !invoker.local_owner
+                    || invoker.device.is_some()
+                    || invoker.access != super::PageAccess::Operate
+                    || invoker.actor.person_id().is_none_or(str::is_empty)
+                {
+                    return Err(Refused::invalid("invalid owner for page recovery"));
+                }
+                self.key(invoker.actor.id())?;
+                self.key(item)
+            }
             ToUi::Save(SaveStatus::Failed(why))
             | ToUi::NotStarted(why)
             | ToUi::EmojiAdded(Ok(why) | Err(why)) => self.string(why),
@@ -805,7 +816,7 @@ impl<'a> Validator<'a> {
                 self.string(name)?;
                 emoji_picture(picture)?;
             }
-            ToApp::RemoveEmoji { name } => self.key(name)?,
+            ToApp::RemoveEmoji { name } | ToApp::PageResumed { item: name } => self.key(name)?,
             ToApp::Open { .. }
             | ToApp::OpenReference { .. }
             | ToApp::Space { .. }

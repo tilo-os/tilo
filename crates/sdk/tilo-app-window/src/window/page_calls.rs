@@ -59,6 +59,12 @@ pub(super) struct Calls {
 }
 
 impl Calls {
+    /// Completed entries still name their own verified actor on this same live
+    /// page. Calls, partial answers and their request ids stay with the old wire.
+    pub(super) fn keep_authors(&mut self, previous: &mut Self) {
+        self.authors = std::mem::take(&mut previous.authors);
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.waiting.is_empty()
     }

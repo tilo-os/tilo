@@ -220,6 +220,30 @@ pub enum ToProcess {
     /// made or one was installed. The processes running windows of `workspace` read them again
     /// through the store, from which their views name people.
     Members { workspace: String },
+    /// The shell has established a fresh host for this same live window
+    /// after a daemon restart. Both sides must agree on the exact page.
+    /// A regular patch for a new window never carries a recovery request.
+    ResumePage {
+        instance: u64,
+        item: String,
+        #[serde(with = "crate::packet::fd")]
+        patch: Descriptor,
+        #[serde(with = "crate::packet::fd")]
+        presses: Descriptor,
+        /// A fresh reply stream for this handover only. The window
+        /// answers once after accepting its document and dismisses
+        /// rejected proposals by closing their stream.
+        #[serde(with = "crate::packet::fd")]
+        accepted: Descriptor,
+    },
+    /// A replacement for the Browser launcher's original native connection.
+    /// Only its window process receives this, never the app's logic process.
+    PageService {
+        generation: u64,
+        workspace: String,
+        #[serde(with = "crate::packet::fd")]
+        line: Descriptor,
+    },
 }
 
 /// The app a spare window process is bound to, and its first window.
@@ -239,6 +263,22 @@ impl Packet for ToProcess {
             Self::Instance { request, .. } => request.module_len > MAX_MODULE,
             Self::Task { request, .. } => request.apps_len > MAX_MODULE,
             Self::Build { build, .. } => build.module_len > MAX_MODULE,
+            Self::ResumePage { instance, item, .. } => {
+                if *instance == 0 || !page_item(item) {
+                    return Err("a page recovery must name its window and item");
+                }
+                false
+            }
+            Self::PageService {
+                generation,
+                workspace,
+                ..
+            } => {
+                if *generation == 0 || workspace.is_empty() || workspace.len() > 256 {
+                    return Err("a renewed page service needs its generation and workspace");
+                }
+                false
+            }
             Self::Window { .. }
             | Self::Patch { .. }
             | Self::Display { .. }
@@ -511,6 +551,9 @@ pub enum OpenRequest {
     File(OpenedFile),
     /// A link, as a shell hands one to the app that claims its scheme.
     Uri(String),
+    /// Rebind to this existing local page of the same window. A resource
+    /// that has disappeared must not cause a new document to be opened.
+    ResumePage { item: String },
 }
 
 /// A window can resume only the app's own direct child of its root.

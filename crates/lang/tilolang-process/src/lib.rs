@@ -149,7 +149,9 @@ use runtime_portal::packet::Descriptor;
 /// The person's formats and language, as the session says them on the API
 /// ([`TilolangProcess::set_locale`]).
 pub use runtime_portal::process_link::Locale;
-use runtime_portal::process_link::{AppBuild, InstanceFds, InstanceRequest, Module, Shows};
+use runtime_portal::process_link::{
+    AppBuild, InstanceFds, InstanceRequest, Module, OpenRequest, Shows,
+};
 use tilolang_tilo::background::Waker;
 use tilolang_tilo::bundle::Bundle;
 use tilolang_tilo::meta::MetaExt as _;
@@ -180,6 +182,36 @@ pub fn route_of(
 fn opens_document(route: &collaboration::RouteSpec, asked: &str) -> bool {
     collab_types::document::DocumentId::parse(asked)
         .is_some_and(|asked| asked.route() == route.document.as_deref().unwrap_or_default())
+}
+
+/// A handover identifies one retained engine. It has neither a new launch
+/// document nor a choice of what to open if that item has disappeared.
+fn check_page_resume(
+    request: &InstanceRequest,
+    meta: &tilolang_tilo::tilolang::PackageMeta,
+) -> Result<(), AdmitError> {
+    let Some(OpenRequest::ResumePage { item }) = &request.open else {
+        return Ok(());
+    };
+    if request.shows != Shows::View
+        || request.instance == 0
+        || request.person.is_empty()
+        || request.carried
+        || request.document.is_some()
+        || meta.keeps_own_resources()
+        || tilolang_tilo::meta::window_page(meta).is_none()
+        || !runtime_portal::process_link::page_item(item)
+        || request
+            .reveal
+            .as_deref()
+            .and_then(tilolang_tilo::publish::split_published)
+            != Some((request.app.as_str(), item.as_str()))
+    {
+        return Err(AdmitError::Open(
+            "the handover does not identify this window's page".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Why an instance the session handed over does not run.
@@ -437,7 +469,7 @@ struct Opening {
     /// What the app was opened with ([`InstanceRequest::open`]): a file, which the instance runs
     /// its package's action for, or a link, which it hands its `open-link`, once its surface is
     /// published.
-    open: Option<runtime_portal::process_link::OpenRequest>,
+    open: Option<OpenRequest>,
     /// What its connection delivered while the route joined that the instance takes once it
     /// runs: the workspace's member list, which the broker hands a connection once.
     early: Vec<collaboration::CollabEvent>,
@@ -1065,6 +1097,7 @@ impl TilolangProcess {
                 declared: bundle.meta.app,
             });
         }
+        check_page_resume(&request, &bundle.meta)?;
         let workspace = uuid::Uuid::parse_str(&request.workspace)
             .map_err(|_| AdmitError::Workspace(request.workspace.clone()))?;
         let identity =
@@ -1241,19 +1274,23 @@ impl TilolangProcess {
         opening.reached("identity");
         // What a window was asked to show: an instance that shows nothing opens on nothing.
         if hosted.spec().shows == Shows::View {
-            // The item its window was asked to open on, shown as its `open` shows one.
-            if let Some(anchor) = opening.reveal.take() {
+            // A resume's reveal was checked against its item before joining.
+            // An ordinary reveal can create a related page, so skip it here.
+            if !matches!(opening.open, Some(OpenRequest::ResumePage { .. }))
+                && let Some(anchor) = opening.reveal.take()
+            {
                 hosted.reveal(anchor);
             }
             // What the app was opened with, which its package's actions take once the window's
             // surface is published: a file's action, or `open-link` with the link.
             match opening.open.take() {
-                Some(runtime_portal::process_link::OpenRequest::File(file)) => {
+                Some(OpenRequest::File(file)) => {
                     hosted.open_file(file);
                 }
-                Some(runtime_portal::process_link::OpenRequest::Uri(link)) => {
+                Some(OpenRequest::Uri(link)) => {
                     hosted.open_link(link);
                 }
+                Some(OpenRequest::ResumePage { item }) => hosted.resume_page(item)?,
                 None => {}
             }
         }
@@ -1453,7 +1490,12 @@ impl TilolangProcess {
             });
             let state = match source {
                 None => hosted::PageSource::Unopened,
-                Some(other) if other.closed || other.window.as_ref().is_none_or(window_closed) => {
+                Some(other)
+                    if other.closed
+                        || other.hosted.page_connection_ended()
+                        || other.hosted.instance().resuming_page()
+                        || other.window.as_ref().is_none_or(window_closed) =>
+                {
                     hosted::PageSource::Closed
                 }
                 Some(_) => hosted::PageSource::Live,
@@ -1475,6 +1517,13 @@ impl TilolangProcess {
         self.resolve_page_sources();
         let _scope = self.scope.enter();
         for running in &mut self.running {
+            // A pending handover that already hung up never owned the page.
+            // Discard any acknowledgment and input still queued on that socket.
+            if running.hosted.instance().resuming_page()
+                && running.window.as_ref().is_some_and(window_closed)
+            {
+                continue;
+            }
             let early = running.turns.len() < EARLY_TURNS;
             let (began_epoch_us, began) =
                 (tilo_clock::unix_now_ns() / 1_000, std::time::Instant::now());
@@ -1526,8 +1575,14 @@ impl TilolangProcess {
         let before = self.running.len();
         let ended = &mut self.ended;
         self.running.retain_mut(|running| {
-            // A package the instance needs did not load: it ends with the reason rather than
-            // showing a window that waits on it for ever.
+            // The broker cannot reconnect this instance. Drop both patch
+            // descriptors so the retained window can take a new connection.
+            // The window itself is still open, so no closed action runs.
+            if running.hosted.page_connection_ended() {
+                ended.push(running.hosted.spec().instance);
+                return false;
+            }
+            // A required package did not load or the retained page could not be verified.
             let refused = running.hosted.instance().refused();
             if let Some(refused) = &refused
                 && !running.closed
@@ -1536,7 +1591,7 @@ impl TilolangProcess {
                     app = running.hosted.spec().app,
                     instance = running.hosted.spec().instance,
                     %refused,
-                    "instance ended: a package it needs did not load"
+                    "instance ended: its opening was refused"
                 );
                 running.hosted.window_closed();
                 running.hosted.flush();

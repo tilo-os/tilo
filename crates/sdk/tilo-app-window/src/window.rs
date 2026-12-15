@@ -14,6 +14,8 @@ use std::cell::RefCell;
 mod keys;
 mod page;
 mod page_calls;
+mod page_recovery;
+pub use page_recovery::PageRecovery;
 #[cfg(target_os = "linux")]
 mod page_clipboard;
 use keys::{
@@ -299,6 +301,7 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::Ask(_)
         | ToUi::Form(_)
         | ToUi::Focus { .. }
+        | ToUi::ResumePage { .. }
         | ToUi::PageItem { .. }
         | ToUi::Page { .. }
         | ToUi::PageFor { .. } => true,
@@ -483,6 +486,9 @@ pub struct AppWindow {
     /// The page this window shows, the same one its views read their events from: the app's
     /// page calls are asked here and answered on the next frame.
     page: crate::page_runner::Page,
+    /// The local person and document this engine opened for, and any replacement
+    /// instance waiting to prove the same binding.
+    page_binding: page_recovery::Binding,
     /// The app's page request each page action waits for the answer of, by the action.
     page_asks: page_calls::Calls,
     /// The person's picker, which answers a page's file input: the host's chooser is the one
@@ -862,6 +868,7 @@ impl AppWindow {
             chose_shown: None,
             reconciler,
             page,
+            page_binding: page_recovery::Binding::default(),
             pip_window: None,
             pip_region_told: None,
             page_asks: page_calls::Calls::default(),
@@ -1275,6 +1282,9 @@ impl AppWindow {
     }
 
     pub fn receive(&mut self) -> bool {
+        if self.retire_closed_page_peer() {
+            return true;
+        }
         let mut any = false;
         // NotStarted ends the connection with the reason the app supplied.
         // Leave it on screen even when the peer has already hung up.
@@ -1291,10 +1301,13 @@ impl AppWindow {
                     break;
                 }
             };
+            if self.retire_closed_page_peer() {
+                return true;
+            }
             // Account for input against the tree and bound values the person saw. A
             // reply can arrive after the field reported a key but before the turn's
             // flush. Applying it first could replace the draft with an older echo.
-            if !any {
+            if !any && !self.recovering_page() {
                 self.take_events();
             }
             any = true;
@@ -1344,6 +1357,10 @@ impl AppWindow {
     /// one update goes on showing what its app sends. One whose app's answer is refused again
     /// keeps the error state, with Try again to ask once more.
     fn fail(&mut self, why: &str) {
+        if self.recovering_page() {
+            // A malformed replacement cannot redeem a later batch on the same connection.
+            self.connection = Connection::Ended;
+        }
         // The same failure again is the state already standing: replacing it would rebuild the
         // window for a reason it already shows, and a window that reads its app every frame
         // would never settle.
@@ -1357,6 +1374,9 @@ impl AppWindow {
         // The app cannot answer what it owes: its end stands nowhere.
         self.end_owed_work();
         self.retry = Retry::Resend;
+        if self.connection == Connection::Ended && (self.paused_page() || self.pause_page()) {
+            return;
+        }
         self.show_error(why);
     }
 
@@ -1429,9 +1449,11 @@ impl AppWindow {
         invoker: Option<wire::PageInvoker>,
     ) {
         let Ok(request) = String::from_utf8(request) else {
+            self.page_binding.refuse();
             self.refuse_page(request_id, "a page request is no text");
             return;
         };
+        self.page_binding.observe(&request, invoker.as_ref());
         let previous = self
             .page
             .borrow()
@@ -1516,6 +1538,16 @@ impl AppWindow {
         reason = "one arm per message of one closed protocol"
     )]
     fn apply(&mut self, messages: Vec<ToUi>) -> Result<(), String> {
+        if !self.recovering_page()
+            && messages
+                .iter()
+                .any(|m| matches!(m, ToUi::ResumePage { .. }))
+        {
+            // A proposal belongs to the replacement wire alone. In particular,
+            // its accompanying Open may never replace an existing document.
+            tracing::warn!("an unexpected page handover was ignored");
+            return Ok(());
+        }
         // What the keyboard's editor holds before this batch: the record a change in it is
         // measured against.
         self.leave_editor_whose_record_changed();
@@ -1531,6 +1563,29 @@ impl AppWindow {
         // Deliver them to the resulting view, including on the very first frame.
         let mut notices = Vec::new();
         for message in messages {
+            if self.recovering_page() {
+                // Stage only the proposed document. No calls, controls, or
+                // side effects are admitted before the acknowledgment.
+                match &message {
+                    ToUi::Open {
+                        level: Level::Root,
+                        front: None,
+                        capture_protected: false,
+                        ..
+                    } if self.root.is_none() && self.page_binding.confirmed() => {}
+                    ToUi::ResumePage { .. }
+                    | ToUi::PageItem { beside: false, .. }
+                    | ToUi::Spaces {
+                        level: Level::Root, ..
+                    }
+                    | ToUi::Bound {
+                        level: Level::Root, ..
+                    }
+                    | ToUi::Undoable { .. } => {}
+                    ToUi::Loading | ToUi::Heard(_) | ToUi::Save(_) | ToUi::Emoji { .. } => continue,
+                    _ => return Err(t("tilolang-page-reopen")),
+                }
+            }
             if self.refuses(&message) {
                 continue;
             }
@@ -1682,7 +1737,17 @@ impl AppWindow {
                         emoji.added(added);
                     }
                 }
-                ToUi::PageItem { item, beside } => ui::shell_tabs::page_item(item, beside),
+                ToUi::ResumePage { item, invoker } => {
+                    if !self.page_binding.resume(&item, &invoker) {
+                        return Err(t("tilolang-page-reopen"));
+                    }
+                }
+                ToUi::PageItem { item, beside } => {
+                    self.page_binding.named(&item, beside);
+                    if !self.recovering_page() {
+                        ui::shell_tabs::page_item(item, beside);
+                    }
+                }
                 // The app closed its window: it goes as the person closing it does.
                 ToUi::CloseWindow => {
                     self.held_answer = None;
@@ -2061,6 +2126,9 @@ impl AppWindow {
     /// person typed into it since what the app took (`acked`).
     fn take_bound(&mut self, level: Level, key: &str, value: Value, acked: u64) {
         let key = composed_key(level, key);
+        if self.page_binding.draft.as_ref() == Some(&key) {
+            self.page_binding.draft = None;
+        }
         self.app_bound.insert(key.clone(), value.clone());
         // The field keeps what the person typed into it while a press was running, while it still
         // shows the resource they typed into.
@@ -2325,6 +2393,11 @@ impl AppWindow {
     /// Bring the shell up to date with the views: the root's shell with the view after it as its
     /// content, reconciled into the widgets it was built into.
     fn compose(&mut self) {
+        // Constructing a WebView starts a new engine and opens its address. A
+        // replacement must finish its handover before it can build any widgets.
+        if self.recovering_page() {
+            return;
+        }
         // Layout and shortcut changes can rebuild the view between an input and
         // its flush. Record edits against the old tree before restoring bindings.
         self.take_events();
@@ -2871,10 +2944,11 @@ impl AppWindow {
     #[must_use]
     pub fn owes(&self) -> bool {
         !self.out.is_empty()
-            || !self.page_asks.is_empty()
-            || crate::page_runner::prompts_waiting(&self.page)
-            || crate::page_runner::choosers_waiting(&self.page)
-            || crate::page_runner::notes_waiting(&self.page)
+            || (self.connection == Connection::Live
+                && (!self.page_asks.is_empty()
+                    || crate::page_runner::prompts_waiting(&self.page)
+                    || crate::page_runner::choosers_waiting(&self.page)
+                    || crate::page_runner::notes_waiting(&self.page)))
             || !self.events.is_empty()
             || (self.save_report.is_none() && self.save.needs_publish())
             || self
@@ -3331,6 +3405,12 @@ impl AppWindow {
     }
 
     fn send_turn(&mut self) -> bool {
+        if self.recovering_page() {
+            // PageResumed is the sole message a staged instance may receive.
+            self.out.clear();
+            return false;
+        }
+        self.retire_closed_page_peer();
         // What the person did in the window since the last flush: the keys it took, the events
         // its controls raised. What they lead to changes the window, as what goes out does.
         let input = std::mem::take(&mut self.keys.input);
@@ -3353,29 +3433,8 @@ impl AppWindow {
             }
         }
         took |= self.send_emoji_asks();
-        // A file input the person clicked in the page waits on their choice: the host's picker
-        // asks, in its own time, and answers the page with what they picked.
-        for chooser in crate::page_runner::choosers(&self.page) {
-            took = true;
-            self.ask_page_picker(&chooser);
-        }
-        // A page the app asked does its work in its own time: what it answered since the last
-        // frame goes back to whoever asked.
-        self.page_asks.answer(&self.page, &mut self.out);
-        // What the page said of itself that the app's record keeps (a download moving, the pages
-        // it can go to) goes to the app, which writes it into the page's record through its own
-        // action: the record moves while the person looks.
-        for note in crate::page_runner::notes(&self.page) {
-            self.out.push(ToApp::PagePrompt {
-                prompt: note.into_bytes(),
-            });
-        }
-        // What the page waits on the person's yes for goes to the app, which raises each as its
-        // call of its own action, and withdraws it once the page no longer waits.
-        for prompt in crate::page_runner::prompts(&self.page) {
-            self.out.push(ToApp::PagePrompt {
-                prompt: prompt.into_bytes(),
-            });
+        if self.connection == Connection::Live {
+            took |= self.poll_page();
         }
         // What was typed while the keyboard was on its way to the field a press opened goes there
         // once it arrived.
@@ -3457,6 +3516,24 @@ impl AppWindow {
         }
     }
 
+    /// Only a live instance may start a chooser or receive what the page asks.
+    fn poll_page(&mut self) -> bool {
+        let choosers = crate::page_runner::choosers(&self.page);
+        for chooser in &choosers {
+            self.ask_page_picker(chooser);
+        }
+        self.page_asks.answer(&self.page, &mut self.out);
+        for prompt in crate::page_runner::notes(&self.page)
+            .into_iter()
+            .chain(crate::page_runner::prompts(&self.page))
+        {
+            self.out.push(ToApp::PagePrompt {
+                prompt: prompt.into_bytes(),
+            });
+        }
+        !choosers.is_empty()
+    }
+
     /// Ask the person for the files the page's input takes, in the host's picker, and answer the
     /// page with what they chose. The picker answers in its own time, so it runs off the frame
     /// and the answer goes to the engine, which wakes the window when it lands. A window the
@@ -3483,11 +3560,13 @@ impl AppWindow {
                 accept: chooser.accept.clone(),
             };
             let id = chooser.id;
+            let choosing = std::sync::Arc::clone(&self.page_binding.choosing);
             let asked = std::thread::Builder::new()
                 .name("tilo-page-file-chooser".to_owned())
                 .spawn(move || {
                     let paths = picker.pick(&files);
                     engine.send(tilo_webview::WebViewCommand::AnswerFileChooser { id, paths });
+                    drop(choosing);
                 });
             if asked.is_err() {
                 crate::page_runner::answer_chooser(&self.page, id, Vec::new());
@@ -3597,8 +3676,21 @@ impl AppWindow {
         }
     }
 
+    /// A cancelled address can leave the app's value unchanged. Restore
+    /// it locally without submitting or sending a synthetic edit.
+    fn cancel_recovered_address(&mut self, event: &UiEvent) {
+        if let UiEvent::Fire(key, name, _, _) = event
+            && name == "cancel"
+            && self.page_binding.draft.as_ref() == Some(key)
+        {
+            self.page_binding.draft = None;
+            self.show_bound_again(key);
+        }
+    }
+
     /// `event`, reported during the person's press of `press` (none for a report no press made).
     fn event(&mut self, event: UiEvent, press: Option<u32>) {
+        self.cancel_recovered_address(&event);
         // A scroll bound to a host's offset is not the app's event: the host presents the offset
         // the person asked for.
         if let UiEvent::Pan(_, at) = &event {
@@ -3718,6 +3810,9 @@ impl AppWindow {
     /// The bound control `composed` now holds `text`: a splice of what it showed when it edits
     /// text, the new text when it edits another value (a number, a date).
     fn edit(&mut self, composed: &str, text: String) -> Option<ToApp> {
+        if self.page_binding.draft.as_deref() == Some(composed) {
+            self.page_binding.draft = None;
+        }
         let held = Held::Text {
             base: self.texts.get(composed).cloned().unwrap_or_default(),
             now: text,
@@ -6131,7 +6226,9 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
     )]
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         self.note_focus_landed();
+        let page = self.drawing_page();
         self.inner_mut().draw(ctx);
+        self.remember_page_frame(page);
         self.save.seen();
         // The page it opened has been drawn: from here its banners come and go as changes do.
         self.page_arrival = PageArrival::Settled;
@@ -6342,6 +6439,9 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
         use ui::winit::event::WindowEvent;
+        if self.paused_page() || self.retire_closed_page_peer() {
+            return;
+        }
         let pointed_press = matches!(
             event,
             WindowEvent::MouseInput {

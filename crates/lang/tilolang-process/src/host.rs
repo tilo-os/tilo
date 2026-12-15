@@ -335,6 +335,8 @@ fn take(host: &mut TilolangProcess, open: &Descriptor, message: ToProcess) {
         ToProcess::Access(_) | ToProcess::Finish => {}
         other @ (ToProcess::Window { .. }
         | ToProcess::Patch { .. }
+        | ToProcess::ResumePage { .. }
+        | ToProcess::PageService { .. }
         | ToProcess::Display { .. }
         | ToProcess::Bind { .. }) => {
             tracing::error!(

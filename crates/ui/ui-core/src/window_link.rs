@@ -243,14 +243,23 @@ mod transport {
         }
     }
 
-    /// A window's patch connection, with the connection its device signs its person's presses
-    /// on, when its session handed it one.
-    type Arrived = (Descriptor, Option<Descriptor>);
+    /// The item and the shell's one-shot acceptance stream belong to one
+    /// proposal. Discarding it closes the stream without an acknowledgment.
+    pub struct PageProposal {
+        pub item: String,
+        pub accepted: Descriptor,
+    }
+
+    /// A window's patch connection, its press signer and any page proposal.
+    type Arrived = (Descriptor, Option<Descriptor>, Option<PageProposal>);
 
     #[derive(Default)]
     struct Patches {
         arrived: std::collections::HashMap<u64, Arrived>,
-        waiting: std::collections::HashMap<u64, tilo_ui_base::WakeHandle>,
+        windows: std::collections::HashMap<u64, tilo_ui_base::WakeHandle>,
+        // All the Browser windows of one process use one launcher
+        // connection. The first verified window installs it once.
+        page_service: Option<(u64, String, Descriptor)>,
     }
 
     static PATCHES: Mutex<Option<Patches>> = Mutex::new(None);
@@ -262,28 +271,77 @@ mod transport {
         with(patches.get_or_insert_with(Patches::default))
     }
 
+    /// The launcher's replacement service connection, if any. Only the
+    /// window process can take it, never a hosted instance of the app.
+    #[must_use]
+    pub fn take_page_service() -> Option<(u64, String, Descriptor)> {
+        patches(|patches| patches.page_service.take())
+    }
+
+    fn page_service(generation: u64, workspace: String, line: Descriptor) {
+        patches(|patches| {
+            if patches
+                .page_service
+                .as_ref()
+                .is_none_or(|(old, _, _)| *old < generation)
+            {
+                patches.page_service = Some((generation, workspace, line));
+            }
+        });
+    }
+
     /// The patch connection of the window `instance`, with the connection its device signs its
-    /// person's presses on, once the shell sent it; until then, `wake` is woken when it arrives.
+    /// person's presses on and the expected item only when recovering a
+    /// page. Until then, `wake` is woken when the connection arrives.
     #[must_use]
     pub fn take_patch(instance: u64, wake: tilo_ui_base::WakeHandle) -> Option<Arrived> {
         patches(|patches| {
-            let patch = patches.arrived.remove(&instance);
-            if patch.is_none() {
-                patches.waiting.insert(instance, wake);
-            } else {
-                patches.waiting.remove(&instance);
-            }
-            patch
+            patches.windows.insert(instance, wake);
+            patches.arrived.remove(&instance)
         })
+    }
+
+    /// Stop waiting for this window and close any undelivered connection.
+    /// Recovery and close must agree even while a sibling window stays up.
+    pub fn forget_patch(instance: u64) {
+        patches(|patches| {
+            patches.windows.remove(&instance);
+            patches.arrived.remove(&instance);
+        });
     }
 
     /// The patch connection of the window `instance` arrived, with the connection `presses` its
     /// device signs its person's presses on: a spare process reads it off its link before it
     /// serves it.
     pub fn patch_arrived(instance: u64, patch: Descriptor, presses: Option<Descriptor>) {
+        deliver_patch(instance, (patch, presses, None));
+    }
+
+    fn deliver_patch(instance: u64, arrived: Arrived) {
+        use runtime_portal::process_link::{hung_up, page_item};
         let waiting = patches(|patches| {
-            patches.arrived.insert(instance, (patch, presses));
-            patches.waiting.remove(&instance)
+            // A first patch can arrive before its window. A replacement
+            // for a retained page requires that exact window to be alive.
+            if let Some(proposal) = &arrived.2 {
+                if !patches.windows.contains_key(&instance)
+                    || !page_item(&proposal.item)
+                    || hung_up(&arrived.0)
+                    || arrived.1.as_ref().is_none_or(hung_up)
+                {
+                    return None;
+                }
+                // Two restarts can occur while the window sleeps. Only a
+                // closed proposal for this exact item can be superseded.
+                if let Some((previous, presses, held)) = patches.arrived.get(&instance)
+                    && (held.as_ref().is_none_or(|old| old.item != proposal.item)
+                        || presses.is_none()
+                        || !hung_up(previous))
+                {
+                    return None;
+                }
+            }
+            patches.arrived.insert(instance, arrived);
+            patches.windows.get(&instance).cloned()
         });
         if let Some(wake) = waiting {
             wake.wake();
@@ -383,6 +441,27 @@ mod transport {
                         presses,
                     }) => {
                         patch_arrived(instance, patch, presses);
+                        Some(None)
+                    }
+                    Some(ToProcess::ResumePage {
+                        instance,
+                        item,
+                        patch,
+                        presses,
+                        accepted,
+                    }) => {
+                        deliver_patch(
+                            instance,
+                            (patch, Some(presses), Some(PageProposal { item, accepted })),
+                        );
+                        Some(None)
+                    }
+                    Some(ToProcess::PageService {
+                        generation,
+                        workspace,
+                        line,
+                    }) => {
+                        page_service(generation, workspace, line);
                         Some(None)
                     }
                     Some(other) => {
@@ -538,6 +617,83 @@ mod transport {
 
         fn connection() -> Option<Descriptor> {
             link_pair().map(|(one, _)| one)
+        }
+
+        #[cfg(target_os = "linux")]
+        fn propose(
+            instance: u64,
+            item: &str,
+        ) -> (Descriptor, Descriptor, std::os::unix::net::UnixStream) {
+            let (patch, host) = link_pair().expect("a window patch");
+            let (presses, signer) = link_pair().expect("a window press connection");
+            let (accepted, shell) =
+                std::os::unix::net::UnixStream::pair().expect("confirmation stream");
+            let proposal = PageProposal {
+                item: item.into(),
+                accepted: accepted.into(),
+            };
+            deliver_patch(instance, (patch, Some(presses), Some(proposal)));
+            (host, signer, shell)
+        }
+
+        #[cfg(target_os = "linux")]
+        fn unconfirmed(mut shell: std::os::unix::net::UnixStream) {
+            use std::io::Read as _;
+            shell.set_nonblocking(true).expect("nonblocking");
+            assert_eq!(shell.read(&mut [0; 1]).expect("closed stream"), 0);
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn page_recovery_supersedes_only_a_closed_offer_for_the_same_item() {
+            use runtime_portal::process_link::hung_up;
+            const WINDOW: u64 = 95_717;
+            let take = || take_patch(WINDOW, tilo_ui_base::WakeHandle::new());
+            assert!(take().is_none());
+            let (_, _, malformed) = propose(WINDOW, "not-an-item");
+            unconfirmed(malformed);
+            let (first, first_signer, first_notice) = propose(WINDOW, "root-x/p1");
+            let (early, signer, early_notice) = propose(WINDOW, "root-x/p1");
+            assert!(hung_up(&early) && hung_up(&signer));
+            unconfirmed(early_notice);
+            assert!(!hung_up(&first));
+            drop(first);
+            let (other, signer, other_notice) = propose(WINDOW, "root-x/p2");
+            assert!(hung_up(&other) && hung_up(&signer));
+            unconfirmed(other_notice);
+            assert!(!hung_up(&first_signer));
+            let (latest, signer, notice) = propose(WINDOW, "root-x/p1");
+            assert!(hung_up(&first_signer));
+            unconfirmed(first_notice);
+            let patch = take().expect("the latest live connection");
+            assert_eq!(patch.2.as_ref().map(|p| p.item.as_str()), Some("root-x/p1"));
+            assert!(!hung_up(&latest) && !hung_up(&signer));
+            drop(patch);
+            unconfirmed(notice);
+            assert!(hung_up(&latest) && hung_up(&signer));
+            forget_patch(WINDOW);
+        }
+
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn closing_a_window_releases_pending_and_late_page_connections() {
+            use runtime_portal::process_link::hung_up;
+
+            const WINDOW: u64 = 95_716;
+            let take = || take_patch(WINDOW, tilo_ui_base::WakeHandle::new());
+            let (first, _host) = link_pair().expect("the first connection");
+            patch_arrived(WINDOW, first, None);
+            assert!(matches!(take(), Some((_, None, None))));
+            let (pending, presses, notice) = propose(WINDOW, "root-x/p1");
+            assert!(!hung_up(&pending));
+            forget_patch(WINDOW);
+            assert!(hung_up(&pending) && hung_up(&presses));
+            unconfirmed(notice);
+            let (late, presses, notice) = propose(WINDOW, "root-x/p1");
+            assert!(hung_up(&late) && hung_up(&presses));
+            unconfirmed(notice);
+            assert!(take().is_none());
+            forget_patch(WINDOW);
         }
 
         /// While a window is built for a request its instance and connections stand in
