@@ -864,3 +864,57 @@ test('an unavailable page leaves the app usable, supports retry, and stops in a 
     named: true, usable: true, retryOffered: true, restored: true, hidden: true, attempts: 3, stops: 2, inputs: 0,
   });
 });
+
+test('workspace stage preserves edits through focus, resizing and refused document links', async t => {
+  const tab = await fixture(t, `
+    let handle = 0;
+    export default function init() {}
+    export function web_open_app(_, path) {
+      return JSON.stringify({ok:true, handle:++handle, body:'<textarea placeholder="' + path + '"></textarea>'});
+    }
+    export function web_close_app() {}
+  `, {'apps/tl/notes/app.tl': 'app so.tilo.notes "Notes" ()'});
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width: 1280, height: 800, deviceScaleFactor: 1, mobile: false,
+  });
+  const result = await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    const shell = mountWebShell({peer: {workspace: 'test'}});
+    try {
+      const bar = document.querySelector('.w-workbench-bar');
+      const picker = bar.querySelector('select');
+      const [first, second, both, end] = bar.querySelectorAll('button');
+      const pane = document.querySelector('.w-split-pane');
+      const primary = document.querySelector('.w-split-primary');
+      const divider = document.querySelector('.w-split-resizer');
+      async function until(ready) {
+        for (let i = 0; i < 120; i++) {
+          if (ready()) return;
+          await new Promise(requestAnimationFrame);
+        }
+        throw new Error('Stage did not become ready: ' + document.body.innerText);
+      }
+      await until(() => picker.options.length > 1);
+      picker.value = 'so.tilo.notes';
+      picker.dispatchEvent(new Event('change'));
+      await until(() => pane.querySelector('textarea'));
+      const draft = pane.querySelector('textarea');
+      draft.value = 'Half a sentence';
+      const width = primary.offsetWidth;
+      divider.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft'}));
+      const resized = primary.offsetWidth < width;
+      first.click();
+      const hidden = pane.hidden;
+      second.click();
+      const focused = primary.hidden && !pane.hidden;
+      both.click();
+      const kept = draft.isConnected && draft.value === 'Half a sentence' && !primary.hidden;
+      shell.openSplitPane({app:'so.tilo.notes', record:'root-notes/denied'});
+      await until(() => pane.querySelector('[role=status]'));
+      const refused = !pane.querySelector('textarea') && !draft.isConnected;
+      end.click();
+      return {resized, hidden, focused, kept, refused, closed:pane.hidden && !primary.hidden};
+    } finally { shell.dispose(); }
+  })()`);
+  assert.deepEqual(result, {resized:true, hidden:true, focused:true, kept:true, refused:true, closed:true});
+});

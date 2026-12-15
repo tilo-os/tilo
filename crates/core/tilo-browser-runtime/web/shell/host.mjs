@@ -7,6 +7,8 @@
  */
 
 import {createWorkspaceClient, normalizeAppId} from './client.mjs';
+import {openNativeEditor} from './native-editor.mjs';
+import {workspaceStage, STAGE_CSS} from './stage.mjs';
 import {sharedPages, SHARED_PAGES_CSS} from './shared-pages.mjs';
 import {
   applyAccentToken,
@@ -461,28 +463,6 @@ const SPLIT_STAGE_CSS = `
   position: relative;
   overflow: hidden;
 }
-@media (max-width: 900px) {
-  .w-split-stage[data-split-open="true"] {
-    flex-direction: column;
-  }
-  .w-split-stage[data-split-open="true"] .w-split-primary {
-    flex: 1 1 50% !important;
-    width: 100%;
-  }
-  .w-split-resizer {
-    flex: 0 0 6px;
-    width: 100%;
-    height: 6px;
-    cursor: row-resize;
-    border-left: 0;
-    border-top: 1px solid var(--tilo-border, rgba(255,255,255,0.1));
-  }
-  .w-split-pane {
-    flex: 1 1 50% !important;
-    min-width: 0;
-    width: 100%;
-  }
-}
 `;
 
 /**
@@ -584,7 +564,7 @@ export function mountWebShell({
   doc.body.innerHTML = '';
 
   const splitStyle = doc.createElement('style');
-  splitStyle.textContent = SPLIT_STAGE_CSS + SHARED_PAGES_CSS;
+  splitStyle.textContent = SPLIT_STAGE_CSS + STAGE_CSS + SHARED_PAGES_CSS;
   doc.head?.appendChild?.(splitStyle);
 
   const railSlot = doc.createElement('div');
@@ -613,36 +593,15 @@ export function mountWebShell({
   splitPane.setAttribute('aria-label', 'Side pane');
   splitPane.hidden = true;
 
-  const splitHeader = doc.createElement('header');
-  splitHeader.className = 'w-split-header';
-
-  const splitTitle = doc.createElement('span');
-  splitTitle.className = 'w-split-title';
-
-  const splitActions = doc.createElement('div');
-  splitActions.className = 'w-split-actions';
-
-  const splitExpandBtn = doc.createElement('button');
-  splitExpandBtn.type = 'button';
-  splitExpandBtn.className = 'w-btn plain small';
-  splitExpandBtn.dataset.splitExpand = 'true';
-  splitExpandBtn.textContent = 'Open full';
-
-  const splitCloseBtn = doc.createElement('button');
-  splitCloseBtn.type = 'button';
-  splitCloseBtn.className = 'w-btn plain icon-only small';
-  splitCloseBtn.dataset.splitClose = 'true';
-  splitCloseBtn.setAttribute('aria-label', 'Close split pane');
-  splitCloseBtn.textContent = '×';
-
-  splitActions.append(splitExpandBtn, splitCloseBtn);
-  splitHeader.append(splitTitle, splitActions);
-
   const splitBody = doc.createElement('div');
   splitBody.className = 'w-split-body';
 
-  splitPane.append(splitHeader, splitBody);
-  splitStage.append(splitPrimary, splitResizer, splitPane);
+  splitPane.append(splitBody);
+  const workbench = workspaceStage({
+    stage: splitStage, primary: splitPrimary, pane: splitPane, divider: splitResizer,
+    open: openSplitPane, close: closeSplitPane, locale,
+  });
+  workbench.apps([]);
   appSlot.appendChild(splitStage);
 
   const toastHost = doc.createElement('div');
@@ -762,43 +721,12 @@ export function mountWebShell({
     return {close: closeDom};
   }
 
-  // Split resizer pointer-drag handling
-  let splitDrag = null;
-  splitResizer.addEventListener('pointerdown', ev => {
-    if (ev.button !== 0 || splitPane.hidden) return;
-    ev.preventDefault();
-    splitDrag = {pointerId: ev.pointerId};
-    splitResizer.dataset.dragging = 'true';
-    splitResizer.classList.add('dragging');
-    splitResizer.setPointerCapture?.(ev.pointerId);
-  });
-  splitResizer.addEventListener('pointermove', ev => {
-    if (!splitDrag || splitPane.hidden) return;
-    const rect = splitStage.getBoundingClientRect();
-    if (!rect || rect.width <= 0) return;
-    const ratio = Math.max(0.25, Math.min(0.75, (ev.clientX - rect.left) / rect.width));
-    splitPrimary.style.flex = `0 0 ${(ratio * 100).toFixed(2)}%`;
-    splitPane.style.flex = '1 1 0%';
-  });
-  const endSplitDrag = () => {
-    if (!splitDrag) return;
-    splitDrag = null;
-    delete splitResizer.dataset.dragging;
-    splitResizer.classList.remove('dragging');
-  };
-  splitResizer.addEventListener('pointerup', endSplitDrag);
-  splitResizer.addEventListener('pointercancel', endSplitDrag);
-
   function closeSplitPane() {
     splitHandle?.dispose?.();
     splitHandle = null;
     splitTarget = null;
     splitBody.innerHTML = '';
-    splitPane.hidden = true;
-    splitResizer.hidden = true;
-    delete splitStage.dataset.splitOpen;
-    splitPrimary.style.flex = '1 1 0%';
-    splitPane.style.flex = '';
+    workbench.side('');
   }
 
   function openSplitPane(target) {
@@ -806,20 +734,49 @@ export function mountWebShell({
     const rawApp = typeof target === 'string'
       ? target
       : (target?.app || target?.slug || target?.id || '');
-    const appDir = resolveAppDir(rawApp || 'notes');
+    if (!rawApp) return false;
+    const appDir = resolveAppDir(rawApp);
     const slug = appDir.replace(/^apps\/tl\//, '');
-    if (!slug) return false;
+    if (!/^[a-z0-9-]+$/i.test(slug)) return false;
     closeSplitPane();
     splitTarget = typeof target === 'object' && target ? {...target, slug} : {slug};
     const matched = installedApps.find(a => resolveAppDir(a.key) === appDir);
-    splitTitle.textContent = splitTarget.title
+    const title = splitTarget.title
       || matched?.name
       || slug.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-    splitStage.dataset.splitOpen = 'true';
-    splitPrimary.style.flex = '0 0 55%';
-    splitPane.style.flex = '1 1 0%';
-    splitResizer.hidden = false;
-    splitPane.hidden = false;
+    workbench.side(title);
+    // A link to a particular resource must never silently open a different
+    // document. Reuse the scoped editor and its renderer-confirmed identity.
+    const resource = splitTarget.resource;
+    const record = splitTarget.record || (resource && resource !== 'tl:' + (matched?.key || rawApp) ? resource : '');
+    if (record) {
+      const controller = new AbortController();
+      const {signal} = controller;
+      let editor;
+      splitHandle = {
+        dispose() { controller.abort(); },
+        setTheme(value) { editor?.setTheme(value); },
+      };
+      const peer = activePeer;
+      const app = matched?.key || rawApp;
+      const prefix = 'tl:' + app + ':';
+      const key = String(record);
+      void openNativeEditor({
+        element: splitBody, peer, person: peer.userPublicKey, workspace: peer.workspace,
+        actions: peer.actions, signal,
+        what: {app, record: key.startsWith(prefix) ? key.slice(prefix.length) : key,
+          onStatus(status) {
+            if (status.phase === 'failed' && !signal.aborted) workbench.unavailable(splitBody);
+          }},
+      }).then(handle => {
+        if (signal.aborted) return;
+        editor = handle;
+        editor.setTheme(dark);
+      }).catch(() => {
+        if (!signal.aborted) workbench.unavailable(splitBody);
+      });
+      return true;
+    }
     splitHandle = mountTilolangApp({
       container: splitBody,
       client,
@@ -837,13 +794,6 @@ export function mountWebShell({
     });
     return true;
   }
-
-  splitCloseBtn.addEventListener('click', () => closeSplitPane());
-  splitExpandBtn.addEventListener('click', () => {
-    const cur = splitTarget;
-    closeSplitPane();
-    if (cur?.slug) openApp(cur.slug, {section: cur.section || cur.page || ''});
-  });
 
   function updateRailWidth() {
     const compact = isCompact();
@@ -1214,6 +1164,7 @@ export function mountWebShell({
     activeSlug = slug;
     const matchedApp = installedApps.find(a => resolveAppDir(a.key) === appDir);
     const niceTitle = matchedApp?.name || slug.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    workbench.current(client.workspaceName || entry?.workspaceName || 'Tilo', niceTitle);
     if (doc) doc.title = `${niceTitle} — Tilo`;
     try {
       globalThis.sessionStorage?.setItem('tilo-active-app', slug);
@@ -1553,6 +1504,9 @@ export function mountWebShell({
           category: a.slug === 'settings' ? 'system' : 'work',
         }));
       installedApps = installed;
+      workbench.apps(installed);
+      const active = installed.find(a => resolveAppDir(a.key) === resolveAppDir(activeSlug));
+      if (active) workbench.current(client.workspaceName || entry?.workspaceName || 'Tilo', active.name);
       setReading('session:apps', {installed});
       setReading('desktop:overlays', {here: overlayHere, spotlight: ''});
       const wsKey = client.workspace || 'current';
@@ -1660,6 +1614,7 @@ export function mountWebShell({
       const clean = String(nextLocale || '').trim();
       if (!clean) return;
       locale = clean;
+      workbench.setLocale(clean);
       pageViewer?.dispose();
       pageViewer = sharedPages({container: appSlot, local: splitStage, client, locale, notify: showToast});
       const engine = await loadTilolangEngine();
@@ -1691,6 +1646,7 @@ export function mountWebShell({
       for (const h of mountedApps.values()) h.dispose();
       mountedApps.clear();
       client.dispose?.();
+      workbench.dispose();
       splitStyle.remove();
       railSlot.remove();
       appSlot.remove();

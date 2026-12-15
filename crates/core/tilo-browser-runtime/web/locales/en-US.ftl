@@ -202,3 +202,12 @@ window-page-retry = Try again
 window-page-ended = Page sharing ended.
 window-page-disconnected = Lost connection to the shared page.
 window-page-failed = This shared page could not be shown.
+
+## Switching between live app views
+stage-navigation = Workspace views
+stage-both = Side by side
+stage-open = Open beside
+stage-replace = Replace side view
+stage-close = Close side view
+stage-resize = Resize views
+stage-unavailable = This item is unavailable. Check your access or try again.

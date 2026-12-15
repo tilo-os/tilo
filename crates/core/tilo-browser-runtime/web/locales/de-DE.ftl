@@ -195,3 +195,12 @@ window-page-retry = Erneut versuchen
 window-page-ended = Die Freigabe der Seite wurde beendet.
 window-page-disconnected = Die Verbindung zur geteilten Seite wurde unterbrochen.
 window-page-failed = Die geteilte Seite konnte nicht angezeigt werden.
+
+## Zwischen geöffneten Ansichten wechseln
+stage-navigation = Arbeitsbereichsansichten
+stage-both = Nebeneinander
+stage-open = Daneben öffnen
+stage-replace = Zweite Ansicht ersetzen
+stage-close = Zweite Ansicht schließen
+stage-resize = Größe der Ansichten ändern
+stage-unavailable = Dieser Eintrag ist nicht verfügbar. Prüfe deinen Zugriff oder versuche es erneut.

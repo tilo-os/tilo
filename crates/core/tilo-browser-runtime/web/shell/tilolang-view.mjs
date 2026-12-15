@@ -719,7 +719,7 @@ export function mountTilolangApp({
       ) {
         const splitPayload = {
           app: p.argument?.app || p.argument?.slug || p.argument?.id || '',
-          resource: p.argument?.resource || p.resource || '',
+          resource: p.argument?.resource || '',
           record: p.argument?.record || '',
           section: p.argument?.section || p.argument?.page || '',
           title: p.argument?.title || '',
@@ -2313,6 +2313,7 @@ export function mountTilolangApp({
           resizeTimer = setTimeout(() => {
             if (!engine || handle == null || disposed) return;
             const r = host.getBoundingClientRect();
+            if (!r.width || !r.height) return;
             const w = Math.max(44, Math.round(r.width));
             const h = Math.max(44, Math.round(r.height));
             try {
