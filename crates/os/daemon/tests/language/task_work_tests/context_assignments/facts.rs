@@ -318,12 +318,12 @@ pub(super) async fn restore_title(host: &Host, status: &Value) {
 
 #[test]
 fn a_new_report_cannot_supply_the_persons_approval() {
-    host::run(|host| async move { protected_question(&host, false).await });
+    host::run(|host| async move { Box::pin(protected_question(&host, false)).await });
 }
 
 #[test]
 fn a_restored_title_keeps_the_old_question_out_of_the_review() {
-    host::run(|host| async move { protected_question(&host, true).await });
+    host::run(|host| async move { Box::pin(protected_question(&host, true)).await });
 }
 
 async fn protected_question(host: &Host, edited: bool) {

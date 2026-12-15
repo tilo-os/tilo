@@ -202,10 +202,10 @@ async fn share(host: &Host, when: Share) {
 
 #[test]
 fn a_question_taken_after_sharing_requires_a_person_to_answer() {
-    host::run(|host| async move { share(host.as_ref(), Share::BeforeTake).await });
+    host::run(|host| async move { Box::pin(share(host.as_ref(), Share::BeforeTake)).await });
 }
 
 #[test]
 fn sharing_during_work_discards_the_private_question() {
-    host::run(|host| async move { share(host.as_ref(), Share::DuringWork).await });
+    host::run(|host| async move { Box::pin(share(host.as_ref(), Share::DuringWork)).await });
 }
