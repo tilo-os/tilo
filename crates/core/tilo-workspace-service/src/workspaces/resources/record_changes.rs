@@ -886,6 +886,15 @@ impl Workspaces {
         let mut store = self.store_of(&mut hosted);
         let kind = kind_of(&self.inner.host.surfaces, &store, app, None, record)
             .ok_or_else(|| format!("{app} keeps no record {record} in {from}"))?;
+        // Whoever may not read the record here may not take it out: a record their reader set
+        // leaves them out of answers as one the store keeps none of, as every read of it does.
+        let reader = super::person_reading(caller);
+        if store
+            .get(&kind, record, &tilo_resource_store::wire::reads_as(&reader))
+            .is_none()
+        {
+            return Err(format!("{app} keeps no record {record} in {from}"));
+        }
         let held = store
             .content_document(&kind, record)
             .map_err(|error| error.to_string())?
@@ -2917,6 +2926,158 @@ mod tests {
             .await
             .expect("the caller's own typing founds the record");
         (host, kitchen_id, garage)
+    }
+
+    /// Narrow the note `record` of `workspace` to the reader set `readers`: a write of its
+    /// placement under that set, as the store takes one, leaving what it holds as it is.
+    async fn read_only_by(workspaces: &Workspaces, workspace: &str, record: &str, readers: &str) {
+        let stamp = typed_by(&caller_of(workspaces, workspace).acting().by);
+        crate::workspaces::fixtures::write_store(
+            workspaces,
+            workspace,
+            NOTES,
+            Command::Put {
+                kind: NOTE.to_owned(),
+                id: record.to_owned(),
+                resource: collab_types::store::Resource {
+                    readers: readers.to_owned(),
+                    ..collab_types::store::Resource::default()
+                },
+                stamp,
+            },
+        )
+        .await
+        .expect("the note's readers narrow to the people it names");
+    }
+
+    /// A caller the note's readers leave out cannot copy it out: the call is refused as a record
+    /// the store keeps none of for them, and nothing of the note arrives where they could read it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_copy_its_readers_leave_out_takes_nothing_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, kitchen_id, garage) = Box::pin(two_rooms(dir.path())).await;
+        let workspaces = host.workspaces();
+        let me = caller_of(workspaces, &kitchen_id);
+        let (_, other) = crate::workspaces::fixtures::guest_device();
+        let other = hex::encode(other.user_public_key);
+        read_only_by(workspaces, &kitchen_id, "plan", &other).await;
+
+        let refused = workspaces
+            .copy_record((&kitchen_id, &garage), (NOTES, "plan", "copy-1"), &me)
+            .await;
+        assert_eq!(
+            refused,
+            Err(format!("{NOTES} keeps no record plan in {kitchen_id}")),
+            "a caller the note's readers leave out is refused its copy as a record the store \
+             keeps none of for them"
+        );
+        assert_eq!(
+            title_in(workspaces, &garage, "copy-1").await,
+            None,
+            "nothing of the note reaches a place the caller reads"
+        );
+        assert_eq!(
+            title_in(workspaces, &kitchen_id, "plan").await.as_deref(),
+            Some("Plan"),
+            "the note stays where its readers read it"
+        );
+        host.shutdown().await;
+    }
+
+    /// A caller the note's readers leave out cannot move it out either: the call is refused as a
+    /// record the store keeps none of for them, and the note stays in the workspace it was in.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_move_its_readers_leave_out_takes_nothing_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, kitchen_id, garage) = Box::pin(two_rooms(dir.path())).await;
+        let workspaces = host.workspaces();
+        let me = caller_of(workspaces, &kitchen_id);
+        let (_, other) = crate::workspaces::fixtures::guest_device();
+        let other = hex::encode(other.user_public_key);
+        read_only_by(workspaces, &kitchen_id, "plan", &other).await;
+
+        let refused = workspaces
+            .move_record((&kitchen_id, &garage), (NOTES, "plan", "plan"), &me)
+            .await;
+        assert_eq!(
+            refused,
+            Err(format!("{NOTES} keeps no record plan in {kitchen_id}")),
+            "a caller the note's readers leave out is refused its move as a record the store \
+             keeps none of for them"
+        );
+        assert_eq!(
+            title_in(workspaces, &kitchen_id, "plan").await.as_deref(),
+            Some("Plan"),
+            "a move that is not the caller's to make leaves the note where it was"
+        );
+        assert_eq!(
+            title_in(workspaces, &garage, "plan").await,
+            None,
+            "nothing of the note reaches a place the caller reads"
+        );
+        host.shutdown().await;
+    }
+
+    /// A caller the note's readers leave out cannot offer it to another workspace: the ask is
+    /// refused as a record the store keeps none of for them, and none is kept.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_offer_its_readers_leave_out_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, kitchen_id, garage) = Box::pin(two_rooms(dir.path())).await;
+        let workspaces = host.workspaces();
+        let me = caller_of(workspaces, &kitchen_id);
+        let (_, other) = crate::workspaces::fixtures::guest_device();
+        let other = hex::encode(other.user_public_key);
+        read_only_by(workspaces, &kitchen_id, "plan", &other).await;
+
+        let refused = workspaces
+            .offer_record(
+                (&kitchen_id, &garage),
+                (NOTES, "plan"),
+                ("ask-1", false),
+                ("Plan", "Kitchen"),
+                &me,
+            )
+            .await;
+        assert_eq!(
+            refused,
+            Err(format!("{NOTES} keeps no record plan in {kitchen_id}")),
+            "a caller the note's readers leave out is refused its ask as a record the store \
+             keeps none of for them"
+        );
+        assert!(
+            ask_in(workspaces, &garage, "ask-1").await.is_none(),
+            "no ask for the note is kept"
+        );
+        host.shutdown().await;
+    }
+
+    /// A caller the note's readers name can copy it out: moving or copying a record is judged by
+    /// what the caller could do with it, and a reader may copy one.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_copy_its_readers_name_takes_the_note_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, kitchen_id, garage) = Box::pin(two_rooms(dir.path())).await;
+        let workspaces = host.workspaces();
+        let me = caller_of(workspaces, &kitchen_id);
+        let me_person = hex::encode(workspaces.member_identity().unwrap().cert.user_public_key);
+        read_only_by(workspaces, &kitchen_id, "plan", &me_person).await;
+
+        workspaces
+            .copy_record((&kitchen_id, &garage), (NOTES, "plan", "copy-1"), &me)
+            .await
+            .expect("a reader copies the note out");
+        assert_eq!(
+            title_in(workspaces, &garage, "copy-1").await.as_deref(),
+            Some("Plan"),
+            "the reader's copy arrives whole"
+        );
+        assert_eq!(
+            title_in(workspaces, &kitchen_id, "plan").await.as_deref(),
+            Some("Plan"),
+            "the original stays where it was"
+        );
+        host.shutdown().await;
     }
 
     /// A person moving a note between their workspaces: it arrives holding what it held, and
