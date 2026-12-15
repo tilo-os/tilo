@@ -1230,6 +1230,66 @@ fn a_pasted_invitation_link_joins_its_workspace_and_its_people() {
     wait_until_the_directory_is_done(&mut session);
 }
 
+/// A spent invitation still names a workspace this computer belongs to. Its refusal must
+/// leave the person in the window they were using when they pasted it again.
+#[test]
+fn a_refused_second_join_keeps_the_workspace_and_its_open_tab() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    tilo_secrets::keep_in_memory_for_process();
+    let mut home = tilo_test_env::TestHome::new().expect("a test home");
+    let (_root, person) = this_computer_with_an_identity(&mut home);
+    let lounge = Lounge::start(person, "Pulled up a chair");
+    let member = hex::encode(lounge.page_device.user_public_key);
+    let desktop = shared_layout(&member, &[(0x41, "Talk", &[(0x42, "Chat")])]);
+    lounge.page_writes_desktop(&desktop);
+    lounge.wait_for_desktop(&desktop);
+    let invitation = lounge.invitation_link();
+    let _config = community_site(home.env(), "");
+    let state = tempfile::tempdir().expect("a directory for this computer's session");
+    let mut session = collaborative_session(state.path());
+    // Have somewhere else to go so the shell would allow leaving the lounge.
+    wait_until(&mut session, "this computer's own workspace", |session| {
+        session.workspace_in_front().is_some()
+    });
+    open_directory(&mut session);
+    paste_link(&mut session, &invitation);
+    wait_until_the_lounge_is_here(&mut session, &lounge);
+    wait_until_the_directory_is_done(&mut session);
+    // The other member's strip can arrive behind this computer's empty one. Choose Chat
+    // on the shell here and wait for its strip to come forward before opening the sheet again.
+    let chat = crate::common::wait_for(&mut session, "Chat in the lounge", |session| {
+        session.handle().read(|tree| {
+            tree.active_workspace()?
+                .tabs()
+                .find(|tab| tab.title == "Chat")
+                .map(|tab| tab.id)
+        })
+    });
+    assert!(session.handle().focus_tab(chat), "the shell can focus Chat");
+    wait_until(&mut session, "Chat in front", |session| {
+        session.workspace_in_front().as_deref() == Some(lounge.workspace.as_str())
+            && window_in_front(session) == Some(chat)
+    });
+
+    open_directory(&mut session);
+    paste_link(&mut session, &invitation);
+    wait_until(
+        &mut session,
+        "the site's refusal of the spent invitation",
+        |session| {
+            said(session)
+                .iter()
+                .any(|notice| notice.contains("already redeemed"))
+        },
+    );
+    assert_eq!(
+        session.workspace_in_front().as_deref(),
+        Some(lounge.workspace.as_str()),
+        "the device still holds the lounge and shows it in front"
+    );
+    assert_eq!(window_in_front(&session), Some(chat), "the same Chat tab");
+}
+
 /// A session a host started with an invitation joins its workspace with nobody at the sheet, and
 /// the notice that says so names the workspace by its own name: the one its governance carries,
 /// which the top bar shows, never a stand-in for a name the join has not learned.

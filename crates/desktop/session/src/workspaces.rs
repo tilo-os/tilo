@@ -689,8 +689,8 @@ impl crate::Shared {
         }
     }
 
-    /// Take what became of the invitations this session redeemed: the person lands in the workspace
-    /// they joined once it is held here, or it is taken off the shell and the sheet says why.
+    /// Land in a workspace once the device holds it, or report why the invitation failed
+    /// without disturbing workspaces already on the shell.
     #[allow(
         clippy::too_many_lines,
         reason = "one pass over every enrollment that settled since the last"
@@ -774,16 +774,13 @@ impl crate::Shared {
                         workspace = %key,
                         name = %listed,
                         %error,
-                        outcome = "removed",
-                        "join: the host refused the enrollment, so no workspace was joined and the person stays where they were"
+                        outcome = "refused",
+                        "join: the host refused the enrollment and the person stays where they were"
                     );
-                    // Only a session that already held the workspace has it to take away: a join the
-                    // host refused never put one there.
-                    if self.holds(enrolled.workspace_id) {
-                        self.release_workspace(enrolled.workspace_id);
-                    }
-                    // The sheet says why to a person who opens it again, and the banner says it
-                    // where they are now.
+                    // An invitation adds nothing to the shell until it succeeds. The person's
+                    // list may have brought the workspace here in the meantime. Leaving it
+                    // would unlist it on their other devices too. `follow_personal` handles loss
+                    // of the workspace or membership independently.
                     tracing::warn!(%key, %error, "a workspace was not joined");
                 }
             }
