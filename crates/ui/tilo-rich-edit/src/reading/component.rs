@@ -59,6 +59,9 @@ pub struct ReadingProps {
     /// The text read: its paragraphs, headings, quotes, lists and section breaks.
     #[component(positional)]
     pub value: Option<tilo_ui_graph::rich::RichText>,
+    /// A short, noninteractive type sample. Show the first page at the chosen
+    /// size, face, spacing and colours without handling input or reporting a place.
+    pub sample: Option<String>,
     /// The text's size as a multiple of the reading base (1.0 unless said), between 0.8 and 2.
     pub scale: Option<f64>,
     /// The line spacing as a multiple of the face's own (1.2 unless said).
@@ -141,6 +144,7 @@ struct Band {
 }
 
 pub struct Reading {
+    sample: bool,
     text: Option<tilo_ui_graph::rich::RichText>,
     style: ReadingStyle,
     face: String,
@@ -665,7 +669,7 @@ impl Reading {
     }
 
     fn report_pages(&mut self) -> bool {
-        if self.laid.is_none() {
+        if self.sample || self.laid.is_none() {
             return false;
         }
         let count = self.page_count();
@@ -1044,6 +1048,7 @@ impl Described for Reading {
 
     fn from_props(_key: &str, props: ReadingProps) -> Self {
         let mut reading = Self {
+            sample: props.sample.is_some(),
             text: None,
             style: ReadingStyle::default(),
             face: String::new(),
@@ -1089,7 +1094,37 @@ impl Described for Reading {
     }
 
     fn set_props(&mut self, props: ReadingProps) -> bool {
+        // A sample has the reader's typography, but no navigation, selection
+        // or progress. A switch between the two needs a fresh surface.
+        if self.sample != props.sample.is_some() {
+            return false;
+        }
+        let props = if let Some(text) = props.sample {
+            ReadingProps {
+                value: Some(tilo_ui_graph::rich::RichText {
+                    blocks: vec![tilo_ui_graph::rich::Block {
+                        kind: "paragraph".to_owned(),
+                        text,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                scale: props.scale,
+                spacing: props.spacing,
+                face: props.face,
+                language: props.language,
+                margin: props.margin,
+                justified: props.justified,
+                paper: props.paper,
+                ink: props.ink,
+                animate_turns: Some(false),
+                ..ReadingProps::default()
+            }
+        } else {
+            props
+        };
         let ReadingProps {
+            sample: _,
             value,
             scale,
             spacing,
@@ -1285,6 +1320,10 @@ impl tilo_ui_base::widget::capability::ReadingSurface for Reading {
     }
 }
 
+// Keep the sample stable while dragging a type slider, so the control stays
+// beneath the pointer. The sample shows fewer lines at larger sizes.
+const SAMPLE_HEIGHT: f32 = 6.0 * ReadingStyle::BODY_CONTENT_PX;
+
 impl Widget for Reading {
     tilo_ui_base::provides!(dyn tilo_ui_base::widget::capability::ReadingSurface);
 
@@ -1297,14 +1336,18 @@ impl Widget for Reading {
         let style = taffy::Style {
             size: taffy::Size {
                 width: taffy::Dimension::percent(1.0),
-                height: taffy::Dimension::auto(),
+                height: if self.sample {
+                    taffy::Dimension::length(SAMPLE_HEIGHT)
+                } else {
+                    taffy::Dimension::auto()
+                },
             },
             min_size: taffy::Size {
                 width: taffy::Dimension::length(0.0),
                 height: taffy::Dimension::length(0.0),
             },
-            flex_grow: 1.0,
-            flex_shrink: 1.0,
+            flex_grow: if self.sample { 0.0 } else { 1.0 },
+            flex_shrink: if self.sample { 0.0 } else { 1.0 },
             ..taffy::Style::default()
         };
         taffy.widget_leaf(style, node_map, self)
@@ -1320,10 +1363,14 @@ impl Widget for Reading {
             taffy::AvailableSpace::Definite(width) => width,
             taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => 640.0,
         });
-        let height = known.height.unwrap_or(match available.height {
-            taffy::AvailableSpace::Definite(height) => height,
-            taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => 900.0,
-        });
+        let height = if self.sample {
+            SAMPLE_HEIGHT
+        } else {
+            known.height.unwrap_or(match available.height {
+                taffy::AvailableSpace::Definite(height) => height,
+                taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => 900.0,
+            })
+        };
 
         taffy::Size { width, height }
     }
@@ -1353,7 +1400,9 @@ impl Widget for Reading {
             tilo_ui_base::num::f32_of_f64(content.height()),
             text,
         );
-        self.present_page();
+        if !self.sample {
+            self.present_page();
+        }
         self.paint(scene, transform, text, theme);
     }
 
@@ -1417,6 +1466,9 @@ impl Widget for Reading {
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        if self.sample {
+            return;
+        }
         match event {
             WindowEvent::KeyboardInput {
                 event:
@@ -1636,6 +1688,37 @@ mod tests {
     fn long_text() -> String {
         "A reading page breaks its words into pages as the column it is given holds them. "
             .repeat(80)
+    }
+
+    #[test]
+    fn a_type_sample_reflows_without_turning_or_consuming_the_panels_input() {
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_wheel, named_key};
+
+        let queue = tilo_ui_base::Intents::default();
+        let sample = |scale| ReadingProps {
+            sample: Some(
+                "A reading page breaks its words into pages as the column it is given holds them. "
+                    .repeat(3),
+            ),
+            scale: Some(scale),
+            paper: Some("#f5ead6".into()),
+            pages: Event::View(Intent::new(&queue, "r", "pages")),
+            turned: Event::View(Intent::new(&queue, "r", "turned")),
+            showing: Event::View(Intent::new(&queue, "r", "showing")),
+            ..ReadingProps::default()
+        };
+        let mut reading = Reading::from_props("sample", sample(1.0));
+        lay_out(&mut reading, 320.0, 114.0).unwrap();
+        let initial = reading.accessibility().unwrap().name.unwrap();
+        assert!(initial.starts_with("A reading"));
+        assert!(reading.set_props(sample(2.0)));
+        lay_out(&mut reading, 320.0, 114.0).unwrap();
+        let large = reading.accessibility().unwrap().name.unwrap();
+        assert!(large.starts_with("A reading") && large.len() < initial.len());
+        dispatch(&mut reading, &cursor_moved(40.0, 40.0));
+        assert!(!dispatch(&mut reading, &mouse_wheel(0.0, -1.0)));
+        assert!(!dispatch(&mut reading, &named_key(NamedKey::ArrowRight)));
+        assert!(queue.take().is_empty());
     }
 
     #[test]

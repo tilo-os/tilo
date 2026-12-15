@@ -7171,6 +7171,13 @@
           "positional": true
         },
         {
+          "name": "sample",
+          "doc": "A short, noninteractive type sample. Show the first page at the chosen size, face, spacing and colours without handling input or reporting a place.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "scale",
           "doc": "The text's size as a multiple of the reading base (1.0 unless said), between 0.8 and 2.",
           "type": {
