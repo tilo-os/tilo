@@ -21,6 +21,9 @@ pub struct ColorPickerProps {
     pub swatches: Vec<String>,
     /// How many swatches stand in a row.
     pub columns: Option<i64>,
+    /// The other opaque colour of a text and background pair. When given,
+    /// show their contrast while the person adjusts this colour.
+    pub contrast_with: Option<String>,
     /// Its spoken name.
     pub label: Option<String>,
     /// A colour was picked: carries its hex text.
@@ -35,6 +38,7 @@ impl Default for ColorPickerProps {
             swatches: Vec::new(),
             columns: None,
             label: None,
+            contrast_with: None,
             change: Event::None,
         }
     }
@@ -52,6 +56,7 @@ impl Described for ColorPicker {
             value,
             swatches,
             columns: _,
+            contrast_with,
             label,
             ..
         } = props;
@@ -68,6 +73,7 @@ impl Described for ColorPicker {
                 || tilo_ui_base::i18n::widget_format("widget-color-name", &[]),
                 str::to_owned,
             ));
+        picker.contrast_with = contrast_with.as_deref().and_then(color_of);
         if !swatches.is_empty() {
             picker = picker.with_swatches(
                 swatches
@@ -85,6 +91,12 @@ impl Described for ColorPicker {
         if !props.swatches.is_empty() {
             return false;
         }
+        let against = props.contrast_with.as_deref().and_then(color_of);
+        if against.is_some() != self.contrast_with.is_some() {
+            return false;
+        }
+        self.dirty |= against != self.contrast_with;
+        self.contrast_with = against;
         self.accessible_name = props.label;
         true
     }

@@ -66,6 +66,7 @@ const FIELD_HEIGHT: f64 = token(tilo_ui_base::tokens::Metrics::BASE.bar_control_
 #[derive(Clone, Debug, Default, PartialEq)]
 struct PickerLayout {
     title: Rect,
+    contrast: Rect,
     sv: Rect,
     hue: Rect,
     preview: Rect,
@@ -128,6 +129,9 @@ pub struct ColorPicker {
     g_slider_rect: Rect,
     b_slider_rect: Rect,
     preview_rect: Rect,
+    contrast_rect: Rect,
+    contrast_with: Option<Color>,
+    contrast_height: f64,
     drag_target: Option<DragTarget>,
     touch: tilo_ui::widget::SliderTouch,
     last_cursor: Point,
@@ -168,6 +172,25 @@ pub struct ColorPicker {
     dirty: bool,
 }
 
+/// The same reading for the picker, its accessible controls and the web.
+/// Translucent colours need the actual surface below them to give a ratio.
+pub(crate) fn contrast_label(color: Color, against: Option<Color>) -> Option<String> {
+    use tilo_ui_base::i18n::{ArgValue, widget_format};
+    let against = against?;
+    if color.a() != 255 || against.a() != 255 {
+        return None;
+    }
+    let ratio = tilo_ui_base::a11y::contrast_ratio(color, against);
+    let key = if ratio < 4.5 {
+        "widget-colour-contrast-low"
+    } else {
+        "widget-colour-contrast"
+    };
+    // Never round a pair just under the threshold up to the threshold.
+    let number = tilo_ui_base::format::decimal((ratio * 100.0).floor() / 100.0, 2);
+    Some(widget_format(key, &[("ratio", ArgValue::Text(number))]))
+}
+
 impl ColorPicker {
     pub fn new(initial: Color) -> Self {
         let mut s = Self {
@@ -183,6 +206,9 @@ impl ColorPicker {
             g_slider_rect: Rect::ZERO,
             b_slider_rect: Rect::ZERO,
             preview_rect: Rect::ZERO,
+            contrast_rect: Rect::ZERO,
+            contrast_with: None,
+            contrast_height: TITLE_HEIGHT,
             drag_target: None,
             touch: tilo_ui::widget::SliderTouch::default(),
             last_cursor: Point::ZERO,
@@ -307,16 +333,27 @@ impl ColorPicker {
         self.content_height(width)
     }
 
-    fn side_column(width: f64) -> bool {
-        width >= SV_MIN + 2.0 * COMPONENT_GAP + HUE_STRIP_WIDTH + COLUMN_WIDTH
+    // Two neighbouring sliders cannot both claim the same padding. Give
+    // touch its full targets in layout, so painting and hit testing agree.
+    fn control_extent(&self, compact: f64) -> f64 {
+        match self.interaction.pointer_precision {
+            tilo_ui_base::interaction::PointerPrecision::Fine => compact,
+            tilo_ui_base::interaction::PointerPrecision::Coarse => {
+                compact.max(f64::from(self.interaction.minimum_target()))
+            }
+        }
     }
 
-    fn sv_size(width: f64) -> f64 {
-        if Self::side_column(width) {
-            (width - 2.0 * COMPONENT_GAP - HUE_STRIP_WIDTH - COLUMN_WIDTH)
+    fn side_column(&self, width: f64) -> bool {
+        width >= SV_MIN + 2.0 * COMPONENT_GAP + self.control_extent(HUE_STRIP_WIDTH) + COLUMN_WIDTH
+    }
+
+    fn sv_size(&self, width: f64) -> f64 {
+        if self.side_column(width) {
+            (width - 2.0 * COMPONENT_GAP - self.control_extent(HUE_STRIP_WIDTH) - COLUMN_WIDTH)
                 .clamp(SV_MIN, SV_SIZE + SV_GROWTH_MAX)
         } else {
-            (width - COMPONENT_GAP - HUE_STRIP_WIDTH).max(token(SPACE.s8))
+            (width - COMPONENT_GAP - self.control_extent(HUE_STRIP_WIDTH)).max(token(SPACE.s8))
         }
     }
 
@@ -338,7 +375,7 @@ impl ColorPicker {
     }
 
     fn layout_in(&self, rect: Rect) -> PickerLayout {
-        let side = Self::sv_size(rect.width());
+        let side = self.sv_size(rect.width());
         let natural = self.layout_with_sv(rect, side);
         if natural.bottom <= rect.height() {
             return natural;
@@ -358,21 +395,31 @@ impl ColorPicker {
             layout.title = Rect::new(x0, y0, x1, y0 + TITLE_HEIGHT);
             y0 = layout.title.y1 + COMPONENT_GAP;
         }
+        if self.contrast_with.is_some() {
+            layout.contrast = Rect::new(x0, y0, x1, y0 + self.contrast_height);
+            y0 = layout.contrast.y1 + COMPONENT_GAP;
+        }
         layout.sv = Rect::new(x0, y0, x0 + sv, y0 + sv);
         let hue_x0 = layout.sv.x1 + COMPONENT_GAP;
-        layout.hue = Rect::new(hue_x0, y0, hue_x0 + HUE_STRIP_WIDTH, y0 + sv);
+        layout.hue = Rect::new(
+            hue_x0,
+            y0,
+            hue_x0 + self.control_extent(HUE_STRIP_WIDTH),
+            y0 + sv,
+        );
+        let field = self.control_extent(FIELD_HEIGHT);
         let mut block_bottom = layout.sv.y1;
-        if Self::side_column(width) {
+        if self.side_column(width) {
             let col_x0 = x1 - COLUMN_WIDTH;
             layout.preview = Rect::new(col_x0, y0, x1, y0 + PREVIEW_SIZE);
             let hex_y0 = layout.preview.y1 + COMPONENT_GAP;
-            layout.hex = Rect::new(col_x0, hex_y0, x1, hex_y0 + FIELD_HEIGHT);
+            layout.hex = Rect::new(col_x0, hex_y0, x1, hex_y0 + field);
             block_bottom = block_bottom.max(layout.hex.y1);
         } else {
             let top = block_bottom + COMPONENT_GAP;
-            layout.preview = Rect::new(x0, top, x0 + FIELD_HEIGHT, top + FIELD_HEIGHT);
+            layout.preview = Rect::new(x0, top, x0 + field, top + field);
             let hex_x0 = layout.preview.x1 + COMPONENT_GAP;
-            layout.hex = Rect::new(hex_x0, top, x1.max(hex_x0), top + FIELD_HEIGHT);
+            layout.hex = Rect::new(hex_x0, top, x1.max(hex_x0), top + field);
             block_bottom = layout.hex.y1;
         }
         // The channel sliders: the shared `Slider` face, between the column that names
@@ -382,7 +429,12 @@ impl ColorPicker {
         let track_x1 = (x1 - self.value_column - SLIDER_SIDE_GAP).max(track_x0);
         let mut top = block_bottom + COMPONENT_GAP;
         for slot in [&mut layout.r, &mut layout.g, &mut layout.b] {
-            *slot = Rect::new(track_x0, top, track_x1, top + SLIDER_HEIGHT);
+            *slot = Rect::new(
+                track_x0,
+                top,
+                track_x1,
+                top + self.control_extent(SLIDER_HEIGHT),
+            );
             top = slot.y1 + SLIDER_GAP;
         }
         let mut bottom = layout.b.y1;
@@ -453,6 +505,7 @@ impl ColorPicker {
         self.rect = rect;
         let layout = self.layout_in(rect);
         self.title_rect = layout.title;
+        self.contrast_rect = layout.contrast;
         self.sv_rect = layout.sv;
         self.hue_strip_rect = layout.hue;
         self.preview_rect = layout.preview;
@@ -904,6 +957,9 @@ impl ColorPicker {
         let Some(style) = self.caption_style.clone() else {
             return;
         };
+        if self.contrast_with.is_some() {
+            self.contrast_height = f64::from(text.measure_style("Ag", None, &style).1).ceil();
+        }
         let names = [
             "widget-colour-red",
             "widget-colour-green",
@@ -947,6 +1003,22 @@ impl ColorPicker {
             .caption_style
             .clone()
             .unwrap_or_else(|| theme.text(TextRole::Caption));
+        if let Some(label) = contrast_label(self.color, self.contrast_with) {
+            let at = self.contrast_rect;
+            let words = text_renderer.elide_to_width_style(
+                &label,
+                tilo_ui_base::num::f32_of_f64(at.width()),
+                &style,
+            );
+            text_renderer.draw_style(
+                scene,
+                &words,
+                theme.text_primary,
+                transform.pre_translate(Vec2::new(at.x0, at.y0)),
+                None,
+                &style,
+            );
+        }
         let (_, line) = text_renderer.measure_style("Ag", None, &style);
         for (slider, channel, target, name) in [
             (
@@ -1360,6 +1432,7 @@ impl Widget for ColorPicker {
         &mut self,
         environment: tilo_ui_base::interaction::InteractionEnvironment,
     ) {
+        self.hex_input.set_interaction_environment(environment);
         self.interaction = environment;
     }
 
@@ -1408,6 +1481,12 @@ impl Widget for ColorPicker {
             ),
         ] {
             children.push(Self::slider_node(name, channel.to_string(), target, rect));
+        }
+        if let Some(label) = contrast_label(self.color, self.contrast_with) {
+            // The field and each channel can receive focus independently.
+            for control in &mut children {
+                control.description = Some(label.clone());
+            }
         }
         children.extend(
             self.swatches
@@ -1854,6 +1933,47 @@ mod tests {
             swatches_lay_out_below_the_sliders_and_inside_the_picker();
             clicking_a_swatch_sets_the_colour_and_reports_the_change();
             every_swatch_is_a_radio_with_its_own_action();
+        }
+
+        phase a_touch_picker_separates_its_editable_targets;
+        {
+            let touch = tilo_ui_base::interaction::InteractionEnvironment::TOUCH;
+            let mut picker = ColorPicker::new(Color::BLACK);
+            picker.set_interaction_environment(touch);
+            let side = f64::from(touch.minimum_target());
+            for width in [208.0, 256.0, 320.0] {
+                let height = picker.preferred_height(width);
+                picker.apply_layout_external(Rect::new(0.0, 0.0, width, height));
+                let editable = [picker.hue_strip_rect, picker.hex_input_rect,
+                    picker.r_slider_rect, picker.g_slider_rect, picker.b_slider_rect];
+                for (i, rect) in editable.iter().enumerate() {
+                    assert!(rect.width() >= side && rect.height() >= side, "{rect:?}");
+                    assert!(picker.rect.contains_rect(*rect));
+                    for other in editable.iter().take(i) {
+                        assert!(rect.intersect(*other).is_zero_area());
+                    }
+                }
+            }
+        }
+
+        phase a_colour_pair_reports_contrast_to_each_editable_control;
+        {
+            let mut picker = ColorPicker::new(Color::BLACK);
+            picker.contrast_with = Some(Color::WHITE);
+            let mut picker = laid_out(picker);
+            assert!(picker.contrast_rect.y1 <= picker.sv_rect.y0);
+            let node = picker.accessibility().unwrap();
+            assert!(node.children.len() >= 5);
+            for child in &node.children {
+                assert!(child.description.as_deref().unwrap().contains("21"));
+            }
+            picker.set_color(Color::from_rgb8(0x77, 0x77, 0x77));
+            let low = picker.accessibility().unwrap();
+            let description = low.children[0].description.as_deref().unwrap();
+            assert_ne!(node.children[0].description.as_deref(), Some(description));
+            assert!(description.contains("4.47") || description.contains("4,47"), "{description}");
+            assert!(contrast_label(Color::BLACK, None).is_none());
+            assert!(contrast_label(Color::TRANSPARENT, Some(Color::WHITE)).is_none());
         }
 
         phase every_slider_names_its_channel_and_reads_its_value;

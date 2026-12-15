@@ -2511,172 +2511,161 @@ view library_settings(lib: Library) {
     state palette_name: Text = ""
     state paper: Text = "#f5ead6"
     state ink: Text = "#33291d"
-    ui.Scroll(fill_height: true) {
-        page {
-            stack(gap: .group) {
-                text("Reading settings", role: .title)
-                ui.Section("Text") {
-                    stack(gap: .related) {
-                        type_sample(lib, "", "", paper_of(lib, invoker), ink_of(lib, invoker))
-                        type_sliders(lib)
-                        reading_options(lib)
-                        row(gap: .related, align: .center, wrap: true) {
-                            text("Page margins", role: .caption, secondary: true)
-                            ui.ToggleGroup(
-                                selected: margin_index(my_margin(lib, invoker)),
-                                label: "Page margins",
-                            ) {
-                                ui.Segment("Narrow")
-                                ui.Segment("Medium")
-                                ui.Segment("Wide")
-                                on change(i): set_margin_index(lib, i)
-                            }
-                        }
-                        row(gap: .related, align: .center, wrap: true) {
-                            text("Reading layout", role: .caption, secondary: true)
-                            ui.ToggleGroup(
-                                selected: mode_index(my_reading_mode(lib, invoker)),
-                                label: "Reading layout",
-                            ) {
-                                ui.Segment("One page")
-                                ui.Segment("Two pages")
-                                ui.Segment("Scrolled")
-                                on change(i): set_reading_mode_index(lib, i)
-                            }
+    stack(fill, gap: .none) {
+        ui.Scroll(fill_height: true) {
+            page {
+                stack(gap: .group) {
+                    text("Reading settings", role: .title)
+                    ui.Section("Text") {
+                        stack(gap: .related) {
+                            type_sample(lib, "", "", paper_of(lib, invoker), ink_of(lib, invoker))
+                            type_sliders(lib)
+                            reading_options(lib)
+                            layout_options(lib)
                         }
                     }
-                }
-                ui.Section("Reading faces") {
-                    stack(gap: .related) {
-                        for f in lib.fonts.sort_by(.family) {
-                            face_row(lib, f, renaming, draft)
-                        }
-                        ui.MenuButton("Add a face", icon: .plus) {
-                            for family in fonts() {
-                                ui.MenuItem(font_family_title(family), sample: family) {
-                                    on choose: add_font(lib, family)
-                                }
+                    ui.Section("Reading faces") {
+                        stack(gap: .related) {
+                            for f in lib.fonts.sort_by(.family) {
+                                face_row(lib, f, renaming, draft)
                             }
-                        }
-                    }
-                }
-                ui.Section("Watched folders") {
-                    stack(gap: .related) {
-                        for folder in lib.folders.sort_by(.path) {
-                            ui.ListRow(
-                                title: if folder.name == "" { folder.path } else { folder.name },
-                                secondary: if folder.scan_failed {
-                                    "Scan incomplete"
-                                } else { "Auto-import on" },
-                                icon: .folder,
-                            ) {
-                                trailing: {
-                                    ui.Button(
-                                        if folder.scan_failed { "Retry" } else { "Scan folder" },
-                                        icon: .refresh,
-                                        icon_only: not folder.scan_failed,
-                                        role: .plain,
-                                    ) {
-                                        on press: scan_folder(lib, folder.path)
-                                    }
-                                }
-                                below: {
-                                    if folder.scan_failed {
-                                        text(
-                                            "Check access to this folder and its EPUB files, then retry.",
-                                            role: .caption,
-                                        )
+                            ui.MenuButton("Add a face", icon: .plus) {
+                                for family in fonts() {
+                                    ui.MenuItem(font_family_title(family), sample: family) {
+                                        on choose: add_font(lib, family)
                                     }
                                 }
                             }
                         }
-                        ui.Button("Watch a folder…", icon: .folder_open) {
-                            on press: file.choose_folder(watch_folder(lib))
-                        }
                     }
-                }
-                ui.Section("Page palettes") {
-                    stack(gap: .related) {
-                        let chosen = scheme_of(lib, invoker)?.name ?? ""
-                        for s in lib.schemes.sort_by(.name) {
-                            ui.ListRow(
-                                title: s.name,
-                                secondary: "Paper {s.page}, ink {s.ink}",
-                                icon: .palette,
-                                selected: s.name == chosen,
-                            ) {
-                                on activate: set_scheme(lib, s.name)
-                                trailing: {
-                                    if not s.builtin {
+                    ui.Section("Watched folders") {
+                        stack(gap: .related) {
+                            for folder in lib.folders.sort_by(.path) {
+                                ui.ListRow(
+                                    title: if folder.name == "" {
+                                        folder.path
+                                    } else { folder.name },
+                                    secondary: if folder.scan_failed {
+                                        "Scan incomplete"
+                                    } else { "Auto-import on" },
+                                    icon: .folder,
+                                ) {
+                                    trailing: {
                                         ui.Button(
-                                            "Delete {s.name}",
-                                            icon: .trash_2,
-                                            icon_only: true,
-                                            role: .destructive,
+                                            if folder.scan_failed {
+                                                "Retry"
+                                            } else { "Scan folder" },
+                                            icon: .refresh,
+                                            icon_only: not folder.scan_failed,
+                                            role: .plain,
                                         ) {
-                                            on press: delete_scheme(lib, s)
+                                            on press: scan_folder(lib, folder.path)
+                                        }
+                                    }
+                                    below: {
+                                        if folder.scan_failed {
+                                            text(
+                                                "Check access to this folder and its EPUB files, then retry.",
+                                                role: .caption,
+                                            )
                                         }
                                     }
                                 }
                             }
+                            ui.Button("Watch a folder…", icon: .folder_open) {
+                                on press: file.choose_folder(watch_folder(lib))
+                            }
                         }
-                        ui.Button("New palette", icon: .plus) {
-                            on press: set(palette_name, "")
-                                .then(
-                                    set(paper, paper_of(lib, invoker)),
-                                )
-                                .then(
-                                    set(ink, ink_of(lib, invoker)),
-                                )
-                                .then(set(palette_part, 0))
-                                .then(set(making_palette, true))
+                    }
+                    ui.Section("Page palettes") {
+                        stack(gap: .related) {
+                            let chosen = scheme_of(lib, invoker)?.name ?? ""
+                            for s in lib.schemes.sort_by(.name) {
+                                ui.ListRow(
+                                    title: s.name,
+                                    secondary: "Paper {s.page}, ink {s.ink}",
+                                    icon: .palette,
+                                    selected: s.name == chosen,
+                                ) {
+                                    on activate: set_scheme(lib, s.name)
+                                    trailing: {
+                                        if not s.builtin {
+                                            ui.Button(
+                                                "Delete {s.name}",
+                                                icon: .trash_2,
+                                                icon_only: true,
+                                                role: .destructive,
+                                            ) {
+                                                on press: delete_scheme(lib, s)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            ui.Button("New palette", icon: .plus) {
+                                on press: set(palette_name, "")
+                                    .then(
+                                        set(paper, paper_of(lib, invoker)),
+                                    )
+                                    .then(
+                                        set(ink, ink_of(lib, invoker)),
+                                    )
+                                    .then(set(palette_part, 0))
+                                    .then(
+                                        set(making_palette, true),
+                                    )
+                            }
                         }
                     }
                 }
             }
         }
-    }
-    if making_palette {
-        let taken = palette_taken(lib, palette_name)
-        let same = paper.lower() == ink.lower()
-        ui.ModalDialog(
-            title: "New palette",
-            open: true,
-            primary: "Create and use",
-            primary_enabled: palette_name.trim() != "" and not taken and not same,
-            secondary: "Cancel",
-        ) {
-            body: {
-                stack(gap: .related) {
-                    ui.TextInput(bind: palette_name, placeholder: "Palette name", autofocus: true)
-                    type_sample(lib, "", "", paper, ink)
-                    ui.ToggleGroup(selected: palette_part, label: "Edit colour") {
-                        ui.Segment("Paper")
-                        ui.Segment("Ink")
-                        on change(i): set(palette_part, i)
-                    }
-                    if palette_part == 0 {
-                        ui.ColorPicker(bind: paper, label: "Paper")
-                    } else {
-                        ui.ColorPicker(bind: ink, label: "Ink")
-                    }
-                    if taken {
-                        text("This palette name is already in use", role: .caption)
-                    } else if same {
-                        text("Choose different paper and ink colours", role: .caption)
-                    } else {
-                        text(
-                            "Everyone can use this palette. Only your pages change.",
-                            role: .caption,
-                            secondary: true,
+        if making_palette {
+            let taken = palette_taken(lib, palette_name)
+            let same = paper.lower() == ink.lower()
+            ui.ModalDialog(
+                title: "New palette",
+                open: true,
+                primary: "Create and use",
+                primary_enabled: palette_name.trim() != "" and not taken and not same,
+                secondary: "Cancel",
+            ) {
+                body: {
+                    stack(gap: .related) {
+                        ui.TextInput(
+                            bind: palette_name,
+                            placeholder: "Palette name",
+                            autofocus: true,
                         )
+                        type_sample(lib, "", "", paper, ink)
+                        ui.ToggleGroup(selected: palette_part, label: "Edit colour") {
+                            ui.Segment("Paper")
+                            ui.Segment("Ink")
+                            on change(i): set(palette_part, i)
+                        }
+                        if palette_part == 0 {
+                            ui.ColorPicker(bind: paper, label: "Paper", contrast_with: ink)
+                        } else {
+                            ui.ColorPicker(bind: ink, label: "Ink", contrast_with: paper)
+                        }
+                        if taken {
+                            text("This palette name is already in use", role: .caption)
+                        } else if same {
+                            text("Choose different paper and ink colours", role: .caption)
+                        } else {
+                            text(
+                                "Everyone can use this palette. Only your pages change.",
+                                role: .caption,
+                                secondary: true,
+                            )
+                        }
                     }
                 }
+                on act_primary: create_palette(lib, palette_name, paper, ink)
+                    .then(set(making_palette, false))
+                on act_secondary: set(making_palette, false)
+                on dismiss: set(making_palette, false)
             }
-            on act_primary: create_palette(lib, palette_name, paper, ink)
-                .then(set(making_palette, false))
-            on act_secondary: set(making_palette, false)
-            on dismiss: set(making_palette, false)
         }
     }
 }
@@ -3069,6 +3058,47 @@ template view reading_options(lib: Library) {
     }
 }
 
+template view layout_options(lib: Library) {
+    let mode = my_reading_mode(lib, invoker)
+    let margin = my_margin(lib, invoker)
+    row(gap: .related, align: .center, wrap: true) {
+        text("Layout")
+        spacer()
+        ui.MenuButton(
+            if mode == "paged" {
+                "One page"
+            } else if mode == "continuous" { "Scrolled" } else { "Two pages" },
+        ) {
+            for i in [0, 1, 2] {
+                ui.MenuItem(
+                    if i == 0 { "One page" } else if i == 1 { "Two pages" } else { "Scrolled" },
+                    checked: mode_index(mode) == i,
+                ) {
+                    on choose: set_reading_mode_index(lib, i)
+                }
+            }
+        }
+    }
+    row(gap: .related, align: .center, wrap: true) {
+        text("Margins")
+        spacer()
+        ui.MenuButton(
+            if margin == "narrow" {
+                "Narrow"
+            } else if margin == "wide" { "Wide" } else { "Medium" },
+        ) {
+            for i in [0, 1, 2] {
+                ui.MenuItem(
+                    if i == 0 { "Narrow" } else if i == 1 { "Medium" } else { "Wide" },
+                    checked: margin_index(margin) == i,
+                ) {
+                    on choose: set_margin_index(lib, i)
+                }
+            }
+        }
+    }
+}
+
 /// Typography, layout and colour are the same controls at every window size.
 view reader_settings_panel(
     lib: Library,
@@ -3085,7 +3115,6 @@ view reader_settings_panel(
         .some(f) => font_title(f),
         .none => font_family_title(my_face(lib, invoker)),
     }
-    let mode = my_reading_mode(lib, invoker)
     ui.ModalDialog(title: "Reading settings", open: show_settings, secondary: "Done") {
         on act_secondary: set(show_settings, false)
         on dismiss: set(show_settings, false)
@@ -3132,44 +3161,7 @@ view reader_settings_panel(
                     }
                 }
             }
-            row(gap: .related, align: .center, wrap: true) {
-                text("Layout")
-                spacer()
-                ui.MenuButton(
-                    if mode == "paged" {
-                        "One page"
-                    } else if mode == "continuous" { "Scrolled" } else { "Two pages" },
-                ) {
-                    for i in [0, 1, 2] {
-                        ui.MenuItem(
-                            if i == 0 {
-                                "One page"
-                            } else if i == 1 { "Two pages" } else { "Scrolled" },
-                            checked: mode_index(mode) == i,
-                        ) {
-                            on choose: set_reading_mode_index(lib, i)
-                        }
-                    }
-                }
-            }
-            row(gap: .related, align: .center, wrap: true) {
-                text("Margins")
-                spacer()
-                ui.MenuButton(
-                    if my_margin(lib, invoker) == "narrow" {
-                        "Narrow"
-                    } else if my_margin(lib, invoker) == "wide" { "Wide" } else { "Medium" },
-                ) {
-                    for i in [0, 1, 2] {
-                        ui.MenuItem(
-                            if i == 0 { "Narrow" } else if i == 1 { "Medium" } else { "Wide" },
-                            checked: margin_index(my_margin(lib, invoker)) == i,
-                        ) {
-                            on choose: set_margin_index(lib, i)
-                        }
-                    }
-                }
-            }
+            layout_options(lib)
             reading_options(lib)
             ui.Button("All settings", icon: .settings, role: .plain) {
                 on press: set(show_settings, false).then(open(lib, view: library_settings))

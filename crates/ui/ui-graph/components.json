@@ -10412,6 +10412,13 @@
           }
         },
         {
+          "name": "contrast_with",
+          "doc": "The other opaque colour of a text and background pair. When given, show their contrast while the person adjusts this colour.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "label",
           "doc": "Its spoken name.",
           "type": {

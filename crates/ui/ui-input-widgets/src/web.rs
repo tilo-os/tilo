@@ -73,7 +73,25 @@ impl WebRender for ColorPicker {
             }),
         );
         ctx.write_key_attr(out);
+        if let Some(label) = props.label.as_deref() {
+            let _ = write!(out, " aria-label=\"{}\"", escape(label));
+        }
         out.push('>');
+        if let Some(color) = tilo_ui::color::parse_hex(current.trim())
+            && let Some(label) = crate::color_picker::contrast_label(
+                color,
+                props
+                    .contrast_with
+                    .as_deref()
+                    .and_then(|hex| tilo_ui::color::parse_hex(hex.trim())),
+            )
+        {
+            let _ = write!(
+                out,
+                "<output aria-live=\"polite\">{}</output>",
+                escape(&label)
+            );
+        }
         out.push_str("</div>");
     }
 }
