@@ -372,7 +372,7 @@
     },
     {
       "id": "text-larger",
-      "said": "Make the text larger",
+      "said": "Enlarge the text to 200% and immediately close the sheet",
       "ops": [
         {
           "press_any": [
@@ -388,7 +388,7 @@
           ]
         },
         {
-          "key": "ArrowRight"
+          "key": "End"
         },
         {
           "press_any": [
@@ -411,6 +411,9 @@
         },
         {
           "wait_for": "Done"
+        },
+        {
+          "says": "200%"
         },
         {
           "window_frames": true

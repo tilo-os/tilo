@@ -2616,7 +2616,6 @@ template view type_sliders(lib: Library) {
         row(gap: .related, align: .center) {
             stack(min: 6rem, max: 6rem, gap: .none) {
                 text("Text size")
-                text("{(lib.text_size * 100.0).to_int()}%", role: .caption, secondary: true)
             }
             ui.Slider(
                 value: lib.text_size.clamp(0.8, 2.0),
@@ -2624,6 +2623,8 @@ template view type_sliders(lib: Library) {
                 min: 0.8,
                 max: 2.0,
                 step: 0.1,
+                shows_value: true,
+                percentage: true,
                 fill,
             ) {
                 on change(size): set_text_size(lib, size)
@@ -2632,7 +2633,6 @@ template view type_sliders(lib: Library) {
         row(gap: .related, align: .center) {
             stack(min: 6rem, max: 6rem, gap: .none) {
                 text("Line spacing")
-                text("{(lib.line_spacing * 100.0).to_int()}%", role: .caption, secondary: true)
             }
             ui.Slider(
                 value: lib.line_spacing.clamp(0.95, 1.6),
@@ -2640,6 +2640,8 @@ template view type_sliders(lib: Library) {
                 min: 0.95,
                 max: 1.6,
                 step: 0.05,
+                shows_value: true,
+                percentage: true,
                 fill,
             ) {
                 on change(spacing): set_line_spacing(lib, spacing)
