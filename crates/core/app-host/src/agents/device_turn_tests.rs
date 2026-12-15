@@ -405,14 +405,16 @@ async fn a_stopped_reply_keeps_what_came_and_says_it_was_stopped() {
     let wrote = message_written(&workspace, &person, "plan the launch");
     let started = tokio::time::timeout(
         std::time::Duration::from_secs(30),
-        agents.triggered(
-            &workspace,
-            SCOUT,
-            tilo_workspace_service::work::Where::of(&wrote)
-                .expect("a message is a change an agent answers"),
-            wrote,
-            person.clone(),
-            (invocation, stop),
+        Box::pin(
+            agents.triggered(
+                &workspace,
+                SCOUT,
+                tilo_workspace_service::work::Where::of(&wrote)
+                    .expect("a message is a change an agent answers"),
+                wrote,
+                person.clone(),
+                (invocation, stop),
+            ),
         ),
     )
     .await
@@ -449,14 +451,16 @@ async fn a_reply_that_breaks_off_keeps_what_came_and_says_why() {
     let wrote = message_written(&workspace, &person, "plan the launch");
     let started = tokio::time::timeout(
         std::time::Duration::from_secs(30),
-        agents.triggered(
-            &workspace,
-            SCOUT,
-            tilo_workspace_service::work::Where::of(&wrote)
-                .expect("a message is a change an agent answers"),
-            wrote,
-            person.clone(),
-            (invocation, Arc::default()),
+        Box::pin(
+            agents.triggered(
+                &workspace,
+                SCOUT,
+                tilo_workspace_service::work::Where::of(&wrote)
+                    .expect("a message is a change an agent answers"),
+                wrote,
+                person.clone(),
+                (invocation, Arc::default()),
+            ),
         ),
     )
     .await

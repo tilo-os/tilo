@@ -294,7 +294,7 @@ fn the_browser_delivers_each_agents_own_page_actor_and_verified_origin() {
     let read = tilo_actions::ActionAddress::new(page, "read_page_changes");
     let laptop = tilo_actions::InvokerDevice::certified([0x31; 32], "Laptop");
     for (id, name, device) in [
-        (1, "writer", Some(laptop.clone())),
+        (1, "writer", Some(laptop)),
         (2, "reviewer", None),
         (3, "writer", None),
     ] {
@@ -326,19 +326,17 @@ fn the_browser_delivers_each_agents_own_page_actor_and_verified_origin() {
     }
 }
 
-#[test]
-fn only_the_approved_page_question_reaches_the_engine_on_the_agents_call() {
-    use tilo_actions::remote::asked::{Approval, RecordRef};
-    use tilo_actions::remote::{
-        InvocationReceipt, InvokeArgument, ReceiptStatus, RemoteActionMessage,
-    };
-    use tilolang_process::page_prompts::{Answered, PagePrompts};
-    let (app, bundle) = shipped(&shipped_dir().join("browser"));
-    let (mut host, mut window, sent, inbox, route) = running_with(ADA, &app, bundle, Rc::default());
-    settle(&mut host, &mut window);
-    let page = sole_hosted(&host).instance().page_resource().unwrap();
-    let workspace = route.cluster_id.to_string();
-    let mut prompts = PagePrompts::default();
+/// Raise the departure through the window's own prompt handling and keep
+/// the exact invocation that now waits for its person's answer.
+fn held_departure(
+    host: &TilolangProcess,
+    prompts: &mut tilolang_process::page_prompts::PagePrompts,
+    workspace: &str,
+    app: &str,
+    page: &str,
+) -> tilo_actions::remote::InvokeRequest {
+    use tilo_actions::remote::{InvocationReceipt, ReceiptStatus, RemoteActionMessage};
+    use tilolang_process::page_prompts::Answered;
     let mut raised = Vec::new();
     let question = serde_json::json!({
         "raised":"departure", "id":42, "facts":{
@@ -347,19 +345,21 @@ fn only_the_approved_page_question_reaches_the_engine_on_the_agents_call() {
     });
     assert!(prompts.take(
         question.to_string().as_bytes(),
-        (&workspace, &app, Some(&page)),
+        (workspace, app, Some(page)),
         |request| {
             raised.push(request);
             true
         },
         |_| panic!("the question was raised"),
     ));
-    let [
-        CollabRequest::RemoteAction {
-            message: RemoteActionMessage::Invoke(request),
-            ..
-        },
-    ] = raised.as_slice()
+    let Ok(
+        [
+            CollabRequest::RemoteAction {
+                message: RemoteActionMessage::Invoke(request),
+                ..
+            },
+        ],
+    ) = <[_; 1]>::try_from(raised)
     else {
         panic!("the page asks once");
     };
@@ -368,7 +368,7 @@ fn only_the_approved_page_question_reaches_the_engine_on_the_agents_call() {
     assert_eq!(address.resource, page);
     assert_eq!(address.action, "let_leave");
     assert!(
-        sole_hosted(&host)
+        sole_hosted(host)
             .published()
             .iter()
             .any(|offered| &offered.address == address)
@@ -381,6 +381,21 @@ fn only_the_approved_page_question_reaches_the_engine_on_the_agents_call() {
     assert!(
         matches!(prompts.answered(&waiting), Some(Answered::Goes(id)) if id == request.invocation)
     );
+    request
+}
+
+#[test]
+fn only_the_approved_page_question_reaches_the_engine_on_the_agents_call() {
+    use tilo_actions::remote::InvokeArgument;
+    use tilo_actions::remote::asked::{Approval, RecordRef};
+    use tilolang_process::page_prompts::PagePrompts;
+    let (app, bundle) = shipped(&shipped_dir().join("browser"));
+    let (mut host, mut window, sent, inbox, route) = running_with(ADA, &app, bundle, Rc::default());
+    settle(&mut host, &mut window);
+    let page = sole_hosted(&host).instance().page_resource().unwrap();
+    let workspace = route.cluster_id.to_string();
+    let mut prompts = PagePrompts::default();
+    let request = held_departure(&host, &mut prompts, &workspace, &app, &page);
     // The person can leave the question open over several turns. Approval is carried
     // on the named call's actual delivery alone, in the broker's typed argument slot.
     for _ in 0..3 {

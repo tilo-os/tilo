@@ -57,7 +57,11 @@ impl AppBrokerState {
         // Never trust an envelope's invoker: the host sets it.
         // A direct person may have sent no context to carry their device.
         let context = invoker::host_set_invoker(
-            context.or_else(|| page_origin.as_ref().map(|_| Default::default())),
+            context.or_else(|| {
+                page_origin
+                    .as_ref()
+                    .map(|_| tilo_actions::ActionContext::default())
+            }),
             original_request,
             actor,
             caller,

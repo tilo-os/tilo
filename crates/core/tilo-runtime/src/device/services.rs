@@ -8302,6 +8302,8 @@ impl RuntimeActionProvider {
         policy_time: &tilo_app_host::policy_clock::PolicyTime,
         peer: Option<&Caller>,
     ) -> io::Result<(Self, Caller)> {
+        use tilo_app_host::collab_broker::AgentsPerson;
+
         let (copies, named, cert) = (
             self.workspaces.copies().clone(),
             workspace.to_owned(),
@@ -8326,7 +8328,6 @@ impl RuntimeActionProvider {
         // its evidence: what a host action the run reaches is owned by and decided as, never
         // this device. An agent's key is the agent the workspace's record lists, acting for its
         // person, each call signed by the key its client holds.
-        use tilo_app_host::collab_broker::AgentsPerson;
         let provider = match (peer, caller.acting().agent_id()) {
             (peer, Some(agent)) => self.broker.certified_agent_run(
                 &caller,

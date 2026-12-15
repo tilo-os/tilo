@@ -264,6 +264,7 @@ fn revoke_records(tree: &crate::test_support::WorkspaceTreeHandle) {
                 tilo_action_policy::Grantee::person("owner"),
             ));
         }
+        drop(held);
     }
     tilo_identity::policy_change::announce();
 }
@@ -274,7 +275,10 @@ fn record_disclosure_checks_live_directory_rows_and_containers_individually() {
     use tilo_action_policy::agent_answers::{self, AnswerScope};
     use tilo_actions::remote::Caller;
     let (tree, workspace) = catalogue_tree();
-    let state = AppBrokerState::test_state_only(Some(tree.authority()), Default::default());
+    let state = AppBrokerState::test_state_only(
+        Some(tree.authority()),
+        crate::services::ProcessServices::default(),
+    );
     let owner = Caller::local_person("owner").in_workspace(&workspace);
     let listed = |caller: &Caller| {
         let page = runtime_collab::ActionDirectoryPage {

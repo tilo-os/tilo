@@ -179,14 +179,16 @@ async fn a_moderation_turns_caller_carries_the_saver_and_the_author() {
         .scripted(model);
     let started = tokio::time::timeout(
         Duration::from_secs(30),
-        agents.triggered(
-            &workspace,
-            SCOUT,
-            tilo_workspace_service::work::Where::of(&event)
-                .expect("a message is a change an agent answers"),
-            event,
-            moderator.clone(),
-            (tilo_actions::InvocationId::new(), Arc::default()),
+        Box::pin(
+            agents.triggered(
+                &workspace,
+                SCOUT,
+                tilo_workspace_service::work::Where::of(&event)
+                    .expect("a message is a change an agent answers"),
+                event,
+                moderator.clone(),
+                (tilo_actions::InvocationId::new(), Arc::default()),
+            ),
         ),
     )
     .await

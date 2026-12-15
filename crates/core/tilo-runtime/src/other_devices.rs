@@ -180,7 +180,7 @@ impl OtherDevices {
     }
 
     /// A device that joined by ticket has just the one retained agent grant.
-    /// The grant is checked against this device's login key again by AgentSigner.
+    /// The grant is checked against this device's login key again by `AgentSigner`.
     fn login_agent(&self, workspace: &str) -> Result<String, String> {
         use tilo_device_identity::login;
         let place = login::Place::here(tilo_api::calls::device_keys())
