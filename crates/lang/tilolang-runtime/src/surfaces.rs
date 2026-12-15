@@ -450,8 +450,8 @@ impl Core {
         keys: &mut Vec<String>,
     ) -> Result<(), RuntimeError> {
         for value in self.events(at)?.into_values() {
-            if let Value::Action(run) = value {
-                out.push(run.action);
+            if let Some(id) = command_id(&value) {
+                out.push(id.to_owned());
             }
         }
         let key = self.props(at)?.remove("key");
@@ -1684,13 +1684,26 @@ fn same_key(one: &str, other: &str) -> bool {
 
 /// Whether a control's event `run` applies the action `id`, first of a `.then` if it is one.
 fn runs(run: &Value, id: &str) -> bool {
-    match run {
-        Value::Action(then) if then.action == crate::value::THEN_ACTION => {
-            then.args.first().is_some_and(|first| runs(first, id))
+    command_id(run) == Some(id)
+}
+
+/// A file chooser supplies the missing argument to the command the view
+/// already placed. Its cancellation handler is a separate command.
+fn command_id(mut value: &Value) -> Option<&str> {
+    use crate::host_ui::{CHOOSE_ACTION, CHOOSE_EDITING_ACTION, CHOOSE_FOLDER_ACTION, SAVE_ACTION};
+    while let Value::Action(run) = value {
+        match run.action.as_str() {
+            crate::value::THEN_ACTION
+            | CHOOSE_ACTION
+            | CHOOSE_EDITING_ACTION
+            | CHOOSE_FOLDER_ACTION
+            | SAVE_ACTION => {
+                value = run.args.first()?;
+            }
+            id => return Some(id),
         }
-        Value::Action(run) => run.action == id,
-        _ => false,
     }
+    None
 }
 
 fn opt_text(action: &Value, at: usize) -> Option<&str> {

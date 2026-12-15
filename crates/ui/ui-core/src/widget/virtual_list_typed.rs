@@ -671,6 +671,15 @@ impl<M: ListModel + 'static> VirtualList<M> {
         Some(self.rows.key_at_point(point)?.typed())
     }
 
+    /// Pointer menus target the hit cell. Keyboard menus follow focus into
+    /// controls inside a row as well as the list's own keyboard selection.
+    pub(crate) fn menu_key(&self, at: Option<Point>) -> Option<M::Key> {
+        match at {
+            Some(point) => self.key_at_point(point),
+            None => self.rows.focused_row_key().map(|key| key.typed()),
+        }
+    }
+
     #[must_use]
     pub fn open_row(&self) -> Option<&M::Key> {
         self.rows.open_row()?.get()

@@ -1927,7 +1927,7 @@ fn near(window: (f64, f64), top: f64, bottom: f64) -> bool {
 // room for six lines of body type across. Keep the usual scale elsewhere.
 fn grid_columns(width: f64, extent: f64, gap: f64, size: MediaSize) -> usize {
     let count = card_columns(width, extent, gap);
-    if size == MediaSize::Small && count == 1 && width >= extent * 1.5 + gap {
+    if size == MediaSize::Small && count == 1 && width >= extent * 1.3 + gap {
         2
     } else {
         count

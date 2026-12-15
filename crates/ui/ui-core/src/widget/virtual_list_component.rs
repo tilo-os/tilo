@@ -1776,12 +1776,7 @@ fn menu_row_key(
     let list = list
         .as_any()
         .and_then(|list| list.downcast_ref::<VirtualList<DescribedRows>>())?;
-    let key = match at {
-        Some(point) => list.key_at_point(point),
-        None => list
-            .focused_row_key()
-            .and_then(|key| key.get::<String>().cloned()),
-    }?;
+    let key = list.menu_key(at)?;
     Some((list, key))
 }
 

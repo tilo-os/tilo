@@ -360,10 +360,7 @@ impl Described for MediaGrid {
                     else {
                         return Vec::new();
                     };
-                    let key = match at {
-                        Some(point) => list.key_at_point(point),
-                        None => list.focused_key().cloned(),
-                    };
+                    let key = list.menu_key(at);
                     key.map_or_else(Vec::new, |key| {
                         crate::widget::attached::menu_entries(list.model().menu(&key))
                     })

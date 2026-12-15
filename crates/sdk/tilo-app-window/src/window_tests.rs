@@ -7249,6 +7249,38 @@ fn shell_showing(body: UiNode) -> UiNode {
     shell
 }
 
+#[test]
+fn a_sheet_beside_the_shell_shows_initial_and_updated_field_values() {
+    let mut tree = UiNode::empty("fragment", "root");
+    tree.children
+        .push(shell_showing(UiNode::empty("stack", "page")));
+    tree.children.push(connection_sheet(
+        true,
+        vec![named_field("name", "Connection name")],
+    ));
+    let name = |value: &str| ToUi::Bound {
+        level: Level::Root,
+        key: "name".to_owned(),
+        value: Value::text(value),
+        acked: 0,
+    };
+    let (mut app, mut harness) = drawn(&[
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree,
+            front: None,
+            capture_protected: false,
+        },
+        name("Studio"),
+    ]);
+    assert_eq!(field_text(&harness, "Connection name"), "Studio");
+    send(&mut app, &[name("Garden")]);
+    assert!(window_of(&mut harness).receive());
+    let _ = harness.poll_frame();
+    assert_eq!(field_text(&harness, "Connection name"), "Garden");
+}
+
 /// The sheet's card as the window drew it.
 fn sheet_card(harness: &ui::headless::Driver) -> ui::kurbo::Rect {
     let composition = harness.composition();

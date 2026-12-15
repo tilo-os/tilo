@@ -502,6 +502,8 @@ pub struct ContextMenuArea {
     runs: Vec<Option<Rc<dyn Fn()>>>,
     /// What each entry presses, in step with `runs`.
     presses: Vec<tilo_ui_base::widget::Press>,
+    // Menu entries are made on demand, after the window attached its controls.
+    domain: tilo_ui_base::control_domain::WeakControlDomain,
     /// The actions the widget under the pointer offers as its own, in step with `runs`: an entry
     /// that is one of them runs on the widget it was opened over.
     own: Vec<Option<OwnChoice>>,
@@ -574,6 +576,7 @@ impl ContextMenuArea {
             opening: None,
             runs: Vec::new(),
             presses: Vec::new(),
+            domain: Default::default(),
             own: Vec::new(),
             cursor: Point::ZERO,
             moved: None,
@@ -727,6 +730,13 @@ impl ContextMenuArea {
             return false;
         }
         menu.focus_first_action();
+        if let Some(domain) = self.domain.upgrade() {
+            let attachment = tilo_ui_base::control_domain::DomainAttachment::Dynamic;
+            for press in &self.presses {
+                press.attach(&domain, attachment);
+            }
+            tilo_ui_base::widget::controls::attach_controls(&mut menu, &domain, attachment);
+        }
         self.menu = menu;
         true
     }
@@ -1315,6 +1325,7 @@ impl tilo_ui_base::widget::controls::ActionControls for ContextMenuArea {
         domain: &tilo_ui_base::ControlDomain,
         attachment: tilo_ui_base::control_domain::DomainAttachment,
     ) {
+        self.domain = domain.downgrade();
         tilo_ui_base::widget::controls::attach_controls(&mut *self.content, domain, attachment);
         for press in &self.presses {
             press.attach(domain, attachment);
@@ -1436,6 +1447,29 @@ mod tests {
         assert_eq!(area.menu().hovered(), Some(1));
         tilo_ui_controls::testing::dispatch(&mut area, &named_key(NamedKey::Enter));
         assert_eq!(chosen_action(&mut area).as_deref(), Some("action-2"));
+    }
+
+    #[test]
+    fn commands_created_on_open_reach_the_window_after_the_menu_closes() {
+        let domain = tilo_ui_base::ControlDomain::outer();
+        let mut area = ContextMenuArea::new(Box::new(Spacer::fixed(40.0)), |_| {
+            vec![MenuEntry::bound(
+                "Favorite",
+                tilo_ui_controls::testing::bound_press("test:menu", "favorite"),
+            )]
+        });
+        tilo_ui_base::widget::controls::attach_controls(
+            &mut area,
+            &domain,
+            tilo_ui_base::control_domain::DomainAttachment::Initial,
+        );
+        for _ in 0..2 {
+            assert!(area.open_at(Point::new(5.0, 5.0), true));
+            area.choose(0);
+            let sent = domain.drain_live();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0].invocation.address.action, "favorite");
+        }
     }
 
     #[test]

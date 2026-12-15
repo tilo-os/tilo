@@ -2708,7 +2708,12 @@ impl AppWindow {
     fn refresh_bound(&self) {
         if let Some(built) = &self.built {
             let reconciler = self.reconciler.borrow();
-            show_bound(built, "", &self.bound.borrow(), &reconciler);
+            let bound = self.bound.borrow();
+            // The shell and its sibling surfaces share the reconciler. Dialogs
+            // and sheets receive initial values and remote edits just like pages.
+            for tree in std::iter::once(built).chain(&self.built_beside) {
+                show_bound(tree, "", &bound, &reconciler);
+            }
         }
         for rows in self.rows.borrow().values() {
             rows.borrow_mut().refresh_bound();

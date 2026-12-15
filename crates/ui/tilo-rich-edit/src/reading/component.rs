@@ -717,6 +717,67 @@ impl Reading {
         (f64::from(laid.layout.total_height) - self.content_rect().height()).max(0.0)
     }
 
+    /// Expose the same lines as the painter, including the second column of a
+    /// spread. A block crossing the gutter has a separate target on each page.
+    fn visible_blocks<'a>(&self, laid: &'a Laid) -> impl Iterator<Item = (&'a LaidBlock, Rect)> {
+        let content = self.text_rect(laid);
+        let first = self.first_page();
+        let columns = if self.mode == ReadingMode::TwoUp {
+            2
+        } else {
+            1
+        };
+        let offset = self.offset(laid);
+        laid.layout
+            .pages
+            .iter()
+            .enumerate()
+            .skip(first)
+            .take(columns)
+            .flat_map(move |(page, top)| {
+                let origin = content.y0 - f64::from(top + offset);
+                let left = if page == first {
+                    content.x0
+                } else {
+                    content.center().x + 24.0
+                };
+                let end = laid
+                    .layout
+                    .pages
+                    .get(page + 1)
+                    .copied()
+                    .unwrap_or(f32::INFINITY);
+                laid.layout.blocks.iter().filter_map(move |block| {
+                    if block.bottom <= top + offset
+                        || block.top >= end
+                        || block.text.trim().is_empty()
+                    {
+                        return None;
+                    }
+                    let x = left + f64::from(block.indent);
+                    let mut bounds: Option<Rect> = None;
+                    for line in &block.lines {
+                        let y = origin + f64::from(line.y);
+                        let bottom = y + f64::from(block.line_height);
+                        if line.y < *top || line.y >= end || y >= content.y1 || bottom <= content.y0
+                        {
+                            continue;
+                        }
+                        for run in &line.runs {
+                            let rect = Rect::new(
+                                x + f64::from(run.x),
+                                y,
+                                x + f64::from(run.x + run.width),
+                                bottom,
+                            );
+                            bounds = Some(bounds.map_or(rect, |prior| prior.union(rect)));
+                        }
+                    }
+                    bounds.map(|rect| (block, rect.intersect(content)))
+                })
+            })
+    }
+
     fn offset(&self, laid: &Laid) -> f32 {
         if self.mode == ReadingMode::Continuous {
             tilo_ui_base::num::f32_of_f64(self.scroll_extent(laid) * self.place.clamp(0.0, 1.0))
@@ -1398,41 +1459,23 @@ impl Widget for Reading {
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         let laid = self.laid.as_ref()?;
-        let start = laid
-            .layout
-            .pages
-            .get(self.first_page())
-            .copied()
-            .unwrap_or(0.0);
-        let end = laid
-            .layout
-            .pages
-            .get(self.first_page() + 1)
-            .copied()
-            .unwrap_or(laid.layout.total_height);
-        let shown: Vec<&LaidBlock> = laid
-            .layout
-            .blocks
-            .iter()
-            .filter(|block: &&LaidBlock| {
-                block.top + (block.bottom - block.top) > start && block.top < end
-            })
-            .collect();
-        let words: Vec<&str> = shown.iter().map(|block| block.text.as_str()).collect();
+        let shown: Vec<_> = self.visible_blocks(laid).collect();
+        let words: Vec<&str> = shown.iter().map(|(block, _)| block.text.as_str()).collect();
         // The page reads as a document of its paragraphs, each a line a reader meets in order,
         // as the page sets them.
         let mut node = tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Document)
             .with_name(words.join("\n"));
         node.children = shown
             .iter()
-            .filter(|block| !block.text.trim().is_empty())
-            .map(|block| {
+            .map(|(block, bounds)| {
                 let role = match block.kind {
                     LayoutKind::Heading => tilo_ui_base::a11y::Role::Heading { level: block.level },
                     LayoutKind::Separator => tilo_ui_base::a11y::Role::StaticText,
                     _ => tilo_ui_base::a11y::Role::Paragraph,
                 };
-                tilo_ui_base::a11y::AccessNode::new(role).with_name(block.text.clone())
+                tilo_ui_base::a11y::AccessNode::new(role)
+                    .with_name(block.text.clone())
+                    .with_bounds(*bounds)
             })
             .collect();
         Some(node)
@@ -1443,30 +1486,9 @@ impl Widget for Reading {
     /// on. [`Self::accessibility`] lists the blocks in this same order.
     fn synthetic_accessibility_rect(&self, path: &[usize]) -> Option<vello::kurbo::Rect> {
         let laid = self.laid.as_ref()?;
-        let start = laid
-            .layout
-            .pages
-            .get(self.first_page())
-            .copied()
-            .unwrap_or(0.0);
-        let end = laid
-            .layout
-            .pages
-            .get(self.first_page() + 1)
-            .copied()
-            .unwrap_or(laid.layout.total_height);
-        let block = laid
-            .layout
-            .blocks
-            .iter()
-            .filter(|block| block.top + (block.bottom - block.top) > start && block.top < end)
-            .filter(|block| !block.text.trim().is_empty())
-            .nth(*path.first()?)?;
-        let offset = self.offset(laid);
-        let content = self.content_rect();
-        let top = content.y0 + f64::from(block.top - offset);
-        let bottom = content.y0 + f64::from(block.bottom - offset);
-        Some(vello::kurbo::Rect::new(content.x0, top, content.x1, bottom))
+        self.visible_blocks(laid)
+            .nth(*path.first()?)
+            .map(|(_, rect)| rect)
     }
 }
 
@@ -1887,6 +1909,16 @@ mod tests {
         lay_out(&mut reading, 480.0, 320.0).expect("the page lays out");
         let node = reading.accessibility().expect("a page reads as a document");
         assert_eq!(node.children.len(), 2);
+        for index in 0..2 {
+            let rect = reading
+                .synthetic_accessibility_rect(&[index])
+                .expect("visible text");
+            assert!(
+                reading
+                    .word_at((rect.x0 + 4.0, rect.center().y).into())
+                    .is_some()
+            );
+        }
         assert_eq!(
             node.children[0].role,
             tilo_ui_base::a11y::Role::Heading { level: 2 },

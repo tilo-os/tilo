@@ -470,7 +470,8 @@ d-o2c5xprv = Treffer gesagt
 
 d-shnvpmub = Fortschritt von
     .w-finished = Fertig
-    .w-chapter-of = Kapitel { $ch } von { $total } · { $pct }%
+    .w-chapter-of = Kapitel { $ch } von { $total }
+    .w-unread = Ungelesen
 
 d-oxaurbg7 = Autor von
     .w-unknown-author = Unbekannter Autor
@@ -486,18 +487,49 @@ d-f2pjguwz = Farbschema löschen~present
 d-yseykhty = Bibliothek
     .w-books = Bücher
     .w-add-a-book = Buch hinzufügen
-    .w-what-the-library-shows = Was die Bibliothek zeigt
-    .w-shelf = Regal
     .w-settings = Einstellungen
-    .w-found-online = Online gefunden
     .w-no-books-yet = Noch keine Bücher
-    .w-open-an-epub-file-and-it = Öffne eine EPUB-Datei; sie steht dann hier und merkt sich deine Stelle beim Lesen.
     .w-added-last = Zuletzt hinzugefügt
     .w-last-read = Zuletzt gelesen
     .w-by-author = Nach Autor
     .w-by-title = Nach Titel
     .w-hide-finished = Beendete ausblenden
     .w-sort = Sortieren
+    .w-favorites = Favoriten
+    .w-reading = In Arbeit
+    .w-finished = Gelesen
+    .w-all-books = Alle Bücher
+    .w-library = Bibliothek
+    .w-find-books-online = Bücher online suchen
+    .w-add-an-epub-to-start-reading = Füge ein EPUB hinzu und lies los. Bücher merkt sich deine Leseposition.
+    .w-delete-collection = Sammlung löschen…
+    .w-show-covers = Cover anzeigen
+    .w-show-list = Liste anzeigen
+    .w-no-matching-books = Keine passenden Bücher
+    .w-show-all-books = Alle Bücher anzeigen
+    .w-read = Lesen
+    .w-book-details = Buchdetails
+    .w-favorite = Favorit
+    .w-collections = Sammlungen…
+    .w-remove-from-library = Aus der Bibliothek entfernen…
+    .w-save = Speichern
+    .w-cancel = Abbrechen
+    .w-title = Titel
+    .w-author = Autor
+    .w-subject = Thema
+    .w-language-as-en-or-de = Sprache, z. B. „de“ oder „en“
+    .w-choose-a-cover = Cover auswählen
+    .w-remove-cover = Cover entfernen
+    .w-collections-2 = Sammlungen
+    .w-done = Fertig
+    .w-new-collection = Neue Sammlung
+    .w-add = Hinzufügen
+    .w-remove = „{ $title }“ entfernen?
+    .w-this-removes-the-book-reading-progress = Dadurch werden das Buch, der Lesefortschritt und die Anmerkungen für alle in dieser Bibliothek entfernt. Die Originaldatei bleibt erhalten.
+    .w-remove-2 = Entfernen
+    .w-delete = „{ $name }“ löschen?
+    .w-all-books-stay-in-the-library = Alle Bücher bleiben in der Bibliothek.
+    .w-delete-2 = Löschen
 
 d-cmr5ibgv = Leseeinstellungen
     .w-reading-settings = Leseeinstellungen
@@ -555,7 +587,7 @@ d-tntic6tx = Buchseite
     .w-subject = Thema
     .w-language-as-en-or-de = Sprache, als `en` oder `de`
     .w-choose-a-cover = Cover wählen
-    .w-take-the-cover-off = Cover abnehmen
+    .w-remove-cover = Cover entfernen
     .w-contents = Inhalt
     .w-justified-paragraphs = Absätze im Blocksatz
     .w-reading-settings = Leseeinstellungen
@@ -568,7 +600,7 @@ d-tntic6tx = Buchseite
     .w-write-a-note-on-the-passage = Schreib eine Notiz zu dieser Stelle
     .w-save-note = Notiz speichern
     .w-previous = Zurück
-    .w-page-of-ch = Seite { $value } von { $pages } · Kap. { $value2 }/{ $total_chapters } · { $book_pct }%
+    .w-page-of = Seite { $value } von { $pages }
     .w-next = Weiter
     .w-one-page = Eine Seite
     .w-two-pages = Zwei Seiten
@@ -597,7 +629,7 @@ d-tntic6tx = Buchseite
     .w-already-at-the-beginning-of-the = Bereits am Anfang des Buches
     .w-already-at-the-end-of-the = Bereits am Ende des Buches
     .w-previous-chapter = Vorheriges Kapitel
-    .w-chapter-of = Kapitel { $value } von { $total_chapters } · { $book_pct }%
+    .w-chapter-of = Kapitel { $value } von { $total_chapters }
     .w-next-chapter = Nächstes Kapitel
     .w-chapter = Kapitel { $value }
     .w-comment = Kommentieren
@@ -819,3 +851,41 @@ d-mdv7i2qx-index = Index
 
 d-7eewzssh = Seitenränder setzen~present
 d-q33bgrfq = Leselayout setzen~present
+
+d-7bcvumwe = Favoriten
+
+d-4sdasjae = Gruppen
+
+d-defhqkyd-filter-favorites = Favoriten
+
+d-defhqkyd-filter-groups = Gruppen
+
+d-ks4nh5bo = Sammlungen
+
+d-6bh3e4qf = Buchsammlung
+    .doc = Eine gemeinsame Sammlung behält beim Umbenennen ihre Identität.
+    .noun = { $count ->
+        [one] Buchsammlung
+       *[other] Buchsammlungen
+    }
+
+d-q47uflqz = Name
+
+d-zekt47vz = Favoritenstatus ändern
+    .did = Favoriten geändert
+
+d-z5xoivcb = Buch zur Sammlung hinzufügen
+    .did = Buch zu einer Sammlung hinzugefügt
+    .w-a-collection-needs-a-name = Eine Sammlung braucht einen Namen
+
+d-z5xoivcb-name = Name
+
+d-rye3jtgy = Sammlungszugehörigkeit ändern
+    .did = Sammlungen des Buches geändert
+
+d-rye3jtgy-g = Sammlung
+
+d-vg7xy6wb = Sammlung löschen
+    .did = Sammlung gelöscht
+
+d-vtptx4ql = Buch zur Sammlung hinzufügen

@@ -3404,17 +3404,18 @@ class Walk:
                 blocks = sorted(
                     (target for target in listed
                      if target.get("rect") and target.get("name")
-                     and "\n" not in target["name"]
+                     and target["name"] in area["name"].splitlines()
                      and target["rect"][0] >= ax - 1.0
                      and target["rect"][1] >= ay - 1.0
                      and target["rect"][1] + target["rect"][3] <= ay + ah + 1.0),
                     key=lambda target: target["rect"][1],
                 )
             if blocks:
-                def line(at):
+                def line(at, end=False):
                     bx, by, bw, bh = blocks[min(max(int(at), 1), len(blocks)) - 1]["rect"]
-                    return [bx + min(8.0, bw / 2.0), by + bh / 2.0]
-                start, end = line(first), line(last)
+                    dx = min(150.0, bw * 0.75) if end else min(8.0, bw * 0.15)
+                    return [bx + dx, by + bh / 2.0]
+                start, end = line(first), line(last, end=True)
             else:
                 start = [left, y + 156.0 + float(first) * 26.0]
                 end = [left + min(360.0, w - side - 80.0), y + 156.0 + float(last) * 26.0]
