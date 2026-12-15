@@ -952,6 +952,11 @@ tilo_test_env::scenario! {
             "the identity this computer already holds is not asked for again"
         );
         assert!(!backup.page().identity_ready_page);
+        drop(backup);
+        assert_eq!(device.step(), Some(Stage::IdentityReady));
+        let restarted = device.restarted(directory.path());
+        assert_eq!(restarted.page().step(), Step::Backup);
+        assert!(!restarted.page().identity_ready_page);
     }
 
     phase recovery_never_resumes_a_step_that_assumes_the_identity_signs;

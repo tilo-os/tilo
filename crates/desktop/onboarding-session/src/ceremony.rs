@@ -848,7 +848,9 @@ impl Ceremony {
         else {
             return;
         };
-        let (stage, unreadable) = match progress::recorded(&paths) {
+        let recorded = progress::recorded(&paths);
+        let first_backup = self.after_sign_in && recorded.is_none();
+        let (stage, unreadable) = match recorded {
             // A person a sign-in has just taken up has no step: their identity is here, so setup
             // offers its backup and the tour rather than asking for an identity this computer
             // already holds.
@@ -865,6 +867,12 @@ impl Ceremony {
             Ok(identity) => {
                 self.joined_device = self.read_joined_device(&identity);
                 self.flow.resume_created(identity);
+                // The founding link is consumed on this boot. If sign-in happened before
+                // the settings service could save a step, keep it now so a power loss on
+                // the backup screen resumes here without that one-use link.
+                if first_backup {
+                    self.record(Some(stage));
+                }
                 self.identity_ready_page = matches!(
                     stage,
                     Stage::ReadyToEnter
