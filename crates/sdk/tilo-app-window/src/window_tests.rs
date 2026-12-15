@@ -2131,10 +2131,7 @@ fn plain_page() -> Vec<ToUi> {
 #[test]
 fn back_reaches_the_root_view_until_a_document_is_opened_over_it() {
     tilo_ui_base::i18n::I18nManager::init("en-US");
-    let mut page = plain_page();
-    let ToUi::Open { tree, .. } = &mut page[0] else {
-        unreachable!()
-    };
+    let mut tree = UiNode::empty(&kind("NavShell"), "shell");
     tree.props.insert("title".to_owned(), Value::text("Books"));
     tree.props
         .insert("can_go_back".to_owned(), Value::Bool(true));
@@ -2144,7 +2141,13 @@ fn back_reaches_the_root_view_until_a_document_is_opened_over_it() {
     body.props.insert("name".to_owned(), Value::text("content"));
     body.children.push(UiNode::empty("ui.Scroll", "scroll"));
     tree.children.push(body);
-    let (mut app, mut harness) = drawn(&page);
+    let (mut app, mut harness) = drawn(&[ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree,
+        front: None,
+        capture_protected: false,
+    }]);
     let messages = press_named(&mut app, &mut harness, "Back");
     assert!(messages.iter().any(|message| matches!(
         message, ToApp::Fire { level: Level::Root, key, event, .. }
