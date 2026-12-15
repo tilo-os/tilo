@@ -784,8 +784,9 @@ run 'tilolang check --write-ids <dir>' on each and commit again"
       for c in "${tl_candidates[@]}"; do
         # The package's own directory is the staged copy; the packages it reads and the tracked
         # locks it is compared with are the tree's: `--checkout` names it, since the copy is
-        # outside it.
-        if tl_lock_out=$(cd "$tl_lock_dir" && "$c" check --write-ids "$d" --path "$root/apps/tl" --checkout "$root" 2>&1); then
+        # outside it. The index is the one this hook stages from, as every other staged step
+        # here takes it, never the one git hands a hook.
+        if tl_lock_out=$(cd "$tl_lock_dir" && GIT_INDEX_FILE="$full_index" "$c" check --write-ids "$d" --path "$root/apps/tl" --checkout "$root" 2>&1); then
           tl_lock_why=""
           break
         fi

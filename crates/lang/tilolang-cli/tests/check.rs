@@ -84,7 +84,7 @@ fn a_copied_lock_is_refused_at_the_draw_point() {
     let (passed, said) = check(&again, true);
     assert!(!passed, "the two apps share ids:\n{said}");
     assert!(said.contains("so.tilo.again"), "{said}");
-    assert!(said.contains("so.tilo.lang.counter"), "{said}");
+    assert!(said.contains("apps/tl/counter"), "{said}");
     let held: Vec<String> = tilolang::IdsLock::parse(&before)
         .unwrap()
         .entries()
@@ -108,14 +108,14 @@ fn a_copied_lock_is_refused_at_the_draw_point() {
 
     let (passed, said) = check(&again, false);
     assert!(
-        !passed && said.contains("so.tilo.lang.counter"),
+        !passed && said.contains("apps/tl/counter"),
         "a plain check refuses the copy too:\n{said}"
     );
     // Seen from the other side: the copy is in `examples/apps`, so checking the app it copies
     // reads it, and the example is another app's lock.
     let (passed, said) = check(&counter, false);
     assert!(
-        !passed && said.contains("so.tilo.again"),
+        !passed && said.contains("examples/apps/again"),
         "an example's lock is read when another app is checked:\n{said}"
     );
 
@@ -200,7 +200,7 @@ fn a_staged_package_is_compared_with_the_checkout_the_hook_names() {
         !output.status.success(),
         "the staged copy shares the counter's ids:\n{said}"
     );
-    assert!(said.contains("so.tilo.lang.counter"), "{said}");
+    assert!(said.contains("apps/tl/counter"), "{said}");
     assert!(
         said.contains("a copy: delete it whole"),
         "the staged lock is a copy:\n{said}"
@@ -209,6 +209,24 @@ fn a_staged_package_is_compared_with_the_checkout_the_hook_names() {
         std::fs::read_to_string(staged_dir.join("app.ids")).unwrap(),
         std::fs::read_to_string(copied.join("app.ids")).unwrap(),
         "a refusal writes nothing"
+    );
+    // The locks compared are the index's, not the working tree's: a lock deleted from the working
+    // tree but not staged is still in the commit, and so still what the copy is compared with.
+    std::fs::remove_dir_all(&counter).unwrap();
+    let unlinked = Command::new(env!("CARGO_BIN_EXE_tilolang"))
+        .args(["check", "--write-ids"])
+        .arg(&staged_dir)
+        .arg("--path")
+        .arg(tree.join("apps/tl"))
+        .arg("--checkout")
+        .arg(&tree)
+        .current_dir(&staged)
+        .output_locked()
+        .unwrap();
+    let said = String::from_utf8_lossy(&unlinked.stderr);
+    assert!(
+        !unlinked.status.success() && said.contains("apps/tl/counter"),
+        "a lock the working tree dropped is still in the index:\n{said}"
     );
     // A checkout named below its top narrows nothing.
     let below = Command::new(env!("CARGO_BIN_EXE_tilolang"))
@@ -226,11 +244,10 @@ fn a_staged_package_is_compared_with_the_checkout_the_hook_names() {
     );
 }
 
-/// A check that cannot list the checkout refuses to write an id it could not compare; a check
-/// that writes nothing still checks. The package is staged as the hook stages it, which is where
-/// an unchecked write would land.
+/// A machine without git has no answer to give about a checkout, so neither a check nor its write
+/// passes for one: both stop naming git, and nothing is written.
 #[test]
-fn a_staged_package_whose_checkout_cannot_be_listed_refuses_to_write() {
+fn a_package_whose_git_is_missing_stops() {
     let scratch = tempfile::tempdir().unwrap();
     let tree = scratch.path().join("tree");
     copy_package(&packages().join("counter"), &tree.join("apps/tl/counter"));
@@ -256,10 +273,10 @@ fn a_staged_package_whose_checkout_cannot_be_listed_refuses_to_write() {
         command.output_locked().unwrap()
     };
     let plain = run(false);
+    let said = String::from_utf8_lossy(&plain.stderr);
     assert!(
-        plain.status.success(),
-        "a check that writes nothing still checks:\n{}",
-        String::from_utf8_lossy(&plain.stderr)
+        !plain.status.success() && said.contains("git is not installed or cannot run"),
+        "a check with no git stops naming git:\n{said}"
     );
     let before = std::fs::read_to_string(staged_dir.join("app.ids")).unwrap();
     let written = run(true);
@@ -269,26 +286,55 @@ fn a_staged_package_whose_checkout_cannot_be_listed_refuses_to_write() {
         "an id it cannot compare is not written:\n{said}"
     );
     assert!(
-        said.contains("not in a git checkout") && said.contains("git is not installed"),
-        "the refusal names git:\n{said}"
+        said.contains("git is not installed or cannot run"),
+        "the refusal says git is what failed:\n{said}"
     );
     assert_eq!(
         std::fs::read_to_string(staged_dir.join("app.ids")).unwrap(),
         before,
         "a refused write writes nothing"
     );
+
+    // A named directory that is no checkout, with git there to say so, is not one.
+    let plain = scratch.path().join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_tilolang"))
+        .args(["check", "--write-ids"])
+        .arg(&staged_dir)
+        .arg("--checkout")
+        .arg(&plain)
+        .current_dir(&staged)
+        .output_locked()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && said.contains("not in a git checkout"),
+        "a directory that is no checkout says so:\n{said}"
+    );
 }
 
-/// "Outside a checkout" is git's exit status, not its message, which git translates: a refusal in
-/// another language still leaves a check of the package with nothing to compare, and neither a
-/// check nor its write fails because of it.
+/// Only git's own "not a git repository" with no `.git` on disk above the package means it is in
+/// no checkout. A repository a broken file leaves unreadable, and a git that failed for any other
+/// reason, stop the check in git's own words; they are never read as "no checkout".
 #[test]
-fn a_translated_git_message_is_still_outside_a_checkout() {
+fn a_git_that_fails_inside_a_checkout_is_reported() {
     let scratch = tempfile::tempdir().unwrap();
     let tree = scratch.path().join("tree");
     let counter = tree.join("apps/tl/counter");
     copy_package(&packages().join("counter"), &counter);
     track(&tree);
+    let head = tree.join(".git/HEAD");
+    let good = std::fs::read_to_string(&head).unwrap();
+    std::fs::write(&head, "garbage\n").unwrap();
+    let (passed, said) = check(&counter, false);
+    assert!(
+        !passed && said.contains("git rev-parse --show-toplevel"),
+        "a checkout git cannot read is reported:\n{said}"
+    );
+    let (passed, said) = check(&counter, true);
+    assert!(!passed, "and the write is refused:\n{said}");
+    std::fs::write(&head, good).unwrap();
+
     let bin = scratch.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let git = bin.join("git");
@@ -303,25 +349,98 @@ fn a_translated_git_message_is_still_outside_a_checkout() {
         bin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    let run = |write: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_tilolang"));
-        command.arg("check").arg(&counter).env("PATH", &path);
-        if write {
-            command.arg("--write-ids");
-        }
-        command.output_locked().unwrap()
-    };
-    let plain = run(false);
+    let out = Command::new(env!("CARGO_BIN_EXE_tilolang"))
+        .arg("check")
+        .arg(&counter)
+        .env("PATH", &path)
+        .output_locked()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
     assert!(
-        plain.status.success(),
-        "a translated refusal is still outside a checkout:\n{}",
-        String::from_utf8_lossy(&plain.stderr)
+        !out.status.success() && said.contains("Kein Git-Repository"),
+        "a git that failed for another reason is reported in its words:\n{said}"
     );
-    let written = run(true);
+
+    // The same failure in a directory that is no checkout is still a failure, not "no checkout".
+    let outside = scratch.path().join("outside");
+    copy_package(&packages().join("counter"), &outside);
+    let out = Command::new(env!("CARGO_BIN_EXE_tilolang"))
+        .arg("check")
+        .arg(&outside)
+        .env("PATH", &path)
+        .output_locked()
+        .unwrap();
     assert!(
-        written.status.success(),
-        "a package in no checkout writes without a list:\n{}",
-        String::from_utf8_lossy(&written.stderr)
+        !out.status.success(),
+        "a git that failed is never read as no checkout:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // git's own "not a git repository" for a directory with no `.git` above it is the one answer
+    // that leaves the package with nothing to compare, and a check of it passes.
+    let out = Command::new(env!("CARGO_BIN_EXE_tilolang"))
+        .arg("check")
+        .arg(&outside)
+        .output_locked()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "a package with no checkout has nothing to compare:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Only the package's own path is left out of the comparison, never another lock because it names
+/// the same app: a copy that keeps the header is another package at another path, and its lock is
+/// a copy.
+#[test]
+fn a_copy_that_keeps_the_app_header_is_refused() {
+    let scratch = tempfile::tempdir().unwrap();
+    let tree = scratch.path().join("tree");
+    let counter = tree.join("apps/tl/counter");
+    copy_package(&packages().join("counter"), &counter);
+    let twin = tree.join("apps/tl/twin");
+    copy_package(&packages().join("counter"), &twin);
+    track(&tree);
+    let (passed, said) = check(&twin, true);
+    assert!(
+        !passed && said.contains("apps/tl/counter"),
+        "two packages under one app id are a copy:\n{said}"
+    );
+    assert!(said.contains("a copy: delete it whole"), "{said}");
+}
+
+/// A build writes a package's lock through the same writer as a check, so a copy is refused there
+/// too, before anything is written: no command mints an unchecked id.
+#[test]
+fn a_build_of_a_copy_is_refused() {
+    let scratch = tempfile::tempdir().unwrap();
+    let tree = scratch.path().join("tree");
+    let counter = tree.join("apps/tl/counter");
+    copy_package(&packages().join("counter"), &counter);
+    let twin = tree.join("apps/tl/twin");
+    copy_package(&packages().join("counter"), &twin);
+    track(&tree);
+    let before = std::fs::read_to_string(twin.join("app.ids")).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_tilolang"))
+        .arg("build")
+        .arg(&twin)
+        .arg("--out")
+        .arg(scratch.path().join("out"))
+        .arg("--identity")
+        .arg(scratch.path().join("publisher.json"))
+        .output_locked()
+        .unwrap();
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        !built.status.success(),
+        "a build refuses a copied lock:\n{said}"
+    );
+    assert!(said.contains("apps/tl/counter"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(twin.join("app.ids")).unwrap(),
+        before,
+        "a refused build writes nothing"
     );
 }
 
@@ -347,7 +466,7 @@ fn a_fixture_under_tests_is_not_another_apps_lock() {
     track(&tree);
     let (passed, said) = check(&counter, true);
     assert!(
-        !passed && said.contains("so.tilo.tests"),
+        !passed && said.contains("apps/tl/tests"),
         "an app named `tests` is an app:\n{said}"
     );
 }
@@ -399,7 +518,7 @@ fn a_drawn_id_is_compared_with_the_libraries_retired_ids() {
     track(&tree);
     let refused = tilolang::source::write_ids_checked(&built, None).unwrap_err();
     assert!(
-        refused.contains("tilo.std") && refused.contains(&id),
+        refused.contains("crates/lang/tilolang/std") && refused.contains(&id),
         "{refused}"
     );
 
@@ -703,6 +822,87 @@ fn staged_ids_package(root: &Path, rel: &str, out: &Path) {
         "{}",
         String::from_utf8_lossy(&staged.stderr)
     );
+}
+
+/// No id is live in two of the tree's locks: the comparison a check makes, over every lock the
+/// tree holds, so a commit made without the commit hook cannot land a copy. A test environment
+/// hands a job no `.git`, so the tree is walked there: the app roots and the library.
+#[test]
+fn no_id_of_one_lock_is_live_in_another() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let locks = tree_locks(&repo);
+    let mut owners: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for lock in &locks {
+        let text = std::fs::read_to_string(lock).unwrap();
+        let held =
+            tilolang::IdsLock::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", lock.display()));
+        for (name, id) in held.entries() {
+            owners
+                .entry(id.to_owned())
+                .or_default()
+                .push(format!("{} {name}", lock.display()));
+        }
+    }
+    let shared: Vec<_> = owners
+        .iter()
+        .filter(|(_, owners)| owners.len() > 1)
+        .map(|(id, owners)| format!("`{id}`: {owners:?}"))
+        .collect();
+    assert!(shared.is_empty(), "ids live in two locks: {shared:?}");
+    assert!(
+        locks.len() > 50,
+        "the tree's locks are read: {}",
+        locks.len()
+    );
+}
+
+/// Every lock the tree holds: `git ls-files` names them when the tree is a checkout, and the app
+/// roots are walked when it is not. Fixtures under a `tests` directory are left out, as a check
+/// leaves them out.
+fn tree_locks(repo: &Path) -> Vec<PathBuf> {
+    let listed = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["ls-files", "-z"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success());
+    if let Some(out) = listed {
+        return out
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|rel| !rel.is_empty())
+            .map(String::from_utf8_lossy)
+            .filter(|rel| {
+                rel.rsplit('/').next() == Some(tilolang::source::IDS_FILE)
+                    && (!rel.split('/').any(|part| part == "tests")
+                        || rel.starts_with("apps/")
+                        || rel.starts_with("examples/"))
+            })
+            .map(|rel| repo.join(&*rel))
+            .collect();
+    }
+    ["apps", "examples", tilolang::stdlib::IN_TREE]
+        .iter()
+        .flat_map(|root| locks_under(&repo.join(root)))
+        .collect()
+}
+
+/// Every lock under `root`, however deep.
+fn locks_under(root: &Path) -> Vec<PathBuf> {
+    let mut locks = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return locks;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.is_dir() {
+            locks.extend(locks_under(&path));
+        } else if path.file_name().is_some_and(|name| name == "app.ids") {
+            locks.push(path);
+        }
+    }
+    locks
 }
 
 /// The id the package's lock gives the declaration `name`.

@@ -893,17 +893,15 @@ pub fn ids_current(built: &BuiltPackage) -> bool {
         .is_ok_and(|old| old == built.compiled.ids.to_text())
 }
 
-/// Writes the package's ids lock; `true` when it changed. A build writes it without comparing it
-/// with other packages' locks: a machine without git (the OS image has none) still builds, and the
-/// checkout's locks are what [`checked_ids`] and [`write_ids_checked`] compare with.
+/// Writes the package's ids lock; `true` when it changed. Every command that mints or writes a
+/// lock — a build, a dev run, a new package, and `check --write-ids` — comes through here, so a
+/// copied lock is refused where it would be written, before anything moves.
 ///
 /// # Errors
-/// The file cannot be written.
+/// The package's checkout cannot be read, a tracked lock cannot be listed or parsed, an id it
+/// holds or draws is another package's, or the file cannot be written.
 pub fn write_ids(built: &BuiltPackage) -> Result<bool, String> {
-    if ids_current(built) {
-        return Ok(false);
-    }
-    write_lock(built)
+    write_ids_checked(built, None)
 }
 
 fn write_lock(built: &BuiltPackage) -> Result<bool, String> {
@@ -952,18 +950,20 @@ fn compared_with_checkout(
         return Ok(());
     };
     // The committed lock is what a check that writes nothing compares: an id drawn for a
-    // declaration the lock lacks yet is never written, so it can hide nothing.
-    let held = read_ids(&dir).unwrap_or_default();
+    // declaration the lock lacks yet is never written, so it can hide nothing. A lock that does
+    // not parse fails the check rather than reading as one that holds nothing.
+    let held = read_ids(&dir)?;
     let compared = if write { &built.compiled.ids } else { &held };
     compared_with_tracked(built, compared, &held, &dir, &root, checkout.is_some())
 }
 
-/// Refuses an id of `ids` that another of the checkout's tracked locks holds, naming both apps: a
-/// workspace loads its packages into one registry, which refuses an id declared twice. Every
-/// clashing id of a lock is named on one line, so a lock that is a copy takes one pass to fix.
+/// Refuses an id of `ids` that another tracked lock of the checkout holds, naming the two
+/// packages: a workspace loads its packages into one registry, which refuses an id declared
+/// twice. Every clashing id of a lock is named on one line, so a lock that is a copy takes one
+/// pass to fix.
 ///
 /// # Errors
-/// A tracked lock cannot be read or parsed, or an id of `ids` is another package's.
+/// A tracked lock cannot be listed or does not parse, or an id of `ids` is another package's.
 fn compared_with_tracked(
     built: &BuiltPackage,
     ids: &IdsLock,
@@ -974,11 +974,10 @@ fn compared_with_tracked(
 ) -> Result<(), String> {
     let app = &built.compiled.meta.app;
     let mut refused = Vec::new();
-    for lock in tracked_locks(root, dir, staged)? {
-        let text =
-            std::fs::read_to_string(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
-        let held = IdsLock::parse(&text).map_err(|e| format!("{}: {e}", lock.display()))?;
-        let library = lock.starts_with(root.join(crate::stdlib::IN_TREE));
+    for (rel, text) in tracked_locks(root, dir, staged)? {
+        let held =
+            IdsLock::parse(&text).map_err(|e| format!("{}: {e}", root.join(&rel).display()))?;
+        let library = rel == format!("{}/{IDS_FILE}", crate::stdlib::IN_TREE);
         let live: HashSet<&str> = held.entries().map(|(_, id)| id).collect();
         let retired: HashSet<&str> = held.retired().map(|(_, id)| id).collect();
         let mut clashes = Vec::new();
@@ -997,13 +996,10 @@ fn compared_with_tracked(
         if clashes.is_empty() {
             continue;
         }
-        // One app is installed once: an older copy of it is not another app, so its ids are its
-        // own to keep.
-        let other = lock.parent().and_then(app_of);
-        if other.as_deref() == Some(app.as_str()) {
-            continue;
-        }
-        let other = other.unwrap_or_else(|| lock.display().to_string());
+        let other = Path::new(&rel)
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map_or_else(|| rel.clone(), |parent| parent.display().to_string());
         let listed = clashes.join(", ");
         // A lock the package holds every live id of is a copy: nothing of its own is left in it.
         let copy = live_clashes > 0 && live_clashes == held.entries().count();
@@ -1025,38 +1021,56 @@ fn compared_with_tracked(
 }
 
 /// The checkout whose tracked locks the package is compared with: the one `checkout` names for a
-/// copy staged out of it (the top of one), or the one `dir` is in. A package in none has no list.
+/// copy staged out of it (the top of one), or the one `dir` is in. A package with no `.git` above
+/// it has no list.
 ///
 /// # Errors
-/// A named checkout is not the top of one, or git cannot be run.
+/// A named checkout is not the top of one, or git cannot name the top of a checkout that is there.
 fn checkout_of(dir: &Path, checkout: Option<&Path>) -> Result<Option<PathBuf>, String> {
     let Some(root) = checkout else {
-        return Ok(top(dir));
+        return top(dir);
     };
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    match top(&root) {
+    match top(&root)? {
         Some(found) if found == root => Ok(Some(root)),
         Some(found) => Err(format!(
             "{}: not the top of its checkout, which is {}",
             root.display(),
             found.display()
         )),
-        None => Err(format!(
-            "{}: not in a git checkout, or git is not installed",
-            root.display()
-        )),
+        None => Err(format!("{}: not in a git checkout", root.display())),
     }
 }
 
-/// The top of the checkout `dir` is in, or `None` when it is in none or git cannot say: git's exit
-/// status says that, never its message, which git translates. `GIT_DIR` and `GIT_WORK_TREE` are
-/// left out of the child's environment: they say which repository a hook runs for, not the working
-/// tree whose tracked locks are paths.
-fn top(dir: &Path) -> Option<PathBuf> {
-    let out = git(dir, &["rev-parse", "--show-toplevel"], false).ok()?;
-    out.status
-        .success()
-        .then(|| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
+/// The top of the checkout `dir` is in, as git names it, or `None` when git's own answer is that
+/// it is in no checkout. Only git's "not a git repository", with no `.git` on disk above, is that
+/// answer: any other failure is the machine's or the checkout's, reported in git's own words, so
+/// a machine without git and a repository git will not read never pass as "no checkout".
+/// `GIT_DIR` and `GIT_WORK_TREE` are left out of the child's environment: they say which
+/// repository a hook runs for, not the working tree whose tracked locks are paths.
+///
+/// # Errors
+/// git cannot be run, or ran and failed for another reason than "no checkout".
+fn top(dir: &Path) -> Result<Option<PathBuf>, String> {
+    let out = git(dir, &["rev-parse", "--show-toplevel"], false)?;
+    if out.status.success() {
+        return Ok(Some(PathBuf::from(
+            String::from_utf8_lossy(&out.stdout).trim(),
+        )));
+    }
+    let said = String::from_utf8_lossy(&out.stderr);
+    // git says the same of a plain directory and of a repository a broken file leaves unreadable,
+    // so the `.git` on disk is what tells the two apart.
+    if said.contains("not a git repository")
+        && !dir.ancestors().any(|root| root.join(".git").exists())
+    {
+        return Ok(None);
+    }
+    Err(format!(
+        "{}: git rev-parse --show-toplevel: {}",
+        dir.display(),
+        said.trim()
+    ))
 }
 
 /// `git -C root args`, with this process's `GIT_INDEX_FILE` only when `staged`: a commit hook's
@@ -1065,17 +1079,7 @@ fn top(dir: &Path) -> Option<PathBuf> {
 /// # Errors
 /// git cannot be run.
 fn git(root: &Path, args: &[&str], staged: bool) -> Result<std::process::Output, String> {
-    let mut command = std::process::Command::new("git");
-    command
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE");
-    if !staged {
-        command.env_remove("GIT_INDEX_FILE");
-    }
-    command.output().map_err(|e| {
+    command(root, staged, args).output().map_err(|e| {
         format!(
             "{}: git is not installed or cannot run: {e}",
             root.display()
@@ -1083,44 +1087,180 @@ fn git(root: &Path, args: &[&str], staged: bool) -> Result<std::process::Output,
     })
 }
 
-/// The checkout's tracked locks, through `git ls-files`, so the list is the checkout's own: a lock
-/// under a `tests` directory is a fixture holding its test's ids, not another app's, and a tracked
-/// lock whose file a deletion or a sparse checkout leaves out of the working tree is no lock to
-/// read. The list is filtered here rather than by a pathspec, which `GIT_LITERAL_PATHSPECS` makes
-/// match nothing.
+/// What `git -C root args` lists, or git's own reason it could not.
 ///
 /// # Errors
-/// git cannot list the checkout.
-fn tracked_locks(root: &Path, dir: &Path, staged: bool) -> Result<Vec<PathBuf>, String> {
-    let out = git(root, &["ls-files", "-z"], staged)?;
-    if !out.status.success() {
-        return Err(format!(
-            "{}: git ls-files: {}",
-            root.display(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+/// git cannot run, or ran and failed.
+fn ls_files(root: &Path, args: &[&str], staged: bool) -> Result<Vec<u8>, String> {
+    let out = git(root, args, staged)?;
+    if out.status.success() {
+        return Ok(out.stdout);
     }
+    Err(format!(
+        "{}: git {}: {}",
+        root.display(),
+        args.join(" "),
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
+}
+
+/// A `git -C root` command; `GIT_DIR` and the working tree are never the caller's, and
+/// `GIT_INDEX_FILE` is the caller's only for a staged copy.
+fn command(root: &Path, staged: bool, args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        // git's own words are read, so they are never translated.
+        .env("LC_ALL", "C")
+        .env("LANGUAGE", "")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    if !staged {
+        command.env_remove("GIT_INDEX_FILE");
+    }
+    command
+}
+
+/// The checkout's tracked locks, through `git ls-files`, each with the content the checkout holds:
+/// the index's in a staged run, which is what the commit carries, and the working tree's
+/// otherwise. The list is filtered here rather than by a pathspec, which `GIT_LITERAL_PATHSPECS`
+/// makes match nothing.
+///
+/// # Errors
+/// git cannot list the checkout or read a staged lock.
+fn tracked_locks(root: &Path, dir: &Path, staged: bool) -> Result<Vec<(String, String)>, String> {
+    if staged {
+        return staged_locks(root, dir);
+    }
+    let out = ls_files(root, &["ls-files", "-z"], false)?;
     Ok(out
-        .stdout
         .split(|byte| *byte == 0)
         .filter(|rel| !rel.is_empty())
         .map(String::from_utf8_lossy)
-        .filter(|rel| rel.rsplit('/').next() == Some(IDS_FILE))
-        // `apps` and `examples` are app roots, so an app named `tests` under one is an app.
-        .filter(|rel| {
-            !rel.split('/').any(|part| part == "tests")
-                || rel.starts_with("apps/")
-                || rel.starts_with("examples/")
+        .filter(|rel| is_lock(rel) && !is_own(dir, root, rel))
+        .filter_map(|rel| {
+            std::fs::read_to_string(root.join(&*rel))
+                .ok()
+                .map(|text| (rel.into_owned(), text))
         })
-        .map(|rel| root.join(&*rel))
-        .filter(|lock| lock.parent() != Some(dir) && lock.is_file())
         .collect())
 }
 
-/// The app the package in `dir` names in its header, when one of its files names one.
-fn app_of(dir: &Path) -> Option<String> {
-    source_paths(dir).ok()?.into_iter().find_map(|path| {
-        let text = std::fs::read_to_string(path).ok()?;
-        parse_file_at(&text, 0, 0).0.header.map(|header| header.id)
-    })
+/// The checkout's tracked locks as its index holds them, for a run that stages a copy of a
+/// package out of it: the commit carries the index's content, so the locks compared are the
+/// index's, whatever the working tree has.
+///
+/// # Errors
+/// git cannot list the index or read a lock from it.
+fn staged_locks(root: &Path, dir: &Path) -> Result<Vec<(String, String)>, String> {
+    let out = ls_files(root, &["ls-files", "-s", "-z"], true)?;
+    let mut rels = Vec::new();
+    let mut oids = Vec::new();
+    for entry in out.split(|byte| *byte == 0) {
+        let Some(tab) = entry.iter().position(|byte| *byte == b'\t') else {
+            continue;
+        };
+        let rel = String::from_utf8_lossy(&entry[tab + 1..]).into_owned();
+        if !is_lock(&rel) || is_own(dir, root, &rel) {
+            continue;
+        }
+        let Some(oid) = String::from_utf8_lossy(&entry[..tab])
+            .split(' ')
+            .nth(1)
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        rels.push(rel);
+        oids.push(oid);
+    }
+    let texts = blobs(root, &oids)?;
+    Ok(rels.into_iter().zip(texts).collect())
+}
+
+/// Whether `rel`, a path from the checkout root, is a lock another app holds: an `app.ids` file
+/// that is not a fixture under a `tests` directory. `apps` and `examples` are app roots, so an app
+/// named `tests` under one is an app.
+fn is_lock(rel: &str) -> bool {
+    rel.rsplit('/').next() == Some(IDS_FILE)
+        && (!rel.split('/').any(|part| part == "tests")
+            || rel.starts_with("apps/")
+            || rel.starts_with("examples/"))
+}
+
+/// Whether the lock at `rel` is the lock of the package in `dir`: the package's own path, or the
+/// path a copy staged out of the checkout sits under. Two packages are never one app, so every
+/// other lock is another app's, however its header reads.
+fn is_own(dir: &Path, root: &Path, rel: &str) -> bool {
+    let Some(parent) = Path::new(rel).parent() else {
+        return false;
+    };
+    if parent.as_os_str().is_empty() {
+        dir == root
+    } else {
+        dir.ends_with(parent)
+    }
+}
+
+/// The contents of the blobs `oids`, in order, through one `git cat-file --batch`.
+///
+/// # Errors
+/// git cannot run, or does not answer one blob per oid.
+fn blobs(root: &Path, oids: &[String]) -> Result<Vec<String>, String> {
+    use std::io::{Read as _, Write as _};
+    if oids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let say = |why: &dyn std::fmt::Display| format!("{}: git cat-file: {why}", root.display());
+    let mut child = command(root, true, &["cat-file", "--batch"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| say(&e))?;
+    let mut asked = oids.join("\n");
+    asked.push('\n');
+    child
+        .stdin
+        .take()
+        .ok_or_else(|| say(&"no stdin"))?
+        .write_all(asked.as_bytes())
+        .map_err(|e| say(&e))?;
+    let mut out = Vec::new();
+    child
+        .stdout
+        .take()
+        .ok_or_else(|| say(&"no stdout"))?
+        .read_to_end(&mut out)
+        .map_err(|e| say(&e))?;
+    let status = child.wait().map_err(|e| say(&e))?;
+    if !status.success() {
+        return Err(say(&status));
+    }
+    let mut texts = Vec::new();
+    let mut at = 0;
+    while at < out.len() {
+        let Some(newline) = out[at..].iter().position(|byte| *byte == b'\n') else {
+            break;
+        };
+        let header = String::from_utf8_lossy(&out[at..at + newline]).into_owned();
+        let size: usize = header
+            .split(' ')
+            .nth(2)
+            .and_then(|size| size.parse().ok())
+            .ok_or_else(|| say(&header))?;
+        let start = at + newline + 1;
+        let bytes = out.get(start..start + size).ok_or_else(|| say(&header))?;
+        texts.push(String::from_utf8_lossy(bytes).into_owned());
+        at = start + size + 1;
+    }
+    if texts.len() != oids.len() {
+        return Err(say(&format!(
+            "answered {} of {} locks",
+            texts.len(),
+            oids.len()
+        )));
+    }
+    Ok(texts)
 }

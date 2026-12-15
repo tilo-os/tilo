@@ -344,9 +344,11 @@ chmod +x "$dir/tilolang"
         compiler = self.root / "fresh/tilolang"
         compiler.parent.mkdir()
         recorded = self.root / "recorded-argv"
+        recorded_index = self.root / "recorded-index"
         self.script(compiler,
                     "if [ \"$1\" = check ]; then\n"
                     f"  printf '%s\\n' \"$@\" >> '{recorded}'\n"
+                    f"  printf '%s' \"${{GIT_INDEX_FILE-}}\" > '{recorded_index}'\n"
                     "  for a in \"$@\"; do\n"
                     "    [ \"$a\" = --checkout ] && "
                     "{ printf 'two apps share an id\\nand a second clash\\n' >&2; exit 1; }\n"
@@ -368,6 +370,11 @@ chmod +x "$dir/tilolang"
         self.assertIn("--checkout", args)
         self.assertIn(str(self.root), args)
         self.assertIn("examples/apps/example", args)
+        # The check reads the index this hook stages from, not the one git hands a hook.
+        index = Path(recorded_index.read_text(encoding="utf-8"))
+        self.assertTrue(index.is_file(), f"the check was handed the index {index}")
+        self.assertEqual(index.resolve(),
+                         (self.root / ".git/index").resolve())
 
     def stage_widget(self):
         widget = self.root / "crates/ui/ui-base/src/a.rs"
