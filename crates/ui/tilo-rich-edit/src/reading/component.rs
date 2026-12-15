@@ -105,6 +105,9 @@ pub struct ReadingProps {
     /// The passages the reader marked, drawn under their words: each `block:start:end:colour`,
     /// its characters in that block's words and the colour of its band (`#rrggbb`).
     pub highlights: Vec<String>,
+    /// Current search result as block, start and exclusive end in characters. The
+    /// underline distinguishes it from stored highlights even without colour.
+    pub active_match: Vec<i64>,
     /// How many pages (or spreads) the text has, each time it changes.
     #[component(event(value = i64))]
     pub pages: Event,
@@ -155,6 +158,7 @@ pub struct Reading {
     paper: Option<Color>,
     ink: Option<Color>,
     highlights: Vec<String>,
+    active_match: Option<(usize, usize, usize)>,
     pages: Event,
     turned: Event,
     moved: Event,
@@ -964,6 +968,7 @@ impl Reading {
                     ink_dim: paint.ink_dim,
                     base_family: paint.face,
                     marks: paint.bands,
+                    active_match: self.active_match,
                     offset: self.offset(laid),
                 },
             );
@@ -993,6 +998,7 @@ impl Described for Reading {
             paper: None,
             ink: None,
             highlights: Vec::new(),
+            active_match: None,
             pages: Event::None,
             section: None,
             flush: false,
@@ -1043,6 +1049,7 @@ impl Described for Reading {
             paper,
             ink,
             highlights,
+            active_match,
             pages,
             turned,
             section,
@@ -1066,6 +1073,16 @@ impl Described for Reading {
         } else {
             CompositionStyle::Ragged
         };
+        let active_match = match active_match.as_slice() {
+            &[block, start, end] if block >= 0 && start >= 0 && end > start => {
+                usize::try_from(block)
+                    .ok()
+                    .zip(usize::try_from(start).ok())
+                    .zip(usize::try_from(end).ok())
+                    .map(|((block, start), end)| (block, start, end))
+            }
+            _ => None,
+        };
         if style != self.style
             || face.as_deref().is_some_and(|face| face != self.face)
             || mode
@@ -1084,6 +1101,7 @@ impl Described for Reading {
                 .and_then(ui::color::parse_hex)
                 .map(|c| Color::from_rgb8(c.r(), c.g(), c.b()))
                 != self.ink
+            || active_match != self.active_match
             || highlights != self.highlights
         {
             self.dirty = true;
@@ -1111,6 +1129,7 @@ impl Described for Reading {
             .and_then(ui::color::parse_hex)
             .map(|c| Color::from_rgb8(c.r(), c.g(), c.b()));
         self.highlights = highlights;
+        self.active_match = active_match;
         self.pages = pages;
         self.turned = turned;
         self.boundary = boundary;

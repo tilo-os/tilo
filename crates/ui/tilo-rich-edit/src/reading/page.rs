@@ -29,6 +29,8 @@ pub struct PagePaint<'a> {
     /// The passages marked, in the text's coordinates: block, first and last character, and the
     /// band's colour.
     pub marks: &'a [(usize, usize, usize, Color)],
+    /// The current search result, in the same character coordinates as a mark.
+    pub active_match: Option<(usize, usize, usize)>,
     /// How far down the flow the column stands: the continuous mode's scroll, `0` at the top.
     pub offset: f32,
 }
@@ -221,47 +223,65 @@ fn draw_lines(
             if run.char_len == 0 {
                 continue;
             }
-            let width = run_width(text, block, run, line.glyph_scale, paint.base_family);
-            for (mark_block, from, to, colour) in paint.marks {
-                if *mark_block != block.index {
+            let active = paint.active_match.map(|(index, start, end)| {
+                (index, start, end, Color::from_rgb8(255, 175, 35), true)
+            });
+            let marks = paint
+                .marks
+                .iter()
+                .map(|&(index, start, end, ink)| (index, start, end, ink, false));
+            for (mark_block, from, to, colour, current) in marks.chain(active) {
+                if mark_block != block.index {
                     continue;
                 }
                 let run_from = run.char_start;
                 let run_to = run.char_start + run.char_len;
-                let lo = (*from).max(run_from);
-                let hi = (*to).min(run_to);
+                let lo = from.max(run_from);
+                let hi = to.min(run_to);
                 if lo >= hi {
                     continue;
                 }
-                let (x0, x1) = if width > 0.5 {
-                    let scale = width / f64::from(u32::try_from(run.char_len).unwrap_or(1));
-                    (
-                        f64::from(block.indent)
-                            + f64::from(run.x)
-                            + scale * (lo.saturating_sub(run_from)) as f64,
-                        f64::from(block.indent)
-                            + f64::from(run.x)
-                            + scale * (hi.saturating_sub(run_from)) as f64,
-                    )
-                } else {
-                    (
-                        f64::from(block.indent) + f64::from(run.x),
-                        f64::from(block.indent) + f64::from(run.x) + 4.0,
+                let x = paint.rect.x0 + f64::from(block.indent) + f64::from(run.x);
+                let y = line_y + f64::from(run.y);
+                let mut edge = |at| {
+                    x + run_advance(
+                        text,
+                        block,
+                        run,
+                        line.glyph_scale,
+                        paint.base_family,
+                        at - run_from,
                     )
                 };
+                let x0 = edge(lo);
+                let x1 = edge(hi);
                 let band = Rect::new(
-                    paint.rect.x0 + x0,
-                    line_y - 1.0,
-                    paint.rect.x0 + x1,
-                    line_y + f64::from(block.size) + 2.0,
+                    x0,
+                    y - 1.0,
+                    x1.max(x0 + 1.0),
+                    y + f64::from(block.size) + 2.0,
                 );
+                let band = if current {
+                    Rect::new(band.x0 - 1.5, band.y0 + 3.0, band.x1 + 1.5, band.y1 + 3.0)
+                } else {
+                    band
+                };
                 scene.fill(
                     Fill::NonZero,
                     transform,
                     colour.with_alpha(0.45),
                     None,
-                    &band,
+                    &band.to_rounded_rect(if current { 3.0 } else { 0.0 }),
                 );
+                if current {
+                    scene.fill(
+                        Fill::NonZero,
+                        transform,
+                        paint.ink,
+                        None,
+                        &Rect::new(band.x0, band.y1 - 2.0, band.x1, band.y1),
+                    );
+                }
             }
         }
         for run in &line.runs {
@@ -279,7 +299,7 @@ fn draw_lines(
             let run_y = line_y + f64::from(run.y);
             if run.mono && !matches!(paint.base_family, FontChoice::Monospace) && run.math.is_none()
             {
-                let width = run_width(text, block, run, line.glyph_scale, paint.base_family);
+                let width = f64::from(run.width);
                 let chip = Rect::new(
                     x - 3.0,
                     run_y - 1.0,
@@ -324,17 +344,23 @@ fn draw_lines(
     }
 }
 
-/// A run's painted width, in points.
-fn run_width(
+/// A character boundary within a run. Reuse whole runs from layout and measure
+/// partial words in their own face so a narrow letter and a wide one differ.
+fn run_advance(
     text: &mut TextRenderer,
     block: &LaidBlock,
     run: &super::layout::LineRun,
     glyph_scale: f32,
     base: &FontChoice,
+    chars: usize,
 ) -> f64 {
-    if let Some(math) = &run.math {
-        return f64::from(math.width) * f64::from(glyph_scale);
+    if chars == 0 {
+        return 0.0;
     }
+    if chars >= run.char_len || run.math.is_some() {
+        return f64::from(run.width);
+    }
+    let prefix = run.text.chars().take(chars).collect::<String>();
     let weight = if run.bold {
         TextWeight::Bold
     } else {
@@ -346,14 +372,7 @@ fn run_width(
         base.clone()
     };
     f64::from(
-        text.measure_font(
-            &run.display_text,
-            block.size,
-            None,
-            weight,
-            run.italic,
-            &family,
-        )
-        .0,
+        text.measure_font(&prefix, block.size, None, weight, run.italic, &family)
+            .0,
     ) * f64::from(glyph_scale)
 }

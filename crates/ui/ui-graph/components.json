@@ -7236,6 +7236,13 @@
           "type": {
             "list": "text"
           }
+        },
+        {
+          "name": "active_match",
+          "doc": "Current search result as block, start and exclusive end in characters. The underline distinguishes it from stored highlights even without colour.",
+          "type": {
+            "list": "int"
+          }
         }
       ],
       "events": [
