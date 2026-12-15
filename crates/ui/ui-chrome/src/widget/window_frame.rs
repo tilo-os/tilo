@@ -301,17 +301,19 @@ struct Lift {
     active: bool,
 }
 
-/// The layer holding the content, and the one holding the controls.
+/// The content and the overlay for an app that takes the window's controls into its header.
 const CONTENT: usize = 0;
-const CONTROLS: usize = 1;
+const OVERLAY: usize = 1;
 /// In the content's column: the frame's own bar, then the content.
 const OWN_BAR: usize = 0;
 const BODY: usize = 1;
 
-/// In the frame's own bar: the window's tabs, its name, then the room the controls keep.
+/// In the frame's own bar: the window's tabs, its name, then the controls.
 const TABS: usize = 0;
 const NAME: usize = 1;
 const AFTER: usize = 2;
+/// The shell's controls between their leading gap and the edge inset.
+const ACTIONS: usize = 1;
 
 fn empty() -> Element {
     Box::new(Spacer::token(SpacingStep::S0))
@@ -346,11 +348,8 @@ fn name_fit(tabbed: bool) -> Fit {
     if tabbed { Fit::hug() } else { Fit::fill(1.0) }
 }
 
-/// The room the window's controls keep at the bar's trailing end, in logical pixels: up to the
-/// three a shell puts there (the window's menu, minimize and close, or the like), each a shell
-/// button the bar's own side, in the pill around them, and the bar's inset from the window's
-/// edge. The frame keeps it before it lays out, so its bar and the header row an app draws
-/// reserve it in the one solve, never from a width measured after one.
+/// The standard allowance an app's own header reserves for the window controls.
+/// In a frame that draws its own bar the controls participate in the row directly.
 fn controls_room(m: &HeaderRowMetrics) -> f64 {
     use crate::widget::window_controls::{LEAD_GAP, PILL_PAD};
     const MOST: f64 = 3.0;
@@ -434,27 +433,39 @@ impl Described for WindowFrame {
             body,
         } = props;
         let tabbed = tabs.as_deref().is_some_and(holds_tabs);
-        // The bar's parts stand edge to edge: the name's own gutter is the one inset before it,
-        // so it starts on the content's edge rather than a gap past it. The room after the name
-        // is the controls', which the layers draw there and the row keeps for them.
+        use crate::widget::window_controls::{LEAD_GAP, PILL_PAD};
+        #[allow(clippy::cast_possible_truncation, reason = "a bar gap fits f32")]
+        let gap = Spacer::fixed((LEAD_GAP + PILL_PAD) as f32);
+        let actions: Element = Box::new(
+            Stack::row()
+                .align(Align::Center)
+                .gap(Rhythm::None)
+                .push(Box::new(gap))
+                .push(controls.unwrap_or_else(empty))
+                .push(Box::new(Spacer::token(SpacingStep::S3))),
+        );
+        let (inline, overlay) = if tabbed {
+            (actions, empty())
+        } else {
+            (empty(), actions)
+        };
+        // A tab or a long page title takes the space left by the actual buttons.
+        // A touch target or a live viewer count can be wider than a pointer button.
         let own = Stack::row()
             .align(Align::Center)
             .gap(Rhythm::None)
             .push_part(part(tabs.unwrap_or_else(empty), tabs_fit(tabbed)))
             .push_part(part(empty(), name_fit(tabbed)))
-            .push_part(part(empty(), Fit::hug()));
+            .push_part(part(inline, Fit::hug()));
         let column = Stack::stack()
             .fill_width()
             .fill_height()
             .gap(Rhythm::None)
             .push_part(part(Box::new(own), bar_fit(tabbed)))
             .push_part(part(body.unwrap_or_else(empty), Fit::fill(1.0)));
-        let controls = Stack::row()
-            .align(Align::Center)
-            .push(controls.unwrap_or_else(empty));
         let layers = Layers::layers()
             .push_part(part(Box::new(column), Fit::fill(1.0)))
-            .push_at(Box::new(controls), At::TopTrailing);
+            .push_at(overlay, At::TopTrailing);
         Self {
             key,
             name,
@@ -578,7 +589,7 @@ impl PartViews for WindowFrame {
             return None;
         }
         match self.editing {
-            0 => self.controls_row()?.child_mut(0),
+            0 => self.controls_row()?.child_mut(ACTIONS),
             1 => self.own_bar_row()?.child_mut(TABS),
             _ => self.column()?.child_mut(BODY),
         }
@@ -614,7 +625,19 @@ impl WindowFrame {
 
     /// The row the controls stand in.
     fn controls_row(&mut self) -> Option<&mut Stack> {
-        self.stack_at(CONTROLS)
+        if self.shape == BarShape::Merged {
+            return self.stack_at(OVERLAY);
+        }
+        self.own_bar_row()?
+            .child_mut(AFTER)?
+            .as_any_mut()?
+            .downcast_mut::<Stack>()
+    }
+
+    fn controls_rect(&mut self) -> Rect {
+        self.controls_row()
+            .and_then(|row| row.child_mut(ACTIONS))
+            .map_or(Rect::ZERO, |actions| actions.get_rect())
     }
 
     /// The row of the frame's own bar: the window's tabs, its name, and the width the controls
@@ -668,7 +691,7 @@ impl WindowFrame {
         match self.editing {
             0 => {
                 if let Some(row) = self.controls_row() {
-                    let _ = row.replace(0, view);
+                    let _ = row.replace(ACTIONS, view);
                 }
             }
             1 => {
@@ -730,6 +753,16 @@ impl WindowFrame {
     /// header holds the bar, else its name — and never a second bar of the app's under it.
     fn build_bar(&mut self, shape: BarShape, m: &HeaderRowMetrics) {
         let reshaped = self.shape != shape;
+        // Keep the mounted controls when the content takes the bar or gives it
+        // back. Only a merged header needs them overlaid on another view.
+        if (self.shape == BarShape::Merged) != (shape == BarShape::Merged)
+            && let Some(overlay) = self.layers.replace(OVERLAY, empty())
+            && let Some(inline) = self
+                .own_bar_row()
+                .and_then(|row| row.replace(AFTER, overlay))
+        {
+            let _ = self.layers.replace(OVERLAY, inline);
+        }
         self.shape = shape;
         let bar = shape != BarShape::Merged;
         if let Some(column) = self.column() {
@@ -826,13 +859,10 @@ impl WindowFrame {
     /// them, to stand on the bar's row, `inset` in from its trailing end, as the header row's
     /// own buttons stand from theirs. Both ends are laid out on device pixels, so the move is
     /// too.
-    fn controls_offset(&self, m: &HeaderRowMetrics, bar: Rect) -> Vec2 {
-        let Some(controls) = self.layers.children().get(CONTROLS).map(|c| c.get_rect()) else {
-            return Vec2::ZERO;
-        };
+    fn controls_offset(&self, m: &HeaderRowMetrics, bar: Rect, controls: Rect) -> Vec2 {
         Vec2::new(
             bar.x1.min(self.rect.x1) - m.inset - controls.x1,
-            bar.y0 - controls.y0,
+            bar.center().y - controls.center().y,
         )
     }
 
@@ -1274,31 +1304,18 @@ impl Decorator for WindowFrame {
             clippy::cast_possible_truncation,
             reason = "a header row measure fits f32"
         )]
-        let height = Length::Dp(if self.merged {
-            m.height as f32
-        } else {
-            TAB_BAR_HEIGHT as f32
-        });
+        let height = Length::Dp(m.height as f32);
         let mut fit = Fit::hug();
         fit.height.min = Some(height);
         fit.height.max = Some(height);
         self.layers
-            .set_placement(CONTROLS, fit, 1, Some(At::TopTrailing));
-        // The bar's row keeps the room the controls stand in, so the name ends where they begin
-        // in the same solve that places both, never from a width measured after one.
-        #[allow(
-            clippy::cast_possible_truncation,
-            reason = "a window's bar area fits f32"
-        )]
-        let room = Length::Dp(controls_room(&m) as f32);
-        let mut kept = Fit::hug();
-        kept.width.min = Some(room);
-        kept.width.max = Some(room);
+            .set_placement(OVERLAY, fit, 1, Some(At::TopTrailing));
+        // The frame's own row hugs the controls. On touch their targets are
+        // taller than the minimum tab bar and belong wholly inside the bar.
         let tabbed = self.tabbed;
         if let Some(row) = self.own_bar_row() {
             row.set_placement(TABS, tabs_fit(tabbed), 1, None);
             row.set_placement(NAME, name_fit(tabbed), 1, None);
-            row.set_placement(AFTER, kept, 1, None);
         }
         // The bar the frame builds here, and the places its parts take, are this build's: a
         // window built into a view asks its host for no second build of the tree around it.
@@ -1316,17 +1333,14 @@ impl Decorator for WindowFrame {
             return;
         };
         self.bar = self.bar_row(&m);
-        let by = self.controls_offset(&m, self.bar);
-        if by != Vec2::ZERO {
-            self.layers.offset_child(taffy, CONTROLS, by);
+        let mut controls = self.controls_rect();
+        if self.merged && controls.area() > 0.0 {
+            let by = self.controls_offset(&m, self.bar, controls);
+            if by != Vec2::ZERO {
+                self.layers.offset_child(taffy, OVERLAY, by);
+                controls = self.controls_rect();
+            }
         }
-        // Where the controls stand is drawn and pressed, never laid out again: the pill hugs the
-        // controls the view gave and the row the app's header keeps for them.
-        let controls = self
-            .layers
-            .children()
-            .get(CONTROLS)
-            .map_or(Rect::ZERO, |c| c.get_rect());
         self.pill = WindowControls::around(self.bar, controls);
     }
 
@@ -1554,22 +1568,13 @@ impl WindowFrame {
             transform,
             &RoundedRect::new(rect.x0, rect.y0, rect.x1, rect.y1, radii),
         );
-        // // The content under the window's own pill under the window's own controls: the pill // stands
-        // over the app's header row where the app's row holds the bar, and over the // frame's bar
-        // otherwise, so the window's controls are the frame's wherever they are.
-        let pill = self.pill;
-        {
-            let mut children = self.layers.children_mut();
-            if let Some(content) = children.get_mut(CONTENT) {
-                content.draw_child(scene, transform, text, &on, &env);
+        // Paint the glass immediately behind the layer that holds the controls.
+        let actions = if self.merged { OVERLAY } else { CONTENT };
+        for (index, child) in self.layers.children_mut().into_iter().enumerate() {
+            if index == actions {
+                crate::widget::window_controls::paint_pill(scene, transform, self.pill, theme);
             }
-        }
-        crate::widget::window_controls::paint_pill(scene, transform, pill, theme);
-        {
-            let mut children = self.layers.children_mut();
-            if let Some(controls) = children.get_mut(CONTROLS) {
-                controls.draw_child(scene, transform, text, &on, &env);
-            }
+            child.draw_child(scene, transform, text, &on, &env);
         }
         scene.pop_layer();
         // The window in front wears the focused edge whatever the finish is: a shell tells the
@@ -1898,6 +1903,85 @@ mod tests {
             !Widget::layout_needs_measure(&frame),
             "its bar was measured in the solve that placed it"
         );
+    }
+
+    /// The controls can be three touch targets, or include a viewer count beside
+    /// a page's tabs. A long name and a tab must both end before the glass.
+    #[test]
+    fn page_titles_and_tabs_leave_the_mounted_share_controls_clear() {
+        use tilo_ui_base::interaction::InteractionEnvironment;
+        use tilo_ui_controls::widget::Button;
+        for (input, width) in [
+            (InteractionEnvironment::TOUCH, 320.0),
+            (InteractionEnvironment::POINTER, 617.0),
+        ] {
+            let share = if input.supports_hover() {
+                Button::new("share", "Shared, 1 watching")
+            } else {
+                Button::icon_only("share", Icon::ScreenShare, "Shared, 1 watching")
+            };
+            let controls = Stack::row()
+                .gap(Rhythm::Tight)
+                .push(Box::new(Button::icon_only(
+                    "menu",
+                    Icon::PanelLeft,
+                    "This window",
+                )))
+                .push(Box::new(share))
+                .push(Box::new(Button::icon_only("close", Icon::X, "Close")));
+            let frame = WindowFrame::from_props(
+                "page",
+                WindowFrameProps {
+                    focused: true,
+                    name: Some("The slow boat to Naoshima and other crossings of the Seto Inland Sea — Browser".to_owned()),
+                    glyph: Some("globe".to_owned()),
+                    controls: Some(Box::new(controls)),
+                    body: Some(Box::new(Spacer::new())),
+                    ..WindowFrameProps::default()
+                },
+            );
+            let mut strip = Stack::stack()
+                .fill_width()
+                .fill_height()
+                .push_part(part(Box::new(frame), Fit::fill(1.0)));
+            let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+            for slot in [NAME, TABS] {
+                strip.set_interaction_environment(input);
+                tilo_ui_base::widget::layout::lay_out_detached(
+                    &mut strip,
+                    Rect::new(0.0, 0.0, width, 568.0),
+                    &Theme::dark(),
+                    &mut text,
+                )
+                .expect("the strip lays out");
+                let frame = strip
+                    .child_mut(0)
+                    .and_then(|window| window.as_any_mut())
+                    .and_then(|any| any.downcast_mut::<WindowFrame>())
+                    .expect("the mounted window");
+                assert!((frame.bar.width() - width).abs() < 0.5);
+                assert!(
+                    frame.bar.height() >= f64::from(input.minimum_target()),
+                    "the targets fit vertically in the bar: {:?}",
+                    frame.bar
+                );
+                let bar = frame.layers.children()[CONTENT].children()[OWN_BAR];
+                let label = bar.children()[slot].get_rect();
+                let pill = frame.pill;
+                assert!(
+                    label.width() > 0.0 && label.x1 < pill.x0,
+                    "the title or tabs {label:?} stop before the controls {pill:?}"
+                );
+                assert!(
+                    pill.width() >= 3.0 * f64::from(input.minimum_target()) && pill.x1 <= width,
+                    "all three controls fit inside the window: {pill:?}"
+                );
+                if slot == NAME {
+                    frame.editing = 1;
+                    frame.put(two_places());
+                }
+            }
+        }
     }
 
     /// Navigation changes just the name of a running window. Read the text of the mounted
