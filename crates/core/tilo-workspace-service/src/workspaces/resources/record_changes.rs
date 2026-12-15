@@ -227,6 +227,7 @@ impl Workspaces {
         &self,
         workspace: &str,
         (app, kind, record): (&str, Option<&str>, &str),
+        device: super::DeviceReader,
         after: &[String],
         from: u64,
     ) -> Result<Reply, String> {
@@ -267,6 +268,9 @@ impl Workspaces {
         let Some(kind) = kind_of(&self.inner.host.surfaces, &store, app, kind, record) else {
             return Ok(absent());
         };
+        if !device.permits_record(store.index(), &kind, record) {
+            return Ok(absent());
+        }
         let Some(document) = store
             .content_document(&kind, record)
             .map_err(|error| error.to_string())?
@@ -299,6 +303,7 @@ impl Workspaces {
         &self,
         workspace: &str,
         app: &str,
+        device: super::DeviceReader,
     ) -> Result<Vec<String>, String> {
         let state = self
             .workspace(workspace)
@@ -312,7 +317,12 @@ impl Workspaces {
             .surfaces
             .kinds_of(app)
             .iter()
-            .flat_map(|kind| store.ids_of(kind).map(str::to_owned).collect::<Vec<_>>())
+            .flat_map(|kind| {
+                store
+                    .index()
+                    .readable_ids_of(kind, |readers| device.permits(readers))
+            })
+            .map(str::to_owned)
             .collect())
     }
 
@@ -340,7 +350,15 @@ impl Workspaces {
             {
                 let index = reading.store.index();
                 for (app, kind) in workspaces.inner.host.surfaces.kinds() {
-                    records.extend(index.ids_of(&kind).map(|id| (app.clone(), id.to_owned())));
+                    // Search persists its entries. A device-only resource must leave
+                    // nothing there even while its window is open.
+                    records.extend(
+                        index
+                            .readable_ids_of(&kind, |readers| {
+                                super::DeviceReader::default().permits(readers)
+                            })
+                            .map(|id| (app.clone(), id.to_owned())),
+                    );
                 }
             }
             Ok(records)
@@ -2042,7 +2060,13 @@ mod tests {
         (kind, record): (&str, &str),
     ) -> Vec<String> {
         match workspaces
-            .opened_record_changes(workspace, (NOTES, Some(kind), record), &[], 0)
+            .opened_record_changes(
+                workspace,
+                (NOTES, Some(kind), record),
+                Default::default(),
+                &[],
+                0,
+            )
             .await
             .unwrap()
         {
@@ -2442,7 +2466,13 @@ mod tests {
         let mut from = Some(0);
         while let Some(at) = from {
             let Ok(Reply::RecordChanges { changes, next, .. }) = workspaces
-                .opened_record_changes(&workspace, (NOTES, Some(NOTE), "long"), &[], at)
+                .opened_record_changes(
+                    &workspace,
+                    (NOTES, Some(NOTE), "long"),
+                    Default::default(),
+                    &[],
+                    at,
+                )
                 .await
             else {
                 panic!("the record's changes");
@@ -2490,7 +2520,13 @@ mod tests {
             let (workspace, workspaces) = (workspace.clone(), &workspaces);
             async move {
                 match workspaces
-                    .opened_record_changes(&workspace, (NOTES, Some(NOTE), "plan"), &after, from)
+                    .opened_record_changes(
+                        &workspace,
+                        (NOTES, Some(NOTE), "plan"),
+                        Default::default(),
+                        &after,
+                        from,
+                    )
                     .await
                 {
                     Ok(Reply::RecordChanges {
@@ -2549,7 +2585,13 @@ mod tests {
         );
         assert!(
             workspaces
-                .opened_record_changes(&workspace, (NOTES, Some(NOTE), "plan"), &[], u64::MAX)
+                .opened_record_changes(
+                    &workspace,
+                    (NOTES, Some(NOTE), "plan"),
+                    Default::default(),
+                    &[],
+                    u64::MAX
+                )
                 .await
                 .is_err(),
             "a page past the end is refused"
@@ -4045,6 +4087,143 @@ mod tests {
         doc
     }
 
+    /// A read of the store can name an app's root and ask for records below it.
+    /// The caller's grant to that root alone cannot decide which rows to return.
+    async fn store_read(
+        workspaces: &Workspaces,
+        workspace: &str,
+        caller: &Caller,
+        command: Command,
+    ) -> Reply {
+        let context = ResourceRequestContext::authenticated(APP, workspace, caller.clone());
+        workspaces
+            .resource_command(context.decide(command).await.unwrap())
+            .await
+            .unwrap()
+    }
+
+    /// Even an agent granted the whole workspace and a second device of the same
+    /// person cannot read a page kept in this device's memory.
+    #[tokio::test(flavor = "current_thread")]
+    async fn only_the_local_person_reads_a_private_page_through_the_store() {
+        use collab_types::store::Query;
+        use tilo_actions::remote::{ResourceAddress, ResourceCopy, ResourceReads as _};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        crate::workspaces::keep_surface(
+            &workspaces.inner.host.surfaces,
+            APP,
+            HERE_SURFACE.as_bytes(),
+        )
+        .unwrap();
+        crate::workspaces::fixtures::install_app(workspaces, &workspace, APP)
+            .await
+            .unwrap();
+        let here = caller_of(workspaces, &workspace);
+        let person = here.acting().person_id().unwrap();
+        let cert = workspaces.device_cert();
+        let (_, laptop) =
+            crate::workspaces::fixtures::member_device(workspaces, &workspace, cert, 8).await;
+        grant_scout(workspaces, &workspace, Answer::Allow).await;
+        let _note = note(workspaces, &workspace, "plan", "Plan", &here.acting().by).await;
+        write_as_app_process(
+            workspaces,
+            &workspace,
+            APP,
+            opened(PRIVATE, "page", SECRET_URL, person),
+        )
+        .await
+        .unwrap();
+        let reads = workspaces.resource_reads();
+        let at = |app: &str, record: &str| ResourceAddress {
+            workspace: workspace.clone(),
+            app: app.to_owned(),
+            record: record.to_owned(),
+        };
+        let page = at(APP, "page");
+        let holder = at(
+            APP,
+            &held_in(workspaces, &workspace, PRIVATE, "page")
+                .await
+                .unwrap(),
+        );
+        assert!(
+            matches!(reads.read(&here, &page).await, Ok(ResourceCopy::Read(fields)) if fields["url"] == SECRET_URL)
+        );
+        assert!(matches!(
+            reads.read(&here, &holder).await,
+            Ok(ResourceCopy::Document(_))
+        ));
+        assert!(
+            reads
+                .list(&here, &workspace, APP)
+                .await
+                .unwrap()
+                .iter()
+                .any(|item| item.address == page)
+        );
+        assert!(
+            !workspaces
+                .stored_records(&workspace)
+                .unwrap()
+                .contains(&(APP.to_owned(), "page".to_owned()))
+        );
+        let get = Command::Get {
+            kind: PRIVATE.to_owned(),
+            id: "page".to_owned(),
+        };
+        assert!(matches!(
+            store_read(workspaces, &workspace, &here, get.clone()).await,
+            Reply::Resource(Some(_))
+        ));
+        for caller in [
+            Caller::local_agent("scout", person)
+                .in_workspace(&workspace)
+                .in_new_execution(),
+            Caller::authenticated(laptop.user_public_key, laptop.device_public_key)
+                .in_workspace(&workspace),
+            here.clone().from_another_device(),
+        ] {
+            // A successful read of a real record guards against a blanket refusal.
+            assert!(matches!(
+                reads.read(&caller, &at(NOTES, "plan")).await,
+                Ok(ResourceCopy::Document(_))
+            ));
+            for hidden in [&page, &holder] {
+                assert!(reads.may_read(&caller, hidden).await.is_err());
+                assert!(reads.read(&caller, hidden).await.is_err());
+            }
+            assert!(
+                !reads
+                    .list(&caller, &workspace, "")
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|item| item.address == page)
+            );
+            assert!(matches!(
+                store_read(workspaces, &workspace, &caller, get.clone()).await,
+                Reply::Resource(None)
+            ));
+            let listed = store_read(workspaces, &workspace, &caller, Command::Records).await;
+            assert!(matches!(listed, Reply::Ids(ids) if !ids.contains(&page.record)));
+            let versions = Command::Versions {
+                kind: PRIVATE.to_owned(),
+                id: "page".to_owned(),
+            };
+            let history = store_read(workspaces, &workspace, &caller, versions).await;
+            assert!(matches!(history, Reply::Versions(versions) if versions.is_empty()));
+            let query = Query::of(PRIVATE, 10);
+            let view = ResourceRequestContext::authenticated(APP, &workspace, here.clone())
+                .of_app_process()
+                .opened_for(Some(caller));
+            let mut live = workspaces.open_resources(&view, query).await.unwrap();
+            assert!(live.recv().await.unwrap().resources.is_empty());
+        }
+    }
+
     /// What `workspace` answers a peer that offers it `doc` back, as the device holds it.
     async fn offered_back(
         workspaces: &Workspaces,
@@ -4722,7 +4901,13 @@ mod tests {
         let kind = tilo_desktop_model::person_view::PERSON_VIEW_KIND;
         let app = tilo_desktop_model::ownership::DESKTOP_APP;
         let Reply::RecordChanges { changes, .. } = workspaces
-            .opened_record_changes(workspace, (app, Some(kind), &record), &[], 0)
+            .opened_record_changes(
+                workspace,
+                (app, Some(kind), &record),
+                Default::default(),
+                &[],
+                0,
+            )
             .await
             .unwrap()
         else {

@@ -811,7 +811,7 @@ impl RecordReads {
             .state(&address.workspace)
             .await
             .ok_or_else(refused)?;
-        self.decides(&state, caller, address, ActionKind::Read)?;
+        self.decide_read(workspaces, &state, caller, address)?;
         Ok(copy)
     }
 
@@ -942,6 +942,21 @@ impl RecordReads {
         workspaces.state_snapshot(&address.workspace).await
     }
 
+    /// A workspace grant cannot move a record kept only on its author's device.
+    /// Listings check placement per reader set as the index returns the rows.
+    fn decide_read(
+        &self,
+        workspaces: &Workspaces,
+        state: &StatePeer,
+        caller: &Caller,
+        address: &ResourceAddress,
+    ) -> Result<(), ActionCallError> {
+        if !workspaces.device_permits(caller, address) {
+            return Err(refused());
+        }
+        self.decides(state, caller, address, ActionKind::Read)
+    }
+
     /// Who reads `address` for `caller`: this device, for a workspace it holds, once that
     /// workspace's governance let the caller read it; the app action server, for any other.
     async fn route(
@@ -952,7 +967,7 @@ impl RecordReads {
         if let Some(workspaces) = self.workspaces.as_ref().and_then(WeakWorkspaces::upgrade)
             && let Some(state) = workspaces.state_snapshot(&address.workspace).await
         {
-            self.decides(&state, caller, address, ActionKind::Read)?;
+            self.decide_read(&workspaces, &state, caller, address)?;
             return Ok(Route::Held(workspaces));
         }
         self.served.clone().map(Route::Served).ok_or_else(refused)
@@ -1050,9 +1065,9 @@ impl RecordReads {
         }
         // An app keeps open only the records its manifest lets it reach.
         Self::declared(caller, address)?;
-        match self.held_state(address).await {
-            Some(state) => self.decides(&state, caller, address, ActionKind::Read),
-            None => Err(refused()),
+        match self.route(caller, address).await? {
+            Route::Held(_) => Ok(()),
+            Route::Served(_) => Err(refused()),
         }
     }
 
@@ -1127,15 +1142,16 @@ impl RecordReads {
         let unavailable = |error: super::CollaborationError| ActionCallError::Unavailable {
             reason: error.to_string(),
         };
+        let device = workspaces.device_reader(caller);
         let bytes = workspaces
-            .resource_document(&address.workspace, &address.app, &address.record)
+            .resource_document_for(&address.workspace, &address.app, &address.record, device)
             .await
             .map_err(unavailable)?;
         // A record the store holds with nothing written to its content yet holds its fields: it
         // reads as them, never as a record nobody wrote.
         if bytes.is_none()
             && let Some(fields) = workspaces
-                .resource_fields(&address.workspace, &address.app, &address.record)
+                .resource_fields_for(&address.workspace, &address.app, &address.record, device)
                 .await
                 .map_err(unavailable)?
         {
@@ -1191,7 +1207,7 @@ impl RecordReads {
                 .collect());
         }
         let listed = workspaces
-            .own_listing(workspace)
+            .own_listing(workspace, workspaces.device_reader(caller))
             .map_err(|reason| ActionCallError::Unavailable { reason })?;
         Ok(listed
             .into_iter()

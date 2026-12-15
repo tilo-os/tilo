@@ -1286,11 +1286,22 @@ impl Index {
 
     /// The ids of every resource of `kind`, in whichever documents they are.
     pub fn ids_of<'a>(&'a self, kind: &str) -> impl Iterator<Item = &'a str> + 'a {
+        self.readable_ids_of(kind, |_| true)
+    }
+
+    /// List only records filed under a reader set `may_read` admits. Decide once
+    /// per set, including when a record was refiled without moving its document.
+    pub fn readable_ids_of<'a>(
+        &'a self,
+        kind: &str,
+        may_read: impl Fn(&str) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a str> + 'a {
         self.kinds
             .get(kind)
             .into_iter()
-            .flat_map(|tables| tables.values())
-            .flat_map(|table| table.rows.keys().map(String::as_str))
+            .flat_map(|tables| tables.iter())
+            .filter(move |(readers, _)| may_read(readers))
+            .flat_map(|(_, table)| table.rows.keys().map(String::as_str))
     }
 
     /// The kind of the resource `id`, wherever it is held.

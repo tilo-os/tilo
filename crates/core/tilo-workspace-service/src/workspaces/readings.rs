@@ -313,8 +313,9 @@ impl Reading {
         surfaces: &collab_types::app_surface::Surfaces,
         app: &str,
         record: &str,
+        device: super::resources::DeviceReader,
     ) -> Option<serde_json::Map<String, serde_json::Value>> {
-        super::resources::kept_fields(&self.store, surfaces, app, record)
+        super::resources::kept_fields(&self.store, surfaces, app, record, device)
     }
 
     /// The store's document that holds `app`'s record `record` now, read without the workspace's

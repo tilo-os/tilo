@@ -359,7 +359,7 @@ mod tests {
     /// its changes, and whether it is on its way.
     async fn app_read(workspaces: &Workspaces, workspace: &str, id: &str) -> (Vec<u8>, bool) {
         match workspaces
-            .opened_record_changes(workspace, (NOTEBOOK, None, id), &[], 0)
+            .opened_record_changes(workspace, (NOTEBOOK, None, id), Default::default(), &[], 0)
             .await
             .expect("the read is answered")
         {

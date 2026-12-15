@@ -12,7 +12,7 @@ use tilo_peer_state::StatePeer;
 #[cfg(feature = "apps")]
 use tilo_user_identity::DeviceCert;
 
-use super::{DeviceKeys, Workspaces};
+use super::{DeviceKeys, Workspaces, resources::DeviceReader};
 use crate::documents::OpenedWith;
 use tilo_actions::remote::{ListedResource, ResourceAddress};
 use tilo_lock::MutexRecover as _;
@@ -33,8 +33,28 @@ impl Workspaces {
         since: &[[u8; 32]],
         maximum: usize,
     ) -> Result<DocumentRead, String> {
+        self.read_for(
+            workspace,
+            (app, resource),
+            since,
+            maximum,
+            self.service_reader(),
+        )
+        .await
+    }
+
+    /// A stored record may arrive after the first lookup. Decide it with the
+    /// same device restriction as the lookup that led here.
+    pub(super) async fn read_for(
+        &self,
+        workspace: &str,
+        (app, resource): (&str, &str),
+        since: &[[u8; 32]],
+        maximum: usize,
+        device: DeviceReader,
+    ) -> Result<DocumentRead, String> {
         if let Some(read) = self
-            .stored_read(workspace, (app, resource), since, maximum)
+            .stored_read(workspace, (app, resource), since, maximum, device)
             .await?
         {
             return Ok(read);
@@ -103,6 +123,7 @@ impl Workspaces {
         (app, resource): (&str, &str),
         since: &[[u8; 32]],
         maximum: usize,
+        device: DeviceReader,
     ) -> Result<Option<DocumentRead>, String> {
         let Some(held) = self.inner.readings.held(workspace) else {
             return Ok(None);
@@ -120,7 +141,7 @@ impl Workspaces {
         }
         drop(index);
         let reader = hex::encode(self.device_cert().user_public_key);
-        let may_read = super::resources::may_read_in(&held, &reader);
+        let may_read = super::resources::may_read_in(&held, &reader, device);
         // The record's document is read under the store's lock ([`Self::read_held_store`]).
         let surfaces = std::sync::Arc::clone(surfaces);
         let (app, resource, since) = (app.to_owned(), resource.to_owned(), since.to_vec());
@@ -138,11 +159,16 @@ impl Workspaces {
     }
 
     /// The records `workspace`'s store holds, by their app, id and kind, for its listings.
-    fn stored_routes(&self, workspace: &str) -> Vec<ListedResource> {
+    fn stored_routes(&self, workspace: &str, device: DeviceReader) -> Vec<ListedResource> {
         let Some(held) = self.inner.readings.held(workspace) else {
             return Vec::new();
         };
-        stored_routes_in(&held.store.index(), &self.inner.host.surfaces, workspace)
+        stored_routes_in(
+            &held.store.index(),
+            &self.inner.host.surfaces,
+            workspace,
+            device,
+        )
     }
 
     /// Whether `app`'s `resource` of `workspace` reads for this service's own device now, decided
@@ -157,7 +183,13 @@ impl Workspaces {
         (app, resource): (&str, &str),
     ) -> bool {
         if self
-            .stored_read(workspace, (app, resource), &[], usize::MAX)
+            .stored_read(
+                workspace,
+                (app, resource),
+                &[],
+                usize::MAX,
+                self.service_reader(),
+            )
             .await
             .is_ok_and(|read| read.is_some())
         {
@@ -219,9 +251,13 @@ impl Workspaces {
     /// # Errors
     ///
     /// This service holds no such workspace.
-    pub(crate) fn own_listing(&self, workspace: &str) -> Result<Vec<ListedResource>, String> {
+    pub(super) fn own_listing(
+        &self,
+        workspace: &str,
+        device: DeviceReader,
+    ) -> Result<Vec<ListedResource>, String> {
         use tilo_actions::remote::{KEY_GRANTS, PRESENCE};
-        let mut listed = self.own_documents(workspace)?;
+        let mut listed = self.documents_for(workspace, device)?;
         let document = |app: &str, record: String| {
             ListedResource::document(ResourceAddress {
                 workspace: workspace.to_owned(),
@@ -266,7 +302,11 @@ impl Workspaces {
             .replica
             .read(crate::documents::listing)
             .into_iter()
-            .filter(|(of, document)| of == app && collab_types::is_store_document(document))
+            .filter(|(of, document)| {
+                of == app
+                    && collab_types::is_store_document(document)
+                    && !collab_types::stays_on_device(document)
+            })
             .map(|(_, document)| document)
             .collect())
     }
@@ -279,6 +319,15 @@ impl Workspaces {
     ///
     /// This service holds no such workspace.
     pub fn own_documents(&self, workspace: &str) -> Result<Vec<ListedResource>, String> {
+        // A copy of the workspace never includes a device's memory-only records.
+        self.documents_for(workspace, DeviceReader::default())
+    }
+
+    fn documents_for(
+        &self,
+        workspace: &str,
+        device: DeviceReader,
+    ) -> Result<Vec<ListedResource>, String> {
         let held = self
             .inner
             .readings
@@ -297,7 +346,7 @@ impl Workspaces {
                 })
             })
             .collect();
-        listed.extend(self.stored_routes(workspace));
+        listed.extend(self.stored_routes(workspace, device));
         Ok(listed)
     }
 
@@ -535,10 +584,11 @@ fn stored_routes_in(
     index: &tilo_resource_store::Index,
     surfaces: &collab_types::app_surface::Surfaces,
     workspace: &str,
+    device: DeviceReader,
 ) -> Vec<ListedResource> {
     let mut routes = Vec::new();
     for (app, kind) in surfaces.kinds() {
-        for id in index.ids_of(&kind) {
+        for id in index.readable_ids_of(&kind, |readers| device.permits(readers)) {
             routes.push(ListedResource {
                 address: ResourceAddress {
                     workspace: workspace.to_owned(),

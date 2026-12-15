@@ -207,9 +207,8 @@ impl KeptDocument {
     }
 }
 
-/// The store's content document of `app`'s record `record`, saved as the store holds it: what a
-/// record's read answers, read a command at a time under the store's own lock and never the
-/// workspace's ([`super::readings::Reading`]). `None` for a record the store holds nothing of.
+/// The document the store can hand to the app's search indexer. A memory-only record
+/// stays out of search when the indexer refreshes it by id as well as on the first scan.
 pub(super) fn kept_record(
     store: &std::sync::Arc<super::shared_store::SharedStore>,
     surfaces: &collab_types::app_surface::Surfaces,
@@ -217,7 +216,11 @@ pub(super) fn kept_record(
     record: &str,
 ) -> Option<Vec<u8>> {
     let kind = stored_kind(store, surfaces, app, record)?;
-    record_in(&mut store.lock(), &kind, record)
+    let mut store = store.lock();
+    if !DeviceReader::default().permits_record(store.index(), &kind, record) {
+        return None;
+    }
+    record_in(&mut store, &kind, record)
 }
 
 /// The content document of the store's record `record` of `kind`, of the store `kept` holds,
@@ -261,9 +264,13 @@ pub(super) fn kept_fields(
     surfaces: &collab_types::app_surface::Surfaces,
     app: &str,
     record: &str,
+    device: DeviceReader,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     let index = store.index();
     let kind = record_changes::kind_in(surfaces, &index, app, None, record)?;
+    if !device.permits_record(&index, &kind, record) {
+        return None;
+    }
     index.fields_of(&kind, record)
 }
 
@@ -492,6 +499,7 @@ impl tilo_resource_store::RecordReader for PolicyReaders {
 struct Opened {
     query: collab_types::store::Query,
     reader: String,
+    device: DeviceReader,
     pages: tokio::sync::mpsc::UnboundedSender<collab_types::store::Page>,
     shown: Vec<(String, collab_types::store::Indexed)>,
 }
@@ -936,12 +944,13 @@ impl Resources {
         &mut self,
         query: collab_types::store::Query,
         reader: String,
+        device: DeviceReader,
     ) -> tokio::sync::mpsc::UnboundedReceiver<collab_types::store::Page> {
         let (pages, receiver) = tokio::sync::mpsc::unbounded_channel();
         let (watch, page) = {
             let mut store = self.store_mut();
             let watch = store.watch(&query.kind);
-            let page = store.query(&query, &may_read(reader.clone()));
+            let page = store.query(&query, &may_read(&reader, device));
             drop(store);
             (watch, page)
         };
@@ -952,6 +961,7 @@ impl Resources {
                 Opened {
                     query,
                     reader,
+                    device,
                     pages,
                     shown,
                 },
@@ -994,7 +1004,7 @@ impl Resources {
             };
             let page = {
                 let store = self.store.lock();
-                store.query(&open.query, &may_read(open.reader.clone()))
+                store.query(&open.query, &may_read(&open.reader, open.device))
             };
             let Some(open) = self.opened.get_mut(&watch) else {
                 continue;
@@ -3428,7 +3438,13 @@ impl Workspaces {
         command: &collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, String> {
         let reader = person_reading(context.reader());
-        self.resource_read(workspace, &reader, command).await
+        self.resource_read_for(
+            workspace,
+            &reader,
+            self.device_reader(context.reader()),
+            command,
+        )
+        .await
     }
 
     /// Answer an app's read `command` from the workspace `workspace` holds, with only what
@@ -3452,12 +3468,29 @@ impl Workspaces {
         reader: &str,
         command: &collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, String> {
-        let mut answer = self.resource_read_now(workspace, reader, command).await?;
+        self.resource_read_for(workspace, reader, DeviceReader::default(), command)
+            .await
+    }
+
+    /// The same read, with the caller's device known on a certified route. Keep the
+    /// decision across a retry while the local copy catches up.
+    async fn resource_read_for(
+        &self,
+        workspace: &str,
+        reader: &str,
+        device: DeviceReader,
+        command: &collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, String> {
+        let mut answer = self
+            .resource_read_now(workspace, reader, device, command)
+            .await?;
         if !says_none(&answer) {
             return Ok(answer);
         }
         if self.waited_to_catch_up(workspace).await {
-            answer = self.resource_read_now(workspace, reader, command).await?;
+            answer = self
+                .resource_read_now(workspace, reader, device, command)
+                .await?;
         }
         Ok(self.on_its_way(workspace, command, answer).await)
     }
@@ -3526,6 +3559,7 @@ impl Workspaces {
         &self,
         workspace: &str,
         reader: &str,
+        device: DeviceReader,
         command: &collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, String> {
         // Who is in the workspace is its governance's to say, never a record an app keeps
@@ -3547,7 +3581,7 @@ impl Workspaces {
         };
         // What the store's index holds is read off the copy its last write published, here;
         // anything else takes the store's lock, on the reads threads.
-        let may_read = may_read_in(&reading, reader);
+        let may_read = may_read_in(&reading, reader, device);
         if let Some(answer) =
             tilo_resource_store::wire::read_index(&reading.store.index(), command, &may_read)
         {
@@ -3635,7 +3669,7 @@ impl Workspaces {
         }
         let reading = self.inner.readings.held(context.workspace_id())?;
         let reader = person_reading(context.reader());
-        let may_read = may_read_in(&reading, &reader);
+        let may_read = may_read_in(&reading, &reader, self.device_reader(context.reader()));
         tilo_resource_store::wire::read_index(&reading.store.index(), command, &may_read).map(Ok)
     }
 
@@ -3752,7 +3786,7 @@ fn read_from(
     reader: &str,
     command: &collab_types::store::wire::Command,
 ) -> Result<collab_types::store::wire::Reply, String> {
-    let may_read = may_read_in(reading, reader);
+    let may_read = may_read_in(reading, reader, DeviceReader::default());
     // What the index holds is read off the copy the last write published, without the store's
     // lock: a resource, a page or a count never waits for a write.
     if let Some(answer) =
@@ -4351,6 +4385,7 @@ impl Workspaces {
                 .opened_record_changes(
                     workspace,
                     (context.app_id(), context.kind(), opened()?),
+                    self.device_reader(context.reader()),
                     after,
                     *from,
                 )
@@ -4358,7 +4393,11 @@ impl Workspaces {
         }
         if matches!(command, collab_types::store::wire::Command::Records) {
             return self
-                .app_records(workspace, context.app_id())
+                .app_records(
+                    workspace,
+                    context.app_id(),
+                    self.device_reader(context.reader()),
+                )
                 .await
                 .map(collab_types::store::wire::Reply::Ids);
         }
@@ -5523,7 +5562,9 @@ impl Workspaces {
             .map_err(|error| error.to_string())?;
         let mut hosted = state.lock().await;
         drop(self.store_of(&mut hosted));
-        Ok(hosted.resources.open_query(query, reader))
+        Ok(hosted
+            .resources
+            .open_query(query, reader, self.device_reader(context.reader())))
     }
 }
 
@@ -6403,9 +6444,97 @@ fn origin_places<'a>(
     places
 }
 
+/// The local person, when reading on their own device. The same person's agent
+/// and other certified devices hold no such authority.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DeviceReader(Option<[u8; 32]>);
+
+impl Workspaces {
+    /// The service's own reads, never a caller asking it to act on their behalf.
+    pub(super) fn service_reader(&self) -> DeviceReader {
+        DeviceReader(Some(self.device_person()))
+    }
+
+    pub(super) fn device_reader(&self, caller: &tilo_actions::remote::Caller) -> DeviceReader {
+        if !caller.acting().is_person()
+            || !caller.acting().acted_for.is_empty()
+            || caller.acting().agent_session.is_some()
+            || caller.is_session_delegated()
+            || caller.is_from_another_device()
+            || caller.forwarder().is_some()
+            || caller.key().is_some()
+        {
+            return DeviceReader::default();
+        }
+        let device = self.signing_device();
+        let person = device.cert.user_public_key;
+        let here = caller.device_public_key() == Some(&device.device())
+            && caller.user_public_key() == Some(&person)
+            && caller.acting().person_id().and_then(person_bytes) == Some(person);
+        DeviceReader(here.then_some(person))
+    }
+
+    /// A raw address may name a record by id or the store document holding
+    /// its fields or content. A device-only document must have a known owner.
+    pub(super) fn device_permits(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+        address: &tilo_actions::remote::ResourceAddress,
+    ) -> bool {
+        let record = &address.record;
+        let Some(reading) = self.inner.readings.held(&address.workspace) else {
+            return !collab_types::stays_on_device(record);
+        };
+        let index = reading.store.index();
+        if collab_types::is_store_document(record) {
+            return !collab_types::stays_on_device(record)
+                || self.device_reader(caller).permits_document(&index, record);
+        }
+        let Some(kind) = record_changes::kind_in(
+            &self.inner.host.surfaces,
+            &index,
+            &address.app,
+            None,
+            record,
+        ) else {
+            return true;
+        };
+        self.device_reader(caller)
+            .permits_record(&index, &kind, record)
+    }
+}
+
+impl DeviceReader {
+    pub(super) fn permits_document(self, index: &tilo_resource_store::Index, doc: &str) -> bool {
+        !collab_types::stays_on_device(doc)
+            || index.readers(doc).is_some_and(|readers| {
+                readers.starts_with(collab_types::DEVICE_READERS) && self.permits(readers)
+            })
+    }
+
+    pub(super) fn permits_record(
+        self,
+        index: &tilo_resource_store::Index,
+        kind: &str,
+        id: &str,
+    ) -> bool {
+        index
+            .readable_get(kind, id, &|readers| self.permits(readers))
+            .is_some()
+    }
+
+    /// Apply only the device restriction. Workspace policy and the rest of the
+    /// reader set are decided as before, including when the caller acts for a person.
+    pub(super) fn permits(self, readers: &str) -> bool {
+        !readers.starts_with(collab_types::DEVICE_READERS)
+            || matches!(collab_types::Readers::parse(readers),
+                Some(collab_types::Readers::Device(person)) if self.0 == Some(person))
+    }
+}
+
 /// Whether the reader set `readers` names `reader` ([`tilo_resource_store::wire::reads_as`]).
-fn may_read(reader: String) -> impl Fn(&str) -> bool {
-    move |readers| tilo_resource_store::wire::reads_as(&reader)(readers)
+fn may_read(reader: &str, device: DeviceReader) -> impl Fn(&str) -> bool + '_ {
+    move |readers| device.permits(readers) && tilo_resource_store::wire::reads_as(reader)(readers)
 }
 
 /// Whether `reader`, the person this service reads as, reads what the reader set `readers` names,
@@ -6415,6 +6544,7 @@ fn may_read(reader: String) -> impl Fn(&str) -> bool {
 pub(super) fn may_read_in(
     reading: &super::readings::Reading,
     reader: &str,
+    device: DeviceReader,
 ) -> impl Fn(&str) -> bool + Send + use<> {
     let peer = reading.replica.read(tilo_peer_state::StatePeer::clone);
     let person = person_bytes(reader);
@@ -6425,6 +6555,7 @@ pub(super) fn may_read_in(
         };
         match set {
             collab_types::Readers::EveryMember => true,
+            collab_types::Readers::Device(owner) => device.0 == Some(owner) && person == owner,
             set => set
                 .named()
                 .is_some_and(|named| peer.governance().reads_named(&named, &person, now)),

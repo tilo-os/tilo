@@ -3070,8 +3070,19 @@ impl Workspaces {
         app: &str,
         record: &str,
     ) -> Result<Option<Vec<u8>>, CollaborationError> {
+        self.resource_document_for(workspace, app, record, self.service_reader())
+            .await
+    }
+
+    async fn resource_document_for(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+        device: resources::DeviceReader,
+    ) -> Result<Option<Vec<u8>>, CollaborationError> {
         match self
-            .resource_document_after(workspace, app, record, &[])
+            .document_after_for(workspace, app, record, &[], device)
             .await?
         {
             RecordRead::Kept(kept) => Ok(kept.map(KeptDocument::into_bytes)),
@@ -3135,6 +3146,18 @@ impl Workspaces {
         record: &str,
         since: &[automerge::ChangeHash],
     ) -> Result<RecordRead, CollaborationError> {
+        self.document_after_for(workspace, app, record, since, self.service_reader())
+            .await
+    }
+
+    async fn document_after_for(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+        since: &[automerge::ChangeHash],
+        device: resources::DeviceReader,
+    ) -> Result<RecordRead, CollaborationError> {
         // Every read answers from the workspace's reading: its store and its copy, a command or a
         // read at a time. A write holds the workspace across what takes long (asking the key
         // service, a link), and the change read here was kept before the write told anyone of it.
@@ -3152,7 +3175,13 @@ impl Workspaces {
             let (root, record, held) = (reading.root.clone(), record.to_owned(), since.to_vec());
             let kept = self
                 .read_held_store(&reading.store, move |store| match kind {
+                    // The index that admitted the read can have changed. Check
+                    // placement again under the lock that supplies the bytes.
+                    None if !device.permits_document(store.index(), &record) => Some(None),
                     None => Some(resources::document_after_in(store, &root, &record, &held)),
+                    Some(kind) if !device.permits_record(store.index(), &kind, &record) => {
+                        Some(None)
+                    }
                     Some(kind) => {
                         resources::record_after_in(store, &kind, &record, &held).map(Some)
                     }
@@ -3164,7 +3193,7 @@ impl Workspaces {
         }
         let held: Vec<[u8; 32]> = since.iter().map(|head| head.0).collect();
         match self
-            .own_read(workspace, (app, record), &held, usize::MAX)
+            .read_for(workspace, (app, record), &held, usize::MAX, device)
             .await
             .map_err(CollaborationError::new)?
         {
@@ -3213,11 +3242,22 @@ impl Workspaces {
         app: &str,
         record: &str,
     ) -> Result<Option<serde_json::Map<String, serde_json::Value>>, CollaborationError> {
+        self.resource_fields_for(workspace, app, record, self.service_reader())
+            .await
+    }
+
+    async fn resource_fields_for(
+        &self,
+        workspace: &str,
+        app: &str,
+        record: &str,
+        device: resources::DeviceReader,
+    ) -> Result<Option<serde_json::Map<String, serde_json::Value>>, CollaborationError> {
         if collab_types::is_store_document(record) {
             return Ok(None);
         }
         let reading = self.reading_now(workspace).await?;
-        Ok(reading.fields(&self.inner.host.surfaces, app, record))
+        Ok(reading.fields(&self.inner.host.surfaces, app, record, device))
     }
 
     /// The store's document that holds `app`'s record `record` of `workspace` now: a record the
@@ -3413,13 +3453,11 @@ impl Workspaces {
         asked: Asked,
         reads: &mut (dyn FnMut(&str, &str, &str) -> bool + Send),
     ) -> bool {
-        let readable = resources::may_read_in(reading, reader);
-        // A set that parses as one kept on its device starts so; one that does not parse is
-        // read by nobody.
-        let may_read = |readers: &str| {
-            readable(readers)
-                && (asked == Asked::Here || !readers.starts_with(collab_types::DEVICE_READERS))
+        let device = match asked {
+            Asked::Here => self.service_reader(),
+            Asked::FromAnotherDevice => resources::DeviceReader::default(),
         };
+        let may_read = resources::may_read_in(reading, reader, device);
         let kinds = self.inner.host.surfaces.kinds();
         let store = reading.store();
         // A resource whose kind no app here declares is decided by no app's rules: it names
