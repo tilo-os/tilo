@@ -513,6 +513,22 @@ pub enum OpenRequest {
     Uri(String),
 }
 
+/// A window can resume only the app's own direct child of its root.
+/// The shell supplies the app and workspace from the bound connection.
+#[must_use]
+pub fn page_item(item: &str) -> bool {
+    let Some((root, id)) = item.strip_prefix("root-").and_then(|v| v.split_once('/')) else {
+        return false;
+    };
+    [root, id].iter().all(|part| {
+        !part.is_empty()
+            && part.len() <= 256
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+
 /// A later build of one app the process runs ([`ToProcess::Build`]): its instances take it over.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppBuild {

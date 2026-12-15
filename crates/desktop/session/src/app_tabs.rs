@@ -2085,15 +2085,8 @@ fn instance_of(message: &FloatingSurfaceClientMessage) -> Option<u64> {
 /// A local item of a package's root. An app or workspace prefix, a nested path or a
 /// fragment would change what the shell launches and cannot be supplied by the client.
 fn own_item(app: &str, item: &str) -> Option<String> {
-    let (root, id) = item.strip_prefix("root-")?.split_once('/')?;
-    let valid = |part: &str| {
-        !part.is_empty()
-            && part.len() <= 256
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    };
-    (valid(root) && valid(id)).then(|| tilolang_tilo::naming::resource_id(app, item))
+    runtime_portal::process_link::page_item(item)
+        .then(|| tilolang_tilo::naming::resource_id(app, item))
 }
 
 /// The tab of `app` an ask about the window `instance` answers to ([`Answers::answer`]): that
