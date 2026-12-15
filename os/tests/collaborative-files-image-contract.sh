@@ -152,8 +152,8 @@ require_exec /usr/libexec/tilo-store-volume
 require_file /usr/lib/systemd/system/tilo-store-volume.service
 require_file /usr/lib/systemd/system/tilo-store-loop.service
 require_line /usr/lib/systemd/system/fs.service "ExecStopPost=-/usr/bin/umount --lazy /var/workspace"
-require_line /usr/lib/systemd/system/fs.service "Wants=tilo-store-volume.service var-lib-tilo-store.mount"
-require_line /usr/lib/systemd/system/fs.service "After=tilo-store-volume.service var-lib-tilo-store.mount"
+require_line /usr/lib/systemd/system/fs.service "Wants=tilo-store-volume.service var-lib-tilo-store.mount tilo-runtime.service"
+require_line /usr/lib/systemd/system/fs.service "After=tilo-store-volume.service var-lib-tilo-store.mount tilo-runtime.service"
 require_line /usr/lib/systemd/system/fs.service "Environment=TILO_FS_BACKEND_ARGS=--backend=fuse"
 require_line /usr/lib/systemd/system/fs.service "EnvironmentFile=-/run/tilo-store/fs.env"
 require_line /usr/lib/systemd/system/fs.service "    \$TILO_FS_BACKEND_ARGS"
