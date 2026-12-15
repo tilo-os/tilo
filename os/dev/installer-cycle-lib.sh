@@ -72,7 +72,9 @@ prove_secret_scrubber() {
 # the identity. Continue from the backup choice without creating another.
 complete_first_login() {
   local prefix="$1"
-  local media='Play more video and audio formats' ready='Welcome to Tilo'
+  # An existing identity sees the device name instead of the welcome title.
+  # Both paths offer the same workspace choices.
+  local media='Play more video and audio formats' ready='Make Tilo yours'
   # From the first passphrase, pass the confirmation and save controls
   # to choose Later. No backup is saved on this disposable machine.
   "$vm" keys tab tab tab ret
