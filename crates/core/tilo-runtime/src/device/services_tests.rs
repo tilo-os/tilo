@@ -2229,6 +2229,53 @@ fn a_plain_connection_is_the_person_the_daemon_serves() {
     );
 }
 
+/// The local shell runtime reads Terminal's records through the person's native connection.
+/// The same person projected into a program, or a tenant's agent, cannot make that call.
+#[test]
+fn terminal_records_require_the_persons_own_connection() {
+    use collab_types::store::wire::Command;
+    use tilo_device_identity::login::{PROVIDER, RESOURCE, TERMINAL_RECORDS};
+
+    let Some(root) = isolated_root(
+        "device::services::tests::terminal_records_require_the_persons_own_connection",
+    ) else {
+        return;
+    };
+    let running = crate::daemon::Running::start(&root).unwrap();
+    let daemon = running.services(tilo_test_env::hang_bound()).unwrap();
+    let workspace = daemon.workspace().unwrap();
+    let read = |(tree, caller): (tilo_api::session::Provider, Caller)| {
+        let args = json!({"workspace": workspace, "command": Command::Records});
+        let request = invoke_json(
+            PROVIDER,
+            RESOURCE,
+            TERMINAL_RECORDS,
+            args.as_object().unwrap().clone(),
+        );
+        tree.invoke(&caller, request)
+            .wait_timeout(tilo_test_env::hang_bound())
+            .ok()
+            .flatten()
+    };
+    for other in [
+        daemon.program_tree_in(&workspace).unwrap(),
+        daemon.tenant_tree_in(Some(&workspace)).unwrap(),
+    ] {
+        let answer = read(other);
+        assert!(
+            matches!(&answer, Some(Err(ActionCallError::Refused { .. }))),
+            "a program or agent cannot read Terminal's environments: {answer:?}"
+        );
+    }
+    let actions = tilo_device_identity::login::daemon::DeviceActions::at(running.native_socket());
+    let answer = actions.ask(
+        TERMINAL_RECORDS,
+        json!({"workspace": workspace, "command": Command::Records}),
+    );
+    assert!(answer.unwrap().get("reply").is_some());
+    running.stop().unwrap();
+}
+
 const CONFINED_CONNECTION_TEST: &str =
     "device::services::tests::a_confined_daemons_connection_is_no_person";
 
