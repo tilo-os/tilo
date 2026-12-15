@@ -1935,11 +1935,17 @@ action commit_drag(p: Project, grab: Text, clip: Text, from: Float, at: Float, w
         }
     } else if grab == "tail" {
         let delta = at - from
-        let source = (c.out_point + delta * rate(c))
-            .clamp(c.in_point + smallest() * rate(c), c.media.duration)
+        let still_source = c.media.form == .title
+            or c.media.form == .shape
+            or c.media.form == .image
+        let limit = if still_source { 3600.0 } else { c.media.duration }
+        let source = (c.out_point + delta * rate(c)).clamp(c.in_point + smallest() * rate(c), limit)
         let gained = (source - c.out_point) / rate(c)
         if not overlaps(p, c.track, c.start, clip_end(c) + gained, c.id()) {
             c.out_point = source
+            if still_source and source > c.media.duration {
+                c.media.duration = source
+            }
         }
     }
     redraw(p)
@@ -1954,6 +1960,19 @@ action move_to(p: Project, c: Clip, start: Float, track: Text, with: List<Clip>)
 ) {
     let alone = not (with.len() > 1 and with.contains(c))
     let moving = with_links(p, if alone { [c] } else { with })
+    let snapped = snap_time(p, start.max(0.0))
+    if alone {
+        if let t = p.tracks.find(x -> x.id() == track) {
+            if t != c.track and t.form == c.track.form and not t.locked {
+                if not overlaps(p, t, snapped, snapped + shown(c), c.id()) {
+                    c.track = t
+                    c.start = snapped
+                    redraw(p)
+                    return
+                }
+            }
+        }
+    }
     let shift = start - c.start
     let landed = if alone { shifted(p, c, start) } else { moved(p, moving, shift) }
     if not landed {
@@ -1979,12 +1998,15 @@ action move_to(p: Project, c: Clip, start: Float, track: Text, with: List<Clip>)
 }
 
 /// Trims a clip to start at `start` and last `length`, as a drag on its edge on the timeline
-/// lands it: a moved start trims its head, else its tail.
+/// lands it: adjusts head when `start` moved, and tail when the resulting duration differs.
 action trim_to(p: Project, c: Clip, start: Float, length: Float) (did: "trimmed a clip") {
-    if (start - c.start).abs() > 1e-6 {
-        commit_drag(p, "head", c.id(), c.start, start, [])
-    } else {
-        commit_drag(p, "tail", c.id(), clip_end(c), start + length, [])
+    let target_start = snap_time(p, start.max(0.0))
+    if (target_start - c.start).abs() > 0.0001 {
+        commit_drag(p, "head", c.id(), c.start, target_start, [])
+    }
+    let target_end = c.start + length.max(smallest())
+    if (target_end - clip_end(c)).abs() > 0.0001 {
+        commit_drag(p, "tail", c.id(), clip_end(c), target_end, [])
     }
 }
 
@@ -2630,7 +2652,7 @@ action apply_look_preset(c: Clip, preset: Text) (did: "applied a colour look pre
     redraw_clip(c)
 }
 
-/// Applies a motion-design animation preset (`pop_in`, `slide_in`, `zoom_in`, `fade`, `ken_burns`, `wipe`, `lower_third`, `clear`).
+/// Applies a motion-design animation preset (`pop_in`, `slide_in`, `zoom_in`, `fade`, `ken_burns`, `wipe`, `lower_third`, `window_reveal`, `window_focus`, `title_rise`, `card_stack`, `clear`).
 action apply_animation_preset(c: Clip, preset: Text) (did: "applied an animation preset") {
     let dur = shown(c).max(0.5)
     let intro = (dur * 0.28).clamp(0.25, 0.8)
@@ -2683,6 +2705,64 @@ action apply_animation_preset(c: Clip, preset: Text) (did: "applied an animation
         c.keys.insert(Key(param: "pos_y", t: intro, v: 0.3, interp: "linear"))
         c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease_out"))
         c.keys.insert(Key(param: "opacity", t: intro * 0.7, v: 1.0, interp: "linear"))
+    } else if preset == "window_reveal" {
+        c.corner_radius = 0.026
+        c.shadow_opacity = 0.58
+        c.keys.insert(Key(param: "scale_x", t: 0.0, v: 0.72, interp: "spring"))
+        c.keys.insert(Key(param: "scale_x", t: intro, v: 0.78, interp: "linear"))
+        c.keys.insert(Key(param: "scale_y", t: 0.0, v: 0.72, interp: "spring"))
+        c.keys.insert(Key(param: "scale_y", t: intro, v: 0.78, interp: "linear"))
+        c.keys.insert(Key(param: "pos_y", t: 0.0, v: 0.14, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "pos_y", t: intro, v: 0.06, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "opacity", t: intro * 0.55, v: 1.0, interp: "linear"))
+    } else if preset == "window_focus" {
+        c.corner_radius = 0.024
+        c.shadow_opacity = 0.56
+        c.keys.insert(Key(param: "scale_x", t: 0.0, v: 0.76, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "scale_x", t: dur, v: 0.83, interp: "linear"))
+        c.keys.insert(Key(param: "scale_y", t: 0.0, v: 0.76, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "scale_y", t: dur, v: 0.83, interp: "linear"))
+        c.keys.insert(Key(param: "pos_y", t: 0.0, v: 0.08, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "pos_y", t: dur, v: 0.05, interp: "linear"))
+    } else if preset == "title_rise" {
+        let outro = (dur - intro * 0.7).max(intro)
+        c.keys.insert(Key(param: "pos_y", t: 0.0, v: c.pos_y + 0.045, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "pos_y", t: intro, v: c.pos_y, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "opacity", t: intro * 0.55, v: 1.0, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: outro, v: 1.0, interp: "ease_in"))
+        c.keys.insert(Key(param: "opacity", t: dur, v: 0.0, interp: "linear"))
+    } else if preset == "card_stack" {
+        c.corner_radius = 0.026
+        c.shadow_opacity = 0.54
+        c.keys.insert(Key(param: "pos_x", t: 0.0, v: 0.14, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "pos_x", t: intro, v: 0.0, interp: "linear"))
+        c.keys.insert(Key(param: "pos_y", t: 0.0, v: 0.06, interp: "linear"))
+        c.keys.insert(Key(param: "scale_x", t: 0.0, v: 0.74, interp: "spring"))
+        c.keys.insert(Key(param: "scale_x", t: intro, v: 0.78, interp: "linear"))
+        c.keys.insert(Key(param: "scale_y", t: 0.0, v: 0.74, interp: "spring"))
+        c.keys.insert(Key(param: "scale_y", t: intro, v: 0.78, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "opacity", t: intro * 0.55, v: 1.0, interp: "linear"))
+    } else if preset == "hero_3d" {
+        c.corner_radius = 0.026
+        c.shadow_opacity = 0.62
+        c.border_width = 0.0025
+        c.keys.insert(Key(param: "tilt_x", t: 0.0, v: 18.0, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "tilt_x", t: intro * 1.4, v: 5.0, interp: "ease_in_out"))
+        c.keys.insert(Key(param: "tilt_x", t: dur, v: 2.0, interp: "linear"))
+        c.keys.insert(Key(param: "tilt_y", t: 0.0, v: -20.0, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "tilt_y", t: intro * 1.4, v: -6.0, interp: "ease_in_out"))
+        c.keys.insert(Key(param: "tilt_y", t: dur, v: 6.0, interp: "linear"))
+        c.keys.insert(Key(param: "scale_x", t: 0.0, v: 0.68, interp: "spring"))
+        c.keys.insert(Key(param: "scale_x", t: intro, v: 0.82, interp: "linear"))
+        c.keys.insert(Key(param: "scale_y", t: 0.0, v: 0.68, interp: "spring"))
+        c.keys.insert(Key(param: "scale_y", t: intro, v: 0.82, interp: "linear"))
+        c.keys.insert(Key(param: "pos_y", t: 0.0, v: 0.14, interp: "ease_out_expo"))
+        c.keys.insert(Key(param: "pos_y", t: intro, v: 0.05, interp: "linear"))
+        c.keys.insert(Key(param: "opacity", t: 0.0, v: 0.0, interp: "ease_out"))
+        c.keys.insert(Key(param: "opacity", t: intro * 0.5, v: 1.0, interp: "linear"))
     }
     redraw_clip(c)
 }
@@ -3267,6 +3347,20 @@ action key_at(c: Clip, at: Float, param: Text, interp: Text) (did: "set a keyfra
     redraw_clip(c)
 }
 
+/// Sets a keyframe of `param` at `at` (timeline seconds) to an explicit `value` and returns it.
+action key_to(c: Clip, at: Float, param: Text, value: Float) -> Key (did: "set a keyframe") {
+    let t = (at - c.start).max(0.0)
+    let near = c.keys.find(x -> x.param == param and (x.t - t).abs() <= 0.02)
+    if let held = near {
+        held.v = value
+        redraw_clip(c)
+        return held
+    }
+    let made = c.keys.insert(Key(param: param, t: t, v: value))
+    redraw_clip(c)
+    made
+}
+
 /// Removes a key.
 action unkey(c: Clip, k: Key) (did: "removed a keyframe") {
     c.keys.remove(k)
@@ -3439,7 +3533,7 @@ action add_title(p: Project, words: Text, at: Float) -> Media (
     m
 }
 
-/// Adds a Bauhaus geometric shape to the bin and places it at `at`.
+/// Adds a Bauhaus geometric or studio motion-graphics shape to the bin and places it at `at`.
 action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
     icon: .layers,
     did: "added a shape",
@@ -3452,23 +3546,71 @@ action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
         std.say("Pill")
     } else if shape_kind == "bar" {
         std.say("Bar")
-    } else if shape_kind == "ring" { std.say("Ring") } else { std.say("Rectangle") }
+    } else if shape_kind == "ring" {
+        std.say("Ring")
+    } else if shape_kind == "backdrop_gradient" {
+        std.say("Studio backdrop")
+    } else if shape_kind == "backdrop_grid" {
+        std.say("Poster grid")
+    } else if shape_kind == "glow" {
+        std.say("Accent glow")
+    } else if shape_kind == "frame" {
+        std.say("Border frame")
+    } else if shape_kind == "dither_bauhaus" {
+        std.say("Bauhaus dither")
+    } else if shape_kind == "shader_mesh" {
+        std.say("Animated mesh")
+    } else if shape_kind == "shader_grid_3d" {
+        std.say("3D perspective grid")
+    } else if shape_kind == "shader_bauhaus_kinetic" {
+        std.say("Kinetic Bauhaus")
+    } else if shape_kind == "cursor" {
+        std.say("Pointer cursor")
+    } else if shape_kind == "cursor_click" {
+        std.say("Pointer click")
+    } else { std.say("Rectangle") }
+    let is_studio = shape_kind == "backdrop_gradient"
+        or shape_kind == "backdrop_grid"
+        or shape_kind == "dither_bauhaus"
+        or shape_kind == "shader_mesh"
+        or shape_kind == "shader_grid_3d"
+        or shape_kind == "shader_bauhaus_kinetic"
     let m = p.media.insert(
         Media(
             name: label,
             form: .shape,
             duration: 5.0,
             shape_kind: shape_kind,
-            red: if shape_kind == "circle" {
+            red: if is_studio {
+                0.06
+            } else if shape_kind == "glow" {
+                0.22
+            } else if shape_kind == "frame" {
+                0.0
+            } else if shape_kind == "circle" {
                 0.92
             } else if shape_kind == "triangle" { 0.95 } else { 0.16 },
-            green: if shape_kind == "circle" {
+            green: if is_studio {
+                0.07
+            } else if shape_kind == "glow" {
+                0.48
+            } else if shape_kind == "frame" {
+                0.0
+            } else if shape_kind == "circle" {
                 0.26
             } else if shape_kind == "triangle" { 0.74 } else { 0.44 },
-            blue: if shape_kind == "circle" {
+            blue: if is_studio {
+                0.1
+            } else if shape_kind == "glow" {
+                0.96
+            } else if shape_kind == "frame" {
+                0.0
+            } else if shape_kind == "circle" {
                 0.22
             } else if shape_kind == "triangle" { 0.18 } else { 0.92 },
-            alpha: 1.0,
+            alpha: if shape_kind == "frame" {
+                0.0
+            } else if shape_kind == "glow" { 0.45 } else { 1.0 },
             plate_radius: 0.04,
             palette: p.media.len(),
         ),
@@ -4135,6 +4277,7 @@ template view editor_workspace(e: Editor, p: Project) {
         std.say("The film “{p.name}” is ready")
     } else { p.name }
     ui.NavShell(content_kind: .canvas, title: title, sidebar_title: std.say("Media")) {
+        on drop(files: List<File>): import_files(p, files)
         actions: {
             ui.SearchButton()
             ui.Button(std.say("Import"), icon: .file_plus, key: "Ctrl+O") {
@@ -4185,13 +4328,8 @@ template view editor_workspace(e: Editor, p: Project) {
         sidebar: {
             scroll(fill) {
                 stack(gap: .related, padding: .tight) {
-                    ui.DropZone(
-                        std.say("Drop video, sound or pictures"),
-                        message: std.say("They become clips of this cut"),
-                        icon: .file_plus,
-                    ) {
-                        on drop(files): import_files(p, files)
-                        on choose: file.choose(
+                    ui.Button(std.say("Import media"), icon: .folder_open) {
+                        on press: file.choose(
                             import_one(p),
                             accept: [
                                 ".mp4",
@@ -4299,6 +4437,141 @@ template view editor_workspace(e: Editor, p: Project) {
                             ui.MenuItem(std.say("Ring")) {
                                 on choose: {
                                     let added = add_shape(p, "ring", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Studio backdrop")) {
+                                on choose: {
+                                    let added = add_shape(p, "backdrop_gradient", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Poster grid")) {
+                                on choose: {
+                                    let added = add_shape(p, "backdrop_grid", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Bauhaus dither")) {
+                                on choose: {
+                                    let added = add_shape(p, "dither_bauhaus", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Accent glow")) {
+                                on choose: {
+                                    let added = add_shape(p, "glow", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Border frame")) {
+                                on choose: {
+                                    let added = add_shape(p, "frame", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Animated mesh")) {
+                                on choose: {
+                                    let added = add_shape(p, "shader_mesh", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("3D perspective grid")) {
+                                on choose: {
+                                    let added = add_shape(p, "shader_grid_3d", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Kinetic Bauhaus")) {
+                                on choose: {
+                                    let added = add_shape(p, "shader_bauhaus_kinetic", playhead)
+                                    set(picked_media, added.id())
+                                        .then(
+                                            set(selected, []),
+                                        )
+                                        .then(
+                                            set(inspector_pane, "inspect"),
+                                        )
+                                        .then(
+                                            set(inspector_open, true),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Pointer cursor")) {
+                                on choose: {
+                                    let added = add_shape(p, "cursor", playhead)
                                     set(picked_media, added.id())
                                         .then(
                                             set(selected, []),
@@ -5901,6 +6174,21 @@ template view inspector(
                     }
                     ui.Chip(std.say("Lower-third")) {
                         on press: apply_animation_preset(c, "lower_third")
+                    }
+                    ui.Chip(std.say("Window reveal")) {
+                        on press: apply_animation_preset(c, "window_reveal")
+                    }
+                    ui.Chip(std.say("Window focus")) {
+                        on press: apply_animation_preset(c, "window_focus")
+                    }
+                    ui.Chip(std.say("Title rise")) {
+                        on press: apply_animation_preset(c, "title_rise")
+                    }
+                    ui.Chip(std.say("Card stack")) {
+                        on press: apply_animation_preset(c, "card_stack")
+                    }
+                    ui.Chip(std.say("3D Hero")) {
+                        on press: apply_animation_preset(c, "hero_3d")
                     }
                     if not c.keys.is_empty() {
                         ui.Chip(std.say("Clear animation")) {

@@ -264,6 +264,12 @@ pub struct Transform {
     /// Straight RGBA colour of the hairline border.
     #[serde(default = "default_border_color")]
     pub border_color: [f64; 4],
+    /// 3D perspective pitch around the horizontal X axis, in degrees (-45..45).
+    #[serde(default)]
+    pub tilt_x: f64,
+    /// 3D perspective yaw around the vertical Y axis, in degrees (-45..45).
+    #[serde(default)]
+    pub tilt_y: f64,
 }
 
 fn default_shadow_blur() -> f64 {
@@ -298,6 +304,8 @@ impl Default for Transform {
             shadow_offset_y: default_shadow_offset_y(),
             border_width: 0.0,
             border_color: default_border_color(),
+            tilt_x: 0.0,
+            tilt_y: 0.0,
         }
     }
 }
@@ -1699,6 +1707,8 @@ impl Clip {
             Param::PosX => self.transform.pos_x,
             Param::PosY => self.transform.pos_y,
             Param::Rotation => self.transform.rotation,
+            Param::TiltX => self.transform.tilt_x,
+            Param::TiltY => self.transform.tilt_y,
             Param::KeyTolerance => self.key.tolerance,
             Param::KeySoftness => self.key.softness,
             Param::KeySpill => self.key.spill,
@@ -1746,6 +1756,8 @@ impl Clip {
             Param::PosX => self.transform.pos_x = v,
             Param::PosY => self.transform.pos_y = v,
             Param::Rotation => self.transform.rotation = v,
+            Param::TiltX => self.transform.tilt_x = v.clamp(-45.0, 45.0),
+            Param::TiltY => self.transform.tilt_y = v.clamp(-45.0, 45.0),
             Param::KeyTolerance => self.key.tolerance = v,
             Param::KeySoftness => self.key.softness = v,
             Param::KeySpill => self.key.spill = v,
@@ -1935,6 +1947,8 @@ impl Clip {
             pos_x: self.param_at(Param::PosX, playhead),
             pos_y: self.param_at(Param::PosY, playhead),
             rotation: self.param_at(Param::Rotation, playhead),
+            tilt_x: self.param_at(Param::TiltX, playhead).clamp(-45.0, 45.0),
+            tilt_y: self.param_at(Param::TiltY, playhead).clamp(-45.0, 45.0),
             anchor_x: self.param_at(Param::AnchorX, playhead),
             anchor_y: self.param_at(Param::AnchorY, playhead),
             crop_left: self.param_at(Param::CropLeft, playhead),

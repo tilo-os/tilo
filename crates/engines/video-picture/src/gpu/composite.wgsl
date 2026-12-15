@@ -70,6 +70,10 @@ struct Params {
     // Tonal recovery + transition flash — x: highlights (-0.3..0.3),
     // y: shadows (-0.3..0.3), z: dip_white (0..1), w: unused.
     tone_ext: vec4<f32>,
+    // 3D perspective + live procedural shader — x: tilt_x rad (pitch),
+    // y: tilt_y rad (yaw), z: shader_mode (0 off, 1 mesh, 2 grid_3d, 3 bauhaus_kinetic),
+    // w: clip-local time in seconds.
+    persp_3d: vec4<f32>,
     // per effect — x: kind, y: amount
     effects: array<vec4<f32>, 8>,
 };
@@ -299,6 +303,102 @@ fn wipe_mask(uv: vec2<f32>, dir: f32, progress: f32, soft: f32) -> f32 {
     return 1.0 - smoothstep(edge - s, edge + s, axis);
 }
 
+// Fast deterministic hash for subtle cinema film grain.
+fn hash12(p_in: vec2<f32>) -> f32 {
+    var p3 = fract(vec3<f32>(p_in.xyx) * 0.1031);
+    p3 = p3 + vec3<f32>(dot(p3, p3.yzx + vec3<f32>(33.33)));
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+// 4x4 Bayer ordered dither threshold in [0, 1) for kinetic Bauhaus surfaces.
+fn bayer4(px: vec2<u32>) -> f32 {
+    let x = px.x & 3u;
+    let y = px.y & 3u;
+    let idx = y * 4u + x;
+    var m = 0.0;
+    if (idx == 0u) { m = 0.0; }
+    else if (idx == 1u) { m = 8.0; }
+    else if (idx == 2u) { m = 2.0; }
+    else if (idx == 3u) { m = 10.0; }
+    else if (idx == 4u) { m = 12.0; }
+    else if (idx == 5u) { m = 4.0; }
+    else if (idx == 6u) { m = 14.0; }
+    else if (idx == 7u) { m = 6.0; }
+    else if (idx == 8u) { m = 3.0; }
+    else if (idx == 9u) { m = 11.0; }
+    else if (idx == 10u) { m = 1.0; }
+    else if (idx == 11u) { m = 9.0; }
+    else if (idx == 12u) { m = 15.0; }
+    else if (idx == 13u) { m = 7.0; }
+    else if (idx == 14u) { m = 13.0; }
+    else { m = 5.0; }
+    return (m + 0.5) / 16.0;
+}
+
+// Time-animated procedural studio backdrops evaluated live per frame on the GPU.
+fn eval_procedural_shader(
+    uv: vec2<f32>,
+    px: vec2<u32>,
+    mode: i32,
+    t: f32,
+    primary: vec3<f32>,
+    accent: vec3<f32>,
+    fa: f32,
+) -> vec3<f32> {
+    let p_iso = vec2<f32>((uv.x - 0.5) * fa, uv.y - 0.5);
+    let grain = (hash12(vec2<f32>(f32(px.x), f32(px.y)) + vec2<f32>(t * 17.3, t * 9.7)) - 0.5) * 0.022;
+
+    if (mode == 1) {
+        // Living organic 4-orb studio mesh gradient (Anthropic / Linear feel).
+        let base_dark = primary * 0.55;
+        let c1 = vec2<f32>(0.55 * sin(t * 0.55), 0.30 * cos(t * 0.42));
+        let c2 = vec2<f32>(-0.50 * cos(t * 0.38 + 1.2), -0.28 * sin(t * 0.51));
+        let c3 = vec2<f32>(0.35 * cos(t * 0.65 + 2.4), -0.35 * cos(t * 0.33));
+        let w1 = exp(-dot(p_iso - c1, p_iso - c1) * 2.1);
+        let w2 = exp(-dot(p_iso - c2, p_iso - c2) * 2.4);
+        let w3 = exp(-dot(p_iso - c3, p_iso - c3) * 3.0);
+        let warm = vec3<f32>(accent.r * 0.85 + 0.12, accent.g * 0.65 + 0.06, accent.b * 0.95 + 0.05);
+        let cool = vec3<f32>(primary.r * 1.35 + 0.04, primary.g * 1.45 + 0.06, primary.b * 1.85 + 0.14);
+        var col = base_dark + accent * (w1 * 0.48) + cool * (w2 * 0.42) + warm * (w3 * 0.22);
+        // Subtle diagonal architectural light sweep.
+        let sweep = exp(-pow((uv.x * 0.8 + uv.y * 0.4 - fract(t * 0.09) * 1.8 + 0.3), 2.0) * 14.0);
+        col = col + vec3<f32>(0.10, 0.12, 0.16) * sweep;
+        // Soft radial studio vignette.
+        let vig = 1.0 - smoothstep(0.45, 1.25, length(p_iso));
+        col = col * (0.72 + 0.28 * vig) + vec3<f32>(grain);
+        return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if (mode == 2) {
+        // Animated 3D perspective architectural horizon grid.
+        let horizon = 0.44;
+        let sky = mix(primary * 0.45, primary * 1.15, clamp(uv.y / horizon, 0.0, 1.0));
+        let h_glow = exp(-pow((uv.y - horizon) * 8.5, 2.0));
+        var col = sky + accent * (h_glow * 0.42);
+        if (uv.y > horizon) {
+            let depth = max(uv.y - horizon, 0.008);
+            let gx = (uv.x - 0.5) * fa / depth;
+            let gz = 0.75 / depth + t * 1.15;
+            let line_x = 1.0 - smoothstep(0.0, 0.055, abs(fract(gx * 0.85 + 0.5) - 0.5));
+            let line_z = 1.0 - smoothstep(0.0, 0.055, abs(fract(gz * 0.85 + 0.5) - 0.5));
+            let grid = max(line_x, line_z) * smoothstep(0.0, 0.18, depth) * (1.0 - smoothstep(0.35, 0.65, depth) * 0.35);
+            let floor_base = mix(primary * 0.85, primary * 0.32, clamp((uv.y - horizon) / (1.0 - horizon), 0.0, 1.0));
+            col = floor_base + accent * (grid * 0.55 + h_glow * 0.45);
+        }
+        return clamp(col + vec3<f32>(grain), vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        // Living Bauhaus ordered-dithered wave surface.
+        let wave = 0.5 + 0.24 * sin(p_iso.x * 2.8 + t * 0.95) * cos(p_iso.y * 2.4 - t * 0.65)
+                       + 0.16 * sin((p_iso.x - p_iso.y) * 3.6 + t * 1.25);
+        let radial = 1.0 - clamp(length(p_iso) * 0.72, 0.0, 1.0);
+        let field = clamp(wave * 0.68 + radial * 0.32, 0.0, 1.0);
+        let thr = bayer4(px / vec2<u32>(2u, 2u));
+        let lo = primary * 0.62;
+        let hi = mix(primary * 1.45, accent, 0.38);
+        var col = select(lo, hi, field > thr);
+        col = col + vec3<f32>(grain * 0.5);
+        return clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+}
+
 // Exact signed distance to a rounded rectangle centred at the origin,
 // with half-extents `b` and corner radius `r`, in isotropic frame-height units.
 fn sd_rounded_box(pt: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
@@ -341,15 +441,47 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Invert the transform to find which source texel lands on this pixel.
-    // Forward it reads: move the anchor to the origin, scale, rotate,
-    // offset by pos — so undoing it runs the other way.
+    // Forward it reads: move the anchor to the origin, scale, rotate (2D + optional 3D
+    // perspective pitch/yaw), offset by pos — so undoing it runs the other way.
     var q = uv - vec2<f32>(0.5) - p.xform_a.zw;
+    let qa_in = vec2<f32>(q.x * fa, q.y);
+    let tilt_x = p.persp_3d.x;
+    let tilt_y = p.persp_3d.y;
+    var qa = qa_in;
+    var sheen_3d = 0.0;
+    if (abs(tilt_x) > 1e-4 || abs(tilt_y) > 1e-4) {
+        let cx = cos(tilt_x);
+        let sx = sin(tilt_x);
+        let cy = cos(tilt_y);
+        let sy = sin(tilt_y);
+        // Plane basis R_y(yaw) * R_x(pitch)
+        let u_ax = vec3<f32>(cy, 0.0, -sy);
+        let v_ax = vec3<f32>(sy * sx, cx, cy * sx);
+        let n_ax = vec3<f32>(sy * cx, -sx, cy * cx);
+        let focal = 2.15;
+        let ray_o = vec3<f32>(0.0, 0.0, -focal);
+        let ray_d = vec3<f32>(qa_in.x, qa_in.y, focal);
+        let nd = dot(ray_d, n_ax);
+        if (abs(nd) < 1e-4) {
+            cov = 0.0;
+        } else {
+            let t_hit = dot(-ray_o, n_ax) / nd;
+            if (t_hit <= 0.05) {
+                cov = 0.0;
+            } else {
+                let hit = ray_o + ray_d * t_hit;
+                qa = vec2<f32>(dot(hit, u_ax), dot(hit, v_ax));
+                // Soft studio glass specular highlight moving subtly across tilted 3D windows.
+                let spec_band = exp(-pow((qa.x * 0.9 - qa.y * 0.7 - 0.15 * sin(p.persp_3d.w * 0.9)), 2.0) * 6.0);
+                sheen_3d = spec_band * clamp((abs(tilt_x) + abs(tilt_y)) * 0.55, 0.0, 0.16);
+            }
+        }
+    }
     // Rotate in aspect-corrected space, or a square would come out a
     // parallelogram on a non-square frame.
     let ang = -p.xform_b.x;
     let ca = cos(ang);
     let sn = sin(ang);
-    let qa = vec2<f32>(q.x * fa, q.y);
     let qr = vec2<f32>(qa.x * ca - qa.y * sn, qa.x * sn + qa.y * ca);
     q = vec2<f32>(qr.x / fa, qr.y);
 
@@ -421,7 +553,18 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var col: vec3<f32>;
     let clamped_fit = clamp(fit, vec2<f32>(0.0), vec2<f32>(1.0));
-    if (p.frame.w > 0.5) {
+    let shader_mode = i32(p.persp_3d.z + 0.5);
+    if (shader_mode > 0) {
+        col = eval_procedural_shader(
+            uv,
+            gid.xy,
+            shader_mode,
+            p.persp_3d.w,
+            p.palette.rgb,
+            p.border_color.rgb,
+            fa,
+        );
+    } else if (p.frame.w > 0.5) {
         let texel = textureSampleLevel(src_tex, samp, clamped_fit, 0.0);
         col = texel.rgb;
         // Spatial effects (6 = Gaussian blur, 7 = Unsharp sharpen) sample neighbours from src_tex.
@@ -485,6 +628,9 @@ fn cs_layer(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     if (p.tone_ext.z > 1e-4) {
         col = mix(col, vec3<f32>(1.0), clamp(p.tone_ext.z, 0.0, 1.0));
+    }
+    if (sheen_3d > 1e-4) {
+        col = clamp(col + vec3<f32>(sheen_3d), vec3<f32>(0.0), vec3<f32>(1.0));
     }
     if (border_w > 1e-5 && has_framing) {
         let inner = smoothstep(-border_w - aa, -border_w + aa, sd_box);

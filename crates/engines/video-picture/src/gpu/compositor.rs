@@ -17,7 +17,7 @@ use super::{FrameSource, SourceTexture};
 /// fixed-size array.
 pub const MAX_SHADER_EFFECTS: usize = 8;
 
-const PARAMS_BYTES: usize = (17 + MAX_SHADER_EFFECTS) * 16;
+const PARAMS_BYTES: usize = (18 + MAX_SHADER_EFFECTS) * 16;
 
 struct Gpu {
     layer_pipeline: wgpu::ComputePipeline,
@@ -349,6 +349,12 @@ impl VideoCompositor {
         w: u32,
         h: u32,
     ) -> Option<SourceTexture> {
+        if matches!(
+            shape.kind.as_str(),
+            "shader_mesh" | "shader_grid_3d" | "shader_bauhaus_kinetic"
+        ) {
+            return None;
+        }
         let rgba = self.titles.raster_shape(shape, w, h)?;
         let key = std::sync::Arc::as_ptr(&rgba) as usize;
         if let Some(hit) = self.title_textures.get(&key) {
@@ -596,6 +602,40 @@ fn layer_params(
         xf.border_color[2].clamp(0.0, 1.0) as f32,
         xf.border_color[3].clamp(0.0, 1.0) as f32,
     ];
+    let shader_mode = match layer.shape.as_ref().map(|s| s.kind.as_str()) {
+        Some("shader_mesh") => 1.0_f32,
+        Some("shader_grid_3d") => 2.0_f32,
+        Some("shader_bauhaus_kinetic") => 3.0_f32,
+        _ => 0.0_f32,
+    };
+    if shader_mode > 0.5
+        && let Some(shape) = layer.shape.as_ref()
+    {
+        params.palette[0] = shape.fill[0].clamp(0.0, 1.0) as f32;
+        params.palette[1] = shape.fill[1].clamp(0.0, 1.0) as f32;
+        params.palette[2] = shape.fill[2].clamp(0.0, 1.0) as f32;
+        if shape.stroke[3] > 0.01 {
+            params.border_color = [
+                shape.stroke[0].clamp(0.0, 1.0) as f32,
+                shape.stroke[1].clamp(0.0, 1.0) as f32,
+                shape.stroke[2].clamp(0.0, 1.0) as f32,
+                shape.stroke[3].clamp(0.0, 1.0) as f32,
+            ];
+        } else {
+            params.border_color = [
+                (shape.fill[0] * 1.8 + 0.14).clamp(0.0, 1.0) as f32,
+                (shape.fill[1] * 2.1 + 0.24).clamp(0.0, 1.0) as f32,
+                (shape.fill[2] * 2.8 + 0.48).clamp(0.0, 1.0) as f32,
+                1.0,
+            ];
+        }
+    }
+    params.persp_3d = [
+        xf.tilt_x.clamp(-45.0, 45.0).to_radians() as f32,
+        xf.tilt_y.clamp(-45.0, 45.0).to_radians() as f32,
+        shader_mode,
+        layer.source_time as f32,
+    ];
     if layer.mask.is_active() {
         let mask = &layer.mask;
         params.mask_a = [
@@ -649,6 +689,7 @@ struct Params {
     border_color: [f32; 4],
     grade_ext: [f32; 4],
     tone_ext: [f32; 4],
+    persp_3d: [f32; 4],
     effects: [[f32; 4]; MAX_SHADER_EFFECTS],
 }
 
@@ -672,6 +713,7 @@ impl Default for Params {
             border_color: [1.0, 1.0, 1.0, 0.14],
             grade_ext: [1.0, 0.0, 0.0, 0.0],
             tone_ext: [0.0; 4],
+            persp_3d: [0.0; 4],
             effects: [[0.0; 4]; MAX_SHADER_EFFECTS],
         }
     }
@@ -697,6 +739,7 @@ impl Params {
             self.border_color,
             self.grade_ext,
             self.tone_ext,
+            self.persp_3d,
         ]
         .into_iter()
         .chain(self.effects);

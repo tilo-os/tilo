@@ -200,6 +200,10 @@ pub enum Param {
     PosX,
     PosY,
     Rotation,
+    /// 3D perspective pitch around the horizontal axis, degrees (-45..45).
+    TiltX,
+    /// 3D perspective yaw around the vertical axis, degrees (-45..45).
+    TiltY,
     /// How wide a band of chroma is removed.
     KeyTolerance,
     /// Width of the key's soft edge.
@@ -273,7 +277,7 @@ impl tilo_resource::JsonSchema for Param {
 }
 
 impl Param {
-    pub const SIMPLE: [Param; 36] = [
+    pub const SIMPLE: [Param; 38] = [
         Param::Opacity,
         Param::Volume,
         Param::Brightness,
@@ -284,6 +288,8 @@ impl Param {
         Param::PosX,
         Param::PosY,
         Param::Rotation,
+        Param::TiltX,
+        Param::TiltY,
         Param::KeyTolerance,
         Param::KeySoftness,
         Param::KeySpill,
@@ -324,6 +330,8 @@ impl Param {
             Param::PosX => "pos_x".into(),
             Param::PosY => "pos_y".into(),
             Param::Rotation => "rotation".into(),
+            Param::TiltX => "tilt_x".into(),
+            Param::TiltY => "tilt_y".into(),
             Param::KeyTolerance => "key_tolerance".into(),
             Param::KeySoftness => "key_softness".into(),
             Param::KeySpill => "key_spill".into(),
@@ -366,6 +374,8 @@ impl Param {
             "pos_x" => Param::PosX,
             "pos_y" => Param::PosY,
             "rotation" => Param::Rotation,
+            "tilt_x" => Param::TiltX,
+            "tilt_y" => Param::TiltY,
             "key_tolerance" => Param::KeyTolerance,
             "key_softness" => Param::KeySoftness,
             "key_spill" => Param::KeySpill,

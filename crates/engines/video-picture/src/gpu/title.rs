@@ -10,8 +10,8 @@ use std::collections::HashMap;
 
 use tilo_ui_base::text_render::{TextRenderer, TextStyle};
 use vello::Scene;
-use vello::kurbo::{Affine, BezPath, Circle, Rect, RoundedRect, Stroke};
-use vello::peniko::{Color, Fill};
+use vello::kurbo::{Affine, BezPath, Circle, Line, Rect, RoundedRect, Stroke};
+use vello::peniko::{Color, Fill, Gradient};
 
 use video_edit::model::{ShapeSource, TextAlign, TextSource};
 
@@ -84,6 +84,10 @@ impl TitleRaster {
         reason = "dispatches rasterization for each geometric shape kind"
     )]
     fn draw_shape(&mut self, shape: &ShapeSource, width: u32, height: u32) -> Option<Vec<u8>> {
+        if shape.kind == "dither_bauhaus" {
+            return Some(raster_dither_bauhaus(shape, width, height));
+        }
+
         if self.renderer.is_none() || self.size != (width, height) {
             match tilo_ui_base::offscreen::OffscreenRenderer::try_new(width, height) {
                 Ok(r) => {
@@ -196,6 +200,176 @@ impl TitleRaster {
                         &geom,
                     );
                 }
+            }
+            "backdrop_gradient" => {
+                let end_color = if shape.stroke[3] > 0.01 {
+                    stroke_color
+                } else {
+                    Color::new([
+                        (shape.fill[0] * 0.65).clamp(0.0, 1.0) as f32,
+                        (shape.fill[1] * 0.68).clamp(0.0, 1.0) as f32,
+                        (shape.fill[2] * 0.78).clamp(0.0, 1.0) as f32,
+                        shape.fill[3].clamp(0.0, 1.0) as f32,
+                    ])
+                };
+                let grad = Gradient::new_linear((0.0_f32, 0.0_f32), (w as f32, h as f32))
+                    .with_stops([(0.0_f32, fill), (1.0_f32, end_color)]);
+                let bounds = Rect::new(0.0, 0.0, w, h);
+                scene.fill(Fill::NonZero, Affine::IDENTITY, &grad, None, &bounds);
+            }
+            "backdrop_grid" => {
+                let end_color = if shape.stroke[3] > 0.01 {
+                    stroke_color
+                } else {
+                    Color::new([
+                        (shape.fill[0] * 0.75).clamp(0.0, 1.0) as f32,
+                        (shape.fill[1] * 0.77).clamp(0.0, 1.0) as f32,
+                        (shape.fill[2] * 0.84).clamp(0.0, 1.0) as f32,
+                        shape.fill[3].clamp(0.0, 1.0) as f32,
+                    ])
+                };
+                let grad = Gradient::new_linear((0.0_f32, 0.0_f32), (w as f32, h as f32))
+                    .with_stops([(0.0_f32, fill), (1.0_f32, end_color)]);
+                let bounds = Rect::new(0.0, 0.0, w, h);
+                scene.fill(Fill::NonZero, Affine::IDENTITY, &grad, None, &bounds);
+
+                // Crisp architectural poster grid whose ink contrasts with the backdrop luminance.
+                let luma = 0.2126 * shape.fill[0] + 0.7152 * shape.fill[1] + 0.0722 * shape.fill[2];
+                let line_col = if luma > 0.5 {
+                    Color::new([0.08, 0.08, 0.10, 0.08])
+                } else {
+                    Color::new([0.94, 0.95, 0.98, 0.07])
+                };
+                let step = (h / 12.0).max(24.0);
+                let line_stroke = Stroke::new((h / 720.0).clamp(1.0, 2.0));
+                let cols = (w / step).floor() as u32;
+                for col in 1..=cols {
+                    let gx = f64::from(col) * step;
+                    scene.stroke(
+                        &line_stroke,
+                        Affine::IDENTITY,
+                        line_col,
+                        None,
+                        &Line::new((gx, 0.0), (gx, h)),
+                    );
+                }
+                let rows = (h / step).floor() as u32;
+                for row in 1..=rows {
+                    let gy = f64::from(row) * step;
+                    scene.stroke(
+                        &line_stroke,
+                        Affine::IDENTITY,
+                        line_col,
+                        None,
+                        &Line::new((0.0, gy), (w, gy)),
+                    );
+                }
+            }
+            "glow" => {
+                let radius = (w.min(h) * 0.48) as f32;
+                let gr = shape.fill[0].clamp(0.0, 1.0) as f32;
+                let gg = shape.fill[1].clamp(0.0, 1.0) as f32;
+                let gb = shape.fill[2].clamp(0.0, 1.0) as f32;
+                let ga = shape.fill[3].clamp(0.0, 1.0) as f32;
+                let grad = Gradient::new_radial((cx as f32, cy as f32), radius).with_stops([
+                    (0.0_f32, Color::new([gr, gg, gb, ga])),
+                    (0.42_f32, Color::new([gr, gg, gb, ga * 0.36])),
+                    (1.0_f32, Color::new([gr, gg, gb, 0.0])),
+                ]);
+                let geom = Circle::new((cx, cy), f64::from(radius));
+                scene.fill(Fill::NonZero, Affine::IDENTITY, &grad, None, &geom);
+            }
+            "frame" => {
+                let rw = w * 0.86;
+                let rh = h * 0.86;
+                let r = (shape.corner_radius.clamp(0.0, 0.25) * rh).min(rh * 0.25);
+                let geom = RoundedRect::new(
+                    cx - rw * 0.5,
+                    cy - rh * 0.5,
+                    cx + rw * 0.5,
+                    cy + rh * 0.5,
+                    r,
+                );
+                if shape.fill[3] > 0.01 {
+                    scene.fill(Fill::NonZero, Affine::IDENTITY, fill, None, &geom);
+                }
+                let frame_w = if sw > 0.5 { sw } else { (h * 0.004).max(2.0) };
+                let border_col = if shape.stroke[3] > 0.01 {
+                    stroke_color
+                } else {
+                    Color::new([1.0, 1.0, 1.0, 0.28])
+                };
+                scene.stroke(
+                    &Stroke::new(frame_w),
+                    Affine::IDENTITY,
+                    border_col,
+                    None,
+                    &geom,
+                );
+            }
+            "cursor" | "cursor_click" => {
+                // Crisp modern vector pointer centred at its tip (cx, cy) with white halo + click ripple.
+                let s = (h * 0.055).max(18.0);
+                if shape.kind == "cursor_click" {
+                    let ring_col = Color::new([
+                        shape.fill[0].clamp(0.0, 1.0) as f32,
+                        shape.fill[1].clamp(0.0, 1.0) as f32,
+                        shape.fill[2].clamp(0.0, 1.0) as f32,
+                        0.42,
+                    ]);
+                    let inner_col = Color::new([
+                        shape.fill[0].clamp(0.0, 1.0) as f32,
+                        shape.fill[1].clamp(0.0, 1.0) as f32,
+                        shape.fill[2].clamp(0.0, 1.0) as f32,
+                        0.18,
+                    ]);
+                    scene.fill(
+                        Fill::NonZero,
+                        Affine::IDENTITY,
+                        inner_col,
+                        None,
+                        &Circle::new((cx, cy), s * 1.35),
+                    );
+                    scene.stroke(
+                        &Stroke::new((s * 0.14).max(2.0)),
+                        Affine::IDENTITY,
+                        ring_col,
+                        None,
+                        &Circle::new((cx, cy), s * 1.35),
+                    );
+                }
+                let mut arrow = BezPath::new();
+                arrow.move_to((cx, cy));
+                arrow.line_to((cx, cy + s * 1.02));
+                arrow.line_to((cx + s * 0.28, cy + s * 0.78));
+                arrow.line_to((cx + s * 0.46, cy + s * 1.16));
+                arrow.line_to((cx + s * 0.62, cy + s * 1.08));
+                arrow.line_to((cx + s * 0.44, cy + s * 0.72));
+                arrow.line_to((cx + s * 0.76, cy + s * 0.70));
+                arrow.close_path();
+                // Subtle drop shadow behind pointer.
+                scene.fill(
+                    Fill::NonZero,
+                    Affine::translate((s * 0.06, s * 0.09)),
+                    Color::new([0.0, 0.0, 0.0, 0.35]),
+                    None,
+                    &arrow,
+                );
+                // Crisp dark pointer body + bright white outline.
+                scene.fill(
+                    Fill::NonZero,
+                    Affine::IDENTITY,
+                    Color::new([0.07, 0.08, 0.11, 1.0]),
+                    None,
+                    &arrow,
+                );
+                scene.stroke(
+                    &Stroke::new((s * 0.10).max(2.0)),
+                    Affine::IDENTITY,
+                    Color::new([1.0, 1.0, 1.0, 0.96]),
+                    None,
+                    &arrow,
+                );
             }
             _ => {
                 let rw = side * 1.15;
@@ -446,6 +620,70 @@ fn wrap_to_style(
     }
 }
 
+/// 8x8 Bayer ordered-dithered Bauhaus surface matching the `tilo.sh` editorial hero style.
+/// Interpolates diagonally between `shape.fill` and `shape.stroke` (or a tonal shift when
+/// `stroke` is transparent) and quantises through a 2x2-pixel Bayer matrix so the pattern
+/// stays crisp at 1080p and compresses cleanly.
+fn raster_dither_bauhaus(shape: &ShapeSource, width: u32, height: u32) -> Vec<u8> {
+    const BAYER8: [[u8; 8]; 8] = [
+        [0, 32, 8, 40, 2, 34, 10, 42],
+        [48, 16, 56, 24, 50, 18, 58, 26],
+        [12, 44, 4, 36, 14, 46, 6, 38],
+        [60, 28, 52, 20, 62, 30, 54, 22],
+        [3, 35, 11, 43, 1, 33, 9, 41],
+        [51, 19, 59, 27, 49, 17, 57, 25],
+        [15, 47, 7, 39, 13, 45, 5, 37],
+        [63, 31, 55, 23, 61, 29, 53, 21],
+    ];
+    let c0 = [
+        (shape.fill[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (shape.fill[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (shape.fill[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (shape.fill[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+    ];
+    let c1 = if shape.stroke[3] > 0.01 {
+        [
+            (shape.stroke[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (shape.stroke[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (shape.stroke[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+            (shape.stroke[3].clamp(0.0, 1.0) * 255.0).round() as u8,
+        ]
+    } else {
+        [
+            (shape.fill[0] * 0.72 * 255.0).clamp(0.0, 255.0).round() as u8,
+            (shape.fill[1] * 0.74 * 255.0).clamp(0.0, 255.0).round() as u8,
+            (shape.fill[2] * 0.80 * 255.0).clamp(0.0, 255.0).round() as u8,
+            c0[3],
+        ]
+    };
+
+    let width_usize = width as usize;
+    let height_usize = height as usize;
+    let mut out = vec![0u8; width_usize.saturating_mul(height_usize).saturating_mul(4)];
+    let inv_w = 1.0 / f64::from(width.max(1));
+    let inv_h = 1.0 / f64::from(height.max(1));
+    for (y_idx, row_bytes) in out
+        .chunks_exact_mut(width_usize.saturating_mul(4))
+        .enumerate()
+    {
+        let ny = (y_idx as f64) * inv_h;
+        let by = (y_idx >> 1) & 7;
+        let bayer_row = BAYER8.get(by).copied().unwrap_or([0; 8]);
+        for (x_idx, dst_px) in row_bytes.chunks_exact_mut(4).enumerate() {
+            let nx = (x_idx as f64) * inv_w;
+            // Subtle diagonal sweep + gentle radial vignette for editorial depth.
+            let dx = nx - 0.5;
+            let dy = ny - 0.5;
+            let blend = (0.35 * nx + 0.65 * ny + 0.18 * (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            let bayer_val = bayer_row.get((x_idx >> 1) & 7).copied().unwrap_or(0);
+            let threshold = (f64::from(bayer_val) + 0.5) / 64.0;
+            let px = if blend > threshold { c1 } else { c0 };
+            dst_px.copy_from_slice(&px);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 fn wrap_to(
     tr: &mut tilo_ui_base::text_render::TextRenderer,
@@ -659,6 +897,35 @@ mod tests {
                 raster.cache.len(),
                 1,
                 "a new frame size rebuilds the renderer"
+            );
+        }
+    }
+
+    #[test]
+    fn motion_graphics_shapes_raster_cleanly() {
+        let mut raster = TitleRaster::default();
+        for kind in [
+            "backdrop_gradient",
+            "backdrop_grid",
+            "glow",
+            "frame",
+            "dither_bauhaus",
+        ] {
+            let shape = ShapeSource {
+                kind: kind.into(),
+                fill: [0.06, 0.07, 0.10, 1.0],
+                stroke: [0.14, 0.16, 0.24, 1.0],
+                stroke_width: 0.008,
+                corner_radius: 0.04,
+            };
+            let rgba = raster
+                .raster_shape(&shape, 128, 72)
+                .unwrap_or_else(|| panic!("shape `{kind}` should rasterize"));
+            assert_eq!(rgba.len(), 128 * 72 * 4);
+            let visible = rgba.chunks_exact(4).filter(|p| p[3] > 16).count();
+            assert!(
+                visible > 100,
+                "shape `{kind}` should draw visible pixels, got {visible}"
             );
         }
     }

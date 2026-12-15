@@ -24,7 +24,7 @@ use tilo_engine_loader::{Device, EngineApi, Frames, JobOp, JobSink, Needs};
 use tilo_resource::{Keyed, Ordered};
 use video_edit::model;
 use video_edit::param::{ClipAnimation, Interp, Param};
-use video_picture::export::{Container, ExportSettings, FrameRate, Resolution};
+pub use video_picture::export::{Container, ExportSettings, FrameRate, Resolution};
 
 /// The one app this device answers engine work for.
 pub const APP: &str = "so.tilo.video-editor";
@@ -43,6 +43,48 @@ pub static API: EngineApi = EngineApi {
     stream,
     cancel,
 };
+
+/// Parses a `so.tilo.video-editor` cut JSON (as emitted by `export_cut`) into a
+/// [`model::Project`] whose media paths resolve directly on disk.
+///
+/// # Errors
+///
+/// Returns an error if the JSON cannot be decoded into a valid cut.
+pub fn project_from_shot_json(shot_json: &str) -> Result<model::Project, String> {
+    reads::<Shot>(shot_json)?.into_project(None)
+}
+
+/// Renders a `so.tilo.video-editor` cut JSON directly to `out_path` through the production
+/// `tilo-video-picture` compositor and encoder.
+///
+/// # Errors
+///
+/// Returns an error if the JSON is invalid or rendering/encoding fails.
+pub fn render_shot_to_file(
+    shot_json: &str,
+    out_path: &Path,
+    settings: ExportSettings,
+) -> Result<(), String> {
+    let project = project_from_shot_json(shot_json)?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    video_picture::export::render_to(&project, settings, out_path, cancel, |_, _| {}).map(|_| ())
+}
+
+/// Renders a single PNG still at `at` seconds from a `so.tilo.video-editor` cut JSON.
+///
+/// # Errors
+///
+/// Returns an error if the JSON is invalid or still rendering fails.
+pub fn render_shot_still_png(
+    shot_json: &str,
+    at: f64,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, String> {
+    let project = project_from_shot_json(shot_json)?;
+    let settings = video_picture::render::AgentFrameSettings { at, width, height };
+    video_picture::render::render_still(&project, &settings)
+}
 
 fn jobs() -> &'static [JobOp] {
     JOBS
@@ -1265,7 +1307,7 @@ struct ShotMedia {
     plate_radius: f64,
     #[serde(default)]
     shape_kind: String,
-    #[serde(default = "backdrop_color_default")]
+    #[serde(default = "stroke_color_default")]
     stroke_color: [f64; 4],
     #[serde(default)]
     stroke_width: f64,
@@ -1273,6 +1315,10 @@ struct ShotMedia {
 
 fn backdrop_color_default() -> [f64; 4] {
     [0.0, 0.0, 0.0, 1.0]
+}
+
+fn stroke_color_default() -> [f64; 4] {
+    [0.0, 0.0, 0.0, 0.0]
 }
 
 fn plate_radius_default() -> f64 {
@@ -1389,6 +1435,10 @@ struct ShotClip {
     pos_y: Option<f64>,
     #[serde(default)]
     rotation: Option<f64>,
+    #[serde(default)]
+    tilt_x: Option<f64>,
+    #[serde(default)]
+    tilt_y: Option<f64>,
     /// The point of the picture scaling and turning go around, a fraction of it.
     #[serde(default)]
     anchor_x: Option<f64>,
@@ -1608,7 +1658,14 @@ fn media_item(media: ShotMedia, device: Option<&Device>) -> model::MediaItem {
     let path = device
         .and_then(|device| media_path(device, &media.path).ok())
         .map_or_else(
-            || media.path.clone(),
+            || {
+                media
+                    .path
+                    .strip_prefix("tilo-blob://")
+                    .filter(|rest| Path::new(rest).exists())
+                    .unwrap_or(&media.path)
+                    .to_owned()
+            },
             |at| at.to_string_lossy().into_owned(),
         );
     model::MediaItem {
@@ -1736,6 +1793,8 @@ fn clip_of(clip: ShotClip) -> Result<model::Clip, String> {
             pos_x: clip.pos_x.unwrap_or(0.0),
             pos_y: clip.pos_y.unwrap_or(0.0),
             rotation: clip.rotation.unwrap_or(0.0),
+            tilt_x: clip.tilt_x.unwrap_or(0.0).clamp(-45.0, 45.0),
+            tilt_y: clip.tilt_y.unwrap_or(0.0).clamp(-45.0, 45.0),
             anchor_x: clip.anchor_x.unwrap_or(0.5).clamp(0.0, 1.0),
             anchor_y: clip.anchor_y.unwrap_or(0.5).clamp(0.0, 1.0),
             crop_left: clip.crop_left.unwrap_or(0.0),
