@@ -107,7 +107,7 @@ d-4orropjt = Zurück-Taste
 
 d-ca3dhula = Einführungsseite
     .w-set-up-your-tilo-identity = Deine Tilo-Identität einrichten
-    .w-your-linux-login-stays-the-same = Deine Linux-Anmeldung bleibt gleich. Öffne deine Arbeitsbereiche auf diesem Computer mit deiner Tilo-Identität.
+    .w-you-are-already-signed-in-to = Du bist bereits an diesem Computer angemeldet. Die Einrichtung von Tilo ersetzt weder deine Linux-Anmeldung noch legt sie ein Online-Konto an. Noch sind nicht alle Änderungen in Apps kryptografisch signiert.
     .w-already-use-tilo-bring-your-identity = Du nutzt Tilo schon? Übertrage deine Identität, um dieselben Arbeitsbereiche zu öffnen. Lege eine an, wenn dies dein erstes Gerät ist.
     .w-people-recognize-you-across-devices-even = Andere erkennen dich auf allen Geräten, auch wenn du den Computer wechselst.
     .w-each-device-has-its-own-key = Jedes Gerät hat einen eigenen Schlüssel. Bewahre eine Sicherung auf.

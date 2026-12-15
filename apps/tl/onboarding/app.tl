@@ -340,7 +340,7 @@ view intro_page(s: session.Setup) {
         page_title("Set up your Tilo identity")
         paragraph(
             if s.host_desktop {
-                "Your Linux login stays the same. Use your Tilo identity to open your workspaces on this computer."
+                "You are already signed in to this computer. Setting up Tilo does not replace your Linux login or create an online account. App edits are not all cryptographically signed yet."
             } else {
                 "Already use Tilo? Bring your identity here to open the same workspaces. Create one if this is your first device."
             },
