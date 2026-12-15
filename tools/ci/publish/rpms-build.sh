@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The resolution half of the frozen RPM snapshot for this node's architecture: this tree's
+# The resolution half of the frozen RPM snapshot for the target architecture: this tree's
 # package set as the registry holds it — the published snapshot where a release tag published
 # one, else the development snapshot an earlier job mirrored there — and, where neither exists,
 # resolved from Fedora here. Either way it leaves the digest-pinned reference (OUT/ref), so
@@ -37,7 +37,11 @@ case $arch in
   aarch64) platform=linux/arm64 ;;
   *) die "unknown architecture $arch" ;;
 esac
-[[ $(uname -m) == "$arch" ]] || die "the $arch snapshot is built natively, not on $(uname -m)"
+# Only selection from an existing resolution is portable. A missing tag in
+# any other invocation can require a native build or an image copy.
+if [[ -z $resolved || $ref_only != 1 ]]; then
+  [[ $(uname -m) == "$arch" ]] || die "the $arch snapshot is built natively, not on $(uname -m)"
+fi
 cd "$repo_root"
 mkdir -p "$out"
 . os/base-snapshot.env
@@ -50,19 +54,17 @@ mirrored=registry.tilo.so/tilo/rpms:dev-set-$fingerprint-$arch
 # The digest TAG names; 1 when the registry has no such manifest, as resolve-rpm-snapshot.sh
 # tells them apart.
 tagged() {
-  local status=0 digest
+  local status=0
   digest=$(python3 -I "$repo_root/os/dev/registry-manifest.py" digest "$1" 2>"$scratch/registry.err") || status=$?
   case $status in
-    0) printf '%s' "$digest" ;;
+    0) return 0 ;;
     1) return 1 ;;
     *) die "could not ask the registry for $1: $(tail -n 1 "$scratch/registry.err")" ;;
   esac
 }
 
 ref=
-if digest=$(tagged "$published"); then
-  ref=registry.tilo.so/tilo/rpms@$digest
-elif digest=$(tagged "$mirrored"); then
+if tagged "$published" || tagged "$mirrored"; then
   ref=registry.tilo.so/tilo/rpms@$digest
 elif [[ -n $resolved && -f $resolved/ref ]]; then
   # Asked when the set was in the registry already, and tags are written once.

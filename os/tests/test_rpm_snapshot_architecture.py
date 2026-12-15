@@ -41,6 +41,54 @@ esac
         path.write_text(text)
         path.chmod(0o755)
 
+    def test_only_selection_of_an_existing_snapshot_can_run_on_the_other_cpu(self):
+        script = Path(__file__).resolve().parents[2] / "tools/ci/publish/rpms-build.sh"
+        self.executable(self.bin / "python3", r"""#!/bin/sh
+case "$2" in
+  */registry-manifest.py)
+    case "$4" in
+      *-aarch64) ;;
+      *) exit 3 ;;
+    esac
+    if [ "$TAG_STATUS" = 0 ]; then echo "$TEST_DIGEST"; fi
+    exit "$TAG_STATUS" ;;
+  *) exec "$TEST_PYTHON" "$@" ;;
+esac
+""")
+        resolved = self.root / "resolved"
+        resolved.mkdir()
+        (resolved / "image.oci.tar").write_bytes(b"arm snapshot")
+        (resolved / "digest").write_text("sha256:" + "b" * 64)
+        digest = "sha256:" + "a" * 64
+
+        def run(status, *args):
+            out = self.root / f"out-{status}-{len(args)}"
+            result = subprocess.run(
+                ["bash", script, "aarch64", out, *args], capture_output=True, text=True,
+                env=os.environ | {
+                    "PATH": f"{self.bin}:{os.environ['PATH']}", "TEST_HOST_ARCH": "x86_64",
+                    "TMPDIR": str(self.root), "TEST_PYTHON": sys.executable,
+                    "TAG_STATUS": str(status), "TEST_DIGEST": digest,
+                },
+            )
+            return result, out
+
+        selection = ("--ref-only", "--resolved", resolved)
+        found, out = run(0, *selection)
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertEqual((out / "ref").read_text().strip(), f"registry.tilo.so/tilo/rpms@{digest}")
+        missing, out = run(1, *selection)
+        self.assertEqual(missing.returncode, 0, missing.stderr)
+        self.assertEqual((out / "image.oci.tar").read_bytes(), b"arm snapshot")
+        unavailable, out = run(3, *selection)
+        self.assertNotEqual(unavailable.returncode, 0)
+        self.assertIn("could not ask the registry", unavailable.stderr)
+        self.assertFalse((out / "image.oci.tar").exists())
+        for args in [("--ref-only",), ("--resolved", resolved)]:
+            refused, _ = run(0, *args)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("built natively", refused.stderr)
+
     def run_check(self, host, image, manifest=None):
         calls = self.root / "calls"
         environment = os.environ | {
