@@ -14,11 +14,10 @@ import XCTest
 //
 // - key events reach whatever holds the keyboard, so every key is a real key event;
 // - a mouse event reaches an AppKit view it is handed to (the message field's text view);
-// - no mouse event reaches a SwiftUI control, however it is handed over. A SwiftUI control is
-//   therefore pressed by its accessibility press, the system's own way to act on a control
+// - a tracking-area entry and a move exercise SwiftUI hover. Clicks still have to use
+//   the accessibility press, the system's own way to act on a control
 //   without a pointer, and only after the check that the control is what stands at its own
-//   centre. What stays unproven is the pointer's own way into SwiftUI: hover, how a press
-//   looks, a drag.
+//   centre. This leaves how a press looks and dragging unproven.
 // - whether the conversation keeps its end in view while the field under it grows cannot be
 //   judged: here the same check passes and fails from run to run, so none is made.
 
@@ -31,6 +30,9 @@ final class HeldWindow: NSWindow {
     private(set) var heldSheets: [NSWindow] = []
     private var ends: [ObjectIdentifier: (NSApplication.ModalResponse) -> Void] = [:]
 
+    // SwiftUI also reads the pointer during layout, between tracking events.
+    fileprivate var pointer = NSPoint(x: -1, y: -1)
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointer }
     override var isVisible: Bool { true }
     override var occlusionState: NSWindow.OcclusionState { [.visible] }
     override var screen: NSScreen? { NSScreen.screens.first }
@@ -148,6 +150,48 @@ final class Drive {
         NSApplication.shared.setActivationPolicy(.prohibited)
         // SwiftUI makes its accessibility tree once something that reads one has said it is there.
         NSApp.accessibilitySetValue(true as NSNumber, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+    }
+
+    /// AppKit does not synthesize entry events for a window kept off screen.
+    /// Give the hosting view's tracking areas the entry before the move.
+    private final class Entry: NSEvent, @unchecked Sendable {
+        let area: NSTrackingArea
+        let held: NSWindow
+        let number: Int
+        let point: NSPoint
+        @MainActor init(_ area: NSTrackingArea, _ held: NSWindow, _ point: NSPoint) {
+            self.area = area
+            self.held = held
+            number = held.windowNumber
+            self.point = point
+            super.init()
+        }
+        required init?(coder: NSCoder) { nil }
+        override var type: NSEvent.EventType { .mouseEntered }
+        override var trackingArea: NSTrackingArea? { area }
+        override var window: NSWindow? { held }
+        override var windowNumber: Int { number }
+        override var locationInWindow: NSPoint { point }
+        override var timestamp: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    }
+
+    func hover(at screenPoint: NSPoint) throws {
+        let host = try XCTUnwrap(window.contentView)
+        let point = window.convertPoint(fromScreen: screenPoint)
+        XCTAssertTrue(host.bounds.contains(host.convert(point, from: nil)))
+        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+        window.pointer = point
+        window.acceptsMouseMovedEvents = true
+        host.updateTrackingAreas()
+        window.sendEvent(move)
+        for area in host.trackingAreas {
+            guard let target = area.owner as? NSResponder else { continue }
+            target.mouseEntered(with: Entry(area, window, point))
+            target.mouseMoved(with: move)
+        }
+        host.mouseMoved(with: move)
     }
 
     // MARK: Waiting

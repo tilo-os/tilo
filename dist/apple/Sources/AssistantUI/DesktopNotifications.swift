@@ -53,60 +53,86 @@ package final class DesktopNotifications {
     }
 }
 
+/// Less common delivery rules stay reachable alongside macOS's preview settings.
+struct DesktopNotificationMenu: View {
+    let settings: DesktopNotifications
+
+    var body: some View {
+        Menu {
+            delivery(.reminder, "Reminders")
+            delivery(.important, "Important updates")
+            Divider()
+            Button("Open System Settings…", action: settings.openSystemSettings)
+        } label: {
+            DesktopIcon("ellipsis").foregroundStyle(RosterColor.ink2).frame(width: 34, height: 34)
+        }
+        .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+        .accessibilityLabel("More notification settings")
+        .help("Reminders, important updates and System Settings")
+    }
+
+    private func delivery(_ kind: Notice.Kind, _ title: String) -> some View {
+        Picker(title, selection: Binding(get: { settings.delivery(for: kind) }, set: { value in
+            if settings.delivery(for: kind) != value { settings.toggle(kind) }
+        })) {
+            Text("Banner").tag(DesktopNotifications.Delivery.banner)
+            Text("Quiet").tag(DesktopNotifications.Delivery.quiet)
+        }
+    }
+}
+
 struct DesktopNotificationSettings: View {
     let layer: DesktopLayer
     @State private var status: DesktopNotifications.Status?
+    @State private var refresh = 0
     private var settings: DesktopNotifications { layer.notifications }
 
     var body: some View {
-        DesktopHeader(layer: layer, title: "Notifications", compact: true)
+        DesktopHeader(layer: layer, title: "Notifications")
         VStack(spacing: 0) {
-            row(.decision, "Needs a decision", "A request or a choice to make")
-            row(.brief, "Briefs and meetings", "A briefing before a call")
-            row(.reminder, "Reminders", "Reminders you’ve set")
-            row(.important, "Important updates", "Work Tilo flagged for you")
+            row(.decision, "Needs a decision", "A draft to review or a choice to make")
+            row(.brief, "Upcoming meetings", "A brief before a call")
             row(.quiet, "Routine work", "Completed checks and sorted mail")
             Button(action: settings.openSystemSettings) {
-                HStack(spacing: 8) {
-                    label("When locked", "Names and message previews")
-                    Text(status.map { $0.hidesWhenLocked ? "Hidden" : "Visible" } ?? "Mac settings")
-                        .desktopType(13, .medium, color: RosterColor.ink2)
-                    DesktopIcon("arrow-up-right", 13)
-                }.padding(.horizontal, 9).frame(minHeight: 55).contentShape(Rectangle())
+                HStack(spacing: 5) {
+                    label("When locked", "Keep names and message text private")
+                    DesktopLabel(status.map { $0.hidesWhenLocked ? "Hidden" : "Visible" } ?? "Mac settings", 13)
+                    DesktopIcon("cr", 14).foregroundStyle(DesktopStyle.dim)
+                }.frame(minHeight: 64).contentShape(Rectangle())
             }
             .buttonStyle(DesktopPress())
             .help("Change notification previews in System Settings")
         }
-        .padding(.horizontal, 12)
-        DesktopLine()
-        VStack(alignment: .leading, spacing: 6) {
-            Text(status?.allowsBanners == false
-                 ? "Banners are off in macOS. You can still review updates in While you worked."
-                 : "Applies while Tilo is running on this Mac. Focus and previews follow your Mac settings.")
-                .desktopType(13, color: DesktopStyle.dim)
-                .fixedSize(horizontal: false, vertical: true).desktopStretch()
-            Button("Open System Settings…", action: settings.openSystemSettings)
-                .buttonStyle(.plain).desktopType(13, .medium)
-        }
-        .padding(.horizontal, 21).padding(.vertical, 16)
-        .task { status = await settings.status?() }
+        .padding(.horizontal, 22).padding(.top, 2).padding(.bottom, 17)
+        Text(status?.allowsBanners == false
+             ? "Banners are off in macOS. You can still review updates in While you worked."
+             : "Focus and notification previews follow your Mac settings.")
+            .desktopType(13, color: DesktopStyle.dim)
+            .fixedSize(horizontal: false, vertical: true).desktopStretch()
+            .padding(.horizontal, 22).padding(.bottom, 19)
+            .task(id: refresh) {
+                let updated = await settings.status?()
+                if !Task.isCancelled { status = updated }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                refresh += 1
+            }
     }
 
     @ViewBuilder private func row(_ kind: Notice.Kind, _ title: String, _ detail: String) -> some View {
         let value = settings.delivery(for: kind)
         Button { settings.toggle(kind) } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 5) {
                 label(title, detail)
-                Text(value.rawValue).desktopType(13, .medium, color: RosterColor.ink2)
-                    .padding(.horizontal, 10).frame(height: 27)
-                    .background(DesktopStyle.wash, in: Capsule())
-            }.padding(.horizontal, 9).frame(minHeight: 55).contentShape(Rectangle())
+                DesktopLabel(value.rawValue, 13)
+                DesktopIcon("cr", 14).foregroundStyle(DesktopStyle.dim)
+            }.frame(minHeight: 64).contentShape(Rectangle())
         }
         .buttonStyle(DesktopPress())
         .accessibilityLabel(title)
         .accessibilityValue(value.rawValue)
         .help(kind == .quiet ? "List quietly in Notification Center or keep only in Tilo" : "Switch between banners and quiet delivery")
-        DesktopLine().padding(.horizontal, 9)
+        DesktopLine(inset: 0)
     }
 
     private func label(_ title: String, _ detail: String) -> some View {
@@ -144,14 +170,21 @@ struct DesktopSnoozed: View {
     let receipt: DesktopSnooze
 
     var body: some View {
-        DesktopHeader(layer: layer, title: "Reminder set", back: false, compact: true)
-        HStack(spacing: 10) {
-            let time = receipt.due.formatted(date: .omitted, time: .shortened)
-            Text("I’ll remind you at \(time).").desktopType(15, color: RosterColor.ink2).desktopStretch()
+        DesktopHeader(layer: layer, title: "Reminder set", back: false, compact: true, mark: "clock")
+        HStack(spacing: 8) {
+            let today = Calendar.current.isDateInToday(receipt.due)
+            let time = receipt.due.formatted(date: today ? .omitted : .abbreviated, time: .shortened)
+            let item = layer.notice(receipt.item, in: receipt.chat)
+            let subject = item.flatMap { entry -> String? in
+                guard case .reminder = entry.content, let title = entry.notice, !title.isEmpty else { return nil }
+                return title.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            }
+            Text("\(subject ?? "I’ll remind you") \(today ? "at" : "on") \(time).")
+                .desktopType(15, color: RosterColor.ink2).desktopStretch()
             if layer.busy { ProgressView().controlSize(.small) }
             DesktopButton("Undo", .secondary) { layer.undoReminder(receipt) }.disabled(layer.busy)
         }
-        .padding(.leading, 22).padding(.trailing, 16).padding(.bottom, 16)
+        .frame(minHeight: 39).padding(.leading, 20).padding(.trailing, 15).padding(.bottom, 13)
     }
 }
 #endif

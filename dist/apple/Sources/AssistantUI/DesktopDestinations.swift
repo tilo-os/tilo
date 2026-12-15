@@ -10,11 +10,11 @@ struct DesktopShortcuts: View {
         DesktopHeader(layer: layer, title: "Tilo")
         VStack(spacing: 0) {
             ForEach([DesktopCommand.ask, .talk, .capture], id: \.self) { command in row(command) }
-        }.padding(.horizontal, 12).padding(.bottom, 10)
+        }.padding(.horizontal, 13).padding(.bottom, 10)
         DesktopLine()
         VStack(spacing: 0) {
             ForEach([DesktopCommand.main, .newChat, .recent, .artifact, .live, .assistant], id: \.self) { command in row(command) }
-        }.padding(.horizontal, 12).padding(.vertical, 7)
+        }.padding(.horizontal, 13).padding(.vertical, 7)
         DesktopLine()
         HStack(spacing: 10) {
             DesktopIcon("keyboard", 16)
@@ -31,14 +31,13 @@ struct DesktopShortcuts: View {
         let taken = layer.unavailable.contains(command == .talk ? .ask : command)
         return Button { layer.perform(command) } label: {
             HStack(spacing: 12) {
-                DesktopIcon(command.symbol).frame(width: 20)
+                DesktopIcon(command.symbol).foregroundStyle(RosterColor.ink2)
                 Text(command.title).desktopType(15, .medium).lineLimit(1)
                 Spacer(minLength: 4)
                 if let hint = command.hint(extraControl: layer.extraControl) {
-                    Text(taken ? "In use" : hint)
-                        .desktopType(12, .medium, color: RosterColor.ink2)
-                        .padding(.horizontal, 7).frame(height: 22)
-                        .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 5))
+                    DesktopLabel(taken ? "In use" : hint, 12, color: DesktopStyle.dim)
+                        .padding(.horizontal, 6).frame(height: 22)
+                        .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 6))
                 }
             }.padding(.horizontal, 10).frame(height: 43).contentShape(Rectangle())
         }.buttonStyle(DesktopPress())
@@ -98,42 +97,37 @@ struct DesktopRecent: View {
     var body: some View {
         DesktopHeader(layer: layer, title: "Recent chats")
         if let latest = layer.latestArtifact {
-            Button { layer.open(latest) } label: {
-                HStack(spacing: 12) {
-                    if case .live(let thing) = latest {
-                        DesktopPreview(layer: layer, thing: thing).frame(width: 86, height: 52)
-                    } else { DesktopIcon("file", 24).frame(width: 50, height: 52) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(latest.title).desktopType(16, .semibold).lineLimit(1)
-                        Text(latest.caption).desktopType(13, color: DesktopStyle.dim).lineLimit(1)
-                    }.desktopStretch()
-                    DesktopIcon("arrow-up-right", 16)
-                }.padding(9).frame(minHeight: 92).background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 12))
-            }.buttonStyle(DesktopPress(radius: 12)).padding(.horizontal, 15).padding(.bottom, 2)
+            DesktopArtifactCard(layer: layer, artifact: latest) { layer.open(latest) }
+                .padding(.horizontal, 21).padding(.top, 5).padding(.bottom, 11)
         }
         let chats = layer.recent
         ScrollView {
             LazyVStack(spacing: 2) {
                 ForEach(chats, id: \.self) { chat in
                     Button { layer.go(.conversation(chat)) } label: {
-                        HStack(spacing: 13) {
-                            DesktopIcon(chat == .main ? "tilo" : "bubble.left", 18)
+                        HStack(spacing: 12) {
+                            DesktopIcon(chat == .main ? "tilo" : "message").foregroundStyle(RosterColor.ink2)
                             Text(layer.title(of: chat)).desktopType(15, .medium).lineLimit(1)
                             Spacer(minLength: 0)
                             if let date = layer.model.conversation(chat).items.last?.at {
                                 Text(date, format: .dateTime.hour().minute()).desktopType(13, color: DesktopStyle.dim)
                             }
-                        }.padding(.horizontal, 12).frame(height: 43).contentShape(Rectangle())
+                        }.padding(.horizontal, 10).frame(height: 43).contentShape(Rectangle())
                     }.buttonStyle(DesktopPress())
                 }
             }.padding(.horizontal, 15)
         }.frame(height: min(CGFloat(chats.count) * 45 - 2, 178)).padding(.bottom, 12)
         DesktopLine()
         HStack {
-            DesktopButton("New chat") { layer.perform(.newChat) }
+            DesktopButton("New chat", .secondary) { layer.perform(.newChat) }
             Spacer()
-            DesktopButton("Open Assistant", .secondary, action: layer.expand)
-        }.padding(.horizontal, 16).frame(height: 60)
+            Button(action: layer.expand) {
+                HStack(spacing: 8) {
+                    DesktopLabel("Open Assistant", 14)
+                    DesktopIcon("arrow-up-right", 16).foregroundStyle(RosterColor.ink2)
+                }.frame(height: 34)
+            }.buttonStyle(DesktopPress())
+        }.padding(.horizontal, 21).frame(height: 60)
     }
 }
 
@@ -146,20 +140,19 @@ struct DesktopPreview: View {
 
     var body: some View {
         ZStack {
-            DesktopStyle.lift
             if let cached {
                 GeometryReader { proxy in
                     Image(nsImage: cached).resizable().aspectRatio(contentMode: .fill)
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
                 }
             } else {
-                let app = DesktopApp.all.first { thing.reference.hasPrefix("record:\($0.id):") }
-                DesktopIcon(app?.symbol ?? "file", 24).foregroundStyle(RosterColor.ink2)
+                DesktopIcon(DesktopApp.symbol(for: thing), 24).foregroundStyle(RosterColor.ink2)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(DesktopStyle.wash)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(DesktopStyle.line) }
+        .clipped()
         .task(id: thing.id) {
+            cached = nil
             let store = layer.model.snapshots.thumbnailStore
             let id = thing.id.value
             let data = await Task.detached(priority: .utility) { store.loadData(id: id) }.value
@@ -177,41 +170,47 @@ struct DesktopLiveViews: View {
         let views = layer.liveViews
         if !views.isEmpty {
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 12) {
+                LazyHStack(spacing: 10) {
                     ForEach(views, id: \.mountKey) { thing in
-                        VStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 0) {
                             Button { choose(thing) } label: {
-                                DesktopPreview(layer: layer, thing: thing).frame(height: 88)
+                                DesktopPreview(layer: layer, thing: thing).frame(height: 91)
                             }
                             .buttonStyle(DesktopPress()).accessibilityLabel("Preview \(thing.called)")
-                            HStack(spacing: 4) {
+                            HStack(spacing: 6) {
                                 Button { choose(thing) } label: {
                                     HStack(spacing: 6) {
-                                        DesktopIcon("file", 14)
-                                        Text(thing.called).desktopType(13, .medium).lineLimit(1)
+                                        DesktopIcon(DesktopApp.symbol(for: thing), 15).foregroundStyle(RosterColor.ink2)
+                                        Text(thing.called).desktopType(13, .semibold).lineLimit(1)
                                     }.desktopStretch().frame(height: 28)
                                 }.buttonStyle(DesktopPress())
                                 OpenLiveWindowButton(layer: layer, thing: thing)
-                            }.padding(.leading, 4)
-                        }.frame(width: 174).padding(7)
-                            .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 11))
+                            }.padding(.leading, 12).padding(.trailing, 4).frame(height: 40)
+                        }
+                        .frame(width: 186).padding([.top, .horizontal], 1)
+                        .background(DesktopStyle.object)
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+                        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(DesktopStyle.line) }
                     }
-                }.padding(.horizontal, 18)
-            }.frame(height: 148)
+                }.padding(.horizontal, 20)
+            }.frame(height: 132).padding(.top, 4).padding(.bottom, 12)
         }
-        HStack(spacing: 8) {
-            Text("All apps").desktopType(13, .medium, color: DesktopStyle.dim)
+        HStack(spacing: 10) {
+            Text("All apps").desktopType(13, .semibold, color: DesktopStyle.dim)
             Spacer()
-            Text("⌘-click to open in a window").desktopType(12, color: DesktopStyle.dim)
+            DesktopLabel("Open in Window", 12, color: DesktopStyle.dim, tracking: 0)
+                .lineHeight(.exact(points: 17))
+            DesktopIcon("external-link", 13).opacity(0.68)
         }
-        .padding(.horizontal, 24).frame(height: 34)
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 4) {
+        .help("Use the arrow or ⌘-click an app to open it in a window")
+        .padding(.horizontal, 25).frame(height: 33)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 0) {
             ForEach(DesktopApp.all) { app in
                 appButton(app.name, symbol: app.symbol, thing: app.primary(in: layer.originatingChat))
             }
-            appButton("Custom view", symbol: "square.dashed",
+            appButton("Custom view", symbol: "layout-dashboard",
                       thing: views.first(where: { $0.reference.hasPrefix("view:") }))
-        }.padding(.horizontal, 15).padding(.bottom, 18)
+        }.padding(.horizontal, 13).padding(.bottom, 15)
     }
 
     private func choose(_ thing: LiveThing) {
@@ -231,7 +230,7 @@ struct DesktopLiveViews: View {
                     DesktopIcon(symbol, 18).foregroundStyle(RosterColor.ink2)
                     Text(name).desktopType(14, .medium).lineLimit(1)
                     Spacer(minLength: 0)
-                }.padding(.leading, 10).frame(height: 39).contentShape(Rectangle())
+                }.padding(.horizontal, 12).frame(height: 43).contentShape(Rectangle())
             }
             .buttonStyle(DesktopPress())
             .help(thing == nil ? "Create a custom view" : "Preview \(name)")
@@ -248,27 +247,84 @@ struct DesktopLiveDetail: View {
     let availableHeight: CGFloat
 
     var body: some View {
-        DesktopHeader(layer: layer, title: thing.called, expands: true)
-        if let live {
-            live(thing)
-                .id(thing.mountKey)
-                .frame(height: min(475, max(180, availableHeight - 185)))
-                .background(RosterColor.ground)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(DesktopStyle.line) }
-                .padding(.horizontal, 16)
+        let app = DesktopApp.match(thing)
+        if let document = layer.document, let live {
+            DesktopHeader(layer: layer, title: layer.model.withLiveTitle(thing).called, expands: true)
+            let note = document == .note
+            viewport(live, height: note ? 310 : 332, controls: note ? 149 : 119)
+                .padding(.horizontal, note ? 18 : 20)
+                .padding(.top, note ? 4 : 5).padding(.bottom, note ? 18 : 13)
+            if note { DesktopLine() }
+            documentActions(note: note)
         } else {
-            DesktopEmpty(title: "Open in Assistant", detail: "Continue with this live view in the full window.")
+            DesktopHeader(layer: layer, title: app?.name ?? thing.appName ?? thing.called, expands: true, detail: thing)
+            if let live {
+                let height = app?.previewHeight ?? (thing.reference.hasPrefix("view:") ? 332 : 475)
+                viewport(live, height: height, controls: 157)
+                    .padding(.horizontal, 19).padding(.top, 5).padding(.bottom, 17)
+            } else {
+                DesktopEmpty(title: "Open in Assistant", detail: "Continue with this live view in the full window.")
+            }
+            DesktopArtifactActions(layer: layer)
+            DesktopLine()
+            ask
         }
-        DesktopArtifactActions(layer: layer)
-        HStack {
-            DesktopButton("Ask about this") { layer.askAbout(thing) }
-            Spacer(minLength: 0)
-            DesktopButton("Open in Assistant", action: layer.expand)
-            DesktopButton("Open in Window", .primary) { layer.openInWindow(thing) }
-                .keyboardShortcut(.return, modifiers: .command)
-                .help("Open this live view in a resizable window (⌘↩)")
-        }.padding(.horizontal, 16).frame(height: 60)
+    }
+
+    private func viewport(_ live: @MainActor (LiveThing) -> AnyView, height: CGFloat, controls: CGFloat) -> some View {
+        live(thing)
+            .id(thing.mountKey)
+            .frame(height: min(height, max(180, availableHeight - controls)))
+            .background(DesktopStyle.object)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(DesktopStyle.line) }
+    }
+
+    @ViewBuilder private func documentActions(note: Bool) -> some View {
+        let entry = layer.artifactEntry
+        let single = entry?.item.offers.count == 1
+        if !single { DesktopArtifactActions(layer: layer) }
+        HStack(spacing: 10) {
+            if note { openDocument(note: true); Spacer(minLength: 0) }
+            if single, let entry, let offer = entry.item.offers.first {
+                DesktopButton(offer.title, offer.isMain ? .primary : .plain) {
+                    layer.take(offer, for: entry.item, in: entry.chat)
+                }
+                DesktopTool(label: "Ask about this", icon: "message", side: 28, size: 16) { layer.askAbout(thing) }
+            } else {
+                DesktopButton("Ask about this", .secondary) { layer.askAbout(thing) }
+            }
+            if !note { Spacer(minLength: 0); openDocument(note: false) }
+        }
+        .disabled(layer.busy)
+        .padding(.horizontal, note ? 18 : 20).frame(minHeight: note ? 68 : 34)
+        .padding(.bottom, note ? 0 : 9)
+    }
+
+    private func openDocument(note: Bool) -> some View {
+        Button { layer.openInWindow(thing) } label: {
+            HStack(spacing: 7) {
+                DesktopIcon(note ? "square-pen" : "external-link", 17)
+                Text(note ? "Open in Notes" : "Open in Window").desktopType(14, .semibold, color: RosterColor.ink2)
+                    .lineLimit(1)
+            }.foregroundStyle(RosterColor.ink2).padding(.horizontal, 5).frame(height: 34)
+        }.buttonStyle(DesktopPress()).keyboardShortcut(.return, modifiers: .command)
+        .help("Open this document in a resizable window (⌘↩)")
+    }
+
+    private var ask: some View {
+        Button { layer.askAbout(thing) } label: {
+            HStack(spacing: 11) {
+                DesktopIcon("tilo", 26)
+                Text("Ask about \(thing.called)…").desktopType(15, .medium, color: RosterColor.ink2).lineLimit(1)
+                Spacer(minLength: 0)
+                DesktopIcon("arrow-up-right", 17).foregroundStyle(RosterColor.ink2)
+            }
+            .frame(height: 52).contentShape(Rectangle())
+        }
+        .buttonStyle(DesktopPress()).padding(.horizontal, 20).frame(height: 76)
+        .accessibilityLabel("Ask about this")
+        .accessibilityValue(thing.called)
     }
 }
 #endif

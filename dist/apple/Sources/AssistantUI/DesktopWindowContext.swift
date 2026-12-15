@@ -117,6 +117,9 @@ package final class DesktopWindowContext {
 
     func caption(for pictured: String) -> String {
         let windows = selected
+        if windows.isEmpty, includesImage, region == nil, !pending {
+            return "\(pictured)  ·  This window only"
+        }
         let others = windows.filter { !$0.primary }.map(\.application)
         guard !others.isEmpty else { return "\(pictured)  ·  \(summary)" }
         let apps = others.joined(separator: ", ")

@@ -5,15 +5,27 @@ import SwiftUI
 /// actions, formatting or an instruction in the person's voice.
 struct WindowReferenceView: View {
     let reference: String
+    var compact = false
     @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button { expanded.toggle() } label: {
-                Label(expanded ? "Hide window context" : "Show window context",
-                      systemImage: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                    .padding(.vertical, 4).contentShape(Rectangle())
+                #if os(macOS)
+                if compact {
+                    HStack(spacing: 7) {
+                        DesktopIcon("app-window", 14)
+                        Text(verbatim: source).desktopType(12, .medium, color: RosterColor.ink2)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(RosterColor.ink2)
+                    .padding(.horizontal, 8).frame(height: 28)
+                    .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 6))
+                    .accessibilityLabel(expanded ? "Hide window context" : "Show window context")
+                } else { disclosure }
+                #else
+                disclosure
+                #endif
             }
             .buttonStyle(.plain)
             if expanded {
@@ -26,6 +38,23 @@ struct WindowReferenceView: View {
             }
         }
         .onChange(of: reference) { _, _ in expanded = false }
+    }
+
+    #if os(macOS)
+    /// Show only the application part of a captured window heading. The
+    /// quoted body stays behind the disclosure, rendered as literal text.
+    private var source: String {
+        guard let heading = reference.prefix(256).split(whereSeparator: \.isNewline).first,
+              let end = heading.range(of: " — "), end.lowerBound > heading.startIndex else { return "Window" }
+        return String(heading[..<end.lowerBound].prefix(40))
+    }
+    #endif
+
+    private var disclosure: some View {
+        Label(expanded ? "Hide window context" : "Show window context",
+              systemImage: expanded ? "chevron.down" : "chevron.right")
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            .padding(.vertical, 4).contentShape(Rectangle())
     }
 }
 

@@ -602,6 +602,7 @@ final class FieldTextView: NSTextView {
     var onCancelStepping: (() -> Bool)?
 
     var focusChanged: ((Bool) -> Void)?
+    var placeholderColor = NSColor(RosterColor.ink3)
     var placeholder = "" {
         didSet {
             guard placeholder != oldValue else { return }
@@ -615,7 +616,7 @@ final class FieldTextView: NSTextView {
             layout.ensureLayout(for: container)
             let line = layout.extraLineFragmentRect.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
             var attributes = typingAttributes
-            attributes[.foregroundColor] = NSColor(RosterColor.ink3)
+            attributes[.foregroundColor] = placeholderColor
             (placeholder as NSString).draw(with: line, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
                                            attributes: attributes)
         }
@@ -889,10 +890,11 @@ struct MarkdownField: NSViewRepresentable {
             guard !view.hasMarkedText(), let storage = view.textStorage else { return }
             if parent.desktopPrompt {
                 let font = NSFont.systemFont(ofSize: 21)
+                let metrics = DesktopStyle.type(21, .regular)
                 let paragraph = NSMutableParagraphStyle()
-                paragraph.minimumLineHeight = 28
+                paragraph.minimumLineHeight = metrics.height
                 let attributes: [NSAttributedString.Key: Any] = [
-                    .font: font, .kern: -0.35, .paragraphStyle: paragraph,
+                    .font: font, .kern: metrics.tracking, .paragraphStyle: paragraph,
                     .foregroundColor: RosterColor.ink.fieldColor(scheme),
                 ]
                 if storage.length > 0 && !storage.attributes(at: 0, effectiveRange: nil).isEmpty {
@@ -903,7 +905,8 @@ struct MarkdownField: NSViewRepresentable {
                 }
                 view.typingAttributes = attributes
                 // An empty prompt contains no drawn or static caret next to the placeholder.
-                view.insertionPointColor = storage.length == 0 ? .clear : RosterColor.ink.fieldColor(scheme)
+                (view as? FieldTextView)?.placeholderColor = NSColor(DesktopStyle.dim)
+                view.insertionPointColor = storage.length == 0 ? .clear : DesktopStyle.caret.fieldColor(scheme)
                 return
             }
             let writing = writing ?? (view.window?.firstResponder === view)

@@ -2,6 +2,7 @@
 import AppKit
 import AssistantCore
 import Foundation
+import UniformTypeIdentifiers
 
 /// Standard workspace packages. A card opens the package's real primary resource on
 /// the current device. Any other shared resource is reachable through open views.
@@ -9,29 +10,53 @@ struct DesktopApp: Identifiable {
     let name: String
     let symbol: String
     let package: String
+    /// The app's viewport between the shared title and question controls.
+    let previewHeight: CGFloat
     var id: String { "so.tilo." + package }
 
-    init(_ name: String, _ symbol: String, _ package: String) {
+    init(_ name: String, _ symbol: String, _ package: String, _ previewHeight: CGFloat) {
         self.name = name
         self.symbol = symbol
         self.package = package
+        self.previewHeight = previewHeight
     }
 
     static let all: [DesktopApp] = [
-        .init("Writer", "pencil.line", "word-processor"), .init("Notes", "note.text", "notes"),
-        .init("Files", "folder", "file-explorer"), .init("Mail", "envelope", "mail"),
-        .init("Calendar", "calendar", "calendar"), .init("Tasks", "checklist", "tasks"),
-        .init("Sheets", "tablecells", "sheets"), .init("Slides", "rectangle.on.rectangle", "slides"),
-        .init("Board", "rectangle.split.3x1", "lang.board"), .init("Browser", "globe", "browser"),
-        .init("Contacts", "person.2", "contacts"), .init("Today", "sun.max", "lang.today"),
-        .init("Code Editor", "chevron.left.forwardslash.chevron.right", "code-editor"),
-        .init("Terminal", "terminal", "terminal"), .init("Git", "arrow.triangle.branch", "git-client"),
-        .init("PDF Viewer", "doc.richtext", "pdf-viewer"), .init("Views", "square.stack", "lang.views"),
+        .init("Writer", "pen-line", "word-processor", 293), .init("Notes", "file-text", "notes", 263),
+        .init("Files", "folder", "file-explorer", 279), .init("Mail", "mail", "mail", 348),
+        .init("Calendar", "calendar", "calendar", 237), .init("Tasks", "list-checks", "tasks", 280),
+        .init("Sheets", "table-2", "sheets", 458), .init("Slides", "presentation", "slides", 314),
+        .init("Board", "square-kanban", "lang.board", 240), .init("Browser", "globe", "browser", 331),
+        .init("Contacts", "contact", "contacts", 320), .init("Today", "sun", "lang.today", 210),
+        .init("Code Editor", "file-code", "code-editor", 309),
+        .init("Terminal", "square-terminal", "terminal", 275), .init("Git", "git-branch", "git-client", 274),
+        .init("PDF Viewer", "file-text", "pdf-viewer", 303), .init("Views", "layout-dashboard", "lang.views", 220),
     ]
+
+    static func match(_ thing: LiveThing) -> DesktopApp? {
+        all.first { thing.reference.hasPrefix("record:\($0.id):") } ??
+            all.first { $0.name == thing.appName }
+    }
+
+    static func symbol(for thing: LiveThing) -> String {
+        match(thing)?.symbol ?? (thing.reference.hasPrefix("view:") ? "layout-dashboard" : "file-text")
+    }
 
     func primary(in chat: Chat) -> LiveThing {
         let reference = "record:\(id):\(OpenLink.primaryRecord)"
         return LiveThing(id: .init(reference), title: name, chat: chat, reference: reference, appName: name)
+    }
+}
+
+extension Attachment {
+    var desktopSymbol: String { Self.desktopSymbol(name: name, type: type) }
+
+    static func desktopSymbol(name: String, type: String? = nil) -> String {
+        let suffix = (name as NSString).pathExtension.lowercased()
+        let kind = UTType(filenameExtension: suffix) ?? type.flatMap { UTType($0) }
+        if suffix == "sheet" || kind?.conforms(to: .spreadsheet) == true { return "table-2" }
+        if suffix == "slides" || kind?.conforms(to: .presentation) == true { return "presentation" }
+        return "file-text"
     }
 }
 
@@ -45,7 +70,18 @@ extension DesktopLayer {
             switch self {
             case .live(let thing): thing.title
             case .attachment(let file, _): file.name
-            case .event(let entry): entry.item.said
+            case .event(let entry):
+                if case .event(let event) = entry.item.content, entry.item.said.isEmpty {
+                    event.automation.title
+                } else { entry.item.said }
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .live(let thing): DesktopApp.symbol(for: thing)
+            case .attachment(let file, _): file.desktopSymbol
+            case .event: "calendar"
             }
         }
 
@@ -210,18 +246,25 @@ extension DesktopLayer {
     }
 
     func respond(to item: Item, in chat: Chat, choice: Choice) {
-        guard let current = notice(item.id, in: chat),
-              case .question(let question) = current.content, question.waits,
-              question.choices.contains(choice) else { return }
+        guard let current = notice(item.id, in: chat), current.content == item.content else { return }
+        let id: Question.ID
+        switch current.content {
+        case .question(let question) where question.waits && question.choices.contains(choice):
+            id = question.id
+        case .event(let event) where event.answer == nil && event.settled == nil && event.choices.contains(choice):
+            id = event.question
+        default: return
+        }
         performAsync { [self] in
-            try await model.source.answer(question.id, with: choice.id)
+            try await model.source.answer(id, with: choice.id)
             try Task.checkCancellation()
             go(.conversation(chat))
         }
     }
 
     func take(_ offer: Offer, for item: Item, in chat: Chat) {
-        guard notice(item.id, in: chat)?.offers.contains(offer) == true else { return }
+        guard let current = notice(item.id, in: chat), current.content == item.content,
+              current.offers.contains(offer) else { return }
         performAsync { [self] in
             try await model.source.take(offer.id, of: item.id, in: chat)
             try Task.checkCancellation()

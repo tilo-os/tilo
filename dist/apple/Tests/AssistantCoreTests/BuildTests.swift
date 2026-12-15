@@ -28,6 +28,9 @@ final class BuildTests: XCTestCase {
     mkdir -p "$constants"
     printf '[]' > "$constants/AssistantMac-primary.swiftconstvalues"
     for one in AssistantMac AssistantPhone AssistantWidgets AssistantNotice; do printf '%s' "$one" > "$work/bin/$one"; done
+    symbols="$work/bin/TiloShell_AssistantUI.bundle/Contents/Resources/DesktopSymbols"
+    mkdir -p "$symbols"
+    printf icon > "$symbols/tilo.svg"
     products() { printf '%s\n' "$work/bin"; }
     running() { return 1; }
     faces() { mkdir -p "$1"; printf face > "$1/face"; }
@@ -208,6 +211,7 @@ final class BuildTests: XCTestCase {
         "Contents/Info.plist", "Contents/MacOS/TiloAssistant", "Contents/Resources/AppIcon.icns",
         "Contents/Resources/Fonts/face", "Contents/Resources/en.lproj/Localizable.strings",
         "Contents/Resources/Metadata.appintents/extract.actionsdata",
+        "Contents/Resources/TiloShell_AssistantUI.bundle/Contents/Resources/DesktopSymbols/tilo.svg",
     ].sorted()
     private static var macRights: NSDictionary {
         [

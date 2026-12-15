@@ -7,19 +7,21 @@ import SwiftUI
 struct DesktopWindowTile: View {
     let layer: DesktopLayer
     let image: WindowSnapshot
+    @State private var reviewing = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         ZStack(alignment: .trailing) {
             Button { layer.inspecting = true } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 13) {
                     if let picture = layer.windowContext.thumbnail {
-                        Image(decorative: picture, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                        Image(decorative: picture, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
                             .frame(width: 86, height: 52).clipShape(RoundedRectangle(cornerRadius: 7))
                     } else {
                         DesktopIcon("doc.text", 24).foregroundStyle(DesktopStyle.dim)
-                            .frame(width: 52, height: 52)
+                            .frame(width: 86, height: 52)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: image.title).desktopType(15, .medium).lineLimit(1)
                         Text(verbatim: layer.windowContext.caption(for: image.application))
                             .desktopType(13, color: DesktopStyle.dim).lineLimit(1)
@@ -28,16 +30,19 @@ struct DesktopWindowTile: View {
                         .desktopType(13, .medium, color: RosterColor.ink2).fixedSize()
                         .padding(.horizontal, 10).frame(height: 28)
                         .background(DesktopStyle.lift, in: RoundedRectangle(cornerRadius: 7))
+                        .opacity(reviewing || focused || layer.handoff != nil || !layer.windowContext.includesImage ? 1 : 0)
                 }
-                .padding(.leading, 8).padding(.trailing, 50)
+                .padding(.leading, 8).padding(.trailing, 52)
                 .frame(height: 68)
             }
             .buttonStyle(DesktopPress(radius: 12))
+            .focused($focused)
+            .onHover { reviewing = $0 }
             .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 12))
             .accessibilityLabel("Review \(image.application) window and choose text to include")
             .accessibilityValue(layer.windowContext.caption(for: image.application))
             .help(layer.windowContext.caption(for: image.application))
-            DesktopTool(label: "Remove window and text", icon: "x", side: 28, size: 15, tone: .muted) {
+            DesktopTool(label: "Remove window and text", icon: "x", side: 28, size: 16, tone: .muted) {
                 layer.removeWindow()
             }.padding(.trailing, 12)
         }
@@ -252,7 +257,7 @@ struct DesktopWindowReview: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(context.sources) { window in
-                            if window.id != context.sources.first?.id { DesktopLine() }
+                            if window.id != context.sources.first?.id { DesktopLine(inset: 0) }
                             row(window)
                         }
                     }.background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 10))

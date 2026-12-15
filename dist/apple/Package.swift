@@ -71,7 +71,7 @@ let package = Package(
         .target(name: "AssistantUI", dependencies: [
             "AssistantCore", "AssistantClosed", "ShellCore", "ShellWeb",
             .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
-        ] + voiceTargets),
+        ] + voiceTargets, resources: [.copy("DesktopSymbols")]),
         // The content of the window's drawing, for tests and pictures. No app links it.
         .target(name: "AssistantDrawing", dependencies: ["AssistantCore"]),
         // Draws every screen to a picture with nothing on screen.

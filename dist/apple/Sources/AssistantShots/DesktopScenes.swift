@@ -26,9 +26,19 @@ enum DesktopScenes {
                          attachments: [Attachment(id: "october", name: "October figures.xlsx", type: "public.data")])),
             task: TaskLine(task: "northlight", title: "Northlight"),
             offers: [Offer(id: "review", title: "Review draft", isMain: true)]))
-        content.main.append(Item(id: "desktop-choice", at: now, .question(decision)))
-        content.main.append(Item(id: "desktop-reminder", at: now, .reminder("The quote expires this afternoon."),
-                                 notice: "Call the printer."))
+        content.main.append(Item(id: "desktop-choice", at: now, .question(decision),
+                                 task: TaskLine(task: "board", title: "Board meeting  ·  Friday")))
+        let today = Date()
+        let reminderTime = Calendar.current.date(bySettingHour: 10, minute: 24, second: 0, of: today) ?? today
+        content.main.append(Item(id: "desktop-reminder", at: today, .reminder("You set this reminder 30 minutes ago."),
+                                 notice: "Call Jonas"))
+        content.main.append(Item(id: "desktop-schedule", at: now, .event(EventCard(
+            text: "", automation: Automation(id: "call", sort: .scheduled, title: "Call the printer",
+                                             summary: "Today at 10:14", once: true),
+            question: "review", choices: [Choice(id: "show", title: "Show details"), Choice(id: "undo", title: "Undo")]))))
+        content.main.append(Item(id: "desktop-result", at: now, .report("I’ll use the copy sent to investors."),
+                                 task: TaskLine(task: "board", title: "Board deck selected"),
+                                 offers: [Offer(id: "undo", title: "Undo"), Offer(id: "open", title: "Show deck")]))
         let offline = MemorySource(content)
         offline.set(Reach.unreachable)
         let disconnected = AssistantModel(source: offline, snapshots: SnapshotCache(file: scratch.appending(path: "offline.json")))
@@ -36,16 +46,21 @@ enum DesktopScenes {
         let model = AssistantModel(source: MemorySource(content), snapshots: SnapshotCache(file: scratch.appending(path: "layer.json")))
         await model.prime()
         let deck = LiveThing(id: "northlight", title: "Northlight review", reference: "record:so.tilo.slides:northlight", appName: "Slides")
+        let slides = LiveThing(id: "slides", title: "Slides", reference: "record:so.tilo.slides:" + OpenLink.primaryRecord)
+        let note = LiveThing(id: "document", title: "Weekly review", reference: "record:so.tilo.notes:week")
         let scenes: [(String, DesktopPage)] = [
             ("prompt", .prompt), ("draft", .prompt), ("shortcuts", .shortcuts), ("recent", .recent),
-            ("new", .fresh), ("live", .live), ("app-preview", .detail(deck)),
+            ("new", .fresh), ("live", .live), ("app-preview", .detail(slides)),
+            ("document-note", .detail(note)), ("document-deck", .detail(deck)),
+            ("review-draft", .item("maya", .main)), ("schedule", .item("desktop-schedule", .main)),
+            ("result", .item("desktop-result", .main)),
             ("chat", .conversation(.main)), ("offline", .prompt),
             ("listen", .prompt), ("transcript", .prompt), ("snapshot", .prompt), ("permission", .prompt),
             ("context", .prompt), ("context-permission", .prompt), ("context-voice", .prompt),
             ("context-ready", .prompt), ("context-draft", .prompt), ("context-image", .prompt),
             ("notifications", .notificationSettings),
             ("snoozed", .snoozed(DesktopSnooze(item: "desktop-reminder", chat: .main, request: "example",
-                                              due: now.addingTimeInterval(600)))),
+                                              due: reminderTime))),
             ("reminder", .item("desktop-reminder", .main)),
             ("proactive", .item("desktop-brief", .main)), ("choice", .item("desktop-choice", .main)), ("quiet", .updates),
         ]
@@ -75,8 +90,9 @@ enum DesktopScenes {
             ]
             for (name, page) in scenes {
                 let layer = DesktopLayer(model: name == "offline" ? disconnected : model)
+                layer.showing = true
                 layer.page = page
-                layer.text = name == "draft" ? "What’s next today?" : ""
+                layer.text = name == "draft" || name == "offline" ? "What’s up next today?" : ""
                 model.drafts[.main]?.files = []
                 if name == "context-draft" {
                     model.drafts[.main] = Draft(text: "Summarize the changes.", files: [
@@ -109,8 +125,9 @@ enum DesktopScenes {
                     AnyView(document.frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color(nsColor: .underPageBackgroundColor)))
                 }) { measured = $0 }
-                    .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
-                    .shadow(color: .black.opacity(0.21), radius: 26, y: 12)
+                    // This bitmap context reverses the y axis of drop-shadow offsets.
+                    .shadow(color: Color(red: 0.025, green: 0.035, blue: 0.072).opacity(0.12), radius: 1, y: -1)
+                    .shadow(color: Color(red: 0.025, green: 0.035, blue: 0.072).opacity(0.21), radius: 16, y: -12)
                     .frame(width: maxSize.width, height: maxSize.height)
                     .background(scheme == .dark ? Color(white: 0.075) : Color(white: 0.9))
                     .environment(\.colorScheme, scheme)
@@ -119,10 +136,24 @@ enum DesktopScenes {
                 try image.write(to: output.appendingPathComponent(filename))
                 print("\(filename)  \(Int(measured.width)) × \(Int(measured.height))")
                 if measured.width <= 0 || measured.height < 50 || measured.height > maxSize.height { valid = false }
-                if name == "prompt" && measured != CGSize(width: 568, height: 112) { valid = false }
+                if let expected = referenceSizes[name], measured != expected {
+                    print("Size mismatch for \(name). Expected \(expected), got \(measured).")
+                    valid = false
+                }
             }
         }
         return valid
     }
+
+    // Fixed-size fixtures from the desktop components. Dynamic conversation
+    // heights, large window reviews and access explanations depend on content.
+    private static let referenceSizes: [String: CGSize] = [
+        "prompt": .init(width: 568, height: 112), "draft": .init(width: 568, height: 112),
+        "new": .init(width: 568, height: 169), "shortcuts": .init(width: 454, height: 527),
+        "snapshot": .init(width: 568, height: 194), "offline": .init(width: 568, height: 181),
+        "app-preview": .init(width: 612, height: 471), "document-deck": .init(width: 612, height: 451),
+        "document-note": .init(width: 568, height: 459), "notifications": .init(width: 420, height: 373),
+        "result": .init(width: 392, height: 147), "snoozed": .init(width: 364, height: 106)
+    ]
 }
 #endif

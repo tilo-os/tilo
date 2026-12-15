@@ -145,7 +145,7 @@ struct DesktopHandoffView: View {
                     passage(item, selectable: false)
                 }
                 if !review.candidates.isEmpty {
-                    DesktopLine()
+                    DesktopLine(inset: 0)
                     detail("Select the activity you want your assistant to see.")
                     ForEach(review.candidates) { item in passage(item, selectable: true) }
                 } else if !review.query(layer).isEmpty && review.answer == nil {

@@ -37,11 +37,16 @@ extension DesktopLayer {
         switch page {
         case .shortcuts: return 454
         case .live: return 626
-        case .detail, .preview: return 612
-        case .updates, .notificationSettings: return 408
-        case .snoozed: return 370
+        case .detail: return document == .note ? 568 : 612
+        case .preview: return 612
+        case .updates: return 408
+        case .notificationSettings: return 420
+        case .snoozed: return 364
         case .item(let id, let chat):
-            if let item = notice(id, in: chat), case .reminder = item.content { return 370 }
+            if let item = notice(id, in: chat) {
+                if case .reminder = item.content { return 370 }
+                if let review = DesktopReview(item) { return review.width }
+            }
             return 408
         default: return 568
         }

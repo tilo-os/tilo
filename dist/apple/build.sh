@@ -658,6 +658,7 @@ build_assistant_mac() {
   plist -c "Set :TiloSite $site" "$contents/Info.plist"
   transport "$contents/Info.plist"
   cp -R "$assistant/en.lproj" "$contents/Resources/"
+  cp -R "$bin/TiloShell_AssistantUI.bundle" "$contents/Resources/"
   faces "$contents/Resources/Fonts"
   assistant_intents "$contents/Resources"
   assistant_voice "$contents/Resources"

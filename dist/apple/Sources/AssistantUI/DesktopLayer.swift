@@ -26,15 +26,15 @@ public enum DesktopCommand: Int, CaseIterable, Sendable {
 
     var symbol: String {
         switch self {
-        case .ask: "message.circle"
-        case .talk: "waveform"
-        case .capture: "macwindow"
-        case .main: "bubble.left"
-        case .newChat: "square.and.pencil"
-        case .recent: "clock.arrow.circlepath"
-        case .artifact: "doc.text"
-        case .live: "square.grid.2x2"
-        case .assistant: "arrow.up.right"
+        case .ask: "tilo"
+        case .talk: "audio-lines"
+        case .capture: "app-window"
+        case .main: "message"
+        case .newChat: "pen"
+        case .recent: "history"
+        case .artifact: "file-text"
+        case .live: "layout-grid"
+        case .assistant: "max"
         case .updates: "bell"
         case .shortcuts: "keyboard"
         }
@@ -79,7 +79,7 @@ package final class DesktopLayer {
     package enum Voice { case off, starting, listening, finishing }
     let model: AssistantModel
     package var page: DesktopPage = .prompt
-    var showing = false
+    package var showing = false
     var target: WindowTarget?
     package let windowContext = DesktopWindowContext()
     @ObservationIgnored var frontmostResource: @MainActor () -> DesktopSnapshotSource? = { nil }
@@ -154,6 +154,18 @@ package final class DesktopLayer {
     }
 
     var canGoBack: Bool { !path.isEmpty }
+
+    /// The launcher previews an app. A link from a conversation or Last
+    /// Artifact opens the actual document, with its own title and actions.
+    enum Document { case note, deck }
+    var document: Document? {
+        guard case .detail(let thing) = page, path.last != .live,
+              !thing.reference.hasSuffix(":" + OpenLink.primaryRecord) else { return nil }
+        if thing.reference.hasPrefix("record:so.tilo.notes:") { return .note }
+        if thing.reference.hasPrefix("record:so.tilo.slides:") { return .deck }
+        return nil
+    }
+
     var canSubmit: Bool {
         guard showing, page.hasField, !inspecting, captureFailure == nil, !capturing,
               !windowContext.pending, !busy, voice == .off else { return false }

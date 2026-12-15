@@ -36,14 +36,16 @@ struct DesktopNotice: View {
     }
 
     var body: some View {
-        if let item = layer.notice(id, in: chat) {
-            DesktopHeader(layer: layer, title: context(item), back: layer.canGoBack, compact: true)
+        if let item = layer.notice(id, in: chat), let review = DesktopReview(item) {
+            DesktopReviewView(layer: layer, chat: chat, item: item, review: review)
+        } else if let item = layer.notice(id, in: chat) {
+            DesktopHeader(layer: layer, title: context(item), back: layer.canGoBack, compact: true,
+                          mark: reminder(item) ? "bell" : "tilo")
             VStack(alignment: .leading, spacing: 7) {
                 switch item.content {
                 case .brief(let brief):
-                    Text(brief.title).desktopType(19, .semibold).lineSpacing(2).frame(minHeight: 25)
-                    RosterParagraph(words: brief.text).desktopType(15, color: RosterColor.ink2)
-                        .lineSpacing(3).frame(minHeight: 22)
+                    Text(brief.title).desktopType(19, .semibold).frame(minHeight: 25)
+                    RosterParagraph(words: brief.text).desktopType(15, color: RosterColor.ink2).frame(minHeight: 22)
                 case .reminder(let words):
                     let title = item.notice ?? item.said
                     Text(title).desktopType(19, .semibold).frame(minHeight: 25)
@@ -58,28 +60,28 @@ struct DesktopNotice: View {
                         RosterParagraph(words: String(lines[1])).desktopType(15, color: RosterColor.ink2).frame(minHeight: 22)
                     }
                     if question.waits && !question.choices.isEmpty {
-                        DesktopChoices(layer: layer, chat: chat, item: item, question: question)
+                        DesktopChoices(layer: layer, chat: chat, item: item, question: question).padding(.top, 5)
                     } else if let choice = question.choices.first(where: { $0.id == question.answer }) {
                         Label(choice.title, systemImage: "checkmark").desktopType(15, .medium)
                     }
                 case .secret, .connection:
                     Text("Finish this request in Assistant.").desktopType(17, .medium)
                 case .message:
-                    Text(item.said).desktopType(16).lineSpacing(3)
+                    Text(item.said).desktopType(16)
                 case .event(let event):
-                    Text(item.said).desktopType(17, .medium)
+                    Text(item.said.isEmpty ? event.automation.title : item.said).desktopType(17, .medium)
+                    if let shown = event.shown {
+                        RosterParagraph(words: shown).desktopType(15, color: RosterColor.ink2)
+                    }
                     if event.answer == nil && event.settled == nil {
                         ForEach(event.choices) { choice in
-                            DesktopRow(icon: "calendar", title: choice.title, detail: "") {
-                                layer.performAsync {
-                                    try await layer.model.source.answer(event.question, with: choice.id)
-                                    try Task.checkCancellation()
-                                    layer.go(.conversation(chat))
-                                }
+                            DesktopRow(icon: "calendar", title: CardActionCopy.eventChoiceTitle(for: choice),
+                                       detail: CardActionCopy.eventChoiceHint(for: choice) ?? "") {
+                                layer.respond(to: item, in: chat, choice: choice)
                             }.disabled(layer.busy)
                         }
                     }
-                default: Text(item.said).desktopType(18, .medium).lineSpacing(3)
+                default: Text(item.said).desktopType(18, .medium)
                 }
                 DesktopResources(layer: layer, item: item, chat: chat)
                 if item.offers.count > 1 {
@@ -100,7 +102,7 @@ struct DesktopNotice: View {
                 .padding(.horizontal, 14).padding(.bottom, 12).disabled(layer.busy)
             } else {
                 if !reminder(item) { DesktopLine() }
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     if layer.busy { ProgressView().controlSize(.small) }
                     Spacer(minLength: 0)
                     if let notice = NoticePlan.notice(for: item, in: chat),
@@ -117,7 +119,11 @@ struct DesktopNotice: View {
                     } else {
                         DesktopButton("Open Assistant", .secondary, action: layer.expand)
                     }
-                }.disabled(layer.busy).padding(.horizontal, 15).frame(height: reminder(item) ? 54 : 62)
+                }
+                .disabled(layer.busy)
+                .padding(.horizontal, reminder(item) ? 18 : 17)
+                .padding(.top, reminder(item) ? 4 : 13)
+                .padding(.bottom, reminder(item) ? 16 : 15)
             }
         } else {
             DesktopHeader(layer: layer, title: "Tilo", back: false, compact: true)
@@ -140,9 +146,9 @@ extension DesktopEntry {
     var symbol: String {
         switch item.content {
         case .reminder: "bell"
-        case .brief: "doc.text"
+        case .brief: item.desktopSymbol ?? "file-text"
         case .event: "calendar"
-        default: item.waits ? "bubble.left" : "check"
+        default: item.desktopSymbol ?? (item.waits ? "message" : "circle-check")
         }
     }
 }
@@ -162,7 +168,7 @@ struct DesktopUpdates: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if waiting > 0 {
-                        row("checklist", waiting == 1 ? "One item needs you" : "\(waiting) items need you",
+                        row("list-checks", waiting == 1 ? "One item needs you" : "\(waiting) items need you",
                             "Open tasks in Assistant") {
                             layer.model.showTasks(.active)
                             layer.dismiss()
@@ -170,7 +176,7 @@ struct DesktopUpdates: View {
                         }
                     }
                     ForEach(summary) { entry in
-                        row("bubble.left", entry.line.words, entry.detail) {
+                        row("message", entry.line.words, entry.detail) {
                             if let id = entry.line.item, layer.notice(id, in: .main) != nil {
                                 layer.model.saw(id, in: .main)
                                 layer.go(.item(id, .main))
@@ -190,29 +196,32 @@ struct DesktopUpdates: View {
                             layer.go(.item(item.id, entry.chat))
                         }
                     }
-                }.padding(.horizontal, 12)
+                }.padding(.horizontal, 19)
             }.frame(height: min(CGFloat(count) * 59 - 2, 175)).padding(.bottom, 12)
         }
         DesktopLine()
         HStack {
             Button { layer.go(.notificationSettings) } label: {
-                Label("Notifications", systemImage: "bell").desktopType(13, color: RosterColor.ink2).padding(7)
+                HStack(spacing: 8) {
+                    DesktopIcon("settings", 15).foregroundStyle(RosterColor.ink2)
+                    Text("Notifications").desktopType(13, .medium, color: RosterColor.ink2)
+                }.frame(height: 34)
             }.buttonStyle(DesktopPress())
             Spacer()
             DesktopButton("Done", .secondary) { layer.finishReview(items) }
-        }.padding(.horizontal, 15).frame(height: 56)
+        }.padding(.horizontal, 20).frame(height: 56)
     }
 
     private func row(_ symbol: String, _ title: String, _ detail: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 11) {
-                DesktopIcon(symbol, 16).padding(.top, 2)
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 11) {
+                DesktopIcon(symbol).foregroundStyle(RosterColor.ink2)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title).desktopType(15, .medium).lineLimit(1)
                     Text(verbatim: detail).desktopType(13, color: DesktopStyle.dim).lineLimit(1)
                 }.desktopStretch()
-                DesktopIcon("cr", 14)
-            }.padding(.horizontal, 9).frame(minHeight: 57).contentShape(Rectangle())
+                DesktopIcon("cr", 15).foregroundStyle(DesktopStyle.dim)
+            }.frame(minHeight: 57).contentShape(Rectangle())
         }.buttonStyle(DesktopPress()).help(title)
     }
 }

@@ -5,6 +5,12 @@ import SwiftUI
 
 struct DesktopComposer: View {
     @Bindable var layer: DesktopLayer
+    @State private var overTools = false
+    private enum ExtraTool { case capture, dictate }
+    @FocusState private var focusedTool: ExtraTool?
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    private var showExtraTools: Bool { overTools || focusedTool != nil || voiceOver }
 
     private var placeholder: String {
         if let review = layer.handoff {
@@ -38,10 +44,12 @@ struct DesktopComposer: View {
                             sent: { layer.page == .fresh || layer.handoff != nil ? [] : layer.conversation.items },
                             registerCancelStepping: { _ in }, onSend: layer.submit, desktopPrompt: true)
                             .padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 44)
+                            // TextKit's empty line and typed baseline differ by one point.
+                            .offset(y: layer.text.isEmpty ? -2 : -3)
                             .fixedSize(horizontal: false, vertical: true)
                             .id(layer.handoff?.id.uuidString ?? (layer.page == .fresh ? "new" : layer.chat.routeName))
                             .disabled(layer.busy)
-                        transport.frame(width: 40, height: 40)
+                        transport.frame(height: 40)
                     }
                     .frame(minHeight: 50)
                     .padding(.leading, 1).padding(.trailing, 3)
@@ -50,23 +58,13 @@ struct DesktopComposer: View {
                 HStack(spacing: 4) {
                     tools.padding(.leading, 1)
                     Spacer(minLength: 0)
-                    if layer.offline {
-                        Button(action: layer.model.retryConnection) {
-                            HStack(spacing: 5) {
-                                Text("Offline").desktopType(13, color: DesktopStyle.dim)
-                                DesktopIcon("arrow.clockwise", 14)
-                            }
-                            .padding(.horizontal, 8).frame(height: 32).contentShape(Rectangle())
-                        }.buttonStyle(DesktopPress()).fixedSize()
-                            .accessibilityLabel("Offline. Retry connection")
-                            .help("Reconnect to your workspace. Your draft will stay here.")
-                    }
                     DesktopTool(label: "Recent chats", icon: "history") { layer.perform(.recent) }
                     DesktopTool(label: "Live views", icon: "layout-grid") { layer.perform(.live) }
                     DesktopTool(label: "Open Assistant", icon: "max", action: layer.expand)
                         .disabled(layer.capturing || layer.windowContext.pending || layer.busy)
                 }
-                .frame(height: 34)
+                .frame(height: 34).contentShape(Rectangle())
+                .onHover { overTools = $0 }
             }
             .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
         }
@@ -82,8 +80,9 @@ struct DesktopComposer: View {
             DesktopTool(label: "Dictate", icon: "audio-lines", side: 36, action: layer.startVoice)
         }
         else if !layer.draft.isEmpty {
-            DesktopTool(label: "Send", icon: "up", side: 36, size: 19, tone: .primary, action: layer.submit)
-                .disabled(!layer.canSubmit || layer.offline)
+            DesktopTool(label: layer.offline ? "Retry connection" : "Send",
+                        icon: "up", side: 36, size: 19, tone: .primary, action: layer.submit)
+                .disabled(!layer.canSubmit)
         } else {
             DesktopTool(label: "Talk to Tilo", icon: "audio-lines", side: 40, size: 21, tone: .primary, action: layer.startVoice)
         }
@@ -115,30 +114,40 @@ struct DesktopComposer: View {
                 layer.focusRequest += 1
             }
         } else if !layer.text.isEmpty {
-            pill("Clear", icon: "x") { layer.text = ""; layer.focusRequest += 1 }
-            if layer.snapshot == nil {
-                DesktopTool(label: "Use this window", icon: "app-window", side: 32, size: 16, action: layer.capture)
+            pill("Clear", icon: "x", plain: true) {
+                layer.text = ""
+                layer.focusRequest += 1
             }
-            DesktopTool(label: "Dictate", icon: "audio-lines", side: 32, size: 17, action: layer.startVoice)
+            HStack(spacing: 4) {
+                if layer.snapshot == nil {
+                    DesktopTool(label: "Use this window", icon: "app-window", side: 32, size: 16, action: layer.capture)
+                        .focused($focusedTool, equals: .capture)
+                }
+                DesktopTool(label: "Dictate", icon: "audio-lines", side: 32, size: 18, action: layer.startVoice)
+                    .focused($focusedTool, equals: .dictate)
+            }
+            .opacity(showExtraTools ? 1 : 0)
         } else if case .conversation = layer.page {
-            pill("New chat", icon: "pen") { layer.perform(.newChat) }
+            pill("New chat", icon: "pen", plain: true) { layer.perform(.newChat) }
             DesktopTool(label: "Use this window", icon: "app-window", side: 32, size: 16, action: layer.capture)
+                .focused($focusedTool, equals: .capture).opacity(showExtraTools ? 1 : 0)
         } else {
             let name = layer.target.map { "Use \($0.application) window" } ?? "Use this window"
             pill(name, icon: "app-window", action: layer.capture)
         }
     }
 
-    private func pill(_ title: String, icon: String, trailing: Bool = false, action: @escaping () -> Void) -> some View {
+    private func pill(_ title: String, icon: String, trailing: Bool = false, plain: Bool = false,
+                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                if !trailing { DesktopIcon(icon, 16) }
+            HStack(spacing: trailing || plain ? 7 : 8) {
+                if !trailing { DesktopIcon(icon, icon == "x" ? 15 : 16) }
                 Text(title).desktopType(13, .medium, color: RosterColor.ink2).lineLimit(1)
                 if trailing { DesktopIcon(icon, 14) }
             }
             .foregroundStyle(RosterColor.ink2)
-            .padding(.horizontal, 11).frame(height: 32)
-            .background(DesktopStyle.wash, in: Capsule())
+            .padding(.horizontal, trailing ? 12 : plain ? 10 : 11).frame(height: 32)
+            .background(plain ? .clear : DesktopStyle.wash, in: Capsule())
         }
         .buttonStyle(DesktopPress(radius: 16)).help(title)
     }
@@ -167,11 +176,11 @@ struct DesktopVoiceView: View {
                 DesktopWindowTile(layer: layer, image: snapshot)
             }
             if !layer.transcript.isEmpty, !layer.inspecting {
-                Text(layer.transcript).desktopType(23).lineSpacing(3).lineLimit(3).truncationMode(.head)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, 21)
+                Text(layer.transcript).desktopType(23, .medium).lineLimit(3).truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 24).padding(.top, layer.snapshot == nil ? 21 : 16)
             }
             HStack(spacing: 12) {
-                DesktopTool(label: "Cancel dictation", icon: "x", side: 28, size: 15, tone: .muted, action: layer.escape)
+                DesktopTool(label: "Cancel dictation", icon: "x", side: 28, size: 16, tone: .muted, action: layer.escape)
                 if layer.voice == .finishing || layer.voice == .starting {
                     HStack(spacing: 10) {
                         ProgressView().controlSize(.small)
@@ -182,8 +191,9 @@ struct DesktopVoiceView: View {
                     HStack(spacing: 3) {
                         ForEach(layer.levels.indices, id: \.self) { i in
                             let amplitude = min(max(layer.levels[i], 0), 1)
-                            Capsule().fill(RosterColor.ink.opacity(0.56 + 0.44 * amplitude))
-                                .frame(width: 3, height: reduceMotion ? 5 : 4 + 39 * amplitude)
+                            let height = reduceMotion ? 5 : 4 + 39 * amplitude
+                            Capsule().fill(RosterColor.ink.opacity(0.38 + 0.62 * min(1, height / 14)))
+                                .frame(width: 3, height: height)
                         }
                     }
                     .animation(reduceMotion ? nil : .linear(duration: 0.065), value: layer.levels)
@@ -204,7 +214,7 @@ struct DesktopCaptureView: View {
     private func message(_ failure: WindowSnapshot.Failure) -> (title: String, detail: String) {
         switch failure {
         case .permission:
-            return ("Choose window access",
+            return ("Window access is off",
                     "Allow Accessibility for text or Screen Recording for images. Then return to your app and use the shortcut again.")
         case .confirmWindow:
             let app = layer.target?.application ?? "This app"
@@ -222,32 +232,48 @@ struct DesktopCaptureView: View {
             let explanation = message(failure)
             DesktopHeader(layer: layer, title: explanation.title)
             Text(verbatim: explanation.detail)
-                .desktopType(15, color: RosterColor.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                .desktopStretch().padding(.horizontal, 22).frame(minHeight: 66)
-            if failure == .permission || failure == .confirmWindow {
-                HStack(spacing: 8) {
-                    if failure == .permission {
-                        DesktopButton("Allow text…", .secondary, action: layer.windowContext.allow)
-                        DesktopButton("Allow images…", .secondary, action: layer.allowImages)
-                    } else {
-                        DesktopButton("Review non-private window", .primary, action: layer.confirmRegularWindow)
-                    }
-                    Spacer(minLength: 0)
-                }.padding(.horizontal, 20).padding(.bottom, 12)
-                DesktopLine().padding(.horizontal, 20)
-            }
+                .desktopType(15, color: RosterColor.ink2).fixedSize(horizontal: false, vertical: true)
+                .desktopStretch().padding(.horizontal, 22).padding(.top, 4).padding(.bottom, 18)
+                .frame(minHeight: 66, alignment: .top)
             if let problem = layer.problem {
                 Text(problem).desktopType(13, color: DesktopStyle.dim).desktopStretch().padding(.horizontal, 22)
             }
-            HStack(spacing: 8) {
-                Spacer()
-                DesktopButton("Continue without it") { layer.withoutWindow(recent: false) }
-                DesktopButton("Paste text", .secondary, action: layer.usePastedContext)
-                DesktopButton("Recent work", failure == .confirmWindow ? .secondary : .primary) {
-                    layer.withoutWindow(recent: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    if failure == .permission || failure == .confirmWindow {
+                        DesktopTool(label: "Paste text", icon: "doc.on.clipboard", action: layer.usePastedContext)
+                        DesktopTool(label: "Recent work", icon: "history") { layer.withoutWindow(recent: true) }
+                    }
+                    Spacer(minLength: 0)
+                    access(failure)
                 }
-            }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
+                VStack(alignment: .trailing, spacing: 8) {
+                    if failure == .permission || failure == .confirmWindow {
+                        HStack(spacing: 8) { alternatives }
+                    }
+                    access(failure)
+                }
+            }
+            .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 16)
         }
+    }
+
+    @ViewBuilder private func access(_ failure: WindowSnapshot.Failure) -> some View {
+        DesktopButton("Continue without it") { layer.withoutWindow(recent: false) }
+        switch failure {
+        case .permission:
+            DesktopButton("Allow text…", .secondary, action: layer.windowContext.allow)
+            DesktopButton("Allow images…", .secondary, action: layer.allowImages)
+        case .confirmWindow:
+            DesktopButton("Review non-private window", .primary, action: layer.confirmRegularWindow)
+        case .unavailable, .capture, .protected:
+            alternatives
+        }
+    }
+
+    @ViewBuilder private var alternatives: some View {
+        DesktopButton("Paste text", .secondary, action: layer.usePastedContext)
+        DesktopButton("Recent work", .primary) { layer.withoutWindow(recent: true) }
     }
 }
 #endif

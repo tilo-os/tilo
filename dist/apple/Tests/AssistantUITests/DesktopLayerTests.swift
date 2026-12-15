@@ -162,6 +162,25 @@ final class DesktopLayerTests: XCTestCase {
         let review = try XCTUnwrap(drive.node("Review Writer window and choose text to include"))
         XCTAssertEqual(review.frame.height, 68)
         XCTAssertEqual(review.frame.width, size.width - 30)
+        let tile = host.convert(window.convertFromScreen(review.frame), from: nil)
+        let remove = try XCTUnwrap(drive.node("Remove window and text"))
+        XCTAssertTrue(review.frame.contains(remove.frame))
+        // A smaller highlight inside the hit target leaves one or more edges unchanged.
+        func edgeColors() throws -> [NSColor] {
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: tile))
+            host.cacheDisplay(in: tile, to: bitmap)
+            let w = bitmap.pixelsWide, h = bitmap.pixelsHigh
+            return try [(0, h/2), (w-1, h/2), (w/2, 0), (w/2, h-1)].map { x, y in
+                try XCTUnwrap(bitmap.colorAt(x: x, y: y))
+            }
+        }
+        let before = try edgeColors()
+        try drive.hover(at: CGPoint(x: remove.frame.minX - 30, y: review.frame.midY))
+        await drive.until("the review highlight to reach all four edges") {
+            guard let after = try? edgeColors() else { return false }
+            return zip(before, after).allSatisfy { $0 != $1 }
+        }
+        XCTAssertEqual(drive.node(review.label)?.frame, review.frame)
         drive.press(review)
         await drive.settle()
         XCTAssertEqual(size, frame.size)
@@ -501,8 +520,9 @@ final class DesktopLayerTests: XCTestCase {
         drive.press("Slides", role: "AXButton")
         try await until { layer.page == .detail(slides) }
         XCTAssertTrue(windows.windows.isEmpty)
-        await drive.until("the window action") { drive.nodes("Open in Window", role: "AXButton").count == 2 }
-        drive.press(drive.nodes("Open in Window", role: "AXButton").last)
+        await drive.until("the window action") { drive.has("Open in Window", role: "AXButton") }
+        XCTAssertEqual(drive.nodes("Open in Window", role: "AXButton").count, 1)
+        drive.press("Open in Window", role: "AXButton")
         try await until { !layer.showing }
         let editor = try XCTUnwrap(windows.windows[slides.mountKey] as? HeldWindow)
         XCTAssertEqual(editor.title, slides.called)
@@ -547,6 +567,40 @@ final class DesktopLayerTests: XCTestCase {
         windows.followSession()
         XCTAssertTrue(windows.windows.isEmpty)
         XCTAssertNil(second.contentView)
+    }
+
+    func testLastArtifactAndLiveViewsUseTheDocumentAndAppLayoutsForTheSameNote() async throws {
+        let note = LiveThing(id: "note", title: "Flight times", reference: "record:so.tilo.notes:itinerary")
+        let item = Item(id: "share", at: Date(), .message(Message(.assistant, "The plan", live: [note])),
+                        offers: [Offer(id: "calendar", title: "Add to calendar…", isMain: true)])
+        let (layer, source) = try await started([item])
+        let frame = CGRect(x: 0, y: 0, width: 720, height: 735)
+        let window = HeldWindow.make(frame, [.borderless])
+        let drive = Drive(window)
+        var size = CGSize.zero
+        var opened: LiveThing?
+        layer.presentLiveWindow = { opened = $0; return true }
+        layer.begin(.artifact, target: nil)
+        window.contentView = NSHostingView(rootView: layer.surface(maximum: frame.size, live: { AnyView(Text($0.called)) }) {
+            size = $0
+        }.frame(width: frame.width, height: frame.height))
+        defer { layer.dismiss(); window.contentView = nil; window.close() }
+        await drive.until("the shared note with its calendar action") {
+            size == CGSize(width: 568, height: 459) && drive.has("Add to calendar…")
+        }
+        drive.press("Open in Notes", role: "AXButton")
+        try await until { !layer.showing }
+        XCTAssertEqual(opened?.mountKey, note.mountKey)
+        XCTAssertTrue(source.pressed.isEmpty)
+
+        layer.begin(.live, target: nil)
+        layer.chooseLiveView(note, inWindow: false)
+        await drive.until("the Notes app header") { drive.has("Open in Window", role: "AXButton") }
+        XCTAssertEqual(size.width, 612)
+        XCTAssertTrue(drive.has("Ask about this", role: "AXButton"))
+        drive.press("Ask about this", role: "AXButton")
+        try await until { layer.draft.liveTopic?.mountKey == note.mountKey }
+        XCTAssertTrue(source.pressed.isEmpty)
     }
 
     func testDocumentWindowStaysInsideVisibleFrameAndUnavailableAppKeepsPreview() async throws {
@@ -597,6 +651,48 @@ final class DesktopLayerTests: XCTestCase {
         layer.respond(to: item, in: .main, choice: choice)
         XCTAssertFalse(layer.busy)
         XCTAssertEqual(layer.page, .item(item.id, .main))
+    }
+
+    func testReviewRequiresTheSameDraftAndScheduleEvenWhenActionIDsAreReused() async throws {
+        let send = Offer(id: "send", title: "Send", isMain: true)
+        func draft(_ text: String) -> Item {
+            let mail = LiveThing(id: "mail", title: "Project", reference: "record:so.tilo.mail:project",
+                preview: .mail(to: "June", address: "june@example.com", subject: "Project",
+                               paragraphs: [text], attachment: nil))
+            return Item(id: "draft", at: Date(), .message(Message(.assistant, "Please review.", live: [mail])),
+                        offers: [send])
+        }
+        let approve = Choice(id: "accept", title: "Add", isMain: true)
+        func schedule(_ time: String) -> Item {
+            Item(id: "event", at: Date(), .event(EventCard(text: "",
+                automation: Automation(id: "call", sort: .scheduled, title: "Call", summary: time),
+                question: "review", choices: [approve])))
+        }
+        let old = draft("Original"), revised = draft("Revised")
+        let morning = schedule("10:30"), afternoon = schedule("14:00")
+        let (layer, source) = try await started([old, morning])
+        layer.begin(.updates, target: nil)
+        layer.go(.item(old.id, .main))
+        source.change(revised)
+        try await until { layer.notice(old.id, in: .main)?.content == revised.content }
+        layer.take(send, for: old, in: .main)
+        XCTAssertFalse(layer.busy)
+        XCTAssertTrue(source.pressed.isEmpty)
+        layer.take(send, for: revised, in: .main)
+        try await until { layer.page == .conversation(.main) }
+        XCTAssertEqual(source.pressed, [.init(offer: send.id, item: revised.id, chat: .main)])
+
+        layer.go(.item(morning.id, .main))
+        source.change(afternoon)
+        try await until { layer.notice(morning.id, in: .main)?.content == afternoon.content }
+        layer.respond(to: morning, in: .main, choice: approve)
+        XCTAssertFalse(layer.busy)
+        layer.respond(to: afternoon, in: .main, choice: approve)
+        try await until {
+            guard layer.page == .conversation(.main),
+                  case .event(let card) = layer.notice(morning.id, in: .main)?.content else { return false }
+            return card.answer == approve.id
+        }
     }
 
     func testSwitchingWorkspacesCancelsRecordingAndDropsPrivateDrafts() async throws {

@@ -4,6 +4,85 @@ import AssistantCore
 import Quartz
 import SwiftUI
 
+struct DesktopArtifactCard: View {
+    let layer: DesktopLayer
+    let artifact: DesktopLayer.Artifact
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 13) {
+                Group {
+                    if case .live(let thing) = artifact {
+                        DesktopPreview(layer: layer, thing: thing)
+                    } else {
+                        DesktopIcon(artifact.symbol, 24).foregroundStyle(RosterColor.ink2)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity).background(DesktopStyle.wash)
+                    }
+                }.frame(width: 84, height: 60).clipShape(RoundedRectangle(cornerRadius: 7))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(artifact.title).desktopType(16, .semibold).lineLimit(1)
+                    Text(artifact.caption).desktopType(13, color: DesktopStyle.dim).lineLimit(1)
+                }.desktopStretch()
+                DesktopIcon("cr").foregroundStyle(RosterColor.ink2)
+            }
+            .padding(.leading, 10).padding(.trailing, 15).frame(height: 78)
+            .background(DesktopStyle.object, in: RoundedRectangle(cornerRadius: 13))
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(DesktopStyle.line) }
+        }
+        .buttonStyle(DesktopPress(radius: 13))
+    }
+}
+
+/// A calendar share may include a time or date on a separate line of its
+/// label. Keep the current resource as the target even when its label changes.
+struct DesktopCalendarRows: View {
+    let layer: DesktopLayer
+    let events: [LiveThing]
+    var review = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(events) { thing in
+                let current = layer.model.withLiveTitle(thing)
+                if thing.id != events.first?.id { DesktopLine(inset: 0) }
+                Button { layer.go(.detail(current)) } label: {
+                    HStack(spacing: review ? 14 : 12) {
+                        DesktopIcon("calendar", review ? 18 : 16).foregroundStyle(RosterColor.ink2)
+                        let label = current.title.split(maxSplits: 1, whereSeparator: \.isNewline)
+                        if label.count == 2 {
+                            DesktopLabel(Markdown.plainTitle(String(label[0])), review ? 15 : 14, color: RosterColor.ink)
+                                .lineLimit(2)
+                            if review { Spacer(minLength: 0) }
+                            DesktopLabel(Markdown.plainTitle(String(label[1])), 14, .regular).lineLimit(2)
+                        } else {
+                            Text(current.called).desktopType(review ? 15 : 14, .medium).lineLimit(2)
+                        }
+                        if !review {
+                            Spacer(minLength: 0)
+                            DesktopIcon("cr", 15).foregroundStyle(DesktopStyle.dim)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: review ? 58 : 45, alignment: .leading)
+                    .contentShape(Rectangle())
+                }.buttonStyle(DesktopPress())
+            }
+        }
+        .padding(.horizontal, review ? 15 : 14).padding(.vertical, review ? 0 : 3)
+        .background(DesktopStyle.object, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+extension Item {
+    var desktopSymbol: String? {
+        live.first.map(DesktopApp.symbol(for:)) ?? attachments.first?.desktopSymbol
+    }
+
+    var calendarOnly: Bool {
+        !live.isEmpty && live.allSatisfy { DesktopApp.match($0)?.package == "calendar" }
+    }
+}
+
 struct DesktopResources: View {
     let layer: DesktopLayer
     let item: Item
@@ -11,24 +90,34 @@ struct DesktopResources: View {
 
     var body: some View {
         if layer.nearMenu && !(item.live.isEmpty && item.attachments.isEmpty) {
-            rows.padding(.top, 3)
+            rows.padding(.top, 6)
         } else {
             rows
         }
     }
 
     @ViewBuilder private var rows: some View {
-        ForEach(item.live) { thing in
-            let current = layer.model.withLiveTitle(thing)
-            DesktopRow(icon: "file", title: current.called, detail: current.appName ?? "Live view",
-                       minimumHeight: layer.nearMenu ? 64 : 52) {
-                layer.go(.detail(current))
+        if !layer.nearMenu && item.calendarOnly {
+            DesktopCalendarRows(layer: layer, events: item.live)
+        } else {
+            ForEach(item.live) { thing in
+                let current = layer.model.withLiveTitle(thing)
+                if !layer.nearMenu, case .draft = DesktopReview(item) {
+                    DesktopArtifactCard(layer: layer, artifact: .live(current)) { layer.go(.item(item.id, chat)) }
+                } else if layer.nearMenu {
+                    DesktopRow(icon: DesktopApp.symbol(for: current), title: current.called,
+                               detail: current.appName ?? "Live view", minimumHeight: 58) {
+                        layer.go(.detail(current))
+                    }
+                } else {
+                    DesktopArtifactCard(layer: layer, artifact: .live(current)) { layer.go(.detail(current)) }
+                }
             }
         }
         ForEach(item.attachments) { file in
             let pending = item.id.value.hasPrefix(AssistantModel.Sent.prefix)
-            DesktopRow(icon: "paperclip", title: file.name, detail: pending ? "" : "Quick Look",
-                       minimumHeight: layer.nearMenu ? 64 : 52) {
+            DesktopRow(icon: file.desktopSymbol, title: file.name, detail: pending ? "" : "Quick Look",
+                       minimumHeight: layer.nearMenu ? 58 : 52) {
                 layer.openFile(file, in: chat)
             }.disabled(pending || layer.busy)
         }

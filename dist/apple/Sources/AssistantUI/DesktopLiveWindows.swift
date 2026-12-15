@@ -192,8 +192,9 @@ struct OpenLiveWindowButton: View {
     let thing: LiveThing
 
     var body: some View {
-        DesktopTool(label: "Open \(thing.called) in Window", icon: "arrow.up.right.square",
-                    side: 28, size: 16, tone: .secondary) { layer.openInWindow(thing) }
+        DesktopTool(label: "Open \(thing.called) in Window", icon: "external-link",
+                    side: 28, size: 15, tone: .external) { layer.openInWindow(thing) }
+            .help("Open \(thing.called) in a resizable window. You can also ⌘-click the preview.")
     }
 }
 #endif
