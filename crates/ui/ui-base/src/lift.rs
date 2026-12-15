@@ -8,7 +8,7 @@
 //! frame composes later included: a subtree's cache, or the widgets of a frame that draws only its
 //! damage ([`nest_scene`], [`append_nested`]). It reaches the frame where that scene lands.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, Vec2};
@@ -81,6 +81,9 @@ pub struct Lifted {
     /// It stands over the windows ([`over_windows`]): a host whose frame is drawn under them
     /// composites this part above them instead.
     pub over_windows: bool,
+    /// A banner's visible body in frame pixels, without its shadow. Readouts and pointers
+    /// leave input to the window under them.
+    pub pointer: Option<Rect>,
 }
 
 struct Active {
@@ -95,6 +98,7 @@ struct Active {
 
 thread_local! {
     static RECORDING: RefCell<Option<Active>> = const { RefCell::new(None) };
+    static BANNER_SLOT: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// Lifts parts out of the frame drawn into `root` until finished. The scene must stay at its address
@@ -168,6 +172,7 @@ pub fn lifted(
             scene: layer,
             parts: None,
             over_windows: false,
+            pointer: None,
         };
         RECORDING.with(|slot| {
             if let Some(active) = slot.borrow_mut().as_mut() {
@@ -225,6 +230,7 @@ fn enclosed_by(scene: &Scene, mut part: Lifted) -> Lifted {
     let (clip, alpha) = enclosing(scene);
     if let Some(clip) = clip {
         part.bounds = part.bounds.intersect(clip);
+        part.pointer = part.pointer.map(|rect| rect.intersect(clip));
     }
     part.pose.opacity *= alpha;
     part
@@ -243,6 +249,48 @@ pub fn over_windows(
     transform: Affine,
     (key, bounds): (PartKey, Rect),
     pose: Pose,
+    draw: impl FnOnce(&mut Scene, Affine),
+) -> bool {
+    above(scene, transform, (key, bounds), pose, None, draw)
+}
+
+/// A shell drawn behind native windows lifts just its banner cards. While the shell itself
+/// covers the windows (a sheet or menu), normal paint order within the frame takes precedence.
+pub fn with_banners_over_windows<T>(draw: impl FnOnce() -> T) -> T {
+    struct Scope(Option<usize>);
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            BANNER_SLOT.set(self.0);
+        }
+    }
+    let _scope = Scope(BANNER_SLOT.replace(Some(0)));
+    draw()
+}
+
+/// Draw a banner, lifting its ink and its interactive body together on a shell that needs it.
+/// The host keeps one reusable layer per visible slot, independent of the lifetime of a notice.
+pub fn banner(
+    scene: &mut Scene,
+    transform: Affine,
+    bounds: Rect,
+    pointer: Option<Rect>,
+    draw: impl FnOnce(&mut Scene, Affine),
+) {
+    let Some(slot) = BANNER_SLOT.get() else {
+        draw(scene, transform);
+        return;
+    };
+    BANNER_SLOT.set(Some(slot.saturating_add(1)));
+    let key = PartKey::new("ui.banner", slot);
+    above(scene, transform, (key, bounds), Pose::REST, pointer, draw);
+}
+
+fn above(
+    scene: &mut Scene,
+    transform: Affine,
+    (key, bounds): (PartKey, Rect),
+    pose: Pose,
+    pointer: Option<Rect>,
     draw: impl FnOnce(&mut Scene, Affine),
 ) -> bool {
     let address = std::ptr::from_ref(scene) as usize;
@@ -275,6 +323,7 @@ pub fn over_windows(
             scene: layer,
             parts: None,
             over_windows: true,
+            pointer: pointer.map(|rect| transform.transform_rect_bbox(rect)),
         },
     );
     RECORDING.with(|slot| {
@@ -369,6 +418,7 @@ pub fn append_nested(scene: &mut Scene, child: &Scene, transform: Affine) -> usi
         let part = Lifted {
             bounds: transform.transform_rect_bbox(part.bounds),
             pose: part.pose.mapped(transform),
+            pointer: part.pointer.map(|rect| transform.transform_rect_bbox(rect)),
             scene: moved,
             ..part
         };
@@ -542,6 +592,55 @@ mod tests {
             square,
         );
         assert!(!plain.encoding().draw_tags.is_empty(), "drawn in the frame");
+    }
+
+    /// The card catches input only where its body was drawn, even when the shell
+    /// scaled, clipped and translated a cached subtree. A readout never catches it.
+    #[test]
+    fn banner_input_follows_the_visible_card_through_a_nested_scene() {
+        let mut frame = Scene::new();
+        let recording = Recording::begin(&frame);
+        let ink = Rect::new(-1.0, -1.0, 11.0, 11.0);
+        let card = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let mut child = Scene::new();
+        nest_scene(&child);
+        child.push_clip_layer(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            &Rect::new(4.0, -2.0, 22.0, 22.0),
+        );
+        with_banners_over_windows(|| {
+            banner(&mut child, Affine::scale(2.0), ink, Some(card), square);
+            banner(&mut child, Affine::IDENTITY, ink, None, square);
+        });
+        child.pop_layer();
+        frame.push_clip_layer(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            &Rect::new(0.0, 0.0, 40.0, 20.0),
+        );
+        append_nested(&mut frame, &child, Affine::translate((10.0, 5.0)));
+        frame.pop_layer();
+        over_windows(
+            &mut frame,
+            Affine::IDENTITY,
+            (PartKey::new(KEY, 3), ink),
+            Pose::REST,
+            square,
+        );
+        // Ordinary panels, including the ones on a shell's modal surfaces, stay in the frame.
+        banner(&mut frame, Affine::IDENTITY, ink, Some(card), square);
+        assert!(!frame.encoding().draw_tags.is_empty());
+        let layers = recording.finish();
+        let [visible, leaving, readout] = layers.as_slice() else {
+            panic!("one layer per card and the readout");
+        };
+        assert_ne!(visible.key, leaving.key);
+        assert!(visible.over_windows);
+        assert_eq!(visible.bounds, Rect::new(14.0, 3.0, 32.0, 20.0));
+        assert_eq!(visible.pointer, Some(Rect::new(14.0, 5.0, 30.0, 20.0)));
+        assert!(leaving.pointer.is_none());
+        assert!(readout.pointer.is_none());
     }
 
     /// A part over the windows drawn into a scene the frame composes later (a subtree's cache, a

@@ -653,6 +653,17 @@ impl Widget for DeclaredPanel {
         id
     }
 
+    // The layout map holds this wrapper. The panel measures how much
+    // room is left for its scrolling body under the fixed header.
+    fn adjust_layout_style(
+        &mut self,
+        taffy: &mut taffy::TaffyTree<()>,
+        node: taffy::NodeId,
+        text: &mut tilo_ui_base::text_render::TextRenderer,
+    ) -> bool {
+        self.panel.adjust_layout_style(taffy, node, text)
+    }
+
     fn apply_layout(&mut self, taffy: &taffy::TaffyTree<()>, node: taffy::NodeId, origin: Point) {
         self.panel.apply_layout(taffy, node, origin);
     }
@@ -676,6 +687,12 @@ impl Widget for DeclaredPanel {
     /// stays a card beside what it covers, and the press reaches what is under it.
     fn modal_capture(&self) -> Option<vello::kurbo::Rect> {
         (self.panel.is_shown() && !self.dismiss.is_none()).then(|| self.panel.get_rect())
+    }
+
+    // The layout maps the panel's node to this wrapper. A panel that holds
+    // the keyboard must also give Tab its own controls to walk.
+    fn traps_focus(&self) -> bool {
+        self.panel.is_shown() && Widget::traps_focus(&self.panel)
     }
 
     /// The panel is the modal that is up: closing it is its own dismissal, so a host closing
@@ -831,6 +848,7 @@ impl Described for DeclaredPanel {
         panel.set_place(place_of(x, y));
         panel.set_edge(edge);
         panel.set_shown(shown.unwrap_or(true));
+        panel.set_holding_keyboard(!dismiss.is_none());
         self.dismiss = dismiss;
         true
     }
@@ -1437,6 +1455,40 @@ mod tests {
             "a popover the host closed shut"
         );
     }
+    #[test]
+    fn a_declared_panel_holds_the_keyboard_while_dismissible_or_modal() {
+        let intents = tilo_ui_base::Intents::default();
+        let dismiss = Event::View(tilo_ui_base::component::Intent::new(
+            &intents, "panel", "dismiss",
+        ));
+        let mut panel = DeclaredPanel::new(FloatingPanelProps {
+            dismiss: dismiss.clone(),
+            ..FloatingPanelProps::default()
+        });
+        assert!(panel.traps_focus());
+        assert!(panel.set_props(FloatingPanelProps::default()));
+        assert!(
+            !panel.traps_focus(),
+            "a plain banner leaves the keyboard alone"
+        );
+        assert!(panel.set_props(FloatingPanelProps {
+            dismiss: dismiss.clone(),
+            ..FloatingPanelProps::default()
+        }));
+        assert!(panel.traps_focus());
+        assert!(panel.set_props(FloatingPanelProps {
+            shown: Some(false),
+            dismiss,
+            ..FloatingPanelProps::default()
+        }));
+        assert!(!panel.traps_focus(), "a closed panel releases the keyboard");
+        assert!(panel.set_props(FloatingPanelProps {
+            modal: true,
+            ..FloatingPanelProps::default()
+        }));
+        assert!(panel.traps_focus(), "a modal needs no dismiss handler");
+    }
+
     /// A panel that comes to fill its room holds its body inside a scroll of the panel's, which
     /// only a build can do: it is built again rather than keeping a body that neither scrolls nor
     /// ends where the panel does, and the views of its body still stand in the scroll it lays

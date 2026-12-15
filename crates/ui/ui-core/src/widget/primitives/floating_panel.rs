@@ -643,8 +643,13 @@ impl FloatingPanel {
     /// press off it dismisses needs, so Tab reaches its controls.
     #[must_use]
     pub fn holding_keyboard(mut self, holds: bool) -> Self {
-        self.holds_keyboard = holds;
+        self.set_holding_keyboard(holds);
         self
+    }
+
+    /// [`Self::holding_keyboard`] after construction.
+    pub(super) fn set_holding_keyboard(&mut self, holds: bool) {
+        self.holds_keyboard = holds;
     }
 
     /// It arrives from its trailing edge on the panel slide, as a banner rises in the corner.
@@ -1366,19 +1371,30 @@ impl Widget for FloatingPanel {
         {
             tilo_ui_base::overlay::scrim::modal(scene, transform, ground, pose.opacity, theme);
         }
-        let bounds = card.union(pose.drawn_rect(card));
-        pose.paint(scene, transform, bounds, |scene, transform| {
-            self.paint_panel(
-                card,
-                &mut tilo_ui_base::draw::DrawCtx::new(
-                    scene,
-                    transform,
-                    text_renderer,
-                    theme,
-                    env.clone(),
-                ),
-            );
-        });
+        let drawn = pose.drawn_rect(card);
+        let bounds = card.union(drawn);
+        let banner = self.slide && !self.modal;
+        let pointer = (self.shown && pose.is_visible()).then_some(drawn);
+        let mut paint = |scene: &mut Scene, transform: Affine| {
+            pose.paint(scene, transform, bounds, |scene, transform| {
+                self.paint_panel(
+                    card,
+                    &mut tilo_ui_base::draw::DrawCtx::new(
+                        scene,
+                        transform,
+                        text_renderer,
+                        theme,
+                        env.clone(),
+                    ),
+                );
+            });
+        };
+        if banner {
+            let ink = tilo_ui_base::chrome::shell::panel_bounds(drawn, theme);
+            tilo_ui_base::lift::banner(scene, transform, ink, pointer, paint);
+        } else {
+            paint(scene, transform);
+        }
     }
 
     /// Whether the panel is arriving: what asks for frames while it does, and what its slots

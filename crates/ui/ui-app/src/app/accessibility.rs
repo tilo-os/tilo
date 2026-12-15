@@ -495,6 +495,16 @@ impl App {
         };
         self.focusable_order = order;
         let entry = self.keyboard_entry(&self.focusable_order);
+        // A rebuild can remove the old control before the trap opens.
+        // Keep its identity, and find it in the new order when the trap
+        // closes. A missing or ambiguous control has no successor.
+        if trap_active && !self.accessibility.focus_trap_active {
+            self.accessibility
+                .anchor_before_trap
+                .clone_from(&self.focus_anchor);
+        } else if !trap_active && let Some(anchor) = self.accessibility.anchor_before_trap.take() {
+            self.accessibility.focus_before_trap = self.unique_answering(&anchor);
+        }
         let change = crate::focus_navigation::reconcile_trap(
             &mut self.accessibility.focus_trap_active,
             &mut self.accessibility.focus_before_trap,

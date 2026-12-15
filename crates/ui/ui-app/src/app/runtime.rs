@@ -715,6 +715,9 @@ pub(super) struct AccessibilityRuntime {
     pub(super) live_region_last: std::collections::HashMap<String, String>,
     pub(super) focus_trap_active: bool,
     pub(super) focus_before_trap: Option<NodeId>,
+    /// The control the trap took the keyboard from, if named. Opening
+    /// or closing a panel can rebuild the tree and replace every node.
+    pub(super) anchor_before_trap: Option<String>,
     /// The control the open trap's own entry put the keyboard on, while the person has not moved
     /// it: a rebuild seats the keyboard there again from what the modal shows now, never back
     /// onto a control the trap only chose because nothing else was laid out yet.
@@ -788,6 +791,7 @@ impl AccessibilityRuntime {
             live_region_last: std::collections::HashMap::new(),
             focus_trap_active: false,
             focus_before_trap: None,
+            anchor_before_trap: None,
             focus_trap_entry: None,
             base_theme,
             window: tilo_ui_base::theme::WindowAppearance::default(),
