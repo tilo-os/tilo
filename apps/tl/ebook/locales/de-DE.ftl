@@ -305,12 +305,14 @@ d-5vlcfzhe-block = Block
 d-5vlcfzhe-page = Seite
 
 d-hx37iaus = Stelle zeigen
-    .doc = Zeigt die erste Seite des Kapitels `chapter` in `b`: ein Verweis auf eine Stelle landet dort.
+    .doc = Kehrt auch nach einer Änderung der Seitengröße zu den markierten Wörtern zurück.
     .w-a-passage-stands-at-a-block = Eine Stelle steht bei einem Block
 
 d-hx37iaus-chapter = Kapitel
 
 d-hx37iaus-block = Block
+
+d-hx37iaus-character = Zeichen
 
 d-algei7uu = Stelle merken
     .doc = Wie weit unten die Person in der Spalte gescrollt hat.
@@ -404,12 +406,14 @@ d-l2my2cwb-color = Farbe
 d-l2my2cwb-text = Text
 
 d-nvonvbnv = Lesezeichen setzen
-    .doc = Setzt ein Lesezeichen dort, wo die Seite `block` im offenen Kapitel von `b` beginnt, oder nimmt es wieder weg.
+    .doc = Setzt oder entfernt ein Lesezeichen bei einem bestimmten Wort im Kapitel.
     .did = setzte ein Lesezeichen oder nahm es weg
 
 d-nvonvbnv-chapter = Kapitel
 
 d-nvonvbnv-block = Block
+
+d-nvonvbnv-character = Zeichen
 
 d-y7xiu6cu = Kommentieren
     .w-write-a-comment-first = Schreib zuerst einen Kommentar

@@ -77,3 +77,44 @@ fn author_line_breaks_survive_in_spoken_text() {
     lay_out(&mut book, 480.0, 320.0).unwrap();
     assert_eq!(book.accessibility().unwrap().name.as_deref(), Some(lines));
 }
+
+#[test]
+fn links_to_distinct_words_in_one_block_survive_mode_changes() {
+    let source = passage();
+    let (mut book, queue) = reader(&source, None);
+    let value = book.text.clone();
+    let props = |mode: &str, page: i64, target: Option<i64>| ReadingProps {
+        value: value.clone(),
+        mode: Some(mode.to_owned()),
+        page: Some(page),
+        reveal: target.map(|_| 0),
+        reveal_character: target,
+        turned: Event::View(Intent::new(&queue, "r", "turned")),
+        ..ReadingProps::default()
+    };
+    for word in ["café20", "café75"] {
+        let start = source.split_once(word).unwrap().0.chars().count();
+        book.set_props(props("paged", 0, Some(i64::try_from(start).unwrap())));
+        lay_out(&mut book, 240.0, 150.0).unwrap();
+        assert!(book.accessibility().unwrap().name.unwrap().contains(word));
+    }
+    let page = i64::try_from(book.page).unwrap();
+    assert!(page > 0);
+    let _ = queue.take();
+    for (mode, width) in [("continuous", 240.0), ("two_up", 528.0), ("paged", 240.0)] {
+        book.set_props(props(mode, page, None));
+        lay_out(&mut book, width, 150.0).unwrap();
+        assert!(
+            book.accessibility()
+                .unwrap()
+                .name
+                .unwrap()
+                .contains("café75"),
+            "{mode}"
+        );
+        if mode == "continuous" {
+            assert!(book.place > 0.0);
+            assert!(!queue.take().iter().any(|e| e.event == "turned"));
+        }
+    }
+}

@@ -92,6 +92,8 @@ pub struct ReadingProps {
     /// the same block again after another moved the page shows it again, so a link to a passage
     /// lands on it every time.
     pub reveal: Option<i64>,
+    /// Character within the requested block. A link without an offset goes to its beginning.
+    pub reveal_character: Option<i64>,
     /// A saved block and character from `showing`, used on first presentation.
     /// The page number alone cannot locate a passage laid out at a different width.
     pub resume: Vec<i64>,
@@ -161,8 +163,8 @@ pub struct Reading {
     rect: Rect,
     laid: Option<Laid>,
     reported: Option<usize>,
-    reveal: Option<i64>,
-    shown_reveal: Option<i64>,
+    reveal: Option<(usize, usize)>,
+    shown_reveal: Option<(usize, usize)>,
     focused: Option<(usize, usize)>,
     anchor: Option<(usize, usize)>,
     reflow: bool,
@@ -402,14 +404,10 @@ impl Reading {
             return;
         }
         let reflow = std::mem::take(&mut self.reflow);
-        let target = self
-            .reveal
-            .filter(|v| Some(*v) != self.shown_reveal)
-            .and_then(|block| usize::try_from(block).ok());
-        if let Some(block) = target {
+        if let Some((block, character)) = self.reveal.filter(|v| Some(*v) != self.shown_reveal) {
             self.shown_reveal = self.reveal;
-            self.anchor = None;
-            self.locate(block, 0, true);
+            self.anchor = Some((block, character));
+            self.locate(block, character, true);
         } else if reflow && let Some((block, character)) = self.anchor {
             self.locate(block, character, false);
         }
@@ -1040,6 +1038,7 @@ impl Described for Reading {
             page,
             place,
             reveal,
+            reveal_character,
             resume,
             paper,
             ink,
@@ -1093,13 +1092,12 @@ impl Described for Reading {
         if let Some(face) = face {
             self.face = face;
         }
-        if let Some(mode) = mode {
-            let mode = ReadingMode::from_name(&mode);
-            if self.mode != mode {
-                self.cancel_gesture();
-                self.reported = None;
-                self.mode = mode;
-            }
+        let mode = mode.as_deref().map_or(self.mode, ReadingMode::from_name);
+        let mode_changed = self.mode != mode;
+        if mode_changed {
+            self.cancel_gesture();
+            self.reported = None;
+            self.mode = mode;
         }
         if let Some(language) = language.filter(|l| !l.is_empty()) {
             self.language = language;
@@ -1130,12 +1128,22 @@ impl Described for Reading {
         self.moved = moved;
         self.selected = selected;
         self.showing = showing;
+        let reveal = reveal.and_then(|block| {
+            let block = usize::try_from(block).ok()?;
+            let character = reveal_character
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or(0);
+            Some((block, character))
+        });
         if reveal != self.reveal {
             self.shown_reveal = None;
             self.dirty = true;
         }
         self.reveal = reveal;
+        // A scrolled column has no page index. Clamping a stale index in
+        // present_page would emit a turn and overwrite its scroll position.
         let page = match page {
+            _ if mode == ReadingMode::Continuous => 0,
             Some(-1) => usize::MAX,
             _ => page.and_then(|p| usize::try_from(p).ok()).unwrap_or(0),
         };
@@ -1148,10 +1156,12 @@ impl Described for Reading {
                     .ok()
                     .zip(usize::try_from(*character).ok());
             }
-        } else if page != self.page || changed.is_some() || (place - self.place).abs() > 1e-6 {
+        } else if changed.is_some()
+            || (!mode_changed && (page != self.page || (place - self.place).abs() > 1e-6))
+        {
             self.anchor = None;
         }
-        if self.text.is_some() && (page != self.page || changed.is_some()) {
+        if self.text.is_some() && ((!mode_changed && page != self.page) || changed.is_some()) {
             self.end_preview();
             let leaving = self.first_page();
             let forward = changed.map_or(page >= self.page, |(old, new)| new > old);
@@ -1470,7 +1480,7 @@ mod tests {
         let bookmark = reading.block_of(0);
         assert!(bookmark > 0);
         reading.scroll_to(0.0);
-        reading.reveal = Some(i64::try_from(bookmark).unwrap());
+        reading.reveal = Some((bookmark, 0));
         lay_out(&mut reading, 360.0, 500.0).unwrap();
         assert_eq!(reading.block_of(0), bookmark);
     }

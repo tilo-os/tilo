@@ -442,6 +442,13 @@ action open_window(resource: host.Resource) {
         }
     }
 
+    fn book_details(tree: &UiNode) -> &UiNode {
+        of_kind(tree, "ui.ModalDialog")
+            .into_iter()
+            .find(|node| text_prop(node, "title") == "Book details")
+            .expect("the book details dialog")
+    }
+
     fn prop(node: &UiNode, name: &str) -> String {
         match node.props.get(name) {
             Some(Value::Text(text)) => text.clone(),
@@ -729,6 +736,46 @@ action open_window(resource: host.Resource) {
             );
         }
 
+        phase two_bookmarks_in_one_paragraph_return_to_their_own_words;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let toggle = |character| {
+                books.call(
+                    "toggle_bookmark",
+                    books.args(
+                        "toggle_bookmark",
+                        &[
+                            ("b", Value::resource(&book)),
+                            ("chapter", Value::Int(0)),
+                            ("block", Value::Int(1)),
+                            ("character", Value::Int(character)),
+                        ],
+                    ),
+                )
+            };
+            toggle(0);
+            toggle(4);
+            let mut window = books.book_window(&book);
+            let row = of_kind(window.tree(), "ui.ListRow")
+                .into_iter()
+                .find(|row| text_prop(row, "title").starts_with("tide glass stood"))
+                .expect("the bookmark starts at the marked word")
+                .key.clone();
+            window.fire_with(&row, "activate", None).unwrap();
+            window.poll_patches().unwrap();
+            let reading = of_kind(window.tree(), "ui.Reading")[0];
+            assert_eq!(number_prop(reading, "reveal"), Some(1));
+            assert_eq!(number_prop(reading, "reveal_character"), Some(4));
+            assert_eq!(flag_prop(reading, "bookmarked"), Some(true));
+            let reopened = books.book_window(&book);
+            let page = of_kind(reopened.tree(), "ui.Reading")[0];
+            assert_eq!(page.props.get("resume"), Some(&Value::List(vec![Value::Int(1), Value::Int(4)])));
+            toggle(4);
+            assert_eq!(books.rt.project(&books.rt.read(&book, "marks").unwrap())["count"], serde_json::json!(1));
+            assert_eq!(books.mark_field(&book, "start"), serde_json::json!(0));
+        }
+
         phase a_pages_bookmark_goes_on_and_off;
         {
             let books = Books::new();
@@ -794,15 +841,17 @@ action open_window(resource: host.Resource) {
                     .any(|row| row.props.get("title") == Some(&Value::text("Mine"))),
                 "the reader's own palette stands in the settings"
             );
-            let window = books.window("library", vec![Value::resource(&books.lib)]);
-            let settings = {
-                let segment = of_kind(window.tree(), "ui.Segment")
-                    .into_iter()
-                    .find(|node| text_prop(node, "label") == "Settings")
-                    .expect("the library offers its settings");
-                segment.key.clone()
-            };
-            let _ = settings;
+            let mut window = books.window("library", vec![Value::resource(&books.lib)]);
+            let settings = of_kind(window.tree(), "ui.Button")
+                .into_iter()
+                .find(|node| text_prop(node, "label") == "Settings")
+                .expect("the library offers its settings")
+                .key.clone();
+            window.press(&settings).unwrap();
+            window.poll_patches().unwrap();
+            assert!(of_kind(window.tree(), "ui.ListRow").iter()
+                .any(|row| row.props.get("title") == Some(&Value::text("Mine"))),
+                "opening Settings from the library reaches the saved palette");
         }
 
         phase the_faces_the_device_has_are_offered;
@@ -890,11 +939,23 @@ action open_window(resource: host.Resource) {
                     ],
                 ),
             );
-            let page = books.book_window(&book);
-            let menu = of_kind(page.tree(), "ui.MenuButton")
+            let mut page = books.book_window(&book);
+            let settings = of_kind(page.tree(), "ui.Button")
                 .into_iter()
-                .find(|menu| text_prop(menu, "label") == "Face")
-                .expect("the reader's bar offers its faces");
+                .find(|node| text_prop(node, "label") == "Reading settings")
+                .expect("the page offers its settings")
+                .key.clone();
+            page.press(&settings).unwrap();
+            page.poll_patches().unwrap();
+            let dialog = of_kind(page.tree(), "ui.ModalDialog")
+                .into_iter()
+                .find(|node| flag_prop(node, "open") == Some(true) && text_prop(node, "title") == "Reading settings")
+                .expect("the reader settings open");
+            let menu = of_kind(dialog, "ui.MenuButton")
+                .into_iter()
+                .find(|menu| of_kind(menu, "ui.MenuItem").iter()
+                    .any(|item| text_prop(item, "label") == "Serif"))
+                .expect("the reader offers its visible faces");
             assert!(
                 of_kind(menu, "ui.MenuItem")
                     .iter()
@@ -1139,9 +1200,9 @@ action open_window(resource: host.Resource) {
             );
             let reading = of_kind(window.tree(), "ui.Reading")[0];
             assert_eq!(
-                number_prop(reading, "reveal"),
-                Some(3),
-                "the window opens on the passage the person left"
+                reading.props.get("resume"),
+                Some(&Value::List(vec![Value::Int(3), Value::Int(0)])),
+                "the window resumes at the linked block even without a character argument"
             );
         }
 
@@ -1215,15 +1276,15 @@ action open_window(resource: host.Resource) {
             assert_eq!(books.said(&book, "title"), "The Tide Glass");
             let mut window = books.book_window(&book);
             // The page's own control opens the form, filled with what the book says now.
-            let details = of_kind(window.tree(), "ui.Button")
+            let details = of_kind(window.tree(), "ui.MenuItem")
                 .into_iter()
                 .find(|button| text_prop(button, "label") == "Book details")
                 .expect("the book's page offers its details")
                 .key
                 .clone();
-            window.fire(&details, "press").unwrap();
+            window.fire(&details, "choose").unwrap();
             window.poll_patches().unwrap();
-            let dialog = of_kind(window.tree(), "ui.ModalDialog")[0];
+            let dialog = book_details(window.tree());
             assert_eq!(text_prop(dialog, "title"), "Book details");
             assert!(
                 matches!(
@@ -1233,14 +1294,14 @@ action open_window(resource: host.Resource) {
                 "the form stands open: {:?}",
                 dialog.props
             );
-            let title_field = of_kind(window.tree(), "ui.TextInput")[0].key.clone();
+            let title_field = of_kind(dialog, "ui.TextInput")[0].key.clone();
             window
                 .edit(&title_field, &Value::text("The Tide Glass, corrected"))
                 .unwrap();
             // A book without a title is not saved: the form's Save waits for one.
             window.edit(&title_field, &Value::text("   ")).unwrap();
             window.poll_patches().unwrap();
-            let dialog = of_kind(window.tree(), "ui.ModalDialog")[0];
+            let dialog = book_details(window.tree());
             assert!(
                 matches!(
                     dialog.props.get("primary_enabled"),
@@ -1253,7 +1314,7 @@ action open_window(resource: host.Resource) {
                 .edit(&title_field, &Value::text("The Tide Glass, corrected"))
                 .unwrap();
             window.poll_patches().unwrap();
-            let dialog = of_kind(window.tree(), "ui.ModalDialog")[0].key.clone();
+            let dialog = book_details(window.tree()).key.clone();
             window.fire(&dialog, "act_primary").unwrap();
             window.poll_patches().unwrap();
             assert_eq!(

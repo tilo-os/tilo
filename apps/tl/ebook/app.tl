@@ -515,10 +515,13 @@ action show_page(b: Book, chapter: Int, block: Int, page: Int) {
     record_at(b, chapter, block, page.max(0), 0.0)
 }
 
-/// Shows the first page of the chapter `chapter` in `b`: a link to a passage lands on it.
-action show_passage(b: Book, chapter: Int, block: Int) {
+/// Returns to the marked words even if the chapter has been laid out at a new size.
+action show_passage(b: Book, chapter: Int, block: Int, character: Int = 0) {
     require block >= 0 "A passage stands at a block"
     record_at(b, chapter.clamp(0, b.chapters.len() - 1), block, 0, 0.0)
+    if let held = my_progress(b, invoker) {
+        held.character = character.max(0)
+    }
 }
 
 /// How far down the column the person scrolled.
@@ -979,26 +982,34 @@ action add_note(b: Book, chapter: Int, ranges: List<Int>, color: Text, text: Ric
     )
 }
 
-/// Bookmarks where the page `block` begins in `b`'s open chapter, or takes the bookmark off
-/// again.
-action toggle_bookmark(b: Book, chapter: Int, block: Int) uses time (
+fn bookmark_at(b: Book, chapter: Int, block: Int, character: Int) -> Option<Mark> {
+    b.marks.find(
+        m -> m.kind == "bookmark"
+            and m.chapter == chapter
+            and m.block == block
+            and m.start == character,
+    )
+}
+
+/// Adds or removes a bookmark at a particular word in the chapter.
+action toggle_bookmark(b: Book, chapter: Int, block: Int, character: Int = 0) uses time (
     did: "bookmarked a page, or took its bookmark off",
 ) {
-    if let held = b.marks.find(
-            m -> m.kind == "bookmark" and m.chapter == chapter and m.block == block,
-        ) {
+    let start = character.max(0)
+    if let held = bookmark_at(b, chapter, block, start) {
         b.marks.remove(held)
         return
     }
-    let excerpt = match b.chapters.at(chapter) {
-        .some(chapter) => chapter.title,
-        .none => "",
-    }
+    let line = chapter_lines(b, chapter).at(block) ?? ""
+    let excerpt = if start < line.len() {
+        passage_preview(line.slice(start, line.len()))
+    } else { b.chapters.at(chapter)?.title ?? "" }
     b.marks.insert(
         Mark(
             kind: "bookmark",
             chapter: chapter,
             block: block,
+            start: start,
             excerpt: excerpt,
             color: "#f5d76e",
             created: today,
@@ -1941,7 +1952,13 @@ view found_books(lib: Library, found: Collection<Found>) {
 
 /// The line over the open chapter while the window's search holds words: how many passages of
 /// the chapter have them, and the way from one to the next.
-template view find_line(b: Book, chapter: Int, find: Text, hit: State<Int>, reveal: State<Int>) {
+template view find_line(
+    b: Book,
+    chapter: Int,
+    find: Text,
+    hit: State<Int>,
+    reveal: State<List<Int>>,
+) {
     let hits = hits_in(b, chapter, find)
     row(gap: .related, align: .center, padding: .related) {
         text(matches_said(hits.len()), role: .caption, secondary: true)
@@ -1949,7 +1966,7 @@ template view find_line(b: Book, chapter: Int, find: Text, hit: State<Int>, reve
         ui.Button("Previous passage", icon: .arrow_up, size: .small) {
             on press: set(hit, (hit - 1).max(0))
                 .then(
-                    set(reveal, hit_at(hits_in(b, chapter, find), (hit - 1).max(0))),
+                    set(reveal, [hit_at(hits_in(b, chapter, find), (hit - 1).max(0))]),
                 )
         }
         ui.Button("Next passage", icon: .arrow_down, size: .small) {
@@ -1957,7 +1974,12 @@ template view find_line(b: Book, chapter: Int, find: Text, hit: State<Int>, reve
                 .then(
                     set(
                         reveal,
-                        hit_at(hits_in(b, chapter, find), (hit + 1).min((hits.len() - 1).max(0))),
+                        [
+                            hit_at(
+                                hits_in(b, chapter, find),
+                                (hit + 1).min((hits.len() - 1).max(0)),
+                            ),
+                        ],
                     ),
                 )
         }
@@ -2089,7 +2111,7 @@ view annotations_panel(
     commenting: State<Option<Mark>>,
     comment_text: State<RichText>,
     chapter: State<Int>,
-    reveal: State<Int>,
+    reveal: State<List<Int>>,
     show_marks: State<Bool>,
 ) {
     let filtered = if marks_filter == 1 {
@@ -2141,9 +2163,11 @@ view annotations_panel(
                         ) {
                             on activate: set(show_marks, false)
                                 .then(set(chapter, m.chapter))
-                                .then(set(reveal, m.block))
                                 .then(
-                                    show_passage(b, m.chapter, m.block),
+                                    set(reveal, [m.block, m.start]),
+                                )
+                                .then(
+                                    show_passage(b, m.chapter, m.block, m.start),
                                 )
                             trailing: {
                                 ui.Button(
@@ -2170,7 +2194,7 @@ view book_page(b: Book) {
     state chapter: Int = my_chapter(b, invoker)
     state page: Int = my_page(b, invoker)
     state place: Float = my_place(b, invoker)
-    state reveal: Int = -1
+    state reveal: List<Int> = []
     state pages: Int = 1
     // How this window shows the page: a page at a time, one column scrolled, or two pages
     // side by side.
@@ -2202,7 +2226,8 @@ view book_page(b: Book) {
     let chapter_marks = b.marks.filter(m -> m.chapter == chapter)
     let all_marks_count = b.marks.filter(m -> m.kind != "comment").len()
     let bookmarks = b.marks.filter(m -> m.kind == "bookmark")
-    let marked = bookmarks.any(m -> m.chapter == chapter and m.block == my_block(b, invoker))
+    let character = (my_progress(b, invoker)?.character ?? 0).max(0)
+    let marked = bookmark_at(b, chapter, my_block(b, invoker), character) != .none
     let notes = b.marks.filter(m -> m.kind == "note" or m.kind == "comment")
     let total_chapters = b.chapters.len().max(1)
     let book_share = if mode == "continuous" {
@@ -2222,7 +2247,7 @@ view book_page(b: Book) {
         // the words stand counted above it, the first of them shown.
         on search(words: Text): set(find, words)
             .then(set(hit, 0))
-            .then(set(reveal, first_hit(b, chapter, words)))
+            .then(set(reveal, [first_hit(b, chapter, words)]))
         actions: {
             // Search inside this book: the same search, narrowed to the chapters it holds, so
             // a passage found opens here at it.
@@ -2275,7 +2300,7 @@ view book_page(b: Book) {
                                     )
                                     .then(set(page, 0))
                                     .then(set(place, 0.0))
-                                    .then(set(reveal, -1))
+                                    .then(set(reveal, []))
                             }
                         }
                     }
@@ -2290,10 +2315,10 @@ view book_page(b: Book) {
                                 ) {
                                     on activate: set(chapter, m.chapter)
                                         .then(
-                                            set(reveal, m.block),
+                                            set(reveal, [m.block, m.start]),
                                         )
                                         .then(
-                                            show_passage(b, m.chapter, m.block),
+                                            show_passage(b, m.chapter, m.block, m.start),
                                         )
                                 }
                             }
@@ -2310,10 +2335,10 @@ view book_page(b: Book) {
                                 ) {
                                     on activate: set(chapter, m.chapter)
                                         .then(
-                                            set(reveal, m.block),
+                                            set(reveal, [m.block, m.start]),
                                         )
                                         .then(
-                                            show_passage(b, m.chapter, m.block),
+                                            show_passage(b, m.chapter, m.block, m.start),
                                         )
                                 }
                             }
@@ -2355,7 +2380,8 @@ view book_page(b: Book) {
                             and find.trim() == "",
                         page: page,
                         place: place,
-                        reveal: if reveal >= 0 { .some(reveal) } else { .none },
+                        reveal: reveal.at(0),
+                        reveal_character: reveal.at(1),
                         paper: paper_of(lib),
                         ink: ink_of(lib),
                         highlights: chapter_marks
@@ -2367,7 +2393,7 @@ view book_page(b: Book) {
                     ) {
                         on turned(p: Int, top: Int): record_at(b, chapter, top, p, 0.0)
                             .then(set(page, p))
-                            .then(set(reveal, -1))
+                            .then(set(reveal, []))
                         on boundary(step: Int): cross_chapter(b, chapter, step, paged)
                             .then(
                                 set(
@@ -2392,13 +2418,13 @@ view book_page(b: Book) {
                             .then(
                                 set(chapter, (chapter + step).clamp(0, total_chapters - 1)),
                             )
-                            .then(set(reveal, -1))
+                            .then(set(reveal, []))
                             .then(set(picked, []))
                             .then(set(noting, false))
                         on pages(n: Int): measured_chapter(b, chapter, paged, n).then(set(pages, n))
                         on moved(p: Float): show_place(b, chapter, my_block(b, invoker), page, p)
                             .then(set(place, p))
-                            .then(set(reveal, -1))
+                            .then(set(reveal, []))
                         on showing(seeing: List<Int>): saw_blocks(b, seeing)
                         on selected(at: List<Int>): set(picked, at)
                             .then(set(noting, false))
@@ -2433,7 +2459,7 @@ view book_page(b: Book) {
                                         set(page, if paged { -1 } else { 0 }),
                                     )
                                     .then(set(place, 0.0))
-                                    .then(set(reveal, -1))
+                                    .then(set(reveal, []))
                             }
                         }
                         if paged {
@@ -2468,7 +2494,7 @@ view book_page(b: Book) {
                                     )
                                     .then(set(page, 0))
                                     .then(set(place, 0.0))
-                                    .then(set(reveal, -1))
+                                    .then(set(reveal, []))
                             }
                         }
                         spacer()
@@ -2478,7 +2504,7 @@ view book_page(b: Book) {
                             icon_only: true,
                             toggled: marked,
                         ) {
-                            on press: toggle_bookmark(b, chapter, my_block(b, invoker))
+                            on press: toggle_bookmark(b, chapter, my_block(b, invoker), character)
                         }
                     }
                 }
@@ -2518,7 +2544,7 @@ view book_page(b: Book) {
                             .then(set(picked, []))
                     }
                     ui.Button("Bookmark", icon: .bookmark, icon_only: space.width < 26.0) {
-                        on press: toggle_bookmark(b, chapter, picked.at(0) ?? 0)
+                        on press: toggle_bookmark(b, chapter, picked.at(0) ?? 0, picked.at(1) ?? 0)
                             .then(set(picked, []))
                     }
                 }
@@ -2608,7 +2634,7 @@ view mark_line(
     commenting: State<Option<Mark>>,
     comment_text: State<RichText>,
     chapter: State<Int>,
-    reveal: State<Int>,
+    reveal: State<List<Int>>,
     show_marks: State<Bool>,
 ) {
     state editing: Bool = false
@@ -2622,8 +2648,8 @@ view mark_line(
         ) {
             on activate: set(show_marks, false)
                 .then(set(chapter, m.chapter))
-                .then(set(reveal, m.block))
-                .then(show_passage(b, m.chapter, m.block))
+                .then(set(reveal, [m.block, m.start]))
+                .then(show_passage(b, m.chapter, m.block, m.start))
         }
         row(gap: .related, align: .center, wrap: true, padding: .tight) {
             ui.ColorSwatchPicker(
@@ -2732,7 +2758,7 @@ view mark_page(m: Mark) {
                 text("Chapter {m.chapter + 1}", role: .caption, secondary: true)
                 if let b = m.book {
                     ui.Button("Show it in {b.title}", icon: .file_text) {
-                        on press: show_passage(b, m.chapter, m.block).then(open(b))
+                        on press: show_passage(b, m.chapter, m.block, m.start).then(open(b))
                     }
                 }
             }
