@@ -63,5 +63,8 @@ podman build --security-opt label=disable --format oci --source-date-epoch "$epo
   -f os/image/assembler.Containerfile -t localhost/tilo-assembler:latest os/image
 rm -rf "$out"
 mkdir -p "$out"
+# This helper is unpacked by t on the build node and never ships to devices.
+export_start=$SECONDS
 podman push -q --compression-format gzip --force-compression localhost/tilo-assembler:latest "oci:$out/oci:tilo"
+printf 'TILO_LAYER_TIMING phase=export-assembler seconds=%s\n' "$((SECONDS - export_start))"
 printf 'assembler %s for %s\n' "$(podman image inspect --format '{{.Digest}}' localhost/tilo-assembler:latest)" "$arch"

@@ -432,9 +432,11 @@ cmd_image() {
   fi
   for target in $(layer_field "$name" targets); do
     image=localhost/tilo-image:$name-$target
+    phase "build-$target"
     build_target "$name" "$target" "$given"
     rm -rf "$out/$target"
     mkdir -p "$out/$target"
+    phase "export-$target"
     podman push -q --compression-format gzip --force-compression "$image" "oci:$out/$target/oci:tilo"
     printf '%s: %s\n' "$target" "$(podman image inspect --format '{{.Digest}}' "$image")"
   done
