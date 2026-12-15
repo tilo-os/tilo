@@ -973,16 +973,11 @@ fn first_hit(b: Book, chapter: Int, words: Text) -> Int {
     hits_in(b, chapter, words).at(0) ?? -1
 }
 
-/// The block at `at` of `hits`, and none past its end.
-fn hit_at(hits: List<Int>, at: Int) -> Int {
-    if at < 0 { -1 } else { hits.at(at) ?? -1 }
-}
-
-/// How many passages hold the words the window's search holds.
-fn matches_said(count: Int) -> Text {
+/// How far through the matching passages the reader is.
+fn matches_said(hit: Int, count: Int) -> Text {
     if count == 0 {
         "Nothing in this chapter"
-    } else if count == 1 { "1 passage" } else { "{count} passages" }
+    } else if count == 1 { "1 passage" } else { "Passage {hit + 1} of {count}" }
 }
 
 /// The ranges a passage covers, each `block, start, end` in threes, as a selection answers them.
@@ -2315,30 +2310,27 @@ template view find_line(
     find: Text,
     hit: State<Int>,
     reveal: State<List<Int>>,
+    origin: State<List<Int>>,
+    departure: List<Int>,
 ) {
     let hits = hits_in(b, chapter, find)
+    let current = hit.clamp(0, (hits.len() - 1).max(0))
     row(gap: .related, align: .center, padding: .related) {
-        text(matches_said(hits.len()), role: .caption, secondary: true)
-        spacer()
-        ui.Button("Previous passage", icon: .arrow_up, size: .small) {
-            on press: set(hit, (hit - 1).max(0))
-                .then(
-                    set(reveal, [hit_at(hits_in(b, chapter, find), (hit - 1).max(0))]),
-                )
-        }
-        ui.Button("Next passage", icon: .arrow_down, size: .small) {
-            on press: set(hit, (hit + 1).min((hits.len() - 1).max(0)))
-                .then(
-                    set(
-                        reveal,
-                        [
-                            hit_at(
-                                hits_in(b, chapter, find),
-                                (hit + 1).min((hits.len() - 1).max(0)),
-                            ),
-                        ],
-                    ),
-                )
+        text(matches_said(current, hits.len()), role: .caption, secondary: true)
+        if hits.len() > 1 {
+            let previous = if current == 0 { hits.len() - 1 } else { current - 1 }
+            let following = if current + 1 == hits.len() { 0 } else { current + 1 }
+            spacer()
+            ui.Button("Previous passage", icon: .arrow_up, icon_only: true, role: .plain) {
+                on press: set(origin, departure)
+                    .then(set(hit, previous))
+                    .then(set(reveal, [hits.at(previous) ?? -1]))
+            }
+            ui.Button("Next passage", icon: .arrow_down, icon_only: true, role: .plain) {
+                on press: set(origin, departure)
+                    .then(set(hit, following))
+                    .then(set(reveal, [hits.at(following) ?? -1]))
+            }
         }
     }
 }
@@ -2486,6 +2478,8 @@ view annotations_panel(
     comment_text: State<RichText>,
     chapter: State<Int>,
     reveal: State<List<Int>>,
+    origin: State<List<Int>>,
+    departure: List<Int>,
     show_marks: State<Bool>,
 ) {
     let filtered = if marks_filter == 1 {
@@ -2535,7 +2529,8 @@ view annotations_panel(
                             secondary: "Chapter {m.chapter + 1}",
                             icon: .bookmark,
                         ) {
-                            on activate: set(show_marks, false)
+                            on activate: set(origin, departure)
+                                .then(set(show_marks, false))
                                 .then(set(chapter, m.chapter))
                                 .then(
                                     set(reveal, [m.block, m.start]),
@@ -2556,7 +2551,17 @@ view annotations_panel(
                             }
                         }
                     } else {
-                        mark_line(b, m, commenting, comment_text, chapter, reveal, show_marks)
+                        mark_line(
+                            b,
+                            m,
+                            commenting,
+                            comment_text,
+                            chapter,
+                            reveal,
+                            origin,
+                            departure,
+                            show_marks,
+                        )
                     }
                 }
             }
@@ -2569,6 +2574,10 @@ view book_page(b: Book) {
     state page: Int = my_page(b, invoker)
     state place: Float = my_place(b, invoker)
     state reveal: List<Int> = []
+    // The other window of this book can move the synced resume point independently.
+    state visible: List<Int> = []
+    // Hold one chapter, block and character through a detour, even as the book reflows.
+    state origin: List<Int> = []
     state pages: Int = 1
     state seeking: Bool = false
     state destination: Int = 0
@@ -2602,8 +2611,15 @@ view book_page(b: Book) {
     let chapter_marks = b.marks.filter(m -> m.chapter == chapter)
     let all_marks_count = b.marks.filter(m -> m.kind != "comment").len()
     let bookmarks = b.marks.filter(m -> m.kind == "bookmark")
-    let character = (my_progress(b, invoker)?.character ?? 0).max(0)
-    let marked = bookmark_at(b, chapter, my_block(b, invoker), character) != .none
+    let location = if reveal.len() == 2 {
+        reveal
+    } else if visible.is_empty() { resume_location(b, invoker) } else { visible }
+    let block_here = location.at(0) ?? my_block(b, invoker)
+    let character = location.at(1) ?? 0
+    let departure = if origin.is_empty() and not location.is_empty() {
+        [chapter, block_here, character]
+    } else { origin }
+    let marked = bookmark_at(b, chapter, block_here, character) != .none
     let notes = b.marks.filter(m -> m.kind == "note" or m.kind == "comment")
     let total_chapters = b.chapters.len().max(1)
     let book_share = if mode == "continuous" {
@@ -2621,7 +2637,13 @@ view book_page(b: Book) {
     ) {
         // The window's search is the book's find: the passages of the open chapter that hold
         // the words stand counted above it, the first of them shown.
-        on search(words: Text): set(find, words)
+        on search(words: Text): set(
+                origin,
+                if origin.is_empty() and first_hit(b, chapter, words) >= 0 {
+                    departure
+                } else { origin },
+            )
+            .then(set(find, words))
             .then(set(hit, 0))
             .then(set(reveal, [first_hit(b, chapter, words)]))
         actions: {
@@ -2670,7 +2692,8 @@ view book_page(b: Book) {
                     ui.NavList(selected: "{chapter}") {
                         for c in b.chapters {
                             ui.NavItem("{b.chapters.index_of(c) ?? 0}", c.title, item: c) {
-                                on select: read_chapter(b, c)
+                                on select: set(origin, departure)
+                                    .then(read_chapter(b, c))
                                     .then(
                                         set(chapter, b.chapters.index_of(c) ?? 0),
                                     )
@@ -2689,7 +2712,10 @@ view book_page(b: Book) {
                                     secondary: "Chapter {m.chapter + 1}",
                                     icon: .bookmark,
                                 ) {
-                                    on activate: set(chapter, m.chapter)
+                                    on activate: set(origin, departure)
+                                        .then(
+                                            set(chapter, m.chapter),
+                                        )
                                         .then(
                                             set(reveal, [m.block, m.start]),
                                         )
@@ -2709,7 +2735,10 @@ view book_page(b: Book) {
                                     secondary: m.text.text,
                                     icon: .pencil,
                                 ) {
-                                    on activate: set(chapter, m.chapter)
+                                    on activate: set(origin, departure)
+                                        .then(
+                                            set(chapter, m.chapter),
+                                        )
                                         .then(
                                             set(reveal, [m.block, m.start]),
                                         )
@@ -2732,7 +2761,7 @@ view book_page(b: Book) {
                 let following = (chapter + 1).min(total_chapters - 1)
                 stack(fill, gap: .none, padding: .none) {
                     if find.trim() != "" {
-                        find_line(b, chapter, find, hit, reveal)
+                        find_line(b, chapter, find, hit, reveal, origin, departure)
                     }
                     ui.Reading(
                         value: open.body,
@@ -2799,16 +2828,21 @@ view book_page(b: Book) {
                             .then(set(picked, []))
                             .then(set(noting, false))
                         on pages(n: Int): measured_chapter(b, chapter, paged, n).then(set(pages, n))
-                        on moved(p: Float): show_place(b, chapter, my_block(b, invoker), page, p)
+                        on moved(p: Float): show_place(b, chapter, block_here, page, p)
                             .then(set(place, p))
                             .then(set(reveal, []))
-                        on showing(seeing: List<Int>): saw_blocks(b, seeing)
+                        on showing(seeing: List<Int>): set(visible, seeing)
+                            .then(saw_blocks(b, seeing))
                         on selected(at: List<Int>): set(picked, at)
                             .then(set(noting, false))
                             .then(set(note_text, RichText("")))
                             .then(set(custom_colour, false))
                     }
-                    row(gap: .related, align: .center, padding: .related) {
+                    row(
+                        gap: if compact and not origin.is_empty() { .none } else { .related },
+                        align: .center,
+                        padding: .related,
+                    ) {
                         ui.Button(
                             "Reading settings",
                             icon: .sliders_horizontal,
@@ -2816,6 +2850,24 @@ view book_page(b: Book) {
                             toggled: show_settings,
                         ) {
                             on press: set(show_settings, true).then(set(show_marks, false))
+                        }
+                        if let source = origin.at(0) {
+                            let block = origin.at(1) ?? 0
+                            let offset = origin.at(2) ?? 0
+                            ui.Button(
+                                "Return to passage",
+                                icon: .undo_2,
+                                icon_only: space.width < 52.0,
+                                role: .plain,
+                                description: "Chapter {source + 1}",
+                            ) {
+                                on press: show_passage(b, source, block, offset)
+                                    .then(set(chapter, source))
+                                    .then(
+                                        set(reveal, [block, offset]),
+                                    )
+                                    .then(set(origin, []))
+                            }
                         }
                         spacer()
                         ui.Button(
@@ -2843,7 +2895,7 @@ view book_page(b: Book) {
                         }
                         ui.Button(
                             if compact {
-                                if paged and pages > 1 {
+                                if paged and pages > 1 and (space.width >= 24.0 or pages < 100) {
                                     "{page.max(0) + 1} / {pages}"
                                 } else { "{book_pct}%" }
                             } else if paged and pages > 1 {
@@ -2888,7 +2940,7 @@ view book_page(b: Book) {
                             icon_only: true,
                             toggled: marked,
                         ) {
-                            on press: toggle_bookmark(b, chapter, my_block(b, invoker), character)
+                            on press: toggle_bookmark(b, chapter, block_here, character)
                         }
                     }
                 }
@@ -2910,7 +2962,8 @@ view book_page(b: Book) {
                 and if scrolling { target_place == place } else { target_page == page } {
                 set(seeking, false)
             } else {
-                seek_to(b, target, target_page, target_place)
+                set(origin, departure)
+                    .then(seek_to(b, target, target_page, target_place))
                     .then(set(chapter, target))
                     .then(set(page, target_page))
                     .then(set(place, target_place))
@@ -2962,6 +3015,11 @@ view book_page(b: Book) {
                     }
                 } else {
                     text("Start of chapter", secondary: true)
+                }
+                if not origin.is_empty() {
+                    ui.Button("Keep reading here", icon: .check, role: .plain) {
+                        on press: set(origin, []).then(set(seeking, false))
+                    }
                 }
             }
         }
@@ -3031,7 +3089,17 @@ view book_page(b: Book) {
         }
     }
     reader_settings_panel(lib, show_settings)
-    annotations_panel(b, marks_filter, commenting, comment_text, chapter, reveal, show_marks)
+    annotations_panel(
+        b,
+        marks_filter,
+        commenting,
+        comment_text,
+        chapter,
+        reveal,
+        origin,
+        departure,
+        show_marks,
+    )
     if let target = details {
         book_details(target, details, edit_title, edit_author, edit_subject, edit_language)
     }
@@ -3090,6 +3158,8 @@ view mark_line(
     comment_text: State<RichText>,
     chapter: State<Int>,
     reveal: State<List<Int>>,
+    origin: State<List<Int>>,
+    departure: List<Int>,
     show_marks: State<Bool>,
 ) {
     state editing: Bool = false
@@ -3101,7 +3171,8 @@ view mark_line(
             secondary: if m.text.text == "" { "Chapter {m.chapter + 1}" } else { m.text.text },
             icon: if m.kind == "note" { .pencil } else { .highlighter },
         ) {
-            on activate: set(show_marks, false)
+            on activate: set(origin, departure)
+                .then(set(show_marks, false))
                 .then(set(chapter, m.chapter))
                 .then(set(reveal, [m.block, m.start]))
                 .then(show_passage(b, m.chapter, m.block, m.start))

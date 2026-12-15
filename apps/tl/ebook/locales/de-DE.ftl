@@ -493,7 +493,7 @@ d-omlx7xsp = Tinte von
 d-o2c5xprv = Treffer gesagt
     .w-nothing-in-this-chapter = Nichts in diesem Kapitel
     .w-1-passage = 1 Textstelle
-    .w-passages = { $count } Textstellen
+    .w-passage-of = Textstelle { $value } von { $count }
 
 d-shnvpmub = Fortschritt von
     .w-finished = Fertig
@@ -689,6 +689,8 @@ d-tntic6tx = Buchseite
     .w-page-in-chapter = Seite im Kapitel
     .w-start-of-chapter = Kapitelanfang
     .w-current-chapter = Aktuelles Kapitel
+    .w-return-to-passage = Zurück zur Textstelle
+    .w-keep-reading-here = Hier weiterlesen
     .w-next = Weiter
     .w-one-page = Eine Seite
     .w-two-pages = Zwei Seiten

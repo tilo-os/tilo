@@ -188,6 +188,27 @@
       ]
     },
     {
+      "id": "return-to-passage",
+      "said": "Return to the passage held before opening the contents",
+      "ops": [
+        {
+          "press_any": ["Return to passage"]
+        },
+        {
+          "wait_for": "Chapter 2 of 2 · 100%"
+        },
+        {
+          "must_not": ["Return to passage"]
+        },
+        {
+          "press_any": ["The Tide"]
+        },
+        {
+          "wait_for": "Chapter 1 of 2 · 50%"
+        }
+      ]
+    },
+    {
       "id": "highlight",
       "said": "Mark a passage crossing several lines",
       "ops": [

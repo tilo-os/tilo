@@ -821,15 +821,33 @@ action open_window(resource: host.Resource) {
             window.poll_patches().unwrap();
             assert_eq!(books.progress(&book, "character"), serde_json::json!(4));
 
+            let return_button = |window: &ViewInstance| of_kind(window.tree(), "ui.Button").into_iter()
+                .find(|button| text_prop(button, "label") == "Return to passage")
+                .map(|button| button.key.clone());
+            assert!(return_button(&window).is_none(), "cancelling never starts a detour");
+            // Reading elsewhere in another window must not move this window's return point.
+            let other = books.rt.open_window(
+                &me(), "other copy", &books.app.view("book_page"), vec![Value::resource(&book)],
+            ).unwrap();
+            let other_page = of_kind(other.tree(), "ui.Reading")[0].key.clone();
+            let later = Value::List(vec![Value::Int(1), Value::Int(9)]);
+            other.fire_with(&other_page, "showing", Some(&later)).unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(books.progress(&book, "character"), serde_json::json!(9));
+
             let dialog = preview(&mut window, "Page in chapter", 12.0);
             window.fire(&dialog, "act_primary").unwrap();
             window.poll_patches().unwrap();
             assert_eq!(books.progress(&book, "page"), serde_json::json!(11));
             assert_eq!(books.progress(&book, "character"), serde_json::json!(-1));
+            window.fire_with(&reading, "showing", Some(&later)).unwrap();
+            window.poll_patches().unwrap();
             let dialog = preview(&mut window, "Chapter", 2.0);
             window.fire(&dialog, "act_primary").unwrap();
             window.poll_patches().unwrap();
-            let reopened = books.book_window(&book);
+            let reopened = books.rt.open_window(
+                &me(), "second reader", &books.app.view("book_page"), vec![Value::resource(&book)],
+            ).unwrap();
             let page = of_kind(reopened.tree(), "ui.Reading")[0];
             assert_eq!(number_prop(page, "section"), Some(1));
             assert_eq!(number_prop(page, "page"), Some(0));
@@ -842,6 +860,18 @@ action open_window(resource: host.Resource) {
             window.fire(&dialog, "act_primary").unwrap();
             window.poll_patches().unwrap();
             assert_eq!(books.progress(&book, "place"), serde_json::json!(0.75));
+
+            assert!(return_button(&reopened).is_none(), "a second window has its own place");
+            let back = return_button(&window).expect("return after changing chapters and layout");
+            window.press(&back).unwrap();
+            window.poll_patches().unwrap();
+            let page = of_kind(window.tree(), "ui.Reading")[0];
+            assert_eq!(number_prop(page, "section"), Some(0));
+            assert_eq!(number_prop(page, "reveal"), Some(0));
+            assert_eq!(number_prop(page, "reveal_character"), Some(4));
+            assert!(return_button(&window).is_none());
+            let reopened = books.book_window(&book);
+            assert_eq!(of_kind(reopened.tree(), "ui.Reading")[0].props.get("resume"), Some(&words));
         }
 
         phase a_pages_bookmark_goes_on_and_off;
@@ -1741,7 +1771,7 @@ action open_window(resource: host.Resource) {
             let count = if held == 1 {
                 "1 passage".to_owned()
             } else {
-                format!("{held} passages")
+                format!("Passage 1 of {held}")
             };
             assert!(
                 said.contains(&count),
@@ -1763,6 +1793,17 @@ action open_window(resource: host.Resource) {
                 Some(i64::try_from(first + 1).unwrap()),
                 "the next passage is shown"
             );
+
+            // Stepping back past the first result wraps to the last matching block.
+            for _ in 0..2 {
+                let previous = of_kind(window.tree(), "ui.Button").into_iter()
+                    .find(|button| prop(button, "label") == "Previous passage").unwrap().key.clone();
+                window.press(&previous).unwrap();
+                window.poll_patches().unwrap();
+            }
+            let last = lines.iter().rposition(|line| line.to_lowercase().contains(words)).unwrap();
+            let reading = of_kind(window.tree(), "ui.Reading")[0];
+            assert_eq!(number_prop(reading, "reveal"), Some(i64::try_from(last).unwrap()));
         }
 
         phase an_agents_place_is_kept_as_the_agents;
