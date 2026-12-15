@@ -39,6 +39,10 @@ public final class MacApp: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let controller = DesktopPanelController(model: model, live: liveStage ?? live)
         controller.layer.openAssistant = { [weak self] in self?.showWindow(nil) }
         controller.layer.presentLiveWindow = { [weak self] thing in self?.liveWindows.open(thing) == true }
+        controller.layer.frontmostResource = { [weak self] in
+            guard let self else { return nil }
+            return liveWindows.frontmostResource(main: window)
+        }
         return controller
     }()
 

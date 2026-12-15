@@ -111,6 +111,44 @@ final class DesktopLiveWindows: NSObject, NSWindowDelegate {
         if NSApp.activationPolicy() == .regular { NSApp.activate() }
     }
 
+    /// Resolve before the nonactivating panel becomes key. A sheet, a split
+    /// stage or a different app in front gives us no unambiguous document.
+    func frontmostResource(main: NSWindow?) -> DesktopSnapshotSource? {
+        guard NSApp.isActive, NSWorkspace.shared.frontmostApplication?.processIdentifier ==
+                ProcessInfo.processInfo.processIdentifier, let window = NSApp.keyWindow else { return nil }
+        return resource(in: window, main: main, mounted: model.source.activeDocument)
+    }
+
+    func resource(in window: NSWindow, main: NSWindow?,
+                  mounted: @escaping @MainActor (String, Int, Person) -> ActiveDocument?) -> DesktopSnapshotSource? {
+        guard window.isKeyWindow, let person = DesktopSnapshotSources.owner(of: model) else { return nil }
+        let number = window.windowNumber
+        // Once the panel has focus, follow the same NSWindow and the same
+        // renderer mount. A reopened window with the same reference is new.
+        @MainActor func document(_ windows: DesktopLiveWindows, _ window: NSWindow, _ main: NSWindow?) -> LiveThing? {
+            guard window.windowNumber == number, window.isVisible, !window.isMiniaturized,
+                  window.attachedSheet == nil, window.contentView != nil,
+                  DesktopSnapshotSources.owner(of: windows.model) == person else { return nil }
+            if window === main {
+                let panes = windows.model.stagePanes
+                return panes.count == 1 ? panes.first : nil
+            }
+            guard windows.owner?.id == person.id, windows.owner?.workspaceID == person.workspaceID,
+                  let host = window.contentView as? NSHostingView<LiveDocument>,
+                  windows.windows[host.rootView.thing.mountKey] === window else { return nil }
+            return windows.model.withLiveTitle(host.rootView.thing)
+        }
+        guard let thing = document(self, window, main),
+              let identity = mounted(thing.reference, number, person),
+              let observation = DesktopSnapshotSources.resource(thing, document: identity) else { return nil }
+        let reference = thing.reference, title = thing.title
+        return DesktopSnapshotSource(observation: observation) { [weak self, weak window, weak main] in
+            guard let self, let window, let current = document(self, window, main),
+                  current.reference == reference, current.title == title else { return false }
+            return mounted(reference, number, person) == identity
+        }
+    }
+
     func followSession() {
         if let owner, !owner.continuesSession(with: model.person) { closeAll() }
     }

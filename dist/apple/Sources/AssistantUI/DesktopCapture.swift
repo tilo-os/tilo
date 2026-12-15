@@ -4,8 +4,6 @@ import AssistantMacContext
 import CoreGraphics
 import Foundation
 import ScreenCaptureKit
-import ImageIO
-import UniformTypeIdentifiers
 
 /// Resolve the target while the person is still in the other app. Looking up the
 /// application name and window number does not grant access to window contents.
@@ -13,6 +11,7 @@ struct WindowTarget: Equatable, Sendable {
     let owner: pid_t
     let number: CGWindowID
     let application: String
+    var source: CaptureWindow?
 
     struct Candidate {
         let owner: pid_t
@@ -21,6 +20,7 @@ struct WindowTarget: Equatable, Sendable {
         let alpha: Double
         let bounds: CGRect
         let title: String
+        var shareable = true
     }
 
     /// The list is ordered front to back. Some apps publish narrow decoration windows
@@ -61,14 +61,29 @@ struct WindowTarget: Equatable, Sendable {
                   let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return nil }
             return Candidate(owner: owner, number: number, layer: layer,
                 alpha: row[kCGWindowAlpha as String] as? Double ?? 1, bounds: rect,
-                title: row[kCGWindowName as String] as? String ?? "")
+                title: row[kCGWindowName as String] as? String ?? "",
+                shareable: (row[kCGWindowSharingState as String] as? Int) != 0)
         }
-        guard let id = select(owner: pid, from: windows) else { return nil }
-        return WindowTarget(owner: pid, number: id, application: app.localizedName ?? "App")
+        // Check eligibility after choosing the front window. A protected sheet
+        // can never turn this into permission to capture the document behind it.
+        guard let id = select(owner: pid, from: windows), let row = windows.first(where: { $0.number == id })
+            else { return nil }
+        let appName = app.localizedName ?? "App"
+        let source = CaptureWindow(id: id, owner: pid, application: appName, title: row.title,
+                                   bundle: app.bundleIdentifier ?? "", frame: row.bounds, primary: true,
+                                   eligible: row.shareable && app.activationPolicy == .regular,
+                                   browser: CaptureWindow.browserOrUnknown(app))
+        return WindowTarget(owner: pid, number: id, application: appName, source: source)
     }
 }
 
-package struct WindowSnapshot: Equatable, Sendable {
+/// Identifies a single handoff. Live pixels belong to DesktopWindowContext and
+/// are never serialized into this descriptor. An explicit, already encoded
+/// attachment can also be supplied by previews and the offline renderer.
+package struct WindowSnapshot: Equatable, Sendable, Identifiable {
+    package let id = UUID()
+    let observedAt = Date()
+    let live: Bool
     let application: String
     let title: String
     let png: Data
@@ -77,6 +92,7 @@ package struct WindowSnapshot: Equatable, Sendable {
     let displays: [CGRect]
 
     package init(application: String, title: String, png: Data, sources: [CaptureWindow] = [], displays: [CGRect] = []) {
+        live = false
         self.application = application
         self.title = title
         self.png = png
@@ -84,10 +100,19 @@ package struct WindowSnapshot: Equatable, Sendable {
         self.displays = displays
     }
 
-    package enum Failure: Error, Equatable { case permission, unavailable, capture }
+    init(source: CaptureWindow) {
+        live = true
+        application = source.application
+        title = source.title.isEmpty ? "\(source.application) window" : source.title
+        png = Data()
+        sources = [source]
+        displays = []
+    }
+
+    package enum Failure: Error, Equatable { case permission, unavailable, protected, capture }
 
     /// The window can be on a different display from the prompt. Use the capture
-    /// filter's scale for the PNG and leave fitting the preview to the view.
+    /// filter's scale for the frame and leave fitting the preview to the view.
     static func configuration(windowSize: CGSize, pointPixelScale: Float) -> SCStreamConfiguration {
         let config = SCStreamConfiguration()
         let scale = CGFloat(pointPixelScale)
@@ -99,35 +124,40 @@ package struct WindowSnapshot: Equatable, Sendable {
         return config
     }
 
-    /// Captures only the explicit window. A closed or replaced window cannot silently
-    /// broaden this request to a display or to a different document.
+    /// Preparing the panel needs neither a screen request nor an image encode.
+    /// The owner starts the two independent reads together when it attaches this.
     static func capture(_ target: WindowTarget) async throws -> WindowSnapshot {
+        try Task.checkCancellation()
+        guard let source = target.source, source.primary, source.owner == target.owner, source.id == target.number
+            else { throw Failure.unavailable }
+        guard source.eligible, !source.protected else { throw Failure.protected }
+        guard MacWindowReader.allowed || CGPreflightScreenCaptureAccess() else { throw Failure.permission }
+        return WindowSnapshot(source: source)
+    }
+
+    /// Never broaden a failed match to the focused window, a display, or another
+    /// window belonging to the same process.
+    @concurrent static func captureFrame(_ source: CaptureWindow) async throws -> Frame {
+        try Task.checkCancellation()
+        guard source.primary, source.eligible, !source.protected else { throw Failure.protected }
         guard CGPreflightScreenCaptureAccess() else { throw Failure.permission }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         guard let window = content.windows.first(where: {
-            $0.windowID == target.number && $0.owningApplication?.processID == target.owner &&
-            $0.isOnScreen && $0.windowLayer == 0
+            $0.windowID == source.id && $0.owningApplication?.processID == source.owner &&
+            $0.owningApplication?.bundleIdentifier == source.bundle && $0.isOnScreen && $0.windowLayer == 0
         }), window.frame.width > 0, window.frame.height > 0 else { throw Failure.unavailable }
-        let title = window.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let primary = CaptureWindow(id: target.number, owner: target.owner, application: target.application, title: title,
-                                bundle: window.owningApplication?.bundleIdentifier ?? "", frame: window.frame, primary: true)
-        let displays = content.displays.map(\.frame)
-        let candidates = await CaptureWindow.visible(around: primary, displays: displays)
-        try Task.checkCancellation()
+        let candidate = CaptureWindow(id: window.windowID, owner: source.owner, application: source.application,
+                                      title: window.title ?? "", bundle: source.bundle, frame: window.frame, primary: true)
+        guard !candidate.protected else { throw Failure.protected }
+        guard candidate == source else { throw Failure.unavailable }
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = configuration(windowSize: window.frame.size, pointPixelScale: filter.pointPixelScale)
+        guard CGPreflightScreenCaptureAccess() else { throw Failure.permission }
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         try Task.checkCancellation()
-        let bytes = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil) else {
-            throw Failure.capture
-        }
-        CGImageDestinationAddImage(dest, image, nil)
-        guard CGImageDestinationFinalize(dest), bytes.length > 0 else { throw Failure.capture }
-        return WindowSnapshot(application: target.application,
-                              title: title.isEmpty ? "\(target.application) window" : title, png: bytes as Data,
-                              sources: candidates, displays: displays)
+        guard CGPreflightScreenCaptureAccess() else { throw Failure.permission }
+        return Frame(image)
     }
 }
 #endif

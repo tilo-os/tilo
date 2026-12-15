@@ -3,7 +3,6 @@ import Compression
 import Foundation
 import ImageIO
 import TiloLive
-import Vision
 
 /// Extended collectors: Chromium SNSS & Firefox/Zen open tabs, Mail VIPs, Voice Memos `tsrp`,
 /// Podcasts & Books, Logseq/Raycast Notes, and on-device Vision OCR for recent screenshots/receipts.
@@ -297,11 +296,7 @@ extension MacContextScraper {
     private static func recognizeTextOnDevice(imageURL: URL) -> String? {
         guard let src = CGImageSourceCreateWithURL(imageURL as CFURL, nil),
               let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        let req = VNRecognizeTextRequest()
-        req.recognitionLevel = .fast
-        req.usesLanguageCorrection = false
-        guard (try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([req])) != nil else { return nil }
-        let lines = (req.results ?? []).compactMap { $0.topCandidates(1).first?.string.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        guard let lines = MacImageText.lines(in: cg) else { return nil }
         return lines.isEmpty ? nil : lines.prefix(35).joined(separator: " | ")
     }
 }

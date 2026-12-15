@@ -166,6 +166,41 @@ final class MacDriveTests: XCTestCase {
         XCTAssertNil(run.model.drafts[.main])
     }
 
+    func testTheFullComposerReviewsAndRemovesTextOnlyWindowsBeforeReturnSends() async throws {
+        var content = Drawing.content()
+        content.main = []
+        let run = try await Started.app(content, size: CGSize(width: 960, height: 640))
+        defer { run.end() }
+        let drive = run.drive
+        run.model.drafts[.main] = Draft(text: "", windowContext: [
+            .init(application: "Notes", title: "Plan", outline: "Tuesday after three", primary: true, partial: true),
+            .init(application: "Calendar", title: "Friday", outline: "Room 17", primary: false),
+        ])
+        await drive.until("the review button") { drive.has("Text from 2 windows", role: "AXButton") }
+        XCTAssertEqual(try run.field().string, "")
+        drive.press("Text from 2 windows", role: "AXButton")
+        await drive.until("the reviewed sources") { drive.has("Remove text from Calendar", role: "AXButton") }
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            run.window.appearance = NSAppearance(named: appearance)
+            await drive.settle(200)
+            XCTAssertTrue(drive.shows("Tuesday after three"))
+            XCTAssertTrue(drive.shows("Room 17"))
+            drive.picture("mac-composer-window-text-\(name)")
+        }
+        drive.press("Remove text from Calendar", role: "AXButton")
+        await drive.until("the exclusion") { drive.has("Text from 1 window", role: "AXButton") }
+        XCTAssertFalse(drive.shows("Room 17"))
+        XCTAssertEqual(run.model.drafts[.main]?.windowContext.map(\.application), ["Notes"])
+        drive.click(try run.field())
+        drive.key(Drive.Key.returnKey.0, code: Drive.Key.returnKey.1)
+        await drive.until("the reviewed reading to be sent") { run.source.inner.items().count == 1 }
+        let sent = try XCTUnwrap(run.source.inner.items().first?.message)
+        XCTAssertEqual(sent.text, "")
+        XCTAssertTrue(sent.attachments.isEmpty)
+        XCTAssertEqual(sent.windowReference, "Notes — Plan (text only) (partial)\nTuesday after three")
+        XCTAssertNil(run.model.drafts[.main])
+    }
+
     // MARK: The sidebar and the sub-agents
 
     func testTheSidebarRowOnlyGrowsWhenItsConversationHasAPreview() async throws {

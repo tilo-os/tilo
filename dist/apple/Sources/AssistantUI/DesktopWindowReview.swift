@@ -12,16 +12,19 @@ struct DesktopWindowTile: View {
         ZStack(alignment: .trailing) {
             Button { layer.inspecting = true } label: {
                 HStack(spacing: 12) {
-                    if let picture = NSImage(data: image.png) {
-                        Image(nsImage: picture).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                    if let picture = layer.windowContext.thumbnail {
+                        Image(decorative: picture, scale: 1).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
                             .frame(width: 86, height: 52).clipShape(RoundedRectangle(cornerRadius: 7))
+                    } else {
+                        DesktopIcon("doc.text", 24).foregroundStyle(DesktopStyle.dim)
+                            .frame(width: 52, height: 52)
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: image.title).desktopType(15, .medium).lineLimit(1)
                         Text(verbatim: layer.windowContext.caption(for: image.application))
                             .desktopType(13, color: DesktopStyle.dim).lineLimit(1)
                     }.desktopStretch()
-                    Text(layer.windowContext.mode == .image ? "Add context" : "Review")
+                    Text("Review")
                         .desktopType(13, .medium, color: RosterColor.ink2).fixedSize()
                         .padding(.horizontal, 10).frame(height: 28)
                         .background(DesktopStyle.lift, in: RoundedRectangle(cornerRadius: 7))
@@ -52,6 +55,7 @@ struct DesktopWindowReview: View {
     @State private var zoom: CGFloat? = 1
     @State private var viewport: CGSize = .zero
     @State private var detailsHeight: CGFloat = 110
+    @State private var selecting = false
 
     // Size the panel from the original once. Neither scrolling nor zooming
     // should change the outer frame or move the controls under the pointer.
@@ -72,7 +76,11 @@ struct DesktopWindowReview: View {
         VStack(spacing: 0) {
             header
             if let picture = layer.reviewImage {
-                DesktopPictureView(picture: picture, title: image.title, scale: scale, zoom: magnification) {
+                DesktopPictureView(picture: picture, title: image.title, scale: scale, zoom: magnification,
+                                   selecting: selecting, region: context.region, chosen: { region in
+                    context.setRegion(region)
+                    selecting = false
+                }) {
                     zoom = $0
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,9 +88,9 @@ struct DesktopWindowReview: View {
                 .background(DesktopStyle.wash)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .padding(.horizontal, 12)
+                imageControls
             } else {
-                Text("Preview unavailable").desktopType(15, color: DesktopStyle.dim)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                textPreview
             }
             if layer.voice != .off {
                 DesktopVoiceView(layer: layer).frame(maxWidth: 568)
@@ -99,6 +107,58 @@ struct DesktopWindowReview: View {
                 .frame(maxHeight: detailsHeight)
             }
         }
+    }
+
+    private var textPreview: some View {
+        ScrollView {
+            if context.selected.isEmpty {
+                Text(context.summary).desktopType(15, color: DesktopStyle.dim)
+                    .desktopStretch().padding(16)
+            } else {
+                Text(verbatim: context.selected.map(\.reference).joined(separator: "\n\n"))
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundStyle(RosterColor.ink2).textSelection(.enabled)
+                    .desktopStretch().padding(16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 12)
+    }
+
+    private var regionLabel: String {
+        if selecting { return "Drag over the area to include." }
+        if let area = context.region {
+            return "\(Int(area.width)) × \(Int(area.height)) px at \(Int(area.minX)), \(Int(area.minY))"
+        }
+        return "Whole window"
+    }
+
+    private var imageControls: some View {
+        HStack(spacing: 8) {
+            Toggle("Include image", isOn: Binding(get: { context.includesImage }, set: context.setIncludesImage))
+                .toggleStyle(.checkbox).desktopType(14, .medium).fixedSize().disabled(selecting)
+            Text(verbatim: regionLabel).desktopType(13, color: DesktopStyle.dim).lineLimit(1)
+                .layoutPriority(-1)
+            Spacer(minLength: 0)
+            if context.recognized && !context.needsAccess {
+                DesktopButton("Use app text", action: context.useAppText)
+                    .help("Replace recognized text with an Accessibility reading of this window.")
+            } else if context.canRecognize && !selecting {
+                let replace = context.selected.contains(where: \.primary)
+                DesktopButton(replace ? "Use image text" : "Read text on Mac", action: context.recognize)
+                    .help(replace ? "Replace this app’s text with text read on your Mac from the selected image area."
+                                  : "Read the selected image area on this Mac. Image sharing stays as selected.")
+            }
+            if context.region != nil && !selecting {
+                DesktopButton("Whole window") { context.setRegion(nil) }
+            }
+            DesktopButton(selecting ? "Cancel crop" : "Crop", .secondary) {
+                if !selecting { context.setIncludesImage(false) }
+                selecting.toggle()
+            }.fixedSize()
+        }
+        .padding(.horizontal, 16).padding(.top, 8)
     }
 
     private var header: some View {
@@ -145,10 +205,10 @@ struct DesktopWindowReview: View {
             expanded = nil
             context.choose($0)
         })) {
-            ForEach(DesktopWindowContext.Mode.allCases, id: \.self) { mode in
+            ForEach(DesktopWindowContext.Mode.allCases.filter { $0 != .image || context.image != nil }, id: \.self) { mode in
                 Text(mode.title).tag(mode)
             }
-        }.labelsHidden().controlSize(.large)
+        }.labelsHidden().controlSize(.large).disabled(context.recognizing || selecting)
     }
 
     private var controls: some View {
@@ -158,7 +218,7 @@ struct DesktopWindowReview: View {
                 scope.pickerStyle(.menu).fixedSize()
             }
             ViewThatFits(in: .horizontal) {
-                Text(context.mode == .image ? "Send just the screenshot." : context.summary)
+                Text(context.summary)
                     .desktopType(13, color: DesktopStyle.dim).fixedSize()
                 Color.clear.frame(width: 0, height: 1)
             }.layoutPriority(-1)
@@ -172,7 +232,7 @@ struct DesktopWindowReview: View {
         VStack(alignment: .leading, spacing: 10) {
             Text(explanation).desktopType(13, color: DesktopStyle.dim)
                 .fixedSize(horizontal: false, vertical: true).desktopStretch()
-            if context.needsAccess {
+            if context.needsAccess && !context.recognized {
                 HStack(spacing: 10) {
                     DesktopIcon("lock", 16)
                     Text("Allow Accessibility to read text.").desktopType(14, .medium).desktopStretch()
@@ -180,7 +240,8 @@ struct DesktopWindowReview: View {
                                   .secondary, action: context.allow)
                 }
                 .padding(10).background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 10))
-            } else if context.mode != .image {
+            }
+            if context.mode != .image && (!context.needsAccess || context.recognized) {
                 if context.sources.isEmpty {
                     Text("No matching window. Capture again to include text.")
                         .desktopType(14, color: RosterColor.ink2)
@@ -197,11 +258,18 @@ struct DesktopWindowReview: View {
     }
 
     private var explanation: String {
-        if context.needsAccess { return "Only the screenshot will be sent. After granting access, capture the window again." }
+        if context.recognitionFailed { return "No usable text found in the image. Your other selections are unchanged." }
+        if context.recognized { return "Text was recognized on this Mac. Check it for mistakes before sharing." }
+        if context.region != nil && context.selected.contains(where: \.primary) {
+            return "The crop limits the image. Text still comes from the whole window. Choose Image only to leave out the text."
+        }
+        if context.needsAccess && context.image == nil { return "Paste text or describe the work in your message." }
+        if context.needsAccess { return "Accessibility is off. Check the image for sensitive details before including it, or paste text instead." }
+        if context.needsScreenAccess { return "Screen Recording is off. You can share the window text below." }
         switch context.mode {
-        case .image: return "Send just this screenshot, or choose which windows to read. Tilo remembers your choice."
-        case .window: return "Include readable text from this window with the screenshot. Tilo remembers this choice."
-        case .nearby: return "Only \(image.application) is pictured. Include text from up to three other visible windows on each capture."
+        case .image: return "Only the reviewed image area will be shared."
+        case .window: return "Review the text below. The image stays on this Mac until you choose to include it."
+        case .nearby: return "Include text from up to three other visible windows for this request. Only \(image.application) can supply an image."
         }
     }
 
@@ -211,7 +279,7 @@ struct DesktopWindowReview: View {
         let pending = context.reading.contains(window.id)
         let available = pending || reading?.context != nil || !included
         HStack(spacing: 10) {
-            Toggle("Include text from \(window.application)", isOn: Binding(
+            Toggle("Include \(window.application) window", isOn: Binding(
                 get: { included && available },
                 set: { _ in
                     if expanded == window.id { expanded = nil }
@@ -224,14 +292,14 @@ struct DesktopWindowReview: View {
                     .desktopType(12, color: DesktopStyle.dim).lineLimit(1)
             }.desktopStretch()
             if pending { ProgressView().controlSize(.small).padding(.trailing, 6) }
-            else if included, reading?.context != nil {
+            else if included, context.reviewedText(for: window) != nil, context.image != nil {
                 DesktopButton(expanded == window.id ? "Hide text" : "Show text") {
                     expanded = expanded == window.id ? nil : window.id
                 }
             }
         }
         .padding(.horizontal, 12).frame(height: 50)
-        if included, let result = reading?.context, expanded == window.id {
+        if included, let result = context.reviewedText(for: window), expanded == window.id, context.image != nil {
             ScrollView {
                 Text(verbatim: result.reference).font(.system(size: 12, design: .monospaced))
                     .foregroundStyle(RosterColor.ink2).textSelection(.enabled).desktopStretch().padding(10)
@@ -243,11 +311,13 @@ struct DesktopWindowReview: View {
     }
 
     private func caption(_ window: CaptureWindow, _ reading: MacWindowReading?, included: Bool) -> String {
-        if !included { return "Text excluded" }
+        if !included { return "Window excluded" }
         switch reading {
         case .ready(let result, let partial):
-            let name = result.title.isEmpty ? (window.primary ? "Pictured window" : "Visible window") : result.title
-            return partial ? "Partial text  ·  \(name)" : name
+            guard let reviewed = context.reviewedText(for: window) else { return "Repeated text omitted" }
+            let name = result.title.isEmpty ? "Visible window" : result.title
+            return partial || reviewed.partial ? "Partial text  ·  \(name)" : name
+        case .redacted: return "Sensitive content excluded. Image unavailable."
         case .protected: return "Protected window. No text included."
         case .permission: return "Accessibility is off."
         case .unavailable: return "Window changed or unavailable. No text included."

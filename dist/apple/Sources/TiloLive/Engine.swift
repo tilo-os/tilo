@@ -507,6 +507,14 @@ public final class TiloEngine: NSObject {
 
     public struct LiveReports: Equatable, Sendable {
         public var mounting = 0, failed = 0, refused = 0, mounted = false
+        var document: PresentedDocument?
+    }
+
+    package struct PresentedDocument: Equatable, Sendable {
+        package let identity: UUID
+        package let reference: String
+        package let atMs: Int64?
+        let generation: Int
     }
 
     public func liveReports() -> AsyncStream<[String: LiveReports]> {
@@ -519,6 +527,10 @@ public final class TiloEngine: NSObject {
     private var liveReportsNow: [String: LiveReports] = [:]
     private var liveListeners: [UUID: AsyncStream<[String: LiveReports]>.Continuation] = [:]
     func mountAlreadyFailed(_ id: String) -> Bool { liveReportsNow[id]?.failed ?? 0 > 0 }
+    func presentedDocument(_ id: String, title: String) -> PresentedDocument? {
+        guard knownTitles[id] == nil || knownTitles[id] == title else { return nil }
+        return liveReportsNow[id]?.document
+    }
 
     // MARK: Live things
 
@@ -545,8 +557,9 @@ public final class TiloEngine: NSObject {
         case .messageView(let message, let conversation):
             ["app": .string(EngineAddress.chat), "view": .object(["message": .string(message), "conversation": .string(conversation)])]
         }
-        let reply = try await ask("return globalThis.__tiloLive.show(id, what, bringToFront)", patience: mountPatience,
-                                  ["id": id, "what": JSON.object(asked).any, "bringToFront": bringToFront])
+        let reply = try await ask("return globalThis.__tiloLive.show(id, what, bringToFront, given)", patience: mountPatience,
+                                  ["id": id, "what": JSON.object(asked).any, "bringToFront": bringToFront, "given": pass],
+                                  hiding: pass)
         if reply["cancelled"]?.bool != true, let supports = reply["supportsPicture"]?.bool { supportsLivePicture = supports }
         return reply["record"]?.string
     }
@@ -602,28 +615,43 @@ public final class TiloEngine: NSObject {
     ///     longer than `askPatience`.
     ///   - hiding: something a person typed into a protected field, which went into this ask.
     ///     An answer that holds it is handed to nobody.
-    func ask(_ script: String, patience: Duration? = nil, _ arguments: [String: Any], hiding: String? = nil) async throws -> JSON {
+    ///   - abort: stop a cancellable ask in the page on timeout or caller cancellation.
+    ///   - beforeDispatch: final synchronous validation before handing the arguments to WebKit.
+    func ask(_ script: String, patience: Duration? = nil, _ arguments: [String: Any], hiding: String? = nil,
+             abort: (@MainActor @Sendable () -> Void)? = nil,
+             beforeDispatch: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> JSON {
         guard case .open = state else { throw Problem.notOpen }
         let id = UUID()
         let patience = patience ?? askPatience
-        let answer: String? = await withCheckedContinuation { waiting in
-            asked[id] = waiting
-            // An answer that never comes ends the ask as well: whoever asked is told that none
-            // came, and can ask again. Should the page answer after all, nobody waits for it.
-            let giveUp = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: patience)
-                guard !Task.isCancelled else { return }
-                self?.asked.removeValue(forKey: id)?.resume(returning: nil)
-            }
-            view.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { [weak self] result in
-                let text = (try? result.get()) as? String
-                // Weak like the timer beside it: a page may answer long after whoever asked is
-                // gone, and an answer waited for by nobody is no reason for the engine to stay.
-                Task { @MainActor [weak self] in
-                    giveUp.cancel()
-                    self?.asked.removeValue(forKey: id)?.resume(returning: text)
+        let answer: String? = try await withTaskCancellationHandler {
+            try beforeDispatch?()
+            return await withCheckedContinuation { waiting in
+                if abort != nil, Task.isCancelled { waiting.resume(returning: nil); return }
+                asked[id] = waiting
+                // An answer that never comes ends the ask as well: whoever asked is told that none
+                // came, and can ask again. Should the page answer after all, nobody waits for it.
+                let giveUp = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: patience)
+                    guard !Task.isCancelled else { return }
+                    self?.asked.removeValue(forKey: id)?.resume(returning: nil)
+                }
+                view.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { [weak self] result in
+                    let text = (try? result.get()) as? String
+                    // Weak like the timer beside it: a page may answer long after whoever asked is
+                    // gone, and an answer waited for by nobody is no reason for the engine to stay.
+                    Task { @MainActor [weak self] in
+                        giveUp.cancel()
+                        self?.asked.removeValue(forKey: id)?.resume(returning: text)
+                    }
                 }
             }
+        } onCancel: {
+            guard abort != nil else { return }
+            Task { @MainActor [weak self] in self?.asked.removeValue(forKey: id)?.resume(returning: nil) }
+        }
+        if let abort {
+            if answer == nil { abort() }
+            try Task.checkCancellation()
         }
         guard let text = answer else { throw Problem.noAnswer }
         // The script takes a protected value out of what it answers. Should one come back all
@@ -768,8 +796,16 @@ public final class TiloEngine: NSObject {
             if came { for listener in endListeners.values { listener.yield() } }
         case "live-report":
             guard let id = said["id"] as? String else { return }
-            let report = LiveReports(mounting: max(0, said["mounting"] as? Int ?? 0), failed: max(0, said["failed"] as? Int ?? 0),
+            var report = LiveReports(mounting: max(0, said["mounting"] as? Int ?? 0), failed: max(0, said["failed"] as? Int ?? 0),
                                      refused: max(0, said["refused"] as? Int ?? 0), mounted: said["mounted"] as? Bool ?? false)
+            if report.mounted, report.mounting == 0, let doc = said["document"] as? [String: Any],
+               let reference = doc["reference"] as? String, reference.utf8.count <= 512,
+               let generation = doc["generation"] as? Int, generation > 0 {
+                let prior = liveReportsNow[id]?.document
+                let same = prior?.generation == generation && prior?.reference == reference
+                report.document = PresentedDocument(identity: (same ? prior?.identity : nil) ?? UUID(),
+                    reference: reference, atMs: doc["atMs"] as? Int64, generation: generation)
+            }
             guard liveReportsNow[id] != report else { return }
             liveReportsNow[id] = report
             for listener in liveListeners.values { listener.yield(liveReportsNow) }

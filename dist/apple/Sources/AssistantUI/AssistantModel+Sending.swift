@@ -23,6 +23,13 @@ extension AssistantModel {
 
     public func retrySend(_ item: Item.ID, in chat: Chat) {
         guard var list = sent[chat], let i = list.firstIndex(where: { $0.item.id == item && $0.failedReason != nil }) else { return }
+        // A failed request can still have reached Chat. Check its original
+        // baseline and reviewed material before sending the same message again.
+        if conversation(chat).items.contains(where: list[i].matches) {
+            if problem == list[i].failedReason { problem = nil }
+            dismissFailedSend(item, in: chat)
+            return
+        }
         list[i].failedReason = nil; list[i].said = Date(); list[i].baselineIDs = serverItemIDs(in: chat)
         let subID = list[i].submissionID; sent[chat] = list; failedSends[item] = nil
         dispatchSend(submissionID: subID, in: chat)
@@ -50,7 +57,7 @@ extension AssistantModel {
                 if self.sendTail[chat]?.id == tailID { self.sendTail[chat] = nil }
             }
             if let previous { await previous.value }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self.sent[chat]?.contains(where: { $0.submissionID == submissionID }) == true else { return }
             let went = await self.call { try await self.source.send(draft, to: chat) }
             guard !Task.isCancelled else { return }
             if !went {
@@ -78,21 +85,26 @@ extension AssistantModel {
 
     struct Sent {
         static let patience = Duration.seconds(4), prefix = "local-"
-        let submissionID: UUID; let draft: Draft; let text: String; let fileNames: [String]; let answers: Answered?; let item: Item
+        let submissionID: UUID; let draft: Draft; let fileNames: [String]; let item: Item
         var said: Date; var baselineIDs: Set<Item.ID>; var failedReason: String?
 
         init(_ draft: Draft, in chat: Chat, baselineIDs: Set<Item.ID>) {
             let said = Date(), sid = UUID()
-            submissionID = sid; self.draft = draft; text = draft.text; fileNames = draft.files.map(\.name); answers = draft.answers; self.said = said; self.baselineIDs = baselineIDs
+            submissionID = sid; self.draft = draft; fileNames = draft.files.map(\.name); self.said = said; self.baselineIDs = baselineIDs
             let files = draft.files.enumerated().map { Attachment(id: .init("\(Self.prefix)\(sid.uuidString)-file-\($0)"), name: $1.name, type: "") }
             item = Item(id: Item.ID("\(Self.prefix)\(sid.uuidString)"), at: said, .message(Message(.person, draft.textForSending, attachments: files, answers: draft.answers)))
         }
 
         func matches(_ piece: Item) -> Bool {
-            guard !piece.id.value.hasPrefix(Self.prefix) else { return false }
-            if piece.id == item.id || piece.id.value == submissionID.uuidString { return true }
-            guard !baselineIDs.contains(piece.id), case .message(let m) = piece.content, m.author == .person, m.attachments.map(\.name) == fileNames else { return false }
-            return (m.text == text && m.answers?.piece == answers?.piece) || (answers.map { m.answers == nil && m.text == $0.markdownQuoted(above: text) } ?? false)
+            guard !piece.id.value.hasPrefix(Self.prefix), !baselineIDs.contains(piece.id),
+                  let m = piece.message, m.author == .person, m.attachments.map(\.name) == fileNames,
+                  let local = item.message, m.windowReference == local.windowReference else { return false }
+            if m.text == local.text && m.answers?.piece == local.answers?.piece { return true }
+            guard let answer = draft.answers, m.answers == nil else { return false }
+            // Older Chat versions put a blockquote before the entire request.
+            // With an empty prompt its separator also starts the disclosure.
+            let fallback = Message(.person, answer.markdownQuoted(above: draft.textForSending), attachments: m.attachments)
+            return m.text == fallback.text && m.windowReference == fallback.windowReference
         }
 
         struct Reconciliation { var remaining: [Sent]; var matchedLocalIDs, matchedServerIDs: Set<Item.ID>; var matchedPairs: [(local: Item.ID, server: Item)] }
@@ -104,6 +116,9 @@ extension AssistantModel {
                 if let m = server.first(where: { !consumed.contains($0.id) && s.matches($0) }) { consumed.insert(m.id); localIDs.insert(s.item.id); pairs.append((s.item.id, m)) }
                 else { remaining.append(s) }
             }
+            // A later stream update can repeat the whole conversation. Each
+            // echo must replace at most one of two identical submissions.
+            for index in remaining.indices { remaining[index].baselineIDs.formUnion(consumed) }
             return Reconciliation(remaining: remaining, matchedLocalIDs: localIDs, matchedServerIDs: consumed, matchedPairs: pairs)
         }
     }

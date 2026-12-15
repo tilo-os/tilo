@@ -1,5 +1,19 @@
 import Foundation
 
+/// A presentation, never a reusable capability. The detail can change while
+/// the same app window stays open, even when two documents share a title.
+public struct ActiveDocument: SnapshotValue {
+    public let identity: UUID
+    public let reference: String
+    public let atMs: Int64?
+
+    public init(identity: UUID, reference: String, atMs: Int64? = nil) {
+        self.identity = identity
+        self.reference = reference
+        self.atMs = atMs
+    }
+}
+
 /// The one interface the assistant's views read and call. The views never talk to Tilo: an
 /// implementation of this does, against Tilo's own resources and actions. `MemorySource` is the
 /// one for tests and pictures.
@@ -34,6 +48,14 @@ public protocol AssistantSource: Sendable {
     /// Live window titles reported by mounted apps (`(mountKey, title)`), whenever an app
     /// publishes or updates its document title.
     func liveTitles() -> AsyncStream<(String, String)>
+
+    /// The same opaque identity while this exact document is presented in the
+    /// named native window. A card, an app launcher or a cached picture has none.
+    @MainActor func activeDocument(_ reference: String, inWindow number: Int, owner: Person) -> ActiveDocument?
+
+    /// Only the current session's already loaded conversation. The presentation
+    /// cache can precede workspace identification and is never sufficient here.
+    @MainActor func snapshotMessages(in chat: Chat, owner: Person) -> (session: Int, items: [Item])?
 
     /// Why the last pairing ended without letting this device in, in Tilo's own sentence: its
     /// site refused the link, or its page could not go on. Nil where none did, and again once
@@ -100,6 +122,20 @@ public protocol AssistantSource: Sendable {
     /// and the ones they can link beside them. It is what the provider step offers a person
     /// who comes back to it for another key or another provider.
     func providers() async throws -> [ProviderChoice]
+
+    // MARK: Continue my work
+
+    /// The model and destination to review. This reads no evidence and asks no model.
+    func snapshotOptions() async throws -> SnapshotOptions
+
+    /// A search the person requested. Recheck consent after preflight, just before sharing the terms.
+    func snapshotContext(route: String, query: String, limit: Int,
+                         validating: @escaping SnapshotValidation) async throws -> [SnapshotObservation]
+
+    /// Ask once about exactly the approved input, while the original sources are still available.
+    /// The result authorizes no action.
+    func assessSnapshot(_ snapshot: SnapshotRequest,
+                        validating: @escaping SnapshotValidation) async throws -> SnapshotAssessment
 
     // MARK: A conversation
 
@@ -315,6 +351,8 @@ extension AssistantSource {
     public func joinStops() -> AsyncStream<Bool> { AsyncStream { $0.yield(false) } }
     public func pageLook() -> AsyncStream<Look?> { AsyncStream { $0.yield(nil) } }
     public func liveTitles() -> AsyncStream<(String, String)> { AsyncStream { _ in } }
+    @MainActor public func activeDocument(_ reference: String, inWindow number: Int, owner: Person) -> ActiveDocument? { nil }
+    @MainActor public func snapshotMessages(in chat: Chat, owner: Person) -> (session: Int, items: [Item])? { nil }
     public func autoConnectMacServices() async throws {}; public func authorizeMacMCP(_ id: String) async throws {}
     public func connectMacMCPWithToken(_ id: String, token: Secret) async throws {}; public func authorizeMacMCP(_ id: String, clientId: String, clientSecret: Secret?) async throws {}
     public func authorizeAllMacMCPs() async throws {}; public func addCustomMacMCP(address: String) async throws {}
@@ -384,6 +422,8 @@ public struct Draft: Equatable, Sendable {
     /// Markdown, as typed.
     public var text: String
     public var files: [File]
+    /// Reviewed window text can be sent without copying or uploading any pixels.
+    public var windowContext: [WindowContext]
     /// The message of the conversation these words answer, where the person chose one. It is
     /// kept here and nowhere else until the words are sent.
     public var answers: Answered?
@@ -391,14 +431,16 @@ public struct Draft: Equatable, Sendable {
     /// question, so choosing it alone does not make the draft sendable.
     public var liveTopic: LiveThing?
 
-    public init(text: String, files: [File] = [], answers: Answered? = nil) {
+    public init(text: String, files: [File] = [], answers: Answered? = nil, windowContext: [WindowContext] = []) {
         self.text = text
         self.files = files
         self.answers = answers
+        self.windowContext = windowContext
     }
 
     public var isEmpty: Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty
+            && !windowContext.contains(where: \.hasText)
     }
 
     /// A file on this device that goes with the message.
@@ -410,6 +452,7 @@ public struct Draft: Equatable, Sendable {
         /// local attachment identity and no file is written to disk.
         public private(set) var snapshot: Data?
 
+        /// Readings reviewed with this image leave the draft when the image does.
         public package(set) var windowContext: [WindowContext] = []
 
         public init(snapshot: Data, name: String, windowContext: [WindowContext] = []) {

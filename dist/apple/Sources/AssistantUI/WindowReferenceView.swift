@@ -35,10 +35,10 @@ struct WindowReferenceView: View {
 struct WindowDraftReview: View {
     @Binding var draft: Draft
     @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let files = draft.files.filter { !$0.windowContext.isEmpty }
-        let count = files.reduce(0) { $0 + $1.windowContext.count }
+        let windows = draft.reviewedWindows
         if let topic = draft.liveTopic {
             HStack(spacing: 6) {
                 DesktopIcon("rectangle.on.rectangle", 14)
@@ -50,42 +50,46 @@ struct WindowDraftReview: View {
             .help("Share this workspace reference with your question\n" + topic.reference)
             .accessibilityElement(children: .contain)
         }
-        if count > 0 {
+        if !windows.isEmpty {
+            let label = windows.count == 1 ? "Text from 1 window" : "Text from \(windows.count) windows"
+            let apps = windows.map(\.application).joined(separator: ", ")
             VStack(alignment: .leading, spacing: 6) {
                 Button { expanded.toggle() } label: {
                     HStack(spacing: 6) {
                         DesktopIcon(expanded ? "chevron.down" : "chevron.right", 12)
-                        Text(count == 1 ? "Text from 1 window" : "Text from \(count) windows")
-                            .desktopType(13, .medium, color: RosterColor.ink2)
+                        Text(label).desktopType(13, .medium, color: RosterColor.ink2).layoutPriority(1)
+                        Text(verbatim: apps).desktopType(13, color: RosterColor.ink3).lineLimit(1)
                     }.padding(.horizontal, 6).frame(height: 24)
                 }
                 .buttonStyle(DesktopPress())
+                .accessibilityLabel(label)
+                .accessibilityValue(apps)
+                .help(expanded ? "Hide window text" : "Review and remove window text")
                 if expanded {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 10) {
-                            ForEach(files) { file in
-                                ForEach(Array(file.windowContext.enumerated()), id: \.offset) { index, window in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        HStack {
-                                            Text(verbatim: window.heading).desktopType(13, .medium).desktopStretch()
-                                            DesktopTool(label: "Remove text from \(window.application)", icon: "x",
-                                                        side: 24, size: 13) {
-                                                guard let i = draft.files.firstIndex(where: { $0.id == file.id }),
-                                                      draft.files[i].windowContext == file.windowContext else { return }
-                                                draft.files[i].windowContext.remove(at: index)
-                                            }
+                            ForEach(Array(windows.enumerated()), id: \.offset) { index, window in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Text(verbatim: window.heading).desktopType(13, .medium).desktopStretch()
+                                        DesktopTool(label: "Remove text from \(window.application)", icon: "x",
+                                                    side: 24, size: 13) {
+                                            draft.removeWindowText(at: index, displayed: windows)
                                         }
-                                        Text(verbatim: window.outline).font(.system(size: 12, design: .monospaced))
-                                            .textSelection(.enabled).desktopStretch()
                                     }
+                                    Text(verbatim: window.outline).font(.system(size: 12, design: .monospaced))
+                                        .textSelection(.enabled).desktopStretch()
                                 }
                             }
                         }.padding(10)
                     }
                     .frame(height: 154)
                     .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 8))
+                    .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: expanded)
+            .onDisappear { expanded = false }
         }
     }
 }

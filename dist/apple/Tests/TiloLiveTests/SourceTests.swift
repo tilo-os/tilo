@@ -580,7 +580,7 @@ final class TiloSourceTests: XCTestCase {
             if (action === 'new_chat') return {state:'completed',output:{value:ref}};
             if (action !== 'ask_in_thread' || args.thread.id !== ref.id || args.thread.kind !== ref.kind)
                 throw new Error('not a chat of this assistant');
-            post({id:'m-thread',channel:ref.id,author:{person:ADA},text:args.body});
+            post({id:'m-thread-' + window.messages.length,channel:ref.id,author:{person:ADA},text:args.body});
             return {state:'completed',output:{value:null}};
         };
         """)
@@ -592,13 +592,32 @@ final class TiloSourceTests: XCTestCase {
         try await source.send(Draft(text: "Summarize renewals"), to: chat)
         try await until("the message is in its own thread") { received.items.first?.message?.text == "Summarize renewals" }
         XCTAssertEqual(received.items.count, 1)
+        var context = Draft(text: "", windowContext: [
+            .init(application: "Notes", title: "Renewals", outline: "Expires in March", primary: true),
+        ])
+        context.liveTopic = .init(id: "renewals", title: "Plan", chat: chat, reference: "record:so.tilo.writer:plan")
+        try await source.send(context, to: chat)
+        try await until("the thread receives the reviewed text without a file") { received.items.count == 2 }
+        let message = try XCTUnwrap(received.items.last?.message)
+        XCTAssertEqual(message.text, "")
+        XCTAssertTrue(message.attachments.isEmpty)
+        XCTAssertEqual(message.windowReference,
+                       "Tilo live view · Plan\nrecord:so.tilo.writer:plan\n\nNotes — Renewals (text only)\nExpires in March")
+        // This older page has no structured reply action. The answer still
+        // belongs to the thread and the fallback must keep its own disclosure.
+        context.answers = Answered(try XCTUnwrap(received.items.first?.id), words: "Summarize renewals")
+        context.liveTopic = nil
+        try await source.send(context, to: chat)
+        try await until("the fallback reply stays in the thread") { received.items.count == 3 }
+        XCTAssertEqual(received.items.last?.message?.text, "> Summarize renewals")
+        XCTAssertEqual(received.items.last?.message?.windowReference, "Notes — Renewals (text only)\nExpires in March")
         XCTAssertTrue(held.isEmpty)
         do {
             try await source.send(Draft(text: "private"), to: .thread("unknown"))
             XCTFail("An unknown thread received a message")
         } catch SourceProblem.refused { }
         let channels = try await page("return JSON.stringify(messages.map(m => m.channel))")
-        XCTAssertEqual(channels, "[\"inbox/own/t1\"]")
+        XCTAssertEqual(channels, "[\"inbox/own/t1\",\"inbox/own/t1\",\"inbox/own/t1\"]")
     }
 
     func testRecentsReadOnlyActiveThreadsOfThisAssistantAndRestoreTheirContents() async throws {

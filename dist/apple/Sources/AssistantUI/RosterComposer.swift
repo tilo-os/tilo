@@ -26,6 +26,7 @@ struct RosterComposer: View {
         VStack(alignment: .leading, spacing: 3) {
             field
             WindowDraftReview(draft: Binding(get: { draft }, set: { model.drafts[chat] = $0 }))
+                .id(chat)
             controls
             if let problem = listening.problem {
                 Text(problem)
@@ -108,13 +109,13 @@ struct RosterComposer: View {
                     HStack(spacing: 6) { attachments }.padding(.leading, 6)
                 }
                 Spacer(minLength: 0)
-                if !text.isEmpty { hint }
+                if !draft.isEmpty { hint }
             }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 2) {
                     toolbarButtons
                     Spacer(minLength: 0)
-                    if !text.isEmpty {
+                    if !draft.isEmpty {
                         ViewThatFits(in: .horizontal) { hint; Color.clear.frame(width: 0, height: 0) }
                     }
                 }

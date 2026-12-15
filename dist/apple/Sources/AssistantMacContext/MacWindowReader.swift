@@ -13,17 +13,28 @@ package enum MacWindowReader {
     }
 
     package static func read(_ window: CaptureWindow) async -> MacWindowReading {
-        guard !window.protected else { return .protected }
+        guard window.eligible, !window.protected else { return .protected }
         guard allowed else { return .permission }
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(window.primary ? 320 : 690))
         let job = Task.detached(priority: .userInitiated) { () -> MacWindowReading in
             guard !Task.isCancelled else { return .unavailable }
-            let deadline = ContinuousClock.now.advanced(by: .milliseconds(1_250))
             let tree = AccessibilityTree(owner: window.owner, deadline: deadline)
-            guard let root = tree.root(matching: window) else {
+            guard let (root, title) = tree.root(matching: window) else {
                 return .now >= deadline ? .timedOut : .unavailable
             }
-            let result = WindowOutline.read(window: window, source: tree, root: root, until: deadline)
+            // When Screen Recording is off, CG omits an app's window title.
+            // Use the title of the one unambiguous AX match in that case.
+            guard !CaptureWindow.privateTitle(title) else { return .protected }
+            let matched = CaptureWindow(id: window.id, owner: window.owner, application: window.application,
+                                        title: title.isEmpty ? window.title : title, bundle: window.bundle,
+                                        frame: window.frame, primary: window.primary)
+            var scoped = matched
+            scoped.exposed = window.exposed
+            let result = WindowOutline.read(window: scoped, source: tree, root: root, until: deadline)
             guard !Task.isCancelled, allowed else { return .permission }
+            guard tree.unchanged(root, title: title, frame: window.frame) else {
+                return result.blocksImage ? .protected : .unavailable
+            }
             return result
         }
         return await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
@@ -49,7 +60,7 @@ private struct AccessibilityTree: WindowTreeSource {
     let deadline: ContinuousClock.Instant
     private var stopped: Bool { Task.isCancelled || .now >= deadline }
 
-    func root(matching window: CaptureWindow) -> AXUIElement? {
+    func root(matching window: CaptureWindow) -> (AXUIElement, String)? {
         let app = AXUIElementCreateApplication(window.owner)
         guard configure(app),
               let windows = elements(app, attribute: kAXWindowsAttribute, limit: 65),
@@ -69,7 +80,18 @@ private struct AccessibilityTree: WindowTreeSource {
             candidates.append((frame, title))
         }
         guard let index = MacWindowReader.match(window, candidates: candidates) else { return nil }
-        return roots[index]
+        return (roots[index], candidates[index].title)
+    }
+
+    func unchanged(_ node: AXUIElement, title: String, frame expected: CGRect) -> Bool {
+        // Reserve one bounded final request even when the walk hit its limit.
+        let check = Self(owner: owner, deadline: .now.advanced(by: .milliseconds(55)))
+        guard check.configure(node),
+              let data = check.attributes(node, [kAXTitleAttribute, kAXPositionAttribute,
+                                                 kAXSizeAttribute, kAXMinimizedAttribute]),
+              data[3] as? Bool != true, let frame = frame(data[1], data[2]), expected.isClose(to: frame)
+            else { return false }
+        return (data[0] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == title
     }
 
     /// AX sets timeouts per element. A slow or crashed app must never block
@@ -78,7 +100,7 @@ private struct AccessibilityTree: WindowTreeSource {
         guard !stopped else { return false }
         var pid: pid_t = 0
         return AXUIElementGetPid(element, &pid) == .success && pid == owner &&
-            AXUIElementSetMessagingTimeout(element, 0.075) == .success
+            AXUIElementSetMessagingTimeout(element, 0.035) == .success
     }
 
     func info(_ node: AXUIElement) -> WindowElement? {
@@ -86,32 +108,39 @@ private struct AccessibilityTree: WindowTreeSource {
               let data = attributes(node, [kAXRoleAttribute, kAXSubroleAttribute,
                                             kAXPositionAttribute, kAXSizeAttribute,
                                             kAXHiddenAttribute, "AXProtectedContent", kAXSelectedAttribute,
-                                            kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute]),
+                                            kAXIdentifierAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
+                                            kAXFocusedAttribute, "AXInvalid"]),
               let role = data[0] as? String else { return nil }
         return WindowElement(role: role, subrole: data[1] as? String ?? "",
                              label: data[8] as? String ?? "", detail: data[9] as? String ?? "",
                              identifier: data[7] as? String ?? "", bounds: frame(data[2], data[3]),
                              hidden: data[4] as? Bool == true, protected: data[5] as? Bool == true,
-                             selected: data[6] as? Bool == true)
+                             selected: data[6] as? Bool == true, focused: data[10] as? Bool == true,
+                             invalid: data[11] as? Bool == true || data[11] as? String == "true")
+    }
+
+    func content(_ node: AXUIElement, of element: WindowElement) -> WindowContent {
+        guard !element.skip, !stopped else { return WindowContent(values: []) }
+        if element.role == kAXTextAreaRole || element.role == kAXTextFieldRole {
+            // Read one visible slice centered on the selection. Never fetch a
+            // text area's complete backing document, even as a fallback.
+            if let data = attributes(node, [kAXVisibleCharacterRangeAttribute, kAXSelectedTextRangeAttribute]),
+               let visible = textRange(data[0]) {
+                let slice = WindowContent.region(visible: visible, selected: textRange(data[1]), limit: 6 * 1_024)
+                if let text = string(node, in: slice.read) {
+                    return WindowContent(values: [text], selection: slice.selection,
+                                         partial: slice.read != visible || text.utf16.count < slice.read.length)
+                }
+                return WindowContent(values: [], partial: true)
+            }
+            if element.role == kAXTextAreaRole { return WindowContent(values: [], partial: true) }
+        }
+        return WindowContent(values: values(node, of: element))
     }
 
     func values(_ node: AXUIElement, of element: WindowElement) -> [String] {
         guard !element.skip, !stopped else { return [] }
         switch element.role {
-        case kAXTextAreaRole:
-            // A text area's value can contain a document far beyond the viewport.
-            // Request the visible range only, even when the editor has a selection.
-            guard let data = attributes(node, [kAXVisibleCharacterRangeAttribute, kAXSelectedTextRangeAttribute]),
-                  let visible = textRange(data[0]) else { return [] }
-            var values: [String] = []
-            if let selection = textRange(data[1]), selection.location >= visible.location,
-               selection.location + selection.length <= visible.location + visible.length,
-               let text = string(node, in: selection, limit: 600),
-               let safe = WindowOutline.safe(text, limit: 600) {
-                values.append("Selected text · " + safe)
-            }
-            if let text = string(node, in: visible, limit: 3_000) { values.append(text) }
-            return values
         case "AXWebArea":
             // Only a displayed page address. Discard credentials, query and fragment.
             guard let data = attributes(node, [kAXURLAttribute]), let url = data[0] as? URL,
@@ -156,15 +185,15 @@ private struct AccessibilityTree: WindowTreeSource {
         return values
     }
 
-    private func textRange(_ value: AnyObject) -> CFRange? {
+    private func textRange(_ value: AnyObject) -> NSRange? {
         var range = CFRange()
         guard let ax = axValue(value, type: .cfRange), AXValueGetValue(ax, .cfRange, &range),
               range.location >= 0, range.length > 0, range.length <= Int.max - range.location else { return nil }
-        return range
+        return NSRange(location: range.location, length: range.length)
     }
 
-    private func string(_ node: AXUIElement, in range: CFRange, limit: Int) -> String? {
-        var reading = CFRange(location: range.location, length: min(limit, range.length))
+    private func string(_ node: AXUIElement, in range: NSRange) -> String? {
+        var reading = CFRange(location: range.location, length: range.length)
         guard !stopped, let request = AXValueCreate(.cfRange, &reading) else { return nil }
         var result: CFTypeRef?
         guard AXUIElementCopyParameterizedAttributeValue(node, kAXStringForRangeParameterizedAttribute as CFString,

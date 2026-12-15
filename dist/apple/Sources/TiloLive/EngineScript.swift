@@ -307,10 +307,34 @@ public enum EngineScript {
 
       const lives = new Map(), pendingElements = new Map(), cancelledPending = new Set(), activeLayout = new Map();
       const holdingNow = new Set(), lastFrames = new Map(), pendingFrames = new Map(), lastTitles = new Map(), reports = new Map();
-      let frameFlush = 0, instance = 100;
+      let frameFlush = 0, instance = 100, generation = 0;
       const report = id => {
         const t = reports.get(id) ?? {mounting: 0, failed: 0, refused: 0};
-        post({kind: 'live-report', id, mounting: t.mounting, failed: t.failed, refused: t.refused, mounted: lives.has(id)});
+        const live = lives.get(id);
+        post({kind: 'live-report', id, mounting: t.mounting, failed: t.failed, refused: t.refused, mounted: !!live,
+          document: holdingNow.has(id) ? live?.document ?? null : null});
+      };
+      // A requested app or a title cannot identify a document. Withdraw the
+      // match as soon as the renderer leaves that record, even in the same mount.
+      const presented = (id, live, status) => {
+        const record = status?.record, root = '@tilo:package-primary';
+        // A launcher can acquire a detail only through the app's own typed
+        // renderer. An explicit record mount always requires the original ID.
+        if (status?.phase !== 'presented' || status.captureProtected || status.capture_protected ||
+            typeof record !== 'string' || !record || record === root ||
+            (status.app != null && status.app !== live.app) || id !== 'record:' + live.app + ':' + live.record ||
+            (live.record === root ? !live.native || status.app !== live.app : live.record !== record)) return null;
+        const date = status.updatedAt ? Date.parse(status.updatedAt) : NaN;
+        return {reference: 'record:' + live.app + ':' + record,
+          atMs: Number.isSafeInteger(date) && date > 0 ? date : null};
+      };
+      const updateDocument = (id, live, status) => {
+        const doc = presented(id, live, status);
+        if (live.document?.reference === doc?.reference && live.document?.atMs === doc?.atMs &&
+            live.revision === status?.revision) return;
+        live.revision = status?.revision;
+        live.document = doc && {...doc, generation: ++generation};
+        report(id);
       };
       const baseStyle = 'position:fixed;background:#121214;';
       const styleFor = spec => {
@@ -333,7 +357,7 @@ public enum EngineScript {
         for (const [name, live] of lives) {
           const spec = activeLayout.get(name), wasHolding = holdingNow.has(name), isHolding = Boolean(spec?.visible === true && spec.holds === true);
           live.element.style.cssText = styleFor(spec);
-          if (wasHolding && !isHolding) { holdingNow.delete(name); try { live.mount.editor?.blur?.(); } catch {} }
+          if (wasHolding && !isHolding) { holdingNow.delete(name); report(name); try { live.mount.editor?.blur?.(); } catch {} }
           if (isHolding) nextHolders.push([name, live, wasHolding]);
         }
         for (const [name, el] of pendingElements) {
@@ -341,7 +365,10 @@ public enum EngineScript {
           el.style.cssText = spec?.visible === true ? styleFor(spec) : hiddenPendingStyle;
         }
         for (const name of [...holdingNow]) if (!lives.has(name)) holdingNow.delete(name);
-        for (const [name] of nextHolders) holdingNow.add(name);
+        for (const [name, , wasHolding] of nextHolders) {
+          holdingNow.add(name);
+          if (!wasHolding) report(name);
+        }
         if (nextHolders.length === 1 && !nextHolders[0][2]) { try { nextHolders[0][1].mount.editor?.focus?.(); } catch {} }
       };
       const place = id => {
@@ -408,7 +435,10 @@ public enum EngineScript {
         pendingFrames.clear();
         if (items.length) post({kind: 'live-drawn', items});
       };
-      const observed = (id, status) => {
+      const observed = (id, element, status) => {
+        const held = lives.get(id);
+        if (held?.element !== element && pendingElements.get(id) !== element) return;
+        if (held) updateDocument(id, held, status);
         sized(id, status);
         const count = status?.frames;
         if (typeof count === 'number' && Number.isFinite(count) && count > (lastFrames.get(id) ?? -1)) {
@@ -491,6 +521,10 @@ public enum EngineScript {
         JSON.stringify({error: {code: 'unknown_action', reason: `no action addressed by (${provider}, ${action})`}});
       const noDevice = () =>
         JSON.stringify({error: {code: 'unavailable', reason: 'This page hands a native app no way to its person\'s own providers'}});
+      const snapshotFields = new Map([['snapshot-options', null], ['snapshot-context', 'lookup'], ['assess', 'snapshot']]);
+      const snapshots = new Map();
+      const sameSession = scope => device && scope.person && scope.workspace &&
+        device.person === scope.person && device.workspace === scope.workspace;
       \#(handoffTransport)
       // The steps of putting one or more files into the workspace this page is in (`put` below).
       const putSteps = new Set(['offered', 'begin', 'append', 'finish', 'many']);
@@ -502,17 +536,40 @@ public enum EngineScript {
         // One of the person's own providers on their host, asked for the app's own code alone:
         // with this engine's pass, and of the providers the engine names. `hidden` is a field
         // of the argument and what the person typed into a protected field for it.
-        async person(given, provider, resource, action, argument, hidden) {
+        async person(given, provider, resource, action, argument, hidden, scope) {
           if (!holds(given) || !providers.has(provider)) return unknown(provider, action);
           if (!device) return noDevice();
           const secret = hidden && typeof hidden.value === 'string' ? hidden.value : '';
+          const snapshot = provider === 'tilo.initiative' && resource === 'proposals' && snapshotFields.has(action);
+          if (snapshot !== !!scope) return unknown(provider, action);
+          let controller;
+          if (snapshot) {
+            const field = snapshotFields.get(action);
+            if (device.snapshotCancellation !== true) return unknown(provider, action);
+            if (!sameSession(scope)) return JSON.stringify({error: {code: 'session_changed'}});
+            if (!scope.token || snapshots.has(scope.token) || Object.keys(argument ?? {}).length ||
+                (field ? hidden?.field !== field || !secret : hidden != null)) return unknown(provider, action);
+            controller = new AbortController();
+            snapshots.set(scope.token, {scope, controller});
+          }
           try {
-            const plain = argument && Object.keys(argument).length ? argument : null;
+            const plain = snapshot || (argument && Object.keys(argument).length) ? argument : null;
             const answer = await device.invoke({provider, address: {resource, action}},
-              hidden ? {...(argument ?? {}), [hidden.field]: secret} : plain);
+              hidden ? {...(argument ?? {}), [hidden.field]: secret} : plain,
+              controller ? {signal: controller.signal} : undefined);
+            if (snapshot && !sameSession(scope)) return JSON.stringify({error: {code: 'session_changed'}});
+            if (snapshot && (controller.signal.aborted || answer?.state === 'cancelled')) {
+              return JSON.stringify({error: {code: 'cancelled'}});
+            }
             return JSON.stringify({ok: without({state: answer?.state ?? null, value: answer?.output?.value ?? null,
               error: answer?.error ?? null}, secret)});
           } catch (error) { return JSON.stringify({error: without(failure(error), secret)}); }
+          finally { if (snapshot) snapshots.delete(scope.token); }
+        },
+        abortSnapshot(given, token) {
+          if (!holds(given)) return;
+          const pending = snapshots.get(token);
+          if (pending && sameSession(pending.scope)) pending.controller.abort();
         },
         // Whose device this is and the workspace it stands in, as the page's session says it.
         whose(given) {
@@ -659,8 +716,11 @@ public enum EngineScript {
             return answer;
           } catch (error) { return JSON.stringify({error: failure(error)}); }
         },
-        async show(id, what, bringToFront) {
+        async show(id, what, bringToFront, given) {
           if (!mount) return JSON.stringify({error: {code: 'not-open', reason: 'The page is not in'}});
+          const native = typeof device?.openLive === 'function' && typeof globalThis.tiloOpen !== 'function';
+          if (native && (!holds(given) || !what?.record || id !== 'record:' + what.app + ':' + what.record))
+            return unknown('document', 'open');
           const counts = reports.get(id) ?? {mounting: 0, failed: 0, refused: 0};
           counts.mounting++; reports.set(id, counts); report(id);
           const ended = refused => {
@@ -680,13 +740,15 @@ public enum EngineScript {
                 return JSON.stringify({ok: {kept: lives.size, cancelled: true}});
               };
               try {
-                made = await beside(element, {...rest, instance: instance++, onStatus: status => observed(id, status)});
+                const options = {...rest, instance: instance++, onStatus: status => observed(id, element, status)};
+                made = native ? await device.openLive(element, options) : await beside(element, options);
                 if (pendingElements.get(id) !== element || cancelledPending.delete(id)) return await discardCancelled();
                 if (view) {
                   await alone(made, view);
                   if (pendingElements.get(id) !== element || cancelledPending.delete(id)) return await discardCancelled();
                 }
-                pendingElements.delete(id); lives.set(id, {element, mount: made});
+                pendingElements.delete(id);
+                lives.set(id, {element, mount: made, app: what.app, record: what.record, native});
               } catch (error) {
                 if (pendingElements.get(id) === element) { pendingElements.delete(id); cancelledPending.delete(id); }
                 element.remove();
@@ -695,10 +757,12 @@ public enum EngineScript {
                 throw error;
               }
             }
-            const shown = lives.get(id).mount;
+            const held = lives.get(id), shown = held.mount;
             if (bringToFront !== false) { front(id); shown.editor?.focus?.(); } else applyLayout();
+            const status = shown.state();
+            updateDocument(id, held, status);
             const now = reports.get(id); now.mounting = Math.max(now.mounting - 1, 0); report(id);
-            return JSON.stringify({ok: {record: shown.state()?.record ?? null, kept: lives.size, supportsPicture: typeof shown.picture === 'function'}});
+            return JSON.stringify({ok: {record: status?.record ?? null, kept: lives.size, supportsPicture: typeof shown.picture === 'function'}});
           } catch (error) {
             ended(Boolean(error?.code) || /^(unknown_action|not_permitted|not-open|gone):/.test(String(error?.message ?? '')));
             return JSON.stringify({error: failure(error)});

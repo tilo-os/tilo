@@ -140,25 +140,8 @@ extension TiloSource {
         let generation = sessionGen
         try await taken {
             let actions = try await self.threadActions()
-            try Task.checkCancellation()
-            guard self.sessionGen == generation else { throw SourceProblem.signedOut }
-            if draft.files.isEmpty && draft.answers == nil {
-                try await self.engine.invoke(actions.ask, on: actions.root,
-                                             ["thread": ref, "body": .string(draft.text)], in: actions.mount)
-            } else {
-                // Use Chat's existing attachment and quote transport, always addressed
-                // to the server-issued conversation, including on retry.
-                let files = try await TiloFiles.carried(draft.files, through: self.engine)
-                try Task.checkCancellation()
-                guard self.sessionGen == generation else { throw SourceProblem.signedOut }
-                if let quote = draft.answers {
-                    try await self.engine.chatPost(draft.textForSending, in: id.value, answering: Self.name(of: quote.piece),
-                                                   quoted: Self.quote(of: quote), carrying: files)
-                } else {
-                    try await self.engine.chatSend(draft.textForSending, to: ChatRecipient(.conversation, id: id.value,
-                        name: ref["label"]?.string ?? ""), carrying: files)
-                }
-            }
+            let recipient = ChatRecipient(.conversation, id: id.value, name: ref["label"]?.string ?? "")
+            try await self.deliver(draft, to: recipient, in: id.value, generation: generation, thread: (actions, ref))
         }
         engine.expectChanges(for: .seconds(30))
         await look()

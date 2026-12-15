@@ -176,16 +176,19 @@ extension TiloSource {
             author, message.text, attachments: TiloFiles.attachments(of: message), live: live,
             keyFault: author == .assistant ? Self.keyFault(of: fields["work"]) : nil,
             turn: author == .assistant ? turns.read(work: fields["work"], words: message.text, of: message.id, began: message.at, going: message.isWorkedOn, now: Date()) : nil,
-            answers: Self.answered(by: message, among: held))))
+            answers: answered(by: message, among: held))))
     }
 
-    static func answered(by message: ChatMessage, among held: [String: ChatMessage]) -> Answered? {
+    private func answered(by message: ChatMessage, among held: [String: ChatMessage]) -> Answered? {
         guard let name = message.fields["answers"]?.string, !name.isEmpty else { return nil }
         let piece = held[name]?.id ?? (message.id.split(separator: "/").dropLast().map(String.init) + [name]).joined(separator: "/")
         if let q = message.fields["quoted"], let part = q["text"]?.string, !part.isEmpty {
             return Answered(Item.ID(piece), words: part, isPart: true, span: q["start"]?.number.flatMap { s in q["end"]?.number.map { Int(s)..<max(Int(s), Int($0)) } })
         }
-        let words = held[name].map { Message(.person, $0.text, attachments: TiloFiles.attachments(of: $0)).text }
+        let words = held[name].map { original in
+            guard original.author.id == me, original.author.kind != .agent else { return original.text }
+            return Message(.person, original.text, attachments: TiloFiles.attachments(of: original)).text
+        }
         return Answered(Item.ID(piece), words: words ?? "")
     }
     static func quote(of answered: Answered) -> JSON? {
@@ -203,6 +206,7 @@ extension TiloSource {
     private static func detail(of q: JSON) -> JSON? { q["detail"].flatMap { $0.string.flatMap(JSON.init(text:)) ?? ($0.object == nil ? nil : $0) } }
 
     public func send(_ draft: Draft, to chat: Chat) async throws {
+        guard !draft.isEmpty else { return }
         let generation = sessionGen
         await tried(); if chat == .main { await found() }
         try Task.checkCancellation()
@@ -216,18 +220,37 @@ extension TiloSource {
         let conversation = feeds[chat]?.conversation ?? (to.kind == .conversation ? to.id : nil)
         try await taken {
             self.sentRecently = ContinuousClock.now.advanced(by: .seconds(30)); self.engine.expectChanges(for: .seconds(30))
-            let carried = try await TiloFiles.carried(draft.files, through: self.engine)
-            try Task.checkCancellation()
-            guard self.sessionGen == generation else { throw SourceProblem.signedOut }
-            let words = draft.textForSending
-            guard let answered = draft.answers, let conversation else { _ = try await self.engine.chatSend(words, to: to, carrying: carried); return }
-            let keepsAnswers = try await self.engine.chatKeepsAnswers()
-            try Task.checkCancellation()
-            guard self.sessionGen == generation else { throw SourceProblem.signedOut }
-            if keepsAnswers { try await self.engine.chatPost(words, in: conversation, answering: Self.name(of: answered.piece), quoted: Self.quote(of: answered), carrying: carried) }
-            else { _ = try await self.engine.chatSend(Self.quoting(answered, above: words), to: to, carrying: carried) }
+            try await self.deliver(draft, to: to, in: conversation, generation: generation)
         }
         sentRecently = ContinuousClock.now.advanced(by: .seconds(30)); engine.expectChanges(for: .seconds(30)); Task { [weak self] in await self?.look() }
+    }
+
+    /// Threads and the main conversation share the approved text, attachment
+    /// transport and reply fallback. A fileless thread keeps its own ask action.
+    func deliver(_ draft: Draft, to recipient: ChatRecipient, in conversation: String?, generation: Int,
+                 thread: (actions: ThreadActions, reference: JSON)? = nil) async throws {
+        try Task.checkCancellation()
+        guard sessionGen == generation else { throw SourceProblem.signedOut }
+        let files = try await TiloFiles.carried(draft.files, through: engine)
+        try Task.checkCancellation()
+        guard sessionGen == generation else { throw SourceProblem.signedOut }
+        var words = draft.textForSending
+        if let answer = draft.answers, let conversation {
+            let keepsAnswers = try await engine.chatKeepsAnswers()
+            try Task.checkCancellation()
+            guard sessionGen == generation else { throw SourceProblem.signedOut }
+            if keepsAnswers {
+                return try await engine.chatPost(words, in: conversation, answering: Self.name(of: answer.piece),
+                                                 quoted: Self.quote(of: answer), carrying: files)
+            }
+            words = Self.quoting(answer, above: words)
+        }
+        if let thread, files.isEmpty {
+            try await engine.invoke(thread.actions.ask, on: thread.actions.root,
+                                    ["thread": thread.reference, "body": .string(words)], in: thread.actions.mount)
+        } else {
+            try await engine.chatSend(words, to: recipient, carrying: files)
+        }
     }
 
     public func stopAnswering(in chat: Chat) async throws {

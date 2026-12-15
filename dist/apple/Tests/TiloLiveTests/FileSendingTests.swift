@@ -261,6 +261,37 @@ final class FileSendingTests: XCTestCase {
         }
     }
 
+    func testReviewedTextWithoutAnImageNeedsNoFileAccessAndQuotesOnlyThePrompt() async throws {
+        try await start()
+        try await enter("window.offersPut = false; window.keepsAnswers = true")
+        var draft = Draft(text: "Find a time", windowContext: [
+            .init(application: "Notes", title: "Plan", outline: "Tuesday after three", primary: true, partial: true),
+            .init(application: "Mail", title: "Excluded", outline: "Do not forward", primary: false),
+        ])
+        draft.windowContext.removeLast()
+        try await source.send(draft, to: .main)
+        let result = try await sent()
+        let call = try XCTUnwrap(result?.array?.first?.array)
+        XCTAssertEqual(call.last, [])
+        let request = try XCTUnwrap(call[1].string)
+        XCTAssertTrue(request.contains("> Notes — Plan (text only) (partial)\n> Tuesday after three"))
+        XCTAssertFalse(request.contains("Mail"))
+        XCTAssertFalse(request.contains("Do not forward"))
+        let uploads = try await steps()
+        XCTAssertEqual(uploads, [])
+        try await until("the text-only message arrives") { self.message(saying: "Find a time")?.windowReference != nil }
+        let piece = try XCTUnwrap(held.first)
+        XCTAssertTrue(piece.message?.attachments.isEmpty == true)
+        try await source.send(Draft(text: "After four", answers: Answered(piece.id, words: "Find a time")), to: .main)
+        try await until("the reply arrives") { self.message(saying: "After four") != nil }
+        XCTAssertEqual(message(saying: "After four")?.answers?.words, "Find a time")
+        draft.text = ""
+        draft.windowContext.removeAll()
+        try await source.send(draft, to: .main)
+        let afterRemoval = try await sent()
+        XCTAssertEqual(afterRemoval, result)
+    }
+
     func testWindowTextReachesChatWithOneImageAndOnlyTheTypedWordsAreQuotedInReplies() async throws {
         try await start()
         try await enter("window.keepsAnswers = true")

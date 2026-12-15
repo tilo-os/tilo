@@ -21,6 +21,31 @@ extension TiloSource {
         }
     }
 
+    func ownsSnapshot(_ owner: Person) -> Bool {
+        guard !starts, !finds, !wasReset, !joins.now, let workspace = owner.workspaceID, !workspace.isEmpty,
+              workspace == person?.workspaceID, owner.id == person?.id, me == owner.id.value,
+              case .open(let route) = engine.state, route == heldIn,
+              let path = EngineAddress.workspace(of: route) else { return false }
+        return path == "/me" ? standsInOwn : path.split(separator: "/").last.map(String.init) == workspace
+    }
+
+    #if os(macOS)
+    public func activeDocument(_ reference: String, inWindow number: Int, owner: Person) -> ActiveDocument? {
+        guard ownsSnapshot(owner), OpenLink.accepts(reference: reference),
+              let shown = stage.activeDocument(reference, inWindow: number),
+              !shown.reference.hasSuffix(":" + OpenLink.primaryRecord),
+              OpenLink.accepts(reference: shown.reference) else { return nil }
+        return ActiveDocument(identity: shown.identity, reference: shown.reference, atMs: shown.atMs)
+    }
+
+    public func snapshotMessages(in chat: Chat, owner: Person) -> (session: Int, items: [Item])? {
+        guard ownsSnapshot(owner), let feed = feeds[chat], feed.told, feed.emptySince == nil,
+              let channel = feed.conversation, !channel.isEmpty else { return nil }
+        if case .thread(let id) = chat, channel != id.value || threadReferences[id] == nil { return nil }
+        return (sessionGen, Array(feed.held.suffix(24)))
+    }
+    #endif
+
     private func reopenSavedRoute(requireApproval: Bool) {
         guard person == nil, !requireApproval || approved != nil else { return }
         endings.set(nil); endingDetails.set(nil)

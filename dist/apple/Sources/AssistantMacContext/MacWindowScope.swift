@@ -14,10 +14,11 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
     package let frame: CGRect
     package let primary: Bool
     var exposed: [CGRect]
-    var eligible: Bool
+    package let eligible: Bool
+    private let browser: Bool
 
     package init(id: CGWindowID, owner: pid_t, application: String, title: String, bundle: String = "",
-                 frame: CGRect, primary: Bool, eligible: Bool = true) {
+                 frame: CGRect, primary: Bool, eligible: Bool = true, browser: Bool = false) {
         self.id = id
         self.owner = owner
         self.application = application
@@ -26,19 +27,46 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
         self.frame = frame
         self.primary = primary
         self.eligible = eligible
+        self.browser = browser
         exposed = [frame]
+    }
+
+    /// Neither the absence of a private badge nor a normal-looking tab title
+    /// establishes a browser's privacy mode. Until an adapter can attest it,
+    /// leave such windows out, including unfamiliar HTTP handlers.
+    @MainActor package static func browserOrUnknown(_ app: NSRunningApplication) -> Bool {
+        guard let url = app.bundleURL, let bundle = Bundle(url: url),
+              bundle.bundleIdentifier != nil else { return true }
+        let types = bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]] ?? []
+        return types.contains { type in
+            let schemes = type["CFBundleURLSchemes"] as? [String] ?? []
+            return schemes.contains { ["http", "https"].contains($0.lowercased()) }
+        }
+    }
+
+    package static func privateTitle(_ title: String) -> Bool {
+        let name = title.lowercased()
+        return ["private browsing", "private window", "private mode", "private tab", "incognito", "inprivate",
+                "privates fenster", "privater modus", "navigation privée", "navegación privada",
+                "privat surfen", "privater tab", "mode privé", "finestra privata", "ventana privada", "incógnito"]
+            .contains(where: name.contains)
     }
 
     /// Avoid the entire tree of credential managers and authorization dialogs.
     /// Secure controls in other applications are separately excluded by the reader.
     package var protected: Bool {
+        if browser || Self.privateTitle(title) { return true }
         let identifiers = ["com.apple.passwords", "com.apple.keychainaccess", "com.apple.securityagent",
                            "com.apple.coreauthui", "com.apple.security.keychain-circle-notification",
-                           "com.1password.", "com.agilebits.", "com.bitwarden.", "com.dashlane.",
-                           "org.keepassxc.", "com.apple.loginwindow", "com.lastpass.", "com.enpass.",
-                           "com.bitwarden.desktop", "me.proton.pass.", "com.nordpass."]
+                           "com.1password", "com.agilebits", "com.bitwarden", "com.dashlane",
+                           "org.keepassxc", "com.apple.loginwindow", "com.lastpass", "com.enpass",
+                           "me.proton.pass", "com.nordpass",
+                           "com.apple.safari", "com.apple.safaritechnologypreview", "com.google.chrome",
+                           "org.mozilla.firefox", "org.chromium.chromium", "com.microsoft.edgemac",
+                           "com.brave.browser", "company.thebrowser.browser", "company.thebrowser.dia",
+                           "com.operasoftware.opera", "com.vivaldi.vivaldi", "org.torproject.torbrowser"]
         let identifier = bundle.lowercased()
-        return identifiers.contains { identifier == $0 || ($0.hasSuffix(".") && identifier.hasPrefix($0)) }
+        return identifiers.contains { identifier == $0 || identifier.hasPrefix($0 + ".") }
     }
 
     func matches(_ other: Self) -> Bool {
@@ -49,22 +77,27 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
 
     /// Require the window behind a context chip to be the window that was
     /// available at capture. An app that moved, closed or changed tabs needs a fresh capture.
-    @MainActor package static func visible(around primary: CaptureWindow, displays: [CGRect]) -> [CaptureWindow] {
+    @MainActor package static func visible(around primary: CaptureWindow, displays: [CGRect],
+                                          nearby: Bool = true) -> [CaptureWindow] {
         let mine = ProcessInfo.processInfo.processIdentifier
-        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                     kCGNullWindowID) as? [[String: Any]] else { return [] }
-        var apps: [pid_t: NSRunningApplication] = [:]
+        let options: CGWindowListOption = nearby ? [.optionOnScreenOnly, .excludeDesktopElements] : .optionIncludingWindow
+        guard let rows = CGWindowListCopyWindowInfo(options, nearby ? kCGNullWindowID : primary.id)
+                as? [[String: Any]] else { return [] }
+        var apps: [pid_t: (app: NSRunningApplication, browser: Bool)] = [:]
         let stack = rows.compactMap { row -> Self? in
             guard let pid = row[kCGWindowOwnerPID as String] as? pid_t,
                   let id = row[kCGWindowNumber as String] as? CGWindowID,
+                  nearby || (id == primary.id && row[kCGWindowIsOnscreen as String] as? Bool == true),
                   let layer = row[kCGWindowLayer as String] as? Int, layer >= 0,
                   (pid != mine || layer == 0),
                   (row[kCGWindowAlpha as String] as? Double ?? 1) > 0,
                   let bounds = row[kCGWindowBounds as String] as? [String: Any],
                   let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                   !frame.isEmpty, !frame.isInfinite else { return nil }
-            let app = apps[pid] ?? NSRunningApplication(processIdentifier: pid)
-            apps[pid] = app
+            if apps[pid] == nil, let app = NSRunningApplication(processIdentifier: pid) {
+                apps[pid] = (app, browserOrUnknown(app))
+            }
+            let app = apps[pid]?.app
             // Other floating panels and Tilo's own regular window can obscure
             // a neighbor. Only the transient capture overlay is ignored.
             let eligible = pid != mine && layer == 0 && app?.activationPolicy == .regular && app?.isTerminated == false &&
@@ -72,9 +105,17 @@ package struct CaptureWindow: Identifiable, Equatable, Sendable {
                 (row[kCGWindowSharingState as String] as? Int) != 0
             return Self(id: id, owner: pid, application: app?.localizedName ?? "App",
                         title: row[kCGWindowName as String] as? String ?? "", bundle: app?.bundleIdentifier ?? "",
-                        frame: frame, primary: primary.id == id, eligible: eligible)
+                        frame: frame, primary: primary.id == id, eligible: eligible, browser: apps[pid]?.browser ?? true)
         }
-        return select(around: primary, stack: stack, displays: displays)
+        if !nearby {
+            return stack.filter { primary.matches($0) && $0.eligible }
+        }
+        let screens = displays.isEmpty ? NSScreen.screens.compactMap { screen -> CGRect? in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+                else { return nil }
+            return CGDisplayBounds(id)
+        } : displays
+        return select(around: primary, stack: stack, displays: screens)
     }
 
     /// The stack is front to back. Subtract earlier windows, including windows

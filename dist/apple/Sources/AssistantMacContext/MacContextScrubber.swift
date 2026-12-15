@@ -42,12 +42,19 @@ public enum MacContextScrubber {
         return otpRegexes.contains { $0.firstMatch(in: trimmed, range: range) != nil }
     }
 
-    public static func cleanText(_ raw: String, maxChars: Int = 220) -> String {
+    /// Redact before splitting a value into lines. A credential, including a
+    /// private key block, can span more than one line in a visible editor.
+    static func redactingSecrets(_ raw: String) -> String {
         var text = raw.replacingOccurrences(of: "\u{FFFC}", with: " ")
         for regex in secretPatterns {
             let range = NSRange(text.startIndex..<text.endIndex, in: text)
             text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "[redacted]")
         }
+        return text
+    }
+
+    public static func cleanText(_ raw: String, maxChars: Int = 220) -> String {
+        let text = redactingSecrets(raw)
         return truncate(text.split(whereSeparator: \.isWhitespace).joined(separator: " "), maxChars: maxChars)
     }
 

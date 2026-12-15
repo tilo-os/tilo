@@ -11,6 +11,10 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
         public var files: [Attachment.ID: URL] = [:]
         /// Optional local behavior for a demonstration of actions offered by its source.
         public var didInteract: (@Sendable (MemorySource, Interaction) async -> Void)?
+        /// A host for offscreen reviews. Nothing may leave a memory fixture.
+        public var snapshotRoute: SnapshotOptions?
+        public var relatedActivity: (@Sendable (String, Int) async throws -> [SnapshotObservation])?
+        public var reviewSnapshot: (@Sendable (SnapshotRequest) async throws -> SnapshotAssessment)?
         public var subAgents: [SubAgent] = []
         public var subAgentChats: [SubAgent.ID: [Item]] = [:]
         /// The replies a task's line counts and the conversation does not show.
@@ -58,6 +62,9 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
     }
 
     private let didInteract: (@Sendable (MemorySource, Interaction) async -> Void)?
+    private let snapshotRoute: SnapshotOptions?
+    private let relatedActivity: (@Sendable (String, Int) async throws -> [SnapshotObservation])?
+    private let reviewSnapshot: (@Sendable (SnapshotRequest) async throws -> SnapshotAssessment)?
     private let lock = NSLock()
     private let now: @Sendable () -> Date
     /// How long after it is asked a conversation's pieces arrive, as a site's do a moment after
@@ -103,6 +110,9 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
     public init(_ content: Content = Content(), now: @escaping @Sendable () -> Date = { Date() }, arrives: Duration? = nil) {
         self.files = content.files
         self.didInteract = content.didInteract
+        self.snapshotRoute = content.snapshotRoute
+        self.relatedActivity = content.relatedActivity
+        self.reviewSnapshot = content.reviewSnapshot
         self.now = now
         self.arrives = arrives
         sessionNow = Broadcast(content.session)
@@ -251,6 +261,35 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
     /// Everything a conversation holds now.
     public func items(in chat: Chat = .main) -> [Item] {
         feed(chat)?.all ?? []
+    }
+
+    public func snapshotOptions() async throws -> SnapshotOptions {
+        try signedIn()
+        guard let snapshotRoute else { throw SnapshotError.unsupported }
+        return snapshotRoute
+    }
+
+    @MainActor public func snapshotContext(route: String, query: String, limit: Int,
+                                           validating: @escaping SnapshotValidation) async throws -> [SnapshotObservation] {
+        try signedIn()
+        guard route == snapshotRoute?.route, let relatedActivity else { throw SnapshotError.unsupported }
+        try Task.checkCancellation()
+        guard validating() else { throw SnapshotError.sourcesChanged }
+        return try await relatedActivity(query, limit)
+    }
+
+    @MainActor public func assessSnapshot(_ snapshot: SnapshotRequest,
+                                          validating: @escaping SnapshotValidation) async throws -> SnapshotAssessment {
+        try signedIn()
+        guard snapshot.route == snapshotRoute?.route, let reviewSnapshot else { throw SnapshotError.unsupported }
+        try Task.checkCancellation()
+        guard validating() else { throw SnapshotError.sourcesChanged }
+        return try await reviewSnapshot(snapshot)
+    }
+
+    @MainActor public func snapshotMessages(in chat: Chat, owner: Person) -> (session: Int, items: [Item])? {
+        guard sessionNow.current == .signedIn(owner), reachNow.current == .reachable else { return nil }
+        return (0, Array(items(in: chat).suffix(24)))
     }
 
     // MARK: The way in

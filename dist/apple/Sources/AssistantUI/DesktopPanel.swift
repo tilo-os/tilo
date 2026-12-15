@@ -121,6 +121,24 @@ struct DesktopRoot: View {
         .onChange(of: size, initial: true) { _, size in resize(size) }
         .onChange(of: layer.nearMenu) { _, _ in resize(size) }
         .onChange(of: layer.focusRequest, initial: true) { _, _ in focus() }
+        .onChange(of: layer.handoff?.input(layer)) { _, _ in layer.handoff?.inputChanged(layer) }
+        .onChange(of: layer.model.person) { _, _ in layer.followSession() }
+        .onChange(of: layer.model.reach) { _, reach in
+            if reach == .unreachable { layer.handoff?.invalidate() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            layer.windowContext.checkPermissions()
+            layer.handoff?.inputChanged(layer)
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in
+            layer.dismiss()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in
+            layer.dismiss()
+        }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.apple.screenIsLocked"))) { _ in
+            layer.dismiss()
+        }
     }
 }
 
@@ -211,7 +229,14 @@ final class DesktopPanelController: NSObject, NSWindowDelegate {
     func present(_ command: DesktopCommand, from origin: Chat? = nil) {
         if command == .assistant { layer.expand(); return }
         if layer.showing { layer.perform(command) }
-        else { layer.begin(command, target: WindowTarget.frontmost(), from: origin) }
+        else {
+            // Resolve a Tilo editor before the nonactivating panel becomes key.
+            // An unrecognized in-app surface must not fall through to some other app.
+            layer.resourceTarget = layer.frontmostResource()
+            let own = NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            let target = layer.resourceTarget == nil && !own ? WindowTarget.frontmost() : nil
+            layer.begin(command, target: target, from: origin)
+        }
         show()
     }
 

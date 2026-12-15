@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import AssistantCore
-import ImageIO
 import Observation
 import SwiftUI
 
@@ -83,22 +82,14 @@ package final class DesktopLayer {
     var showing = false
     var target: WindowTarget?
     package let windowContext = DesktopWindowContext()
+    @ObservationIgnored var frontmostResource: @MainActor () -> DesktopSnapshotSource? = { nil }
+    @ObservationIgnored var resourceTarget: DesktopSnapshotSource?
+    var handoff: DesktopHandoff?
     let notifications = DesktopNotifications()
     var snapshot: WindowSnapshot?
     private var snapshotOwner: Chat?
-    // Keep the full image only for the lifetime of the review. The draft always
-    // owns the original PNG, independent of scrolling or zooming.
-    private(set) var reviewImage: CGImage?
-    package var inspecting = false {
-        didSet {
-            guard inspecting, let snapshot,
-                  let source = CGImageSourceCreateWithData(snapshot.png as CFData, nil) else {
-                reviewImage = nil
-                return
-            }
-            reviewImage = CGImageSourceCreateImageAtIndex(source, 0, nil)
-        }
-    }
+    var reviewImage: CGImage? { inspecting ? windowContext.image : nil }
+    package var inspecting = false
     package var captureFailure: WindowSnapshot.Failure?
     var capturing = false
     var busy = false
@@ -126,7 +117,10 @@ package final class DesktopLayer {
     @ObservationIgnored var takeWindow: (WindowTarget) async throws -> WindowSnapshot = WindowSnapshot.capture
     @ObservationIgnored private var path: [DesktopPage] = []
     @ObservationIgnored private var operation: Task<Void, Never>?
+    @ObservationIgnored private var currentOperation: UUID?
     @ObservationIgnored private var captureTask: Task<Void, Never>?
+    @ObservationIgnored private var captureExpiry: Task<Void, Never>?
+    @ObservationIgnored private var editedHere = false
     @ObservationIgnored private var voiceTask: Task<Void, Never>?
     @ObservationIgnored private var recorder: (any DesktopRecording)?
     @ObservationIgnored private var owner: Person?
@@ -145,14 +139,25 @@ package final class DesktopLayer {
     }
 
     package var text: String {
-        get { draft.text }
-        set { draft.text = newValue; explanation = nil }
+        get { handoff?.prompt ?? draft.text }
+        set {
+            if let handoff {
+                if handoff.prompt != newValue { handoff.invalidate() }
+                handoff.prompt = newValue
+            } else {
+                editedHere = true
+                draft.text = newValue
+            }
+            explanation = nil
+        }
     }
 
     var canGoBack: Bool { !path.isEmpty }
     var canSubmit: Bool {
-        page.hasField && !inspecting && captureFailure == nil && (!draft.isEmpty || snapshot != nil)
-            && !capturing && !windowContext.pending && !busy && voice == .off
+        guard showing, page.hasField, !inspecting, captureFailure == nil, !capturing,
+              !windowContext.pending, !busy, voice == .off else { return false }
+        if let handoff { return handoff.canAssess(self) }
+        return !draft.isEmpty || windowContext.canShare
     }
     var chat: Chat { page.chat ?? .main }
     var conversation: Conversation { model.conversation(chat) }
@@ -171,6 +176,10 @@ package final class DesktopLayer {
 
     func followSession() {
         let next = model.person
+        if let handoff, !handoff.belongs(to: next) {
+            resourceTarget = nil
+            cancelCapture(clear: true)
+        }
         if let owner, !owner.continuesSession(with: next) {
             dismiss()
             fresh = Draft(text: "")
@@ -183,7 +192,10 @@ package final class DesktopLayer {
 
     func begin(_ command: DesktopCommand, target: WindowTarget?, from origin: Chat? = nil) {
         followSession()
-        if !showing { self.target = target }
+        if !showing {
+            self.target = target
+            editedHere = false
+        }
         showing = true
         path = []
         if let origin {
@@ -234,6 +246,7 @@ package final class DesktopLayer {
             path.append(page)
         }
         if destination != page {
+            editedHere = false
             cancelVoice()
             // A trip to Shortcuts or Recent Chats should keep an unsent image.
             // Switching to a different draft must never carry it across.
@@ -273,6 +286,7 @@ package final class DesktopLayer {
         cancelCapture(clear: true)
         cancelOperation()
         target = nil
+        resourceTarget = nil
         showing = false
         explanation = nil
         page = .prompt
@@ -297,13 +311,21 @@ package final class DesktopLayer {
     func expand() {
         guard !busy, !capturing, !windowContext.pending else { return }
         if showing, !page.hasField, page.chat == nil, path.contains(where: \.hasField) { returnToDraft() }
+        if handoff != nil {
+            // Expanding the app does not implicitly persist a reviewed context.
+            cancelCapture(clear: true)
+        }
+        prepareAttachment { [weak self] png in self?.expand(with: png) }
+    }
+
+    private func expand(with png: Data?) {
         if page == .fresh && !setupRequired && !offline {
-            createThread(sendFirst: false)
+            createThread(sendFirst: false, png: png)
             return
         }
         let current = page
         let fromPrompt = showing && current == .prompt
-        if current.hasField, let chat = current.chat { transferWindow(to: chat) }
+        if current.hasField, let chat = current.chat { transferWindow(to: chat, png: png) }
         dismiss()
         switch current {
         case .prompt where fromPrompt: model.putAwayStage(); model.open(.main); model.focusComposer()
@@ -320,24 +342,62 @@ package final class DesktopLayer {
         guard canSubmit else { return }
         if setupRequired { expand(); return }
         if offline { model.retryConnection(); return }
-        if page == .fresh { createThread(sendFirst: true) }
-        else { send(in: chat) }
+        if let handoff { handoff.assess(self); return }
+        prepareAttachment { [weak self] png in
+            guard let self else { return }
+            if page == .fresh { createThread(sendFirst: true, png: png) }
+            else { send(in: chat, png: png) }
+        }
     }
 
-    private func createThread(sendFirst: Bool) {
+    /// Encoding a full-resolution image belongs only to an explicit Chat
+    /// attachment. Text and already encoded attachments need no asynchronous work.
+    private func prepareAttachment(_ ready: @escaping @MainActor (Data?) -> Void) {
+        guard let snapshot, windowContext.includesImage, windowContext.preparedPNG == nil else {
+            ready(windowContext.preparedPNG)
+            return
+        }
+        let id = snapshot.id
+        let selected = windowContext.selected
+        let crop = windowContext.region
+        let current = page
+        performAsync { [self] in
+            guard let png = try await windowContext.attachmentPNG() else { return }
+            try Task.checkCancellation()
+            guard self.snapshot?.id == id, page == current, windowContext.includesImage,
+                  windowContext.region == crop, windowContext.validatedSelection() == selected,
+                  owner?.continuesSession(with: model.person) == true else {
+                throw SourceProblem.refused("Review this window again before attaching it.")
+            }
+            busy = false
+            operation = nil
+            ready(png)
+        }
+    }
+
+    private func createThread(sendFirst: Bool, png: Data?) {
         let title = LiveThing.sanitizedTitle(String(fresh.text.prefix(64)))
+        let approved = snapshot?.id
+        let crop = windowContext.region
+        let sources = windowContext.validatedSelection()
         performAsync { [self] in
             let thread = try await model.source.newChat(title: title.isEmpty ? "New chat" : title)
             try Task.checkCancellation()
             guard page == .fresh, owner?.continuesSession(with: model.person) == true else { return }
             model.threads[thread.id] = thread
+            guard approved == snapshot?.id, crop == windowContext.region,
+                  sources == windowContext.validatedSelection(),
+                  windowContext.includesImage == (png != nil),
+                  png == nil || windowContext.validImageApproval else {
+                throw SourceProblem.refused("The source changed. Review it before sharing. Your draft is still here.")
+            }
             let chat = Chat.thread(thread.id)
             model.listen(chat)
             model.drafts[chat] = fresh
             fresh = Draft(text: "")
-            if sendFirst { send(in: chat) }
+            if sendFirst { send(in: chat, png: png) }
             else {
-                transferWindow(to: chat)
+                transferWindow(to: chat, png: png)
                 dismiss()
                 model.putAwayStage()
                 model.open(chat)
@@ -347,20 +407,26 @@ package final class DesktopLayer {
         }
     }
 
-    private func transferWindow(to chat: Chat) {
+    private func transferWindow(to chat: Chat, png: Data?) {
         if let snapshot, page.chat == snapshotOwner {
             var sending = model.drafts[chat] ?? Draft(text: "")
-            let name = snapshot.application.replacingOccurrences(of: "/", with: "-")
-            sending.files.append(.init(snapshot: snapshot.png, name: "\(name) window.png",
-                                       windowContext: windowContext.takeSelection()))
+            let windows = windowContext.takeSelection()
+            if let png {
+                let name = snapshot.application.replacingOccurrences(of: "/", with: "-")
+                sending.files.append(.init(snapshot: png, name: "\(name) window.png", windowContext: windows))
+            } else {
+                sending.windowContext.append(contentsOf: windows)
+            }
             model.drafts[chat] = sending
         } else { windowContext.clear() }
         snapshot = nil
         snapshotOwner = nil
+        captureExpiry?.cancel()
+        captureExpiry = nil
     }
 
-    private func send(in chat: Chat) {
-        transferWindow(to: chat)
+    private func send(in chat: Chat, png: Data?) {
+        transferWindow(to: chat, png: png)
         model.dismissProblem()
         model.send(in: chat)
         go(.conversation(chat), remembering: false)
@@ -369,6 +435,7 @@ package final class DesktopLayer {
     private func cancelOperation() {
         operation?.cancel()
         operation = nil
+        currentOperation = nil
         busy = false
     }
 
@@ -376,19 +443,28 @@ package final class DesktopLayer {
         guard !busy else { return }
         explanation = nil
         busy = true
+        let operationID = UUID()
+        currentOperation = operationID
         operation = Task { [weak self] in
             do { try await body() }
             catch let SourceProblem.refused(words) { if !Task.isCancelled { self?.explanation = words } }
             catch { if !Task.isCancelled { self?.explanation = "Tilo couldn’t complete that. Try again." } }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self?.currentOperation == operationID else { return }
             self?.busy = false
             self?.operation = nil
+            self?.currentOperation = nil
         }
     }
 
     func capture() {
         guard !busy, page.hasField else { return }
         cancelCapture(clear: true)
+        if let resourceTarget {
+            self.resourceTarget = nil
+            guard resourceTarget.current() != nil else { captureFailure = .unavailable; return }
+            startHandoff(resource: resourceTarget)
+            return
+        }
         guard let target else { captureFailure = .unavailable; return }
         capturing = true
         captureTask = Task { [weak self, takeWindow] in
@@ -407,7 +483,52 @@ package final class DesktopLayer {
         snapshotOwner = page.chat
         snapshot = image
         windowContext.attach(image)
+        if image.live { startHandoff() }
         focusRequest += 1
+    }
+
+    func startHandoff(resource: DesktopSnapshotSource? = nil, pasted: String? = nil) {
+        handoff?.stop()
+        let review = DesktopHandoff(person: model.person, at: snapshot?.observedAt ?? Date(),
+                                    resource: resource, pasted: pasted)
+        // A draft left in Chat yesterday is not part of today's shortcut.
+        // Edits and proposed goals in this review never enter that draft.
+        if editedHere { review.prompt = draft.text }
+        snapshotOwner = page.chat
+        handoff = review
+        captureExpiry?.cancel()
+        captureExpiry = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(600)) } catch { return }
+            self?.expireSnapshot()
+        }
+        review.start(self)
+        focusRequest += 1
+    }
+
+    func useChatInstead() {
+        if let handoff, draft.text.isEmpty || editedHere { draft.text = handoff.prompt }
+        handoff?.stop()
+        handoff = nil
+        explanation = nil
+        focusRequest += 1
+    }
+
+    func expireSnapshot() {
+        guard snapshot != nil || handoff != nil else { return }
+        // Dismiss instead of changing what a Return key already in flight does.
+        dismiss()
+    }
+
+    func usePastedContext() {
+        guard let value = model.pasteboard.string(forType: .string),
+              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            explanation = "Copy some text, then choose Paste text."
+            return
+        }
+        cancelCapture(clear: true)
+        resourceTarget = nil
+        explanation = nil
+        startHandoff(pasted: value)
     }
 
     func cancelCapture(clear: Bool) {
@@ -416,7 +537,19 @@ package final class DesktopLayer {
         capturing = false
         captureFailure = nil
         inspecting = false
-        if clear { windowContext.clear(); snapshot = nil; snapshotOwner = nil }
+        if clear {
+            captureExpiry?.cancel()
+            captureExpiry = nil
+            handoff?.stop()
+            handoff = nil
+            windowContext.clear()
+            snapshot = nil
+            snapshotOwner = nil
+        } else {
+            // Navigating to another part of the panel can retain a draft,
+            // never an in-flight review or retrieved passages.
+            handoff?.invalidate()
+        }
     }
 
     func allowWindow() {

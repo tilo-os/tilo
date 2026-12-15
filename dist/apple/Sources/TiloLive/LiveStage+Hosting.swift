@@ -8,6 +8,22 @@ import UIKit
 #endif
 
 extension LiveStage {
+    #if os(macOS)
+    /// Validate the actual editor in this window. Other visible places can be
+    /// inactive copies of the same card. A group has no single focused record.
+    package func activeDocument(_ reference: String, inWindow number: Int) -> TiloEngine.PresentedDocument? {
+        guard case .open = engine.state, front == reference, states[reference] == .live,
+              !mountingIDs.contains(reference), mounted.contains(reference),
+              let holder = activeHolderPlace, holder == activePlace, holder == currentPlan.holder,
+              currentPlan.activePanes.count <= 1, let place = places[holder],
+              place.visible, place.working, place.mountKey == reference, place.thing.id == reference,
+              place.thing.reference == reference, case .record = place.thing.content,
+              canCaptureSnapshot, !engine.view.isHiddenOrHasHiddenAncestor,
+              engine.view.window?.windowNumber == number else { return nil }
+        return engine.presentedDocument(reference, title: place.thing.title)
+    }
+    #endif
+
     func rests(in place: LivePlatformView) { self.restPlace = place; if front == nil { home() } }
 
     func stand(in place: LivePlatformView, for owner: UUID? = nil) {

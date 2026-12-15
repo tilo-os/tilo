@@ -104,6 +104,69 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(model.conversation(.main).items.count, Drawing.mainChat.count + 2)
     }
 
+    func testRetryKeepsTheApprovedWindowSeparateFromTheNextDraftAndOtherEmptyPrompts() async throws {
+        var content = Drawing.content()
+        content.main = []
+        let source = MemorySource(content)
+        let model = AssistantModel(source: source, snapshots: cacheOfTheCheck())
+        model.start()
+        try await until { model.person != nil && model.conversation(.main).isLoaded }
+        let approved = Draft(text: "", windowContext: [
+            .init(application: "Notes", title: "Plan", outline: "Tuesday after three", primary: true)
+        ])
+        let other = Draft(text: "", windowContext: [
+            .init(application: "Notes", title: "Plan", outline: "Wednesday at noon", primary: true)
+        ])
+        source.set(.unreachable)
+        model.drafts[.main] = approved
+        model.send(in: .main)
+        let local = try XCTUnwrap(model.conversation(.main).items.first)
+        XCTAssertNil(model.drafts[.main])
+        let reference = try XCTUnwrap(local.message?.windowReference)
+        XCTAssertTrue(reference.contains("Tuesday after three"))
+        try await until { model.failedSend(for: local.id) != nil }
+        model.drafts[.main] = Draft(text: "Next question")
+        source.post(Item(id: "another-device", at: Drawing.now, .message(Message(.person, other.textForSending))))
+        try await until { model.conversation(.main).items.count == 2 }
+        source.set(.reachable)
+        model.retrySend(local.id, in: .main)
+        try await until {
+            source.items().count == 2 && model.conversation(.main).items.allSatisfy { !$0.id.value.hasPrefix("local-") }
+        }
+        XCTAssertEqual(model.drafts[.main]?.text, "Next question")
+        XCTAssertEqual(source.items().last?.message?.windowReference, reference)
+        XCTAssertTrue(source.items().last?.message?.attachments.isEmpty == true)
+        XCTAssertNil(model.failedSend(for: local.id))
+    }
+
+    func testLateReceiptWithAFallbackReplyAndNoPromptPreventsDuplicateRetry() async throws {
+        var content = Drawing.content()
+        content.main = []
+        let source = MemorySource(content)
+        let model = AssistantModel(source: source, snapshots: cacheOfTheCheck())
+        model.start()
+        try await until { model.person != nil && model.conversation(.main).isLoaded }
+        let answer = Answered("earlier", words: "Which day?")
+        let draft = Draft(text: "", answers: answer, windowContext: [
+            .init(application: "Calendar", title: "Plan", outline: "Friday", primary: true)
+        ])
+        source.set(.unreachable)
+        model.drafts[.main] = draft
+        model.send(in: .main)
+        let local = try XCTUnwrap(model.conversation(.main).items.first)
+        try await until { model.failedSend(for: local.id) != nil }
+        let delivered = Message(.person, answer.markdownQuoted(above: draft.textForSending))
+        source.post(Item(id: "accepted", at: Drawing.now, .message(delivered)))
+        try await until { model.conversation(.main).items.contains { $0.id == "accepted" } }
+        source.set(.reachable)
+        model.retrySend(local.id, in: .main)
+        try await until { model.sendingTasks.isEmpty }
+        XCTAssertNil(model.failedSend(for: local.id))
+        XCTAssertNil(model.problem)
+        XCTAssertEqual(model.conversation(.main).items.map(\.id), ["accepted"])
+        XCTAssertEqual(source.items().map(\.id), ["accepted"])
+    }
+
     func testOptimisticSendDeduplicationStageTabsAndSnapshotCacheLifecycle() async throws {
         // Identical short replies and attachment-only messages never collide.
         var c1 = Drawing.content(); c1.main = [Item(id: "earlier-ok", at: Drawing.now.addingTimeInterval(-30), .message(Message(.person, "ok")))]

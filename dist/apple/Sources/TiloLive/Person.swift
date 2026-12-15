@@ -194,12 +194,20 @@ extension TiloEngine {
 
     func ask<Value: Decodable>(_ provider: PersonProvider, _ action: String, of resource: String,
                                _ arguments: [String: JSON] = [:], protected: (field: String, value: Protected)? = nil,
-                               as type: Value.Type) async throws -> Value {
+                               snapshot: SnapshotScope? = nil, as type: Value.Type) async throws -> Value {
         let secret = protected?.value.handOver()
         var passed: [String: Any] = ["given": pass, "provider": provider.rawValue, "resource": resource, "action": action,
-                                     "argument": JSON.object(arguments).any, "hidden": NSNull()]
+                                     "argument": JSON.object(arguments).any, "hidden": NSNull(), "scope": NSNull()]
         if let protected, let secret { passed["hidden"] = ["field": protected.field, "value": secret] }
-        let answer = try await ask("return globalThis.__tiloLive.person(given, provider, resource, action, argument, hidden)", passed, hiding: secret)
+        var abort: (@MainActor @Sendable () -> Void)?
+        if let snapshot {
+            passed["scope"] = ["person": snapshot.person, "workspace": snapshot.workspace, "token": snapshot.token]
+            abort = { [weak self, token = snapshot.token] in self?.abortSnapshot(token) }
+        }
+        // The browser follows the original receipt for up to 85 seconds after acceptance.
+        let patience: Duration? = snapshot != nil && action == "assess" ? .seconds(105) : nil
+        let answer = try await ask("return globalThis.__tiloLive.person(given, provider, resource, action, argument, hidden, scope)",
+                                   patience: patience, passed, hiding: secret, abort: abort, beforeDispatch: snapshot?.beforeDispatch)
         return try unwrapEnvelope(answer, as: type)
     }
 

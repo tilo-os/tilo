@@ -7,6 +7,9 @@ struct DesktopComposer: View {
     @Bindable var layer: DesktopLayer
 
     private var placeholder: String {
+        if let review = layer.handoff {
+            return review.answer == nil ? "Add a detail if you like…" : "Clarify or correct the goal…"
+        }
         if layer.snapshot != nil { return "Ask about this window…" }
         if let topic = layer.draft.liveTopic { return "Ask about " + String(topic.called.prefix(28)) + "…" }
         if layer.page == .fresh { return "Start a new chat…" }
@@ -17,23 +20,24 @@ struct DesktopComposer: View {
     var body: some View {
         VStack(spacing: 0) {
             if let snapshot = layer.snapshot { DesktopWindowTile(layer: layer, image: snapshot) }
-            if let answer = layer.draft.answers {
+            if let review = layer.handoff { DesktopHandoffView(layer: layer, review: review) }
+            if layer.handoff == nil, let answer = layer.draft.answers {
                 AnsweredLine(answered: answer, drop: { layer.draft.answers = nil })
                     .padding(.horizontal, 16).padding(.top, 12)
             }
-            if !layer.draft.files.isEmpty { files }
-            if layer.draft.liveTopic != nil || layer.draft.files.contains(where: { !$0.windowContext.isEmpty }) {
+            if layer.handoff == nil, !layer.draft.files.isEmpty { files }
+            if layer.handoff == nil, layer.draft.liveTopic != nil || !layer.draft.reviewedWindows.isEmpty {
                 WindowDraftReview(draft: $layer.draft).desktopStretch().padding(.horizontal, 17)
             }
             VStack(spacing: 4) {
                 HStack(spacing: 10) {
                     DesktopTool(label: "Shortcuts", icon: "tilo", side: 36, size: 32) { layer.perform(.shortcuts) }
                     MarkdownField(text: $layer.text, label: placeholder, focus: layer.focusRequest,
-                        sent: { layer.page == .fresh ? [] : layer.conversation.items },
+                        sent: { layer.page == .fresh || layer.handoff != nil ? [] : layer.conversation.items },
                         registerCancelStepping: { _ in }, onSend: layer.submit, desktopPrompt: true)
                         .padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 44)
                         .fixedSize(horizontal: false, vertical: true)
-                        .id(layer.page == .fresh ? "new" : layer.chat.routeName)
+                        .id(layer.handoff?.id.uuidString ?? (layer.page == .fresh ? "new" : layer.chat.routeName))
                         .disabled(layer.busy)
                     transport.frame(width: 40, height: 40)
                 }
@@ -66,7 +70,12 @@ struct DesktopComposer: View {
     }
 
     @ViewBuilder private var transport: some View {
-        if layer.busy { ProgressView().controlSize(.small) }
+        if let review = layer.handoff, review.assessing || review.verifying {
+            DesktopTool(label: "Stop checking", icon: "stop.fill", side: 34, tone: .muted, action: review.cancelWork)
+        } else if layer.busy { ProgressView().controlSize(.small) }
+        else if layer.handoff != nil {
+            DesktopTool(label: "Dictate", icon: "audio-lines", side: 36, action: layer.startVoice)
+        }
         else if !layer.draft.isEmpty {
             DesktopTool(label: "Send", icon: "up", side: 36, size: 19, tone: .primary, action: layer.submit)
                 .disabled(!layer.canSubmit || layer.offline)
@@ -79,6 +88,21 @@ struct DesktopComposer: View {
         if layer.capturing {
             ProgressView().controlSize(.small)
             Text("Capturing window…").desktopType(13, color: RosterColor.ink2)
+        } else if let review = layer.handoff {
+            if review.answer != nil {
+                pill("Review again", icon: "arrow.counterclockwise") {
+                    review.cancelWork()
+                    layer.focusRequest += 1
+                }
+            } else if review.assessing || review.verifying {
+                ProgressView().controlSize(.small)
+                Text(review.verifying ? "Checking source…" : "Checking your work…")
+                    .desktopType(13, color: RosterColor.ink2)
+            } else {
+                DesktopButton("Continue my work ↵", .primary, action: layer.submit)
+                    .disabled(!layer.canSubmit)
+                    .help("Use only the sources shown here. Nothing is sent to another person.")
+            }
         } else if layer.snapshot != nil && layer.text.isEmpty {
             pill("Summarize this window", icon: "arrow-up-right", trailing: true) {
                 layer.text = "Summarize this window."
@@ -119,7 +143,7 @@ struct DesktopComposer: View {
                 ForEach(layer.draft.files) { file in
                     pill(file.name, icon: "x") {
                         if file.snapshot == nil { file.url.stopAccessingSecurityScopedResource() }
-                        layer.draft.files.removeAll { $0.id == file.id }
+                        layer.draft.removeFile(file)
                     }.accessibilityLabel("Remove \(file.name)")
                 }
             }
@@ -173,15 +197,20 @@ struct DesktopCaptureView: View {
     var body: some View {
         if let failure = layer.captureFailure {
             let denied = failure == .permission
-            DesktopHeader(layer: layer, title: denied ? "Window access is off" : "Window unavailable")
-            Text(denied ? "Tilo can’t see this window. Allow recording in System Settings or continue without a snapshot." :
-                    "Switch to the window you want, then use the window shortcut again. Your draft will stay here.")
+            DesktopHeader(layer: layer, title: failure == .protected ? "Protected window" :
+                            (denied ? "Window access is off" : "Window unavailable"))
+            Text(failure == .protected ? "This window stays private. You can choose a safe excerpt yourself." :
+                    "Use the shortcut from the window you want, or paste a few lines to continue without window access.")
                 .desktopType(15, color: RosterColor.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .desktopStretch().padding(.horizontal, 22).frame(minHeight: 66)
+            if let problem = layer.problem {
+                Text(problem).desktopType(13, color: DesktopStyle.dim).desktopStretch().padding(.horizontal, 22)
+            }
             HStack(spacing: 8) {
                 Spacer()
-                DesktopButton("Continue without it", denied ? .plain : .primary) { layer.back() }
-                if denied { DesktopButton("Allow access…", .primary, action: layer.allowWindow) }
+                DesktopButton("Continue without it") { layer.back() }
+                if denied { DesktopButton("Allow access…", .secondary, action: layer.allowWindow) }
+                DesktopButton("Paste text", .primary, action: layer.usePastedContext)
             }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
         }
     }

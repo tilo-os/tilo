@@ -9,6 +9,9 @@ struct DesktopPictureView: NSViewRepresentable {
     let title: String
     let scale: CGFloat
     let zoom: CGFloat
+    var selecting = false
+    var region: CGRect?
+    var chosen: ((CGRect) -> Void)?
     let magnify: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> PictureScroll {
@@ -17,6 +20,7 @@ struct DesktopPictureView: NSViewRepresentable {
 
     func updateNSView(_ scroll: PictureScroll, context: Context) {
         scroll.magnifyImage = magnify
+        scroll.selection(region, choosing: selecting, chosen: chosen)
         scroll.show(zoom: zoom, scale: scale)
     }
 
@@ -46,6 +50,15 @@ final class PictureScroll: NSScrollView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func selection(_ region: CGRect?, choosing: Bool, chosen: ((CGRect) -> Void)?) {
+        canvas.chosen = chosen
+        guard canvas.region != region || canvas.choosing != choosing else { return }
+        canvas.region = region
+        canvas.choosing = choosing
+        canvas.needsDisplay = true
+        window?.invalidateCursorRects(for: canvas)
+    }
 
     func show(zoom: CGFloat, scale: CGFloat) {
         let size = CGSize(width: CGFloat(canvas.picture.width) * zoom / scale,
@@ -101,6 +114,13 @@ private final class PictureClip: NSClipView {
 private final class PictureCanvas: NSView {
     let picture: CGImage
     private var drag: (start: CGPoint, origin: CGPoint)?
+    var choosing = false {
+        didSet { if !choosing { selectionStart = nil; draft = nil } }
+    }
+    var region: CGRect?
+    var chosen: ((CGRect) -> Void)?
+    private var selectionStart: CGPoint?
+    private var draft: CGRect?
     override var isFlipped: Bool { true }
 
     init(picture: CGImage, title: String) {
@@ -121,19 +141,49 @@ private final class PictureCanvas: NSView {
         context.scaleBy(x: 1, y: -1)
         context.draw(picture, in: bounds)
         context.restoreGState()
+
+        if let selection = draft ?? region {
+            let area = selection.applying(.init(scaleX: bounds.width / CGFloat(picture.width),
+                                                y: bounds.height / CGFloat(picture.height)))
+            context.saveGState()
+            context.setFillColor(NSColor.black.withAlphaComponent(0.54).cgColor)
+            context.addRect(bounds)
+            context.addRect(area)
+            context.fillPath(using: .evenOdd)
+            context.setStrokeColor(NSColor.white.cgColor)
+            context.stroke(area, width: 1)
+            context.restoreGState()
+        }
     }
 
     override func resetCursorRects() {
-        if !visibleRect.contains(bounds) { addCursorRect(visibleRect, cursor: .openHand) }
+        if choosing { addCursorRect(visibleRect, cursor: .crosshair) }
+        else if !visibleRect.contains(bounds) { addCursorRect(visibleRect, cursor: .openHand) }
+    }
+
+    private func pixel(_ event: NSEvent) -> CGPoint {
+        let position = convert(event.locationInWindow, from: nil)
+        return CGPoint(x: min(1, max(0, position.x / bounds.width)) * CGFloat(picture.width),
+                       y: min(1, max(0, position.y / bounds.height)) * CGFloat(picture.height))
     }
 
     override func mouseDown(with event: NSEvent) {
+        if choosing {
+            selectionStart = pixel(event)
+            return
+        }
         guard let scroll = enclosingScrollView, !visibleRect.contains(bounds) else { return }
         drag = (event.locationInWindow, scroll.contentView.bounds.origin)
         NSCursor.closedHand.set()
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let start = selectionStart {
+            let end = pixel(event)
+            draft = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y).standardized
+            needsDisplay = true
+            return
+        }
         guard let drag, let scroll = enclosingScrollView as? PictureScroll else { return }
         let point = event.locationInWindow
         scroll.pan(to: CGPoint(x: drag.origin.x + drag.start.x - point.x,
@@ -141,6 +191,13 @@ private final class PictureCanvas: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if selectionStart != nil {
+            if let draft, draft.width >= 2, draft.height >= 2 { chosen?(draft) }
+            selectionStart = nil
+            draft = nil
+            needsDisplay = true
+            return
+        }
         if drag != nil { NSCursor.openHand.set() }
         drag = nil
     }

@@ -90,6 +90,8 @@ final class WindowContextTests: XCTestCase {
         let reading = WindowOutline.read(window: window(1, 0, 500), source: source, root: 0,
                                          until: .now.advanced(by: .seconds(1)))
         let text = try XCTUnwrap(reading.context?.outline)
+        XCTAssertTrue(reading.blocksImage)
+        XCTAssertEqual(reading.context?.partial, true)
         XCTAssertEqual(source.requested, [7, 8, 9, 10, 11])
         XCTAssertEqual(source.visited.filter { $0 == 0 }.count, 1)
         XCTAssertFalse(source.visited.contains(20))
@@ -132,22 +134,101 @@ final class WindowContextTests: XCTestCase {
         let reading = WindowOutline.read(window: notes, source: source, root: 0, until: .now.advanced(by: .seconds(1)))
         guard case .ready(let value, let partial) = reading else { return XCTFail("No partial text") }
         XCTAssertTrue(partial)
+        XCTAssertTrue(value.partial)
         XCTAssertLessThanOrEqual(value.outline.utf8.count, 2_500)
         XCTAssertFalse(value.outline.contains("\u{fffd}"))
         XCTAssertLessThan(source.visited.count, 100)
+    }
+
+    func testUnverifiedBrowserAndPrivateWindowAreRejectedBeforeAnyNodeRead() {
+        let ordinary = window(1, 0, 800)
+        let unknownBrowser = CaptureWindow(id: 1, owner: 1, application: "New app", title: "Untitled",
+                                          frame: ordinary.frame, primary: true, browser: true)
+        let source = Tree()
+        for protected in [unknownBrowser, window(1, 0, 800, title: "Untitled — Private Browsing"),
+                          window(1, 0, 800, title: "An ordinary title", bundle: "com.apple.Safari"),
+                          window(1, 0, 800, eligible: false)] {
+            XCTAssertEqual(WindowOutline.read(window: protected, source: source, root: 0,
+                                              until: .now.advanced(by: .seconds(1))), .protected)
+        }
+        XCTAssertTrue(source.visited.isEmpty)
+        let neighbor = window(2, 800, 600, title: "Incognito")
+        XCTAssertEqual(CaptureWindow.select(around: ordinary, stack: [ordinary, neighbor], displays: [desktop]), [ordinary])
+    }
+
+    func testMultilineSelectionAppearsOnceInItsFocusedEditorWithAVisibleParent() throws {
+        let source = Tree()
+        let box = CGRect(x: 50, y: 80, width: 400, height: 240)
+        let content = "First line\n  Blue 🟦 sample\n\nLast line"
+        let selection = (content as NSString).range(of: "Blue 🟦 sample")
+        source.add(0, WindowElement(role: "AXWindow"), children: [1])
+        source.add(1, WindowElement(role: "AXGroup", bounds: box), children: [2])
+        source.add(2, WindowElement(role: "AXSheet", label: "Measurements", bounds: box), children: [3, 4])
+        source.add(3, WindowElement(role: "AXTextArea", label: content, bounds: box, focused: true),
+                   value: content, selection: selection)
+        source.add(4, WindowElement(role: "AXCanvas", bounds: box))
+        let result = WindowOutline.read(window: window(1, 0, 500), source: source, root: 0,
+                                        until: .now.advanced(by: .seconds(1)))
+        let text = try XCTUnwrap(result.context?.outline)
+        XCTAssertFalse(result.blocksImage)
+        XCTAssertEqual(result.context?.pictured, false)
+        XCTAssertTrue(text.contains("Sheet · Measurements\n  Focused Editor"))
+        XCTAssertTrue(text.contains("First line\n  ⟦Selected text · Blue 🟦 sample⟧\n\nLast line"))
+        XCTAssertEqual(text.components(separatedBy: "Blue 🟦 sample").count, 2)
+        XCTAssertTrue(text.contains("Canvas [x 10%, y 10%, 80% × 30%]"))
+    }
+
+    func testRangeNeverReadsOffscreenSelectionAndRetainsVisibleSelectionNearTheEnd() throws {
+        let visible = NSRange(location: 5_000, length: 20_000)
+        let selection = NSRange(location: 24_800, length: 100)
+        let slice = WindowContent.region(visible: visible, selected: selection, limit: 6_144)
+        let relative = try XCTUnwrap(slice.selection)
+        XCTAssertEqual(relative.location + slice.read.location, selection.location)
+        XCTAssertEqual(relative.length, selection.length)
+        XCTAssertLessThanOrEqual(NSMaxRange(slice.read), NSMaxRange(visible))
+        XCTAssertGreaterThanOrEqual(slice.read.location, visible.location)
+        XCTAssertLessThanOrEqual(slice.read.length, 6_144)
+        for outside in [NSRange(location: 4_990, length: 40), NSRange(location: 24_950, length: 90)] {
+            XCTAssertNil(WindowContent.region(visible: visible, selected: outside, limit: 6_144).selection)
+        }
+        let source = Tree()
+        let document = window(1, 0, 900)
+        let value = String(repeating: "文章", count: 2_000) + "龍 🌍"
+        source.add(0, WindowElement(role: "AXWindow"), children: [1])
+        source.add(1, WindowElement(role: "AXTextArea", bounds: document.frame, focused: true), value: value,
+                   selection: (value as NSString).range(of: "龍 🌍"))
+        let result = WindowOutline.read(window: document, source: source, root: 0,
+                                        until: .now.advanced(by: .seconds(1)))
+        let context = try XCTUnwrap(result.context)
+        XCTAssertTrue(context.partial)
+        XCTAssertTrue(context.outline.contains("⟦Selected text · 龍 🌍⟧"))
+        XCTAssertLessThanOrEqual(context.outline.utf8.count, 6_144)
+        XCTAssertFalse(context.outline.contains("\u{fffd}"))
+    }
+
+    func testLineBreaksArePreservedAfterRedactingMultilineSecretsAndURLArguments() throws {
+        let raw = "Heading\r\n\r\n  -----BEGIN PRIVATE KEY-----\nsecret material\n-----END PRIVATE KEY-----\n" // Placeholder for the multiline redaction example.
+            + "Next https://example.org/reference?token=sensitive#private"
+        let safe = try XCTUnwrap(WindowOutline.safe(raw, limit: 6_144))
+        XCTAssertTrue(safe.contains("Heading\n\n  [redacted]\nNext example.org/reference"))
+        XCTAssertFalse(safe.contains("secret material"))
+        XCTAssertFalse(safe.contains("sensitive"))
+        XCTAssertNil(WindowOutline.safe("Your verification\ncode is 400094", limit: 6_144))
     }
 }
 
 private final class Tree: WindowTreeSource {
     private var elements: [Int: WindowElement] = [:]
     private var values: [Int: String] = [:]
+    private var selections: [Int: NSRange] = [:]
     private var descendants: [Int: [Int]] = [:]
     var requested: [Int] = []
     var visited: [Int] = []
 
-    func add(_ id: Int, _ info: WindowElement, value: String = "", children: [Int] = []) {
+    func add(_ id: Int, _ info: WindowElement, value: String = "", selection: NSRange? = nil, children: [Int] = []) {
         elements[id] = info
         values[id] = value
+        selections[id] = selection
         descendants[id] = children
     }
 
@@ -155,6 +236,9 @@ private final class Tree: WindowTreeSource {
     func values(_ node: Int, of element: WindowElement) -> [String] {
         requested.append(node)
         return values[node].map { [$0] } ?? []
+    }
+    func content(_ node: Int, of element: WindowElement) -> WindowContent {
+        WindowContent(values: values(node, of: element), selection: selections[node])
     }
     func children(_ node: Int, limit: Int) -> [Int] { Array((descendants[node] ?? []).prefix(limit)) }
 }
