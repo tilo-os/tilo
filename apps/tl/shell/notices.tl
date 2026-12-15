@@ -138,6 +138,9 @@ view reading_page(n: device.Notice) {
                     }
                 }
             }
+            // Keep Tab on this page. Dismissing it goes back to the list,
+            // just like the button in the header and its Escape shortcut.
+            on dismiss: device.close_reading(device.notifications)
         }
     }
 }
