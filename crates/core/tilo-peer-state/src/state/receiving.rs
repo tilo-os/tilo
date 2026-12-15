@@ -850,7 +850,7 @@ impl StatePeer {
                 .is_none_or(|doc| doc.base_heads() != candidate.base_heads());
         let lacks_history = self.newly_waiting(&candidate);
         // The rows the change left as they were keep what reading them took.
-        let candidate = match self.core.workspace_doc.as_ref() {
+        let mut candidate: super::CachedDocument = match self.core.workspace_doc.as_ref() {
             Some(held) => held.followed_by(candidate),
             None => candidate.into(),
         };
@@ -885,6 +885,12 @@ impl StatePeer {
         let cuts_before = self
             .cuts_before()
             .map_err(crate::AdmissionError::malformed)?;
+        // The apps a link told this copy before its document arrived are the workspace's now:
+        // the reading that had no document to hold it is read into the document before the
+        // writes waiting on the version it names are decided again, below.
+        if let Some(apps) = self.core.apps_before_doc.take() {
+            candidate.with_apps(Some(&apps));
+        }
         self.core.workspace_doc = Some(candidate);
         // A cut the change wrote decides again what this copy took in from whom it cut and no
         // checkpoint covers yet, before any checkpoint of this device's carries it.

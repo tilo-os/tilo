@@ -478,6 +478,9 @@ pub(super) struct PeerCore {
     pub(super) revocations: RevocationList,
     pub(super) receipts: Shared<BTreeMap<String, Vec<u8>>>,
     pub(super) workspace_doc: Option<CachedDocument>,
+    /// The apps a link told this copy the workspace runs before its document arrived: the
+    /// reading it took while there was no document to hold, applied when the document comes.
+    pub(super) apps_before_doc: Option<Arc<crate::WorkspaceApps>>,
     pub(super) documents: super::documents::Documents,
     pub(super) pending: VecDeque<([u8; 32], NeighbourMsg, bool)>,
     pub(super) pending_bytes: usize,
@@ -503,6 +506,7 @@ impl Clone for PeerCore {
             revocations: self.revocations.clone(),
             receipts: self.receipts.clone(),
             workspace_doc: self.workspace_doc.clone(),
+            apps_before_doc: self.apps_before_doc.clone(),
             documents: self.documents.clone(),
             pending: self.pending.clone(),
             pending_bytes: self.pending_bytes,

@@ -379,6 +379,7 @@ impl StatePeer {
                 revocations: self.core.revocations.clone(),
                 receipts: self.core.receipts.clone(),
                 workspace_doc: Some(judged),
+                apps_before_doc: None,
                 documents: self.core.documents.clone(),
                 pending: VecDeque::new(),
                 pending_bytes: 0,

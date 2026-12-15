@@ -96,6 +96,7 @@ impl StatePeer {
                 revocations,
                 receipts: Shared::default(),
                 workspace_doc: None,
+                apps_before_doc: None,
                 documents: super::documents::Documents::default(),
                 pending: VecDeque::new(),
                 pending_bytes: 0,

@@ -186,8 +186,15 @@ impl StatePeer {
 
     /// Read which apps the workspace runs as `apps`, from now on, and decide again every change
     /// set aside for the surface it names. `None` when the copy read these apps already.
+    ///
+    /// A copy told its apps before the workspace's document arrived has no document to hold the
+    /// reading yet: it is kept, and read into the document as receiving takes it in
+    /// ([`crate::state::receiving`]), so the first telling is never dropped.
     pub fn read_apps(&mut self, apps: WorkspaceApps, now: SystemTime) -> Option<AdmissionReport> {
-        let doc = self.core.workspace_doc.as_mut()?;
+        let Some(doc) = self.core.workspace_doc.as_mut() else {
+            self.core.apps_before_doc = Some(Arc::new(apps));
+            return None;
+        };
         if doc.apps_read().is_some_and(|held| **held == apps) {
             return None;
         }
@@ -195,14 +202,14 @@ impl StatePeer {
         Some(self.redecide_set_aside(now))
     }
 
-    /// The apps the workspace runs, as this copy last read them.
+    /// The apps the workspace runs, as this copy last read them: before the workspace's document
+    /// arrives, the reading a link brought and the document has no place for yet.
     #[must_use]
     pub fn apps(&self) -> Arc<WorkspaceApps> {
-        self.core
-            .workspace_doc
-            .as_ref()
-            .map(crate::cached_document::CachedDocument::apps)
-            .unwrap_or_default()
+        match self.core.workspace_doc.as_ref() {
+            Some(doc) => doc.apps(),
+            None => self.core.apps_before_doc.clone().unwrap_or_default(),
+        }
     }
 
     /// Whether the workspace ran `app` at all, as this copy reads its apps.
@@ -671,7 +678,78 @@ fn read_version_at(
 #[cfg(test)]
 mod tests {
     use super::{InstalledApp, WorkspaceApps, with_installed_apps};
+    use crate::NeighbourMsg;
+    use crate::state::{StatePeer, TransportOrigin};
     use crate::workspace_membership::AppRelease;
+    use tilo_user_identity::RevocationList;
+
+    /// The apps a copy read before its workspace's document arrived are the workspace's once the
+    /// document does: the grant installing the app wrote stands, and the app's own change is
+    /// decided by it rather than by no apps at all until an app is installed again.
+    #[test]
+    fn apps_read_before_the_document_are_the_workspaces_once_it_arrives() {
+        let (owner_key, owner) = crate::fixture::device(1, 2);
+        let (seeded, _, _, _, now) = crate::fixture::seeded();
+        let workspace = seeded.workspace_id().to_owned();
+        let app = "org.example.before-the-document";
+        let apps = WorkspaceApps::new(
+            std::collections::BTreeMap::from([(
+                app.to_owned(),
+                InstalledApp {
+                    release: AppRelease {
+                        app: app.to_owned(),
+                        version: "1.0.0".to_owned(),
+                        ..AppRelease::default()
+                    },
+                    installed_by: "ada".to_owned(),
+                    installed_at_ns: 1,
+                },
+            )]),
+            std::collections::BTreeMap::new(),
+        );
+        // The install the workspace keeps: the grant of the app's own records, in the document
+        // whose apps a copy's open reads before the document has arrived.
+        let mut foundation = seeded;
+        foundation
+            .grant_app_records(&owner, app, &owner_key, now)
+            .expect("the owner installs the app");
+        let changes = foundation.workspace_changes_since(&[]);
+        let mut copy = StatePeer::new(
+            &workspace,
+            owner.clone(),
+            foundation.certificates(),
+            RevocationList::new(),
+            now,
+        )
+        .expect("a copy of the workspace");
+        assert!(
+            !copy.has_governance(),
+            "the copy starts without the workspace's document"
+        );
+        assert!(
+            copy.read_apps(apps, now).is_none(),
+            "there is no document yet to read the apps into"
+        );
+        copy.receive_from(
+            TransportOrigin::ServerDelta(owner.device_public_key),
+            NeighbourMsg::SyncResp { changes, workspace },
+            now,
+        )
+        .expect("the workspace's document is taken in");
+        assert!(copy.has_governance(), "the document arrived");
+        let policy = copy
+            .governance()
+            .member_policy()
+            .expect("the workspace's policy");
+        assert!(
+            tilo_action_policy::roles::app_keeps_its_records(
+                &policy,
+                app,
+                &tilo_action_policy::Context::at_time(now),
+            ),
+            "the app the copy read before the document keeps its own records"
+        );
+    }
 
     /// A development build's records grant stands only while this process runs that device's
     /// builds: a state that never said so gives it nothing, and one that did gives it the grant

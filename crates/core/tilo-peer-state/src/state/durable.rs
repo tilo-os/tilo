@@ -785,6 +785,7 @@ impl StatePeer {
                 revocations: RevocationList::new(),
                 receipts: Shared::default(),
                 workspace_doc: None,
+                apps_before_doc: None,
                 documents: super::documents::Documents::default(),
                 pending: durable.pending,
                 pending_bytes: durable.pending_bytes,
