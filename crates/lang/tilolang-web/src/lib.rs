@@ -738,6 +738,15 @@ pub fn web_act(handle: u32, cmd_json: &str) -> String {
     })
 }
 
+/// The document currently presented by this window, if any. The caller
+/// cannot supply a resource address or use this to read another record.
+#[wasm_bindgen]
+pub fn web_active_document(handle: u32) -> String {
+    with_web_page(handle, |page| {
+        Ok(json!({ "document": page.active_document() }))
+    })
+}
+
 /// Resize the web app viewport and return `{ok, body}`.
 #[wasm_bindgen]
 pub fn web_resize(handle: u32, width: u32, height: u32) -> String {

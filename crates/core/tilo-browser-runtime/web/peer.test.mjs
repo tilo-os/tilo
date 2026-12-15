@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {connectPeer, forgetRevokedDevice, httpsPost, inspectInvitation, joinWorkspace, pairDevice, ticketCertificate, HOST_CHANGED, PROFILE_DEVICE, PROFILE_DEVICES, profileDevice, REFUSED_JOIN, renewDevice, UNUSABLE_INVITATION, storageFailureCode, withDeviceKey, withStartFields} from './peer.mjs';
 import {runtimeFake} from './runtime-surface.mjs';
+import {attachNativeHost, deviceEntry} from './native-host.mjs';
 import {memberText} from './json-text.mjs';
 import {deviceCodeOf} from './pairing.mjs';
 import {forgetSiteServers, nameSiteServer, STALE_SITE_SERVER, staleSiteServer} from './site-host.mjs';
@@ -124,7 +125,7 @@ function fakeRuntime({phase = 'ready'} = {}) {
           failures: [],
           refreshes: 0,
           snapshot: () => JSON.stringify({phase: peer.phase, deviceId: 'dd', outgoingPending: 0, health: {version: 1, admission: {phase: peer.admission, pendingPrerequisites: peer.admission === 'ready' ? 0 : 1},
-            ...(peer.transport ? {transport: {phase: peer.transport}} : {})},
+            ...(peer.transport ? {transport: {phase: peer.transport, authenticated: peer.authenticated}} : {})},
             ...(peer.entry ? {entry: peer.entry} : {}),
             ...(peer.error ? {error: peer.error, errorCode: peer.errorCode} : {})}),
           subscribe: listener => listeners.push(listener),
@@ -212,6 +213,10 @@ test('an action asked once is answered by the host, and nothing of it is kept in
     asked: {Invoke: {invocation: 'inv-1', target, argument: {Json: argument}}}}]);
   // Nothing of it is kept: the page knows no such invocation, so it holds no argument of it.
   await assert.rejects(peer.actions.status('inv-1'), {code: 'unknown_invocation'});
+  const legacy = deviceEntry({peer});
+  assert.equal(legacy.snapshotCancellation, false);
+  await assert.rejects(legacy.invoke(proposal('assess'), reviewed, {signal: new AbortController().signal}), {code: 'unknown_action'});
+  assert.equal(sent.length, 1, 'no fallback to an uncancellable call on an older runtime');
 
   // One the host accepted and still runs is followed by asking the host, not by what a page kept.
   answers.push({Receipt: {invocation: 'inv-2', status: 'Accepted'}});
@@ -231,6 +236,213 @@ test('an action asked once is answered by the host, and nothing of it is kept in
   const asked = sent.length;
   await assert.rejects(peer.actions.once({provider: 'tilo.vault'}, argument), TypeError);
   assert.equal(sent.length, asked);
+});
+
+// Exercise the native entry, the adapters and the real page peer together. Only the
+// certified session's wasm boundary is simulated. No service or identity is needed.
+const proposal = action => ({provider: 'tilo.initiative', address: {resource: 'proposals', action}});
+const reviewed = {snapshot: JSON.stringify({request: 'private-fixture', observations: [], route: 'test'})};
+const receipt = (invocation, status = 'Accepted') => ({Receipt: {invocation, status}});
+const update = (invocation, fields) => ({Update: {invocation, state: {update: {invocation, ...fields}}}});
+const completed = value => ({Completed: {output: {value}}});
+
+async function nativeSession(answer, running = () => true) {
+  const runtime = certifiedBySite(fakeRuntime());
+  runtime.hostInfo = async () => siteNamed();
+  runtime.hostRefusal = error => error;
+  const sent = [], released = [];
+  const start = runtime.WasmPeer.start;
+  runtime.WasmPeer.start = (...args) => Object.assign(start(...args), {
+    transport: 'connected', authenticated: true,
+    releaseAction(workspace, id) { released.push([workspace, id]); return running(id); },
+    async actionMessage(workspace, person, message) {
+      const request = JSON.parse(message);
+      sent.push(request);
+      assert.equal(workspace, WORKSPACE);
+      assert.equal(person, 'bb'.repeat(32));
+      if (request.Cancel) return JSON.stringify({CancelResponse: {...request.Cancel, result: {Ok: null}}});
+      return JSON.stringify(await answer(request));
+    },
+  });
+  const peer = await connect(options(runtime, memoryStore(), {voice: false, live: false}));
+  const entry = deviceEntry({peer});
+  assert.equal(entry.snapshotCancellation, true);
+  return {entry, peer, runtime, sent, released};
+}
+
+test('aborting a protected call stops only its own accepted invocation, never a second one or a completed one', async () => {
+  const held = new Map();
+  const {entry, sent, released, peer} = await nativeSession(({Invoke, Observe}) => Invoke
+    ? receipt(Invoke.invocation)
+    : new Promise(resolve => { held.set(Observe.invocation, resolve); }));
+  const first = new AbortController(), second = new AbortController();
+  const dismissed = entry.invoke(proposal('assess'), reviewed, {signal: first.signal});
+  const kept = entry.invoke(proposal('snapshot-context'), {lookup: 'private-query'}, {signal: second.signal});
+  await settle();
+  const [a, b] = sent.filter(m => m.Invoke).map(m => m.Invoke.invocation);
+  assert.notEqual(a, b);
+  assert.deepEqual(sent[0], {Invoke: {invocation: a, target: proposal('assess'), argument: {Json: reviewed}}});
+  assert.deepEqual([...held.keys()], [a, b]);
+  first.abort('private-fixture');
+  await assert.rejects(dismissed, {code: 'cancelled'});
+  held.get(a)(update(a, {state: 'succeeded', output: {value: 'private-late-answer'}}));
+  held.get(b)(update(b, {state: 'succeeded', output: {value: {observations: []}}}));
+  assert.deepEqual((await kept).output.value, {observations: []});
+  second.abort();
+  await settle();
+  assert.deepEqual(sent.filter(m => m.Cancel), [{Cancel: {invocation: a}}]);
+  assert.deepEqual(released, [[WORKSPACE, a], [WORKSPACE, b]]);
+  for (const id of [a, b]) {
+    await assert.rejects(peer.actions.status(id), {code: 'unknown_invocation'});
+    await assert.rejects(peer.actions.cancel(id), {code: 'unknown_invocation'});
+  }
+  assert.equal(sent.length, 5, 'two invokes, their held observations and a single cancellation');
+});
+
+test('dismissal before admission never repeats evidence on reconnect and cancels only a late acceptance here', async () => {
+  for (const fate of ['accepted', 'reconnected', 'replaced', 'terminal', 'refused', 'already-finished', 'different-id', 'left']) {
+    let deliver;
+    const {entry, peer, runtime, sent} = await nativeSession(() => new Promise(resolve => { deliver = resolve; }),
+      () => fate !== 'already-finished');
+    const controller = new AbortController();
+    const pending = entry.invoke(proposal('assess'), reviewed, {signal: controller.signal});
+    const id = sent[0].Invoke.invocation;
+    controller.abort();
+    await assert.rejects(pending, {code: 'cancelled'});
+    assert.equal(sent.length, 1, 'never cancel before acceptance');
+    if (fate === 'left') peer.workspace = 'another';
+    if (fate === 'reconnected') {
+      runtime.peer.transport = 'reconnecting';
+      runtime.peer.emit('incomplete');
+      await peer.reconnect();
+      runtime.peer.transport = 'connected';
+      runtime.peer.emit('ready');
+    }
+    if (fate === 'replaced') await peer.recover({kind: 'reauthenticate'});
+    if (fate === 'terminal') deliver(receipt(id, completed('private-late-answer')));
+    else if (fate === 'refused') deliver(receipt(id, {Rejected: {error: {code: 'refused', message: 'private-fixture'}}}));
+    else deliver(receipt(fate === 'different-id' ? 'another-client' : id));
+    await settle();
+    const same = fate === 'accepted' || fate === 'reconnected';
+    assert.deepEqual(sent.slice(1), same ? [{Cancel: {invocation: id}}] : []);
+    await assert.rejects(peer.actions.status(id), {code: 'unknown_invocation'});
+  }
+});
+
+test('stale or revoked devices cannot receive private results or cancel through a replacement session', async () => {
+  for (const change of ['person', 'workspace', 'replaced', 'disposed', 'unauthenticated', 'unadmitted', 'revoked']) {
+    let deliver;
+    const {entry, peer, runtime, sent} = await nativeSession(({Invoke}) => Invoke ? receipt(Invoke.invocation)
+      : new Promise(resolve => { deliver = resolve; }));
+    const controller = new AbortController();
+    const pending = entry.invoke(proposal('snapshot-options'), {}, {signal: controller.signal});
+    const rejected = assert.rejects(pending, {code: 'unavailable'});
+    await settle();
+    const id = sent[1].Observe.invocation;
+    if (change === 'person') peer.userPublicKey = 'another';
+    if (change === 'workspace') peer.workspace = 'another';
+    if (change === 'replaced') await peer.recover({kind: 'reauthenticate'});
+    if (change === 'disposed') await peer.dispose();
+    if (change === 'unauthenticated') runtime.peer.authenticated = false;
+    if (change === 'unadmitted') runtime.peer.admission = 'waiting';
+    if (change === 'revoked') Object.assign(runtime.peer, {errorCode: 'device-revoked', error: 'device revoked'});
+    if (change !== 'disposed') runtime.peer.emit();
+    await rejected;
+    controller.abort();
+    deliver(update(id, {state: 'succeeded', output: {value: 'private-answer'}}));
+    await assert.rejects(entry.invoke(proposal('assess'), reviewed, {signal: new AbortController().signal}), {code: 'unavailable'});
+    await settle();
+    assert.equal(sent.length, 2);
+  }
+});
+
+test('snapshot invocations have no caller-controlled id, passthrough action or public mount route', async () => {
+  const rows = [{provider: 'tilo.initiative', action: {address: proposal('assess').address}}];
+  const {entry, peer, sent} = await nativeSession(() => ({CatalogueResponse: {result: {Ok: {rows}}}}));
+  const controller = new AbortController();
+  const signal = controller.signal;
+  for (const options of [undefined, {signal, invocation: 'another-client'}, {signal, confirmation: {kind: 'confirmed'}}]) {
+    await assert.rejects(entry.invoke(proposal('assess'), reviewed, options), {code: 'unknown_action'});
+  }
+  await assert.rejects(entry.invoke(proposal('accept'), reviewed, {signal}), {code: 'unknown_action'});
+  await assert.rejects(entry.invoke(proposal('assess'), {...reviewed, extra: true}, {signal}), {code: 'invalid_request'});
+  // The browser shell accepts typed addresses too. Its ordinary calls cannot turn themselves
+  // into a private native wait or leave a retryable copy of the protected argument.
+  const forged = {invocation: 'another-client', signal, transient: true, privateWait: true};
+  await assert.rejects(peer.actions.once(proposal('assess'), reviewed, forged), {code: 'unknown_action'});
+  assert.throws(() => peer.actions.invoke(proposal('assess'), reviewed, forged), {code: 'unknown_action'});
+  await assert.rejects(peer.actions.status(forged.invocation), {code: 'unknown_invocation'});
+  controller.abort();
+  await assert.rejects(entry.invoke(proposal('assess'), reviewed, {signal}), {code: 'cancelled'});
+  assert.deepEqual(sent, []);
+  const scope = {tiloNativeHost: {device() {}}};
+  const host = attachNativeHost({peer, scope, route: {target: {app: 'tilo.initiative'}}});
+  await settle();
+  await assert.rejects(scope.tiloMount.invokeAction('proposals', 'assess', reviewed), {code: 'unknown_action'});
+  assert.equal(sent.filter(m => m.Invoke).length, 0);
+  await host.dispose();
+});
+
+test('the Swift upload shape reaches Chat through the native mount, including an image alone', async () => {
+  const blob = 'ae'.repeat(32) + '.' + 'A'.repeat(43);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP47/P/PwAH4gNKeJx3OwAAAABJRU5ErkJggg==', 'base64');
+  const app = 'so.tilo.chat';
+  const {peer, sent} = await nativeSession(({ContentPutRequest: put, Invoke: call}) => {
+    if (put) return {ContentPutResponse: {result: {Ok:
+      put.step.begin ? {begun: {upload: 1}} : put.step.append ? {appended: {written: png.length}}
+        : {finished: {content: 'tilo.content:' + blob}}}}};
+    if (!call) return {CatalogueResponse: {result: {Ok: {rows: []}}}};
+    const type = call.target.address.action === 'message_person' ? 'Direct' : 'Message';
+    return receipt(call.invocation, completed({app, kind: 'tl.' + app + '.' + type, id: 'root-conversations/k1'}));
+  });
+  let device;
+  const scope = {tiloNativeHost: {device(entry) { device = entry; }}};
+  const host = attachNativeHost({peer, scope, route: {target: {app}}});
+  const {upload} = await device.put.begin(png.length);
+  await device.put.append(upload, 0, png.toString('base64'));
+  const {content} = await device.put.finish(upload);
+  assert.deepEqual(sent.filter(m => m.ContentPutRequest).map(m => m.ContentPutRequest.step),
+    [{begin: {size: png.length}}, {append: {upload, offset: 0, bytes: png.toString('hex')}}, {finish: {upload}}]);
+  // TiloEngine.putFinish returns the bare hash. TiloFiles.put sends dimensions only for an image.
+  const image = {kind: 'image', name: 'Sketch.png', blob: content.slice('tilo.content:'.length), w: 1, h: 1};
+  const file = {kind: 'file', name: 'Plan.txt', blob: 'de'.repeat(32), size: 42};
+  for (const attached of [[image], [image, file]]) {
+    const result = await scope.tiloMount.invokeAction('chat.workspace', 'send', {
+      to: [{kind: 'agent', id: 'scout'}], text: '', attached,
+    });
+    assert.equal(result.output.value.accepted, true);
+  }
+  const imageSent = {name: image.name, content};
+  const fileSent = {name: file.name, content: 'tilo.content:' + file.blob, size: file.size};
+  assert.deepEqual(sent.filter(m => m.Invoke?.target.address.action === 'send').map(m => m.Invoke.argument.Json), [
+    {body: '', attachments: [imageSent]},
+    {body: '', attachments: [imageSent, fileSent]},
+  ]);
+  await host.dispose();
+});
+
+test('diagnostics, partial answers and mismatched status updates never reach a private caller', async () => {
+  const privateText = 'private-fixture';
+  const error = {code: privateText, message: privateText, details: {request: privateText}};
+  for (const [code, reply] of [
+    ['unavailable', id => receipt(id, {Rejected: {error}})],
+    ['unavailable', id => receipt(id, {Failed: {error}})],
+    ['unavailable', () => { throw new Error(privateText); }],
+    ['cancelled', id => receipt(id, {Cancelled: {message: privateText}})],
+    ['route_changed', id => receipt(id, {Rejected: {error: {...error, code: 'refused', message: 'Review the model and destination again.'}}})],
+    ['invalid_response', id => receipt(id, {Failed: {error: {...error, message: 'remote actions are unavailable: The model could not ground its assessment in the reviewed sources.'}}})],
+    ['unanswered', () => receipt('different-client', completed(privateText))],
+    ['unanswered', () => null],
+  ]) {
+    const {entry} = await nativeSession(({Invoke, Observe}) => Invoke
+      ? reply(Invoke.invocation) ?? receipt(Invoke.invocation)
+      : update(Observe.invocation, {invocation: 'different-client', state: 'succeeded', output: {value: privateText}}));
+    await assert.rejects(entry.invoke(proposal('assess'), reviewed, {signal: new AbortController().signal}), failure => {
+      assert.equal(failure.code, code);
+      assert.ok(![failure.stack, JSON.stringify(failure)].some(text => text.includes(privateText)));
+      return true;
+    });
+  }
 });
 
 test('httpsPost posts bodies to the host origin', async () => {

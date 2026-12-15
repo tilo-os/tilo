@@ -358,6 +358,77 @@ impl WebUiPage {
         self.window.render()
     }
 
+    /// The rendered editor and the running instance must still agree. A root,
+    /// a modal or a detail that outlived a read grant gives no document.
+    pub(crate) fn active_document(&self) -> Option<Json> {
+        let instance = &self.protocol.instance;
+        if self.window.active_form().is_some()
+            || self.window.active_ask().is_some()
+            || [Level::Root, Level::Detail].into_iter().any(|level| {
+                instance
+                    .view(level)
+                    .is_some_and(|view| view.borrow().capture_protected())
+            })
+        {
+            return None;
+        }
+        let root = self.window.target_for(Level::Root)?;
+        let targets = instance.shown_targets();
+        let target = if let Some(detail) = instance.detail_target() {
+            let shown = self.window.target_for(Level::Detail)?;
+            if shown.id != detail.id_string() || shown.ty != detail.ty || root == shown {
+                return None;
+            }
+            detail
+        } else {
+            let [base, selected] = targets.as_slice() else {
+                return None;
+            };
+            if self.window.has_detail() || base.id_string() != root.id || base.same(selected) {
+                return None;
+            }
+            selected
+        };
+        let host = instance.host()?;
+        let (_, address) = tilolang_tilo::instance::published_of(&host, target)?;
+        let (app, id) = tilolang_tilo::publish::split_published(&address)?;
+        if app != instance.app()
+            || !host.store().contains(target)
+            || !host.reads_for(host.viewer())(target)
+            || (!self.window.has_detail()
+                && !self.edits_in_place(instance.view(Level::Root)?.borrow().tree(), &address))
+        {
+            return None;
+        }
+        let title = tilolang_tilo::instance::title_of(&host, target);
+        let version = tilolang_runtime::Store::version_end(host.store(), target, true)
+            .ok()
+            .flatten()
+            .filter(|version| !version.change.is_empty() && version.resource == id);
+        Some(serde_json::json!({
+            "app": app,
+            "record": id,
+            "windowTitle": title.chars().take(120).collect::<String>(),
+            "revision": version.as_ref().map(|v| &v.change),
+            "updatedAt": version.as_ref().map(|v| &v.at)
+        }))
+    }
+
+    /// An app's 'on show' may open a resource inside its root view. Never use
+    /// a remembered selection after the editor switched or disappeared.
+    fn edits_in_place(&self, node: &tilolang_runtime::UiNode, address: &str) -> bool {
+        if node.binding.is_some()
+            && let Some((Level::Root, current)) = self.window.find_node(&node.key)
+            && let Some((id, _)) = current.binding.as_ref().and_then(wire::Binding::field)
+            && id == address
+        {
+            return true;
+        }
+        node.children
+            .iter()
+            .any(|child| self.edits_in_place(child, address))
+    }
+
     pub fn set_theme(&mut self, dark: bool) -> String {
         let theme = if dark {
             tilo_ui_base::Theme::dark()
@@ -569,19 +640,27 @@ impl WebUiPage {
                 }
             }
             "fire" => {
-                let level = self
-                    .window
-                    .find_node(key)
-                    .map_or(Level::Root, |(lvl, _)| lvl);
-                let payload = match val_json {
-                    Some(Json::Array(items)) => Some(json_array_to_wire(items)),
-                    Some(Json::Number(n)) => n
-                        .as_i64()
-                        .map(WireVal::Int)
-                        .or_else(|| n.as_f64().map(WireVal::Float)),
-                    Some(Json::Bool(b)) => Some(WireVal::Bool(*b)),
-                    Some(Json::String(s)) => Some(parse_wire_str(s)),
-                    _ => val.map(parse_wire_str),
+                let (level, key, payload) = if ev == "select"
+                    && let Some(tree) = val
+                    && let Some((level, item)) = self.window.tree_selection(tree, key)
+                {
+                    (level, tree, Some(item))
+                } else {
+                    let level = self
+                        .window
+                        .find_node(key)
+                        .map_or(Level::Root, |(lvl, _)| lvl);
+                    let payload = match val_json {
+                        Some(Json::Array(items)) => Some(json_array_to_wire(items)),
+                        Some(Json::Number(n)) => n
+                            .as_i64()
+                            .map(WireVal::Int)
+                            .or_else(|| n.as_f64().map(WireVal::Float)),
+                        Some(Json::Bool(b)) => Some(WireVal::Bool(*b)),
+                        Some(Json::String(s)) => Some(parse_wire_str(s)),
+                        _ => val.map(parse_wire_str),
+                    };
+                    (level, key, payload)
                 };
                 self.window.close_menus();
                 self.window.clear_notices();
@@ -1146,6 +1225,12 @@ view channel(c: TextChannel) {
         assert_eq!(opened["ok"], true, "open failed: {opened}");
         let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
         let initial_body = opened["body"].as_str().unwrap_or("");
+        let active = || {
+            let state: Json = serde_json::from_str(&crate::web_active_document(handle)).unwrap();
+            assert_eq!(state["ok"], true);
+            state["document"].clone()
+        };
+        assert!(active().is_null());
         let extract_key = |html: &str, needle: &str| -> String {
             let marker = "data-k=\"";
             let pos = html
@@ -1234,6 +1319,10 @@ view channel(c: TextChannel) {
             detail_body.contains("data-record=\"root-conv0001/ch-daemon9\""),
             "composer scoped to daemon channel ID: {detail_body}"
         );
+        let detail = active();
+        assert_eq!(detail["app"], "so.tilo.mini_chat");
+        assert_eq!(detail["record"], "root-conv0001/ch-daemon9");
+        assert_eq!(detail["windowTitle"], "design");
 
         // 4. Immediately type and press Send without reselecting or reloading.
         let input_pos = detail_body.find("<input").expect("composer input rendered");
@@ -1278,6 +1367,18 @@ view channel(c: TextChannel) {
             sent_pressed[0]["resource"], "tl:so.tilo.mini_chat:root-conv0001/ch-daemon9",
             "first send must target the daemon-returned channel ID: {sent_pressed:?}"
         );
+        let _ = crate::web_act(handle, r#"{"kind":"back"}"#);
+        assert!(active().is_null());
+        let _ = crate::web_act(
+            handle,
+            r#"{"kind":"open","open":"root-conv0001/ch-daemon9"}"#,
+        );
+        assert_eq!(active()["record"], detail["record"]);
+        let _ = crate::web_hydrate(
+            handle,
+            r#"{"forget":["all/tl.so.tilo.mini_chat.TextChannel/ch-daemon9~0"]}"#,
+        );
+        assert!(active().is_null());
         assert!(crate::web_close_app(handle));
     }
 }

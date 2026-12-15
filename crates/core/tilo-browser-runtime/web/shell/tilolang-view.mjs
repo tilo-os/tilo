@@ -501,6 +501,9 @@ export function mountTilolangApp({
   onSplitOpen = null,
   onNoticesChanged = null,
   voiceController = null,
+  // An embedded editor is scoped to one package, without the shell's platform
+  // readings. The renderer alone reports which detail it is actually showing.
+  documentView = null,
 }) {
   const doc = container.ownerDocument;
   let disposed = false;
@@ -523,9 +526,20 @@ export function mountTilolangApp({
   let hydratePromise = null;
   let lastRenderedHtml = '';
   let navEpoch = 0;
+  let documentReady = false, initialized = false;
   const provisionalMap = new Map();
   const failedProvisionals = new Set();
   const attachedCallTiles = new WeakSet();
+
+  function reportDocument() {
+    if (!documentView || !initialized || !documentReady || disposed || handle == null) return;
+    let current = null;
+    try {
+      const result = JSON.parse(engine.mod.web_active_document(handle));
+      if (result.ok && result.document?.app === resolvedAppId) current = result.document;
+    } catch { /* A renderer that cannot attest this view offers no document. */ }
+    documentView.changed(current);
+  }
 
   function activeRecordControl() {
     return surface.querySelector('textarea[data-record], input[data-record]');
@@ -560,6 +574,10 @@ export function mountTilolangApp({
   }
 
   function renderError(title, detail) {
+    if (documentView) {
+      documentView.failed();
+      return;
+    }
     host.innerHTML = '';
     const wrap = doc.createElement('div');
     wrap.className = 'w-empty';
@@ -624,6 +642,10 @@ export function mountTilolangApp({
 
   function scheduleHydrate(delayMs = 120) {
     if (disposed) return;
+    if (documentView) {
+      documentReady = false;
+      documentView.changed(null);
+    }
     clearTimeout(hydrateDebounceTimer);
     hydrateDebounceTimer = setTimeout(() => {
       if (!disposed) void hydrateFromWorkspace();
@@ -1126,7 +1148,7 @@ export function mountTilolangApp({
           hydratedDocKeys,
         });
         if (disposed) return;
-        if (typeof engine.mod.web_set_reading === 'function') {
+        if (!documentView && typeof engine.mod.web_set_reading === 'function') {
           await hydratePlatformReadings({
             engine,
             handle,
@@ -1140,6 +1162,7 @@ export function mountTilolangApp({
         if (disposed) return;
         if (byId.size === 0 && forget.length === 0) {
           commit();
+          documentView?.changed(null);
           return;
         }
         const docsPairs = [...byId.values()].map(rec => [rec.id, rec.document]);
@@ -1152,6 +1175,7 @@ export function mountTilolangApp({
           console.warn(`tilolang-web web_hydrate ${appDir} refused:`, res.message || res.error);
         } else {
           commit();
+          documentReady = Boolean(documentView && byId.size && !hydrateQueued);
           if (typeof res.body === 'string') {
             applyWebBody(res.body);
           }
@@ -1226,6 +1250,7 @@ export function mountTilolangApp({
     if (typeof html !== 'string') return;
     if (html === lastRenderedHtml && surface.childNodes.length > 0) {
       positionOpenMenus();
+      reportDocument();
       return;
     }
     const wasEmpty = surface.childNodes.length === 0;
@@ -1266,6 +1291,7 @@ export function mountTilolangApp({
       if (selectSectionNow(sec)) pendingSection = '';
     }
     onNoticesChanged?.();
+    reportDocument();
   }
 
   function sendWebCmd(cmd, {debounceForward = false} = {}) {
@@ -1274,8 +1300,13 @@ export function mountTilolangApp({
       const beforeRecord = activeRecordControl()?.dataset?.record ?? '';
       const res = JSON.parse(engine.mod.web_act(handle, JSON.stringify(cmd)));
       if (res.ok) {
-        if (typeof res.body === 'string') applyWebBody(res.body);
         const pressed = Array.isArray(res.pressed) ? res.pressed : [];
+        if (documentView && pressed.length) {
+          // A provisional resource has no stable workspace identity yet.
+          documentReady = false;
+          documentView.changed(null);
+        }
+        if (typeof res.body === 'string') applyWebBody(res.body);
         const createsAndOpens = pressed.some(p => p && !p.call_id && p.opens);
         const afterRecord = activeRecordControl()?.dataset?.record ?? '';
         if (
@@ -2173,7 +2204,7 @@ export function mountTilolangApp({
       engine = await loadTilolangEngine();
       if (disposed) return;
       const slug = appDir.replace(/^apps\/tl\//, '').replace(/\/.*$/, '');
-      const wantsExtraEmbeds = slug === 'assistant' || slug === 'chat';
+      const wantsExtraEmbeds = !documentView && (slug === 'assistant' || slug === 'chat');
       if (typeof engine.ensureAppFiles === 'function') {
         await engine.ensureAppFiles(appDir);
         if (wantsExtraEmbeds) {
@@ -2221,8 +2252,12 @@ export function mountTilolangApp({
       }
       handle = opened.handle;
       resolvedAppId = opened.app?.app || resolvedAppId || appDir;
+      if (documentView && opened.app?.app !== appId) {
+        documentView.failed();
+        return;
+      }
       watchedApps = new Set([resolvedAppId]);
-      for (const pkg of opened.packages ?? []) {
+      for (const pkg of documentView ? [] : (opened.packages ?? [])) {
         if (pkg?.app) watchedApps.add(pkg.app);
       }
       if (wantsExtraEmbeds) {
@@ -2241,6 +2276,22 @@ export function mountTilolangApp({
 
       // Hydrate immediately with live workspace CRDT documents (app + all `use`d deps)
       await hydrateFromWorkspace();
+      if (disposed) return;
+      if (documentView?.record) {
+        // Opening a supplied record is a view transition. Never forward
+        // side effects, or silently display a different record on refusal.
+        const result = JSON.parse(engine.mod.web_act(handle,
+          JSON.stringify({kind: 'open', open: documentView.record})));
+        const detail = JSON.parse(engine.mod.web_active_document(handle))?.document;
+        if (!documentReady || !result.ok || result.pressed?.length || typeof result.body !== 'string' ||
+            detail?.app !== appId || detail?.record !== documentView.record) {
+          documentView.failed();
+          return;
+        }
+        applyWebBody(result.body);
+      }
+      initialized = true;
+      reportDocument();
 
       // Re-hydrate live whenever the Agent, another member, or workspace governance/access changes
       if (client && !unsubChanges) {

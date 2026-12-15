@@ -37,6 +37,7 @@ import {currentIdentity, fitDisplayName, IdentityError} from './identity.mjs';
 import {isInvitedServer, siteServer, STALE_SITE_SERVER, staleSiteServer, staleSiteServerReport} from './site-host.mjs';
 import {deviceLabel, deviceCodeOf} from './pairing.mjs';
 import {deviceRemoved, snapshotRevoked} from './session-refusal.mjs';
+import {releaseWhen, snapshotField} from './native-actions.mjs';
 import {transportOrigin, webTransportGuard} from './webtransport-guard.mjs';
 
 webTransportGuard();
@@ -1200,6 +1201,8 @@ async function connect({
   function createActions() {
     const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
     const entries = new Map();
+    const session = peer;
+    const retired = typeof session.releaseAction === 'function' ? new AbortController() : null;
     let correlation = 0;
     class ActionsError extends Error {
       constructor(code, message) { super(message); this.name = 'ActionsError'; this.code = code; }
@@ -1215,7 +1218,9 @@ async function connect({
     /** Ask the workspace's host `message` (a `RemoteActionMessage`) and answer what it said. */
     async function ask(message) {
       try {
-        return JSON.parse(await peer.actionMessage(workspace, userPublicKey, JSON.stringify(message)));
+        const response = peer.actionMessage(workspace, userPublicKey, JSON.stringify(message));
+        message = null; // A wait for admission needs no copy of the input.
+        return JSON.parse(await response);
       } catch (error) {
         throw new ActionsError('unavailable', String(error?.message ?? error));
       }
@@ -1317,13 +1322,18 @@ async function connect({
     }
 
     /** `target` as it travels: `{provider, address: {resource, action}}` copied from a catalogue row. */
-    function wireTarget(target) {
+    function wireTarget(target, transient = false) {
       const resource = target?.address?.resource;
       const recordsOwn = resource === '' && String(target?.provider).startsWith('record:');
       if (!target?.provider || !(resource || recordsOwn) || !target?.address?.action) {
         throw new TypeError('target is {provider, address: {resource, action}} copied from a catalogue row');
       }
-      return {provider: target.provider, address: {resource: target.address.resource, action: target.address.action}};
+      const wired = {provider: target.provider, address: {resource, action: target.address.action}};
+      const privateProposal = snapshotField(wired) !== undefined;
+      if (privateProposal !== transient) {
+        throw new ActionsError('unknown_action', 'no such action is offered');
+      }
+      return wired;
     }
 
     /** Run one action; `target` is `{provider, address: {resource, action}}` from a catalogue row. */
@@ -1346,15 +1356,35 @@ async function connect({
      * and still runs is followed with `observe`; a caller that must not run it twice names the
      * `invocation` itself and asks again under the same id.
      */
-    async function once(target, argument, {confirmation = null, invocation} = {}) {
-      const id = invocation ?? globalThis.crypto.randomUUID();
-      const confirmed = wireConfirmation(confirmation);
-      const answer = await ask({Invoke: {invocation: id, target: wireTarget(target), argument: invokeArgument(argument),
+    async function once(target, argument, options) {
+      const until = releaseWhen(options);
+      const wired = wireTarget(target, Boolean(until));
+      if (until && (!retired || retired.signal.aborted || session !== peer)) {
+        throw new ActionsError('unavailable', 'the session is closed');
+      }
+      const id = until || options?.invocation == null ? globalThis.crypto.randomUUID() : options.invocation;
+      const confirmed = until ? undefined : wireConfirmation(options?.confirmation);
+      const sent = ask({Invoke: {invocation: id, target: wired, argument: invokeArgument(argument),
         ...(confirmed ? {confirmation: confirmed} : {})}});
-      const receipt = answer.Receipt;
+      argument = null;
+      if (until) releaseAfter(id, sent, until);
+      const receipt = (await sent).Receipt;
+      if (until && receipt?.invocation !== id) throw new ActionsError('unanswered', 'the host did not answer this invocation');
       if (!receipt) throw new ActionsError('unavailable', 'the host did not answer');
       if (receipt.status?.Rejected) throw failure(receipt.status.Rejected.error);
       return {invocation: id, ...(receiptState(receipt.status) ?? {state: 'unknown'})};
+    }
+
+    // Only an accepted, fresh invocation belongs to this wait. Dismissal can precede the
+    // receipt. Release the session's copy even then, and never cancel via a replacement peer.
+    function releaseAfter(id, sent, until) {
+      const accepted = sent.then(({Receipt}) => Receipt?.invocation === id && Receipt.status === 'Accepted');
+      void Promise.all([accepted, until]).then(([running, canCancel]) => {
+        if (!running || session !== peer || retired.signal.aborted) return;
+        if (session.releaseAction(workspace, id) && canCancel?.()) {
+          return ask({Cancel: {invocation: id}});
+        }
+      }).catch(() => {}); // The caller left. Never log a private answer or retry the request.
     }
 
     const observeReq = (id, waitMs = 0) => {
@@ -1363,8 +1393,12 @@ async function connect({
     };
 
     /** What became of an invocation the host accepted, asked of the host and kept nowhere here. */
-    async function observe(id, {waitMs = 0} = {}) {
-      const update = (await ask(observeReq(id, waitMs))).Update?.state?.update;
+    async function observe(id, {waitMs = 0, strict = false} = {}) {
+      const result = (await ask(observeReq(id, waitMs))).Update;
+      const update = result?.state?.update;
+      if (strict && (result?.invocation !== id || update?.invocation !== id)) {
+        throw new ActionsError('unanswered', 'the host did not answer this invocation');
+      }
       return {invocation: id, ...((update ? stateOf(update) : null) ?? {state: 'unknown'})};
     }
 
@@ -1513,6 +1547,7 @@ async function connect({
       catalogue,
       invoke,
       once,
+      retired: retired?.signal,
       observe,
       read,
       listResources,
@@ -1523,7 +1558,7 @@ async function connect({
       put,
       link,
       contentGet,
-      dispose() { entries.clear(); },
+      dispose() { retired?.abort(); entries.clear(); },
     };
   }
 

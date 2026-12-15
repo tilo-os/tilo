@@ -11,15 +11,102 @@
 // its device itself (`deviceLabel` in `pairing.mjs`). A browser has none, so in a browser nothing
 // is handed to anyone and the entry hands off to the server-rendered `/w/<workspace>` page as
 // usual.
-import {followRefusal} from './session-refusal.mjs';
-import {settledAction} from './native-actions.mjs';
+import {followRefusal, snapshotRevoked} from './session-refusal.mjs';
+import {ACTION_TIMEOUT_MS, settledAction, snapshotField} from './native-actions.mjs';
 import {nativeAgentAction} from './native-agents.mjs';
 import {nativeChatAction, nativeChatRows} from './native-chat.mjs';
 import {nativeTaskAction} from './native-tasks.mjs';
 
+// Only the private device entry may start these calls. A mounted document cannot supply a
+// request to cancel, nor can it opt in through the page's general invokeAction entry.
+const snapshotReasons = new Map([
+  ['Review the model and destination again.', 'route_changed'],
+  ['Review the sources again.', 'sources_changed'],
+  ['The selected model cannot read images. Remove the image or choose a model with vision.', 'vision_unavailable'],
+  ['Review the image again. It must be a valid JPEG within the image limits.', 'invalid_image'],
+  ['The assistant has too little budget left for this assessment.', 'budget'],
+  ['The assessment was cancelled.', 'cancelled'],
+  ['The model could not ground its assessment in the reviewed sources.', 'invalid_response'],
+  ['The model did not return a valid assessment.', 'invalid_response'],
+]);
+const snapshotCodes = new Set(['refused', 'unavailable', 'remote_actions_unavailable', 'unknown_action',
+  'not_permitted', 'signature_required', 'key_revoked', 'stale_revision', 'invalid_request', 'invalid_arguments',
+  'unanswered', ...snapshotReasons.values()]);
+
+// Refusals can arrive as an immediate rejection or a later failed update. Only fixed codes
+// cross into Swift. A provider's diagnostics (including details and cancellation text) may
+// quote any part of the evidence or the answer.
+function snapshotError(error) {
+  const reason = typeof error?.message === 'string'
+    ? error.message.replace(/^(?:remote actions are unavailable|invalid request|refused): /, '') : '';
+  const code = snapshotReasons.get(reason) ?? (snapshotCodes.has(error?.code) ? error.code : 'unavailable');
+  return Object.assign(new Error('The private assessment was not completed.'), {code});
+}
+
+async function snapshotAction(peer, entry, target, argument, options) {
+  const action = target.address?.action;
+  const field = snapshotField(target);
+  const signal = options?.signal;
+  const retired = entry?.actions.retired;
+  if (!retired || field === undefined ||
+      !(signal instanceof AbortSignal) || Object.keys(options).some(key => key !== 'signal')) {
+    throw snapshotError({code: 'unknown_action'});
+  }
+  const keys = Object.keys(argument ?? {});
+  if (field ? keys.length !== 1 || keys[0] !== field || typeof argument[field] !== 'string' : keys.length) {
+    throw snapshotError({code: 'invalid_request'});
+  }
+  const here = () => {
+    const status = peer.getSnapshot?.();
+    return entry.person && entry.workspace && entry.person === peer.userPublicKey && entry.workspace === peer.workspace &&
+      entry.actions === peer.actions && !retired.aborted && status?.phase === 'ready' &&
+      status.health?.transport?.authenticated === true && status.health.admission?.phase === 'ready' &&
+      !snapshotRevoked(status) && !connectionCut(status);
+  };
+  if (!here()) throw snapshotError({code: 'unavailable'});
+  if (signal.aborted) throw snapshotError({code: 'cancelled'});
+  let finish, reason;
+  const stopped = new Promise(resolve => { finish = resolve; });
+  const stop = code => { if (reason === undefined) { reason = code; finish(code); } };
+  const cancel = () => stop('cancelled');
+  const leave = () => stop('unavailable');
+  const unsubscribe = peer.onStatus(() => { if (!here()) leave(); });
+  signal.addEventListener('abort', cancel, {once: true});
+  retired.addEventListener('abort', leave, {once: true});
+  const timer = setTimeout(() => stop('unanswered'), ACTION_TIMEOUT_MS);
+  try {
+    // Dismiss immediately, including while waiting for admission. The transport can stop
+    // the accepted invocation when its receipt arrives, even after this wait has ended.
+    const current = () => reason === undefined && here();
+    const until = stopped.then(code => (code === 'cancelled' || code === 'unanswered') ? here : null);
+    const request = {provider: 'tilo.initiative', address: {resource: 'proposals', action}};
+    const reply = await Promise.race([
+      settledAction(peer, request, field ? {[field]: argument[field]} : {}, null, {current, until}),
+      stopped,
+    ]).catch(error => { throw snapshotError(reason ? {code: reason} : error); });
+    if (!current()) throw snapshotError({code: reason ?? 'unavailable'});
+    if (reply.state === 'failed') throw snapshotError(reply.error);
+    if (reply.state === 'cancelled') throw snapshotError({code: 'cancelled'});
+    if (reply.state !== 'succeeded') {
+      stop('unanswered');
+      throw snapshotError({code: 'unanswered'});
+    }
+    return {invocation: reply.invocation, state: reply.state, output: {value: reply.output?.value}};
+  } finally {
+    stop(null);
+    clearTimeout(timer);
+    unsubscribe();
+    signal.removeEventListener('abort', cancel);
+    retired.removeEventListener('abort', leave);
+  }
+}
+
 // The native client has two entry points. Both use the admitted peer. Only
 // an unrecognized address falls through. Never retry a refused operation.
-async function nativeInvocation(peer, target, argument, options) {
+async function nativeInvocation(peer, target, argument, options, entry) {
+  if (snapshotField(target) !== undefined || (target?.provider === 'tilo.initiative' && options?.signal)) {
+    return snapshotAction(peer, entry, target, argument, options);
+  }
   const person = peer.userPublicKey;
   const workspace = peer.workspace;
   const check = () => {
@@ -55,6 +142,8 @@ export function nativeHostPresent(host = globalThis.tiloNativeHost) {
  *   host said of it, `{invocation, state, output?, error?}`. Nothing of the call is kept in the
  *   page: an argument may be what the person typed into a protected field.
  * - `status(invocation)`: what became of one the host accepted and still runs (long-polled).
+ * - `snapshotCancellation`: this entry can follow protected proposals with a private
+ *   `AbortSignal` passed to `invoke`. Only the entry chooses the invocation id.
  * - `ownWorkspace()`: the person's own workspace on this host, made the first time it is asked
  *   for, with this device in it: `{id, name, origin}`.
  * - `changed({of, after, waitMs})`: which of the documents `of` names changed in the workspace
@@ -66,13 +155,15 @@ export function nativeHostPresent(host = globalThis.tiloNativeHost) {
 export function deviceEntry({peer, ownWorkspace}, pace = {}) {
   const actions = peer?.actions;
   if (!actions || typeof actions.once !== 'function') return null;
+  const entry = {actions, person: peer.userPublicKey ?? null, workspace: peer.workspace ?? null};
   const follow = typeof actions.changes === 'function' && typeof actions.landed === 'function'
     ? following(actions, pace) : null;
   return Object.freeze({
-    person: peer.userPublicKey ?? null,
-    workspace: peer.workspace ?? null,
+    person: entry.person,
+    workspace: entry.workspace,
+    snapshotCancellation: Boolean(actions.retired),
     catalogue: query => actions.catalogue(query),
-    invoke: (target, argument, options) => nativeInvocation(peer, target, argument, options),
+    invoke: (target, argument, options) => nativeInvocation(peer, target, argument, options, entry),
     status: invocation => actions.observe(invocation, {waitMs: 10_000}),
     ownWorkspace: () => {
       if (typeof ownWorkspace !== 'function') throw new Error('unknown_action: This page cannot ask for the person\'s own workspace');
@@ -165,12 +256,12 @@ function following(actions, {holdMs = HOLD_MS, settleMs = SETTLE_MS} = {}) {
  * Hand this page's device entry to the native host in the document, when one does.
  * Answers whether one took it. Nothing is put where another script finds it.
  */
-export function handToNativeHost({peer, ownWorkspace}, host = globalThis.tiloNativeHost) {
+export function handToNativeHost({peer, ownWorkspace, openLive}, host = globalThis.tiloNativeHost) {
   if (!nativeHostPresent(host)) return false;
   const entry = deviceEntry({peer, ownWorkspace});
   if (!entry) return false;
   try {
-    host.device(entry);
+    host.device(openLive ? Object.freeze({...entry, openLive}) : entry);
   } catch (error) {
     console.warn('the native host did not take this device\'s entry', error);
     return false;
@@ -207,7 +298,15 @@ export function attachNativeHost({
   host = scope?.tiloNativeHost,
 } = {}) {
   if (!peer || !nativeHostPresent(host)) return null;
-  handToNativeHost({peer, ownWorkspace}, host);
+  const editors = new AbortController();
+  const {actions, userPublicKey: person, workspace} = peer;
+  // Only the native document-start bridge receives this function. A script
+  // calling the page's public action shim cannot obtain a workspace client.
+  const openLive = async (element, what) => {
+    const {openNativeEditor} = await import('./shell/native-editor.mjs');
+    return openNativeEditor({element, what, peer, person, workspace, actions, signal: editors.signal});
+  };
+  handToNativeHost({peer, ownWorkspace, openLive}, host);
   const root = document?.documentElement?.dataset;
   const defaultApp = route?.target?.app ?? null;
   const defaultProvider = defaultApp ? `record:${defaultApp}:` : (peer.workspace ? `workspace:${peer.workspace}` : null);
@@ -228,6 +327,8 @@ export function attachNativeHost({
   void refreshCatalogue();
 
   const updateConnection = snapshot => {
+    if (connectionCut(snapshot) || snapshotRevoked(snapshot) || actions !== peer.actions ||
+        person !== peer.userPublicKey || workspace !== peer.workspace) editors.abort();
     if (!root) return;
     if (connectionCut(snapshot)) root.connection = 'offline';
     else delete root.connection;
@@ -252,6 +353,7 @@ export function attachNativeHost({
   }
   let mount;
   const dispose = async () => {
+    editors.abort();
     unsubscribeStatus();
     stopRefusal();
     if (scope.tiloMount === mount) delete scope.tiloMount;

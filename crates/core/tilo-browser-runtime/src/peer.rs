@@ -2376,50 +2376,61 @@ impl WasmPeer {
         &self,
         workspace: &str,
         person: &str,
-        message: &str,
+        message: String,
     ) -> Result<String, JsError> {
+        use tilo_actions::remote::RemoteActionMessage as Msg;
+        self.revocation.ensure_active().map_err(js_error)?;
         let number = workspace_id(workspace)?;
         let api = crate::peer_sync::actions_of(self.id, number)
             .ok_or_else(|| js_error("this page holds no session with a host"))?;
         let caller =
             tilo_actions::remote::Caller::local_person(person.to_owned()).in_workspace(workspace);
-        if let Ok(decoded) =
-            serde_json::from_str::<tilo_actions::remote::RemoteActionMessage>(message)
-        {
-            use tilo_actions::remote::RemoteActionMessage as Msg;
-            let reply = match decoded {
-                Msg::ContentPutRequest { correlation, step } => Some(Msg::ContentPutResponse {
-                    correlation,
-                    result: api
-                        .put_step(step)
-                        .await
-                        .ok_or_else(|| js_error("the answer was abandoned"))?,
-                }),
-                Msg::ContentLinkRequest { correlation, link } => Some(Msg::ContentLinkResponse {
-                    correlation,
-                    result: api
-                        .content_link(link)
-                        .await
-                        .ok_or_else(|| js_error("the answer was abandoned"))?,
-                }),
-                Msg::ResourceRead {
-                    correlation, read, ..
-                } => Some(Msg::ResourceReading {
-                    correlation,
-                    result: api
-                        .read_record(read)
-                        .await
-                        .ok_or_else(|| js_error("the answer was abandoned"))?,
-                }),
-                _ => None,
-            };
-            if let Some(answer) = reply {
-                return serde_json::to_string(&answer).map_err(js_error);
+        // Only the request goes to the session. A wait for admission must not also keep
+        // the page's encoded copy of a protected argument.
+        let decoded = serde_json::from_str::<Msg>(&message).map_err(js_error)?;
+        drop(message);
+        let reply = match decoded {
+            Msg::ContentPutRequest { correlation, step } => Msg::ContentPutResponse {
+                correlation,
+                result: api
+                    .put_step(step)
+                    .await
+                    .ok_or_else(|| js_error("the answer was abandoned"))?,
+            },
+            Msg::ContentLinkRequest { correlation, link } => Msg::ContentLinkResponse {
+                correlation,
+                result: api
+                    .content_link(link)
+                    .await
+                    .ok_or_else(|| js_error("the answer was abandoned"))?,
+            },
+            Msg::ResourceRead {
+                correlation, read, ..
+            } => Msg::ResourceReading {
+                correlation,
+                result: api
+                    .read_record(read)
+                    .await
+                    .ok_or_else(|| js_error("the answer was abandoned"))?,
+            },
+            request => {
+                return tilo_session_actions::ask_decoded(&api, &caller, request)
+                    .await
+                    .map_err(js_error);
             }
-        }
-        tilo_session_actions::ask(&api, &caller, message)
-            .await
-            .map_err(js_error)
+        };
+        serde_json::to_string(&reply).map_err(js_error)
+    }
+
+    /// Release a private invocation's local answer. This sends nothing. The caller of
+    /// `actionMessage` may still need to cancel the work if it was accepted and remains active.
+    #[wasm_bindgen(js_name = releaseAction)]
+    #[must_use]
+    pub fn release_action(&self, workspace: &str, invocation: &str) -> bool {
+        let (Ok(number), Ok(id)) = (workspace_id(workspace), invocation.parse()) else {
+            return false;
+        };
+        crate::peer_sync::actions_of(self.id, number).is_some_and(|api| api.release_invocation(id))
     }
 
     /// Moderate one of the workspace's calls as `person`: `arguments` is the JSON the

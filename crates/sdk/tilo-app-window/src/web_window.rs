@@ -163,6 +163,18 @@ impl WebWindow {
         }
     }
 
+    /// Resolve a tree's own selection event against its current row. A row
+    /// removed or replaced since the last render cannot supply an arbitrary ID.
+    #[must_use]
+    pub fn tree_selection(&self, tree_key: &str, row_key: &str) -> Option<(Level, WireVal)> {
+        let (level, tree) = self.find_node(tree_key)?;
+        let row = match self.rows.get(&(level, tree.key.clone())) {
+            Some(rows) => rows.iter().find_map(|row| row.find(row_key))?,
+            None => tree.find(row_key)?,
+        };
+        tree_choice(tree, row).map(|item| (level, WireVal::Ref(item.clone())))
+    }
+
     /// Apply one protocol message from the app instance.
     #[allow(
         clippy::too_many_lines,
@@ -491,7 +503,7 @@ impl WebWindow {
                     return;
                 }
             }
-            self.render_part_component(level, name, node, out);
+            self.render_part_component(level, name, node, None, out);
             return;
         }
 
@@ -708,7 +720,14 @@ impl WebWindow {
         clippy::too_many_lines,
         reason = "renders part-only components that stand inside parent part slots"
     )]
-    fn render_part_component(&self, level: Level, name: &str, node: &Node, out: &mut String) {
+    fn render_part_component(
+        &self,
+        level: Level,
+        name: &str,
+        node: &Node,
+        tree: Option<&Node>,
+        out: &mut String,
+    ) {
         match name {
             "NavSection" => {
                 out.push_str("<div class=\"w-nav-section\"");
@@ -1016,7 +1035,11 @@ impl WebWindow {
             }
             "TreeViewNode" => {
                 let label = node.props.get("label").and_then(wire_text).unwrap_or("");
-                let selected = node
+                let choice = tree.and_then(|tree| tree_choice(tree, node).map(|item| (tree, item)));
+                let selected = choice.is_some_and(|(tree, item)| {
+                    matches!(tree.props.get("selection"), Some(WireVal::List(items))
+                        if items.iter().any(|value| matches!(value, WireVal::Ref(r) if r == item)))
+                }) || node
                     .props
                     .get("selected")
                     .and_then(wire_bool)
@@ -1064,6 +1087,12 @@ impl WebWindow {
                 let navigates = node.props.get("navigates").and_then(wire_bool);
                 if node.events.contains_key("activate") {
                     write_node_event(node, None, "activate", out);
+                } else if let Some((tree, _)) = choice {
+                    let _ = write!(
+                        out,
+                        r#" data-a="fire" data-ev="select" data-ev-val="{}""#,
+                        escape(&tree.key)
+                    );
                 } else if navigates != Some(false) {
                     write_node_event(node, catalogue().get("TreeViewNode"), "activate", out);
                 }
@@ -1355,6 +1384,27 @@ struct WebNodeHost<'a> {
 }
 
 impl WebNodeHost<'_> {
+    fn render_child(&self, node: &Node, out: &mut String) {
+        if component_name(&self.node.kind) == Some("TreeView") && node.kind == "fragment" {
+            // A virtual row's loop key belongs to a transparent fragment.
+            for child in &node.children {
+                self.render_child(child, out);
+            }
+        } else if component_name(&self.node.kind) == Some("TreeView")
+            && component_name(&node.kind) == Some("TreeViewNode")
+        {
+            self.window.render_part_component(
+                self.level,
+                "TreeViewNode",
+                node,
+                Some(self.node),
+                out,
+            );
+        } else {
+            self.window.render_node(self.level, node, out);
+        }
+    }
+
     fn part_children(&self, part: &str) -> Vec<&Node> {
         let mut named: Vec<&Node> = Vec::new();
         for child in &self.node.children {
@@ -1399,7 +1449,7 @@ impl WebHost for WebNodeHost<'_> {
             return;
         }
         for child in self.part_children(part) {
-            self.window.render_node(self.level, child, out);
+            self.render_child(child, out);
         }
     }
 
@@ -1432,7 +1482,7 @@ impl WebHost for WebNodeHost<'_> {
     fn render_rows(&mut self, _part: &str, out: &mut String) {
         if let Some(rows) = self.window.rows.get(&(self.level, self.node.key.clone())) {
             for row in rows {
-                self.window.render_node(self.level, row, out);
+                self.render_child(row, out);
             }
         } else {
             self.render_default_children(out);
@@ -1781,6 +1831,25 @@ fn collect_virtual_lists(node: &Node, level: Level, out: &mut Vec<(Level, String
     }
 }
 
+/// Some trees display their own page beside a selection. Respect the row's
+/// navigates=false and fire the parent tree's typed select instead of Open.
+fn tree_choice<'a>(
+    tree: &Node,
+    row: &'a Node,
+) -> Option<&'a tilo_render_protocol::patch::ResourceRef> {
+    if component_name(&tree.kind) == Some("TreeView")
+        && tree.events.contains_key("select")
+        && component_name(&row.kind) == Some("TreeViewNode")
+        && row.props.get("navigates").and_then(wire_bool) == Some(false)
+        && row.props.get("removed").and_then(wire_bool) != Some(true)
+        && let Some(WireVal::Ref(item)) = row.props.get("item")
+    {
+        Some(item)
+    } else {
+        None
+    }
+}
+
 fn presented_id<'a>(node: &'a Node, desc: Option<&Description>) -> Option<&'a str> {
     let prop_name = desc
         .and_then(|d| d.semantics.presents.as_deref())
@@ -2070,6 +2139,55 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tree_in_place_reports_the_current_typed_selection_without_opening_a_second_page() {
+        use tilo_render_protocol::patch::{Event, ResourceRef};
+
+        let mut window = WebWindow::new((1280, 800), Theme::light());
+        let mut tree = Node::empty("ui.TreeView", "outline");
+        tree.events.insert("select".into(), Event::default());
+        let item = ResourceRef {
+            id: "book/note-b".into(),
+            ty: "Note".into(),
+        };
+        tree.props.insert(
+            "selection".into(),
+            WireVal::List(vec![WireVal::Ref(item.clone())]),
+        );
+        let mut row = Node::empty("ui.TreeViewNode", "second");
+        row.props.insert("label".into(), WireVal::text("Map"));
+        row.props.insert("item".into(), WireVal::Ref(item.clone()));
+        row.props.insert("navigates".into(), WireVal::Bool(false));
+        window.apply(ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: "book".into(),
+                ty: "Notebook".into(),
+            },
+            tree,
+            front: None,
+            capture_protected: false,
+        });
+        let keys = (Level::Root, "outline".to_owned());
+        let mut fragment = Node::empty("fragment", "loop/item");
+        fragment.children.push(row);
+        window.rows.insert(keys.clone(), vec![fragment]);
+        let html = window.render();
+        assert!(
+            html.contains(r#"data-ev="select" data-ev-val="outline""#),
+            "{html}"
+        );
+        assert!(html.contains(r#"aria-selected="true""#));
+        assert!(!html.contains("data-open"));
+        assert_eq!(
+            window.tree_selection("outline", "second"),
+            Some((Level::Root, WireVal::Ref(item)))
+        );
+        assert!(window.tree_selection("other", "second").is_none());
+        window.rows.remove(&keys);
+        assert!(window.tree_selection("outline", "second").is_none());
+    }
 
     #[test]
     fn switching_notes_does_not_render_the_previous_title_while_waiting_for_values() {

@@ -6,11 +6,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {launch, serve} from '../../../../../tools/web/chrome.mjs';
 
-async function fixture(t, engineModule) {
+async function fixture(t, engineModule, files = {}) {
   const root = mkdtempSync(join(tmpdir(), 'tilo-forward-'));
   mkdirSync(join(root, 'tilolang-web'));
   writeFileSync(join(root, 'index.html'), '<!doctype html><body></body>');
-  writeFileSync(join(root, 'tilolang-web/apps.json'), '{}');
+  writeFileSync(join(root, 'tilolang-web/apps.json'), JSON.stringify(files));
   writeFileSync(join(root, 'tilolang-web/tilolang_web.js'), engineModule ?? `
     export default function init() {}
     export function web_open_app() {
@@ -39,6 +39,88 @@ async function fixture(t, engineModule) {
   await tab.navigate(server.url + '/index.html');
   return tab;
 }
+
+test('the native editor reports the displayed detail and withdraws it on loss of access', async t => {
+  const tab = await fixture(t, `
+    const app = 'so.tilo.notes';
+    // Deliberately misleading input: native clients must use the renderer target.
+    const body = '<input data-record="decoy"><button data-a="open" data-open="root-book/two">Other</button>';
+    let record = null;
+    export default function init() {}
+    export function web_open_app() {
+      record = null;
+      return JSON.stringify({ok: true, app: {app}, handle: 1, packages: [{app: 'so.tilo.mail'}], body});
+    }
+    export function web_hydrate(handle, raw) {
+      if (JSON.parse(raw).forget?.length) record = null;
+      return JSON.stringify({ok: true, body});
+    }
+    export function web_set_reading() { throw new Error('Unexpected platform reading'); }
+    export function web_active_document() {
+      return JSON.stringify({ok: true, document: record ? {app, record, windowTitle: 'Plan'} : null});
+    }
+    export function web_act(handle, raw) {
+      const {open} = JSON.parse(raw);
+      record = open === 'root-book/missing' ? 'root-book/one' : open;
+      return JSON.stringify({ok: true, body, pressed: []});
+    }
+    export function web_close_app() {}
+  `, {'apps/tl/notes/app.tl': 'app so.tilo.notes "Notes" ()'});
+  const result = await tab.evaluate(`(async () => {
+    const {attachNativeHost} = await import('/native-host.mjs');
+    const app = 'so.tilo.notes';
+    let device, update, revoked = false, interrupted = false, reads = [], calls = 0;
+    const peer = {
+      userPublicKey: 'af'.repeat(32), workspace: 'ws-fixture', getSnapshot: () => ({phase: 'ready'}),
+      actions: {
+        catalogue: async () => ({rows: []}),
+        once: async () => { calls++; throw new Error('Unexpected action'); },
+        read: async (provider, key, opts) => {
+          reads.push(provider);
+          if (revoked) throw Object.assign(new Error('Denied'), {code: 'denied'});
+          if (provider === 'store:' + app) return {records: [{record: 'book'}, {record: 'other'}]};
+          if (interrupted && key === 'book') throw new Error('Transport stopped');
+          if (provider === app && ['book', 'other'].includes(key)) return {records: [{record: key, document: 'aabb'}]};
+          throw new Error('Unrelated read');
+        },
+      },
+      live: {onDurable: receive => { update = receive; return () => {}; }},
+    };
+    const attached = attachNativeHost({peer, host: {device: value => { device = value; }}});
+    const element = document.body.appendChild(document.createElement('div'));
+    const open = record => device.openLive(element, {app, record, onStatus() {}});
+    const primary = await open('@tilo:package-primary');
+    const initially = primary.state().record;
+    element.querySelector('button').click();
+    const chosen = primary.state().record;
+    primary.cleanup();
+    let refused = false;
+    try { await open('root-book/missing'); } catch { refused = true; }
+    const explicit = await open('root-book/one');
+    const confirmed = explicit.state().record;
+    interrupted = true;
+    update({record: {app}});
+    await new Promise(resolve => setTimeout(resolve, 160));
+    const incomplete = explicit.state().record;
+    interrupted = false;
+    update({record: {app}});
+    await new Promise(resolve => setTimeout(resolve, 160));
+    const recovered = explicit.state().record;
+    revoked = true;
+    update({record: {app: 'workspace/access'}});
+    const withdrawn = explicit.state().record;
+    await new Promise(resolve => setTimeout(resolve, 160));
+    const after = explicit.state().record;
+    await attached.dispose();
+    return {initially, chosen, refused, confirmed, incomplete, recovered, withdrawn, after, closed: !element.firstChild,
+      publicEntry: typeof window.tiloOpen, apps: [...new Set(reads)], calls};
+  })()`);
+  assert.deepEqual(result, {
+    initially: null, chosen: 'root-book/two', refused: true, confirmed: 'root-book/one',
+    incomplete: null, recovered: 'root-book/one', withdrawn: null, after: null, closed: true, publicEntry: 'undefined',
+    apps: ['store:so.tilo.notes', 'so.tilo.notes'], calls: 0,
+  });
+});
 
 test('a focused edit stays with its note when another note reuses the control', async t => {
   const tab = await fixture(t);
