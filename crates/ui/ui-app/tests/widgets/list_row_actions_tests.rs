@@ -303,6 +303,28 @@ fn a_bound_rows_checkbox_follows_a_check_made_elsewhere() {
 }
 
 #[test]
+fn a_double_click_on_a_view_choice_reports_both_toggles() {
+    for (choice, expected) in [(None, 1), (Some(false), 2), (Some(true), 2)] {
+        let intents = tilo_ui_base::Intents::<Fired>::default();
+        let row = <ListRow as Described>::from_props(
+            "book",
+            ListRowProps {
+                key: "book".to_owned(),
+                title: "The Tide Glass".to_owned(),
+                choice,
+                activate: tilo_ui_base::component::Event::View(Intent::new(
+                    &intents, "book", "activate",
+                )),
+                ..ListRowProps::default()
+            },
+        );
+        let mut harness = Driver::new(tilo_ui_app::State::new(), Box::new(row), (400, 60));
+        harness.double_click_at(160.0, 24.0);
+        assert_eq!(intents.take().len(), expected, "choice {choice:?}");
+    }
+}
+
+#[test]
 fn a_double_click_opens_once_and_changes_twice() {
     let counted = |row: fn(Rc<Cell<u32>>) -> ListRow| {
         let hits = Rc::new(Cell::new(0));

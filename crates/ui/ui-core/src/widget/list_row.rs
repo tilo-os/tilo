@@ -1427,7 +1427,8 @@ impl ListRow {
     /// Have a press on the row (or Enter or Space while it has the keyboard) report
     /// `event`: what a component's card does when it opens what it stands for.
     pub fn set_activate(&mut self, event: tilo_ui_base::component::Event) {
-        self.activation.set_event(event);
+        self.activation
+            .set_item_event(event, matches!(self.checked, Some(RowCheck::Multiple(_))));
         self.dirty = true;
     }
 

@@ -200,7 +200,7 @@ fn build_card(cards: &Cards, at: usize, range: &GridRange) -> Element {
             held.clone_from(&props.item);
         }
     }
-    Box::new(card(props).selectable(range.selectable).slot(CardSlot {
+    Box::new(card(props, range.selectable).slot(CardSlot {
         hovered: Rc::clone(&range.hovered),
         index: at,
     }))
@@ -254,7 +254,7 @@ pub struct MediaCardProps {
 }
 
 /// The retained card of `props`, its art loaded through `pictures`.
-pub(crate) fn card(props: MediaCardProps) -> MediaCard {
+fn card(props: MediaCardProps, selectable: bool) -> MediaCard {
     let MediaCardProps {
         key,
         item: _,
@@ -288,12 +288,9 @@ pub(crate) fn card(props: MediaCardProps) -> MediaCard {
     if let Some(aspect) = aspect {
         card = card.aspect(aspect);
     }
-    card = card.compact(compact).selected(selected);
-    match activate {
-        Event::None => card,
-        Event::Action(binding) => card.on_action(binding),
-        Event::View(intent) => card.on_view(intent),
-    }
+    card.compact(compact)
+        .selected(selected)
+        .item_event(activate, selectable)
 }
 
 impl Described for MediaCard {
@@ -302,13 +299,13 @@ impl Described for MediaCard {
     /// A card given on its own, not as a grid's item: the same card a grid draws, at a grid
     /// column's width rather than the whole of the room the view puts it in.
     fn from_props(_key: &str, props: MediaCardProps) -> Self {
-        card(props).standing_alone()
+        card(props, false).standing_alone()
     }
 
     /// The card the props make, taken by the card that stands there: its art, title and
     /// interaction are the props', and its own identity, place and selection state stay.
     fn set_props(&mut self, props: MediaCardProps) -> bool {
-        self.adopt(card(props));
+        self.adopt(card(props, false));
         true
     }
 }
@@ -398,7 +395,7 @@ impl Described for MediaGrid {
                     .into_iter()
                     .enumerate()
                     .map(|(index, props)| {
-                        card(props).selectable(selectable).slot(CardSlot {
+                        card(props, selectable).slot(CardSlot {
                             hovered: Rc::clone(&hovered),
                             index,
                         })
@@ -447,7 +444,7 @@ impl Described for MediaGrid {
                 .into_iter()
                 .enumerate()
                 .map(|(index, props)| {
-                    card(props).selectable(selectable).slot(CardSlot {
+                    card(props, selectable).slot(CardSlot {
                         hovered: Rc::clone(&hovered),
                         index,
                     })

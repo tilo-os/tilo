@@ -139,12 +139,19 @@ impl Activation {
     }
 
     pub fn set_event(&mut self, event: tilo_ui_base::component::Event) {
+        self.set_item_event(event, false);
+    }
+
+    /// A view can use the same event to open an item or toggle it in selection
+    /// mode. Only opening it should coalesce consecutive clicks.
+    pub fn set_item_event(&mut self, event: tilo_ui_base::component::Event, selectable: bool) {
         match event {
             tilo_ui_base::component::Event::None => self.clear_event(),
             tilo_ui_base::component::Event::Action(binding) => self.set_action(binding),
             tilo_ui_base::component::Event::View(intent) => {
                 let names = intent.names().cloned();
-                self.set_open(Box::new(intent.sender()));
+                self.set_callback(Box::new(intent.sender()));
+                self.opens = !selectable;
                 self.names = names;
             }
         }
@@ -273,7 +280,9 @@ impl Activation {
                         && now.duration_since(*at) < tilo_ui_base::gesture::multi_click_interval()
                         && place.distance(self.cursor) < tilo_ui_base::gesture::MULTI_CLICK_DIST
                 });
-            *last = Some((window.clone(), self.id.clone(), now, self.cursor));
+            *last = self
+                .opens
+                .then(|| (window.clone(), self.id.clone(), now, self.cursor));
             repeats
         })
     }

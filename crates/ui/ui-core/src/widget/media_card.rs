@@ -1438,7 +1438,12 @@ impl MediaCard {
     }
 
     /// A grid taking a range also offers an individual toggle on every card.
-    pub(crate) fn selectable(mut self, selectable: bool) -> Self {
+    pub(crate) fn item_event(
+        mut self,
+        event: tilo_ui_base::component::Event,
+        selectable: bool,
+    ) -> Self {
+        self.activation.set_item_event(event, selectable);
         self.selection_mark = selectable.then(Box::default);
         self
     }

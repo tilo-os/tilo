@@ -412,7 +412,7 @@ impl ListRow {
         if let Some(part) = below {
             *self = std::mem::replace(self, Self::new("", "")).below(part);
         }
-        self.activation.set_event(activate);
+        self.set_activate(activate);
     }
 }
 
