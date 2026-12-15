@@ -2523,36 +2523,61 @@ impl HostedWorkspace {
         VerbGrants::of(access, app, author, now)
     }
 
+    /// A newly joined device can read a root device's answer from a checkpoint before the
+    /// older updates arrive. A checkpoint claims every change under the current signer,
+    /// so only carry forward that person's own edits and the exact derived founding.
+    /// Other people's edits stay in their original signed writes.
     fn draft_resource_bytes(
         &self,
-        doc: &str,
+        (app, doc): (&str, &str),
+        device: &super::MemberDevice,
         writes: &[tilo_resource_store::Written],
-        snapshot: bool,
         founding: bool,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<(Vec<u8>, bool), String> {
+        use super::asked_kept;
+
         let delta: Vec<u8> = writes
             .iter()
             .flat_map(|write| write.change.raw_bytes().iter().copied())
             .collect();
-        if !snapshot || founding {
-            return Ok(delta);
+        if founding
+            || app != tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
+            || doc != asked_kept::asked_document()
+        {
+            return Ok((delta, founding));
         }
-        let existing = self
-            .resources
-            .store
-            .lock()
-            .document(doc)
-            .map(automerge::Automerge::save);
-        let mut merged = match existing {
-            Some(existing) => {
-                automerge::Automerge::load(&existing).map_err(|error| error.to_string())?
-            }
-            None => automerge::Automerge::new(),
+        let store = self.resources.store.lock();
+        let Some(held) = store.document(doc) else {
+            return Ok((delta, false));
         };
+        let Some(derived) = store
+            .founding(asked_kept::KIND, asked_kept::RECORD)
+            .map_err(|error| error.to_string())?
+        else {
+            return Ok((delta, false));
+        };
+        let own = super::authored::own_edit(&device.cert, held);
+        if own.is_empty()
+            || held.get_heads().is_empty()
+            || writes
+                .iter()
+                .any(|write| write.change.message() != Some(own.as_str()))
+            || held.get_changes_meta(&[]).iter().any(|change| {
+                change.message.as_deref() != Some(own.as_str())
+                    && !derived.iter().any(|step| step.hash() == change.hash)
+            })
+        {
+            return Ok((delta, false));
+        }
+        let mut merged = held.clone();
+        drop(store);
         merged
             .load_incremental(&delta)
             .map_err(|error| error.to_string())?;
-        Ok(merged.save())
+        if !merged.get_missing_deps(&[]).is_empty() {
+            return Ok((delta, false));
+        }
+        Ok((merged.save(), true))
     }
 
     async fn draft_resource_document(
@@ -2619,14 +2644,11 @@ impl HostedWorkspace {
                 made.insert(write.change.hash());
             }
         }
-        // Asked-calls records are written as self-contained checkpoints so a newly joined device
-        // can apply a root device's approval immediately, without waiting for hundreds of
-        // historical workspace deltas to catch up first.
-        let snapshot = founding || app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
         // The changes as they are, one after another: a founding's whole document too, which
         // every holder loads from its changes as from a saved document, without the
         // compression a save of a few changes spends most of its time setting up.
-        let bytes = self.draft_resource_bytes(&write.doc, writes, snapshot, founding)?;
+        let (bytes, snapshot) =
+            self.draft_resource_bytes((app, &write.doc), device, writes, founding)?;
         #[cfg(test)]
         write_work::sealed(bytes.len());
         let (envelopes, _) = tilo_peer_state::owner::draft_local_write(

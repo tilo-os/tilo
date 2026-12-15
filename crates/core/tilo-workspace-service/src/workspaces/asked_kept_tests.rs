@@ -26,6 +26,209 @@ fn asked_request() -> tilo_actions::remote::InvokeRequest {
     )
 }
 
+/// Read through the workspace's store, independently of the pending card in memory.
+async fn stored(
+    workspaces: &super::Workspaces,
+    workspace: &str,
+    invocation: tilo_actions::InvocationId,
+) -> tilo_actions::remote::asked::KeptAsk {
+    tilo_test_env::within("the signed question arrives", async {
+        loop {
+            if let Some(ask) = workspaces.asked_record(workspace, invocation).await {
+                return ask;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+}
+
+/// Ask on this device and check the actual signed write, including whose changes it claims.
+async fn question(
+    workspaces: &super::Workspaces,
+    workspace: &str,
+    expected: collab_types::ContentRetention,
+) -> tilo_actions::remote::asked::KeptAsk {
+    let device = workspaces.device_cert();
+    let request = asked_request();
+    let at = workspaces
+        .device_call_records()
+        .unwrap()
+        .write_asked(
+            workspace,
+            &super::fixtures::caller(device),
+            &request,
+            &tilo_actions::remote::asked::AskedFacts::default(),
+        )
+        .unwrap();
+    let ask = stored(workspaces, workspace, request.invocation).await;
+    assert_eq!(ask.at, at);
+    assert_eq!(ask.person, hex::encode(device.user_public_key));
+    let (author, signature) = ask.written_by.as_ref().unwrap();
+    assert_eq!(*author, hex::encode(device.device_public_key));
+    ed25519_dalek::VerifyingKey::from_bytes(&device.device_public_key)
+        .unwrap()
+        .verify_strict(
+            &ask.signed_bytes(),
+            &ed25519_dalek::Signature::from_slice(&hex::decode(signature).unwrap()).unwrap(),
+        )
+        .unwrap();
+    let history = workspaces
+        .state(workspace)
+        .await
+        .unwrap()
+        .publication()
+        .sealed_history(
+            tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
+            &super::asked_kept::asked_document(),
+        );
+    let write = history.last().unwrap();
+    collab_types::crypto::verify_op(write).unwrap();
+    assert_eq!(write.author.as_bytes(), &device.device_public_key);
+    assert_eq!(write.encryption.unwrap().retention(), Some(expected));
+    if expected == collab_types::ContentRetention::Delta {
+        assert_eq!(write.claims.len(), 1);
+        assert_eq!(
+            write.claims[0].invoker.as_deref(),
+            Some(super::fixtures::caller(device).acting())
+        );
+    }
+    ask
+}
+
+/// Two people use the same foreground workspace. Each must be able to ask a question after
+/// the other wrote one, without acquiring the right to answer or write as that other person.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn questions_from_different_people_keep_their_own_signatures_across_a_restart() {
+    use super::asked_kept::{KIND, RECORD};
+    use super::fixtures::{caller, member_service, settled, shared};
+    use automerge::{ROOT, ReadDoc as _, transaction::Transactable as _};
+    use collab_types::ContentRetention::{Checkpoint, Delta};
+    use tilo_actions::remote::ActionCallError;
+    use tilo_actions::remote::asked::{Offer, Resolve};
+    use tilo_remote_actions::asked::{ANSWERED, NOT_YOURS};
+
+    let home = tempfile::tempdir().unwrap();
+    let away = tempfile::tempdir().unwrap();
+    let (host, device, created, invitation) = shared(home.path(), "Studio", 34).await;
+    let workspace = &created.workspace;
+    let owner = host.workspaces();
+    let owner_caller = caller(owner.device_cert());
+    let member_caller = caller(&device.1);
+    assert_ne!(
+        owner.device_cert().user_public_key,
+        device.1.user_public_key
+    );
+
+    // A joining member receives existing questions, including a second same-person write.
+    let earlier = question(owner, workspace, Checkpoint).await;
+    let first = question(owner, workspace, Checkpoint).await;
+    let joined = member_service(away.path(), device.clone()).await;
+    let member = joined.workspaces();
+    member.join_member(&invitation).await.unwrap();
+    assert_eq!(
+        stored(member, workspace, first.request.invocation).await,
+        first
+    );
+
+    let second = question(member, workspace, Delta).await;
+    assert_eq!(
+        stored(owner, workspace, second.request.invocation).await,
+        second
+    );
+    let third = question(owner, workspace, Delta).await;
+    assert_eq!(
+        stored(member, workspace, third.request.invocation).await,
+        third
+    );
+
+    let decline = Resolve {
+        resolution: Offer::Decline,
+        ..Resolve::default()
+    };
+    let cards = member.asked_store().unwrap();
+    assert!(matches!(
+        settled(cards.resolve(&second.at, &owner_caller, &decline)).await,
+        Err(ActionCallError::Refused { reason }) if reason == NOT_YOURS
+    ));
+    assert!(cards.kept_ask(&second.at).is_some());
+    drop(cards);
+
+    // A new change claiming the other person's edit without their signed invocation still
+    // fails. Merely switching the envelope to a delta must never legitimize that claim.
+    let refused = owner
+        .author_record(
+            workspace,
+            (
+                tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
+                KIND,
+                RECORD,
+            ),
+            |doc| {
+                let (_, calls) = doc.get(ROOT, "calls").unwrap().unwrap();
+                doc.delete(&calls, &second.at.record).unwrap();
+                let message =
+                    tilo_actions::ActionContext::whole_edit_by(member_caller.acting(), doc);
+                doc.commit_with(
+                    automerge::transaction::CommitOptions::default().with_message(message),
+                );
+                Ok(())
+            },
+        )
+        .await;
+    assert!(refused.is_err());
+    assert_eq!(
+        owner
+            .asked_record(workspace, second.request.invocation)
+            .await,
+        Some(second.clone())
+    );
+
+    let cards = member.asked_store().unwrap();
+    settled(cards.resolve(&second.at, &member_caller, &decline))
+        .await
+        .unwrap();
+    assert!(matches!(
+        settled(cards.resolve(&second.at, &member_caller, &decline)).await,
+        Err(ActionCallError::Refused { reason }) if reason == ANSWERED
+    ));
+    drop(cards);
+    tilo_test_env::within("only the member's answered question is removed", async {
+        while owner
+            .asked_record(workspace, second.request.invocation)
+            .await
+            .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    // A member relaunches on the same store and can ask again, even though their last
+    // question is gone. Their earlier signed edit still belongs to the record's history.
+    joined.shutdown().await;
+    let reopened = member_service(away.path(), device).await;
+    let member = reopened.workspaces();
+    for ask in [&earlier, &first, &third] {
+        assert_eq!(
+            stored(member, workspace, ask.request.invocation).await,
+            *ask
+        );
+    }
+    assert!(
+        member
+            .asked_record(workspace, second.request.invocation)
+            .await
+            .is_none()
+    );
+    let fourth = question(member, workspace, Delta).await;
+    assert_eq!(
+        stored(owner, workspace, fourth.request.invocation).await,
+        fourth
+    );
+    reopened.shutdown().await;
+    host.shutdown().await;
+}
+
 /// The device that asks keeps a call for the person's root, the root's device takes it and marks
 /// it, and the asker reads that mark.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
