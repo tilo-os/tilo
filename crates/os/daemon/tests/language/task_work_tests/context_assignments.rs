@@ -1,6 +1,7 @@
 //! The source device submits only notes. The daemon decides what to delegate,
 //! files the task, runs the worker and handles later evidence on its own.
 
+mod facts;
 mod late_changes;
 mod promise_clock;
 

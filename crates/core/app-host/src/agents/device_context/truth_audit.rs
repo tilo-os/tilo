@@ -125,7 +125,7 @@ pub(super) fn classify_mail_direction(
     MailDirection::Inbound
 }
 
-fn topic_tokens(raw: &str) -> HashSet<String> {
+pub(super) fn topic_tokens(raw: &str) -> HashSet<String> {
     const STOP: &[&str] = &[
         "the",
         "and",
@@ -208,7 +208,7 @@ fn domain_token(addr: &str) -> Option<String> {
     (base.len() >= 4 && !GENERIC.contains(&base.as_str())).then_some(base)
 }
 
-fn shares_entity_topic(a: &HashSet<String>, b: &HashSet<String>) -> bool {
+pub(super) fn shares_entity_topic(a: &HashSet<String>, b: &HashSet<String>) -> bool {
     let shared = a.intersection(b).count();
     let min_n = a.len().min(b.len());
     shared >= 2 || (shared >= 1 && min_n <= 2)
@@ -216,7 +216,7 @@ fn shares_entity_topic(a: &HashSet<String>, b: &HashSet<String>) -> bool {
 
 /// Don't mistake a question, a pending action or a promise for its outcome.
 /// Check the surrounding sentence as well, since a quote can omit a negation.
-fn completion_passage(text: &str, quote: &str) -> bool {
+pub(super) fn completion_passage(text: &str, quote: &str) -> bool {
     let Some((prefix, suffix)) = text.split_once(quote) else {
         return false;
     };

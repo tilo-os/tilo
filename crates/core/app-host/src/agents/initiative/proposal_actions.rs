@@ -20,6 +20,7 @@ use super::actions::{Asked, argument, heard, refused, said, unavailable};
 use super::proposals::{InTracker, Source};
 use super::store::Owner;
 use super::{Asker, Initiative, proposals, tracker};
+use crate::agents::device_context::ConfirmedFact;
 
 impl Initiative {
     /// Protect the interval between reading an undecided proposal and recording the Tasks
@@ -183,18 +184,20 @@ impl Initiative {
 
     /// An open item that needs our reply can get a first pass immediately.
     /// A suggestion and a draft for the same item would ask the person twice.
-    pub(crate) async fn start_context_draft(
+    pub(in crate::agents) async fn start_context_draft(
         &self,
         workspace: WorkspaceId,
         caller: &Caller,
         input: &tilo_person_services::person_device_context::PendingDeviceDistillation,
-        item: &tilo_actions::remote::person_device_context::OpenLoopItem,
+        item: &OpenLoopItem,
         kind: &str,
+        fact: Option<&ConfirmedFact>,
     ) -> Result<bool, ActionCallError> {
         let asked = Self::asked(workspace, caller)?;
         let lock = self.proposal_lock(&asked.owner);
         let _guard = lock.lock().await;
-        self.write_context_draft(&asked, input, item, kind).await
+        self.write_context_draft(&asked, input, item, kind, fact)
+            .await
     }
 
     /// Called under the owner's proposal lock, including on worker settlement.
@@ -204,6 +207,7 @@ impl Initiative {
         input: &PendingDeviceDistillation,
         item: &OpenLoopItem,
         kind: &str,
+        fact: Option<&ConfirmedFact>,
     ) -> Result<bool, ActionCallError> {
         let kept = self.kept(&asked.owner);
         if kept.draft_seconds == 0 || kept.book.quiet_and_always().0.contains(&kind) {
@@ -221,7 +225,7 @@ impl Initiative {
         }
         let tracker = self.tracker(asked).ok_or(ActionCallError::UnknownAction)?;
         let (task, started) = match tracker
-            .draft(item, &input.sections, kept.draft_seconds)
+            .draft(item, &input.sections, kept.draft_seconds, fact)
             .await
             .map_err(unavailable)?
         {

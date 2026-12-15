@@ -49,7 +49,7 @@ impl ModelProvider for FirstWorker {
     }
 }
 
-async fn settled_scan(host: &Host, previous: Option<&str>) -> (String, OpenLoopItem) {
+pub(super) async fn settled_scan(host: &Host, previous: Option<&str>) -> (String, OpenLoopItem) {
     let daemon = host.daemon();
     let services = PersonServices::of(daemon.workspaces());
     let person = daemon.workspaces().device_cert().user_public_key;
@@ -74,7 +74,7 @@ async fn settled_scan(host: &Host, previous: Option<&str>) -> (String, OpenLoopI
     .await
 }
 
-async fn attempts(host: &Host) -> Vec<Indexed> {
+pub(super) async fn attempts(host: &Host) -> Vec<Indexed> {
     host.daemon()
         .workspaces()
         .store_found(host.workspace(), Query::of("tl.so.tilo.tasks.Attempt", 3))

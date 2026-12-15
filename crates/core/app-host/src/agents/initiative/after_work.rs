@@ -119,7 +119,7 @@ impl Initiative {
                 && services.is_current_open_loop(&asked.person, &input, &item)
             {
                 return self
-                    .write_context_draft(&asked, &input, &item, &wanted.kind)
+                    .write_context_draft(&asked, &input, &item, &wanted.kind, None)
                     .await;
             }
         }

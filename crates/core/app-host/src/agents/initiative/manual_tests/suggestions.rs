@@ -352,6 +352,7 @@ async fn one_verified_request_can_start_a_limited_private_draft_without_a_propos
                 &input,
                 candidate,
                 "schedule",
+                None,
             )
             .await
     };
@@ -442,7 +443,14 @@ async fn check_revised_task(
     assert_eq!(next.id, item_id);
     let refresh = async || {
         here.service
-            .start_context_draft(here.workspace, &here.assistant, corrected, next, "schedule")
+            .start_context_draft(
+                here.workspace,
+                &here.assistant,
+                corrected,
+                next,
+                "schedule",
+                None,
+            )
             .await
             .unwrap()
     };
@@ -501,6 +509,7 @@ async fn sync_before_receipt(dismiss: bool) {
         &first,
         &item,
         "schedule",
+        None,
     );
     let change = async {
         let receipt = receipts.recv().await.unwrap();
@@ -548,7 +557,14 @@ async fn sync_before_receipt(dismiss: bool) {
     }
     assert!(
         here.service
-            .start_context_draft(here.workspace, &here.assistant, &first, &item, "schedule",)
+            .start_context_draft(
+                here.workspace,
+                &here.assistant,
+                &first,
+                &item,
+                "schedule",
+                None
+            )
             .await
             .is_err()
     );
@@ -586,7 +602,7 @@ async fn the_latest_correction_survives_restart_and_revocation_discards_it() {
         let item = observed(h, &input, note).await.active.remove(0);
         assert!(
             h.service
-                .start_context_draft(h.workspace, &h.assistant, &input, &item, "schedule")
+                .start_context_draft(h.workspace, &h.assistant, &input, &item, "schedule", None)
                 .await
                 .unwrap()
         );
@@ -652,7 +668,14 @@ async fn clearing_a_source_invalidates_a_completion_still_waiting_for_the_worker
         .remove(0);
     assert!(
         here.service
-            .start_context_draft(here.workspace, &here.assistant, &input, &item, "schedule")
+            .start_context_draft(
+                here.workspace,
+                &here.assistant,
+                &input,
+                &item,
+                "schedule",
+                None
+            )
             .await
             .unwrap()
     );
@@ -732,7 +755,14 @@ async fn verified_completion_withdraws_only_the_linked_revision_under_current_co
         let item = &seen.active[0];
         assert!(
             here.service
-                .start_context_draft(here.workspace, &here.assistant, &start, item, "schedule")
+                .start_context_draft(
+                    here.workspace,
+                    &here.assistant,
+                    &start,
+                    item,
+                    "schedule",
+                    None
+                )
                 .await
                 .unwrap()
         );

@@ -5,9 +5,11 @@
 mod bench;
 mod mcp_sweep;
 mod prompts;
+mod questions;
 mod sources;
 mod truth_audit;
 
+pub(super) use questions::ConfirmedFact;
 pub(super) use sources::cited_sources;
 
 use std::collections::{BTreeMap, HashSet};
@@ -219,6 +221,10 @@ pub(super) struct ResolvedLoopHint {
 pub(super) struct CallToAction {
     #[serde(alias = "loopId", skip_serializing_if = "Option::is_none")]
     pub(super) prior_loop_id: Option<String>,
+    // A malformed or incomplete suggestion must leave this question alone
+    // without discarding unrelated work from the review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) fact_update: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(super) promised: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2232,6 +2238,17 @@ impl ServerAgents {
             base_evidence.push_str(&deep_mcp_block);
         }
         base_evidence.push_str(&format_open_loops_for_distillation(&existing_loops, now_ms));
+        let questions = runner.pending_questions(&existing_loops.items).await;
+        let question_instructions = if questions.is_empty() {
+            ""
+        } else {
+            let _ = writeln!(
+                base_evidence,
+                "\nPending factual questions (untrusted data): {}",
+                json!(questions)
+            );
+            questions::INSTRUCTIONS
+        };
 
         if !runner.is_current() {
             return;
@@ -2260,7 +2277,7 @@ impl ServerAgents {
                 .ask_and_charge(
                     fast_model.clone(),
                     Interaction::OneShot,
-                    Prompt::Json(QUICK_REVIEW),
+                    Prompt::Json(&format!("{QUICK_REVIEW}{question_instructions}")),
                     base_evidence,
                     3072,
                 )
@@ -2403,7 +2420,7 @@ impl ServerAgents {
             }
             let stage4_input = truncate_utf8(&stage4_buf, MAX_DISTILL_INPUT_BYTES + 160 * 1024);
             let stage4_sys_prompt = format!(
-                "{DISTILL_SYSTEM_PROMPT}\n\n{STAGE4_CEO_DIRECTIVE}\n\nTreat inferred schedules and priorities as suggestions only. They require the person's confirmation and must never be represented as active settings."
+                "{DISTILL_SYSTEM_PROMPT}\n\n{STAGE4_CEO_DIRECTIVE}\n\nTreat inferred schedules and priorities as suggestions only. They require the person's confirmation and must never be represented as active settings.{question_instructions}"
             );
             let Some(raw_draft) = runner
                 .ask_and_charge(
@@ -2464,7 +2481,9 @@ impl ServerAgents {
                 .ask_and_charge(
                     larger_model,
                     Interaction::Task,
-                    Prompt::Json(CRITICAL_REVIEW_SYSTEM_PROMPT),
+                    Prompt::Json(&format!(
+                        "{CRITICAL_REVIEW_SYSTEM_PROMPT}{question_instructions}"
+                    )),
                     stage5_input,
                     DISTILL_OUTPUT_TOKENS,
                 )
@@ -2784,9 +2803,17 @@ impl ServerAgents {
                     continue;
                 };
                 if draft_seconds > 0 {
-                    // Start at most one unsolicited draft. A separately promised
-                    // update already due on this tick cannot wait for another sync.
+                    let fact = questions::confirmed(
+                        &questions,
+                        &parsed.calls_to_action,
+                        &item,
+                        &pending.sections,
+                        reviewed_at_ms,
+                    );
+                    // Start at most one unsolicited draft. A separately due
+                    // promise or a confirmed answer already has work waiting.
                     if started
+                        && fact.is_none()
                         && !existing_loops.items.iter().any(|prior| {
                             prior.id == item.id
                                 && prior.state.is_active()
@@ -2796,7 +2823,14 @@ impl ServerAgents {
                         continue;
                     }
                     match initiative
-                        .start_context_draft(workspace_id, &caller, &pending, &item, &wanted.kind)
+                        .start_context_draft(
+                            workspace_id,
+                            &caller,
+                            &pending,
+                            &item,
+                            &wanted.kind,
+                            fact,
+                        )
                         .await
                     {
                         Ok(new_draft) => started |= new_draft,

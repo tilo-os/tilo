@@ -161,6 +161,7 @@ impl Tracker {
         item: &OpenLoopItem,
         sections: &DeviceContextSections,
         seconds: u32,
+        fact: Option<&crate::agents::device_context::ConfirmedFact>,
     ) -> Result<Draft, String> {
         let agent = self
             .caller
@@ -187,6 +188,10 @@ impl Tracker {
                 return Err("the task is outside this workspace".into());
             }
             args.insert("previous_revision".into(), json!(previous.evidence_hash));
+            if let Some(fact) = fact {
+                args.insert("question_generation".into(), json!(fact.generation));
+                args.insert("question_run".into(), json!(fact.run));
+            }
             let target = target_named(
                 &self.route(),
                 &triggered::published(TASKS, &previous.task_id),
