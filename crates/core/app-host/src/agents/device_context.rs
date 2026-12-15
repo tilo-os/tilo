@@ -1305,6 +1305,7 @@ impl DistillRunner<'_> {
             Prompt::Json(text) => (text.to_owned(), true),
             Prompt::Text(text) => (text.to_owned(), false),
         };
+        let dispatch = self.pending.dispatch.clone();
         let joined = tokio::task::spawn_blocking(move || {
             let services = PersonServices::of(&workspaces);
             let day = services.person_day_in(&keeper, Some(&workspace_id.to_string()));
@@ -1320,10 +1321,12 @@ impl DistillRunner<'_> {
                 let candidates = [
                     services
                         .workspace_model(workspace_id, kind)
+                        .for_scheduled_review(dispatch.clone())
                         .naming(preferred_model.as_deref())
                         .spending_after(spender.clone(), prior),
                     services
                         .model_answerer_for(keeper, kind)
+                        .for_scheduled_review(dispatch.clone())
                         .naming(preferred_model.as_deref())
                         .working_in(workspace_id)
                         .spending_after(spender.clone(), prior),
@@ -1529,6 +1532,7 @@ impl DistillRunner<'_> {
         let services = PersonServices::of(&self.host.workspaces);
         let first_model = services
             .model_answerer_for(self.keeper, Interaction::Classifier)
+            .for_scheduled_review(self.pending.dispatch.clone())
             .working_in(self.workspace_id)
             .spending_after(spender.clone(), prior);
         let first = items.remove(0);
@@ -1579,12 +1583,14 @@ impl DistillRunner<'_> {
                 spender.clone(),
                 std::sync::Arc::clone(&sem),
             );
+            let dispatch = self.pending.dispatch.clone();
             join_set.spawn(async move {
                 let Ok(_permit) = permit_sem.acquire_owned().await else {
                     return None;
                 };
                 let model = PersonServices::of(&ws)
                     .model_answerer_for(keeper, Interaction::Classifier)
+                    .for_scheduled_review(dispatch)
                     .working_in(ws_id)
                     .spending_after(sp, prior);
                 match model
@@ -1683,6 +1689,7 @@ impl DistillRunner<'_> {
                     .collect();
                 let first_model = PersonServices::of(&self.host.workspaces)
                     .model_answerer_for(self.keeper, Interaction::Classifier)
+                    .for_scheduled_review(self.pending.dispatch.clone())
                     .working_in(self.workspace_id)
                     .spending_after(spender.clone(), prior);
                 match first_model
@@ -1725,6 +1732,7 @@ impl DistillRunner<'_> {
                         spender.clone(),
                         std::sync::Arc::clone(&sem),
                     );
+                    let dispatch = self.pending.dispatch.clone();
                     join_set.spawn(async move {
                         let Ok(_permit) = permit_sem.acquire_owned().await else {
                             return None;
@@ -1735,6 +1743,7 @@ impl DistillRunner<'_> {
                             .collect();
                         let model = PersonServices::of(&ws)
                             .model_answerer_for(keeper, Interaction::Classifier)
+                            .for_scheduled_review(dispatch)
                             .working_in(ws_id)
                             .spending_after(sp, prior);
                         match model
@@ -2083,23 +2092,21 @@ impl ServerAgents {
             {
                 upload
             } else {
-                let since = if let Some(initiative) = &self.initiative
+                let corrections = if let Some(initiative) = &self.initiative
                     && initiative.has_deferred_question(workspace, &keeper)
                     && let Ok((caller, _run)) =
                         self.context_session(workspace_id, &assistant, keeper).await
                 {
-                    initiative
-                        .changed_question_since(workspace_id, &caller)
-                        .await
+                    initiative.changed_questions(workspace_id, &caller).await
                 } else {
-                    None
+                    Vec::new()
                 };
                 let Some(pending) = services
-                    .person_live_reconciliation_with_question(
+                    .person_live_reconciliation_with_questions(
                         &keeper,
                         Some(workspace),
                         60 * 60 * 1000,
-                        since,
+                        &corrections,
                     )
                     .await
                 else {

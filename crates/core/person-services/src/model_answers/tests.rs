@@ -23,6 +23,9 @@ use crate::fixtures::{admit, caller, hosted, hosting_device, record_grants, sett
 use crate::model_answers::scripted::{Linking, Reply, ScriptedProvider};
 use crate::person_settings::save_provider_config;
 
+#[cfg(feature = "agents")]
+mod scheduled;
+
 const ADA: WorkspaceId = WorkspaceId::from_u128(7);
 const BO: WorkspaceId = WorkspaceId::from_u128(9);
 const ADA_KEY: &str = "sk-ada-main-thread";
@@ -1653,6 +1656,8 @@ async fn a_models_turn_is_asked_of_the_device_that_serves_it_and_streams() {
     assert_eq!(asked[0].endpoint, "http://127.0.0.1:11434/v1");
     assert_eq!(asked[0].model, "llama3.2");
     assert!(asked[0].key.is_none(), "a device's own model takes no key");
+    #[cfg(feature = "agents")]
+    scheduled::on_device(&host, &scripted).await;
     server.shutdown().await;
 }
 

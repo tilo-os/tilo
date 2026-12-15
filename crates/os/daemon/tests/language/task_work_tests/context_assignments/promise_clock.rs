@@ -211,10 +211,10 @@ fn a_future_update_is_quiet_with_suggestions_only() {
     });
 }
 
-fn sent_mail(now: i64, due: i64, letters: &[(&str, &str)], when: Option<&str>) -> (Value, Reply) {
+fn sent_mail(now: i64, letters: &[(&str, &str, i64)], when: Option<&str>) -> (Value, Reply) {
     let mut mail = Vec::new();
     let mut items = Vec::new();
-    for (subject, body) in letters {
+    for &(subject, body, due) in letters {
         mail.push(json!({
             "sender":"Me","direction":"outbound","mailbox":"Sent","subject":subject,
             "dateIso":iso(now.saturating_sub(1000)),"body":body
@@ -241,10 +241,10 @@ fn an_invented_check_back_time_cannot_postpone_a_real_request() {
         let now = tilo_clock::unix_now_ms_i64();
         let (data, review) = sent_mail(
             now,
-            now.saturating_add(3_600_000),
             &[(
                 "Write the trail sign",
                 "I will write a sign asking hikers to stay on the path.",
+                now.saturating_add(3_600_000),
             )],
             Some("sign"),
         );
@@ -304,8 +304,11 @@ fn two_promises_due_together_get_distinct_drafts_in_one_review() {
                 "I will update you by {} even if the inspection is pending.",
                 iso(due)
             );
-            let (data, review) =
-                sent_mail(now, due, &[(LATER, &promise(due)), (PIER, &pier)], None);
+            let (data, review) = sent_mail(
+                now,
+                &[(LATER, &promise(due), due), (PIER, &pier, due)],
+                None,
+            );
             model.script.then(review.clone());
             call(&owner, context::target(context::SYNC), data).await;
             let waiting = reviewed(&host).await;
@@ -351,6 +354,172 @@ fn two_promises_due_together_get_distinct_drafts_in_one_review() {
             for script in [&updates.review, &updates.cabins, &updates.pier] {
                 assert_eq!(script.asked().len(), 1);
             }
+        },
+    );
+}
+
+async fn failed_review(host: &Host) {
+    let daemon = host.daemon();
+    let services = PersonServices::of(daemon.workspaces());
+    let person = daemon.workspaces().device_person();
+    let mut changes = services.device_context_changes();
+    tilo_test_env::within("a malformed answer to fail the scheduled review", async {
+        loop {
+            let status = services.person_device_context_status(&person, Some(host.workspace()));
+            if status.distillation_stage.as_deref() == Some("failed") {
+                assert!(!status.briefing_ready);
+                break;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await;
+}
+
+async fn check_failed_review(host: &Host, waiting: &[OpenLoopItem]) {
+    let daemon = host.daemon();
+    let workspaces = daemon.workspaces();
+    let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
+    let agents = workspaces
+        .read_resource::<tilo_workspace_agent::WorkspaceAgents>(
+            host.workspace(),
+            (tilo_workspace_agent::OWNER, record.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let scout = agents.agents.iter().find(|a| a.id.0 == "scout").unwrap();
+    assert_eq!(scout.spent.as_ref().unwrap().cost_micros, 37);
+    let book = PersonServices::of(workspaces).read_device_open_loops(&workspaces.device_person());
+    assert_eq!(book.items.len(), waiting.len());
+    for before in waiting {
+        let item = book.items.iter().find(|it| it.id == before.id).unwrap();
+        assert!(item.state.is_active() && item.resolved_at_ms.is_none());
+        assert!(item.linked_task.is_none() && item.linked_proposal_id.is_none());
+    }
+    assert!(
+        workspaces
+            .store_found(host.workspace(), Query::of(TASK, 1))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+async fn next_wake(host: &Host, later: i64, script: &ScriptedProvider) {
+    let daemon = host.daemon();
+    let services = PersonServices::of(daemon.workspaces());
+    let person = daemon.workspaces().device_person();
+    // Only the test observer looks ahead. The restarted daemon remains
+    // pinned at the failed attempt until it arms the next real deadline.
+    let tick = |ms: i64| {
+        tilo_clock::with_wall_ms(ms.try_into().unwrap(), || {
+            services.take_due_device_reviews()
+        })
+    };
+    tilo_test_env::within(
+        "the restarted daemon to schedule only the later promise",
+        async {
+            loop {
+                assert_eq!(script.asked().len(), 2, "a charged review ran again");
+                let status = services.person_device_context_status(&person, Some(host.workspace()));
+                assert_ne!(status.distillation_stage.as_deref(), Some("failed"));
+                assert!(!tick(later.saturating_sub(1)), "an earlier retry was armed");
+                if tick(later) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        },
+    )
+    .await;
+}
+
+#[test]
+fn a_charged_malformed_review_does_not_repeat_or_block_the_next_promise() {
+    with_clock(
+        "a_charged_malformed_review_does_not_repeat_or_block_the_next_promise",
+        |host, process| async move {
+            let owner = host.member("Source", host.workspace()).await;
+            let model = enable_drafts(&host, &owner).await;
+            let now = tilo_clock::unix_now_ms_i64();
+            let _initial = pin(process, now);
+            let first = now.saturating_add(120_000);
+            let later = first.saturating_add(120_000);
+            let pier = format!(
+                "I will update you on the pier inspection by {}.",
+                iso(later)
+            );
+            let (data, review) = sent_mail(
+                now,
+                &[(LATER, &promise(first), first), (PIER, &pier, later)],
+                None,
+            );
+            model.script.then(review);
+            call(&owner, context::target(context::SYNC), data).await;
+            let waiting = reviewed(&host).await;
+            assert_eq!(waiting.len(), 2);
+            for (title, due) in [(LATER, first), (PIER, later)] {
+                let item = waiting.iter().find(|it| it.title == title).unwrap();
+                assert_eq!(item.review_at_ms, Some(due));
+                assert_eq!(item.state, OpenLoopState::WaitingOnOther);
+            }
+            assert_eq!(model.script.asked().len(), 1);
+            // Stop the original upload process before jumping past its first deadline.
+            owner.endpoint().close().await;
+            drop(owner);
+            host.daemon().workspaces().stop();
+            host.restart().await;
+            PersonServices::of(host.daemon().workspaces()).answer_models_with(model.clone());
+            let owner = host.member("Owner", host.workspace()).await;
+            model.script.then(Reply::text("{}").costing(37));
+            let _overdue = pin(process, first.saturating_add(1_000));
+            call(&owner, context::target(context::DISTILL), json!({})).await;
+            failed_review(&host).await;
+            check_failed_review(&host, &waiting).await;
+            assert_eq!(model.script.asked().len(), 2);
+            owner.endpoint().close().await;
+            drop(owner);
+            host.daemon().workspaces().stop();
+            host.restart().await;
+            PersonServices::of(host.daemon().workspaces()).answer_models_with(model.clone());
+            let reader = host.member("Returning owner", host.workspace()).await;
+            call(&reader, context::target(context::DISTILL), json!({})).await;
+            next_wake(&host, later, &model.script).await;
+            check_failed_review(&host, &waiting).await;
+
+            let prior = waiting.iter().find(|it| it.title == PIER).unwrap();
+            let update = json!({"callsToAction":[{
+                "priorLoopId":prior.id, "area":"Fieldwork", "title":PIER,
+                "status":"waiting-on-other", "source":"Mail",
+                "promised":pier, "reviewAt":iso(later), "evidence":pier,
+                "sourceRefs":["src:mail-002"]
+            }],"resolvedLoopIds":[]});
+            model.script.then(Reply::text(&update.to_string()));
+            model
+                .script
+                .then(Reply::text(&json!({"draft":PIER_UPDATE}).to_string()));
+            let _later = pin(process, later);
+            call(&reader, context::target(context::DISTILL), json!({})).await;
+            let current = reviewed(&host).await;
+            let item = current.iter().find(|it| it.id == prior.id).unwrap();
+            check_result(&host, &reader, item, PIER_UPDATE).await;
+            let other = current.iter().find(|it| it.title == LATER).unwrap();
+            assert!(other.state.is_active() && other.linked_task.is_none());
+            let tasks = host
+                .daemon()
+                .workspaces()
+                .store_found(host.workspace(), Query::of(TASK, 2))
+                .await
+                .unwrap();
+            assert_eq!(tasks.len(), 1);
+            let calls = model.script.asked();
+            assert_eq!(calls.len(), 4);
+            assert!(
+                calls[2].request.messages[0].content.iter().any(
+                    |part| matches!(part, Content::Text { text } if text.contains(&iso(later)))
+                )
+            );
         },
     );
 }

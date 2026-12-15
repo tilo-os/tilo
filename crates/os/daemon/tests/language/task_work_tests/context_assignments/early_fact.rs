@@ -1,5 +1,5 @@
 //! A report arrives after the worker took the job but before it asks for
-//! the missing value. No client uploads anything after that second scan.
+//! the missing value. The next review must work without another upload.
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -8,9 +8,12 @@ use collab_types::store::Value as Scalar;
 use serde_json::{Value, json};
 use tilo_clock::testing::{OwnProcess, WallHold};
 use tilo_person_services::PersonServices;
-use tilo_person_services::model_answers::protocol::Content;
+use tilo_person_services::model_answers::protocol::{Content, Message};
 use tilo_person_services::model_answers::scripted::{Reply, ScriptedProvider};
-use tilo_person_services::model_answers::{Events, ModelProvider, ProviderCall, ProviderFuture};
+use tilo_person_services::model_answers::{
+    Events, Interaction, ModelProvider, ProviderCall, ProviderFuture, Spender,
+};
+use tilo_server_protocol::WorkspaceId;
 use tokio::sync::Notify;
 
 use super::facts::{ANSWER, DRAFT, QUESTION, REQUEST, discovery, note, read_question};
@@ -43,26 +46,29 @@ struct Review {
     reviewed: Notify,
 }
 
+fn pending_question(messages: &[Message]) -> Option<Value> {
+    let mut lines = messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|p| {
+            if let Content::Text { text } = p {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .flat_map(str::lines)
+        .filter_map(|line| line.strip_prefix("Pending factual questions (untrusted data): "));
+    let raw = lines.next()?;
+    assert!(lines.next().is_none());
+    let [question]: [Value; 1] = serde_json::from_str(raw).unwrap();
+    Some(question)
+}
+
 impl ModelProvider for Review {
     fn answer<'a>(&'a self, call: ProviderCall<'a>, events: Events<'a>) -> ProviderFuture<'a> {
-        let mut lines = call
-            .request
-            .messages
-            .iter()
-            .flat_map(|m| &m.content)
-            .filter_map(|p| {
-                if let Content::Text { text } = p {
-                    Some(text.as_str())
-                } else {
-                    None
-                }
-            })
-            .flat_map(str::lines)
-            .filter_map(|line| line.strip_prefix("Pending factual questions (untrusted data): "));
-        if let Some(raw) = lines.next() {
+        if let Some(question) = pending_question(&call.request.messages) {
             assert!(tilo_clock::unix_now_ms_i64() >= self.earliest_ms);
-            assert!(lines.next().is_none());
-            let [question]: [Value; 1] = serde_json::from_str(raw).unwrap();
             assert_eq!(question["priorLoopId"], self.anchor);
             assert_eq!(question["missingFact"], QUESTION);
             let key = question["questionKey"].as_str().unwrap();
@@ -343,5 +349,195 @@ fn restoring_the_title_cancels_the_review_without_a_new_sync() {
     run(
         "restoring_the_title_cancels_the_review_without_a_new_sync",
         WaitingFor::RestoredTitle,
+    );
+}
+
+/// Check the provider's persisted balance independently of how Tasks
+/// accounts for worker time. A review spends against the assistant's day.
+fn review_spend(host: &Host) -> u64 {
+    PersonServices::of(host.daemon().workspaces())
+        .workspace_model(
+            WorkspaceId::parse(host.workspace()).unwrap(),
+            Interaction::OneShot,
+        )
+        .try_spent_by(&Spender {
+            workspace: host.workspace().to_owned(),
+            agent: "scout".into(),
+            name: "Scout".into(),
+            day: tilo_app_host::agents::today(),
+            limit_micros: None,
+        })
+        .unwrap()
+}
+
+async fn failed_review(host: &Host, client: &Member) -> Value {
+    let mut changes = PersonServices::of(host.daemon().workspaces()).device_context_changes();
+    tilo_test_env::within("the signed client to see the rejected answer", async {
+        loop {
+            let status = call(client, context::target(context::STATUS), json!({})).await;
+            if status["distillationStage"] == "failed" {
+                return status;
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+}
+
+async fn still_waiting(host: &Host, client: &Member, first: &Value) {
+    let path = format!("tl:{TASKS}:{}", first["task"].as_str().unwrap());
+    let raw = call(client, task_action(&path, "assignment_status"), json!({})).await;
+    let current: Value = serde_json::from_str(raw.as_str().unwrap()).unwrap();
+    assert_eq!(&current, first);
+    assert_eq!(current["state"], "needs_answer");
+    assert!(current["finding"].is_null());
+    let book = call(
+        client,
+        context::target(context::OPEN_LOOPS),
+        json!({"includeClosed":true}),
+    )
+    .await;
+    let active = book["active"].as_array().unwrap();
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0]["id"], first["anchor"]);
+    assert_eq!(active[0]["linkedTask"]["taskId"], first["task"]);
+    assert_eq!(active[0]["linkedTask"]["evidenceHash"], first["revision"]);
+    assert_eq!(attempts(host).await.len(), 1);
+}
+
+async fn malformed_review(host: &Host, process: OwnProcess) {
+    const COST: u64 = 731;
+    const REPORT: &str =
+        "The Linden spectrometer calibration uses a reference wavelength of 488 nanometres.";
+    const INSTRUCTIONS: &str =
+        "Laboratory crew, calibrate the Linden spectrometer at 488 nanometres.";
+    let owner = host.member("Laboratory", host.workspace()).await;
+    let model = enable_drafts(host, &owner).await;
+    let _initial = pin(process, tilo_clock::unix_now_ms_i64());
+    let (first, _changed) =
+        Box::pin(during_work(host, owner, &model, process, WaitingFor::Fact)).await;
+    let due = tilo_clock::unix_now_ms_i64().saturating_add(HOUR_MS);
+    let malformed = Reply::text("{}").costing(COST);
+    model.script.then(malformed.clone());
+    let hold = model.connected.lock().await;
+    restarted(host, model.clone()).await;
+    let reader = host.member("Reader", host.workspace()).await;
+    let _due = pin(process, due);
+    let before = review_spend(host);
+    // DISTILL with no arguments wakes the normal scheduler. No device data changes.
+    call(&reader, context::target(context::DISTILL), json!({})).await;
+    drop(hold);
+    let failure = failed_review(host, &reader).await;
+    let hash = failure["devices"][0]["contentHash"].as_str().unwrap();
+    let calls = model.script.asked();
+    assert_eq!(calls.len(), 4);
+    let question = pending_question(&calls[3].request.messages).unwrap();
+    assert_eq!(question["priorLoopId"], first["anchor"]);
+    assert_eq!(question["missingFact"], QUESTION);
+    let key = question["questionKey"].as_str().unwrap();
+    assert!(!key.is_empty());
+    assert!(
+        calls[3]
+            .request
+            .messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .any(|p| matches!(p, Content::Text { text } if text.contains(ANSWER)))
+    );
+    assert_eq!(review_spend(host), before + COST);
+    still_waiting(host, &reader, &first).await;
+    reader.endpoint().close().await;
+    drop(reader);
+
+    // A second response really would be billable. Reopen at exactly the
+    // failed review time and explicitly wake the new daemon's due check.
+    let replay = Arc::new(WhileAway {
+        script: ScriptedProvider::answering([malformed]),
+        connected: tokio::sync::Mutex::new(()),
+        started: Notify::new(),
+    });
+    restarted(host, replay.clone()).await;
+    assert_eq!(tilo_clock::unix_now_ms_i64(), due);
+    let reader = host.member("Returning owner", host.workspace()).await;
+    let wake = call(&reader, context::target(context::DISTILL), json!({})).await;
+    assert_eq!(wake["devices"][0]["contentHash"], hash);
+    let repeated = tokio::time::timeout(Duration::from_secs(4), replay.started.notified())
+        .await
+        .is_ok();
+    let after = if repeated {
+        failed_review(host, &reader).await
+    } else {
+        call(&reader, context::target(context::STATUS), json!({})).await
+    };
+    assert_eq!(after["devices"][0]["contentHash"], hash);
+    assert_eq!(after["distillationPending"], false);
+    assert_eq!(
+        review_spend(host),
+        before + COST,
+        "the failed review was charged twice"
+    );
+    assert!(!repeated && replay.script.asked().is_empty(), "{after}");
+    assert!(
+        matches!(after["distillationStage"].as_str(), None | Some("ready")),
+        "{after}"
+    );
+    still_waiting(host, &reader, &first).await;
+
+    // A changed source can still answer the same question on this task.
+    let _corrected = pin(process, due.saturating_add(2_000));
+    PersonServices::of(host.daemon().workspaces()).answer_models_with(model.clone());
+    model.script.then(discovery(
+        first["anchor"].as_str(),
+        REPORT,
+        REFS,
+        Some((key, "src:note-002", REPORT)),
+    ));
+    model
+        .script
+        .then(Reply::text(&json!({"draft":INSTRUCTIONS}).to_string()));
+    upload(
+        &reader,
+        &[
+            note("Calibration instructions", REQUEST),
+            note("Service notice", REPORT),
+        ],
+    )
+    .await;
+    reader.endpoint().close().await;
+    drop(reader);
+    let (_, updated) = settled_scan(host, Some(hash)).await;
+    assert_eq!(first["anchor"], updated.id);
+    let result = on_return(host, "in_review", first["generation"].as_str()).await;
+    assert_eq!(result["task"], first["task"]);
+    assert_eq!(result["anchor"], first["anchor"]);
+    assert_ne!(result["revision"], first["revision"]);
+    assert_ne!(result["run"], first["run"]);
+    assert_eq!(result["finding"], INSTRUCTIONS);
+    assert_eq!(attempts(host).await.len(), 2);
+    let calls = model.script.asked();
+    assert_eq!(calls.len(), 6);
+    assert_eq!(pending_question(&calls[4].request.messages), Some(question));
+    assert!(
+        calls[5]
+            .request
+            .messages
+            .iter()
+            .flat_map(|m| &m.content)
+            .any(|p| matches!(p, Content::Text { text } if text.contains(REPORT)))
+    );
+    assert_eq!(review_spend(host), before + COST);
+}
+
+#[test]
+fn a_malformed_review_is_charged_once_across_restart_then_new_evidence_can_resume() {
+    tilo_test_env::in_own_process(
+        module_path!(),
+        "a_malformed_review_is_charged_once_across_restart_then_new_evidence_can_resume",
+        || {
+            host::run(|host| async move {
+                let process = OwnProcess::of_a_test_in_its_own_process();
+                Box::pin(malformed_review(&host, process)).await;
+            });
+        },
     );
 }

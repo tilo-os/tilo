@@ -5,6 +5,7 @@
 use tilo_actions::remote::person_device_context::OpenLoopItem;
 use tilo_actions::remote::{ActionCallError, Caller};
 use tilo_person_services::PersonServices;
+use tilo_person_services::person_device_context::ScheduledQuestion;
 use tilo_server_protocol::WorkspaceId;
 
 use super::Initiative;
@@ -84,24 +85,26 @@ impl Initiative {
             .any(|change| change.question.is_some())
     }
 
-    /// Return the earliest verified change still waiting for its first
-    /// review with the question present. Never claim a new model turn here.
-    pub(in crate::agents) async fn changed_question_since(
+    /// Name each independently verified change. A dispatch for a question
+    /// cannot consume another question with the same due time.
+    pub(in crate::agents) async fn changed_questions(
         &self,
         workspace: WorkspaceId,
         caller: &Caller,
-    ) -> Option<i64> {
-        let asked = Self::asked(workspace, caller).ok()?;
+    ) -> Vec<ScheduledQuestion> {
+        let Ok(asked) = Self::asked(workspace, caller) else {
+            return Vec::new();
+        };
         let lock = self.proposal_lock(&asked.owner);
         let _guard = lock.lock().await;
         let kept = self.kept(&asked.owner);
         if kept.draft_seconds == 0 || caller.turn().is_some() || !self.may_publish_as(&asked).await
         {
-            return None;
+            return Vec::new();
         }
         let services = PersonServices::of(&self.inner.workspaces);
         let book = services.read_device_open_loops(&asked.person);
-        let mut earliest: Option<i64> = None;
+        let mut questions = Vec::new();
         for (task, change) in &kept.after_work {
             let (Some(key), Some(version)) = (&change.question, &change.source) else {
                 continue;
@@ -131,14 +134,16 @@ impl Initiative {
                 .as_ref()
                     == Some(key)
             {
-                earliest = Some(earliest.map_or(item.last_verified_at_ms, |t| {
-                    t.min(item.last_verified_at_ms)
-                }));
+                questions.push(ScheduledQuestion {
+                    key: key.clone(),
+                    source: version.clone(),
+                    since_ms: item.last_verified_at_ms,
+                });
             } else if let Err(error) = self.forget_task(&asked.owner, task) {
                 tracing::warn!(%error, "could not clear an obsolete question review");
             }
         }
-        earliest
+        questions
     }
 
     pub(in crate::agents) async fn resume_after_work(

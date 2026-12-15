@@ -692,6 +692,7 @@ impl crate::PersonServices {
             turn_budget: None,
             reserve_micros: None,
             json_object: false,
+            scheduled: None,
             quiet: None,
         }
     }
@@ -713,6 +714,7 @@ impl crate::PersonServices {
             turn_budget: None,
             reserve_micros: None,
             json_object: false,
+            scheduled: None,
             quiet: None,
         }
     }
@@ -915,6 +917,7 @@ pub struct ModelAnswerer {
     /// How long a provider may show nothing on this model's calls, and
     /// whether one of them timed out already ([`Self::letting_go`]).
     quiet: Option<(Quiet, Arc<AtomicBool>)>,
+    scheduled: Option<crate::person_device_context::ReviewDispatch>,
 }
 
 impl std::fmt::Debug for ModelAnswerer {
@@ -926,6 +929,43 @@ impl std::fmt::Debug for ModelAnswerer {
 }
 
 impl ModelAnswerer {
+    /// Share the first dispatch of one scheduled context review across its
+    /// model stages. A local refusal must leave that opportunity unused.
+    #[must_use]
+    pub fn for_scheduled_review(
+        mut self,
+        review: Option<crate::person_device_context::ReviewDispatch>,
+    ) -> Self {
+        self.scheduled = review;
+        self
+    }
+
+    /// Call only after all local checks, immediately before handing work to
+    /// a provider. A refusal returns through the existing reservation guard.
+    async fn begin_scheduled_review(&self, deadline: Instant) -> Result<(), ModelRefusal> {
+        let Some(review) = &self.scheduled else {
+            return Ok(());
+        };
+        if deadline <= tilo_clock::now() {
+            return Err(ModelRefusal::Provider(ModelError::new(ErrorKind::TimedOut)));
+        }
+        let services = self
+            .workspaces
+            .upgrade()
+            .ok_or(ModelRefusal::SettingsUnreadable)?;
+        let workspace = self.workspace.as_ref().map(ToString::to_string);
+        match review.start(&services, workspace.as_deref()).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(ModelRefusal::Provider(ModelError::new(
+                ErrorKind::Cancelled,
+            ))),
+            Err(error) => {
+                tracing::warn!(%error, "could not save the scheduled review before dispatch");
+                Err(ModelRefusal::SettingsUnreadable)
+            }
+        }
+    }
+
     /// Ask for a JSON object on providers with that output mode. The caller
     /// still validates the contents before it acts on them.
     #[must_use]
@@ -1168,6 +1208,7 @@ impl ModelAnswerer {
             }
         }
         let provider = self.provider();
+        self.begin_scheduled_review(deadline).await?;
         let mut answered = self
             .ask_provider(&*provider, &resolved, request, deadline, &mut *events)
             .await;
@@ -1246,6 +1287,24 @@ impl ModelAnswerer {
         questions: &[(&str, &str)],
         deadline: Instant,
     ) -> Result<Option<GeminiDecisions>, ModelRefusal> {
+        self.decisions_using(input, questions, deadline, |wire, ask| async move {
+            wire.send(ask).await
+        })
+        .await
+    }
+
+    async fn decisions_using<F>(
+        &self,
+        input: &str,
+        questions: &[(&str, &str)],
+        deadline: Instant,
+        transport: impl FnOnce(crate::connections::wire::Wire, crate::connections::wire::Ask) -> F,
+    ) -> Result<Option<GeminiDecisions>, ModelRefusal>
+    where
+        F: Future<
+            Output = Result<crate::connections::wire::Sent, crate::connections::wire::Problem>,
+        >,
+    {
         if questions.is_empty() {
             return Ok(None);
         }
@@ -1306,7 +1365,8 @@ impl ModelAnswerer {
                 ("x-goog-api-key", api_key),
             ],
         };
-        let Ok(sent) = wire.send(ask).await else {
+        self.begin_scheduled_review(deadline).await?;
+        let Ok(sent) = transport(wire, ask).await else {
             reservation.release();
             tracing::debug!(
                 provider = profile.display_label(),
@@ -1443,6 +1503,7 @@ impl ModelAnswerer {
         };
         let asked = InvokeRequest::plain(crate::device_models::target(), arguments);
         let invocation = asked.invocation;
+        self.begin_scheduled_review(deadline).await?;
         let mut cancels = CancelsOnDrop {
             remote: Some(remote.clone()),
             caller: caller.clone(),

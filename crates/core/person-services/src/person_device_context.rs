@@ -4,6 +4,8 @@
 //! `accounts::sealed_blob` and never logged.
 
 pub mod open_loops;
+mod scheduled;
+pub use scheduled::{ReviewDispatch, ScheduledQuestion};
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -62,6 +64,10 @@ pub(crate) struct DeviceContextStore {
     slots: BTreeMap<String, bool>,
     #[serde(default)]
     receipts: BTreeMap<String, uploads::Receipt>,
+    /// Opaque dispatch identities for this source generation. Successful
+    /// review times and completion evidence are independent of these.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    review_attempts: BTreeMap<String, i64>,
 }
 
 impl DeviceContextStore {
@@ -221,6 +227,8 @@ pub struct PendingDeviceDistillation {
     /// Opaque generation of the complete input, including other contributing devices.
     pub record_hash: String,
     pub is_live_reconcile: bool,
+    /// Shared by all model stages of this scheduled pass only.
+    pub dispatch: Option<ReviewDispatch>,
     pub sections: DeviceContextSections,
 }
 
@@ -1116,6 +1124,7 @@ impl PersonServices {
             content_hash: version.to_owned(),
             record_hash: version.to_owned(),
             is_live_reconcile: false,
+            dispatch: None,
             sections,
         })
     }
@@ -1163,6 +1172,7 @@ impl PersonServices {
             content_hash: state.input_version(chosen),
             record_hash: state.input_version(chosen),
             is_live_reconcile: false,
+            dispatch: None,
             sections,
         })
     }
@@ -1173,37 +1183,18 @@ impl PersonServices {
         workspace: Option<&str>,
         min_interval_ms: i64,
     ) -> Option<PendingDeviceDistillation> {
-        self.person_live_reconciliation_with_question(person, workspace, min_interval_ms, None)
+        self.person_live_reconciliation_with_questions(person, workspace, min_interval_ms, &[])
             .await
-    }
-
-    fn next_promise(
-        active: &[OpenLoopItem],
-        workspace: Option<&str>,
-        reviewed_at: i64,
-    ) -> Option<i64> {
-        active
-            .iter()
-            .filter(|item| {
-                item.provenance == "source-verified"
-                    && item
-                        .linked_task
-                        .as_ref()
-                        .is_none_or(|t| Some(t.workspace.as_str()) == workspace)
-            })
-            .filter_map(|item| item.review_at_ms)
-            .filter(|when| *when > reviewed_at)
-            .min()
     }
 
     /// A late factual question can use the same review as a live connection.
     /// A changed source by itself cannot request a review or shorten its interval.
-    pub async fn person_live_reconciliation_with_question(
+    pub async fn person_live_reconciliation_with_questions(
         &self,
         person: &[u8; 32],
         workspace: Option<&str>,
         min_interval_ms: i64,
-        question_since: Option<i64>,
+        questions: &[ScheduledQuestion],
     ) -> Option<PendingDeviceDistillation> {
         if self
             .load_device_context_store(person)
@@ -1228,49 +1219,43 @@ impl PersonServices {
             .read_device_open_loops(person)
             .view(false, now_ms)
             .active;
-        let next = Self::next_promise(&active, workspace, chosen.distilled_at_ms);
-        let promised = next.is_some_and(|when| when <= now_ms);
-        let question_at = question_since.map(|since| {
-            since
-                .max(chosen.distilled_at_ms)
-                .saturating_add(min_interval_ms)
+        let pending = state.next_reviews(&active, chosen, workspace, min_interval_ms, questions);
+        let due = pending.first().filter(|wake| wake.at <= now_ms);
+        let runtime = &self.inner.device_context_runtime;
+        // Keep a separate wake even for a second obligation due at the same
+        // instant. A failed first review must not acknowledge the second one.
+        runtime.with(person, |entry, _| {
+            entry.next_review_ms = pending.get(usize::from(due.is_some())).map(|wake| wake.at);
         });
-        let question_due = question_at.is_some_and(|when| when <= now_ms);
-        self.inner
-            .device_context_runtime
-            .with(person, |runtime, _| {
-                runtime.next_review_ms = next
-                    .into_iter()
-                    .chain(question_at)
-                    .filter(|when| *when > now_ms)
-                    .min();
-            });
-        if !promised
-            && !question_due
+        if due.is_none()
             && live.mail_accounts.is_empty()
             && live.calendar_accounts.is_empty()
             && live.mcp_ready.is_empty()
         {
             return None;
         }
-        let gap = if promised {
-            // A promised update can fall between hourly live checks.
+        let gap = if due.is_some_and(|wake| !wake.hourly) {
             60_000
         } else if !active.is_empty() {
             min_interval_ms
         } else {
             min_interval_ms.saturating_mul(4)
         };
-        if !promised
-            && chosen.distilled_at_ms > 0
-            && now_ms.saturating_sub(chosen.distilled_at_ms) < gap
-        {
-            return None;
+        // A bad response is not a successful scan. It still occupies the
+        // ordinary live polling interval across a restart.
+        if due.is_none() {
+            let last = state
+                .review_attempts
+                .values()
+                .copied()
+                .max()
+                .unwrap_or_default()
+                .max(chosen.distilled_at_ms);
+            if last > 0 && now_ms.saturating_sub(last) < gap {
+                return None;
+            }
         }
-        let claimed_ms = self
-            .inner
-            .device_context_runtime
-            .claim_live_reconcile_slot(person, gap, promised || question_due)?;
+        let claimed_ms = runtime.claim_live_reconcile_slot(person, gap, due.is_some())?;
         let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id)?;
         if sections.present_sources().is_empty() {
             return None;
@@ -1282,13 +1267,13 @@ impl PersonServices {
         Some(PendingDeviceDistillation {
             device_id: chosen.device_id.clone(),
             device_name: chosen.device_name.clone(),
-            content_hash: if let Some(time) = next.filter(|_| promised) {
-                format!("promise-{time}-{record_hash}")
-            } else if let Some(time) = question_at.filter(|_| question_due) {
-                format!("question-{time}-{record_hash}")
-            } else {
-                format!("live-reconcile-{bucket}-{record_hash}")
-            },
+            content_hash: due.map_or_else(
+                || format!("live-reconcile-{bucket}-{record_hash}"),
+                |wake| format!("scheduled-{}", wake.key),
+            ),
+            dispatch: due.map(|wake| {
+                ReviewDispatch::new(person, workspace, &chosen.device_id, &record_hash, wake)
+            }),
             record_hash,
             is_live_reconcile: true,
             sections,
@@ -1667,6 +1652,7 @@ impl PersonServices {
         let changed = current.devices != next.devices;
         if changed {
             next.generation = current.generation.saturating_add(1);
+            next.review_attempts.clear();
             for (id, old) in &current.devices {
                 let (present, enabled) = next
                     .devices
@@ -2139,13 +2125,13 @@ mod tests {
         };
         at(now, record()).await.unwrap();
         let check = || services.person_live_reconciliation_due(person, None, 3_600_000);
+        let questions = [ScheduledQuestion {
+            key: "current question".into(),
+            source: pending.record_hash.clone(),
+            since_ms: i64::try_from(now).unwrap(),
+        }];
         let with_question = || {
-            services.person_live_reconciliation_with_question(
-                person,
-                None,
-                3_600_000,
-                Some(i64::try_from(now).unwrap()),
-            )
+            services.person_live_reconciliation_with_questions(person, None, 3_600_000, &questions)
         };
         // A factual question follows the normal interval, even with no
         // connected accounts. A repeated check must keep the earlier promise.
