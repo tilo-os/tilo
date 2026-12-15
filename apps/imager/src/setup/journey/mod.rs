@@ -469,7 +469,7 @@ impl InstallerPreview {
         self.rect.height() >= self.profile_breakpoint * 1.2
     }
 
-    fn storage_content(&self) -> ui::widget::Column {
+    fn storage_content(&self, theme: &Theme) -> ui::widget::Column {
         let mut content = layout::stack();
         if !self.direct_route_enabled() {
             return content;
@@ -496,6 +496,30 @@ impl InstallerPreview {
             }
 
             if let Some((min, max)) = self.storage.bounds {
+                // The dial shows the share of the whole disk. The slider below
+                // spans only the range the installer can safely allocate.
+                let capacity = plan.basis.disk.size_bytes;
+                if capacity > 0 && self.room_for_illustration() && theme.text_scale <= 1.25 {
+                    use ui::widget::{ProgressRing, ProgressRingSize, RingReading};
+                    let caption = t_args(
+                        "installer-storage-of-disk",
+                        &[("capacity", sized(capacity, Units::Binary).into())],
+                    );
+                    let ring = ProgressRing::from_state(&self.storage.size, move |value| {
+                        let bytes = (value.round() as u64) << 30;
+                        RingReading::new(
+                            bytes as f64 / capacity as f64,
+                            sized(bytes, Units::Binary),
+                        )
+                        .caption(caption.clone())
+                    })
+                    .size(ProgressRingSize::Large);
+                    content = content.push(Box::new(
+                        Row::new()
+                            .with_justify(taffy::JustifyContent::Center)
+                            .push(Box::new(ring)),
+                    ));
+                }
                 content = content.push(Box::new(
                     Field::new(
                         t("installer-preview-storage-size-label"),
@@ -1250,15 +1274,20 @@ impl InstallerPreview {
         {
             enabled &= self.password_continue_enabled();
         }
-        Button::new(id, &t(label))
-            .with_enabled(enabled)
-            .on_click(move || {
-                if matches!(effect, InstallerPreviewEffect::ContinuePreview) {
-                    queue_continue(&commands);
-                } else {
-                    commands.borrow_mut().push(effect.clone());
-                }
-            })
+        let mut button = Button::new(id, &t(label));
+        if matches!(self.journey.page, Page::Migrate | Page::Storage)
+            && matches!(id, "installer.back" | "installer.next")
+            && self.rect.width() < self.profile_breakpoint
+        {
+            button = button.control_size(ui::widget::ControlSize::Large);
+        }
+        button.with_enabled(enabled).on_click(move || {
+            if matches!(effect, InstallerPreviewEffect::ContinuePreview) {
+                queue_continue(&commands);
+            } else {
+                commands.borrow_mut().push(effect.clone());
+            }
+        })
     }
 
     fn review_row(&self, section: &str, title: String, secondary: String) -> ListRow {
@@ -2007,7 +2036,8 @@ impl Widget for InstallerPreview {
             );
         }
         if profile_compact != (self.rect.width() < self.profile_breakpoint)
-            || (self.journey.page == Page::Migrate && illustrated != self.room_for_illustration())
+            || (matches!(self.journey.page, Page::Migrate | Page::Storage)
+                && illustrated != self.room_for_illustration())
         {
             self.dirty = true;
         }

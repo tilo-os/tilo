@@ -13,7 +13,12 @@ impl InstallerPreview {
         } else {
             j.page.key()
         };
-        let heading_role = if matches!(j.page, Page::Destination | Page::Password) {
+        let heading_role = if matches!(j.page, Page::Migrate | Page::Storage)
+            && self.rect.width() < self.profile_breakpoint
+            && theme.text_scale > 1.25
+        {
+            TextRole::Title
+        } else if matches!(j.page, Page::Destination | Page::Password) {
             TextRole::Display
         } else {
             TextRole::LargeTitle
@@ -43,14 +48,20 @@ impl InstallerPreview {
             .with_balanced_wrap()
             .with_heading_level(1);
         let mut title = layout::stack().push(Box::new(heading));
-        if !matches!(j.page, Page::Migrate | Page::Password | Page::Devices)
-            && self.rect.width() < self.profile_breakpoint
+        if !matches!(
+            j.page,
+            Page::Migrate | Page::Password | Page::Devices | Page::Storage
+        ) && self.rect.width() < self.profile_breakpoint
         {
             title =
                 title.with_horizontal_padding(0.0, theme.tokens.spacing.rhythm.get(Rhythm::Group));
         }
         let mut header = layout::related();
-        if j.page == Page::Migrate && !self.sign_in.signed_in && self.room_for_illustration() {
+        if j.page == Page::Migrate
+            && self.room_for_illustration()
+            && theme.text_scale <= 1.25
+            && (self.sign_in.arrival.is_none() || self.sign_in.signed_in)
+        {
             header = header.push(Box::new(illustration::WorkspaceArt::default()));
         }
         header = header.push(Box::new(title));
@@ -128,7 +139,7 @@ impl InstallerPreview {
             Page::Storage => {
                 let destination = j.destination.unwrap_or(Destination::Computer);
                 if destination == Destination::Computer {
-                    body = body.push(Box::new(self.storage_content()));
+                    body = body.push(Box::new(self.storage_content(theme)));
                 } else if destination == Destination::Another {
                     body = body.push(Box::new(self.disk_choice()));
                 }
@@ -616,6 +627,12 @@ impl InstallerPreview {
         let mut content = layout::stack()
             .with_rhythm(Rhythm::Group)
             .push(Box::new(self.body(theme)));
+        let narrow_setup = matches!(self.journey.page, Page::Migrate | Page::Storage)
+            && self.rect.width() < self.profile_breakpoint;
+        if narrow_setup && self.room_for_illustration() && theme.text_scale <= 1.25 {
+            content = content
+                .with_extra_top_padding(2.0 * theme.tokens.spacing.rhythm.get(Rhythm::Section));
+        }
         if let Some(error) = self.error
             && self.password_validation().is_none()
         {
@@ -635,10 +652,8 @@ impl InstallerPreview {
             ));
         }
         let frame = GuidedPage::new(content).cursor(self.cursor);
-        let frame = if matches!(self.journey.page, Page::Devices | Page::Review) {
-            // A review is a page of many rows: it starts at the top like every
-            // page with content to read, never floated to the middle of a tall
-            // window.
+        let frame = if matches!(self.journey.page, Page::Devices | Page::Review) || narrow_setup {
+            // Keep the heading in place when a choice opens fields or disk details.
             frame
         } else {
             frame.center_short_body()

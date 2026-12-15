@@ -66,6 +66,11 @@ fn labels(app: &mut TestHost) -> Vec<String> {
             && let Some(name) = node.name
         {
             out.push(name);
+            // A row reads its visible second line as the description of
+            // the action, so tapping the explanation invokes it too.
+            if root.name() == "ListRow" {
+                out.extend(node.description);
+            }
         }
         for child in root.children() {
             walk(child, out);

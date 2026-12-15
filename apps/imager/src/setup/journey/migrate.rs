@@ -296,11 +296,7 @@ impl InstallerPreview {
                     tilo_ui_base::a11y::Politeness::Polite
                 });
             if !self.sign_in.status_is_error {
-                text = text.with_role(if self.sign_in.signed_in {
-                    TextRole::Title
-                } else {
-                    TextRole::Caption
-                });
+                text = text.with_role(TextRole::Caption);
             }
             content = content.push(Box::new(text));
         }
@@ -324,6 +320,9 @@ impl InstallerPreview {
                 let mut row = ListRow::new(id, t(title))
                     .icon(icon)
                     .two_line_title()
+                    .emphasized(true)
+                    .secondary(t(description))
+                    .secondary_lines(6)
                     .disclosure()
                     .with_enabled(!busy);
                 if self.live && !busy {
@@ -332,9 +331,7 @@ impl InstallerPreview {
                         commands.borrow_mut().push(effect.clone());
                     });
                 }
-                content = content.push(Box::new(row)).push(Box::new(
-                    Text::new(&t(description)).with_role(TextRole::Caption),
-                ));
+                content = content.push(Box::new(row));
             }
         }
         content
@@ -391,9 +388,10 @@ impl InstallerPreview {
             .icon(icon)
             .two_line_title()
             .secondary(description)
-            .secondary_lines(3)
+            .secondary_lines(5)
             .emphasized(true)
             .selected(selected)
+            .disclosure()
             .on_activate(move || {
                 commands
                     .borrow_mut()

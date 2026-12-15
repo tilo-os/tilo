@@ -213,13 +213,13 @@ installer-preview-another-title = On another computer
 
 installer-preview-another-body = Make an install plan and carry it to that computer. Nothing is written on that computer unless you approve it there or on your devices.
 
-installer-preview-migrate-heading = Bring your things over
+installer-preview-migrate-heading = Files and accounts
 
-installer-preview-migrate-intro = One identity opens your workspaces on every device. You can bring files and accounts over now or later.
+installer-preview-migrate-intro = One identity opens your workspaces on every device.
 
 installer-preview-ticket-label = One-time code
 installer-migrate-ticket-help = On your other device, open Settings → Devices and access → Add a device. Enter the code here, then approve this computer there.
-installer-migrate-later = Set up later
+installer-migrate-later = Later
 
 installer-migrate-sign-in = Sign in
 
@@ -234,10 +234,10 @@ installer-migrate-name-required = Enter the name people will see.
 installer-migrate-arrival-required = Say whether you’ve used Tilo before.
 
 installer-migrate-login-required = Sign in before opening Migrations or Accounts.
-installer-migrate-next = Copy files, keep an account connected, or do both later.
-installer-migrate-review = Check who can access the workspace before copying files.
+installer-migrate-next = You can also do this later.
+installer-migrate-review = Check who can see them.
 installer-migrate-accounts = Connect an account
-installer-migrate-accounts-review = Choose a service and review what your workspace can access.
+installer-migrate-accounts-review = Mail, calendars or storage.
 installer-migrate-accounts-failed = Open Tilo Settings and choose Accounts. If you’re still installing Tilo, you can do this after setup.
 installer-migrate-open = Copy files
 
@@ -547,13 +547,13 @@ installer-preview-migrate-body = Make your documents, supported apps and account
 
 installer-preview-identity-heading = Your Tilo identity
 
-installer-preview-new-title = I’m new to Tilo
+installer-preview-new-title = New to Tilo
 
-installer-preview-new-body = Create an identity and your first workspace.
+installer-preview-new-body = Create your first workspace.
 
-installer-preview-returning-title = I already use Tilo
+installer-preview-returning-title = Sign in
 
-installer-preview-returning-body = Sign in from another Tilo device.
+installer-preview-returning-body = Use another Tilo device.
 
 installer-preview-profile-heading = Your profile
 
@@ -596,7 +596,7 @@ installer-preview-files-body = Your entire home folder, including hidden files, 
 
 installer-preview-hide-details = Hide details
 
-installer-preview-storage-heading = Choose space for Tilo
+installer-preview-storage-heading = Space for Tilo
 
 installer-preview-storage-intro = Keep your current system and install Tilo alongside it.
 
@@ -818,8 +818,9 @@ installer-preview-finished = The preview is complete. You can try another path.
 installer-preview-storage-checking = Checking this computer’s storage…
 
 installer-preview-storage-capacity = { $capacity } disk
+installer-storage-of-disk = of { $capacity }
 
-installer-preview-storage-size-label = Space for Tilo
+installer-preview-storage-size-label = Installation size
 installer-review-allocation = { $size } GiB for Tilo.
 installer-review-unallocated = Uses unallocated space; your current system’s partition stays unchanged.
 installer-review-resize = Your current system’s partition will shrink from { $before } to { $after }. Its files stay in place.
@@ -827,7 +828,7 @@ installer-review-not-ready = Finish your setup choices before reviewing installa
 installer-review-storage-pending = Storage is not ready. Edit Space for Tilo and check capacity again.
 installer-review-storage-shortfall = Tilo needs { $needed }; { $available } is available. Edit Space for Tilo to review capacity.
 
-installer-preview-storage-size-range = Tilo needs at least { $min } GiB. Up to { $max } GiB is available.
+installer-preview-storage-size-range = Choose from { $min } to { $max } GiB.
 
 installer-preview-storage-existing = Your current system
 
