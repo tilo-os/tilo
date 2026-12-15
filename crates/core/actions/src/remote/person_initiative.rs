@@ -70,6 +70,134 @@ pub const PROPOSE_AGAIN: &str = "propose-again";
 /// spend preparing a first draft. This does not schedule scans or outside actions.
 /// Takes [`ContextSuggestions`] and answers [`Proposals`].
 pub const SET_CONTEXT_SUGGESTIONS: &str = "set-context-suggestions";
+/// Where a reviewed assessment would run. No inference or context lookup.
+pub const SNAPSHOT_OPTIONS: &str = "snapshot-options";
+/// Ask for a few relevant observations to review, by protected `lookup`.
+pub const SNAPSHOT_CONTEXT: &str = "snapshot-context";
+/// Assess only the evidence the person supplied in the protected `snapshot`.
+pub const ASSESS: &str = "assess";
+/// Safe to display even when the new destination is private.
+pub const SNAPSHOT_ROUTE_CHANGED: &str = "Review the model and destination again.";
+
+/// These calls belong to one live review. Neither the session nor the link may retain
+/// their evidence for a retry or send it again after reconnecting.
+#[must_use]
+pub fn is_snapshot(target: &RemoteActionTarget) -> bool {
+    target.provider == PROVIDER
+        && target.address.resource == PROPOSALS
+        && matches!(
+            target.address.action.as_str(),
+            SNAPSHOT_OPTIONS | SNAPSHOT_CONTEXT | ASSESS
+        )
+}
+
+/// A person's ephemeral assessment route. The opaque binding grants no authority.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotOptions {
+    pub route: String,
+    pub model: String,
+    pub destination: String,
+    pub vision: bool,
+}
+
+/// A reviewed observation. Ids are local to this assessment. A reference is
+/// evidence of provenance only and must never be interpreted as an action.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotObservation {
+    pub id: String,
+    pub kind: String,
+    pub label: String,
+    pub text: String,
+    pub partial: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+
+/// One approved region, in native pixels, and the JPEG derived from it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotImage {
+    pub id: String,
+    pub jpeg: String,
+    pub width: u32,
+    pub height: u32,
+    pub original_width: u32,
+    pub original_height: u32,
+    pub x: u32,
+    pub y: u32,
+    pub crop_width: u32,
+    pub crop_height: u32,
+}
+
+/// The decoded secret argument of [`SNAPSHOT_CONTEXT`].
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotLookup {
+    pub route: String,
+    pub query: String,
+    pub limit: usize,
+}
+
+/// The decoded secret argument of [`ASSESS`]. The person's request may be empty.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotRequest {
+    pub route: String,
+    pub observed_at_ms: i64,
+    pub request: String,
+    pub observations: Vec<SnapshotObservation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<SnapshotImage>,
+}
+
+/// An interpretation, separate from what the observations actually establish.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotGoal {
+    pub goal: String,
+    pub gap: String,
+    pub evidence: Vec<String>,
+}
+
+/// No proposed step grants permission or carries executable arguments.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SnapshotStep {
+    Read,
+    Prepare,
+    Ask,
+    Wait,
+    Done,
+}
+
+/// A suggestion for review. Only the client can map a target id back to a source.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotNextStep {
+    pub kind: SnapshotStep,
+    pub summary: String,
+    pub target: String,
+    pub check: String,
+    /// A private, editable artifact for a prepare step, empty otherwise.
+    #[serde(default)]
+    pub draft: String,
+}
+
+/// The secret answer to [`ASSESS`]. The host records whether it supplied pixels.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SnapshotAssessment {
+    pub state: String,
+    pub evidence: Vec<String>,
+    pub goals: Vec<SnapshotGoal>,
+    pub missing: String,
+    pub next: SnapshotNextStep,
+    pub used_image: bool,
+}
 
 /// How often it looks round when nobody said: every half hour.
 pub const DEFAULT_WHEN: &str = "every 1800 seconds";

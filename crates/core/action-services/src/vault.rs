@@ -6,7 +6,7 @@
 //! process asks of it, the kind a reference is the address of, and the parameter that takes one
 //! are the action model's (`tilo_actions::remote`).
 
-use tilo_actions::remote::{InvokeArgument, InvokeRequest};
+use tilo_actions::remote::{InvokeArgument, InvokeRequest, PATH_PROVIDER, person_initiative as pi};
 
 /// The provider the workspace's vault answers under, the reference that names one of its items
 /// without its secret ([`ItemRef`]), and the actions an app's own process asks of it are the
@@ -57,8 +57,28 @@ pub const KEEP_USES: &str = "keep-uses";
 /// one by address.
 #[must_use]
 pub fn answers_secret(request: &InvokeRequest) -> bool {
-    tilo_actions::remote::answers_a_secret(&request.target.address.action)
+    let target = &request.target;
+    let action = target.address.action.as_str();
+    tilo_actions::remote::answers_a_secret(action)
+        || (private_assessment(action)
+            && (target.provider == pi::PROVIDER
+                || (target.provider == PATH_PROVIDER && assessment_path(&target.address.resource))))
         || calls_answering_a_secret(request)
+}
+
+// A device recording a call by address may not host the provider. Protect
+// the whole outer call even if the nested call is refused. An unrelated
+// application's action also named "assess" retains its own contract.
+fn private_assessment(action: &str) -> bool {
+    matches!(
+        action,
+        pi::SNAPSHOT_OPTIONS | pi::SNAPSHOT_CONTEXT | pi::ASSESS
+    )
+}
+
+fn assessment_path(path: &str) -> bool {
+    tilo_actions::tree::Address::parse(path)
+        .is_ok_and(|address| tilo_actions::tree::app_of(&address) == pi::PROVIDER)
 }
 
 /// The address a call of the action registry (`tilo.actions#call`) names, when `request` is one.
@@ -80,9 +100,16 @@ fn called_address(request: &InvokeRequest) -> Option<&str> {
 /// address, an action whose answer is a secret.
 #[must_use]
 pub fn calls_answering_a_secret(request: &InvokeRequest) -> bool {
-    called_address(request)
-        .and_then(|address| address.rsplit_once('#'))
+    let Some(address) = called_address(request) else {
+        return false;
+    };
+    address
+        .rsplit_once('#')
         .is_some_and(|(_, action)| tilo_actions::remote::answers_a_secret(action))
+        || tilo_actions::tree::Address::parse(address).is_ok_and(|parsed| {
+            parsed.action.as_deref().is_some_and(private_assessment)
+                && tilo_actions::tree::app_of(&parsed) == pi::PROVIDER
+        })
 }
 
 /// Whether `request` is a call of the action registry (`tilo.actions#call`) that names the
