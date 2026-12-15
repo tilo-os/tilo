@@ -9,7 +9,7 @@ mod questions;
 mod sources;
 mod truth_audit;
 
-pub(super) use questions::ConfirmedFact;
+pub(super) use questions::{ConfirmedFact, late_question};
 pub(super) use sources::cited_sources;
 
 use std::collections::{BTreeMap, HashSet};
@@ -2076,18 +2076,35 @@ impl ServerAgents {
             if !owns_workspace(&self.workspaces, &keeper, workspace).await {
                 continue;
             }
-            let pending = match services
+            let pending = if let Some(upload) = services
                 .person_pending_device_distillation(&keeper, Some(workspace))
                 .await
             {
-                Some(p) => p,
-                None => match services
-                    .person_live_reconciliation_due(&keeper, Some(workspace), 60 * 60 * 1000)
-                    .await
+                upload
+            } else {
+                let since = if let Some(initiative) = &self.initiative
+                    && initiative.has_deferred_question(workspace, &keeper)
+                    && let Ok((caller, _run)) =
+                        self.context_session(workspace_id, &assistant, keeper).await
                 {
-                    Some(p) => p,
-                    None => continue,
-                },
+                    initiative
+                        .changed_question_since(workspace_id, &caller)
+                        .await
+                } else {
+                    None
+                };
+                let Some(pending) = services
+                    .person_live_reconciliation_with_question(
+                        &keeper,
+                        Some(workspace),
+                        60 * 60 * 1000,
+                        since,
+                    )
+                    .await
+                else {
+                    continue;
+                };
+                pending
             };
             let owner_hex = hex::encode(keeper);
             let inflight_key = (owner_hex.clone(), pending.device_id.clone());
@@ -2820,6 +2837,11 @@ impl ServerAgents {
                                 && prior.review_at_ms.is_some_and(|at| at <= reviewed_at_ms)
                         })
                     {
+                        continue;
+                    }
+                    // The current review already considered this question. An
+                    // ambiguous answer must not trigger a second paid review.
+                    if fact.is_none() && questions.iter().any(|q| q.prior_loop_id == item.id) {
                         continue;
                     }
                     match initiative

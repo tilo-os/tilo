@@ -24,11 +24,11 @@ const DONE: &str = "The Cedar workshop order for 10 workbooks has been delivered
 const FIRST: &str = "Order 10 workbooks.";
 const REVISED: &str = "Order 13 workbooks.";
 
-struct FirstWorker {
-    script: Arc<ScriptedProvider>,
-    hold: AtomicBool,
-    drafting: Notify,
-    release: Notify,
+pub(super) struct FirstWorker {
+    pub(super) script: Arc<ScriptedProvider>,
+    pub(super) hold: AtomicBool,
+    pub(super) drafting: Notify,
+    pub(super) release: Notify,
 }
 
 impl ModelProvider for FirstWorker {

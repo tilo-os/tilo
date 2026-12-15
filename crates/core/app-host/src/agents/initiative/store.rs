@@ -56,6 +56,9 @@ pub(super) struct Deferred {
     /// Only a correction needs the original upload to resolve its citations.
     pub(super) source: Option<String>,
     pub(super) observation: String,
+    /// Only for a relevant source observed before the worker asked for the fact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) question: Option<String>,
 }
 
 impl Kept {

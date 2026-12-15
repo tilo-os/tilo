@@ -23,7 +23,7 @@ fn with_clock<F: Future<Output = ()>>(test: &str, run: impl FnOnce(Arc<Host>, Ow
     });
 }
 
-fn pin(process: OwnProcess, ms: i64) -> WallHold {
+pub(super) fn pin(process: OwnProcess, ms: i64) -> WallHold {
     let at = UNIX_EPOCH
         .checked_add(Duration::from_millis(ms.try_into().unwrap()))
         .unwrap();

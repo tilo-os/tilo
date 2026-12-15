@@ -169,11 +169,20 @@ impl DeviceContextRuntime {
         )
     }
 
-    fn claim_live_reconcile_slot(&self, person: &[u8; 32], min_interval_ms: i64) -> Option<i64> {
+    fn claim_live_reconcile_slot(
+        &self,
+        person: &[u8; 32],
+        min_interval_ms: i64,
+        scheduled: bool,
+    ) -> Option<i64> {
         self.with(person, |e, now| {
             if e.last_live_reconcile_ms > 0
                 && now.saturating_sub(e.last_live_reconcile_ms) < min_interval_ms
             {
+                if scheduled {
+                    let retry = e.last_live_reconcile_ms.saturating_add(min_interval_ms);
+                    e.next_review_ms = Some(e.next_review_ms.map_or(retry, |at| at.min(retry)));
+                }
                 return None;
             }
             e.last_live_reconcile_ms = now;
@@ -1164,6 +1173,38 @@ impl PersonServices {
         workspace: Option<&str>,
         min_interval_ms: i64,
     ) -> Option<PendingDeviceDistillation> {
+        self.person_live_reconciliation_with_question(person, workspace, min_interval_ms, None)
+            .await
+    }
+
+    fn next_promise(
+        active: &[OpenLoopItem],
+        workspace: Option<&str>,
+        reviewed_at: i64,
+    ) -> Option<i64> {
+        active
+            .iter()
+            .filter(|item| {
+                item.provenance == "source-verified"
+                    && item
+                        .linked_task
+                        .as_ref()
+                        .is_none_or(|t| Some(t.workspace.as_str()) == workspace)
+            })
+            .filter_map(|item| item.review_at_ms)
+            .filter(|when| *when > reviewed_at)
+            .min()
+    }
+
+    /// A late factual question can use the same review as a live connection.
+    /// A changed source by itself cannot request a review or shorten its interval.
+    pub async fn person_live_reconciliation_with_question(
+        &self,
+        person: &[u8; 32],
+        workspace: Option<&str>,
+        min_interval_ms: i64,
+        question_since: Option<i64>,
+    ) -> Option<PendingDeviceDistillation> {
         if self
             .load_device_context_store(person)
             .ok()?
@@ -1187,25 +1228,25 @@ impl PersonServices {
             .read_device_open_loops(person)
             .view(false, now_ms)
             .active;
-        let next = active
-            .iter()
-            .filter(|item| {
-                item.provenance == "source-verified"
-                    && item
-                        .linked_task
-                        .as_ref()
-                        .is_none_or(|t| Some(t.workspace.as_str()) == workspace)
-            })
-            .filter_map(|item| item.review_at_ms)
-            .filter(|when| *when > chosen.distilled_at_ms)
-            .min();
+        let next = Self::next_promise(&active, workspace, chosen.distilled_at_ms);
         let promised = next.is_some_and(|when| when <= now_ms);
+        let question_at = question_since.map(|since| {
+            since
+                .max(chosen.distilled_at_ms)
+                .saturating_add(min_interval_ms)
+        });
+        let question_due = question_at.is_some_and(|when| when <= now_ms);
         self.inner
             .device_context_runtime
             .with(person, |runtime, _| {
-                runtime.next_review_ms = next.filter(|_| !promised);
+                runtime.next_review_ms = next
+                    .into_iter()
+                    .chain(question_at)
+                    .filter(|when| *when > now_ms)
+                    .min();
             });
         if !promised
+            && !question_due
             && live.mail_accounts.is_empty()
             && live.calendar_accounts.is_empty()
             && live.mcp_ready.is_empty()
@@ -1226,21 +1267,10 @@ impl PersonServices {
         {
             return None;
         }
-        let Some(claimed_ms) = self
+        let claimed_ms = self
             .inner
             .device_context_runtime
-            .claim_live_reconcile_slot(person, gap)
-        else {
-            if promised {
-                self.inner
-                    .device_context_runtime
-                    .with(person, |runtime, _| {
-                        runtime.next_review_ms =
-                            Some(runtime.last_live_reconcile_ms.saturating_add(gap));
-                    });
-            }
-            return None;
-        };
+            .claim_live_reconcile_slot(person, gap, promised || question_due)?;
         let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id)?;
         if sections.present_sources().is_empty() {
             return None;
@@ -1254,6 +1284,8 @@ impl PersonServices {
             device_name: chosen.device_name.clone(),
             content_hash: if let Some(time) = next.filter(|_| promised) {
                 format!("promise-{time}-{record_hash}")
+            } else if let Some(time) = question_at.filter(|_| question_due) {
+                format!("question-{time}-{record_hash}")
             } else {
                 format!("live-reconcile-{bucket}-{record_hash}")
             },
@@ -2079,7 +2111,9 @@ mod tests {
             .person_pending_device_distillation(person, None)
             .await
             .unwrap();
-        let due = tilo_clock::unix_now_ms().saturating_add(300_000);
+        let now = tilo_clock::unix_now_ms();
+        let first_check = now.saturating_add(3_600_000);
+        let due = first_check.saturating_add(180_000);
         let request = DistilledOpenLoop {
             title: "Report on the documents".into(),
             state: person_device_context::OpenLoopState::WaitingOnOther,
@@ -2103,9 +2137,23 @@ mod tests {
                 0,
             )
         };
-        record().await.unwrap();
+        at(now, record()).await.unwrap();
         let check = || services.person_live_reconciliation_due(person, None, 3_600_000);
+        let with_question = || {
+            services.person_live_reconciliation_with_question(
+                person,
+                None,
+                3_600_000,
+                Some(i64::try_from(now).unwrap()),
+            )
+        };
+        // A factual question follows the normal interval, even with no
+        // connected accounts. A repeated check must keep the earlier promise.
+        assert!(at(first_check - 1, with_question()).await.is_none());
+        assert!(at(first_check, check()).await.is_none());
+        assert!(at(first_check, with_question()).await.is_some());
         assert!(at(due - 1, check()).await.is_none());
+        assert!(at(due - 1, with_question()).await.is_none());
         assert!(!tilo_clock::with_wall_ms(due - 1, || services.take_due_device_reviews()));
         assert!(tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));
         assert!(!tilo_clock::with_wall_ms(due, || services.take_due_device_reviews()));

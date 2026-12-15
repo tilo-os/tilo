@@ -1,5 +1,6 @@
 //! A source can change while Tasks is waiting for the assistant's answer.
-//! Retry that one change at settlement, without another model review or sync.
+//! Retry that one change at settlement. If a factual question first appeared
+//! there, include it in the next eligible background review.
 
 use tilo_actions::remote::person_device_context::OpenLoopItem;
 use tilo_actions::remote::{ActionCallError, Caller};
@@ -22,6 +23,7 @@ impl Initiative {
         owner: &Owner,
         item: &OpenLoopItem,
         source: Option<&str>,
+        question: Option<String>,
     ) -> Result<(), ActionCallError> {
         let link = item
             .linked_task
@@ -31,6 +33,7 @@ impl Initiative {
         let change = Deferred {
             source: source.map(str::to_owned),
             observation: observation(item)?,
+            question,
         };
         self.change(owner, |kept| {
             kept.after_work.insert(link.task_id.clone(), change);
@@ -70,6 +73,73 @@ impl Initiative {
             .collect()
     }
 
+    pub(in crate::agents) fn has_deferred_question(
+        &self,
+        workspace: &str,
+        person: &[u8; 32],
+    ) -> bool {
+        self.kept(&(workspace.to_owned(), hex::encode(person)))
+            .after_work
+            .values()
+            .any(|change| change.question.is_some())
+    }
+
+    /// Return the earliest verified change still waiting for its first
+    /// review with the question present. Never claim a new model turn here.
+    pub(in crate::agents) async fn changed_question_since(
+        &self,
+        workspace: WorkspaceId,
+        caller: &Caller,
+    ) -> Option<i64> {
+        let asked = Self::asked(workspace, caller).ok()?;
+        let lock = self.proposal_lock(&asked.owner);
+        let _guard = lock.lock().await;
+        let kept = self.kept(&asked.owner);
+        if kept.draft_seconds == 0 || caller.turn().is_some() || !self.may_publish_as(&asked).await
+        {
+            return None;
+        }
+        let services = PersonServices::of(&self.inner.workspaces);
+        let book = services.read_device_open_loops(&asked.person);
+        let mut earliest: Option<i64> = None;
+        for (task, change) in &kept.after_work {
+            let (Some(key), Some(version)) = (&change.question, &change.source) else {
+                continue;
+            };
+            if let Some(item) = book.items.iter().find(|item| {
+                item.linked_task
+                    .as_ref()
+                    .is_some_and(|link| &link.task_id == task && link.workspace == asked.owner.0)
+                    && observation(item).is_ok_and(|digest| digest == change.observation)
+            }) && let Some(wanted) = proposal_for_item(item)
+                && !kept
+                    .book
+                    .quiet_and_always()
+                    .0
+                    .contains(&wanted.kind.as_str())
+                && let Some(input) = services.context_for_revision(&asked.person, version).await
+                && services.is_current_open_loop(&asked.person, &input, item)
+                && crate::agents::device_context::late_question(
+                    &self.inner.workspaces,
+                    &asked.owner.0,
+                    caller,
+                    item,
+                    &input,
+                )
+                .await
+                .as_ref()
+                    == Some(key)
+            {
+                earliest = Some(earliest.map_or(item.last_verified_at_ms, |t| {
+                    t.min(item.last_verified_at_ms)
+                }));
+            } else if let Err(error) = self.forget_task(&asked.owner, task) {
+                tracing::warn!(%error, "could not clear an obsolete question review");
+            }
+        }
+        earliest
+    }
+
     pub(in crate::agents) async fn resume_after_work(
         &self,
         workspace: WorkspaceId,
@@ -85,6 +155,10 @@ impl Initiative {
         let Some(change) = kept.after_work.get(task) else {
             return Ok(false);
         };
+        if change.question.is_some() {
+            // Startup reconstructs this wake during the ordinary context check.
+            return Ok(false);
+        }
         if caller.turn().is_some() || !self.may_publish_as(&asked).await {
             return Err(ActionCallError::UnknownAction);
         }

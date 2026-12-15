@@ -230,8 +230,25 @@ impl Initiative {
             .map_err(unavailable)?
         {
             tracker::Draft::Busy => {
-                self.defer(&asked.owner, item, Some(&input.record_hash))?;
+                self.defer(&asked.owner, item, Some(&input.record_hash), None)?;
                 return Ok(true);
+            }
+            tracker::Draft::NeedsFact => {
+                if let Some(key) = crate::agents::device_context::late_question(
+                    &self.inner.workspaces,
+                    &asked.owner.0,
+                    asked.caller,
+                    item,
+                    input,
+                )
+                .await
+                {
+                    self.defer(&asked.owner, item, Some(&input.record_hash), Some(key))?;
+                    services.retry_busy_device_review(&asked.person);
+                } else {
+                    self.forget_change(&asked.owner, item)?;
+                }
+                return Ok(false);
             }
             tracker::Draft::Waiting => {
                 self.forget_change(&asked.owner, item)?;
@@ -316,7 +333,7 @@ impl Initiative {
     ) -> Result<bool, ActionCallError> {
         match tracker.retire_draft(item).await.map_err(unavailable)? {
             tracker::Withdrawal::Busy => {
-                self.defer(&asked.owner, item, None)?;
+                self.defer(&asked.owner, item, None, None)?;
                 Ok(false)
             }
             decision => {

@@ -88,6 +88,7 @@ pub(super) enum Draft {
     AlreadySeen(String),
     Busy,
     Waiting,
+    NeedsFact,
 }
 
 pub(super) enum Withdrawal {
@@ -211,6 +212,7 @@ impl Tracker {
                 Some("current" | "closed") => Ok(Draft::AlreadySeen(previous.task_id.clone())),
                 Some("busy") => Ok(Draft::Busy),
                 Some("waiting") => Ok(Draft::Waiting),
+                Some("needs_fact") => Ok(Draft::NeedsFact),
                 _ => Err("Tasks did not confirm the revision".to_owned()),
             };
         }

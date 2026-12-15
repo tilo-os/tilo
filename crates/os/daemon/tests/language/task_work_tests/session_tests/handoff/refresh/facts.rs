@@ -66,7 +66,7 @@ async fn the_exact_factual_question_yields_once_and_keeps_its_original_receipt()
         Some("Initial forecast")
     );
     let change = correction(&generation, "readings");
-    assert_eq!(refresh(&host, &at), "waiting");
+    assert_eq!(refresh(&host, &at), "needs_fact");
     for (field, value) in [
         ("question_run", "wrong"),
         ("question_generation", "wrong"),

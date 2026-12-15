@@ -5,10 +5,13 @@ use collab_types::store::{Indexed, Value as Scalar};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tilo_actions::MemberId;
+use tilo_actions::remote::Caller;
 use tilo_actions::remote::person_device_context::{
     DeviceContextSections, OpenLoopItem, OpenLoopTask,
 };
+use tilo_person_services::person_device_context::PendingDeviceDistillation;
 use tilo_workspace_service::agent_shortcuts::TASK;
+use tilo_workspace_service::workspaces::Workspaces;
 
 use super::{CallToAction, DistillRunner, sources, truth_audit};
 use crate::agents::{task_work, triggered};
@@ -21,7 +24,7 @@ If a current source directly answers or supersedes one of the pending factual qu
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct PendingQuestion {
-    prior_loop_id: String,
+    pub(super) prior_loop_id: String,
     question_key: String,
     missing_fact: String,
     #[serde(skip)]
@@ -116,6 +119,8 @@ fn pending(
     if input.sources.is_empty() {
         return None;
     }
+    // The index rebuilds its presentation timestamps on restart. Identify
+    // the question only by the durable assignment and completed attempt.
     let key = json!([link, item.id, generation, run, question]);
     Some(PendingQuestion {
         prior_loop_id: item.id.clone(),
@@ -197,6 +202,38 @@ impl PendingQuestion {
                     .any(|span| span == statement)
             })
     }
+}
+
+/// A worker may finish asking for a fact after the review has already read
+/// the previous assignment. Only a new, dated statement about that question
+/// can put the observation back into the normal review schedule.
+pub(in crate::agents) async fn late_question(
+    workspaces: &Workspaces,
+    workspace: &str,
+    caller: &Caller,
+    item: &OpenLoopItem,
+    input: &PendingDeviceDistillation,
+) -> Option<String> {
+    let link = item.linked_task.as_ref()?;
+    if link.workspace != workspace || item.material_digest.as_deref()? == link.evidence_hash {
+        return None;
+    }
+    let assistant = caller.acting().member_id()?;
+    let index = workspaces.store_index(workspace).await.ok()?;
+    let question = pending(&index, item, link, assistant)?;
+    let now = tilo_clock::unix_now_ms_i64();
+    let passages = sources::cited_sources(&input.sections, &item.source_refs).ok()?;
+    passages
+        .iter()
+        .any(|source| {
+            // Leave labels and sender names out of the candidate statement.
+            let Some((_, body)) = source.text.split_once(" — ") else {
+                return false;
+            };
+            body.split_inclusive(['.', '!', '?', '|', '—'])
+                .any(|line| question.new_statement(source, line.trim(), now))
+        })
+        .then_some(question.question_key)
 }
 
 /// Confirm against the exact passages the worker will receive. A new date on

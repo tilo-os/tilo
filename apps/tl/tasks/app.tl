@@ -1227,10 +1227,15 @@ agents action refresh_assignment(
     if current {
         return "current"
     }
+    if time_used(t) or money_used(t) or assignment_full(t) {
+        return "waiting"
+    }
     if phase == "needs_answer" {
         let w = work_of(t)
-        if not guarded
+        if not private_context_draft(t, invoker)
             or current_attempt(t)?.question != t.waiting_for
+            or current_attempt(t)?.archived_revision != previous_revision
+            or current_attempt(t)?.worked_ms == .none
             or current_attempt(t)?.archived_snapshot != t.handoff?.snapshot
             or current_attempt(t)?.archived_goal != t.handoff?.goal
             or w.session_since != .none
@@ -1238,10 +1243,12 @@ agents action refresh_assignment(
             or t.handoff?.snapshot == snapshot {
             return "waiting"
         }
+        if not guarded {
+            // The new source may have arrived while the worker was still
+            // writing this question. No work starts without a later review.
+            return "needs_fact"
+        }
     } else if guarded {
-        return "waiting"
-    }
-    if time_used(t) or money_used(t) or assignment_full(t) {
         return "waiting"
     }
     if let prior = current_attempt(t) {

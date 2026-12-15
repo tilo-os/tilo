@@ -15,19 +15,20 @@ use super::{
 };
 
 const TITLE: &str = "Prepare the Linden spectrometer calibration instructions";
-const REQUEST: &str = "Write the Linden spectrometer calibration note for the laboratory crew. The reference wavelength is pending.";
-const QUESTION: &str = "Which reference wavelength does the Linden spectrometer calibration use?";
-const ANSWER: &str =
+pub(super) const REQUEST: &str = "Write the Linden spectrometer calibration note for the laboratory crew. The reference wavelength is pending.";
+pub(super) const QUESTION: &str =
+    "Which reference wavelength does the Linden spectrometer calibration use?";
+pub(super) const ANSWER: &str =
     "The Linden spectrometer calibration uses a reference wavelength of 532 nanometres.";
-const DRAFT: &str =
+pub(super) const DRAFT: &str =
     "Laboratory crew, set the Linden spectrometer to 532 nanometres for calibration.";
 
-fn note(title: &str, text: &str) -> Value {
+pub(super) fn note(title: &str, text: &str) -> Value {
     let at = jiff::Timestamp::from_millisecond(tilo_clock::unix_now_ms_i64()).unwrap();
     json!({"title":title,"folder":"Laboratory","excerpt":text,"modifiedIso":at.to_string()})
 }
 
-fn discovery(
+pub(super) fn discovery(
     prior: Option<&str>,
     evidence: &str,
     refs: &[&str],
@@ -91,7 +92,7 @@ fn pending(model: &WhileAway, index: usize) -> Vec<Value> {
     data
 }
 
-async fn read_question(host: &Host, item: &OpenLoopItem) -> Value {
+pub(super) async fn read_question(host: &Host, item: &OpenLoopItem) -> Value {
     let link = item.linked_task.as_ref().expect("Tasks accepted the work");
     check_draft_notices(host, &link.task_id, 2, 1).await;
     let reader = host.member("Reader", host.workspace()).await;
