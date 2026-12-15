@@ -265,9 +265,10 @@
       "said": "Apply the blue highlighter",
       "ops": [
         {
-          "press_any": [
-            "Highlight"
-          ]
+          "press": "Highlight"
+        },
+        {
+          "must_not": ["Highlight"]
         }
       ]
     },
@@ -320,9 +321,7 @@
       "said": "Save the note and return to the book",
       "ops": [
         {
-          "press_any": [
-            "Save note"
-          ]
+          "press": "Save note"
         },
         {
           "must_not": ["Save note"]
@@ -361,9 +360,7 @@
           "type": "A thought"
         },
         {
-          "press_any": [
-            "Send comment"
-          ]
+          "press": "Send comment"
         },
         {
           "wait_for": "A thought"
@@ -378,7 +375,7 @@
           "wait_for": "Save comment"
         },
         {
-          "press_any": ["Cancel"]
+          "press": "Cancel"
         },
         {
           "wait_for": "A thought"

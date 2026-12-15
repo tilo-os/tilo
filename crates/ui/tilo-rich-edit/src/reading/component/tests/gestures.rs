@@ -310,3 +310,33 @@ fn dragging_past_both_ends_of_a_short_line_selects_every_word_in_either_directio
         );
     }
 }
+
+#[test]
+fn a_drag_keeps_its_anchor_when_the_reader_resizes_between_paragraphs() {
+    let (mut book, queue) = reader("The Tide", None);
+    book.text.as_mut().unwrap().blocks.push(WireBlock {
+        kind: "paragraph".to_owned(),
+        text: "The tide came in".to_owned(),
+        ..WireBlock::default()
+    });
+    book.paper = Some(Color::WHITE);
+    book.selected = Event::View(Intent::new(&queue, "r", "selected"));
+    lay_out(&mut book, 480.0, 320.0).unwrap();
+    let first = book.synthetic_accessibility_rect(&[0]).unwrap();
+    dispatch(&mut book, &cursor_moved(first.x0 + 4.0, first.center().y));
+    dispatch(&mut book, &mouse_press());
+    lay_out(&mut book, 390.0, 360.0).unwrap();
+    let last = book.synthetic_accessibility_rect(&[1]).unwrap();
+    let _ = queue.take();
+    dispatch(&mut book, &cursor_moved(last.x1 - 4.0, last.center().y));
+    dispatch(&mut book, &mouse_release());
+    let events = queue.take();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event, "selected");
+    assert_eq!(
+        events[0].value,
+        Some(Value::List(
+            [0, 0, 8, 1, 0, 16].into_iter().map(Value::Int).collect()
+        ))
+    );
+}

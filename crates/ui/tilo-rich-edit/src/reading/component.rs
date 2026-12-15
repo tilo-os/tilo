@@ -372,7 +372,12 @@ impl Reading {
             return;
         }
         self.end_preview();
-        self.cancel_press();
+        // Selection endpoints are source characters. A resizing window or
+        // toolbar can move the lines under a held pointer without changing
+        // those characters. Only discard the anchor for a different layout key.
+        if self.laid.as_ref().is_none_or(|laid| laid.key != key) {
+            self.cancel_press();
+        }
         let blocks = self
             .text
             .as_ref()
