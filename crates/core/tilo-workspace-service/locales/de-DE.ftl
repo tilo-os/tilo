@@ -52,6 +52,10 @@ workspace-not-listed-body = Er ist auf deinem Server, und deine anderen Geräte 
 workspace-own-takes-no-one = Das ist dein eigener Arbeitsbereich. Um mit jemandem zusammenzuarbeiten, starte einen gemeinsamen Arbeitsbereich.
 workspace-kept-by-persons-devices = { $server } gehört { $person }. Dein eigener Arbeitsbereich kann nur auf deinen Geräten aufbewahrt werden.
 workspace-kept-by-persons-devices-unnamed = { $server } gehört jemand anderem. Dein eigener Arbeitsbereich kann nur auf deinen Geräten aufbewahrt werden.
+workspace-word-taken-back = { $server } bewahrt deinen eigenen Arbeitsbereich nicht mehr auf. Füge ihn auf einem deiner Geräte wieder hinzu, damit er ihn wieder aufbewahrt.
+workspace-word-not-later = Dieser Server kann deinen eigenen Arbeitsbereich noch nicht wieder aufbewahren: Die Uhr deines Geräts geht hinter dem Zeitpunkt nach, an dem du ihn zurückgenommen hast. Stell die Uhr richtig und melde dich dann wieder an.
+workspace-site-removed = Du hast diesen Server aus deinem eigenen Arbeitsbereich entfernt. Füge ihn auf einem deiner Geräte wieder hinzu, damit er ihn aufbewahrt.
+workspace-server-handing-on = { $server } übergibt noch, was er aufbewahrt, an deine anderen Geräte und wird entfernt, sobald das geschehen ist. Wähle „Jetzt entfernen“, um ihn sofort zu entfernen: Was nur er aufbewahrt, geht dann verloren.
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the

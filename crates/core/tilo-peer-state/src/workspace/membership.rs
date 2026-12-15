@@ -834,6 +834,57 @@ fn entered(
     Ok((role, hex::encode(person)))
 }
 
+/// Whether `workspace`, as `policy` holds it, is its owner's own.
+fn persons_own(policy: &WorkspacePolicy, workspace: &str) -> bool {
+    let own = policy
+        .owner()
+        .and_then(tilo_action_policy::roles::workspace_of_person);
+    own.as_deref() == Some(workspace)
+}
+
+/// The person, by user key in hex, of the device `device` (its key in hex) as `doc` names it by a
+/// certificate its root signed: its own row, or its signed address among the workspace's holders.
+pub(crate) fn person_of_device(doc: &AutoCommit, device: &str) -> Option<String> {
+    let row = match winner(doc, "peer_identities_v1", device) {
+        Some(automerge::ScalarValue::Bytes(bytes)) => {
+            crate::state::DeviceRow::certificate_of(&bytes).ok()
+        }
+        _ => None,
+    };
+    let held = crate::state::keeping_devices_of(doc)
+        .into_iter()
+        .map(|hint| hint.host);
+    row.into_iter()
+        .chain(held)
+        .find(|cert| {
+            hex::encode(cert.device_public_key) == device
+                && tilo_user_identity::verify_device_cert(cert).is_ok()
+        })
+        .map(|cert| hex::encode(cert.user_public_key))
+}
+
+/// The one rule of a person's own workspace: whether `person` (their user key in hex) may hold any
+/// of `workspace` as `doc` holds it, its `policy` read once. A workspace that is no person's own
+/// takes anyone; a person's own takes them, and the person of a device their root's word has keep
+/// it for them while that word stands ([`tilo_action_policy::Change::SetKeptFor`]). Asked as a
+/// change is written and as it arrives, and of every member its member list names.
+#[must_use]
+pub fn takes_person(
+    policy: &WorkspacePolicy,
+    workspace: &str,
+    person: &str,
+    doc: &AutoCommit,
+) -> bool {
+    !persons_own(policy, workspace)
+        || policy.is_owner(person)
+        || (policy.kept_for.keys()).any(|device| {
+            let mut key = [0; 32];
+            hex::decode_to_slice(device, &mut key).is_ok()
+                && policy.kept_for_owner(&key)
+                && person_of_device(doc, device).as_deref() == Some(person)
+        })
+}
+
 /// Whether `workspace`, as `policy` holds it, may name `host` among its hosts: a person's own
 /// workspace is kept by their own devices alone, and by a device their root's word that stands
 /// has keep it for them ([`tilo_action_policy::WorkspacePolicy::kept_for_owner`]).
@@ -842,43 +893,101 @@ pub(crate) fn takes_host(
     workspace: &str,
     host: &crate::join::TransportHint,
 ) -> bool {
-    crate::members::takes_person(policy, workspace, &hex::encode(host.host.user_public_key))
-        || policy.kept_for_owner(&host.host.device_public_key)
+    keeps_it(policy, workspace, &host.host)
+}
+
+/// Whether the device `host` may keep `workspace` as `policy` holds it ([`takes_host`]).
+#[must_use]
+pub fn keeps_it(
+    policy: &WorkspacePolicy,
+    workspace: &str,
+    host: &tilo_user_identity::DeviceCert,
+) -> bool {
+    !persons_own(policy, workspace)
+        || policy.is_owner(&hex::encode(host.user_public_key))
+        || policy.kept_for_owner(&host.device_public_key)
 }
 
 /// Whether `after` gives anyone but its person more of `workspace`, a person's own, than `before`
-/// does: a place, a role, a grant or a way in ([`crate::members::takes_person`]). Asked as a change
-/// is written and as it arrives, never in replay, so what an older build let in stays, and taking
-/// any of it back is always written.
-pub(crate) fn gives_another(workspace: &str, (before, after): (&AutoCommit, &AutoCommit)) -> bool {
+/// does, `held` its policy: a place, a role, a grant, whomever it names, or a way in
+/// ([`takes_person`]). With nothing held, as a first copy takes the workspace in, all of it is
+/// given. Asked once per change written or taken in, never over the log, so what is held stays
+/// and taking any of it back is always written.
+pub(crate) fn gives_another(
+    workspace: &str,
+    before: Option<(&AutoCommit, &WorkspacePolicy)>,
+    after: &AutoCommit,
+) -> bool {
     use tilo_action_policy::{Answer, Grantee};
     use tilo_member_types::MemberId;
-    let (held, wanted) = (
-        super::policy_of(before, workspace),
-        super::policy_of(after, workspace),
-    );
-    let another = |person: &str| !crate::members::takes_person(&held, workspace, person);
+    // No one's own workspace as it is held pays for nothing more: its member set is read once.
+    if before.is_some_and(|(_, held)| !persons_own(held, workspace)) {
+        return false;
+    }
+    let wanted = super::policy_of(after, workspace);
+    // Who is another is read as the workspace held it, or as it arrives whole.
+    let (judge, judged) = before.map_or((&wanted, after), |(doc, held)| (held, doc));
+    if !persons_own(judge, workspace) {
+        return false;
+    }
+    let another = |person: &str| !takes_person(judge, workspace, person, judged);
+    let held = before.map(|(_, held)| held);
+    // A first copy holds nothing to compare with: what the person gave in it stands, a guest an
+    // older build let them give included, and what anyone else gave is given.
+    let first = before
+        .is_none()
+        .then(|| FirstCopy::of(after, workspace, judge));
+    let by_others = |person: &str| {
+        first
+            .as_ref()
+            .is_some_and(|first| first.people.contains(person))
+    };
+    let holds = |person: &str, role: tilo_action_policy::Role| {
+        (wanted.members.iter())
+            .any(|(member, place)| member == person && place.role().includes(role))
+    };
     let to_another = |grantee: &Grantee| match grantee {
         Grantee::Member(MemberId::Person(person) | MemberId::Agent { person, .. }) => {
             another(person.as_str())
         }
-        Grantee::Member(MemberId::Bot(_)) | Grantee::AnyKey => another(""),
-        _ => false,
+        Grantee::Member(MemberId::Bot(_)) | Grantee::AnyKey => true,
+        Grantee::Device(device) => {
+            person_of_device(after, &hex::encode(device)).is_none_or(|person| another(&person))
+        }
+        Grantee::Role(role) => {
+            (wanted.members.keys()).any(|person| another(person) && holds(person, *role))
+        }
+        Grantee::CustomRole(id) => (wanted.assigned_roles.iter())
+            .any(|(person, roles)| another(person) && roles.contains(id)),
+        // An app and a program act as the person whose device runs them.
+        Grantee::App(_) | Grantee::Program { .. } => false,
     };
     let had = |person: &str, given: &tilo_action_policy::ScopedRole| {
-        held.members.get(person).is_some_and(|place| {
-            (place.scopes.iter())
-                .any(|was| was.scope == given.scope && was.role.includes(given.role))
-        })
+        (first.is_some() && !by_others(person))
+            || held
+                .and_then(|held| held.members.get(person))
+                .is_some_and(|place| {
+                    (place.scopes.iter())
+                        .any(|was| was.scope == given.scope && was.role.includes(given.role))
+                })
     };
     let had_role = |person: &str, role| {
-        held.assigned_roles
-            .get(person)
-            .is_some_and(|r| r.contains(role))
+        (first.is_some() && !by_others(person))
+            || held
+                .and_then(|held| held.assigned_roles.get(person))
+                .is_some_and(|roles| roles.contains(role))
+    };
+    let had_grant = |grant: &tilo_action_policy::Grant| match (held, &first) {
+        (Some(held), _) => held.grants.contains(grant),
+        (None, Some(first)) => first.owner_gave(grant),
+        (None, None) => false,
     };
     let entry = tilo_desktop_model::projection::workspace_entry_of;
     let opened = entry(after);
-    (wanted.owner != held.owner && wanted.owner.as_deref().is_some_and(another))
+    let entered = before.map(|(doc, _)| entry(doc));
+    // The person's own workspace is never handed to anyone, the person of a site keeping it for
+    // them included.
+    held.is_some_and(|held| wanted.owner != held.owner)
         || (wanted.members.iter()).any(|(person, place)| {
             another(person) && !place.scopes.iter().all(|given| had(person, given))
         })
@@ -886,10 +995,72 @@ pub(crate) fn gives_another(workspace: &str, (before, after): (&AutoCommit, &Aut
             .any(|(person, roles)| another(person) && !roles.iter().all(|r| had_role(person, r)))
         || wanted.grants.iter().any(|grant| {
             matches!(grant.answer, Answer::Allow | Answer::Ask)
-                && !held.grants.contains(grant)
+                && !had_grant(grant)
                 && to_another(&grant.grantee)
         })
-        || (opened.listing.is_some() && opened != entry(before) && another(""))
+        || (opened.listing.is_some() && entered.is_some_and(|entered| entered != opened))
+}
+
+/// What a first copy of a person's own workspace, held nothing before, was given by whom: judged
+/// by who signed each change its log applied, or the base it starts at, never by what a change
+/// says of itself.
+struct FirstCopy {
+    /// The people anyone but the owner gave a place or a role. A person's own way in, an
+    /// invitation redeemed or an entry taken, is the invitation's or the entry's, never theirs.
+    people: std::collections::BTreeSet<String>,
+    /// The grants, whole, an operation of the owner's wrote.
+    by_owner: Vec<tilo_action_policy::Grant>,
+    /// The grants, whole, an operation of anyone else's wrote.
+    by_others: Vec<tilo_action_policy::Grant>,
+    /// Whether the base the log starts at, if any, is the owner's.
+    base_by_owner: bool,
+}
+
+impl FirstCopy {
+    fn of(doc: &AutoCommit, workspace: &str, judge: &WorkspacePolicy) -> Self {
+        let authored = crate::members::ops(doc);
+        let mut first = Self {
+            people: std::collections::BTreeSet::new(),
+            by_owner: Vec::new(),
+            by_others: Vec::new(),
+            base_by_owner: super::compaction::base_signer(doc, workspace)
+                .is_some_and(|signer| judge.is_owner(&hex::encode(signer))),
+        };
+        for (id, subjects) in crate::members::subjects(doc, workspace) {
+            let Some(op) = authored.get(&id) else {
+                continue;
+            };
+            let owners = judge.is_owner(&hex::encode(op.author.user_public_key));
+            if let MembershipOpCommand::Project { changes } = &op.command {
+                let grants = changes.iter().filter_map(|change| match change {
+                    tilo_action_policy::Change::Grant(grant) => Some(grant.clone()),
+                    _ => None,
+                });
+                if owners {
+                    first.by_owner.extend(grants);
+                } else {
+                    first.by_others.extend(grants);
+                }
+            }
+            let own_way_in = matches!(
+                op.command,
+                MembershipOpCommand::Admit { person, .. } | MembershipOpCommand::Enter { person, .. }
+                    if person == op.author.user_public_key
+            );
+            if !owners && !own_way_in {
+                first
+                    .people
+                    .extend(subjects.into_iter().map(|subject| subject.person));
+            }
+        }
+        first
+    }
+
+    /// Whether the owner gave `grant` as it stands: an operation of theirs wrote it, or it is in
+    /// a base of theirs and no one else's operation wrote it since.
+    fn owner_gave(&self, grant: &tilo_action_policy::Grant) -> bool {
+        self.by_owner.contains(grant) || (self.base_by_owner && !self.by_others.contains(grant))
+    }
 }
 
 /// Whether `op`'s author may change `rows`, from `at` to `after`.

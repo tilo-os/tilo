@@ -157,6 +157,13 @@ pub fn compacted_by(
 /// [`compacted_by`], for a receiver that knows the workspace's owner as
 /// `owner`, or knows no owner yet (`None`) and takes the one the base's own
 /// member list names.
+/// The person whose device signed the base `doc` starts at, when it starts at one that verifies.
+pub(crate) fn base_signer(doc: &AutoCommit, workspace: &str) -> Option<[u8; 32]> {
+    (super::base::generation(doc) > 0)
+        .then(|| compacted_under(doc, workspace, None).ok())
+        .flatten()
+}
+
 fn compacted_under(
     doc: &AutoCommit,
     workspace: &str,

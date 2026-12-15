@@ -1048,7 +1048,7 @@ impl StatePeer {
             backend::member::role_in(
                 policy,
                 &self.core.workspace,
-                &hex::encode(cert.user_public_key),
+                (&hex::encode(cert.user_public_key), device),
             )
             .ok_or(MembershipError::NoMembership)?;
             Ok(PlacedDevice {
@@ -1582,6 +1582,14 @@ impl StatePeer {
     /// Why `source` holds no role here, as [`Self::permissions`].
     pub fn role(&self, source: &[u8; 32], now: SystemTime) -> Result<Role, MembershipError> {
         backend::member::role(&self.core, source, now).map(|(role, _)| role)
+    }
+
+    /// Whether the change this copy last took in, written here or arriving, was refused for
+    /// giving someone else a place or a grant in a person's own workspace: what its writer is told
+    /// in their own words, an invitation to a shared workspace instead.
+    #[must_use]
+    pub const fn refused_as_own(&self) -> bool {
+        self.refused_as_own
     }
 
     /// What the keys their people approved for this workspace, and the agent

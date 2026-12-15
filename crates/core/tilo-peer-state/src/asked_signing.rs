@@ -105,7 +105,9 @@ pub async fn signed_again(
     if !theirs || !asked_for(request, &arguments, &answered)? {
         return Err(NOT_ASKED.to_owned());
     }
-    let changes = signed_on(facts, &answered, (cert, signer), now).await?;
+    let changes = signed_on(facts, &answered, (cert, signer), now)
+        .await
+        .map_err(String::from)?;
     arguments.insert(
         SIGNED_ARGUMENT.to_owned(),
         serde_json::Value::Array(
@@ -294,16 +296,14 @@ pub async fn signed_on(
     command: &WorkspaceMembershipCommand,
     device: (&DeviceCert, &dyn DeviceSigner),
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::own_admission::SignRefusal> {
     let governance = facts
         .governance
         .iter()
         .map(hex::decode)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "the host's member list does not read".to_owned())?;
-    crate::own_admission::sign_command(&facts.workspace, &governance, command, device, now)
-        .await
-        .map_err(|error| error.to_string())
+    crate::own_admission::sign_command(&facts.workspace, &governance, command, device, now).await
 }
 
 /// `frame`, the host's answer to the invocation asked again ([`signed_again`]), as its answer to

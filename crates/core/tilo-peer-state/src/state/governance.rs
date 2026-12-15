@@ -437,6 +437,15 @@ impl PeerGovernance<'_> {
     /// sealed to the group.
     pub fn key_holders(self, now: SystemTime) -> Result<BTreeSet<[u8; 32]>, String> {
         let access = self.peer.governance().member_list_access(now)?;
+        let workspace = &self.peer.core.workspace;
+        let policy =
+            (self.peer.core.workspace_doc.as_ref()).map(|doc| doc.workspace_policy(workspace));
+        // A person's own workspace hands its keys to no holder their word does not stand for.
+        let keeps = |cert| {
+            policy.is_none_or(|policy| {
+                crate::workspace::membership::keeps_it(policy, workspace, cert)
+            })
+        };
         let mut holders: BTreeSet<[u8; 32]> = BTreeSet::new();
         let mut stores: BTreeSet<[u8; 32]> = BTreeSet::new();
         // A holder the member list names keeps the workspace: a key holder among them takes the
@@ -447,6 +456,7 @@ impl PeerGovernance<'_> {
             if *role == super::CopyRole::Store {
                 stores.insert(cert.device_public_key);
             } else if tilo_user_identity::verify_device_cert_at(cert, now_ns(now)).is_ok()
+                && keeps(cert)
                 && cert.capabilities.workspace.is_none()
                 && !self.peer.core.revocations.refuses(cert)
                 && !self.revoked_key(&cert.device_public_key)
@@ -725,6 +735,7 @@ impl PeerGovernance<'_> {
         // and someone declared before any device of theirs arrived, or whose
         // last page's row expired, holds their role all the same, so a key of
         // theirs finds the workspace and enters it at that role.
+        let workspace = &self.peer.core.workspace;
         for person in workspace_policy
             .owner
             .iter()
@@ -733,6 +744,11 @@ impl PeerGovernance<'_> {
             let Some(role) = workspace_policy.active_role(person) else {
                 continue;
             };
+            // A person's own workspace lists no one else, whatever place an older build gave them.
+            if !crate::workspace::membership::takes_person(workspace_policy, workspace, person, doc)
+            {
+                continue;
+            }
             let mut root = [0; 32];
             // A person named by anything but a root key has no root a device
             // could be certified by.
@@ -999,6 +1015,67 @@ enum Decision {
 }
 
 impl PeerGovernanceMut<'_> {
+    /// Take back the owner's root's word that has `device` keep the workspace for them, as its
+    /// owner, with the place its person holds in it in the same change: the device keeps it no
+    /// more, and its person, never the owner, is no member of the person's own workspace.
+    /// Whether a word stood to take back.
+    ///
+    /// # Errors
+    ///
+    /// The writer is no member here, or the workspace refuses the change.
+    pub fn take_back_word(
+        self,
+        device: &[u8; 32],
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        self.peer.require_member_writer(key, now)?;
+        let document =
+            (self.peer.core.workspace_doc.clone()).ok_or("workspace governance missing")?;
+        let policy = document.workspace_policy(&self.peer.core.workspace);
+        let Some(generation) = policy
+            .kept_for_generation(device)
+            .filter(|_| policy.kept_for_owner(device))
+        else {
+            return Ok(false);
+        };
+        let host = hex::encode(device);
+        let mut changes = vec![Change::SetKeptFor {
+            host: host.clone(),
+            generation,
+            word: None,
+        }];
+        // Their place goes with the last word standing for a device of theirs.
+        let another_standing = |person: &str| {
+            policy.kept_for.keys().any(|other| {
+                let mut key = [0; 32];
+                *other != host
+                    && hex::decode_to_slice(other, &mut key).is_ok()
+                    && policy.kept_for_owner(&key)
+                    && crate::workspace::membership::person_of_device(&document, other).as_deref()
+                        == Some(person)
+            })
+        };
+        if let Some(person) = crate::workspace::membership::person_of_device(&document, &host)
+            .filter(|person| {
+                !policy.is_owner(person)
+                    && policy.members.contains_key(person)
+                    && !another_standing(person)
+            })
+        {
+            changes.push(Change::RemoveMember { person });
+        }
+        self.peer.write_changes(document, changes, key, now)
+    }
+}
+
+/// Whether `change` gives `device` the owner's root's word to keep their workspace for them
+/// ([`Change::SetKeptFor`]), which the device carries in itself.
+pub(crate) fn own_word(change: &Change, device: &[u8; 32]) -> bool {
+    matches!(change, Change::SetKeptFor { host, word: Some(_), .. } if *host == hex::encode(device))
+}
+
+impl PeerGovernanceMut<'_> {
     /// Apply an already authorized document rule as one membership op.
     pub fn change_document_access(
         self,
@@ -1040,7 +1117,15 @@ impl PeerGovernanceMut<'_> {
                     .into(),
             );
         }
-        self.peer.require_member_writer(key, now)?;
+        // The owner's root's word that has this device keep their workspace is its own to carry
+        // whatever role it holds: the word is the authority, never its writer.
+        if own_word(&change, &key.device_public_key()) {
+            self.peer
+                .certificate(&key.device_public_key(), now)
+                .map_err(|error| error.to_string())?;
+        } else {
+            self.peer.require_member_writer(key, now)?;
+        }
         let document = self
             .peer
             .core

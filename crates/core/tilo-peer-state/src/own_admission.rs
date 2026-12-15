@@ -421,20 +421,62 @@ pub async fn sign_command(
     command: &crate::workspace_membership::WorkspaceMembershipCommand,
     (own, signer): (&DeviceCert, &dyn DeviceSigner),
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
-    signed_turn(signer, |key| {
+) -> Result<Vec<Vec<u8>>, SignRefusal> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let refused_as_own = AtomicBool::new(false);
+    let made = signed_turn(signer, |key| {
         written(
             workspace,
             (governance, &[]),
             own,
             key,
             |peer, key| {
-                peer.workspace_mut()
-                    .apply_workspace_membership_command(own, command, key, now)
-                    .map_err(crate::join::JoinError::device)
+                let wrote = peer
+                    .workspace_mut()
+                    .apply_workspace_membership_command(own, command, key, now);
+                refused_as_own.store(wrote.is_err() && peer.refused_as_own(), Ordering::Relaxed);
+                wrote.map_err(crate::join::JoinError::device)
             },
             now,
         )
     })
-    .await
+    .await;
+    made.map_err(|error| {
+        if refused_as_own.load(Ordering::Relaxed) {
+            SignRefusal::PersonWorkspace
+        } else {
+            SignRefusal::Other(error.to_string())
+        }
+    })
+}
+
+/// Why a device signed no change ([`sign_command`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignRefusal {
+    /// It would give someone else a place or a grant in a person's own workspace
+    /// ([`crate::workspace::WorkspaceRefusal::PersonWorkspace`]).
+    PersonWorkspace,
+    /// Any other reason, in words.
+    Other(String),
+}
+
+impl std::fmt::Display for SignRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PersonWorkspace => crate::workspace::WorkspaceRefusal::PersonWorkspace.fmt(f),
+            Self::Other(error) => f.write_str(error),
+        }
+    }
+}
+
+impl From<String> for SignRefusal {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<SignRefusal> for String {
+    fn from(refusal: SignRefusal) -> Self {
+        refusal.to_string()
+    }
 }

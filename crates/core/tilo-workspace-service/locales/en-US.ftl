@@ -54,6 +54,18 @@ workspace-own-takes-no-one = This is your own workspace. To work with someone, s
 # Why a person's own workspace was not handed to a server another person's root certifies.
 workspace-kept-by-persons-devices = { $server } belongs to { $person }. Your own workspace can only be kept on your devices.
 workspace-kept-by-persons-devices-unnamed = { $server } belongs to someone else. Your own workspace can only be kept on your devices.
+# Said when a person takes a site their root vouched for out of their own workspace: their word
+# for it goes too.
+workspace-word-taken-back = { $server } no longer keeps your own workspace. Add it again from one of your devices to have it keep it.
+# Said when a person signs in again on a server they took back their word for, and the word their
+# device gives is dated no later than the one they took back: their device's clock is behind.
+workspace-word-not-later = This server can't keep your own workspace again yet: your device's clock is behind the time you took it back. Set the clock right, then sign in again.
+# Said when a person signs in again on a server they took out of their own workspace: signing in
+# never undoes that, adding the server again does.
+workspace-site-removed = You removed this server from your own workspace. Add it again from one of your devices to have it keep it.
+# Said while a server a person takes out of a workspace still hands what it keeps on to the
+# workspace's other devices: it is taken out once it has, or at once if they choose Remove now.
+workspace-server-handing-on = { $server } is still handing what it keeps on to your other devices, and is taken out once it has. Choose Remove now to take it out without waiting: what only it keeps is then lost.
 
 # Said in an app's window when the workspace refuses what the app wrote by itself
 # (a trigger, an update of its records) because a member took back the

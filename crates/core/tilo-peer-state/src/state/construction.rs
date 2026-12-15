@@ -114,6 +114,7 @@ impl StatePeer {
             governance_now: None,
             copied: std::collections::BTreeMap::new(),
             action_stamp: None,
+            refused_as_own: false,
             decided: super::decided_records::DecidedRecords::default(),
         })
     }

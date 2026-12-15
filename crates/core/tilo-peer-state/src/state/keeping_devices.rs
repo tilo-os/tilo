@@ -247,6 +247,17 @@ pub fn holder_role(hint: &TransportHint) -> CopyRole {
 }
 
 impl PeerGovernance<'_> {
+    /// Whether the workspace may give `person` (their user key) a place or a grant: a person's own
+    /// takes no one else ([`crate::workspace::membership::takes_person`]).
+    #[must_use]
+    pub fn takes_person(self, person: &[u8; 32]) -> bool {
+        let workspace = &self.peer.core.workspace;
+        self.peer.core.workspace_doc.as_ref().is_some_and(|doc| {
+            let policy = doc.workspace_policy(workspace);
+            crate::workspace::membership::takes_person(policy, workspace, &hex::encode(person), doc)
+        })
+    }
+
     /// Whether the governance names `host` among the workspace's holders ([`Self::keeping_roles`]).
     #[must_use]
     pub fn names_host(self, host: &tilo_user_identity::DeviceCert) -> bool {
@@ -287,6 +298,16 @@ impl PeerGovernance<'_> {
         self.founder()
             .filter(|founder| makers.contains(founder))
             .or_else(|| makers.into_iter().min())
+    }
+
+    /// Whether the workspace's hosts name `device` at all, whether or not it may keep the
+    /// workspace now ([`Self::keeping_devices`] lists only those that may): a host taken out of
+    /// it is named no more.
+    #[must_use]
+    pub fn lists_host(self, device: &[u8; 32]) -> bool {
+        (self.peer.core.workspace_doc.as_ref()).is_some_and(|doc| {
+            (doc.keeping_devices().iter()).any(|(hint, _)| hint.host.device_public_key == *device)
+        })
     }
 
     /// The holders of the workspace, as its governance names them.
@@ -389,6 +410,27 @@ impl PeerGovernanceMut<'_> {
             doc.put(&hosts, moved_key(&device, &entry), json.as_str())
                 .map_err(err)
         })
+    }
+
+    /// [`Self::author_keeping_device_removed`], with the owner's root's word for `device` taken
+    /// back in the same step when `word` ([`Self::take_back_word`]): a device that takes in the
+    /// one takes in the other. Returns whether it changed the workspace.
+    ///
+    /// # Errors
+    ///
+    /// As either.
+    pub fn author_kept_device_removed(
+        self,
+        device: &[u8; 32],
+        word: bool,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        let peer = self.peer;
+        let took =
+            word && PeerGovernanceMut { peer: &mut *peer }.take_back_word(device, key, now)?;
+        let removed = PeerGovernanceMut { peer }.author_keeping_device_removed(device, key, now)?;
+        Ok(took || removed)
     }
 
     /// Name the host `device` among the workspace's hosts no more, authored by

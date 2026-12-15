@@ -198,8 +198,8 @@ tilo_test_env::scenario! {
                 vec![0x10, 0x01, b'p', 0x01, b'a', 0x01, b'c', 0x01],
             ),
             (
-                Change::SetKeptFor { host: "h".into(), word: Some("w".into()) },
-                vec![0x11, 0x01, b'h', 0x01, 0x01, b'w'],
+                Change::SetKeptFor { host: "h".into(), generation: 2, word: Some("w".into()) },
+                vec![0x11, 0x01, b'h', 0x02, 0x01, 0x01, b'w'],
             ),
 
         ];

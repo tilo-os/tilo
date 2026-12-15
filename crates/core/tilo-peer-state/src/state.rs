@@ -44,6 +44,7 @@ pub use facades::{
     PeerGovernance, PeerGovernanceMut, PeerPublication, PeerPublicationMut, PeerWorkspace,
     PeerWorkspaceMut,
 };
+pub(crate) use governance::own_word;
 pub use governance_writes::ActionStamp;
 pub(crate) use governance_writes::{commit_governance, wall_secs};
 mod app_versions;
@@ -438,6 +439,9 @@ pub struct StatePeer {
     /// governance change it commits names. Never persisted: it is set for one
     /// administration and cleared when it is committed.
     action_stamp: Option<governance_writes::ActionStamp>,
+    /// Whether the change this copy last took in was refused for giving someone else a place or
+    /// a grant in a person's own workspace ([`Self::refused_as_own`]). Never persisted.
+    refused_as_own: bool,
     /// The sealed records this device keeps opened to decide its writes and verdicts over,
     /// shared by every copy of this state. Never persisted.
     decided: decided_records::DecidedRecords,

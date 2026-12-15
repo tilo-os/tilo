@@ -11,8 +11,8 @@ pub mod rows;
 pub mod saved_shortcut;
 pub mod share;
 pub use admit::{
-    AdmissionFailure, AdmittedWorkspace, PERSON_WORKSPACE_REFUSAL, SenderAccess,
-    WorkspaceAdmission, WorkspaceRefusal, Writer, admit_workspace_changes,
+    AdmissionFailure, AdmittedWorkspace, SenderAccess, WorkspaceAdmission, WorkspaceRefusal,
+    Writer, admit_workspace_changes,
 };
 pub use adopt::adopt_workspace;
 use automerge::{AutoCommit, ROOT, ReadDoc, ScalarValue, Value};

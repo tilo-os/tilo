@@ -2590,21 +2590,24 @@ impl WasmPeer {
         root: JsValue,
         locale: String,
     ) -> Result<String, JsValue> {
-        use tilo_server_protocol::workspaces::{ROOT_HERE, root_here_statement};
+        use tilo_server_protocol::workspaces::{
+            ROOT_HERE, ROOT_HERE_GENERATION, root_here_statement,
+        };
         let root = PageSigner::from_js(&root)?;
         let person = self.own_cert.user_public_key;
         if root.device_public_key() != person {
             return Err(js_error("the root that signs is not this tab's person's").into());
         }
+        // A word given later than one taken back stands again: it is the root's word of now.
+        let generation = tilo_clock::unix_now_ns() / 1_000_000;
+        let site = self.device.server_cert().device_public_key;
         let signature = root
-            .sign(root_here_statement(
-                &person,
-                &self.device.server_cert().device_public_key,
-            ))
+            .sign(root_here_statement(&person, &site, generation))
             .await
             .map_err(|error| js_error(error.0))?;
         let arguments = serde_json::Map::from_iter([
             (ROOT_HERE.to_owned(), hex::encode(signature).into()),
+            (ROOT_HERE_GENERATION.to_owned(), generation.into()),
             ("language".to_owned(), locale.into()),
         ]);
         let (listing, _) = self

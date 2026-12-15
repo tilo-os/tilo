@@ -730,6 +730,103 @@ async fn another_persons_host_holds_a_workspace_its_setting_takes() {
     hosting_device.stop().await;
 }
 
+/// A change another person's server alone keeps, written through it while the device the
+/// workspace was made on was away, outlasts that server's removal: the server hands what it keeps
+/// on to the owner's device before it lets the workspace go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_kept_only_on_another_persons_server_outlasts_its_removal() {
+    let alice = TestUser::fresh("Alice");
+    let laptop = alice.enrol("laptop", DeviceCapabilities::primary());
+    let phone = alice.enrol("phone", DeviceCapabilities::primary());
+    let site = TestUser::fresh("Site");
+    let server = site.enrol("server", DeviceCapabilities::member());
+    let hosting_device = serve_on(&alice, &laptop, WorkSetting::none()).await;
+    let workspaces = hosting_device.host.workspaces();
+    let workspace = workspaces.create("Notes").await.unwrap();
+    workspaces
+        .enter(&workspace.workspace, (&phone.cert, &phone.sk))
+        .await
+        .unwrap();
+    let mut takes = WorkSetting::own_person();
+    takes.from = WorkFrom::Workspaces([workspace.workspace_id].into_iter().collect());
+    let holder = serve_on(&site, &server, takes).await;
+    workspaces
+        .attach_server(
+            &workspace.workspace,
+            server.device_pubkey(),
+            holder.host.node_addr(),
+            CopyRole::KeyHolder,
+        )
+        .await
+        .unwrap();
+    // The laptop is away while the phone writes through the server: only the server keeps it.
+    let away = hosting_device.stop_keeping().await;
+    let on_holder = member_at(&holder, &phone, workspace.workspace_id).await;
+    let mut taken_in = admitted(&holder);
+    write(&on_holder, &phone, "note:away", "while the laptop was away").unwrap();
+    admitted_author(&mut taken_in, workspace.workspace_id, "note:away").await;
+    drop(on_holder);
+    let hosting_device =
+        crate::keep::common::serve_in(&alice, &laptop, WorkSetting::none(), away).await;
+    let workspaces = hosting_device.host.workspaces();
+    assert!(
+        workspaces
+            .detach_host(&workspace.workspace, server.device_pubkey(), None)
+            .await
+            .unwrap(),
+        "the server hands what it keeps on and lets the workspace go"
+    );
+    holder.stop().await;
+    reaches_host(
+        &hosting_device,
+        workspace.workspace_id,
+        "note:away",
+        "while the laptop was away",
+    )
+    .await;
+    hosting_device.stop().await;
+}
+
+/// Another person's server that does not hand what it keeps on is taken out all the same: its
+/// owner keeps the remedy against a server that will not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn another_persons_server_that_hands_nothing_on_is_taken_out_all_the_same() {
+    let alice = TestUser::fresh("Alice");
+    let laptop = alice.enrol("laptop", DeviceCapabilities::primary());
+    let site = TestUser::fresh("Site");
+    let server = site.enrol("server", DeviceCapabilities::member());
+    let hosting_device = serve_on(&alice, &laptop, WorkSetting::none()).await;
+    let workspaces = hosting_device.host.workspaces();
+    let workspace = workspaces.create("Notes").await.unwrap();
+    let mut takes = WorkSetting::own_person();
+    takes.from = WorkFrom::Workspaces([workspace.workspace_id].into_iter().collect());
+    let holder = serve_on(&site, &server, takes).await;
+    workspaces
+        .attach_server(
+            &workspace.workspace,
+            server.device_pubkey(),
+            holder.host.node_addr(),
+            CopyRole::KeyHolder,
+        )
+        .await
+        .unwrap();
+    // The laptop takes no frames in, so the server's hand-on fails.
+    workspaces.take_no_frames();
+    workspaces
+        .detach_host(&workspace.workspace, server.device_pubkey(), None)
+        .await
+        .expect("the server is taken out though it handed nothing on");
+    let named = workspaces.hosts(&workspace.workspace).await.unwrap();
+    assert!(
+        !named
+            .iter()
+            .any(|hint| hint.host.device_public_key == server.device_pubkey()),
+        "the server is no host of the workspace"
+    );
+    holder.stop().await;
+    hosting_device.stop().await;
+}
+
 /// A holder that keeps workspaces for the people it lets in takes a workspace
 /// another holder serves for an owner of it it let in, and for nobody else:
 /// asked before it let the owner in, it refuses and says why, and answers her

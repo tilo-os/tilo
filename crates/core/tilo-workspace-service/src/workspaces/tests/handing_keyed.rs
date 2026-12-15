@@ -619,9 +619,13 @@ async fn a_person_workspace_is_not_handed_to_another_persons_server() {
         default_role: tilo_action_policy::Role::Editor,
     };
     let opened = workspaces.found_entry(&own, &desk_cert, |entry| entry.listing = Some(listing));
-    for refused in [invited.err(), placed.err(), opened.await.err()] {
-        assert!(refused.is_some_and(|refused| refused.to_string().ends_with(SAID)));
-    }
+    let refused = [invited.err(), placed.err(), opened.await.err()];
+    let said = refused.map(|refused| refused.map(|refused| refused.to_string()));
+    assert!(
+        said.iter()
+            .all(|said| said.as_ref().is_some_and(|said| said.ends_with(SAID))),
+        "{said:?}"
+    );
     workspaces
         .issue(&own, &desk_cert, invitation(desk_cert.user_public_key, 9))
         .await
@@ -630,9 +634,10 @@ async fn a_person_workspace_is_not_handed_to_another_persons_server() {
     bounded("the computer stopping", STARTS_WITHIN, desk.shutdown()).await;
 }
 
-/// A site of another person that the computer lists among its servers, away or answering, is passed
-/// over for the person's own workspace, and the pass carries on: the person's own server after it
-/// is handed the workspace. It is not dialled again until it is listed anew.
+/// A site of another person that the computer lists among its servers, away or answering, takes
+/// nothing of the person's own workspace, and the pass carries on: the person's own server after
+/// it is handed the workspace. It stays pending, dialled again only once something says it may
+/// answer now: listed anew, or seen again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_listed_site_of_another_person_is_passed_over_for_the_persons_workspace() {
     use crate::workspaces::fixtures::{
@@ -672,32 +677,28 @@ async fn a_listed_site_of_another_person_is_passed_over_for_the_persons_workspac
             .await
             .unwrap();
     };
-    let (away, mut passes) = (TestHost::away as fn(&TestHost), workspaces.servers_passes());
+    let (away, mut dials) = (TestHost::away as fn(&TestHost), site.dials());
     for (go, at) in [(away, "192.0.2.1:1"), (TestHost::back, "192.0.2.1:2")] {
-        let before = (go(&site), site.dialled()).1;
-        let started = passes.borrow_and_update().0;
+        let before = (go(&site), *dials.borrow_and_update()).1;
         listed_at(at).await;
-        // The pass the listing starts dials it; no pass after does.
-        let settled = passes.wait_for(|&(now, done)| now > started && done == now);
-        bounded("the pass the listing starts", HANDED_WITHIN, settled)
+        // The pass the listing starts on each device of the person's that reads it, the computer
+        // and their own server, dials it once; no pass after does until something changes.
+        let dialled = dials.wait_for(|&dialled| dialled >= before + 2);
+        let dialled = *bounded("the pass the listing starts", HANDED_WITHIN, dialled)
             .await
-            .map(drop)
             .unwrap();
-        let dialled = site.dialled();
         let pass = servers::attach::attach_named(workspaces);
         bounded("the next pass", HANDED_WITHIN, pass).await.unwrap();
-        assert!(
-            dialled > before && site.dialled() == dialled,
-            "{at}: {before}, {dialled}, {}",
-            site.dialled()
+        assert_eq!(
+            site.dialled(),
+            dialled,
+            "{at}: dialled again with nothing changed"
         );
     }
-    let taken = async {
-        while server.workspaces().workspace(&own).await.is_err() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    bounded("the person's own server taking it", HANDED_WITHIN, taken).await;
+    let taken = server.workspaces().workspace_kept(&own);
+    bounded("the person's own server taking it", HANDED_WITHIN, taken)
+        .await
+        .unwrap();
     // Two passes at once pass it over alike: neither reads it as having taken the workspace.
     listed_at("192.0.2.1:3").await;
     let pass = || servers::attach::attach_named(workspaces);
@@ -741,32 +742,347 @@ async fn a_pass_failing_on_this_device_hands_the_workspace_over_on_the_next() {
     server.back();
     let desk = test_host_holding(dirs[0].path(), &desk_key, &desk_cert, keys.clone()).await;
     let workspaces = desk.workspaces();
-    let started = async {
-        workspaces
-            .servers_passes()
-            .wait_for(|done| done.1 > 0)
-            .await
-            .map(drop)
+    // A pass made while its keys are closed fails and says why; one made beside the pass the
+    // computer starts with, while that one hands the server over, leaves it to that one.
+    let failed = async {
+        loop {
+            match servers::attach::attach_named(workspaces).await {
+                Err(why) => return why,
+                Ok(_) => tokio::task::yield_now().await,
+            }
+        }
     };
-    bounded("the pass the computer starts with", HANDED_WITHIN, started)
-        .await
-        .unwrap();
-    let pass = servers::attach::attach_named(workspaces);
-    let failed = bounded("a pass with no keys open", HANDED_WITHIN, pass).await;
+    let failed = bounded("a pass with no keys open", HANDED_WITHIN, failed).await;
     assert!(
-        failed.is_err_and(|why| why.contains("keys")),
-        "the pass says why it failed"
+        failed.contains("keys"),
+        "the pass says why it failed: {failed}"
     );
     keys.pause(false);
     let pass = servers::attach::attach_named(workspaces);
     bounded("the next pass", HANDED_WITHIN, pass).await.unwrap();
-    let taken = async {
-        while server.workspaces().workspace(&own).await.is_err() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    };
-    bounded("the person's own server taking it", HANDED_WITHIN, taken).await;
+    let taken = server.workspaces().workspace_kept(&own);
+    bounded("the person's own server taking it", HANDED_WITHIN, taken)
+        .await
+        .unwrap();
     for host in [server, desk] {
         bounded("a device stopping", STARTS_WITHIN, host.shutdown()).await;
     }
+}
+
+/// The person's own server, away as the computer names it, stays pending and is never given up
+/// on: seen again, it is handed the workspace, with no clock to wait for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_away_own_server_is_handed_the_workspace_once_it_is_seen_again() {
+    use crate::workspaces::fixtures::{
+        group_keys, hosting_device, persons_root, test_host_holding,
+    };
+    use crate::workspaces::servers;
+
+    let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let ((desk_key, desk_cert), keys) = (hosting_device(), group_keys());
+    let (server_key, server_cert) =
+        device_cert(&persons_root(), "own server", DeviceCapabilities::primary());
+    let desk = test_host_holding(dirs[0].path(), &desk_key, &desk_cert, keys.clone()).await;
+    let server = test_host_holding(dirs[1].path(), &server_key, &server_cert, keys).await;
+    let own = found_named_by_the_fixture(desk.workspaces())
+        .await
+        .expect("the computer founds the person's own workspace");
+    // Issued to the person, it is in their devices record, which says when it was last seen.
+    desk.workspaces().keep_issued_device(&server_cert, "").await;
+    let mut dials = (server.away(), server.dials()).1;
+    let admitted = servers::admit(desk.workspaces(), &server_cert, &server.node_addr()).await;
+    admitted.expect("the computer names the person's own server");
+    let dialled = dials.wait_for(|&dialled| dialled > 0);
+    bounded("the server dialled while away", HANDED_WITHIN, dialled)
+        .await
+        .unwrap();
+    server.back();
+    desk.workspaces().session_opened(&server_cert).await;
+    let taken = server.workspaces().workspace_kept(&own);
+    bounded("the server, seen again, taking it", HANDED_WITHIN, taken)
+        .await
+        .unwrap();
+    for host in [server, desk] {
+        bounded("a device stopping", STARTS_WITHIN, host.shutdown()).await;
+    }
+}
+
+/// A computer of a person whose root it keeps, and a site of another person's keeping the
+/// person's own workspace on that root's word of generation 1.
+struct SiteOnWord {
+    desk: TestHost,
+    site: TestHost,
+    own: String,
+    /// The site's device key.
+    device: [u8; 32],
+    root: ed25519_dalek::SigningKey,
+    _keys: [crate::own_device::KeyService; 2],
+    _dirs: [tempfile::TempDir; 2],
+}
+
+impl SiteOnWord {
+    async fn start() -> Self {
+        let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let root = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+        let keeper = ed25519_dalek::SigningKey::from_bytes(&[2; 32]);
+        let (desk_key, desk_cert) = device_cert(&root, "computer", DeviceCapabilities::member());
+        let (site_key, site_cert) =
+            device_cert(&keeper, "keeping site", DeviceCapabilities::primary());
+        let start = |dir, key, cert| test_host_keyed(dir, key, cert);
+        let (desk, desk_keys) = bounded(
+            "the computer starting",
+            STARTS_WITHIN,
+            start(dirs[0].path(), &desk_key, &desk_cert),
+        )
+        .await;
+        let (site, site_keys) = bounded(
+            "the site starting",
+            STARTS_WITHIN,
+            start(dirs[1].path(), &site_key, &site_cert),
+        )
+        .await;
+        let own = found_named_by_the_fixture(desk.workspaces())
+            .await
+            .expect("the computer founds the person's own workspace");
+        let device = site_cert.device_public_key;
+        let this = Self {
+            desk,
+            site,
+            own,
+            device,
+            root,
+            _keys: [desk_keys, site_keys],
+            _dirs: dirs,
+        };
+        this.give(1)
+            .await
+            .expect("the person's root has the site keep it for them");
+        let workspaces = this.desk.workspaces();
+        let handed = workspaces.attach_server(
+            &this.own,
+            device,
+            this.site.node_addr(),
+            CopyRole::KeyHolder,
+        );
+        bounded("the computer handing it over", HANDED_WITHIN, handed)
+            .await
+            .expect("a site on the person's word keeps it");
+        let kept = this.site.workspaces().workspace_kept(&this.own);
+        bounded("the site keeping it", HANDED_WITHIN, kept)
+            .await
+            .unwrap();
+        this
+    }
+
+    fn host(&self) -> String {
+        hex::encode(self.device)
+    }
+
+    /// The person's root's word of `generation` that the site keeps their own workspace.
+    fn word(&self, generation: u64) -> String {
+        use ed25519_dalek::Signer as _;
+        let person = hex::encode(self.root.verifying_key().to_bytes());
+        let said =
+            tilo_action_policy::kept_for_statement(&person, &self.host(), &self.own, generation);
+        hex::encode(self.root.sign(&said).to_bytes())
+    }
+
+    /// The computer writing [`Self::word`] of `generation`.
+    async fn give(&self, generation: u64) -> Result<(), String> {
+        let change = tilo_action_policy::Change::SetKeptFor {
+            host: self.host(),
+            generation,
+            word: Some(self.word(generation)),
+        };
+        let workspaces = self.desk.workspaces();
+        workspaces
+            .name_host(&self.own, move |governance, key, now| {
+                governance.change_member_list(change, key, now)
+            })
+            .await
+    }
+
+    /// Whether `workspaces`' copy holds a word standing for the site.
+    async fn word_stands(&self, workspaces: &Workspaces) -> bool {
+        let hosted = workspaces.workspace(&self.own).await.unwrap();
+        let hosted = hosted.lock().await;
+        let policy = hosted.peer().governance().member_policy().unwrap();
+        policy.kept_for_owner(&self.device)
+    }
+
+    /// Until the site's copy holds a word for it standing, or not.
+    async fn site_reads_word(&self, stands: bool) {
+        let mut changed = self.site.workspaces().governance_changes();
+        while self.word_stands(self.site.workspaces()).await != stands {
+            let _ = changed.recv().await;
+        }
+    }
+
+    /// Until the site holds the workspace no more.
+    async fn site_let_go(&self) {
+        let site = self.site.workspaces();
+        let mut holds = site.holds_changed();
+        while site.workspace(&self.own).await.is_ok() {
+            holds.changed().await.unwrap();
+        }
+    }
+
+    async fn stop(self) {
+        for host in [self.site, self.desk] {
+            bounded("a device stopping", STARTS_WITHIN, host.shutdown()).await;
+        }
+    }
+}
+
+/// A site of another person that the person's root vouched for keeps their own workspace while
+/// that word stands. Taking the site out takes the word back: the person reads so, the running
+/// site lets the workspace go, and its device acts in it no more. Signing in on it again never
+/// undoes that, and the person reads that adding it again does. A later word stands again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_running_site_lets_go_once_its_word_is_taken_back() {
+    let kept = SiteOnWord::start().await;
+    let (workspaces, own, device, host) =
+        (kept.desk.workspaces(), &kept.own, kept.device, kept.host());
+    // Taken out, its word goes with it, and the person reads so.
+    let label = workspaces.kept_on_word(own, &host).await;
+    assert_eq!(
+        label.as_deref(),
+        Some("keeping site"),
+        "it keeps it on their word"
+    );
+    let said = Workspaces::word_taken_back(label.unwrap());
+    assert!(
+        said.starts_with("keeping site no longer keeps your own workspace. Add it again"),
+        "{said}"
+    );
+    let removed = workspaces.remove_server(own, &host);
+    bounded("the computer taking the site out", HANDED_WITHIN, removed)
+        .await
+        .expect("the site is taken out");
+    let policy = workspaces.policy_of(own).await.unwrap();
+    assert!(!policy.kept_for_owner(&device), "the word is taken back");
+    bounded(
+        "the running site letting it go",
+        HANDED_WITHIN,
+        kept.site_let_go(),
+    )
+    .await;
+    let role = {
+        let hosted = workspaces.workspace(own).await.unwrap();
+        let hosted = hosted.lock().await;
+        hosted.peer().role(&device, std::time::SystemTime::now())
+    };
+    assert!(role.is_err(), "the site acts in it no more: {role:?}");
+    // Signing in on the site again, with a later word, keeps nothing there: they read that the
+    // site was taken out, in their language, and that adding it again has it keep it.
+    let again = kept
+        .site
+        .workspaces()
+        .keeps_own_again(own, (2, kept.word(2)), Some("de-DE"));
+    let refused = again
+        .await
+        .expect_err("signing in again never undoes a removal");
+    assert!(
+        refused.starts_with("Du hast diesen Server aus deinem eigenen Arbeitsbereich entfernt."),
+        "{refused}"
+    );
+    assert!(
+        kept.site.workspaces().workspace(own).await.is_err(),
+        "the site keeps it no more"
+    );
+    // The same word stands no more; a later one does.
+    assert!(
+        kept.give(1).await.is_err(),
+        "the word taken back is refused again"
+    );
+    kept.give(2).await.expect("a later word stands");
+    assert!(
+        workspaces
+            .policy_of(own)
+            .await
+            .unwrap()
+            .kept_for_owner(&device)
+    );
+    kept.stop().await;
+}
+
+/// A site whose word is taken back lets the workspace go, and the person signs in on it again as
+/// it does: the let-go and the later word are decided one after the other, never with the release
+/// following the word. A sign-in answered keeps the workspace there; one the let-go came before
+/// finds it let go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_site_signed_in_on_again_as_it_lets_go_never_drops_the_word() {
+    let kept = SiteOnWord::start().await;
+    let (workspaces, own, device) = (kept.desk.workspaces(), &kept.own, kept.device);
+    let site = kept.site.workspaces();
+    // No release runs on the site while the test holds this.
+    let releasing = site.inner.releasing.lock().await;
+    // Their word alone is taken back, as by a removal that wrote no more.
+    let taken = workspaces.name_host(own, |governance, key, now| {
+        governance.take_back_word(&device, key, now)
+    });
+    taken.await.expect("the word is taken back");
+    let read = kept.site_reads_word(false);
+    bounded("the site reading the word taken back", HANDED_WITHIN, read).await;
+    // Its let-go has looked by now, and waits on the release.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let again = {
+        let (site, own, word) = (site.clone(), own.clone(), kept.word(2));
+        tokio::spawn(async move { site.keeps_own_again(&own, (2, word), None).await })
+    };
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(releasing);
+    let again = bounded("signing in again", HANDED_WITHIN, again).await;
+    // The let-go decided before this does.
+    drop(site.inner.releasing.lock().await);
+    let holds = site.workspace(own).await.is_ok();
+    assert_eq!(
+        again.unwrap().is_ok(),
+        holds,
+        "a sign-in answered keeps the workspace there, and one refused finds it let go"
+    );
+    kept.stop().await;
+}
+
+/// A server taken out of the workspace that has not handed what it keeps on yet stays named
+/// while the removal waits for it, however long that takes: the person reads so. Remove now
+/// takes it out without waiting, and the removal that waited ends with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_not_handing_on_is_waited_for_until_it_is_removed_now() {
+    let kept = SiteOnWord::start().await;
+    let (workspaces, own, device, host) =
+        (kept.desk.workspaces(), &kept.own, kept.device, kept.host());
+    kept.site.workspaces().hold_hand_on();
+    let waiting = workspaces.remove_server_reporting(own, &host, false, Duration::from_secs(2));
+    let waiting = bounded("the removal answering", HANDED_WITHIN, waiting).await;
+    assert_eq!(waiting, Ok(None), "it waits for the server to hand on");
+    assert!(
+        workspaces.names_server(own, device).await,
+        "the server is named still"
+    );
+    assert!(kept.word_stands(workspaces).await, "the word stands still");
+    // The person's own remove waits too, on no timer of its own.
+    let first = workspaces.remove_server(own, &host);
+    let now = async {
+        tokio::task::yield_now().await;
+        workspaces
+            .remove_server_reporting(own, &host, true, HANDED_WITHIN)
+            .await
+    };
+    let both = bounded("removing it now", HANDED_WITHIN, async {
+        tokio::join!(first, now)
+    });
+    let (first, now) = both.await;
+    assert!(matches!(now, Ok(Some(_))), "removed now: {now:?}");
+    assert!(first.is_ok(), "the waiting removal ends with it: {first:?}");
+    assert!(
+        !workspaces.names_server(own, device).await,
+        "the server is out"
+    );
+    assert!(
+        !kept.word_stands(workspaces).await,
+        "the word is taken back"
+    );
+    bounded("the site letting it go", HANDED_WITHIN, kept.site_let_go()).await;
+    kept.stop().await;
 }

@@ -1093,10 +1093,17 @@ impl HostOperations {
     }
 }
 
-/// Whether `target` asks this host to hold a workspace another host serves.
-fn asks_to_hold(target: &tilo_actions::remote::RemoteActionTarget) -> bool {
+/// Whether `target` asks what a device of a person the host does not know may ask: to hold a
+/// workspace another host serves, or to take in the frames of one held here that the device
+/// keeps, as a site kept on its person's word hands them on before it is taken out
+/// (`Workspaces::take_frames_from` takes them only from a device the workspace names).
+fn asks_as_a_holder(target: &tilo_actions::remote::RemoteActionTarget) -> bool {
     target.provider == tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER
-        && target.address.action == tilo_server_protocol::workspaces::HOST_WORKSPACE
+        && matches!(
+            target.address.action.as_str(),
+            tilo_server_protocol::workspaces::HOST_WORKSPACE
+                | tilo_server_protocol::workspaces::HOST_FRAMES
+        )
 }
 
 impl ActionProvider for HostOperations {
@@ -1151,14 +1158,15 @@ impl ActionProvider for HostOperations {
                 return Pending::ready(Err(error));
             }
         };
-        // A device of a person the host does not know asks one thing of it: to hold a
-        // workspace another host hands it, which the work setting then decides. It is
-        // told that it is not known here for anything else.
+        // A device of a person the host does not know asks two things of it: to hold a
+        // workspace another host hands it, which the work setting then decides, and to take
+        // in the frames of a workspace it keeps here. It is told that it is not known here
+        // for anything else.
         let known = self
             .workspaces
             .upgrade()
             .is_some_and(|workspaces| workspaces.knows_at_host(&certificate));
-        if !known && !asks_to_hold(&request.target) {
+        if !known && !asks_as_a_holder(&request.target) {
             return Pending::ready(Err(tilo_actions::remote::not_on_this_server(
                 &certificate.user_public_key,
             )));

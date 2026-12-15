@@ -411,6 +411,18 @@ async fn keep_again(workspaces: &Workspaces, workspace: &str) -> Result<bool, St
     {
         return Ok(false);
     }
+    Box::pin(serve_released(workspaces, workspace, hosted)).await?;
+    Ok(true)
+}
+
+/// Serve `hosted`, the copy of `workspace` this device let go of, opened from the files it kept,
+/// as a copy it holds again ([`keep_again`]).
+pub(crate) async fn serve_released(
+    workspaces: &Workspaces,
+    workspace: &str,
+    hosted: HostedWorkspace,
+) -> Result<(), String> {
+    let released = (hosted.path.clone()).with_extension(RELEASED);
     std::fs::remove_file(&released).map_err(|error| error.to_string())?;
     workspaces.serve_direct(&hosted)?;
     let state = workspaces.read_held(workspace, hosted);
@@ -419,7 +431,7 @@ async fn keep_again(workspaces: &Workspaces, workspace: &str) -> Result<bool, St
     workspaces.keep_reading(&state).await;
     let _ = workspaces.inner.changes.send(workspace.to_owned());
     tracing::info!(%workspace, "a workspace let go of here is kept again");
-    Ok(true)
+    Ok(())
 }
 
 impl Workspaces {

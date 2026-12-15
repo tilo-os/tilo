@@ -539,11 +539,11 @@ impl Workspaces {
         let reached = self.reach_host(device, addr).await;
         let reached = reached.map_err(|why| passed.insert(why).clone())?;
         let (host, member) = (&self.inner.host, reached.certificate.clone());
-        // Only a person's own devices keep their own workspace.
+        // Only a person's own devices keep their own workspace, and a site their root's word has
+        // keep it for them.
         let policy = self.policy_of(workspace).await;
         let policy = policy.ok_or("the workspace reads no policy here")?;
-        let person = hex::encode(member.user_public_key);
-        if !tilo_peer_state::members::takes_person(&policy, workspace, &person) {
+        if !tilo_peer_state::workspace::membership::keeps_it(&policy, workspace, &member) {
             return Err(passed.insert(self.kept_by_persons_devices(&member)).clone());
         }
         // Named before it keeps the workspace, the server is not one to go to yet: whoever reads
@@ -1004,6 +1004,23 @@ impl Workspaces {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
+    /// Have this service, asked to hand a workspace on before it is taken out, never finish
+    /// doing so: what a test takes out a server that hands nothing on with.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn hold_hand_on(&self) {
+        self.inner
+            .holds_hand_on
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Whether this service never finishes handing on ([`Self::hold_hand_on`]).
+    #[cfg(any(test, feature = "test-support"))]
+    fn holds_hand_on_now(&self) -> bool {
+        self.inner
+            .holds_hand_on
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Whether this service takes no frames in ([`Self::take_no_frames`]).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn takes_no_frames_now(&self) -> bool {
@@ -1029,9 +1046,13 @@ impl Workspaces {
     ) -> Result<WorkspaceDeviceHintV1, String> {
         let workspace_id = WorkspaceId::parse(workspace)
             .ok_or_else(|| "a workspace is named by its id".to_owned())?;
-        let keeping = self
+        let (keeping, policy) = self
             .governing(workspace_id, |governance| {
-                governance.peer.governance().keeping_devices()
+                let governance = governance.peer.governance();
+                (
+                    governance.keeping_devices(),
+                    governance.member_policy().ok(),
+                )
             })
             .await
             .ok_or_else(|| "this device does not have that workspace".to_owned())?;
@@ -1050,6 +1071,14 @@ impl Workspaces {
         handed
             .filter(|handed| {
                 handed.device_certificate.device_public_key == caller.device_public_key
+                    // A site the person's word no longer stands for hands nothing more.
+                    && policy.as_ref().is_none_or(|policy| {
+                        tilo_peer_state::workspace::membership::keeps_it(
+                            policy,
+                            workspace,
+                            &handed.device_certificate,
+                        )
+                    })
             })
             .or(named)
             .ok_or_else(|| "only a device keeping the workspace hands its changes over".to_owned())
@@ -1270,7 +1299,7 @@ impl Workspaces {
         device: [u8; 32],
         addr: Option<EndpointAddr>,
     ) -> Result<bool, String> {
-        let (workspace_id, known, refused) = {
+        let (workspace_id, known, refused, linked) = {
             let hosted = self
                 .workspace(workspace)
                 .await
@@ -1294,17 +1323,20 @@ impl Workspaces {
                 .iter()
                 .find(|known| host_device(known) == device)
                 .and_then(|known| WorkspaceDeviceHintV1::from_transport_hint(known).ok());
-            let refused = known
-                .as_ref()
-                .is_some_and(|known| self.revocations().refuses(&known.device_certificate));
+            let cert = known.as_ref().map(|known| &known.device_certificate);
+            let refused = cert.is_some_and(|cert| self.revocations().refuses(cert));
+            // Only the person's own devices share the device link a store is taken over.
+            let own = self.inner.host.cert.user_public_key;
+            let linked = cert.is_some_and(|cert| cert.user_public_key == own);
             let known = known.map(|known| known.endpoint_addr);
-            (hosted.workspace_id(), known, refused)
+            (hosted.workspace_id(), known, refused, linked)
         };
         // Whether the server handed what it keeps on before it was taken out: it then lets the
         // workspace go itself once the change taking it out reaches it, and passes that change
         // on first ([`Self::dial_holders`]). Told to stop before the change reached it, it would
         // let go with the change unheard by any device keeping the workspace.
         let mut handed_on = false;
+        let mut now = self.told_now(workspace, device);
         let reached = if device == self.inner.host.cert.device_public_key {
             self.caught_up_elsewhere(workspace, workspace_id).await?;
             None
@@ -1314,15 +1346,26 @@ impl Workspaces {
             None
         } else if let Some(addr) = addr.or(known) {
             match self.reach_host(device, addr.clone()).await {
+                Ok(reached) if !linked => {
+                    // Another person's server is taken out once it handed on, or refused to, or
+                    // at once when the person says so: its owner or administrators keep the
+                    // remedy against a server that will not. It shares no device link the change
+                    // taking it out would reach it over, so it is told to stop, as the change
+                    // already is here.
+                    hand_on_or_say(&reached, workspace, &mut now).await;
+                    Some(reached)
+                }
                 // A device that keeps no store of the workspace (the owner's
                 // own, holding a member copy) has the server hand what it
                 // keeps on to another device keeping it, and let it go, before
-                // it takes the server out.
+                // it takes the server out. Told to take it out now, it does so without, and tells
+                // the server to stop, as one that will not hand on is.
                 Ok(reached) if self.inner.direct.link(workspace_id).is_none() => {
-                    hand_on(&reached, workspace).await.map_err(|error| {
-                        format!("the server keeps the workspace still: {error}")
-                    })?;
-                    handed_on = true;
+                    handed_on = hand_on(&reached, workspace, &mut now)
+                        .await
+                        .map_err(|error| {
+                            format!("the server keeps the workspace still: {error}")
+                        })?;
                     Some(reached)
                 }
                 Ok(reached) => {
@@ -1342,8 +1385,13 @@ impl Workspaces {
             None
         };
         let named = self.names_server(workspace, device).await;
+        // A site their root vouched for keeps the person's own workspace no more: their word for
+        // it, and with it the place of the site's person, is taken back in the step that takes
+        // the site out, so it is never named, or a member, with no word for it, and lets go
+        // knowing it was taken out.
+        let word = self.takes_back_word(workspace, device).await?;
         self.name_host(workspace, |governance, key, now| {
-            governance.author_keeping_device_removed(&device, key, now)
+            governance.author_kept_device_removed(&device, word, key, now)
         })
         .await?;
         // A device the workspace held because it was handed it to serve stops being one of its
@@ -1370,18 +1418,7 @@ impl Workspaces {
         let Some(reached) = reached else {
             return Ok(false);
         };
-        if handed_on {
-            return Ok(true);
-        }
-        let mut arguments = Map::new();
-        arguments.insert("workspace".into(), Value::String(workspace.to_owned()));
-        match reached.ask(UNHOST_WORKSPACE, arguments).await {
-            Ok(_) => Ok(true),
-            Err(error) => {
-                tracing::info!(%workspace, host = %hex::encode(device), %error, "a detached host did not say it stopped");
-                Ok(false)
-            }
-        }
+        Ok(handed_on || tell_to_stop(&reached, workspace).await)
     }
 
     /// Wait until another device keeping `workspace` took in every change this device's store
@@ -1404,8 +1441,8 @@ impl Workspaces {
 
     /// Have another device keeping `workspace` take in every change this
     /// device keeps of it ([`Self::caught_up_elsewhere`]), as `caller` asks
-    /// before it takes this device out: the workspace's owner, or this
-    /// device's own person. A hand-on outlasts what one ask waits for, so
+    /// before it takes this device out: the workspace's owner, one of its
+    /// administrators, or this device's own person. A hand-on outlasts what one ask waits for, so
     /// the first ask starts it and each answers whether it is done: `true`
     /// once another device said it keeps every change this one does.
     ///
@@ -1419,42 +1456,58 @@ impl Workspaces {
         caller: &DeviceCert,
         workspace: &str,
     ) -> Result<bool, String> {
-        let (workspace_id, owner) = {
+        let (workspace_id, takes_out) = {
             let hosted = self
                 .workspace(workspace)
                 .await
                 .map_err(|error| error.to_string())?;
             let hosted = hosted.lock().await;
-            (hosted.workspace_id(), hosted.peer().owner())
+            let caller_hex = hex::encode(caller.user_public_key);
+            let policy = hosted.peer().governance().member_policy()?;
+            (
+                hosted.workspace_id(),
+                policy.is_owner(&caller_hex) || policy.is_administrator(&caller_hex),
+            )
         };
-        if caller.user_public_key != owner
-            && caller.user_public_key != self.inner.host.cert.user_public_key
-        {
+        // Whoever may take this host out asks it to hand the workspace on first.
+        if !takes_out && caller.user_public_key != self.inner.host.cert.user_public_key {
             return Err(
-                "only its own person or the workspace's owner asks a host to hand it on".into(),
+                "only its own person, the workspace's owner or one of its administrators asks a \
+                 host to hand it on"
+                    .into(),
             );
         }
-        let mut handing = self
-            .inner
-            .handing_on
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(running) = handing.get(workspace) {
-            let Some(ended) = running.borrow().clone() else {
-                return Ok(false);
-            };
-            handing.remove(workspace);
-            return ended.map(|()| true);
+        let (mut ended, start) =
+            join_or_start(&mut self.inner.handing_on.lock_recover(), workspace);
+        if let Some(end) = start {
+            let (this, workspace) = (self.clone(), workspace.to_owned());
+            tokio::spawn(async move {
+                #[cfg(any(test, feature = "test-support"))]
+                if this.holds_hand_on_now() {
+                    std::future::pending::<()>().await;
+                }
+                let handed = this.caught_up_elsewhere(&workspace, workspace_id).await;
+                let _ = end.send(Some(handed));
+            });
         }
-        let (ended, running) = tokio::sync::watch::channel(None);
-        handing.insert(workspace.to_owned(), running);
+        // Each ask waits on the hand-on ending for a while, and answers that it has not yet after.
+        let waited = tokio::time::timeout(HAND_ON_REPORTED_WITHIN, ended.wait_for(Option::is_some));
+        let Ok(handed) = waited.await else {
+            return Ok(false);
+        };
+        let handed = handed.map(|handed| (*handed).clone()).ok().flatten();
+        // This hand-on is over, whoever hears it: the next ask starts another.
+        let mut handing = self.inner.handing_on.lock_recover();
+        if handing
+            .get(workspace)
+            .is_some_and(|running| running.same_channel(&ended))
+        {
+            handing.remove(workspace);
+        }
         drop(handing);
-        let (this, workspace) = (self.clone(), workspace.to_owned());
-        tokio::spawn(async move {
-            let handed = this.caught_up_elsewhere(&workspace, workspace_id).await;
-            let _ = ended.send(Some(handed));
-        });
-        Ok(false)
+        handed
+            .unwrap_or_else(|| Err("the hand-on stopped before it ended".to_owned()))
+            .map(|()| true)
     }
 
     /// Have another device keeping `workspace` take in every change this
@@ -1570,6 +1623,83 @@ impl Workspaces {
     /// The holder is not one of the workspace's, or no holder of it goes by
     /// `named`.
     pub async fn remove_server(&self, workspace: &str, named: &str) -> Result<bool, String> {
+        let device = self.server_named(workspace, named).await?;
+        let mut ended = self.removing(workspace, device, false);
+        let ended = ended.wait_for(Option::is_some).await.ok();
+        removal_end(ended.and_then(|ended| (*ended).clone()))
+    }
+
+    /// [`Self::remove_server`], answered once the server is out or `within` passed, whichever is
+    /// first: `None` while it still hands what it keeps on, which the removal goes on waiting
+    /// for. `now` takes it out without waiting, the removal waiting already included, as one that
+    /// will not hand on is: what only it keeps is not kept anywhere else then.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::remove_server`].
+    pub(super) async fn remove_server_reporting(
+        &self,
+        workspace: &str,
+        named: &str,
+        now: bool,
+        within: Duration,
+    ) -> Result<Option<bool>, String> {
+        let device = self.server_named(workspace, named).await?;
+        let mut ended = self.removing(workspace, device, now);
+        let Ok(ended) = tokio::time::timeout(within, ended.wait_for(Option::is_some)).await else {
+            return Ok(None);
+        };
+        removal_end(ended.ok().and_then(|ended| (*ended).clone())).map(Some)
+    }
+
+    /// The removal of the server `device` from `workspace`, started now unless one runs: how it
+    /// ends ([`Self::detach_host`]). `now` has it stop waiting for the server to hand what it
+    /// keeps on.
+    fn removing(&self, workspace: &str, device: [u8; 32], now: bool) -> RemovalEnded {
+        let key = (workspace.to_owned(), device);
+        let mut removing = self.inner.removing.lock_recover();
+        if let Some(running) = removing.get(&key) {
+            if now {
+                running.now.send_replace(true);
+            }
+            return running.ended.clone();
+        }
+        let (end, ended) = tokio::sync::watch::channel(None);
+        let now = tokio::sync::watch::channel(now).0;
+        let running = Removing {
+            now,
+            ended: ended.clone(),
+        };
+        removing.insert(key.clone(), running);
+        drop(removing);
+        let this = self.clone();
+        tokio::spawn(async move {
+            // Ended however it ends, a panic included, the next removal starts afresh.
+            let over = RemovalOver(this.clone(), key);
+            let (workspace, device) = &over.1;
+            let removed = Box::pin(this.detach_host(workspace, *device, None)).await;
+            if let Err(error) = &removed {
+                let server = hex::encode(device);
+                tracing::warn!(%workspace, %server, %error, "a server was not taken out of a workspace");
+            }
+            drop(over);
+            let _ = end.send(Some(removed));
+        });
+        ended
+    }
+
+    /// Whether the person said to take `device` out of `workspace` now, as a removal of it
+    /// running hears ([`Self::removing`]); never, for a removal of no one's asking.
+    fn told_now(&self, workspace: &str, device: [u8; 32]) -> tokio::sync::watch::Receiver<bool> {
+        let key = (workspace.to_owned(), device);
+        let running =
+            (self.inner.removing.lock_recover().get(&key)).map(|running| running.now.subscribe());
+        running.unwrap_or_else(|| tokio::sync::watch::channel(false).1)
+    }
+
+    /// The device key of the server `named` keeping `workspace`: its device key (64 hex) or the
+    /// name [`Self::keeping_devices`] lists it under.
+    async fn server_named(&self, workspace: &str, named: &str) -> Result<[u8; 32], String> {
         let named = named.trim();
         let device = match device_key(named) {
             Some(device) => device,
@@ -1584,7 +1714,7 @@ impl Workspaces {
         if !self.names_server(workspace, device).await {
             return Err(format!("{named} does not hold the workspace"));
         }
-        self.detach_host(workspace, device, None).await
+        Ok(device)
     }
 
     /// Move `workspace` from the server `from` (its device key, or the name
@@ -1842,32 +1972,118 @@ impl OtherHost {
     }
 }
 
-/// How long the owner's device waits for a server it takes out of a workspace
-/// to hand what it keeps on to another device keeping it.
-const HANDED_ON_WITHIN: Duration = Duration::from_secs(600);
+/// How long a removal waits before it answers that the server it takes out still hands what it
+/// keeps on ([`Workspaces::remove_server_reporting`]): it says so, and goes on waiting.
+pub(super) const REMOVAL_REPORTED_WITHIN: Duration = Duration::from_secs(10);
 
-/// Have `reached`, a server about to be taken out of `workspace`, hand what it
-/// keeps on to another device keeping it ([`UNHOST_WORKSPACE`] with
-/// `hand_on`), asking again until it says it did.
+/// How long a server asked to hand what it keeps on waits for that before it answers that it has
+/// not yet ([`Workspaces::hand_on_before_leaving`]): well within what an ask waits for.
+const HAND_ON_REPORTED_WITHIN: Duration = Duration::from_secs(30);
+
+/// What ends a hand-on ([`super::HandOnEnded`]).
+type HandOnEnd = tokio::sync::watch::Sender<Option<Result<(), String>>>;
+
+/// The hand-on of `workspace` running in `handing`, or one entered now, with what ends it for the
+/// caller to start ([`Workspaces::hand_on_before_leaving`]).
+fn join_or_start(
+    handing: &mut std::collections::HashMap<String, super::HandOnEnded>,
+    workspace: &str,
+) -> (super::HandOnEnded, Option<HandOnEnd>) {
+    if let Some(running) = handing.get(workspace) {
+        return (running.clone(), None);
+    }
+    let (end, running) = tokio::sync::watch::channel(None);
+    handing.insert(workspace.to_owned(), running.clone());
+    (running, Some(end))
+}
+
+/// Tell `reached`, a server taken out of `workspace`, to stop keeping it ([`UNHOST_WORKSPACE`]):
+/// whether it said it did.
+async fn tell_to_stop(reached: &OtherHost, workspace: &str) -> bool {
+    let mut arguments = Map::new();
+    arguments.insert("workspace".into(), Value::String(workspace.to_owned()));
+    let stopped = reached.ask(UNHOST_WORKSPACE, arguments).await;
+    if let Err(error) = &stopped {
+        let host = hex::encode(reached.certificate.device_public_key);
+        tracing::info!(%workspace, %host, %error, "a detached host did not say it stopped");
+    }
+    stopped.is_ok()
+}
+
+/// How a removal ended, as its watch last said: `None` where it stopped unheard.
+fn removal_end(ended: Option<Result<bool, String>>) -> Result<bool, String> {
+    ended.unwrap_or_else(|| Err("the server was not taken out".to_owned()))
+}
+
+/// Takes a removal out of the ones running once dropped ([`Workspaces::removing`]).
+struct RemovalOver(Workspaces, (String, [u8; 32]));
+
+impl Drop for RemovalOver {
+    fn drop(&mut self) {
+        self.0.inner.removing.lock_recover().remove(&self.1);
+    }
+}
+
+/// A removal of a server from a workspace running ([`Workspaces::removing`]).
+pub(super) struct Removing {
+    /// Whether the person said to take it out now.
+    now: tokio::sync::watch::Sender<bool>,
+    ended: RemovalEnded,
+}
+
+/// How a removal of a server ended, once it did: whether the server confirmed it let go.
+type RemovalEnded = tokio::sync::watch::Receiver<Option<Result<bool, String>>>;
+
+/// Have `reached`, a server about to be taken out of `workspace`, hand what it keeps on to another
+/// device keeping it ([`UNHOST_WORKSPACE`] with `hand_on`), asking again until it says it did, or
+/// until `now` says to take it out without: whether it did.
 ///
 /// # Errors
 ///
-/// The server refused, stopped answering, or did not finish within
-/// [`HANDED_ON_WITHIN`].
-async fn hand_on(reached: &OtherHost, workspace: &str) -> Result<(), String> {
-    let started = tilo_clock::now();
+/// The server refused, or stopped answering.
+async fn hand_on(
+    reached: &OtherHost,
+    workspace: &str,
+    now: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<bool, String> {
     loop {
         let mut arguments = Map::new();
         arguments.insert("workspace".into(), Value::String(workspace.to_owned()));
         arguments.insert("hand_on".into(), Value::Bool(true));
-        let answer = reached.ask(UNHOST_WORKSPACE, arguments).await?;
+        // The server answers once it handed on, or that it has not yet after a while of
+        // waiting on that itself ([`HAND_ON_REPORTED_WITHIN`]).
+        let answer = tokio::select! {
+            answer = reached.ask(UNHOST_WORKSPACE, arguments) => answer?,
+            () = told(now) => return Ok(false),
+        };
         if answer.get("handed").and_then(Value::as_bool) == Some(true) {
-            return Ok(());
+            return Ok(true);
         }
-        if tilo_clock::now().duration_since(started) > HANDED_ON_WITHIN {
-            return Err("it did not hand what it keeps on to another device keeping it".into());
+        // A server that answers at once is not asked again at once.
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_millis(250)) => {}
+            () = told(now) => return Ok(false),
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Once `now` says to take a server out without waiting; never, where no one can say so.
+async fn told(now: &mut tokio::sync::watch::Receiver<bool>) {
+    if now.wait_for(|now| *now).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// [`hand_on`], saying so when `reached` did not: another person's server is taken out of
+/// `workspace` whether or not it hands what it keeps on.
+async fn hand_on_or_say(
+    reached: &OtherHost,
+    workspace: &str,
+    now: &mut tokio::sync::watch::Receiver<bool>,
+) {
+    if let Err(error) = hand_on(reached, workspace, now).await {
+        let host = hex::encode(reached.certificate.device_public_key);
+        tracing::warn!(%workspace, %host, %error, "another person's server did not hand what it keeps on before it was taken out");
     }
 }
 
@@ -1944,7 +2160,7 @@ pub(super) fn holders_of(holders: &[TransportHint]) -> Vec<WorkspaceHolder> {
 }
 
 /// `text` as a device key, when it is 64 hex characters.
-fn device_key(text: &str) -> Option<[u8; 32]> {
+pub(super) fn device_key(text: &str) -> Option<[u8; 32]> {
     use hex::FromHex as _;
     <[u8; 32]>::from_hex(text).ok()
 }

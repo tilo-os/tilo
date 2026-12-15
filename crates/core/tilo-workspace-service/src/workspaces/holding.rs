@@ -618,8 +618,11 @@ impl Workspaces {
                 "only its own person or the workspace's owner asks a host to let it go".into(),
             );
         }
-        match self.release(workspace).await {
-            Ok(()) => Ok(true),
+        // Told to stop by its owner, this host was taken out of the workspace, whether or not the
+        // change saying so reached it first.
+        let by_owner = caller.user_public_key == owner;
+        match self.release_unless(workspace, |_| false, by_owner).await {
+            Ok(_) => Ok(true),
             // Let go meanwhile, as its governance stopped naming this device.
             Err(_) if self.workspace(workspace).await.is_err() => Ok(true),
             Err(error) => Err(error),
@@ -662,7 +665,14 @@ impl Workspaces {
                     tracing::info!(%workspace, %error, "no other holder said it took in what this host keeps before it let the workspace go");
                 }
                 drop(linked);
-                if let Err(error) = this.release(&workspace).await {
+                // Named again meanwhile, as a later word of its person's has it keep their own
+                // workspace again, it keeps it: decided under the lock a word taken in again
+                // holds, so a release never follows one.
+                let named = |hosted: &super::HostedWorkspace| {
+                    let named = hosted.peer().governance().keeping_devices();
+                    named.iter().any(|hint| hint.host.device_public_key == own)
+                };
+                if let Err(error) = this.release_unless(&workspace, named, false).await {
                     tracing::warn!(%workspace, %error, "a workspace no longer held here was not let go");
                 }
             });

@@ -240,8 +240,8 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use tilo_user_identity::DeviceCapabilities;
 
-    /// A site keeps another person's workspace: the group it belongs to is that person's own,
-    /// and the site operator's device neither founds nor joins it.
+    /// A site keeps another person's workspace on their root's word: the group it belongs to is
+    /// that person's own, and the site operator's device neither founds nor joins it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_site_run_by_another_person_founds_or_joins_no_group_of_the_workspace_person() {
         let state = tempfile::tempdir().unwrap();
@@ -251,6 +251,17 @@ mod tests {
         let bob = SigningKey::from_bytes(&[2; 32]);
         let bob_person = bob.verifying_key().to_bytes();
         let workspace = tilo_action_policy::roles::person_workspace_id(&bob_person);
+        let said = tilo_action_policy::kept_for_statement(
+            &hex::encode(bob_person),
+            &hex::encode(site_cert.device_public_key),
+            &workspace,
+            1,
+        );
+        let word = hex::encode(ed25519_dalek::Signer::sign(&bob, &said).to_bytes());
+        let words = site
+            .workspaces()
+            .kept::<crate::workspaces::ownership::RootWords>();
+        tilo_lock::MutexRecover::lock_recover(&words.0).insert(workspace.clone(), (1, word));
         site.workspaces()
             .create_for("Bob's", Some(&workspace), bob_person)
             .await

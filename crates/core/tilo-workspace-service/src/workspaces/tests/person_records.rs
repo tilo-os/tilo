@@ -22,7 +22,7 @@ async fn read_by(workspaces: &Workspaces, workspace: &str, id: (&str, &str), who
 }
 
 #[tokio::test]
-async fn a_later_member_reads_none_of_the_persons_own_records() {
+async fn someone_else_reads_none_of_the_persons_own_records() {
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device_with(DeviceCapabilities::primary());
     let server = test_host(dir.path(), &key, &cert).await;
@@ -47,8 +47,9 @@ async fn a_later_member_reads_none_of_the_persons_own_records() {
     )
     .await
     .expect("the person's answer is kept");
+    // No one else is let in, and someone else reads none of the person's records.
     let member = [9u8; 32];
-    workspaces
+    let added = workspaces
         .add_member(
             &own,
             &cert,
@@ -59,8 +60,11 @@ async fn a_later_member_reads_none_of_the_persons_own_records() {
                 name: None,
             },
         )
-        .await
-        .expect("the owner adds a member");
+        .await;
+    let said = added
+        .expect_err("the person's own workspace takes no one else")
+        .to_string();
+    assert_eq!(said, crate::workspaces::collaboration::own_takes_no_one());
 
     let (theirs, other) = (hex::encode(person), hex::encode(member));
     for id in [
@@ -73,7 +77,7 @@ async fn a_later_member_reads_none_of_the_persons_own_records() {
         assert!(read_by(&workspaces, &own, id, &theirs).await, "{}", id.0);
         assert!(
             !read_by(&workspaces, &own, id, &other).await,
-            "a member added later reads none of the person's {}",
+            "someone else reads none of the person's {}",
             id.0
         );
     }

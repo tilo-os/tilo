@@ -58,9 +58,11 @@ impl StatePeer {
         PeerGovernance { peer: self }
     }
 
-    /// Author this peer's workspace membership and governance.
+    /// Author this peer's workspace membership and governance. Why an earlier change was
+    /// refused ([`Self::refused_as_own`]) answers for it no more.
     #[must_use]
     pub fn governance_mut(&mut self) -> PeerGovernanceMut<'_> {
+        self.refused_as_own = false;
         PeerGovernanceMut { peer: self }
     }
 
@@ -70,9 +72,11 @@ impl StatePeer {
         PeerWorkspace { peer: self }
     }
 
-    /// Apply a workspace effect, task or membership command to this peer's workspace.
+    /// Apply a workspace effect, task or membership command to this peer's workspace. Why an
+    /// earlier change was refused ([`Self::refused_as_own`]) answers for it no more.
     #[must_use]
     pub fn workspace_mut(&mut self) -> PeerWorkspaceMut<'_> {
+        self.refused_as_own = false;
         PeerWorkspaceMut { peer: self }
     }
 

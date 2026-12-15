@@ -89,5 +89,5 @@ pub use readers::ReaderRule;
 pub use roles::{Preset, PresetError, Rule};
 pub use scoped::{RoleAssignment, ScopedRole};
 pub use workspace::{
-    Change, Delegation, PersonGrants, Refusal, WorkspacePolicy, kept_for_statement,
+    Change, Delegation, KeptFor, PersonGrants, Refusal, WorkspacePolicy, kept_for_statement,
 };

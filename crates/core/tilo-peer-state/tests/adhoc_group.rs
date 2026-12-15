@@ -1003,9 +1003,9 @@ async fn a_server_another_root_certified_keeps_the_workspace_and_reads_none_of_t
     site.leaves().await;
 }
 
-/// A server someone else runs keeps the person's own workspace: the workspace certifies it under
-/// no root of the person's, so it never asks for, founds or holds the keys of the group the
-/// person's own records seal under there.
+/// A server someone else runs keeps the person's own workspace on their root's word: the
+/// workspace certifies it under no root of the person's, so it never asks for, founds or holds
+/// the keys of the group the person's own records seal under there.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_another_root_certified_reads_none_of_the_persons_workspace() {
     let directory = tempfile::tempdir().unwrap();
@@ -1034,6 +1034,21 @@ async fn a_server_another_root_certified_reads_none_of_the_persons_workspace() {
         }
     })
     .await;
+    let (person, host) = (hex::encode(a1.cert.user_public_key), hex::encode(site.id()));
+    let said = tilo_action_policy::kept_for_statement(&person, &host, &own, 1);
+    let word = ed25519_dalek::Signer::sign(&root, &said).to_bytes();
+    let change = tilo_action_policy::Change::SetKeptFor {
+        host,
+        generation: 1,
+        word: Some(hex::encode(word)),
+    };
+    let command =
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Member { change };
+    (a1.service
+        .workspaces()
+        .change(&own, (&a1.cert, [7; 32]), command)
+        .await)
+        .expect("the person's root has the server keep it for them");
     a1.service
         .workspaces()
         .attach_server(

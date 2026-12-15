@@ -168,9 +168,11 @@ fn admit_anchored(
     anchors: &[[u8; 32]],
     changes: &[Vec<u8>],
 ) -> Result<AdmittedWorkspace, WorkspaceRefusal> {
+    let held = before.map(|before| super::super::policy_of(before, WORKSPACE));
     admit_workspace_changes(
         WorkspaceAdmission {
             before,
+            held: held.as_ref(),
             workspace: WORKSPACE,
             source,
             owner,
@@ -691,6 +693,7 @@ tilo_test_env::scenario! {
         admit_workspace_changes(
             WorkspaceAdmission {
                 before: Some(&before),
+                held: Some(&super::super::policy_of(&before, WORKSPACE)),
                 workspace: WORKSPACE,
                 source: member(&writer, editor_root()),
                 owner: &owner_root(),
@@ -1642,6 +1645,7 @@ fn a_newer_base_an_administrator_made_carries_the_administrators_it_made() {
         admit_workspace_changes(
             WorkspaceAdmission {
                 before: Some(&held),
+                held: Some(&super::super::policy_of(&held, WORKSPACE)),
                 workspace: WORKSPACE,
                 source: member(&admin_key, admin_root()),
                 owner: &owner_root(),

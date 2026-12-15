@@ -20,14 +20,22 @@ use tilo_server_protocol::workspaces::{
 use tilo_user_identity::DeviceCert;
 pub use tilo_workspace_join::JoinError as CollaborationError;
 
-/// `error` in the person's own words when it is a person's own workspace refusing to give anyone
-/// else a place in it ([`tilo_peer_state::workspace::PERSON_WORKSPACE_REFUSAL`]).
-pub(super) fn person_workspace_said(error: String) -> String {
-    if !error.ends_with(tilo_peer_state::workspace::PERSON_WORKSPACE_REFUSAL) {
-        return error;
-    }
+/// What a person reads whose own workspace refused to give someone else a place or a grant in it
+/// ([`tilo_peer_state::StatePeer::refused_as_own`]): to work with someone, they start a shared
+/// workspace.
+pub(super) fn own_takes_no_one() -> String {
     let words = tilo_history::FluentArgs::new();
     crate::i18n::message(None, "workspace-own-takes-no-one", &words)
+}
+
+/// Why a device signed no change, in the words its person reads.
+fn sign_refused(refusal: tilo_peer_state::own_admission::SignRefusal) -> CollaborationError {
+    match refusal {
+        tilo_peer_state::own_admission::SignRefusal::PersonWorkspace => {
+            CollaborationError::new(own_takes_no_one())
+        }
+        tilo_peer_state::own_admission::SignRefusal::Other(error) => CollaborationError::new(error),
+    }
 }
 use tilo_workspace_join::{JoinBootstrap, JoinCompleteRequest};
 
@@ -140,7 +148,8 @@ where
             (device, signer),
             system_time(tilo_clock::unix_now_ns()),
         )
-        .await?;
+        .await
+        .map_err(sign_refused)?;
         changes_signed = Some(changes);
     }
 }
@@ -323,13 +332,13 @@ impl Workspaces {
                 WorkspaceOp::admit(request.role, makes_administrator),
                 now,
             )?;
-            // A person's own workspace takes no one else, by invitation either.
-            let policy = hosted.peer().governance().member_policy();
-            let person = request.recipient_user_public_key.map(hex::encode);
-            let takes = tilo_peer_state::members::takes_person;
-            if !takes(&policy?, workspace, &person.unwrap_or_default()) {
-                let own = tilo_peer_state::workspace::PERSON_WORKSPACE_REFUSAL.to_owned();
-                return Err(CollaborationError::new(person_workspace_said(own)));
+            // A person's own workspace takes no one else, by invitation either: an invitation for
+            // anyone else, or for whoever redeems it.
+            // An invitation naming no one is for no one in particular: the person's own takes it
+            // no more than one for anyone else.
+            let person = request.recipient_user_public_key.unwrap_or_default();
+            if !hosted.peer().governance().takes_person(&person) {
+                return Err(CollaborationError::new(own_takes_no_one()));
             }
             // An invitation says who it is from. A caller that names nobody
             // (an API key, the command line) invites under the name the
@@ -1385,13 +1394,14 @@ impl Workspaces {
         facts: &tilo_actions::remote::SignFacts,
         command: &WorkspaceMembershipCommand,
     ) -> Result<Vec<Vec<u8>>, CollaborationError> {
-        Ok(tilo_peer_state::asked_signing::signed_on(
+        tilo_peer_state::asked_signing::signed_on(
             facts,
             command,
             (&self.inner.host.cert, &self.inner.host.key),
             system_time(tilo_clock::unix_now_ns()),
         )
-        .await?)
+        .await
+        .map_err(sign_refused)
     }
 
     pub(super) async fn administer(
@@ -1415,7 +1425,13 @@ impl Workspaces {
             let shared = workspace.peer.shared();
             let mut replica = shared.lock();
             let mut candidate = replica.clone();
-            change(&mut candidate)?;
+            change(&mut candidate).map_err(|error| {
+                if candidate.refused_as_own() {
+                    own_takes_no_one()
+                } else {
+                    error
+                }
+            })?;
             let generation = candidate.governance().generation();
             let mut state = workspace.collaboration().clone();
             state.record_administration(request_id, digest, generation);

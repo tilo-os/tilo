@@ -5,15 +5,23 @@ use crate::state::MembershipError;
 use tilo_action_policy::ActingPolicy as _;
 use tilo_member_types::MemberId;
 
-/// The role `person` acts with in `workspace` under `policy`: none for a
-/// stranger or a blocked member.
+/// The role `person` acts with in `workspace` under `policy` on their device `device`: none for a
+/// stranger or a blocked member. In a person's own workspace no one else acts but through a device
+/// their root's word has keep it for them, while that word stands: taken back, the device enters,
+/// syncs, reads keys and signs no more.
 pub(in crate::state) fn role_in(
     policy: &tilo_action_policy::WorkspacePolicy,
     workspace: &str,
-    person: &str,
+    (person, device): (&str, &[u8; 32]),
 ) -> Option<Role> {
     if policy.owner.as_deref() == Some(person) {
         return Some(Role::Owner);
+    }
+    let own = policy
+        .owner()
+        .and_then(tilo_action_policy::roles::workspace_of_person);
+    if own.as_deref() == Some(workspace) && !policy.kept_for_owner(device) {
+        return None;
     }
     let role = policy.members.get(person)?.role();
     let node = tilo_action_policy::TreePath::workspace(workspace);
@@ -146,8 +154,8 @@ fn current(
             .map_err(MembershipError::Delegate)?;
     }
     let person = key_text(&cert.user_public_key);
-    let role =
-        role_in(policy, &peer.workspace, person.as_str()).ok_or(MembershipError::NoMembership)?;
+    let role = role_in(policy, &peer.workspace, (person.as_str(), source))
+        .ok_or(MembershipError::NoMembership)?;
     // A delegate acts with its person's authority bounded by its own: an
     // agent by the agent preset. It does not govern the workspace, and never
     // rises above an Editor.

@@ -431,7 +431,7 @@ async fn a_plain_ask_answers_the_person_workspace_kept_here() {
     let site = workspaces.device_cert().device_public_key;
     let word = ed25519_dalek::Signer::sign(
         &root,
-        &tilo_server_protocol::workspaces::root_here_statement(&person, &site),
+        &tilo_server_protocol::workspaces::root_here_statement(&person, &site, 0),
     );
     let kept = create_own(
         &actions,
@@ -2391,6 +2391,88 @@ async fn a_server_key_reads_its_persons_account_and_an_agent_or_a_narrower_key_n
     site.server.shutdown().await;
 }
 
+/// Signing in again on a site whose word they took back has it keep their own workspace again on
+/// a later word. A word dated no later, as a device whose clock is behind dates it, keeps nothing
+/// and is refused in words they read, saying how to put it right.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn signing_in_again_keeps_the_persons_workspace_on_a_later_word_only() {
+    use ed25519_dalek::Signer as _;
+    let site = Site::new().await;
+    let (workspaces, host, root, person) = site.parts();
+    let own = tilo_server_protocol::servers::person_workspace_id(&person);
+    let site_key = workspaces.device_cert().device_public_key;
+    let page = certified(
+        root,
+        &SigningKey::from_bytes(&rand::random()),
+        DeviceCapabilities::member(),
+    );
+    let sign_in = |generation: u64, language: &str| {
+        let statement =
+            tilo_server_protocol::workspaces::root_here_statement(&person, &site_key, generation);
+        let proof = hex::encode(root.sign(&statement).to_bytes());
+        let asked =
+            json!({"root_here": proof, "root_here_generation": generation, "language": language});
+        create_own(host, &page, asked)
+    };
+    let kept_here = sign_in(5, "en-US").await;
+    let kept_here = kept_here.expect("the site keeps it on their word");
+    let acts = || async {
+        let hosted = workspaces.workspace(&own).await.unwrap();
+        let role = hosted
+            .lock()
+            .await
+            .peer()
+            .role(&site_key, tilo_clock::wall());
+        role.is_ok()
+    };
+    assert!(acts().await, "the site acts in it on their word");
+    // One of their devices in it takes the word back.
+    let device_key = SigningKey::from_bytes(&rand::random());
+    let device = certified(root, &device_key, DeviceCapabilities::member());
+    join(workspaces, &kept_here, (&device_key, &device)).await;
+    let back = tilo_action_policy::Change::SetKeptFor {
+        host: hex::encode(site_key),
+        generation: 5,
+        word: None,
+    };
+    let command =
+        tilo_peer_state::workspace_membership::WorkspaceMembershipCommand::Member { change: back };
+    let hosted = workspaces.workspace(&own).await.unwrap();
+    (made_as(workspaces, &own, &device, command).await).expect("they take their word back");
+    // Its place, which it founded the workspace with, acts no more without the word.
+    let role = hosted
+        .lock()
+        .await
+        .peer()
+        .role(&site_key, tilo_clock::wall());
+    assert!(role.is_err(), "the site acts in it no more: {role:?}");
+    drop(hosted);
+    // Named among its holders no more, the site lets the copy go in the background: whether it
+    // still holds it or took it up again from its files, signing in again reads alike.
+    let standing = || async {
+        let Ok(hosted) = workspaces.workspace(&own).await else {
+            return false;
+        };
+        let policy = hosted.lock().await.peer().governance().member_policy();
+        policy.unwrap().kept_for_owner(&site_key)
+    };
+    assert!(!standing().await, "the word is taken back");
+    let behind = sign_in(5, "de-DE").await;
+    let said = format!("{:?}", behind.as_ref().map(|_| ()));
+    assert!(
+        said.contains("Stell die Uhr richtig"),
+        "a word no later is refused in their words: {said}"
+    );
+    assert!(!standing().await, "and keeps nothing");
+    let again = sign_in(6, "en-US").await.expect("a later word stands");
+    assert_eq!(
+        again.workspace.workspace, own,
+        "the copy it let go of, taken up again"
+    );
+    assert!(standing().await, "the site keeps it for them again");
+    assert!(acts().await, "and acts in it again");
+}
+
 /// A person whose root is kept in a page, and so on no device that holds a workspace, has their
 /// own workspace kept by the site once their root signs that it does, while every tab of theirs
 /// is closed: a plain ask answers it at the id their key names, each workspace the site makes for
@@ -2417,7 +2499,7 @@ async fn a_site_keeps_the_persons_workspace_on_their_roots_word() {
     assert!(workspaces.state(&own).await.is_none());
     // A forged proof keeps nothing either.
     let forged = SigningKey::from_bytes(&rand::random()).sign(
-        &tilo_server_protocol::workspaces::root_here_statement(&person, &site_key),
+        &tilo_server_protocol::workspaces::root_here_statement(&person, &site_key, 0),
     );
     assert!(
         create_own(
@@ -2430,7 +2512,7 @@ async fn a_site_keeps_the_persons_workspace_on_their_roots_word() {
     );
     // The page that keeps their root signs that the site keeps it, as it makes their identity.
     let proof = root.sign(&tilo_server_protocol::workspaces::root_here_statement(
-        &person, &site_key,
+        &person, &site_key, 0,
     ));
     let first = create_own(
         host,

@@ -712,12 +712,17 @@ pub const CREATE_OWN_WORKSPACE: &str = "workspace.create-own";
 /// their tabs are closed; a person whose root a computer keeps has their own workspace there.
 pub const ROOT_HERE: &str = "root_here";
 
+/// The argument of [`CREATE_OWN_WORKSPACE`] naming the generation [`ROOT_HERE`]'s word is signed
+/// at: the time the root gave it, in milliseconds, so a word given after one taken back stands.
+pub const ROOT_HERE_GENERATION: &str = "root_here_generation";
+
 /// What a person's root signs for [`ROOT_HERE`]: that the site's device `site` keeps their own
-/// workspace for them.
+/// workspace for them, as its word of `generation`.
 #[must_use]
-pub fn root_here_statement(person: &[u8; 32], site: &[u8; 32]) -> Vec<u8> {
+pub fn root_here_statement(person: &[u8; 32], site: &[u8; 32], generation: u64) -> Vec<u8> {
     let workspace = crate::servers::person_workspace_id(person);
-    tilo_action_policy::kept_for_statement(&hex::encode(person), &hex::encode(site), &workspace)
+    let (person, site) = (hex::encode(person), hex::encode(site));
+    tilo_action_policy::kept_for_statement(&person, &site, &workspace, generation)
 }
 
 /// The workspace a request to the host itself is signed for, where it names one: the invitation

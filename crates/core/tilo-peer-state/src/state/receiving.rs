@@ -64,6 +64,8 @@ impl StatePeer {
         now: SystemTime,
         exact: bool,
     ) -> Result<AdmissionReport, AdmissionError> {
+        // Why it refuses answers for this change alone ([`Self::refused_as_own`]).
+        self.refused_as_own = false;
         // A key found on two machines writes nothing here until one of them is re-added; a
         // change it signed under a number another change of its took here is how it is found.
         let key = super::copied::changed_by(&message);
@@ -107,8 +109,10 @@ impl StatePeer {
         // once: the strict report would ask the exact index the same question again, after
         // authorizing and verifying the write a second time.
         let strict = exact && !document;
-        let report =
-            candidate.receive_with_context(source, message, now, retained_replay, strict)?;
+        let report = candidate.receive_with_context(source, message, now, retained_replay, strict);
+        // Why it refused stays readable on this copy ([`Self::refused_as_own`]).
+        self.refused_as_own = candidate.refused_as_own;
+        let report = report?;
         candidate.forget_certified();
         *self = candidate;
         Ok(report)
@@ -747,7 +751,7 @@ impl StatePeer {
         if backend::member::role_in(
             rules.workspace_policy(&self.core.workspace),
             &self.core.workspace,
-            &person,
+            (&person, &cert.device_public_key),
         )
         .is_none()
         {
@@ -793,6 +797,7 @@ impl StatePeer {
         now: SystemTime,
         strict_report: bool,
     ) -> Result<AdmissionReport, AdmissionError> {
+        self.refused_as_own = false;
         if received != self.core.workspace {
             return Err(crate::AdmissionError::forbidden("workspace topic mismatch"));
         }
@@ -817,6 +822,8 @@ impl StatePeer {
         } = workspace::admit_workspace_changes(
             workspace::WorkspaceAdmission {
                 before: self.core.workspace_doc.as_deref(),
+                held: (self.core.workspace_doc.as_ref())
+                    .map(|doc| doc.workspace_policy(&self.core.workspace)),
                 workspace: &self.core.workspace,
                 source: workspace::Writer { key: &from, access },
                 owner: &owner,
@@ -825,7 +832,13 @@ impl StatePeer {
                 now_ns: now_ns(now),
             },
             workspace_changes,
-        )?;
+        )
+        .inspect_err(|failure| {
+            self.refused_as_own = matches!(
+                failure,
+                workspace::AdmissionFailure::Refused(workspace::WorkspaceRefusal::PersonWorkspace)
+            );
+        })?;
         if rebased && let Some(before) = self.core.workspace_doc.as_deref() {
             self.carry_over_base(before, &mut candidate)?;
         }

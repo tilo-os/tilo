@@ -1002,8 +1002,16 @@ impl HostedWorkspace {
         let shared = self.peer.shared();
         let mut replica = shared.lock();
         let mut candidate = replica.clone();
-        let changed = change(&replica, &mut candidate);
-        let (answer, changed) = changed.map_err(collaboration::person_workspace_said)?;
+        let changed = change(&replica, &mut candidate).map_err(|error| {
+            // Refused for giving someone else a place in a person's own workspace, as its copy
+            // judged it: they read what to do instead.
+            if candidate.refused_as_own() {
+                collaboration::own_takes_no_one()
+            } else {
+                error
+            }
+        });
+        let (answer, changed) = changed?;
         if changed {
             self.keep_held(&mut replica, candidate, (key, now), false, state)?;
         }
@@ -1212,6 +1220,10 @@ fn stopped_before_held() -> String {
 
 /// The extension of the marker beside a workspace file this host released.
 const RELEASED: &str = "released";
+
+/// What the [`RELEASED`] marker holds when the workspace's hosts named this host no more as it let
+/// it go: it was taken out, and only being added again has it keep the workspace.
+const TAKEN_OUT: &[u8] = b"taken out";
 
 /// What the workspace authority needs from the server hosting its workspaces.
 #[derive(Clone)]
@@ -1504,6 +1516,9 @@ struct WorkspacesInner {
     /// them does not ([`Workspaces::take_no_frames`]).
     #[cfg(any(test, feature = "test-support"))]
     takes_no_frames: std::sync::atomic::AtomicBool,
+    /// Whether this service never finishes handing a workspace on ([`Workspaces::hold_hand_on`]).
+    #[cfg(any(test, feature = "test-support"))]
+    holds_hand_on: std::sync::atomic::AtomicBool,
     /// How many bytes one ask carrying a workspace's frames to another host holds, when a test
     /// sets it ([`Workspaces::send_frames_in_pieces_of`]); `0` keeps the build's own.
     #[cfg(any(test, feature = "test-support"))]
@@ -1612,6 +1627,9 @@ struct WorkspacesInner {
     /// out of a workspace, by workspace: how each ended, once it did
     /// ([`Workspaces::hand_on_before_leaving`]).
     handing_on: std::sync::Mutex<std::collections::HashMap<String, HandOnEnded>>,
+    /// The servers being taken out of a workspace now, by workspace and device, each waiting
+    /// for the server to hand what it keeps on ([`Workspaces::remove_server`]).
+    removing: std::sync::Mutex<std::collections::HashMap<(String, [u8; 32]), hosts::Removing>>,
     /// Each workspace deleted here, and its server workspace
     /// ([`Workspaces::deletions`]).
     deletions: tokio::sync::broadcast::Sender<(String, WorkspaceId)>,
@@ -2353,6 +2371,8 @@ impl Workspaces {
                 #[cfg(any(test, feature = "test-support"))]
                 takes_no_frames: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(any(test, feature = "test-support"))]
+                holds_hand_on: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(any(test, feature = "test-support"))]
                 frame_piece_bytes: std::sync::atomic::AtomicUsize::new(0),
                 draining: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
@@ -2398,6 +2418,7 @@ impl Workspaces {
                 changes: tokio::sync::broadcast::channel(64).0,
                 handing: std::sync::Mutex::default(),
                 handing_on: std::sync::Mutex::default(),
+                removing: std::sync::Mutex::default(),
                 deletions: tokio::sync::broadcast::channel(64).0,
                 branches: tokio::sync::broadcast::channel(64).0,
                 branch_content: std::sync::RwLock::default(),
@@ -2676,6 +2697,25 @@ impl Workspaces {
     /// The workspace is not held here, files of it are still on this device
     /// alone, or the release could not be recorded or its access narrowed.
     pub async fn release(&self, workspace: &str) -> Result<(), String> {
+        self.release_unless(workspace, |_| false, false)
+            .await
+            .map(drop)
+    }
+
+    /// [`Self::release`], unless `keeps` says, of the copy as it stands once no other release or
+    /// re-keeping of it runs ([`ownership`]), that it is kept here after all. Whether it was let go.
+    /// A host copy is marked [`TAKEN_OUT`] when `taken_out`, as its owner told it to stop, or when
+    /// its hosts name this host no more.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::release`].
+    pub(crate) async fn release_unless(
+        &self,
+        workspace: &str,
+        keeps: impl FnOnce(&HostedWorkspace) -> bool,
+        taken_out: bool,
+    ) -> Result<bool, String> {
         let going = self
             .content_delivered(workspace, hosts::CONTENT_SETTLES_WITHIN)
             .await;
@@ -2694,6 +2734,9 @@ impl Workspaces {
                 .ok_or("this device does not have that workspace")?,
         };
         let mut hosted = hosted.lock().await;
+        if keeps(&hosted) {
+            return Ok(false);
+        }
         // Every write it answered is on disk, and none made after lands: a copy that holds it
         // here again reads the same files.
         let files = hosted.parts.files();
@@ -2702,7 +2745,11 @@ impl Workspaces {
             .map_err(|error| error.to_string())??;
         // Recorded first: a host stopped halfway keeps it released.
         let marker = hosted.path.with_extension(RELEASED);
-        tilo_files::native::atomic::write(&marker, b"").map_err(|error| error.to_string())?;
+        let own = self.inner.host.cert.device_public_key;
+        let taken_out =
+            hosted.member.is_none() && (taken_out || !hosted.peer().governance().lists_host(&own));
+        let said: &[u8] = if taken_out { TAKEN_OUT } else { b"" };
+        tilo_files::native::atomic::write(&marker, said).map_err(|error| error.to_string())?;
         self.inner.workspaces.remove(workspace);
         self.abort_workspace_tasks(workspace);
         // The receipts of the calls this host admitted there are signed no longer.
@@ -2726,7 +2773,7 @@ impl Workspaces {
         // without the device's keys decides nothing for others, so it has nobody to wake.
         #[cfg(feature = "device-keys")]
         tilo_identity::policy_change::announce();
-        Ok(())
+        Ok(true)
     }
 
     /// Stop serving the workspace `workspace_id` here: nobody is admitted to it

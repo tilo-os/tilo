@@ -42,11 +42,20 @@ pub(super) fn copies_params() -> Vec<ActionParam> {
 }
 
 pub(super) fn remove_server_params() -> Vec<ActionParam> {
-    vec![ActionParam::required(
-        "server",
-        ParamType::Text,
-        "The server's name as the server list shows it, or its device key (64 hex characters).",
-    )]
+    vec![
+        ActionParam::required(
+            "server",
+            ParamType::Text,
+            "The server's name as the server list shows it, or its device key (64 hex \
+             characters).",
+        ),
+        ActionParam::optional(
+            "now",
+            ParamType::Boolean,
+            "Take it out without waiting for it to hand what it keeps on to the workspace's \
+             other devices, a removal waiting for that included. What only it keeps is then lost.",
+        ),
+    ]
 }
 
 pub(super) fn move_server_params() -> Vec<ActionParam> {

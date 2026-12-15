@@ -61,10 +61,18 @@ pub struct WorkspacePolicy {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub delegations: BTreeSet<Delegation>,
     /// The devices that keep the workspace for its owner as their own devices do, each by its
-    /// key in lowercase hex, with its owner's root's word for it, or none once taken back
-    /// ([`Change::SetKeptFor`]).
+    /// key in lowercase hex, with its owner's root's latest word for it ([`Change::SetKeptFor`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub kept_for: BTreeMap<String, Option<String>>,
+    pub kept_for: BTreeMap<String, KeptFor>,
+}
+
+/// The owner's root's latest word on a device keeping their workspace for them: its generation, a
+/// number the root signs with it that each later word raises (the time it was given, in
+/// milliseconds), and the signature that has it keep it, or none once that word is taken back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptFor {
+    pub generation: u64,
+    pub word: Option<String>,
 }
 
 /// A person's connection, run for them by an app's program ([`Change::SetDelegation`]): the
@@ -100,7 +108,7 @@ struct StoredWorkspacePolicy {
     #[serde(default)]
     delegations: BTreeSet<Delegation>,
     #[serde(default)]
-    kept_for: BTreeMap<String, Option<String>>,
+    kept_for: BTreeMap<String, KeptFor>,
 }
 
 /// A member's roles as written: one role over the whole workspace, as policies were written
@@ -232,22 +240,27 @@ pub enum Change {
         live: bool,
     },
     /// Have the device whose key is `host` (lowercase hex) keep the workspace for its owner as
-    /// their own devices do, on `word`: their root's signature of [`kept_for_statement`], in hex.
-    /// Without one the device keeps it for them no more, for good. Only the owner's root says
-    /// either: anyone may carry its word, and only the owner takes it back.
+    /// their own devices do, on `word`: their root's signature of [`kept_for_statement`] at
+    /// `generation`, in hex. Without one the word of that generation is taken back, and only a
+    /// word of a later one has the device keep it again. Only the owner's root gives a word: anyone
+    /// may carry it, and only the owner takes it back.
     SetKeptFor {
         host: String,
+        generation: u64,
         word: Option<String>,
     },
 }
 
 /// What a workspace owner's root signs to have the device `host` keep `workspace` for them as
 /// their own devices do ([`Change::SetKeptFor`]): the person, the device and the workspace, each
-/// in lowercase hex or as the workspace is named.
+/// in lowercase hex or as the workspace is named, and the word's generation.
 #[must_use]
-pub fn kept_for_statement(person: &str, host: &str, workspace: &str) -> Vec<u8> {
-    format!("tilo: the device {host} keeps my own workspace {workspace} for me, {person}")
-        .into_bytes()
+pub fn kept_for_statement(person: &str, host: &str, workspace: &str, generation: u64) -> Vec<u8> {
+    format!(
+        "tilo: the device {host} keeps my own workspace {workspace} for me, {person}, as word \
+         {generation}"
+    )
+    .into_bytes()
 }
 
 impl Change {
@@ -720,6 +733,18 @@ impl WorkspacePolicy {
             })
     }
 
+    /// Keep the owner's root's latest word for a device ([`Change::SetKeptFor`]).
+    fn set_kept_for(&mut self, change: Change) {
+        if let Change::SetKeptFor {
+            host,
+            generation,
+            word,
+        } = change
+        {
+            self.kept_for.insert(host, KeptFor { generation, word });
+        }
+    }
+
     /// Run a person's own work on a device again, or none of it there
     /// ([`Change::SetDeviceWork`]; `apply` hands it nothing else).
     fn set_work(&mut self, work: Change) {
@@ -789,23 +814,34 @@ impl WorkspacePolicy {
     }
 
     /// Whether the device whose key is `host` keeps the workspace for its owner as their own
-    /// devices do: their root's word for it verifies, and they did not take it back
+    /// devices do: their root's latest word for it verifies, and they did not take it back
     /// ([`Change::SetKeptFor`]).
     #[must_use]
     pub fn kept_for_owner(&self, host: &[u8; 32]) -> bool {
         let host = hex::encode(host);
-        let word = self.kept_for.get(&host).and_then(Option::as_deref);
-        word.is_some_and(|word| self.owners_word(&host, word))
+        self.kept_for.get(&host).is_some_and(|kept| {
+            (kept.word.as_deref())
+                .is_some_and(|word| self.owners_word(&host, kept.generation, word))
+        })
     }
 
-    /// Whether `word` is the owner's root's signature that `host` keeps the workspace for them.
-    fn owners_word(&self, host: &str, word: &str) -> bool {
+    /// The generation of the owner's root's latest word for `host`, given or taken back.
+    #[must_use]
+    pub fn kept_for_generation(&self, host: &[u8; 32]) -> Option<u64> {
+        self.kept_for
+            .get(&hex::encode(host))
+            .map(|kept| kept.generation)
+    }
+
+    /// Whether `word` is the owner's root's signature that `host` keeps the workspace for them, as
+    /// its word of `generation`.
+    fn owners_word(&self, host: &str, generation: u64, word: &str) -> bool {
         let owner = self.owner.as_deref().unwrap_or_default();
         let root = <[u8; 32]>::try_from(hex::decode(owner).unwrap_or_default()).ok();
         let root = root.and_then(|key| ed25519_dalek::VerifyingKey::from_bytes(&key).ok());
         let signature = hex::decode(word).unwrap_or_default();
         let signature = ed25519_dalek::Signature::from_slice(&signature).ok();
-        let said = kept_for_statement(owner, host, &self.workspace);
+        let said = kept_for_statement(owner, host, &self.workspace, generation);
         root.zip(signature)
             .is_some_and(|(root, signature)| root.verify_strict(&said, &signature).is_ok())
     }
@@ -1360,17 +1396,32 @@ impl WorkspacePolicy {
             };
         }
         // The owner's root alone says which device keeps the workspace for them: its word, which
-        // any device may carry and which verifies, or the owner taking it back, for good.
-        if let Change::SetKeptFor { host, word } = change {
+        // any device may carry and which verifies, or the owner taking back the word that stands.
+        // A word taken back stands again only as a later generation.
+        if let Change::SetKeptFor {
+            host,
+            generation,
+            word,
+        } = change
+        {
             let refused = |why: &str| Err(Refusal::NotPermitted(format!("{host}: {why}")));
+            let held = self.kept_for.get(host);
             return match word.as_deref() {
                 None if self.owner.as_deref() != Some(actor_person) => {
                     refused("only the owner takes back what a device keeps for them")
                 }
-                Some(_) if self.kept_for.get(host).is_some_and(Option::is_none) => {
-                    refused("the owner took back what it keeps for them")
+                None if held.is_none_or(|held| held.generation != *generation) => {
+                    refused("the owner takes back only the word that stands")
                 }
-                Some(word) if !self.owners_word(host, word) => {
+                Some(_)
+                    if held.is_some_and(|held| {
+                        held.generation > *generation
+                            || (held.generation == *generation && held.word.is_none())
+                    }) =>
+                {
+                    refused("the owner took back that word; only a later one keeps it again")
+                }
+                Some(word) if !self.owners_word(host, *generation, word) => {
                     refused("no word of the owner's root has it keep this workspace for them")
                 }
                 _ => Ok(Vec::new()),
@@ -1677,7 +1728,7 @@ impl WorkspacePolicy {
             Change::RetiredSetMemberRoles { .. } => {}
             work @ Change::SetDeviceWork { .. } => self.set_work(work),
             delegation @ Change::SetDelegation { .. } => self.set_delegation(delegation),
-            Change::SetKeptFor { host, word } => _ = self.kept_for.insert(host, word),
+            kept @ Change::SetKeptFor { .. } => self.set_kept_for(kept),
             Change::SetMemberCustomRole {
                 person,
                 role,

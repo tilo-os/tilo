@@ -194,7 +194,7 @@ tilo_test_env::scenario! {
 tilo_test_env::scenario! {
     fn a_device_keeps_a_workspace_for_its_owner_only_on_their_roots_word;
 
-    phase a_word_that_stands_holds_and_a_copied_or_taken_back_one_does_not;
+    phase a_word_that_stands_holds_and_only_a_later_one_stands_after_it_is_taken_back;
     {
         use ed25519_dalek::{Signer as _, SigningKey};
         let (root, site, other) = ([3u8; 32], [7u8; 32], [8u8; 32]);
@@ -202,23 +202,29 @@ tilo_test_env::scenario! {
         let owner = hex::encode(root.verifying_key().to_bytes());
         let id = roles::person_workspace_id(&root.verifying_key().to_bytes());
         let mut workspace = WorkspacePolicy::new(id.clone(), owner.clone());
-        let word = |host: &[u8; 32], workspace: &str| {
-            let said = tilo_action_policy::kept_for_statement(&owner, &hex::encode(host), workspace);
+        let word = |host: &[u8; 32], workspace: &str, generation| {
+            let host = hex::encode(host);
+            let said = tilo_action_policy::kept_for_statement(&owner, &host, workspace, generation);
             Some(hex::encode(root.sign(&said).to_bytes()))
         };
-        let mut say = |actor: &str, host: &[u8; 32], word: Option<String>| {
+        let mut say = |actor: &str, generation, word: Option<String>| {
             let authority = workspace.clone();
             let authority = Authority::person(authority.party(actor));
-            let change = Change::SetKeptFor { host: hex::encode(host), word };
+            let change = Change::SetKeptFor { host: hex::encode(site), generation, word };
             let said = workspace.apply(actor, &authority, change, &cx(), false);
             (said, workspace.kept_for_owner(&site))
         };
-        // Its word for another device, or for another workspace, keeps nothing for the site.
-        assert!(say(BOB, &site, word(&other, &id)).0.is_err(), "a word copied from another device");
-        assert!(say(BOB, &site, word(&site, "elsewhere")).0.is_err(), "nor one for elsewhere");
-        assert!(matches!(say(BOB, &site, word(&site, &id)), (Ok(()), true)), "its own word holds");
-        assert!(say(BOB, &site, None).0.is_err(), "only the owner takes it back");
-        assert!(matches!(say(&owner, &site, None), (Ok(()), false)), "taken back, it holds no more");
-        assert!(say(BOB, &site, word(&site, &id)).0.is_err(), "and the same word is not taken again");
+        // Its word for another device, for another workspace or another generation, keeps
+        // nothing for the site.
+        assert!(say(BOB, 1, word(&other, &id, 1)).0.is_err(), "a word copied from another device");
+        assert!(say(BOB, 1, word(&site, "elsewhere", 1)).0.is_err(), "nor one for elsewhere");
+        assert!(say(BOB, 2, word(&site, &id, 1)).0.is_err(), "nor one of another generation");
+        assert!(matches!(say(BOB, 1, word(&site, &id, 1)), (Ok(()), true)), "its own word holds");
+        assert!(say(BOB, 1, None).0.is_err(), "only the owner takes it back");
+        assert!(say(&owner, 0, None).0.is_err(), "and only the word that stands");
+        assert!(matches!(say(&owner, 1, None), (Ok(()), false)), "taken back, it holds no more");
+        assert!(say(BOB, 1, word(&site, &id, 1)).0.is_err(), "the same word is not taken again");
+        assert!(say(BOB, 0, word(&site, &id, 0)).0.is_err(), "nor an earlier one");
+        assert!(matches!(say(BOB, 2, word(&site, &id, 2)), (Ok(()), true)), "a later word holds");
     }
 }

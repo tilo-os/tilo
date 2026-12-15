@@ -24,9 +24,9 @@ use tilo_server_protocol::workspaces::BRANCH_OWN_WORKSPACE;
 use tilo_server_protocol::workspaces::{
     ActionInvitation, AdminRefusal, CREATE_OWN_WORKSPACE, CREATE_WORKSPACE, CreatedWorkspace,
     DELETE_WORKSPACE, ENTER_WORKSPACE, EnteredWorkspace, HOST_ACTIONS_PROVIDER, HOST_FRAMES,
-    HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_WORKSPACES, ROOT_HERE, UNHOST_WORKSPACE,
-    WEB_SERVE, WorkspaceHosted, WorkspaceLabels, WorkspaceListing, administered_answer,
-    administered_request, check_labels, labelled, root_here_statement,
+    HOST_WORKSPACE, HOST_WORKSPACES_RESOURCE, LIST_WORKSPACES, ROOT_HERE, ROOT_HERE_GENERATION,
+    UNHOST_WORKSPACE, WEB_SERVE, WorkspaceHosted, WorkspaceLabels, WorkspaceListing,
+    administered_answer, administered_request, check_labels, labelled, root_here_statement,
 };
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_join::Role;
@@ -776,6 +776,11 @@ fn create_own_params() -> Vec<ActionParam> {
             ROOT_HERE,
             ParamType::Text,
             "Your root's signature that this site keeps your own workspace, which a page keeping your root gives as it makes your identity.",
+        ),
+        ActionParam::optional(
+            ROOT_HERE_GENERATION,
+            ParamType::Integer,
+            "When your root gave that signature, in milliseconds: a word you took back never stands again.",
         ),
     ]
 }
@@ -1679,12 +1684,13 @@ impl Workspaces {
         };
         let proof = hex::decode(args.text(ROOT_HERE)?.unwrap_or_default())
             .map_err(|error| unsigned(&error))?;
+        let generation = args.integer(ROOT_HERE_GENERATION)?.unwrap_or_default();
         let signature =
             ed25519_dalek::Signature::from_slice(&proof).map_err(|error| unsigned(&error))?;
         ed25519_dalek::VerifyingKey::from_bytes(&person)
             .and_then(|root| {
                 let site = self.device_cert().device_public_key;
-                root.verify_strict(&root_here_statement(&person, &site), &signature)
+                root.verify_strict(&root_here_statement(&person, &site, generation), &signature)
             })
             .map_err(|error| unsigned(&error))?;
         let own = self
@@ -1694,8 +1700,17 @@ impl Workspaces {
         let own_id = tilo_server_protocol::servers::person_workspace_id(&person);
         // Two asks at once found it once.
         let making = own.making(format!("own {own_id}")).await;
-        let (summary, placed) = if let Ok(kept) = self.summary(&own_id).await {
-            (kept, None)
+        let word = (generation, hex::encode(signature.to_bytes()));
+        let language = args.text("language")?;
+        let kept = self.keeps_own_again(&own_id, word.clone(), language);
+        let (summary, placed) = if kept.await.map_err(ActionCallError::refused)? {
+            // Kept here already, or let go of when they took their word back, a later word has it
+            // keep it again: read once it does, as this site reads nothing of it without one.
+            let kept = self.summary(&own_id).await;
+            (
+                kept.map_err(|error| ActionCallError::refused(error.to_string()))?,
+                None,
+            )
         } else {
             // Not recorded among the workspaces they keep here: it holds what is theirs alone,
             // is never deleted as one of them, and no listing of theirs names it.
@@ -1704,7 +1719,7 @@ impl Workspaces {
             // host keeps it for them from the first change on which it is theirs.
             let words = self.kept::<crate::workspaces::ownership::RootWords>();
             let held = || tilo_lock::MutexRecover::lock_recover(&words.0);
-            held().insert(own_id.clone(), hex::encode(signature.to_bytes()));
+            held().insert(own_id.clone(), word);
             let founded = self.found_for((caller, device), &name, Some(&own_id)).await;
             held().remove(&own_id);
             founded?

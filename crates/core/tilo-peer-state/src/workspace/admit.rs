@@ -69,6 +69,9 @@ impl Writer<'_> {
 pub struct WorkspaceAdmission<'a> {
     /// The workspace document the receiver holds now; the candidate is built on it.
     pub before: Option<&'a AutoCommit>,
+    /// The policy `before` holds, as the receiver keeps it read: whom a batch is judged against
+    /// as it gives a place or a grant ([`kept_to_its_person`]).
+    pub held: Option<&'a tilo_action_policy::WorkspacePolicy>,
     /// The workspace id as governance and capability scopes spell it.
     pub workspace: &'a str,
     pub source: Writer<'a>,
@@ -183,10 +186,6 @@ pub enum WorkspaceRefusal {
     PersonWorkspace,
 }
 
-/// Why a person's own workspace takes a change giving it to anyone else nowhere.
-pub const PERSON_WORKSPACE_REFUSAL: &str =
-    "This is your own workspace. To work with someone, start a shared workspace.";
-
 impl std::fmt::Display for WorkspaceRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -214,7 +213,9 @@ impl std::fmt::Display for WorkspaceRefusal {
             Self::RefusalWriter => f.write_str("write refusal is not its recorder's own"),
             Self::CheckpointCheckWriter => f.write_str("checkpoint check is not its device's own"),
             Self::Compaction(refusal) => refusal.fmt(f),
-            Self::PersonWorkspace => f.write_str(PERSON_WORKSPACE_REFUSAL),
+            Self::PersonWorkspace => {
+                f.write_str("a person's own workspace gives no one else a place or a grant")
+            }
             Self::ShortcutAuthorship(shortcut) => write!(
                 f,
                 "the shortcut `{shortcut}` names who saved it without their device's proof"
@@ -415,6 +416,8 @@ pub fn admit_workspace_changes(
                 )
                 .map_err(membership)?;
             }
+            // Whoever made it, a base gives no one else what a batch could not.
+            kept_to_its_person(&input, &candidate)?;
             // The receiver projects what it owns onto the base it adopts, so a
             // base leaving out or changing its entries holds only until then.
             checked(&input, &candidate, None)?;
@@ -464,6 +467,8 @@ fn first_member_list(
     if policy.owner().is_none() {
         return Err(WorkspaceRefusal::RulesMissing.into());
     }
+    // A person's own workspace arrives holding no one else, whoever carried it.
+    kept_to_its_person(input, &candidate)?;
     // An anchor's device row or signed address anyone can copy into a history of their own. An
     // operation it signed on top of this history's founding, or that founding itself, only it
     // signs, and only on the history it holds.
@@ -615,26 +620,24 @@ fn enrolling_writes(
     })
 }
 
-/// A batch giving anyone but its person a place or a grant in their own workspace is refused, as
-/// it is written and as it arrives ([`super::membership::gives_another`]).
+/// A batch, a base or a first copy giving anyone but its person a place or a grant in their own
+/// workspace is refused, written here or arriving, on every path a change is taken in by
+/// ([`super::membership::gives_another`]).
 fn kept_to_its_person(
     input: &WorkspaceAdmission<'_>,
     candidate: &AutoCommit,
 ) -> Result<(), WorkspaceRefusal> {
-    let own = tilo_action_policy::roles::person_workspace_id(input.owner) == input.workspace;
-    match input.before {
-        Some(before)
-            if own && super::membership::gives_another(input.workspace, (before, candidate)) =>
-        {
-            Err(WorkspaceRefusal::PersonWorkspace)
-        }
-        _ => Ok(()),
+    let held = input.before.zip(input.held);
+    if super::membership::gives_another(input.workspace, held, candidate) {
+        return Err(WorkspaceRefusal::PersonWorkspace);
     }
+    Ok(())
 }
 
 /// The membership operations `candidate` adds to `before` where the batch
-/// touched it, all `sender`'s own: its admission of its own person, or its own
-/// device row. Answers their author.
+/// touched it, all `sender`'s own: its admission of its own person, its own
+/// device row, or the owner's root's word to keep the workspace for them.
+/// Answers their author.
 fn own_operations(
     (before, candidate): (&AutoCommit, &AutoCommit),
     touched: &std::collections::BTreeMap<String, super::rows::Wrote>,
@@ -668,8 +671,14 @@ fn own_operations(
                 crate::members::MembershipOpCommand::Governance { rows } => {
                     *rows == [super::GovernanceRow::Identities]
                 }
-                crate::members::MembershipOpCommand::Project { .. }
-                | crate::members::MembershipOpCommand::Compact { .. }
+                // The owner's root's word for the sender's own device, which only it carries in.
+                crate::members::MembershipOpCommand::Project { changes } => {
+                    let [change] = changes.as_slice() else {
+                        return false;
+                    };
+                    crate::state::own_word(change, &sender)
+                }
+                crate::members::MembershipOpCommand::Compact { .. }
                 | crate::members::MembershipOpCommand::Readmit { .. } => false,
             }
     });

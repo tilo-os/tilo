@@ -3507,6 +3507,7 @@ impl Workspaces {
                  keep a workspace; run it there",
             ));
         }
+        let (mut said, mut waiting) = (None, false);
         let confirmed = match action {
             ADD_SERVER => {
                 let role = args
@@ -3522,11 +3523,24 @@ impl Workspaces {
                     .map_err(ActionCallError::refused)?;
                 None
             }
-            REMOVE_SERVER => Some(
-                self.remove_server(workspace, args.required_text("server")?)
-                    .await
-                    .map_err(ActionCallError::refused)?,
-            ),
+            REMOVE_SERVER => {
+                let named = args.required_text("server")?;
+                let worded = self.kept_on_word(workspace, named).await;
+                let within = super::hosts::REMOVAL_REPORTED_WITHIN;
+                let removed =
+                    self.remove_server_reporting(workspace, named, args.flag("now")?, within);
+                let removed = removed.await.map_err(ActionCallError::refused)?;
+                // Still handing what it keeps on, the server stays named while the removal
+                // waits for that: the person reads so, and that they may take it out now.
+                said = match removed {
+                    Some(_) => worded.map(Self::word_taken_back),
+                    None => Some(Self::still_handing_on(
+                        self.server_label(workspace, named).await,
+                    )),
+                };
+                waiting = removed.is_none();
+                removed
+            }
             MOVE_SERVER => Some(
                 self.move_server(
                     workspace,
@@ -3575,6 +3589,13 @@ impl Workspaces {
             // A host that could not be reached is no longer named to anyone,
             // and lets the workspace go once it hears so.
             fields.insert("confirmed".into(), json!(confirmed));
+        }
+        if let (Some(said), Some(fields)) = (said, answered.as_object_mut()) {
+            // Their word is taken back with the server: they read so, and how to give it again.
+            fields.insert("said".into(), json!(said));
+        }
+        if let (true, Some(fields)) = (waiting, answered.as_object_mut()) {
+            fields.insert("waiting".into(), json!(true));
         }
         Ok(answered)
     }

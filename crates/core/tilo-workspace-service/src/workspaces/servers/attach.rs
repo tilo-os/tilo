@@ -62,11 +62,19 @@ pub async fn attach_named(workspaces: &Workspaces) -> Result<Attached, String> {
     if !super::holds_person_workspace(workspaces).await {
         return Ok(Attached::default());
     }
+    // One pass at a time: one asked while another runs waits for it, and reads what it left.
+    let (passing, pending) = (
+        workspaces.kept::<Passing>(),
+        workspaces.kept::<PendingSites>(),
+    );
+    let _passing = passing.0.lock().await;
     let admin = person_workspace_id(&workspaces.device_cert().user_public_key);
     let servers = read(workspaces).await?;
     let own = workspaces.device_cert().device_public_key;
-    let passed = workspaces.kept::<PassedSites>();
     let here = serde_json::to_string(&workspaces.endpoint_addr()).map_err(|e| e.to_string())?;
+    let seen = workspaces
+        .devices_of(&workspaces.device_cert().user_public_key)
+        .await;
     // A retired server's key is refused before the server is taken out of anything: once it is,
     // nothing is asked of it, and a server that is away is not waited for. A server that retired
     // itself refuses its own key only once another holder kept its retirement
@@ -109,29 +117,20 @@ pub async fn attach_named(workspaces: &Workspaces) -> Result<Attached, String> {
             // Not enrolled yet: there is no address to hand it anything at.
             continue;
         };
-        // A site that did not take a workspace, away or another person's, holds up nothing else,
-        // and is asked again only once its entry or where this device answers changes.
-        let reach = (
-            key,
-            server.endpoint.clone(),
-            server.relay.clone(),
-            here.clone(),
-        );
-        let hand = async |workspace: &str, role: CopyRole| -> Result<bool, String> {
-            // Held while it is dialled, so a pass beside this one dials it no second time.
+        // A site that did not take a workspace, away or another person's, holds up nothing else.
+        // It stays pending, and is asked again as soon as something says it may answer now: the
+        // site seen again, its entry changed, or where this device answers.
+        let reach = Reach::of((key, server), &here, &seen);
+        let hand = async |workspace: &str, role: CopyRole| {
             let site = (reach.clone(), workspace.to_owned());
-            if !passed.0.lock_recover().insert(site.clone()) {
-                return Ok(false);
-            }
-            let mut why = None;
-            let handed = workspaces.attach_site(workspace, (key, endpoint.clone()), role, &mut why);
-            let handed = handed.await;
-            let Some(error) = why else {
-                passed.0.lock_recover().remove(&site);
-                return handed.map(|_| true);
-            };
-            tracing::info!(%error, %device, "a site is passed over until it changes");
-            Ok(false)
+            Box::pin(hand_site(
+                workspaces,
+                &pending,
+                site,
+                endpoint.clone(),
+                role,
+            ))
+            .await
         };
         if names(workspaces, &admin, device.as_str()).await == Some(false)
             && hand(&admin, CopyRole::KeyHolder).await?
@@ -250,7 +249,6 @@ impl Workspaces {
                     return;
                 };
                 let this = Self { inner };
-                this.kept::<Passes>().0.send_modify(|passes| passes.0 = passes.0.wrapping_add(1));
                 let arriving = this.record_arriving(&admin, super::SERVERS).await;
                 match attach_named(&this).await {
                     Ok(attached) => {
@@ -268,7 +266,6 @@ impl Workspaces {
                         }
                     }
                 }
-                this.kept::<Passes>().0.send_modify(|passes| passes.1 = passes.1.wrapping_add(1));
                 drop(this);
                 if !failed.is_zero() {
                     tokio::time::sleep(failed).await;
@@ -280,9 +277,13 @@ impl Workspaces {
                 loop {
                     tokio::select! {
                         write = writes.recv() => match write {
-                            // The document names the servers; a change to any other document
-                            // says nothing about a holder.
-                            Ok(write) if write.workspace != admin || write.app != super::SERVERS.0 => {}
+                            // The document names the servers, and the person's devices record
+                            // says when one was seen or where it answers: a change to any other
+                            // document says nothing about a holder.
+                            Ok(write)
+                                if write.workspace != admin
+                                    || (write.app != super::SERVERS.0
+                                        && write.app != crate::workspaces::person_workspace::devices::DEVICES.0) => {}
                             Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
                         },
@@ -343,22 +344,65 @@ mod retry_tests {
     }
 }
 
-/// The workspaces each listed site did not take, or is being handed now, by the site's key, its
-/// entry's address and relay and where this device answered then.
-#[derive(Default)]
-struct PassedSites(std::sync::Mutex<BTreeSet<(Reach, String)>>);
-
-/// How many passes of the servers' document this device has started, and finished failed or not.
-#[derive(Default)]
-struct Passes(tokio::sync::watch::Sender<(u64, u64)>);
-
-impl Workspaces {
-    /// Each pass of the servers' document this device starts and finishes
-    /// ([`Workspaces::follow_servers`]): none is under way while the two are equal.
-    pub fn servers_passes(&self) -> tokio::sync::watch::Receiver<(u64, u64)> {
-        self.kept::<Passes>().0.subscribe()
+/// Hand `site`'s workspace to it at `endpoint` as `role`, unless it is pending from a pass
+/// before with nothing changed since: whether it took it. One that did not stays pending.
+async fn hand_site(
+    workspaces: &Workspaces,
+    pending: &PendingSites,
+    site: (Reach, String),
+    endpoint: EndpointAddr,
+    role: CopyRole,
+) -> Result<bool, String> {
+    if pending.0.lock_recover().contains(&site) {
+        return Ok(false);
     }
+    let (key, mut why) = (site.0.site, None);
+    let handed = workspaces.attach_site(&site.1, (key, endpoint), role, &mut why);
+    let handed = handed.await;
+    let Some(error) = why else {
+        return handed.map(|_| true);
+    };
+    let device = hex::encode(key);
+    pending.0.lock_recover().insert(site);
+    tracing::info!(%error, %device, "a site that did not take a workspace is asked again once it is seen");
+    Ok(false)
 }
 
-/// A site by its key, its entry's address and relay, and where this device answered.
-type Reach = ([u8; 32], String, String, String);
+/// The workspaces each listed site has not taken yet, by what said it might answer when it was
+/// last asked ([`Reach`]): pending, never given up on.
+#[derive(Default)]
+struct PendingSites(std::sync::Mutex<BTreeSet<(Reach, String)>>);
+
+/// The pass this device is making ([`attach_named`]).
+#[derive(Default)]
+struct Passing(tokio::sync::Mutex<()>);
+
+/// A site as it was last asked: its key, its entry's address and relay, where this device
+/// answered then, and when the person's devices record last saw it. Any of them changing is the
+/// event it is asked again on.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Reach {
+    site: [u8; 32],
+    entry: (String, String),
+    here: String,
+    seen: Option<i64>,
+}
+
+impl Reach {
+    /// The listed `server` with the key `site` as it stands now, this device answering `here`
+    /// and its person's devices record `seen`.
+    fn of(
+        (site, server): ([u8; 32], &Server),
+        here: &str,
+        seen: &crate::workspaces::person_workspace::devices::Devices,
+    ) -> Self {
+        let id = tilo_resource::Id::from_raw(hex::encode(site));
+        Self {
+            site,
+            entry: (server.endpoint.clone(), server.relay.clone()),
+            here: here.to_owned(),
+            seen: (seen.devices.get(&id))
+                .and_then(crate::workspaces::person_workspace::devices::Device::seen_ms),
+        }
+    }
+}

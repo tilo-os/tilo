@@ -237,13 +237,14 @@ impl StatePeer {
     ) -> Result<bool, String> {
         let workspace = self.core.workspace.clone();
         let mut next = self.clone();
-        let outcome = next
-            .receive_from(
-                TransportOrigin::ServerDelta(device.device_public_key),
-                NeighbourMsg::SyncResp { changes, workspace },
-                now,
-            )
-            .map_err(|error| error.to_string())?;
+        let outcome = next.receive_from(
+            TransportOrigin::ServerDelta(device.device_public_key),
+            NeighbourMsg::SyncResp { changes, workspace },
+            now,
+        );
+        // Why it refused stays readable on this copy ([`Self::refused_as_own`]).
+        self.refused_as_own = next.refused_as_own;
+        let outcome = outcome.map_err(|error| error.to_string())?;
         if outcome.rejected > 0 {
             return Err("the workspace refuses the change the device signed".into());
         }
