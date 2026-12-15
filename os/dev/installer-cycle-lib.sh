@@ -36,6 +36,12 @@ session_failure_labels() {
     { line = tolower($0) }
     $1 ~ /^(tilo-ush|ush|bash)$/ && $3 ~ /^pts\/[0-9]+$/ {
       print "shell attached to terminal"
+      if ($1 == "bash") print "interactive shell started"
+      if ($4 ~ /n_tty_read|tty_read/) print "shell waiting for input"
+      if ($4 ~ /unix_stream|sock_recv/) print "shell waiting on socket"
+      if ($4 ~ /futex/) print "shell waiting on lock"
+      if ($4 ~ /do_wait|wait4/) print "shell waiting on child"
+      if ($4 ~ /pipe_read/) print "shell waiting on pipe"
       if ($2 ~ /^T/) print "shell stopped"
       if ($2 ~ /[+]/) print "shell foreground"
     }
@@ -67,7 +73,13 @@ session_failure_labels() {
     line ~ /so[.]tilo[.]terminal/ && line ~ /permission denied|not permitted/ { print "terminal permission denied" }
     line ~ /engine is missing from this device/ { print "app engine missing" }
     # The supervisor can import on demand even if the background import did not run.
-    line ~ /ush: no default runtime to import/ { print "shell preload skipped" }
+    line ~ /ush: no default runtime to import/ {
+      print "shell preload skipped"
+      if (line ~ /default environment cannot be read/) print "shell environment unreadable"
+      if (line ~ /this device holds none/) print "shell runtime missing"
+    }
+    line ~ /ush run: .*preparing this environment/ { print "shell runtime import started" }
+    line ~ /ush: .*guest could not be set up/ { print "shell guest setup failed" }
     line ~ /ush: importing the default runtime failed|ush: could not start the runtime import/ { print "shell preload failed" }
     line ~ /so[.]tilo[.]terminal|tilolang[-_]process/ {
       if (line ~ /operation not permitted/) print "app operation denied"
@@ -97,12 +109,12 @@ prove_secret_scrubber() {
     "canary: undefined symbol: private_name" \
     "ush: the workspace host opened no shell reason=refused: Test openTerminal $(cat "$marker")" \
     "an instance did not start app=so.tilo.terminal /home/canary" \
-    "ush: no default runtime to import ahead of its first use why=/home/canary" \
+    "ush: no default runtime to import ahead of its first use why=the default environment cannot be read: /home/canary" \
     "tilolang-process: Operation not permitted $(cat "$marker")" \
     "so.tilo.terminal: Connection reset by peer /home/canary" \
-    "tilo-ush S+ pts/1" "ush T pts/2" "tilo-ush Ss ?" "private_process S+ pts/1" \
+    "bash S+ pts/4 n_tty_read" "tilo-ush S+ pts/1 unix_stream_read_generic" "ush T pts/2" "tilo-ush Ss ?" "private_process S+ pts/1" \
     "so.tilo.terminal started" "unrelated permission denied" | session_failure_labels)
-  [[ $labels == $'app connection reset\napp operation denied\nidentity refused\nloader error\npermission denied\nshell attached to terminal\nshell foreground\nshell launch failed\nshell preload skipped\nshell stopped\nterminal action refused\nterminal launch failed' ]] \
+  [[ $labels == $'app connection reset\napp operation denied\nidentity refused\ninteractive shell started\nloader error\npermission denied\nshell attached to terminal\nshell environment unreadable\nshell foreground\nshell launch failed\nshell preload skipped\nshell stopped\nshell waiting for input\nshell waiting on socket\nterminal action refused\nterminal launch failed' ]] \
     || die "unexpected serial diagnostic labels"
   if scrub_artifact_secrets; then
     die "artifact secret scrubber accepted its canaries"

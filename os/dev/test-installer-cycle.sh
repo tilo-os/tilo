@@ -751,10 +751,10 @@ session_failure() {
   inspect+='for part in published waiting; do grep -q identity-ready "$HOME/.config/tilo/settings-$part.json" 2>/dev/null && echo "backup-$part"; done; '
   # Only fixed labels from these process states survive session_failure_labels.
   # No command lines, environment variables or terminal contents.
-  inspect+='ps -u "$(id -u)" -o comm=,stat=,tty=; '
+  inspect+='ps -u "$(id -u)" -o comm=,stat=,tty=,wchan:32=; '
   # Desktop startup can bury the launch error long before OCR times out.
   # Keep the serial request bounded even when an app floods its stderr.
-  inspect+='pattern="so[.]tilo[.]terminal|tilolang[-_]process|instance did not start|engine is missing|openTerminal|ush: "; '
+  inspect+='pattern="so[.]tilo[.]terminal|tilolang[-_]process|instance did not start|engine is missing|openTerminal|ush: |ush run: "; '
   inspect+='grep -aiE "$pattern" ~/.local/state/tilo/session-logs/latest.log | tail -c 8192; echo; '
   inspect+='journalctl -b -o cat --no-pager _UID=$(id -u) --grep="$pattern" -n 30 | tail -c 8192; echo; '
   inspect+='tail -c 12000 ~/.local/state/tilo/session-logs/latest.log; '
