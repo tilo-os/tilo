@@ -63,7 +63,7 @@ impl Refusal {
     pub fn grant_revoked(key: &tilo_user_identity::DeviceCert, revoked_ms: u64) -> Self {
         Self::Revoked {
             revoked_ms,
-            device: key.issuer.is_none(),
+            device: key.is_root_signed_device(),
         }
     }
 

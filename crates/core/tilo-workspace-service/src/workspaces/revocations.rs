@@ -49,18 +49,17 @@ impl Workspaces {
         if !tilo_user_identity::revocation::cert_refused(cert, None, revoked_at) {
             return None;
         }
-        // The rule refuses a certificate only for a revocation of a key in its chain: the one
-        // revoked says what went. A certificate its person's root signed is a device's own, so
-        // its revocation removed the device, and every key it issued goes with it; one a device
-        // issued (an agent's, a service's, one placed for it) is a key revoked on its own.
-        let (revoked_at_ns, device) =
-            std::iter::successors(Some(cert), |cert| cert.issuer.as_deref()).find_map(|cert| {
-                revoked_at(&cert.user_public_key, &cert.device_public_key)
-                    .map(|at| (at, cert.issuer.is_none()))
-            })?;
+        // The rule refuses a certificate only for a revocation of a key in its chain. What stopped
+        // working is the key that presented itself: one the person's root signed as one of their
+        // devices had that device removed, and every key it issued goes with it; any other key
+        // here (one a device issued, an agent's grant, a service's, one placed for it) is a key
+        // revoked on its own, which its holder reads as their key having stopped working,
+        // whatever key upstream was revoked.
+        let revoked_at_ns = std::iter::successors(Some(cert), |cert| cert.issuer.as_deref())
+            .find_map(|cert| revoked_at(&cert.user_public_key, &cert.device_public_key))?;
         Some(Refusal::Revoked {
             revoked_ms: revoked_at_ns / 1_000_000,
-            device,
+            device: cert.is_root_signed_device(),
         })
     }
 
@@ -372,19 +371,31 @@ mod tests {
             .check(workspaces)
             .expect_err("a revoked key's next call is refused");
         assert!(
-            matches!(refusal, crate::workspaces::Refusal::Revoked { .. }),
-            "{refusal:?}"
+            matches!(
+                refusal,
+                crate::workspaces::Refusal::Revoked { device: true, .. }
+            ),
+            "the device's own key was revoked, so the device reads that it was removed: {refusal:?}"
         );
         assert!(
             refusal.message().contains("key_revoked"),
             "the refusal says the key was revoked: {refusal}"
         );
+        // The key the device issued stops working with it, and its holder is told a key was
+        // revoked, not that a device of theirs was removed.
+        let services_refusal = services
+            .check(workspaces)
+            .expect_err("the revoked device's service acts no more");
         assert!(
             matches!(
-                services.check(workspaces),
-                Err(crate::workspaces::Refusal::Revoked { .. })
+                services_refusal,
+                crate::workspaces::Refusal::Revoked { device: false, .. }
             ),
-            "the revoked device's service acts no more"
+            "the service's key was revoked: {services_refusal}"
+        );
+        assert!(
+            services_refusal.message().contains("This key was revoked"),
+            "the service's holder reads that their key stopped working: {services_refusal}"
         );
         server.shutdown().await;
     }

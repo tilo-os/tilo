@@ -1572,7 +1572,7 @@ async fn a_revoked_key_asks_no_one_for_more() {
     )
     .await;
     assert!(
-        matches!(&refused, Err(ActionCallError::DeviceRemoved { revoked_ms: Some(at) }) if *at == revoked_at),
+        matches!(&refused, Err(ActionCallError::KeyRevoked { revoked_ms }) if *revoked_ms == revoked_at),
         "{refused:?}"
     );
     site.server.shutdown().await;
