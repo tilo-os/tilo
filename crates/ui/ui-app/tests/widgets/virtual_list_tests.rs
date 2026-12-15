@@ -506,6 +506,100 @@ fn spaced_column(
     window
 }
 
+/// A list of ten thousand rows of 20 px, each naming itself, as tall as its rows.
+fn named_list() -> VirtualList<Spaced> {
+    VirtualList::new(
+        Spaced {
+            count: 10_000,
+            grouped: false,
+        },
+        20.0,
+        |_, _, key| Box::new(Spacer::fixed(20.0).with_id(format!("row-{key}"))) as Element,
+    )
+    .fitting_rows()
+}
+
+/// The window a list test drives, 480 px high with its content at the top.
+fn list_window(root: Box<dyn Widget>) -> Driver {
+    Driver::new_with_theme(tilo_ui_app::State::new(), root, (390, 480), Theme::light())
+}
+
+/// Assert `window`'s list mounts exactly the rows of a view `height` px tall.
+fn assert_rows(window: &Driver, height: f64, what: &str) {
+    let top = -boxes_of(window, "VirtualList")[0][1];
+    crate::support::assert_band_rows(window, top, top + height, what);
+}
+
+#[test]
+fn a_list_nothing_clips_holds_the_rows_the_view_shows() {
+    // A list as tall as its rows mounts the rows the view that clips it shows: the window or a view's band.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let column = tilo_ui_app::widget::arrange::Stack::stack()
+        .fill_width()
+        .push(Box::new(Spacer::fixed(100.0)))
+        .push(Box::new(named_list()));
+    let mut window = list_window(Box::new(column));
+    assert!(
+        crate::support::settle_within(&mut window, 8),
+        "the list rests"
+    );
+    assert_rows(&window, 480.0, "the window's rows are mounted");
+
+    // A taller window mounts the rows it newly shows, in the frame that resizes it.
+    window.resize((390, 3000)).expect("the window grows taller");
+    let mut frames = 0;
+    while window.frame_owed() && frames < 8 {
+        let _ = window.poll_frame();
+        frames += 1;
+    }
+    assert_rows(&window, 3000.0, "the taller window's rows are mounted");
+    assert!(frames <= 1, "a taller window fills in {frames} frames");
+
+    // In a scroll view the band is the view's, and it moves with the scroll.
+    let scroll = Scrollable::new_vertical()
+        .fill_parent_height()
+        .with_child(Box::new(named_list()));
+    let mut window = list_window(Box::new(scroll));
+    assert!(
+        crate::support::settle_within(&mut window, 8),
+        "the view rests"
+    );
+    assert_rows(&window, 480.0, "the view's rows are mounted");
+    window.hover_at(195.0, 240.0);
+    window.scroll(0.0, -1.0);
+    let top = boxes_of(&window, "VirtualList")[0][1];
+    assert!((top + 60.0).abs() < 0.5, "the list stands 60 px up");
+    assert!(
+        crate::support::settle_within(&mut window, 8),
+        "the scrolled view rests"
+    );
+    assert_rows(&window, 480.0, "the scrolled view's rows are mounted");
+}
+
+/// Rests with the band mid-line and with its edges on line boundaries, at scales 1 and 1.5: the remount check compares whole lines, not the band.
+#[test]
+fn a_grid_that_fits_its_rows_rests_at_any_band() {
+    let columns = Rc::new(GridColumns::new());
+    columns.set_count(3);
+    let scroll = Scrollable::new_vertical()
+        .fill_parent_height()
+        .with_child(Box::new(named_list().in_grid(Rc::clone(&columns))));
+    let mut window = list_window(Box::new(scroll));
+    for (scale, turn) in [(1.0, 40.0), (1.5, 20.0), (1.0, 30.0)] {
+        window.set_input_scale(scale).expect("a display scale");
+        window.scroll(0.0, -turn);
+        assert!(
+            crate::support::settle_within(&mut window, 8),
+            "the grid rests"
+        );
+    }
+    let cards = boxes_of(&window, "Spacer");
+    assert!(
+        cards.len() >= 3 && (cards[0][1] - cards[2][1]).abs() < 0.5,
+        "whole line"
+    );
+}
+
 #[test]
 fn rows_under_a_finger_stand_a_finger_apart_and_settle() {
     // Under a touch pointer the list holds every row at least a finger's reach tall. Rows whose

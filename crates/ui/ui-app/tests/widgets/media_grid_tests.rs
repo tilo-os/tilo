@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::support::settle_within;
 use tilo_ui_app::app::driver::Driver;
 use tilo_ui_app::headless::InspectionNode;
 use tilo_ui_app::widget::{MediaGrid, MediaGridProps};
@@ -588,17 +589,6 @@ fn appearance_page(rows: SharedRows, viewport: (u32, u32)) -> Driver {
     )
 }
 
-/// Run frames until the window owes none, no more than `frames`.
-fn settle_within(window: &mut Driver, frames: usize) -> bool {
-    for _ in 0..frames {
-        if !window.frame_owed() {
-            return true;
-        }
-        let _ = window.poll_frame();
-    }
-    !window.frame_owed()
-}
-
 /// The widths a strip window gives the page, the page keeping a gutter each side: the
 /// narrowest that holds two cards a line, the next that holds three, the session's own window,
 /// and a wide one.
@@ -1047,4 +1037,195 @@ fn the_wallpaper_grid_lays_out_on_every_frame_of_a_scroll() {
         frames > 1,
         "the scroll runs over more than one frame, not {frames}"
     );
+}
+
+/// The cards a grid shows, by index, in the order they stand.
+fn shown_cards(window: &Driver) -> Vec<(usize, Rect)> {
+    let mut shown: Vec<(usize, Rect)> = cards(window)
+        .into_iter()
+        .filter_map(|(name, rect)| Some((name.strip_prefix("card ")?.parse().ok()?, rect)))
+        .collect();
+    shown.sort_by_key(|(index, _)| *index);
+    shown
+}
+
+/// Bring `index`'s card whole into the grid's view: the wheel turned by the lines that reach it,
+/// the way a person flings through a long grid, and then the row itself asked to come into view.
+fn show_card(window: &mut Driver, index: usize) -> bool {
+    let view = 700.0;
+    // What a wheel line moves, learnt from the turns themselves: the first turn only has to get
+    // near, and each turn after it measures what the one before moved.
+    let mut per_line = 120.0_f64;
+    for _ in 0..32 {
+        let shown = shown_cards(window);
+        let Some(rect) = shown
+            .iter()
+            .find_map(|(at, rect)| (*at == index).then_some(*rect))
+        else {
+            let lines: usize = shown
+                .iter()
+                .take_while(|(_, rect)| (rect.y0 - shown[0].1.y0).abs() < 0.5)
+                .count()
+                .max(1);
+            let first = shown[0].0;
+            let last = shown.last().map_or(first, |(at, _)| *at);
+            let line = shown[0].1.height() + f64::from(Theme::dark().tokens.spacing.rhythm.group);
+            // The lines between the cards shown and the one asked for: back towards the top where
+            // it stands above them, on towards the foot where it stands below.
+            let rows = if index > last {
+                (index - last).div_ceil(lines) as f64
+            } else {
+                -((first.saturating_sub(index)).div_ceil(lines) as f64)
+            };
+            let near = (rows.abs() * line - view / 2.0).max(line / 2.0);
+            let turn = (near / per_line).max(1.0);
+            // A wheel turned towards the card: negative lines move the rows up the view.
+            window.scroll(0.0, if rows > 0.0 { -turn } else { turn });
+            if !settle_within(window, 600) {
+                return false;
+            }
+            let moved = shown_cards(window)
+                .first()
+                .map_or(0.0, |(at, _)| *at as f64 - first as f64)
+                .abs()
+                * line
+                / lines as f64;
+            if turn > 2.0 && moved > 0.0 {
+                per_line = moved / turn;
+            }
+            continue;
+        };
+        if rect.y0 >= -0.5 && rect.y1 <= view + 0.5 {
+            return true;
+        }
+        // It stands, part above or below the view: the row asked to come into view lands it, and
+        // the wheel turns out what the row's own estimate left over.
+        let name = format!("card {index}");
+        window
+            .perform_semantic_named(
+                &name,
+                Some(&format!("key:{name}")),
+                &tilo_ui_base::a11y::Action::ScrollIntoView,
+            )
+            .expect("the grid brings the row into view");
+        if !settle_within(window, 600) {
+            return false;
+        }
+        let after = shown_cards(window)
+            .iter()
+            .find_map(|(at, rect)| (*at == index).then_some(*rect));
+        let Some(after) = after else {
+            return false;
+        };
+        if after.y0 >= -0.5 && after.y1 <= view + 0.5 {
+            return true;
+        }
+        let over = if after.y0 < -0.5 {
+            after.y0
+        } else {
+            after.y1 - view
+        };
+        window.scroll(0.0, -over / per_line);
+        if !settle_within(window, 600) {
+            return false;
+        }
+    }
+    false
+}
+
+/// Assert the grid's cards run on without a missing index, no card clips or overlaps another,
+/// and no line stands further than the grid's `gap` below the one before it.
+fn assert_lines_whole(window: &Driver, gap: f64, what: &str) {
+    let shown = shown_cards(window);
+    assert!(!shown.is_empty(), "the grid shows cards {what}");
+    for pair in shown.windows(2) {
+        assert_eq!(
+            pair[1].0,
+            pair[0].0 + 1,
+            "the cards run on without a missing index {what}: {} then {}",
+            pair[0].0,
+            pair[1].0
+        );
+    }
+    for (at, (_, a)) in shown.iter().enumerate() {
+        for (_, b) in &shown[at + 1..] {
+            assert!(
+                a.x1 <= b.x0 + 0.5
+                    || b.x1 <= a.x0 + 0.5
+                    || a.y1 <= b.y0 + 0.5
+                    || b.y1 <= a.y0 + 0.5,
+                "no card clips or overlaps another {what}: {a:?} and {b:?}"
+            );
+        }
+    }
+    let mut line: Option<(f64, f64)> = None;
+    for (index, rect) in &shown {
+        if line.is_none_or(|(top, _)| (rect.y0 - top).abs() > 0.5) {
+            if let Some((_, bottom)) = line {
+                assert!(
+                    rect.y0 - bottom <= gap + 0.5,
+                    "a line stands no further than {gap} px below the last one {what}, at card \
+                     {index}: {bottom} then {}",
+                    rect.y0
+                );
+            }
+            line = Some((rect.y0, rect.y1));
+        } else if let Some((_, bottom)) = &mut line {
+            *bottom = bottom.max(rect.y1);
+        }
+    }
+}
+
+/// Ten thousand cards, scrolled by a reader's own scroll-into-view to the middle and the end:
+/// the lines run on whole at every width, no card clips or overlaps another, and the last card
+/// stands whole in the window.
+#[test]
+fn a_grid_of_ten_thousand_keeps_its_lines_whole_from_the_middle_to_the_end() {
+    // What arrives fades in: the grid is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let gap = f64::from(Theme::dark().tokens.spacing.rhythm.group);
+    for width in [320, 390, 1280] {
+        let library = Rc::new(RefCell::new(Library {
+            keys: (0..10_000).map(|card| format!("card {card}")).collect(),
+            asked: Vec::new(),
+            changes: Vec::new(),
+        }));
+        let props = MediaGridProps::from_source(&mut Grid(library)).expect("the grid reads");
+        let mut window = Driver::for_root(
+            tilo_ui_app::State::new(),
+            MediaGrid::from_props("library", props),
+            (width, 700),
+            Theme::dark(),
+        );
+        assert!(
+            settle_within(&mut window, 600),
+            "the grid rests at {width}px"
+        );
+        window.hover_at(f64::from(width) / 2.0, 350.0);
+        assert!(
+            show_card(&mut window, 5_000),
+            "the grid shows card 5000 at {width}px"
+        );
+        assert_lines_whole(&window, gap, &format!("at the middle, {width}px wide"));
+        assert!(
+            shown_cards(&window).len() < 200,
+            "the grid lays out what it shows at {width}px, not the whole library"
+        );
+        assert!(
+            show_card(&mut window, 9_999),
+            "the grid shows card 9999 at {width}px"
+        );
+        assert_lines_whole(&window, gap, &format!("at the end, {width}px wide"));
+        let last = shown_cards(&window)
+            .into_iter()
+            .find_map(|(index, rect)| (index == 9_999).then_some(rect))
+            .expect("the last card stands");
+        assert!(
+            last.x0 >= -0.5
+                && last.x1 <= f64::from(width) + 0.5
+                && last.y0 >= -0.5
+                && last.y1 <= 700.5,
+            "the last card stands whole in the window at {width}px: {last:?}"
+        );
+    }
 }

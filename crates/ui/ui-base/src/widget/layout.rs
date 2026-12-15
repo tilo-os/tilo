@@ -255,29 +255,39 @@ pub fn with_scrolled_content<T>(
 
 /// The window area content is seen through while it is being placed: the
 /// viewport of the nearest enclosing scroll view (intersected with any
-/// outer one), or `None` when nothing clips it. A collection reads it in
-/// [`Widget::apply_layout`] to keep only the rows near what is shown laid
-/// out; drawing culls against `PresenceCtx::should_cull` instead. It is in
-/// effect too while a scroll view collects its content's damage and while
-/// the host plans its copies ([`Widget::for_each_child_in_clip`]).
+/// outer one) and, at the outermost, the host's window content rect, so a
+/// widget placed by an app host is always clipped to what the window shows;
+/// it is `None` only for a widget laid out outside an app host. A collection
+/// reads it in [`Widget::apply_layout`] to keep only the rows near what is
+/// shown laid out; drawing culls against `PresenceCtx::should_cull` instead.
+/// It is in effect too while a scroll view collects its content's damage and
+/// while the host plans its copies ([`Widget::for_each_child_in_clip`]). A flow
+/// at the root places only its children near the window, and a card grid's
+/// page key moves a window of rows.
 #[must_use]
 pub fn layout_clip() -> Option<vello::kurbo::Rect> {
     LAYOUT_CLIP.with(std::cell::Cell::get)
 }
 
-/// Run `place` (a scroll view placing its content) with `clip` as the [`layout_clip`],
-/// narrowed by any clip already in effect.
-pub fn with_layout_clip<T>(clip: vello::kurbo::Rect, place: impl FnOnce() -> T) -> T {
+/// Run `place` with `clip` as the [`layout_clip`] in place of any clip already in effect: the
+/// caller gives the clip in the coordinates of the tree it places (a host's window, a stage's
+/// page, a capture frame's own box).
+pub fn with_layout_clip_replacing<T>(clip: vello::kurbo::Rect, place: impl FnOnce() -> T) -> T {
     struct Restore(Option<vello::kurbo::Rect>);
     impl Drop for Restore {
         fn drop(&mut self) {
             LAYOUT_CLIP.with(|cell| cell.set(self.0));
         }
     }
-    let outer = layout_clip();
-    let clip = outer.map_or(clip, |outer| outer.intersect(clip));
     let _restore = Restore(LAYOUT_CLIP.with(|cell| cell.replace(Some(clip))));
     place()
+}
+
+/// Run `place` (a scroll view placing its content) with `clip` as the [`layout_clip`], narrowed
+/// by any clip already in effect.
+pub fn with_layout_clip<T>(clip: vello::kurbo::Rect, place: impl FnOnce() -> T) -> T {
+    let clip = layout_clip().map_or(clip, |outer| outer.intersect(clip));
+    with_layout_clip_replacing(clip, place)
 }
 
 thread_local! {
@@ -649,7 +659,9 @@ pub fn lay_out_alone(
     if solved.is_err() {
         return false;
     }
-    widget.apply_layout(&taffy, child, origin);
+    // The frame is the window this view is drawn as: its root shows through the frame's box.
+    let frame = vello::kurbo::Rect::from_origin_size(origin, size);
+    with_layout_clip_replacing(frame, || widget.apply_layout(&taffy, child, origin));
     true
 }
 
@@ -1788,7 +1800,10 @@ pub fn lay_out_detached(
             text,
         )?;
     }
-    widget.apply_layout(&taffy, child, rect.origin());
+    // The detached box is the frame the view is drawn in: its root shows through it.
+    with_layout_clip_replacing(rect, || {
+        widget.apply_layout(&taffy, child, rect.origin());
+    });
     // A widget that came to rest only once it knew the room it stands in (a map centring its
     // camera on the viewport it just learned) asks for another pass: a window's frame loop runs
     // it, so a fixture that lays out once does too, and its places stand where the first frame
@@ -1808,7 +1823,9 @@ pub fn lay_out_detached(
                 text,
             )?;
         }
-        widget.apply_layout(&taffy, child, rect.origin());
+        with_layout_clip_replacing(rect, || {
+            widget.apply_layout(&taffy, child, rect.origin());
+        });
     }
     Ok(())
 }

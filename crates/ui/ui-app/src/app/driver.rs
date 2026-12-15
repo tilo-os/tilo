@@ -674,17 +674,24 @@ impl Driver {
     /// nothing after it. What the widgets report since the last frame — a size that moved, a region
     /// that asks for a measure — is taken up as a frame after an event takes it.
     fn take_up_reported_layout(&mut self) {
-        if let Some(root) = self.app.layout.root_node {
+        if let Some(root) = self.app.layout.root_node
+            && let Some(logical) = self.app.layout.last_layout_logical
+        {
             // Placed on the surface's device pixels, as its frames lay the widgets out: a list's
             // offset snapped to another grid stands its rows between pixels.
             let _grid = tilo_ui_base::widget::layout::enter_device_scale(self.surface.scale.get());
             let tree = tilo_ui_base::widget::layout::TreeId::of(&self.app.layout.taffy);
+            // The surface shows the app through its content rect: the rows a list as tall as its
+            // rows mounts are the ones the surface shows.
+            let clip = App::window_content_clip(logical, self.app.layout.content_origin);
             tilo_ui_base::widget::layout::placing_again_in(tree, || {
-                self.app.root_widget.apply_layout(
-                    &self.app.layout.taffy,
-                    root,
-                    self.app.layout.content_origin,
-                );
+                tilo_ui_base::widget::with_layout_clip_replacing(clip, || {
+                    self.app.root_widget.apply_layout(
+                        &self.app.layout.taffy,
+                        root,
+                        self.app.layout.content_origin,
+                    );
+                });
             });
             // What stood under a still pointer may have moved: the next press replays where the
             // pointer is, as a frame that placed moved geometry does.

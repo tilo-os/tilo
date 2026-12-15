@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use ::collaboration::CollabEvent;
 use ::collaboration::CollabRequest;
 use tilo_ui_app::App;
+use tilo_ui_app::app::driver::Driver;
 use tilo_ui_app::state::State;
 use tilo_ui_app::widget::{Column, Text};
 
@@ -193,4 +194,37 @@ pub fn headless_app(_user: &str, _peer: Peer) -> (App, State) {
     let app = App::new(state, root);
     let state2 = State::new();
     (app, state2)
+}
+
+/// Run `window`'s owed frames, no more than `frames`; whether it rested.
+pub fn settle_within(window: &mut Driver, frames: usize) -> bool {
+    for _ in 0..frames {
+        if !window.frame_owed() {
+            return true;
+        }
+        let _ = window.poll_frame();
+    }
+    !window.frame_owed()
+}
+
+/// Assert `window` mounts exactly the rows of a 20 px list's band, ten thousand rows, with the
+/// two rows of overscan a list keeps on each side.
+pub fn assert_band_rows(window: &Driver, top: f64, bottom: f64, what: &str) {
+    fn walk(node: &tilo_ui_app::headless::InspectionNode, out: &mut Vec<usize>) {
+        if let Some(row) = node
+            .test_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("row-"))
+            .and_then(|row| row.parse::<usize>().ok())
+        {
+            out.push(row);
+        }
+        node.children.iter().for_each(|child| walk(child, out));
+    }
+    let mut mounted = Vec::new();
+    walk(&window.inspection().root, &mut mounted);
+    let start = (((top - 40.0) / 20.0).floor().max(0.0)) as usize;
+    let end = ((((bottom + 40.0) / 20.0).floor() + 1.0).max(0.0) as usize).min(10_000);
+    let expected: Vec<usize> = (start..end.max(start)).collect();
+    assert_eq!(mounted, expected, "{what}");
 }

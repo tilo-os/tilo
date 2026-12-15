@@ -8,7 +8,7 @@ use tilo_ui_base::widget::DrawChild;
 
 use taffy::prelude::{AvailableSpace, NodeId, Size, Style, TaffyTree};
 use vello::Scene;
-use vello::kurbo::{Affine, Point};
+use vello::kurbo::{Affine, Point, Rect};
 
 use automerge::AutoCommit;
 use tilo_ui_base::Theme;
@@ -126,7 +126,12 @@ impl ShotFrame {
                 available,
             )?;
         }
-        widget.apply_layout(&self.taffy, child, Point::ORIGIN);
+        // The frame is the window this widget is captured as: its root shows through the frame's
+        // box, so a list no scroll view clips mounts the rows the frame shows.
+        let frame = Rect::new(0.0, 0.0, f64::from(w), f64::from(h));
+        tilo_ui_base::widget::with_layout_clip_replacing(frame, || {
+            widget.apply_layout(&self.taffy, child, Point::ORIGIN);
+        });
         self.child = Some(child);
         Ok(())
     }

@@ -1444,7 +1444,7 @@ pub use {
     layout::enter_device_scale, layout::insets, layout::insets_all, layout::insets_xy,
     layout::layout_clip, layout::placing_again, layout::solve_built_layout,
     layout::solve_test_layout, layout::take_unsettled_layout, layout::take_unsettled_report,
-    layout::text_control_height, layout::with_layout_clip,
+    layout::text_control_height, layout::with_layout_clip, layout::with_layout_clip_replacing,
 };
 
 mod cached_paint;

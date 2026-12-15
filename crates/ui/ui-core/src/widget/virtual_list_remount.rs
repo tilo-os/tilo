@@ -25,12 +25,17 @@ impl VirtualRows {
 
     fn window_to_mount(&self) -> Range<usize> {
         let near = self.rows_to_hold();
+        // A list as tall as its rows mounts exactly the band the view shows; where the band is
+        // empty (the list is out of view) it keeps the rows it holds.
+        if self.fit_rows && !near.is_empty() {
+            return near;
+        }
         let mounted = self.mounted_range.clone();
         if self.mounted_covers(&near) {
             let count = self.model.len();
             return mounted.start.min(count)..mounted.end.min(count);
         }
-        if self.fit_rows || near.end <= mounted.start || near.start >= mounted.end {
+        if near.end <= mounted.start || near.start >= mounted.end {
             return near;
         }
         // A scroll that carries on mounts a view ahead of where it goes, and keeps a view of what

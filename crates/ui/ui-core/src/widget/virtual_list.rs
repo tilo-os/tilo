@@ -99,11 +99,10 @@ const END_REARM_SCREENS: f64 = 2.0;
 /// What a list as tall as its rows shows of them, in its own coordinates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FitShown {
-    /// Not laid out yet: the rows of a tall screen from its top.
+    /// Not laid out yet, or laid out where no view clips it (a widget outside an app host):
+    /// the rows of a tall screen from its top.
     Unplaced,
-    /// Nothing clips it: every row shows.
-    Whole,
-    /// The band of it the scroll view around it shows.
+    /// The band of it the view around it shows: a scroll view, or the host's window.
     Band(f64, f64),
 }
 
@@ -1280,7 +1279,6 @@ impl VirtualRows {
         } else {
             match self.fit_shown {
                 FitShown::Unplaced => return None,
-                FitShown::Whole => return Some(0..count),
                 FitShown::Band(top, bottom) => (top, bottom),
             }
         };
@@ -1489,9 +1487,7 @@ impl VirtualRows {
         let top = self.viewport.item_top(current)?;
         let page = match self.fit_shown {
             FitShown::Band(top, bottom) => bottom - top,
-            FitShown::Unplaced | FitShown::Whole => {
-                tilo_ui_base::virtual_viewport::UNPLACED_VIEWPORT
-            }
+            FitShown::Unplaced => tilo_ui_base::virtual_viewport::UNPLACED_VIEWPORT,
         } * tilo_ui_base::virtual_viewport::PAGE_FRACTION;
         let at = if forward { top + page } else { top - page };
         if at <= 0.0 {
@@ -1532,11 +1528,11 @@ impl VirtualRows {
     fn rows_to_hold(&self) -> std::ops::Range<usize> {
         let count = self.model.len();
         let near = if self.fit_rows {
-            // A list as tall as its rows shows what the scroll view around it shows of it: the
-            // rows of a tall screen from its top until its first layout says where it stands.
+            // A list as tall as its rows shows what the view around it shows of it: the tall
+            // screen it can show from its top until its first layout says where it stands. The
+            // host clips its root to the window, so every view that clips a list sets the band.
             let (top, bottom) = match self.fit_shown {
                 FitShown::Unplaced => (0.0, tilo_ui_base::virtual_viewport::UNPLACED_VIEWPORT),
-                FitShown::Whole => return 0..count,
                 FitShown::Band(top, bottom) => (top, bottom),
             };
             let overscan = self.viewport.overscan();
@@ -2610,8 +2606,17 @@ impl Widget for VirtualRows {
                 let (above, below) = shown.unwrap_or((top, bottom));
                 FitShown::Band(above.max(top), below.min(bottom))
             } else {
-                shown.map_or(FitShown::Whole, |(top, bottom)| FitShown::Band(top, bottom))
+                shown.map_or(FitShown::Unplaced, |(top, bottom)| {
+                    FitShown::Band(top, bottom)
+                })
             };
+            // The rows mounted are exactly the band the view shows: the ones mounted before the
+            // band was known are trimmed to it, and a wider or narrower band mounts its own. A
+            // grid mounts whole lines, so it compares the lines it would mount, not the band.
+            let near = self.whole_lines(self.rows_to_hold());
+            if !near.is_empty() && self.mounted_range != near {
+                self.remount = true;
+            }
         }
         let near = self.mounted_near();
         let again = tilo_ui_base::widget::placing_again(taffy);

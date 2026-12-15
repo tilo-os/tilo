@@ -957,18 +957,10 @@ fn lay_out_window(
         if again {
             let tree = tilo_ui_base::widget::layout::TreeId::of(&app.layout.taffy);
             tilo_ui_base::widget::layout::placing_again_in(tree, || {
-                app.root_widget.apply_layout(
-                    &app.layout.taffy,
-                    current_root,
-                    app.layout.content_origin,
-                );
+                app.place_root(current_root, logical);
             });
         } else {
-            app.root_widget.apply_layout(
-                &app.layout.taffy,
-                current_root,
-                app.layout.content_origin,
-            );
+            app.place_root(current_root, logical);
             app.layout.placed_all = Some(runtime::PlacedAll {
                 focus: app.focused_node,
             });
@@ -1183,12 +1175,35 @@ impl App {
         if !self.layout.placed_partly {
             return;
         }
-        if let Some(root) = self.layout.root_node {
+        if let Some(root) = self.layout.root_node
+            && let Some(logical) = self.layout.last_layout_logical
+        {
             let _grid = tilo_ui_base::widget::layout::enter_device_scale(self.layout.placed_scale);
-            self.root_widget
-                .apply_layout(&self.layout.taffy, root, self.layout.content_origin);
+            self.place_root(root, logical);
         }
         self.layout.placed_partly = false;
+    }
+
+    /// Place the root widget, clipping the tree to the window's content rect: a list as tall as
+    /// its rows mounts the ones the window shows, not every row it is as tall as.
+    fn place_root(&mut self, root: taffy::NodeId, logical: (f64, f64)) {
+        let clip = Self::window_content_clip(logical, self.layout.content_origin);
+        let taffy = &self.layout.taffy;
+        let origin = self.layout.content_origin;
+        let widget = self.root_widget.as_mut();
+        tilo_ui_base::widget::with_layout_clip_replacing(clip, || {
+            widget.apply_layout(taffy, root, origin);
+        });
+    }
+
+    /// The window's content rect as the clip the root shows through. It is already in the
+    /// coordinates the root is placed in, so it replaces any clip in effect rather than
+    /// narrowing it.
+    pub(crate) fn window_content_clip(
+        (w, h): (f64, f64),
+        o: vello::kurbo::Point,
+    ) -> vello::kurbo::Rect {
+        vello::kurbo::Rect::new(o.x, o.y, o.x + w, o.y + h)
     }
 }
 

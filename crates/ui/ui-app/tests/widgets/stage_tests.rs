@@ -731,3 +731,41 @@ fn a_framed_white_page_keeps_its_edge_on_a_light_window() {
          {bare} bare"
     );
 }
+
+/// A list low on a slide mounts exactly the rows the slide shows, clipped to the stage's box.
+#[test]
+fn a_list_low_on_a_slide_mounts_the_rows_the_slide_shows() {
+    let list = VirtualList::new(
+        VecListModel::new((0..10_000_u32).collect(), |item| *item).expect("the rows"),
+        20.0,
+        |_, _, key| Box::new(Spacer::fixed(20.0).with_id(format!("row-{key}"))) as Element,
+    )
+    .fitting_rows();
+    let pin = |body: Vec<Element>| StagePinProps {
+        key: "low".into(),
+        x: Some(0),
+        y: Some(450),
+        width: Some(600),
+        height: Some(250),
+        body,
+        ..StagePinProps::default()
+    };
+    let props = StageProps {
+        name: Some("Slide".into()),
+        canvas: vec![1280, 720],
+        pins: vec![pin(vec![Box::new(list) as Element])],
+        ..StageProps::default()
+    };
+    let mut host = Driver::new(
+        tilo_ui_app::State::new(),
+        Box::new(Stage::from_props("stage", props)),
+        (800, 400),
+    );
+    host.relayout();
+    assert!(
+        crate::support::settle_within(&mut host, 8),
+        "the slide rests"
+    );
+    // The whole canvas height fits the window, so the slide's band is the page it shows.
+    crate::support::assert_band_rows(&host, -450.0, 720.0 - 450.0, "the slide's rows are mounted");
+}

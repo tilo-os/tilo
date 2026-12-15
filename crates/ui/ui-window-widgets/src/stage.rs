@@ -1292,21 +1292,35 @@ impl Widget for Stage {
 
     fn apply_layout(&mut self, tree: &TaffyTree<()>, node: NodeId, origin: Point) {
         let rect = tilo_ui_base::widget::layout_rect(tree, node, origin);
+        self.rect = rect;
+        let (scale, offset) = self.fit(rect);
+        self.scale = scale;
+        self.offset = offset;
         // The places stand in page coordinates, from the page's own corner, as a hand on the
         // page reads them (`page_point`) and as the page draws them (`page_affine`), wherever
-        // the stage stands in its window.
-        self.parts.apply_layout(
-            tree,
-            node,
-            Point::new(origin.x - rect.x0, origin.y - rect.y0),
-        );
-        if rect != self.rect {
-            self.rect = rect;
-        }
-        let (scale, offset) = self.fit(rect);
-        if (scale - self.scale).abs() > f64::EPSILON || offset != self.offset {
-            self.scale = scale;
-            self.offset = offset;
+        // the stage stands in its window. The window's clip is in window coordinates, so it is
+        // read back into the page's, and the places are clipped there instead. The stage's own
+        // box bounds it too: a stage of no size shows no place.
+        let page_clip = tilo_ui_base::widget::layout_clip()
+            .map(|clip| clip.intersect(rect))
+            .map(|clip| {
+                Rect::from_points(
+                    self.page_point(clip.origin()),
+                    self.page_point(Point::new(clip.x1, clip.y1)),
+                )
+            });
+        let place = |parts: &mut Parts| {
+            parts.apply_layout(
+                tree,
+                node,
+                Point::new(origin.x - rect.x0, origin.y - rect.y0),
+            );
+        };
+        match page_clip {
+            Some(clip) => tilo_ui_base::widget::with_layout_clip_replacing(clip, || {
+                place(&mut self.parts);
+            }),
+            None => place(&mut self.parts),
         }
         // The page's places are laid out in page coordinates and painted through the page's one
         // scale and place: assistive technology reads each where the person points at it, so the
