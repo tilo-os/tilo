@@ -525,8 +525,15 @@ d-ngbcvx66 = Papier von
 d-omlx7xsp = Tinte von
     .w-33291d = #33291d
 
+d-tintxi6l = Treffer zählen
+    .doc = Zählt die Treffer in Lesereihenfolge, ohne alle Fundstellen eines häufigen Buchstabens zu speichern.
+
+d-tintxi6l-chapters = Kapitel
+
+d-tintxi6l-words = Wörter
+
 d-o2c5xprv = Treffer gesagt
-    .w-nothing-in-this-chapter = Nichts in diesem Kapitel
+    .w-no-matches = Keine Treffer
     .w-1-match = 1 Treffer
     .w-match-of = Treffer { $value } von { $count }
 

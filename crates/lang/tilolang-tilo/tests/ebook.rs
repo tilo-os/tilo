@@ -2218,7 +2218,7 @@ action open_window(resource: host.Resource) {
             );
         }
 
-        phase the_windows_search_finds_the_passages_of_the_open_chapter;
+        phase the_windows_search_finds_passages_across_the_book_and_returns_to_the_start;
         {
             let books = Books::new();
             let book = books.open();
@@ -2234,8 +2234,9 @@ action open_window(resource: host.Resource) {
                 window.press(&key).unwrap();
                 window.poll_patches().unwrap();
             };
-            let at = |window: &ViewInstance, block: i64, start: i64| {
+            let at = |window: &ViewInstance, section: i64, block: i64, start: i64| {
                 let page = of_kind(window.tree(), "ui.Reading")[0];
+                assert_eq!(number_prop(page, "section"), Some(section));
                 assert_eq!(number_prop(page, "reveal"), Some(block));
                 assert_eq!(number_prop(page, "reveal_character"), Some(start));
                 assert_eq!(page.props.get("active_match"), Some(&Value::List(vec![
@@ -2243,22 +2244,31 @@ action open_window(resource: host.Resource) {
                 ])));
             };
             search(&mut window, " THE ");
-            at(&window, 0, 0);
+            at(&window, 0, 0, 0);
             assert!(of_kind(window.tree(), "ui.Text").into_iter()
-                .any(|node| text_prop(node, "value") == "Match 1 of 46"));
+                .any(|node| text_prop(node, "value") == "Match 1 of 129"));
             step(&mut window, "Next match");
-            at(&window, 1, 0);
+            at(&window, 0, 1, 0);
             step(&mut window, "Next match");
-            at(&window, 1, 24);
+            at(&window, 0, 1, 24);
             for _ in 0..3 {
                 step(&mut window, "Previous match");
             }
-            at(&window, 14, 58);
+            at(&window, 2, 13, 37);
             step(&mut window, "Next match");
-            at(&window, 0, 0);
+            at(&window, 0, 0, 0);
+            search(&mut window, "fog");
+            at(&window, 1, 1, 27);
+            step(&mut window, "Return to passage");
+            let page = of_kind(window.tree(), "ui.Reading")[0];
+            assert_eq!(number_prop(page, "section"), Some(0));
+            assert_eq!(page.props.get("active_match"), Some(&Value::List(vec![])));
+            step(&mut window, "Next match");
+            at(&window, 1, 4, 69);
             for query in ["absent words", ""] {
                 search(&mut window, query);
                 let page = of_kind(window.tree(), "ui.Reading")[0];
+                assert_eq!(number_prop(page, "section"), Some(1));
                 assert_eq!(page.props.get("active_match"), Some(&Value::List(vec![])));
                 assert!(of_kind(window.tree(), "ui.Button").into_iter()
                     .all(|button| prop(button, "label") != "Next match"));
