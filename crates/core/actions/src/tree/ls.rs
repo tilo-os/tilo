@@ -847,7 +847,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         // may hold it.
         Ok(
             match self
-                .in_target(parsed, action, resolved, ask.arguments)
+                .in_target(parsed, action, resolved, ask.arguments, pinned)
                 .await?
             {
                 Calling::Unnamed { resolved, error } => {
@@ -932,6 +932,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         action: &str,
         mut resolved: Resolved,
         arguments: &serde_json::Map<String, Value>,
+        pinned: bool,
     ) -> Result<Calling, Unresolved> {
         let (named_at, descriptor, at) = if let Some(found) = delivered_action(&resolved, action) {
             let at = offered_at(&resolved, &found);
@@ -1021,6 +1022,9 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             });
         }
         self.keep_levels(&resolved.provider, &resolved.levels);
+        let (at, descriptor) = self
+            .for_window(&resolved.app_id, at, descriptor, pinned)
+            .await?;
         // The call runs at the service the descriptor was read from: the path names the app,
         // and its services are all of it.
         Ok(Calling::At(Box::new(Call {
@@ -1029,6 +1033,78 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             path: named_at,
             action: descriptor,
         })))
+    }
+
+    /// Every window's directory can list the same page, while only one window runs its
+    /// engine. A query without a provider asks the broker for the live surfaces themselves.
+    /// Choose among the caller's exact offers before dispatch, never by trying a call in
+    /// another window. A named service or an explicit window is already its own destination.
+    pub(super) async fn for_window(
+        &self,
+        app: &str,
+        provider: String,
+        action: ActionDescriptor,
+        pinned: bool,
+    ) -> Result<(String, ActionDescriptor), Unresolved> {
+        if pinned || !action.contract.uses_window_page() || provider.parse::<u64>().is_err() {
+            return Ok((provider, action));
+        }
+        let action = not_allowed(action)?;
+        let page = self
+            .ask(CatalogueQuery {
+                app_id: Some(app.to_owned()),
+                target: Some(action.address.clone()),
+                ..CatalogueQuery::default()
+            })
+            .await?;
+        if let Some(reason) = page.unavailable {
+            return Err(Unresolved::Unavailable(reason));
+        }
+        if !page.next_cursor.is_empty() || page.stale_cursor || page.budget_exhausted {
+            return Err(Unresolved::CannotListNow);
+        }
+        // A host that placed the window on another device publishes the exact record
+        // it serves, with no surface of its own. Keep that same provider only for the
+        // page its authorized directory and the host both name. Never transfer the
+        // directory's offer to a different provider on the strength of a document id.
+        if page.rows.is_empty()
+            && page.providers.iter().any(|source| {
+                source.provider == provider
+                    && source.app_id == app
+                    && source.workspace == self.workspace()
+                    && !source.live
+                    && source.browsable
+                    && !source.document_id.is_empty()
+                    && action.address.resource == format!("tl:{app}:{}", source.document_id)
+            })
+        {
+            return Ok((provider, action));
+        }
+        if !page.exhausted {
+            return Err(Unresolved::CannotListNow);
+        }
+        let mut offers = page.rows.into_iter().filter_map(|row| {
+            let offered = row.action?;
+            (row.app_id == app
+                && offered.address == action.address
+                && offered.resource_kind == action.resource_kind
+                && offered.contract.uses_window_page()
+                && row.provider.parse::<u64>().is_ok()
+                && page.providers.iter().any(|source| {
+                    source.provider == row.provider
+                        && source.app_id == app
+                        && source.workspace == self.workspace()
+                        && source.live
+                }))
+            .then_some((row.provider, offered))
+        });
+        let Some((window, offered)) = offers.next() else {
+            return Err("not_found: no window offers this page action here".into());
+        };
+        if offers.any(|(other, _)| other != window) {
+            return Err("More than one window offers this action. Name the window to use.".into());
+        }
+        Ok((window, not_allowed(offered)?))
     }
 
     /// The action `action` on the resource `resolved` names, as the app publishes it now: the

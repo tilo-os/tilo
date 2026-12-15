@@ -71,6 +71,291 @@ action reply(b: Board, a: Ask, text: Text) -> Reply {
 const APP: &str = "test.read";
 const WORKSPACE: &str = "workspace";
 
+const BROWSER: &str = tilo_app_id::apps::BROWSER;
+
+/// The actual package and a window of each kind, without an engine or a network.
+/// The window's incoming data includes a download under a private page and an
+/// activity entry under an ordinary one.
+fn browser_records() -> (Replica, ResourceRef, ResourceRef, ResourceRef, ResourceRef) {
+    let (ada, _) = Replica::new(
+        "ada",
+        Workspace::new(),
+        &[
+            (
+                include_str!("../../tilolang/tests/fixtures/file_explorer.tl"),
+                "",
+            ),
+            (
+                include_str!("../../tilolang/tests/fixtures/print_centre.tl"),
+                "",
+            ),
+            (
+                include_str!("../../../../apps/tl/browser/app.tl"),
+                include_str!("../../../../apps/tl/browser/app.ids"),
+            ),
+        ],
+    );
+    let root = ada.root(BROWSER);
+    let meta = ada.host.package(BROWSER).unwrap().meta;
+    let page = |action| made(&ada.call(BROWSER, action, vec![Value::resource(&root)]));
+    let ordinary = page("new_page");
+    let private = page("new_private_page");
+    let title = |target: &ResourceRef, title: &str| OriginWrite::Set {
+        target: target.clone(),
+        fields: vec![("title".into(), Value::text(title))],
+    };
+    let made = ada
+        .host
+        .runtime()
+        .write_origin_for("seed", Some(ada.host.viewer().clone()), None, |change| {
+            change.write(vec![
+                title(&ordinary, "Ordinary title"),
+                title(&private, "Withheld title"),
+                OriginWrite::Insert {
+                    owner: private.clone(),
+                    field: field_id(&meta, "Page", "downloads"),
+                    ty: type_id(&meta, "Download"),
+                    fields: vec![
+                        ("name".into(), Value::text("Withheld download")),
+                        ("url".into(), Value::text("https://private.invalid/file")),
+                    ],
+                },
+                OriginWrite::Insert {
+                    owner: ordinary.clone(),
+                    field: field_id(&meta, "Page", "steps"),
+                    ty: type_id(&meta, "PageStep"),
+                    fields: vec![
+                        ("operation".into(), Value::text("navigate")),
+                        ("device".into(), Value::text("laptop")),
+                        ("at".into(), Value::Int(1)),
+                    ],
+                },
+            ])
+        })
+        .unwrap();
+    ada.commit();
+    (
+        ada,
+        ordinary,
+        private,
+        made[2].clone().unwrap(),
+        made[3].clone().unwrap(),
+    )
+}
+
+#[test]
+fn browser_private_records_stay_out_of_reads_labels_and_search() {
+    use tilolang_tilo::{HostEffect, ReadAsk, search};
+    let (ada, ordinary, private, download, _) = browser_records();
+    let host = &ada.host;
+    let meta = host.package(BROWSER).unwrap().meta;
+    let root = ada.root(BROWSER);
+    let published = |at: &ResourceRef| resource_id(BROWSER, &at.id_string());
+    let program = |request: Json| {
+        host.answer(
+            HostEffect::ReadForProgram {
+                request: request.to_string(),
+            },
+            None,
+        )
+        .map(|out| out.value.unwrap())
+    };
+    // An agent's generic read has already been resolved to Ada's identity.
+    let read = |at: &ResourceRef| host.answer_read(&json!({"item": published(at)}), host.viewer());
+    for (hidden, name) in [(&private, "Page"), (&download, "Download")] {
+        assert!(host.private_page_item(hidden));
+        let mut mistyped = hidden.clone();
+        mistyped.ty.clone_from(&root.ty);
+        assert!(host.private_page_item(&mistyped));
+        assert!(host.store().first_text(hidden).is_none());
+        assert!(host.store().title_value(hidden).is_none());
+        assert!(!host.label_at(hidden).contains("Withheld"));
+        assert!(read(hidden).is_err());
+        assert!(
+            host.read_resource(&ReadAsk::of(Some(&published(hidden))), &|_| true)
+                .is_err()
+        );
+        assert!(host.export_reading(hidden, &|_| true).is_err());
+        assert_eq!(
+            host.read_values(&hidden.id_string()).unwrap(),
+            json!({"missing": true})
+        );
+        assert!(
+            program(json!({"read": "read", "app": BROWSER, "ty": name, "id": hidden.id_string()}))
+                .is_err()
+        );
+        assert!(program(json!({"read": "versions", "app": BROWSER, "ty": hidden.ty, "id": hidden.id_string()})).is_err());
+        assert!(search::index_entries_at(host, &meta, &hidden.id_string()).is_empty());
+    }
+    assert!(!host.private_page_item(&ordinary));
+    assert_eq!(host.label_at(&ordinary), "Ordinary title");
+    assert_eq!(
+        read(&ordinary).unwrap()["fields"]["title"],
+        "Ordinary title"
+    );
+    assert_eq!(
+        items(&read(&root).unwrap()["fields"]["pages"]),
+        [published(&ordinary)]
+    );
+    let typed = host.read_values(&root.id_string()).unwrap();
+    assert_eq!(
+        typed["fields"][field_id(&meta, "Browser", "pages")]["items"],
+        json!([ordinary.item])
+    );
+    let export = host.export_reading(&root, &|_| true).unwrap().to_string();
+    assert!(export.contains("Ordinary title") && !export.contains("Withheld"));
+    let hits = search::whole(host);
+    assert!(hits.iter().any(|entry| entry.title == "Ordinary title"));
+    assert!(hits.iter().all(|entry| !entry.title.contains("Withheld")));
+    let grep = program(json!({"read": "grep", "app": BROWSER, "pattern": "title|Withheld"}))
+        .unwrap()
+        .to_string();
+    assert!(grep.contains("Ordinary title") && !grep.contains("Withheld"));
+    let block = |at: &ResourceRef| {
+        host.answer(
+            HostEffect::RunBlock {
+                source: format!("@browser.Page:{}", at.id_string()),
+            },
+            None,
+        )
+        .map(|answer| answer.value.unwrap().to_string())
+    };
+    assert!(block(&ordinary).unwrap().contains("Ordinary title"));
+    assert!(!block(&private).unwrap_or_default().contains("Withheld"));
+    // A denied program cannot leave the local window under its read scope.
+    assert_eq!(ada.read(&private, "title"), Value::text("Withheld title"));
+    assert_eq!(
+        ada.read(&download, "name"),
+        Value::text("Withheld download")
+    );
+}
+
+#[test]
+fn browser_directory_omits_private_items_but_their_window_keeps_its_verbs() {
+    use std::sync::Arc;
+    use tilolang_tilo::publish::{Planner, Publications};
+    let (ada, ordinary, private, download, _) = browser_records();
+    let host = &ada.host;
+    let published = |at: &ResourceRef| resource_id(BROWSER, &at.id_string());
+    let root = published(&ada.root(BROWSER));
+    let planner: Arc<dyn Planner> = Arc::new(host.handle());
+    let mut publications = Publications::new(host);
+    let trees = publications.own(host, &planner, BROWSER);
+    let browser = trees.iter().find(|tree| tree.id.as_str() == root).unwrap();
+    assert!(
+        browser
+            .children
+            .iter()
+            .any(|child| child.id.as_str() == published(&ordinary))
+    );
+    assert!(
+        !browser
+            .children
+            .iter()
+            .any(|child| child.id.as_str() == published(&private))
+    );
+    let level = publications.level(host, &planner, Some(&root));
+    let (rows, _) = level.page(host, (0, 1000), true, &mut |row| Some(row.action));
+    for verb in ["read", "read_page", "read_page_record", "click_page"] {
+        assert!(
+            rows.iter().any(|action| {
+                action.address.resource == published(&ordinary)
+                    && action.address.action == verb
+                    && action.contract.uses_window_page()
+            }),
+            "the live page owns {verb}"
+        );
+    }
+    assert!(
+        !rows
+            .iter()
+            .any(|action| action.address.resource == published(&private))
+    );
+    assert!(
+        browser
+            .actions
+            .iter()
+            .all(|action| !action.contract.uses_window_page())
+    );
+    assert!(
+        publications
+            .held_level(host, &planner, &published(&private))
+            .is_none()
+    );
+    publications.window();
+    let shown = publications.reached(host, &planner, BROWSER, &[published(&download)]);
+    let page = shown
+        .iter()
+        .flat_map(|tree| &tree.children)
+        .find(|child| child.id.as_str() == published(&private))
+        .unwrap();
+    assert!(!page.actions.is_empty() && !page.label.contains("Withheld"));
+    assert!(page.children.iter().any(
+        |child| child.id.as_str() == published(&download) && !child.label.contains("Withheld")
+    ));
+}
+
+#[test]
+fn browser_page_modes_and_recorded_steps_reject_generic_edits() {
+    use tilolang_tilo::publish::edit_action;
+    use tilolang_tilo::surface::package_surfaces;
+    let (ada, ordinary, private, _, step) = browser_records();
+    let host = &ada.host;
+    let meta = host.package(BROWSER).unwrap().meta;
+    let edit = |target: &ResourceRef, field: &str, value: Json| {
+        edit_action(
+            host.store(),
+            &meta,
+            &target.ty,
+            &target.id_string(),
+            field,
+            &value,
+            Some(host.viewer()),
+        )
+    };
+    for (target, ty, name, value) in [
+        (&private, "Page", "private_window", json!(false)),
+        (&ordinary, "Page", "visitor", json!(true)),
+        (&ordinary, "Page", "private_window", json!(true)),
+        (&step, "PageStep", "device", json!("other")),
+        (&step, "PageStep", "operation", json!("write")),
+        (&step, "PageStep", "ok", json!(false)),
+        (&step, "PageStep", "secret", json!(false)),
+        (&step, "PageStep", "actor", Json::Null),
+    ] {
+        assert!(edit(target, name, value.clone()).is_err());
+        assert!(edit(target, &field_id(&meta, ty, name), value).is_err());
+    }
+    assert!(edit(&private, "title", json!("replacement")).is_err());
+    assert_eq!(ada.read(&private, "private_window"), Value::Bool(true));
+    assert_eq!(ada.read(&ordinary, "visitor"), Value::Bool(false));
+    assert_eq!(ada.read(&step, "device"), Value::text("laptop"));
+    assert_eq!(ada.read(&step, "operation"), Value::text("navigate"));
+    edit(&ordinary, "paused", json!(true)).unwrap();
+    assert_eq!(ada.read(&ordinary, "paused"), Value::Bool(true));
+    let surfaces = package_surfaces(&meta, &tilolang_runtime::SourceWords);
+    let of = |name: &str| {
+        surfaces
+            .iter()
+            .find(|surface| surface.kind == meta.kind_of(name))
+            .unwrap()
+    };
+    assert!(
+        !of("PageStep")
+            .verbs
+            .iter()
+            .any(|v| tilolang_tilo::publish::is_direct_edit(&v.id))
+    );
+    let flags = of("Page")
+        .verbs
+        .iter()
+        .find(|v| v.id == "edit-flag")
+        .unwrap();
+    let names = flags.params[0].schema["enum"].as_array().unwrap();
+    assert!(names.contains(&json!("paused")));
+    assert!(!names.contains(&json!("private_window")) && !names.contains(&json!("visitor")));
+}
+
 fn call(replica: &Replica, who: &str, action: ActionRef) -> Value {
     match replica
         .host

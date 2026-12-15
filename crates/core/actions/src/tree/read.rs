@@ -142,6 +142,10 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 resolved.path
             )));
         };
+        let pinned = parsed.segments.first().is_some_and(|app| app.pin.is_some());
+        let (provider, reader) = self
+            .for_window(&resolved.app_id, provider, reader, pinned)
+            .await?;
         let value = (host.run)(provider, reader.address.clone(), arguments).await?;
         if value.pointer("/update/state").and_then(Value::as_str) == Some("failed") {
             return Ok(Reading::Failed(value));

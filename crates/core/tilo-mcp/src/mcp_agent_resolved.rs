@@ -83,7 +83,9 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let value = self
             .invoke_at(&known, arguments, invocation, wait_ms)
             .await?;
-        {
+        // The directory can outlive a page's engine. Resolve its live offer before each
+        // call so a stale window can neither be reused nor lead to a second invocation.
+        if !known.descriptor.contract.uses_window_page() {
             let mut kept = self.resolved_paths.lock_recover();
             if kept.len() >= RESOLVED_PATHS {
                 kept.clear();

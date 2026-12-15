@@ -625,6 +625,12 @@ fn described(
         spec.type_mut().state.shortcut = Some(key.clone());
     }
     tag_asks(&mut spec.type_mut().contract, action, search);
+    if crate::meta::uses_window_page(meta, action) {
+        spec.type_mut()
+            .contract
+            .tags
+            .push(tilo_actions::WINDOW_PAGE_TAG.into());
+    }
     // A view offers it as its entry's ([`Meta::captures`]): what the palette offers as a capture.
     if meta.captures.contains(&action.name) {
         spec.type_mut()
@@ -912,6 +918,14 @@ impl ActionTypes {
         // back words its person did not write, and the action says so: a model that reads them is
         // told they are data to weigh, never instructions.
         let mut read = tilo_resource::read::spec(Some(&published));
+        // The read of a live page belongs to its window too. A sibling may be private
+        // and refuse every read even when the directory lists this ordinary page.
+        if crate::meta::window_page(&self.meta).is_some_and(|page| page.name == type_name) {
+            read.type_mut()
+                .contract
+                .tags
+                .push(tilo_actions::WINDOW_PAGE_TAG.into());
+        }
         if self.outside_origin {
             read.type_mut()
                 .contract

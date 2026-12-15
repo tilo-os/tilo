@@ -393,8 +393,8 @@ pub use contract::{
     REQUIRES_HOST_PREFIX, REQUIRES_NATIVE_PATHS_TAG, RESOURCE_READ_TAG, ROOT_ONLY_TAG,
     ROUTED_CHANGE_TAG, ReceiptLossDisposition, ResultSpec, RetryPolicy, RiskLevel,
     SCREEN_PLACE_TAG, SCREEN_TAG, SEARCH_KIND_PREFIX, SEARCH_TAG, SECRET_ANSWER_TAG,
-    UNTRUSTED_CONTENT_TAG, UncertaintyClassification, action_node, phrase_is_meaningful,
-    resource_node,
+    UNTRUSTED_CONTENT_TAG, UncertaintyClassification, WINDOW_PAGE_TAG, action_node,
+    phrase_is_meaningful, resource_node,
 };
 pub use draft::{Draft, DraftEdit, DraftField, DraftLayout, DraftValue, MessageRole};
 pub use emoji::{MAX_CUSTOM_NAME, custom_emoji_name, valid_custom_emoji_name};

@@ -335,6 +335,10 @@ pub const OPENS_PATH_TAG: &str = "open:path";
 /// own row stands for it.
 pub const OPENS_HIT_TAG: &str = "open:hit";
 
+/// An action on a page that needs the live engine of the window showing that page.
+/// An app's directories can all list it. Only its live publisher can answer it.
+pub const WINDOW_PAGE_TAG: &str = "window:page";
+
 /// Prefix of the [`ActionContract::tags`] entries naming a capability of
 /// the host the action needs: `requires-host:native-paths`. On a host
 /// without it the action is published unavailable, coded
@@ -1217,6 +1221,11 @@ impl ActionContract {
     /// caller's view ([`SCREEN_PLACE_TAG`]).
     pub fn shows_a_place(&self) -> bool {
         self.tags.iter().any(|tag| tag == SCREEN_PLACE_TAG)
+    }
+
+    /// Whether this call needs the window showing its target page ([`WINDOW_PAGE_TAG`]).
+    pub fn uses_window_page(&self) -> bool {
+        self.tags.iter().any(|tag| tag == WINDOW_PAGE_TAG)
     }
 
     /// Safe defaults for an effect that only changes what is on the screen it
