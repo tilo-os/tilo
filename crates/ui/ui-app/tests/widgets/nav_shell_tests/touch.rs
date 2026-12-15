@@ -132,3 +132,68 @@ tilo_test_env::scenario! {
     }
 
 }
+
+#[test]
+fn reading_taps_and_holds_reach_the_page_while_the_controls_are_hidden() {
+    use tilo_rich_edit::{Reading, ReadingProps};
+    use tilo_ui_base::component::{Described, Event, Fired, Intent, Value};
+    use tilo_ui_graph::rich::{Block, RichText};
+
+    let events = tilo_ui_base::Intents::<Fired>::default();
+    let reader = Reading::from_props(
+        "page",
+        ReadingProps {
+            value: Some(RichText {
+                blocks: vec![Block {
+                    kind: "paragraph".to_owned(),
+                    text: "Lighthouse".to_owned(),
+                    ..Block::default()
+                }],
+                ..RichText::default()
+            }),
+            paper: Some("#f5ead6".to_owned()),
+            immersive: true,
+            flush: true,
+            selected: Event::View(Intent::new(&events, "page", "selected")),
+            boundary: Event::View(Intent::new(&events, "page", "boundary")),
+            ..ReadingProps::default()
+        },
+    );
+    let shell = NavShell::new()
+        .content_kind(ContentKind::Reading)
+        .content_header("Chapter", vec![])
+        .content(Box::new(reader));
+    let mut h = harness(shell, 390, 600, Theme::light().with_reduce_motion(true));
+    settle(&mut h, 390, 600);
+    let (page, word) = {
+        let shell = h.root::<NavShell>();
+        let surface = shell.test_part(Part::Body(Column::Content)).unwrap();
+        let text = surface.accessibility().unwrap();
+        (
+            surface.get_rect(),
+            text.children[0].bounds.unwrap().to_rect().center(),
+        )
+    };
+    let centre = page.center();
+    assert!(h.root::<NavShell>().next_wake_deadline().is_some());
+    h.tap_at(centre.x, centre.y);
+    assert!(h.root::<NavShell>().next_wake_deadline().is_none());
+    assert!(events.take().is_empty());
+    h.tap_at(word.x, word.y);
+    let turn = events.take();
+    assert_eq!(turn.len(), 1);
+    assert_eq!(turn[0].event, "boundary");
+    assert_eq!(turn[0].value, Some(Value::Int(-1)));
+    assert!(h.root::<NavShell>().next_wake_deadline().is_none());
+    h.touch_hold_at(word.x, word.y);
+    let selection = events.take();
+    assert_eq!(selection.len(), 1);
+    assert_eq!(selection[0].event, "selected");
+    h.right_click_at(word.x, word.y);
+    let secondary = events.take();
+    assert_eq!(secondary.len(), 1);
+    assert_eq!(secondary[0].event, "selected");
+    h.tap_at(centre.x, centre.y);
+    assert!(h.root::<NavShell>().next_wake_deadline().is_some());
+    assert!(events.take().is_empty());
+}

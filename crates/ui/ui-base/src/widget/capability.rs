@@ -27,6 +27,12 @@ use super::Widget;
 pub trait ReadingSurface: Widget {
     /// The page bounds and paper while the reader allows distraction-free reading.
     fn reading_surface(&self) -> Option<(vello::kurbo::Rect, vello::peniko::Color)>;
+
+    /// A completed tap asks the shell to toggle the controls. The surface owns
+    /// gesture recognition so a drag across the centre cannot toggle them.
+    fn take_reading_toggle(&self) -> bool {
+        false
+    }
 }
 
 /// A control that can stand in a narrower form than its natural width — a strip of choices that

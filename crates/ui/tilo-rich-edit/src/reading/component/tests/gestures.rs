@@ -149,3 +149,66 @@ fn a_release_from_outside_and_a_lost_press_do_not_turn_pages() {
     dispatch(&mut book, &mouse_release());
     assert_eq!(book.page, 1);
 }
+
+#[test]
+fn the_same_word_can_be_tapped_held_or_dragged() {
+    use TouchPhase::{Cancelled, Ended, Started};
+    use tilo_ui_base::widget::capability::ReadingSurface;
+
+    let (mut book, queue) = reader(&long_text(), None);
+    book.selected = Event::View(Intent::new(&queue, "r", "selected"));
+    book.immersive = true;
+    book.paper = Some(Color::WHITE);
+    lay_out(&mut book, 390.0, 600.0).unwrap();
+    let _ = queue.take();
+    let word = |book: &Reading, fraction: f64| {
+        let laid = book.laid.as_ref().unwrap();
+        let window = book.windows(laid).next().unwrap();
+        let x = book.rect.x0 + book.rect.width() * fraction;
+        window
+            .runs(&laid.layout.blocks[0])
+            .map(|(_, rect)| rect.center())
+            .find(|at| (at.x - x).abs() < 24.0)
+            .expect("a word in the chosen part of the page")
+    };
+    let mut hand = TouchPointerEmulator::default();
+    let middle = word(&book, 0.5);
+    finger(&mut book, &mut hand, Started, middle);
+    finger(&mut book, &mut hand, Ended, middle);
+    assert!(book.take_reading_toggle());
+    assert!(!book.take_reading_toggle());
+    assert!(queue.take().is_empty());
+
+    for phase in [Cancelled, Ended] {
+        finger(&mut book, &mut hand, Started, middle);
+        let (device, events) = hand.poll(hand.long_press_deadline().unwrap()).unwrap();
+        for event in events {
+            dispatch(&mut book, &event.window_event(device));
+        }
+        assert_eq!(book.drawn.len(), 1);
+        assert!(queue.take().is_empty());
+        finger(&mut book, &mut hand, phase, middle);
+        assert!(book.drawn.is_empty());
+        assert!(!book.take_reading_toggle());
+        let events = queue.take();
+        if phase == Cancelled {
+            assert!(events.is_empty());
+        } else {
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].event, "selected");
+        }
+    }
+
+    let right = word(&book, 0.8);
+    dispatch(&mut book, &cursor_moved(middle.x, middle.y));
+    dispatch(&mut book, &mouse_press());
+    assert!(book.drawn.is_empty());
+    dispatch(&mut book, &cursor_moved(right.x, right.y));
+    dispatch(&mut book, &mouse_release());
+    assert_eq!(queue.take()[0].event, "selected");
+    assert!(!book.take_reading_toggle());
+    finger(&mut book, &mut hand, Started, right);
+    finger(&mut book, &mut hand, Ended, right);
+    assert_eq!(book.page, 1);
+    assert_eq!(queue.take()[0].event, "turned");
+}

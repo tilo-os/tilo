@@ -16,8 +16,10 @@ use tilo_ui_base::{text_render::FontChoice, text_render::TextRenderer};
 use tilo_ui_base::{widget::TaffyTreeExt as _, widget::Widget};
 use ui::ColorCompat as _;
 
+mod pointer;
 mod swipe;
 mod visible;
+use pointer::Press;
 use swipe::Gesture;
 
 use super::from_rich;
@@ -173,6 +175,7 @@ pub struct Reading {
     anchor: Option<(usize, usize)>,
     reflow: bool,
     pressed: Option<Press>,
+    toggle_controls: std::cell::Cell<bool>,
     /// The passage selected now, a band for each block it crosses.
     drawn: Vec<Band>,
     /// The direction a page turn waits to start at, `0` for none: a motion starts where the theme
@@ -181,12 +184,6 @@ pub struct Reading {
     turn: Option<Turn>,
     cursor: vello::kurbo::Point,
     dirty: bool,
-}
-
-#[derive(Clone, Copy)]
-enum Press {
-    Page,
-    Word(Band),
 }
 
 /// A laid-out text, keyed by what it was set from.
@@ -344,8 +341,7 @@ impl Reading {
             return;
         }
         self.end_preview();
-        self.pressed = None;
-        self.drawn.clear();
+        self.cancel_press();
         let blocks = self
             .text
             .as_ref()
@@ -623,34 +619,6 @@ impl Reading {
                 .fire(Some(Value::Int(i64::try_from(count).unwrap_or(i64::MAX))));
         }
         true
-    }
-
-    fn release_press(&mut self) -> bool {
-        match self.pressed.take() {
-            None => false,
-            Some(Press::Page) => {
-                if self.mode == ReadingMode::Continuous || !self.rect.contains(self.cursor) {
-                    return false;
-                }
-                let third = self.rect.x0 + self.rect.width() / 3.0;
-                self.advance(if self.cursor.x < third { -1.0 } else { 1.0 })
-            }
-            Some(Press::Word(_)) => {
-                let passage = std::mem::take(&mut self.drawn);
-                self.dirty = true;
-                if !self.selected.is_none() {
-                    let ranges = passage
-                        .into_iter()
-                        .flat_map(|band| {
-                            [band.block, band.start, band.end]
-                                .map(|n| Value::Int(i64::try_from(n).unwrap_or(0)))
-                        })
-                        .collect();
-                    self.selected.fire(Some(Value::List(ranges)));
-                }
-                true
-            }
-        }
     }
 
     /// The word under `point`, as a band: presses and drags select whole words.
@@ -1079,6 +1047,7 @@ impl Described for Reading {
             anchor: None,
             reflow: false,
             pressed: None,
+            toggle_controls: std::cell::Cell::new(false),
             drawn: Vec::new(),
             pending_turn: 0.0,
             turn: None,
@@ -1196,6 +1165,9 @@ impl Described for Reading {
         self.bookmarked = bookmarked;
         self.flush = flush;
         self.immersive = immersive;
+        if !immersive {
+            self.toggle_controls.set(false);
+        }
         self.animate_turns = animate_turns.unwrap_or(true);
         if !self.animate_turns && self.turn.take().is_some() {
             self.pending_turn = 0.0;
@@ -1254,8 +1226,7 @@ impl Described for Reading {
         }
         if changed.is_some() {
             self.reported = None;
-            self.pressed = None;
-            self.drawn.clear();
+            self.cancel_press();
             self.focused = None;
             self.shown_reveal = None;
         }
@@ -1269,6 +1240,10 @@ impl Described for Reading {
 impl tilo_ui_base::widget::capability::ReadingSurface for Reading {
     fn reading_surface(&self) -> Option<(Rect, Color)> {
         self.immersive.then_some((self.rect, self.paper?))
+    }
+
+    fn take_reading_toggle(&self) -> bool {
+        self.toggle_controls.take()
     }
 }
 
@@ -1392,10 +1367,14 @@ impl Widget for Reading {
         self.rect
     }
 
+    fn wants_pointer_capture(&self) -> bool {
+        self.pressed.is_some()
+    }
+
     fn touch_claim(&self, point: vello::kurbo::Point) -> tilo_ui_base::interaction::TouchClaim {
         use tilo_ui_base::interaction::TouchClaim;
         if !self.selected.is_none() && self.word_at(point).is_some() {
-            TouchClaim::HoldDrag
+            TouchClaim::HoldSelect
         } else {
             TouchClaim::Pointer
         }
@@ -1416,6 +1395,7 @@ impl Widget for Reading {
                 if !PAGE_TURN_KEYS.contains(key) {
                     return;
                 }
+                self.cancel_press();
                 self.cancel_gesture();
                 let back = matches!(
                     key,
@@ -1425,48 +1405,26 @@ impl Widget for Reading {
                 *ctx.handled = self.advance(if back { -step } else { step });
             }
             WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = ctx.logical(position);
-                if let Some(Press::Word(anchor)) = self.pressed
-                    && let Some(to) = self.word_at(self.cursor)
-                {
-                    let passage = self.passage(anchor, to);
-                    if self.drawn != passage {
-                        self.drawn = passage;
-                        self.dirty = true;
-                    }
-                }
+                self.move_press(ctx.logical(position));
             }
             WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
+                state,
+                button: button @ (MouseButton::Left | MouseButton::Right),
                 ..
             } => {
-                let point = self.cursor;
-                if !self.rect.contains(point) {
-                    return;
-                }
-                self.cancel_gesture();
-                let word = self.word_at(point);
-                self.pressed = Some(word.map_or(Press::Page, Press::Word));
-                self.drawn = word.into_iter().collect();
-                self.dirty = true;
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Released,
-                button: MouseButton::Left,
-                ..
-            } => {
-                *ctx.handled |= self.release_press();
+                *ctx.handled |= match state {
+                    ElementState::Pressed => self.begin_press(*button),
+                    ElementState::Released => self.release_press(*button),
+                };
             }
             WindowEvent::Focused(false) => {
                 self.cancel_gesture();
-                self.pressed = None;
-                self.drawn.clear();
-                self.dirty = true;
+                self.cancel_press();
             }
             WindowEvent::MouseWheel { delta, phase, .. }
                 if self.rect.contains(self.cursor) || !matches!(self.gesture, Gesture::Idle) =>
             {
+                self.cancel_press();
                 *ctx.handled = self.wheel(delta, *phase, ctx.scale_factor);
             }
             _ => {}

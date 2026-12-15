@@ -31,9 +31,10 @@ impl Default for ReadingControls {
     }
 }
 
-fn surface(widget: &dyn Widget) -> Option<(Rect, Color)> {
+fn surface(widget: &dyn Widget) -> Option<(Rect, Color, bool)> {
     if let Some(reader) = capability::<dyn ReadingSurface>(widget) {
-        return reader.reading_surface();
+        let (page, paper) = reader.reading_surface()?;
+        return Some((page, paper, reader.take_reading_toggle()));
     }
     let mut found = None;
     widget.for_each_child(&mut |child| {
@@ -50,20 +51,17 @@ impl NavShell {
             && self.geometry.open_drawer().is_none()
             && self.modal_capture().is_none()
             && self.notice.get().is_none();
-        let Some((page, paper)) = reading
+        let Some((page, paper, toggle)) = reading
             .then(|| surface(self.content.as_ref()))
             .flatten()
-            .filter(|(page, _)| page.area() > 0.0 && self.rect.contains(page.center()))
+            .filter(|(page, _, _)| page.area() > 0.0 && self.rect.contains(page.center()))
         else {
             self.reading = ReadingControls::default();
             return;
         };
         let now = frame_now();
-        let controls = &mut self.reading;
-        if controls.page.replace(page).is_none() {
-            controls.deadline = Some(now + DELAY);
-        }
-        let opacity = super::unit_f32(controls.hidden.progress(now));
+        self.reading_page(page, toggle, now);
+        let opacity = super::unit_f32(self.reading.hidden.progress(now));
         if opacity <= 0.0 {
             return;
         }
@@ -89,6 +87,15 @@ impl NavShell {
             None,
             &path,
         );
+    }
+
+    fn reading_page(&mut self, page: Rect, toggle: bool, now: Instant) {
+        if self.reading.page.replace(page).is_none() {
+            self.reading.deadline = Some(now + DELAY);
+        }
+        if toggle {
+            self.reading_controls(!self.reading.hidden.is_open(), now);
+        }
     }
 
     fn reading_controls(&mut self, hidden: bool, now: Instant) {
@@ -122,7 +129,9 @@ impl NavShell {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = Point::new(position.x / scale, position.y / scale);
-                let over = !page.inset(-8.0).contains(p);
+                // Touch emulation moves the pointer out of the window after a
+                // tap. Only an actual control area can keep the bars visible.
+                let over = self.rect.contains(p) && !page.contains(p);
                 if over || self.reading.hovering {
                     self.reading.hovering = over;
                     self.reading_controls(false, now);
@@ -157,8 +166,7 @@ impl NavShell {
                     return std::mem::take(&mut self.reading.revealing);
                 }
                 let outside = !page.contains(self.last_cursor);
-                let middle = (self.last_cursor.x - page.center().x).abs() < page.width() / 6.0;
-                if self.reading.hidden.is_open() && (outside || middle) {
+                if self.reading.hidden.is_open() && outside {
                     self.reading.revealing = true;
                     self.reading_controls(false, now);
                     return true;
@@ -203,7 +211,9 @@ mod tests {
     #[test]
     fn reading_keeps_the_controls_away_until_the_person_asks_for_them() {
         let mut shell = NavShell::new();
-        shell.reading.page = Some(Rect::new(0.0, 56.0, 360.0, 536.0));
+        shell.rect = Rect::new(0.0, 0.0, 360.0, 600.0);
+        let page = Rect::new(0.0, 56.0, 360.0, 536.0);
+        shell.reading_page(page, false, tilo_clock::time::now());
         shell.reading_input(&cursor_moved(140.0, 30.0), 1.0);
         assert!(shell.next_wake_deadline().is_none());
         shell.reading_input(&cursor_moved(180.0, 190.0), 1.0);
@@ -216,9 +226,19 @@ mod tests {
         shell.reading_input(&named_key(NamedKey::PageDown), 1.0);
         assert!(shell.reading.hidden.is_open());
         shell.last_cursor = Point::new(180.0, 190.0);
-        assert!(shell.reading_input(&mouse_press(), 1.0));
-        assert!(shell.reading_input(&mouse_release(), 1.0));
+        // The reader takes the press even when controls are hidden. It can
+        // still turn into a selection until the person lifts their finger.
+        assert!(!shell.reading_input(&mouse_press(), 1.0));
+        assert!(!shell.reading_input(&mouse_release(), 1.0));
+        assert!(shell.reading.hidden.is_open());
+        shell.reading_page(page, true, due);
         assert!(!shell.reading.hidden.is_open());
+        shell.reading_page(page, true, due);
+        shell.reading_input(&cursor_moved(-1.0, -1.0), 1.0);
+        assert!(shell.reading.hidden.is_open());
+        assert!(shell.next_wake_deadline().is_none());
+        shell.reading_page(page, true, due);
+        shell.reading_input(&cursor_moved(-1.0, -1.0), 1.0);
         let next = shell.next_wake_deadline().unwrap();
         assert!(shell.serve_deadline(next));
         shell.reading_input(&named_key(NamedKey::Tab), 1.0);

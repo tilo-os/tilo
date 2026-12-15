@@ -453,6 +453,9 @@ pub enum TouchClaim {
     /// for [`Self::Pointer`], but a still hold lifts the item, a left press where the finger rests, and
     /// a drag after it moves the item.
     HoldDrag,
+    /// A hold selects text and a drag extends it. Keep the secondary button down until
+    /// lift so a still hold selects one word and a cancelled contact commits nothing.
+    HoldSelect,
     /// A sideways drag moves something (a switch's knob, a selection across a field's text) while a
     /// column of such things still scrolls: the contact's direction is read once, as it passes the
     /// tap's slop.
@@ -522,9 +525,7 @@ struct ActiveTouch {
     started_at: crate::time::Instant,
     scrolling: bool,
     long_pressed: bool,
-    drag: bool,
-    across: bool,
-    hold_drag: bool,
+    claim: TouchClaim,
     lifted: bool,
 }
 
@@ -626,9 +627,7 @@ impl TouchPointerEmulator {
                 started_at: crate::time::now(),
                 scrolling: false,
                 long_pressed: false,
-                drag: claim == TouchClaim::Drag,
-                across: claim == TouchClaim::DragAcross,
-                hold_drag: claim == TouchClaim::HoldDrag,
+                claim,
                 lifted: false,
             });
             return Vec::new();
@@ -637,20 +636,8 @@ impl TouchPointerEmulator {
             scale: 1.0,
             ..MultiTouch::default()
         });
-        if first.long_pressed {
-            Vec::new()
-        } else if first.lifted || (first.scrolling && first.drag) {
-            // A drag in progress ends where the finger is, as a lifted
-            // button would.
-            Self::drag_end(first.last)
-        } else if first.scrolling {
-            vec![TouchPointerEvent::Scroll {
-                delta: winit::dpi::PhysicalPosition::new(0.0, 0.0),
-                phase: winit::event::TouchPhase::Cancelled,
-            }]
-        } else {
-            vec![TouchPointerEvent::Move(Self::CANCEL_POINT)]
-        }
+        // A second finger cancels the outstanding single-finger gesture.
+        Self::finish_contact(first, None)
     }
 
     fn multi_touch(
@@ -746,9 +733,13 @@ impl TouchPointerEmulator {
                 }
                 // Past the slop, a contact that drags only across goes the
                 // way it heads: across, a drag; otherwise a scroll.
-                let active = if active.across && !active.scrolling {
+                let active = if active.claim == TouchClaim::DragAcross && !active.scrolling {
                     ActiveTouch {
-                        drag: total_x.abs() > total_y.abs(),
+                        claim: if total_x.abs() > total_y.abs() {
+                            TouchClaim::Drag
+                        } else {
+                            TouchClaim::Pointer
+                        },
                         ..active
                     }
                 } else {
@@ -761,7 +752,7 @@ impl TouchPointerEmulator {
                         ..active
                     });
                     vec![TouchPointerEvent::Move(touch.location)]
-                } else if active.drag {
+                } else if active.claim == TouchClaim::Drag {
                     use winit::event::MouseButton;
                     self.active = Some(ActiveTouch {
                         last: touch.location,
@@ -796,53 +787,67 @@ impl TouchPointerEmulator {
                     ]
                 }
             }
-            TouchPhase::Ended => {
+            TouchPhase::Ended | TouchPhase::Cancelled => {
                 self.active = None;
-                if active.long_pressed {
-                    Vec::new()
-                } else if active.lifted && !active.scrolling {
-                    Self::put_back(touch.location)
-                } else if active.lifted || (active.scrolling && active.drag) {
-                    Self::drag_end(touch.location)
-                } else if active.scrolling {
-                    vec![TouchPointerEvent::Scroll {
-                        delta: winit::dpi::PhysicalPosition::new(0.0, 0.0),
-                        phase: TouchPhase::Ended,
-                    }]
-                } else {
-                    use winit::event::MouseButton;
-                    vec![
-                        TouchPointerEvent::Move(touch.location),
-                        TouchPointerEvent::Press(MouseButton::Left),
-                        TouchPointerEvent::Release(MouseButton::Left),
-                        TouchPointerEvent::Move(Self::CANCEL_POINT),
-                    ]
-                }
-            }
-            TouchPhase::Cancelled => {
-                self.active = None;
-                if active.long_pressed {
-                    Vec::new()
-                } else if active.lifted || (active.scrolling && active.drag) {
-                    Self::drag_end(active.last)
-                } else if active.scrolling {
-                    vec![TouchPointerEvent::Scroll {
-                        delta: winit::dpi::PhysicalPosition::new(0.0, 0.0),
-                        phase: TouchPhase::Cancelled,
-                    }]
-                } else {
-                    vec![TouchPointerEvent::Move(Self::CANCEL_POINT)]
-                }
+                Self::finish_contact(
+                    active,
+                    (touch.phase == TouchPhase::Ended).then_some(touch.location),
+                )
             }
         }
     }
 
-    fn drag_end(at: winit::dpi::PhysicalPosition<f64>) -> Vec<TouchPointerEvent> {
-        vec![
-            TouchPointerEvent::Move(at),
-            TouchPointerEvent::Release(winit::event::MouseButton::Left),
-            TouchPointerEvent::Move(Self::CANCEL_POINT),
-        ]
+    /// Balance the press or scroll that actually started. A cancelled selection
+    /// releases outside its target, while an item already being moved stays put.
+    fn finish_contact(
+        active: ActiveTouch,
+        lift: Option<winit::dpi::PhysicalPosition<f64>>,
+    ) -> Vec<TouchPointerEvent> {
+        use TouchPointerEvent::{Move, Press, Release, Scroll};
+        use winit::event::{MouseButton, TouchPhase};
+        if active.long_pressed {
+            return Vec::new();
+        }
+        if active.lifted && active.claim == TouchClaim::HoldSelect {
+            return vec![
+                Move(lift.unwrap_or(Self::CANCEL_POINT)),
+                Release(MouseButton::Right),
+                Move(Self::CANCEL_POINT),
+            ];
+        }
+        if active.lifted
+            && !active.scrolling
+            && let Some(at) = lift
+        {
+            return Self::put_back(at);
+        }
+        if active.lifted || (active.scrolling && active.claim == TouchClaim::Drag) {
+            return vec![
+                Move(lift.unwrap_or(active.last)),
+                Release(MouseButton::Left),
+                Move(Self::CANCEL_POINT),
+            ];
+        }
+        if active.scrolling {
+            return vec![Scroll {
+                delta: winit::dpi::PhysicalPosition::new(0.0, 0.0),
+                phase: if lift.is_some() {
+                    TouchPhase::Ended
+                } else {
+                    TouchPhase::Cancelled
+                },
+            }];
+        }
+        if let Some(at) = lift {
+            vec![
+                Move(at),
+                Press(MouseButton::Left),
+                Release(MouseButton::Left),
+                Move(Self::CANCEL_POINT),
+            ]
+        } else {
+            vec![Move(Self::CANCEL_POINT)]
+        }
     }
 
     /// An item a hold picked up, put down where it was: the hold is the secondary click there, made
@@ -865,7 +870,8 @@ impl TouchPointerEmulator {
         self.raw.is_empty()
             && self.multi.is_none()
             && self.active.is_none_or(|active| {
-                active.long_pressed || (active.scrolling && !active.drag && !active.lifted)
+                active.long_pressed
+                    || (active.scrolling && active.claim != TouchClaim::Drag && !active.lifted)
             })
     }
 
@@ -878,7 +884,7 @@ impl TouchPointerEmulator {
 
     /// Fire a long press whose deadline has passed: a secondary click where the finger rests, after
     /// which the finger's lift does nothing; or, where a held item can be moved, the left press that
-    /// picks it up.
+    /// picks it up. Text selection holds the secondary button until lift.
     pub fn poll(
         &mut self,
         now: crate::time::Instant,
@@ -890,13 +896,18 @@ impl TouchPointerEmulator {
         }
         let active = self.active.as_mut()?;
         let at = active.last;
-        if active.hold_drag {
+        let held = match active.claim {
+            TouchClaim::HoldDrag => Some(MouseButton::Left),
+            TouchClaim::HoldSelect => Some(MouseButton::Right),
+            _ => None,
+        };
+        if let Some(button) = held {
             active.lifted = true;
             return Some((
                 self.device_id?,
                 vec![
                     TouchPointerEvent::Move(at),
-                    TouchPointerEvent::Press(MouseButton::Left),
+                    TouchPointerEvent::Press(button),
                 ],
             ));
         }
