@@ -278,3 +278,35 @@ fn a_chapter_keeps_its_own_marks_until_it_leaves_the_screen() {
     assert!(before != render(&mut book), "the new chapter arrives");
     assert!(!book.needs_animation_frame());
 }
+
+#[test]
+fn dragging_past_both_ends_of_a_short_line_selects_every_word_in_either_direction() {
+    let (mut book, queue) = reader("Café by the sea", None);
+    book.paper = Some(Color::WHITE);
+    book.selected = Event::View(Intent::new(&queue, "r", "selected"));
+    lay_out(&mut book, 480.0, 320.0).unwrap();
+    let _ = queue.take();
+    let line = book.synthetic_accessibility_rect(&[0]).unwrap();
+    let y = line.center().y;
+    for (start, end) in [
+        (line.x0 - 4.0, line.x1 + 40.0),
+        (line.x1 + 4.0, line.x0 - 14.0),
+    ] {
+        assert!(book.word_at(Point::new(start, y)).is_none());
+        dispatch(&mut book, &cursor_moved(start, y));
+        dispatch(&mut book, &mouse_press());
+        dispatch(&mut book, &cursor_moved(end, y));
+        dispatch(&mut book, &mouse_release());
+        let events = queue.take();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event, "selected");
+        assert_eq!(
+            events[0].value,
+            Some(Value::List(vec![
+                Value::Int(0),
+                Value::Int(0),
+                Value::Int(15)
+            ]))
+        );
+    }
+}

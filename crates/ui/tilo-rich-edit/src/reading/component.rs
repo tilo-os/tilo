@@ -144,6 +144,7 @@ struct Band {
 }
 
 pub struct Reading {
+    key: String,
     sample: bool,
     text: Option<tilo_ui_graph::rich::RichText>,
     style: ReadingStyle,
@@ -686,20 +687,42 @@ impl Reading {
 
     /// The word under `point`, as a band: presses and drags select whole words.
     fn word_at(&self, point: vello::kurbo::Point) -> Option<Band> {
+        self.line_word(point, 0.0)
+    }
+
+    /// Snap horizontally only. A drag across the space between paragraphs
+    /// keeps its last endpoint until it reaches another line of text.
+    fn line_word(&self, point: vello::kurbo::Point, reach: f64) -> Option<Band> {
         let laid = self.laid.as_ref()?;
-        let window = self
-            .windows(laid)
-            .find(|window| window.rect.contains(point))?;
-        let (b, chars) = window.blocks(&laid.layout).iter().find_map(|block| {
-            window
-                .runs(block)
-                .find(|(_, rect)| rect.contains(point))
-                .map(|(run, _)| (block, run.char_start))
-        })?;
-        let text = &b.text;
-        let mut from = chars.min(text.chars().count());
+        let mut nearest = None;
+        let mut distance = f64::INFINITY;
+        // The gutter divides a spread. Never reach across it to a word
+        // on the other page when the nearer page ends in a short line.
+        let right = self.mode == ReadingMode::TwoUp && point.x >= self.rect.center().x;
+        let window = self.windows(laid).nth(usize::from(right))?;
+        for block in window.blocks(&laid.layout) {
+            for (run, rect) in window.runs(block) {
+                if !(rect.y0..rect.y1).contains(&point.y) {
+                    continue;
+                }
+                if rect.contains(point) {
+                    return Self::whole_word(block, run.char_start);
+                }
+                let dx = (point.x - point.x.clamp(rect.x0, rect.x1)).abs();
+                if reach > 0.0 && dx <= reach && dx < distance {
+                    nearest = Some((block, run.char_start));
+                    distance = dx;
+                }
+            }
+        }
+        let (block, chars) = nearest?;
+        Self::whole_word(block, chars)
+    }
+
+    fn whole_word(b: &LaidBlock, chars: usize) -> Option<Band> {
+        let chars_of: Vec<char> = b.text.chars().collect();
+        let mut from = chars.min(chars_of.len());
         let mut to = from;
-        let chars_of: Vec<char> = text.chars().collect();
         while from > 0 && chars_of.get(from - 1).is_some_and(|c| !c.is_whitespace()) {
             from -= 1;
         }
@@ -1046,8 +1069,9 @@ impl Reading {
 impl Described for Reading {
     type Props = ReadingProps;
 
-    fn from_props(_key: &str, props: ReadingProps) -> Self {
+    fn from_props(key: &str, props: ReadingProps) -> Self {
         let mut reading = Self {
+            key: key.to_owned(),
             sample: props.sample.is_some(),
             text: None,
             style: ReadingStyle::default(),
@@ -1526,6 +1550,19 @@ impl Widget for Reading {
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         let laid = self.laid.as_ref()?;
         Some(self.document(laid))
+    }
+
+    fn perform_action(
+        &mut self,
+        action: &tilo_ui_base::a11y::Action,
+        key_path: &[u64],
+        _state: &mut tilo_ui_base::widget::Edits<'_>,
+        _path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        let (tilo_ui_base::a11y::Action::ShowContextMenu, [key]) = (action, key_path) else {
+            return false;
+        };
+        self.select_fragment(*key)
     }
 
     /// Where each block the page shows stands, in the window: what a caller presses to mark a

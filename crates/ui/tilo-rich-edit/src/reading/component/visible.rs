@@ -1,6 +1,6 @@
 //! Map the current spread to source passages in reading order.
 use super::super::page::PageWindow;
-use super::{Laid, LaidBlock, LayoutKind, Reading, ReadingMode, Rect};
+use super::{Band, Laid, LaidBlock, LayoutKind, Reading, ReadingMode, Rect};
 use tilo_ui_base::a11y::{AccessNode, Role};
 
 pub(super) struct Fragment<'a> {
@@ -36,6 +36,12 @@ impl<'a> Fragment<'a> {
             end,
             bounds,
         })
+    }
+
+    // A reflow can put a different passage in the same slot. A command
+    // issued for the old passage must never annotate its replacement.
+    fn key(&self, section: Option<i64>, text: &str) -> u64 {
+        tilo_ui_base::a11y::hash_key(&(section, self.block.index, self.start, self.end, text))
     }
 
     fn text(&self) -> String {
@@ -108,6 +114,27 @@ impl Reading {
         })
     }
 
+    pub(super) fn select_fragment(&mut self, key: u64) -> bool {
+        if self.sample || self.selected.is_none() {
+            return false;
+        }
+        let Some(laid) = &self.laid else {
+            return false;
+        };
+        let Some(band) = self.visible_blocks(laid).find_map(|part| {
+            (part.start < part.end && part.key(self.section, &part.text()) == key).then_some(Band {
+                block: part.block.index,
+                start: part.start,
+                end: part.end,
+            })
+        }) else {
+            return false;
+        };
+        self.cancel_press();
+        self.finish_selection([band]);
+        true
+    }
+
     pub(super) fn document(&self, laid: &Laid) -> AccessNode {
         let mut node = AccessNode::new(Role::Document);
         let mut name = String::new();
@@ -129,12 +156,13 @@ impl Reading {
                 LayoutKind::Separator => Role::StaticText,
                 _ => Role::Paragraph,
             };
-            node.children.push(
-                AccessNode::new(role)
-                    .with_name(text)
-                    .with_bounds(fragment.bounds),
-            );
+            let mut child = AccessNode::new(role).with_bounds(fragment.bounds);
+            if !self.sample && !self.selected.is_none() && fragment.start < fragment.end {
+                child = child.with_key(fragment.key(self.section, &text));
+                child.state.context_menu = true;
+            }
+            node.children.push(child.with_name(text));
         }
-        node.with_name(name)
+        node.with_name(name).with_keyed_action_routes(&self.key)
     }
 }

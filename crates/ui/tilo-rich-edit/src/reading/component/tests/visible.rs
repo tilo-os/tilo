@@ -118,3 +118,55 @@ fn links_to_distinct_words_in_one_block_survive_mode_changes() {
         }
     }
 }
+
+#[test]
+fn the_passage_menu_selects_only_the_announced_part_of_a_spread() {
+    let source = passage();
+    let (mut book, queue) = reader(&source, None);
+    book.mode = ReadingMode::TwoUp;
+    lay_out(&mut book, 528.0, 150.0).unwrap();
+    let _ = queue.take();
+    assert!(
+        book.accessibility()
+            .unwrap()
+            .children
+            .iter()
+            .all(|n| !n.state.context_menu)
+    );
+
+    book.selected = Event::View(Intent::new(&queue, "r", "selected"));
+    let document = book.accessibility().unwrap();
+    let right = &document.children[1];
+    assert!(right.state.context_menu);
+    let target = right.action_target.as_deref().unwrap();
+    let open = |book: &mut Reading| {
+        Widget::perform_semantic_action(
+            book,
+            target,
+            &tilo_ui_base::a11y::Action::ShowContextMenu,
+            &mut tilo_ui_base::widget::Edits::lend(&mut automerge::AutoCommit::new()),
+            &automerge::ROOT,
+        )
+    };
+    assert!(open(&mut book));
+    let events = queue.take();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event, "selected");
+    let Some(Value::List(range)) = &events[0].value else {
+        panic!("missing passage")
+    };
+    let [Value::Int(0), Value::Int(start), Value::Int(end)] = range.as_slice() else {
+        panic!("missing range")
+    };
+    let selected: String = source
+        .chars()
+        .take(usize::try_from(*end).unwrap())
+        .skip(usize::try_from(*start).unwrap())
+        .collect();
+    assert_eq!(right.name.as_deref(), Some(selected.as_str()));
+
+    dispatch(&mut book, &named_key(NamedKey::ArrowRight));
+    let _ = queue.take();
+    assert!(!open(&mut book));
+    assert!(queue.take().is_empty());
+}

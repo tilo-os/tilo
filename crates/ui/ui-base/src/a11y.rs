@@ -823,7 +823,10 @@ impl AccessNode {
             if let Some(key) = node.key {
                 path.push(key);
             }
-            if actionable(node.role) && node.action_target.is_none() && !path.is_empty() {
+            if (actionable(node.role) || node.state.context_menu)
+                && node.action_target.is_none()
+                && !path.is_empty()
+            {
                 let encoded = path
                     .iter()
                     .map(u64::to_string)

@@ -24,6 +24,10 @@ impl Reading {
         }
         let word = if self.selected.is_none() {
             None
+        } else if button == MouseButton::Left {
+            // A mouse drag can start just outside the ink. Taps still use
+            // their original page zone and a secondary click needs a word.
+            self.line_word(start, f64::from(self.style.body_size()) * 0.5)
         } else {
             self.word_at(start)
         };
@@ -57,8 +61,8 @@ impl Reading {
             self.cancel_press();
             return;
         };
-        // A space between words keeps the last endpoint in either direction.
-        let passage = match self.word_at(at) {
+        // A quick drag can pass the last word before the next pointer sample.
+        let passage = match self.line_word(at, f64::INFINITY) {
             Some(to) => self.passage(anchor, to),
             None if self.drawn.is_empty() => vec![anchor],
             None => return,
@@ -67,6 +71,17 @@ impl Reading {
             self.drawn = passage;
             self.dirty = true;
         }
+    }
+
+    pub(super) fn finish_selection(&self, bands: impl IntoIterator<Item = Band>) {
+        let ranges = bands
+            .into_iter()
+            .flat_map(|band| {
+                [band.block, band.start, band.end]
+                    .map(|n| Value::Int(i64::try_from(n).unwrap_or(0)))
+            })
+            .collect();
+        self.selected.fire(Some(Value::List(ranges)));
     }
 
     pub(super) fn release_press(&mut self, button: MouseButton) -> bool {
@@ -79,16 +94,9 @@ impl Reading {
             return true;
         }
         if !self.drawn.is_empty() {
-            let ranges = self
-                .drawn
-                .drain(..)
-                .flat_map(|band| {
-                    [band.block, band.start, band.end]
-                        .map(|n| Value::Int(i64::try_from(n).unwrap_or(0)))
-                })
-                .collect();
+            let selected = std::mem::take(&mut self.drawn);
+            self.finish_selection(selected);
             self.dirty = true;
-            self.selected.fire(Some(Value::List(ranges)));
             return true;
         }
         let x = press.start.x - self.rect.center().x;
