@@ -441,6 +441,8 @@ fn typing_in_the_initial_dialog_field_survives_a_new_default_action() {
     root.default_on_narrow = true;
     let mut driver = harness(state, root, 1200);
     driver.type_text("Keep");
+    // Rebuild once with the same default before another action becomes available.
+    driver.resize((1160, 400)).unwrap();
     driver.resize((920, 400)).unwrap();
     driver.type_text(" this");
     let field = driver

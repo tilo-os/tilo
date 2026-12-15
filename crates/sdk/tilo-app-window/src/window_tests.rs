@@ -7338,6 +7338,80 @@ fn a_sheet_beside_the_shell_shows_initial_and_updated_field_values() {
     assert_eq!(field_text(&harness, "Connection name"), "Garden");
 }
 
+#[test]
+fn typing_a_note_survives_enabling_save_and_switching_the_theme() {
+    let rich = |text: &str| {
+        Value::Rich(wire::rich::RichText {
+            blocks: vec![wire::rich::Block {
+                kind: "paragraph".to_owned(),
+                text: text.to_owned(),
+                ..wire::rich::Block::default()
+            }],
+            ..wire::rich::RichText::default()
+        })
+    };
+    let mut field = UiNode::empty("ui.RichInput", "note");
+    field.binding = Some(crate::Binding {
+        field: None,
+        kind: None,
+        name: "Note".to_owned(),
+    });
+    field.props.insert("bind".to_owned(), Value::text("value"));
+    field
+        .props
+        .insert("placeholder".to_owned(), Value::text("Note"));
+    let mut sheet = connection_sheet(true, vec![field]);
+    sheet
+        .props
+        .insert("primary_enabled".to_owned(), Value::Bool(false));
+    let mut tree = UiNode::empty("fragment", "root");
+    tree.children
+        .push(shell_showing(UiNode::empty("stack", "page")));
+    tree.children.push(sheet);
+    let echo = |text, acked| ToUi::Bound {
+        level: Level::Root,
+        key: "note".to_owned(),
+        value: rich(text),
+        acked,
+    };
+    let (mut app, mut harness) = drawn(&[
+        ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree,
+            front: None,
+            capture_protected: false,
+        },
+        echo("", 0),
+    ]);
+    harness.click_named("note").unwrap();
+    harness.type_text("Keep");
+    drawn_window(&mut harness).flush();
+    send(
+        &mut app,
+        &[
+            echo("K", 1),
+            ToUi::Patch {
+                level: Level::Root,
+                patches: vec![wire::Patch::SetProp {
+                    path: vec!["sheet".to_owned()],
+                    name: "primary_enabled".to_owned(),
+                    value: Some(Value::Bool(true)),
+                }],
+            },
+        ],
+    );
+    drawn_window(&mut harness).receive();
+    harness.set_theme(ui::Theme::dark());
+    harness.type_text(" this");
+    harness.set_theme(ui::Theme::light());
+    drawn_window(&mut harness).flush();
+    send(&mut app, &[echo("Keep", 4)]);
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    assert_eq!(shown_value(&harness, "Note").as_deref(), Some("Keep this"));
+}
+
 /// The sheet's card as the window drew it.
 fn sheet_card(harness: &ui::headless::Driver) -> ui::kurbo::Rect {
     let composition = harness.composition();

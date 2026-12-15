@@ -2317,19 +2317,15 @@ impl App {
                 let identity = tilo_ui_base::widget::layout::CompositionFocus::capture_live(
                     self.root_widget.as_ref(),
                 );
-                let live = self.focused_node.and_then(|id| self.answer_name(id));
-                // The answer the person was on is not in this tree any more,
-                // replaced along with everything the sheet drew: the name it
-                // went by is all that is left of where they were, and it finds
-                // that answer again wherever the new tree put it. While the
-                // tree still has the answer, its name at its place
-                // decides, as it always has.
-                let remembered = live.is_none().then(|| self.focus_anchor.clone()).flatten();
-                (at, identity, live, remembered)
+                // A fresh modal can enable an earlier action, moving the editor in
+                // the focus order. Its key survives that move and a replaced tree.
+                let name = self
+                    .focused_node
+                    .and_then(|id| self.answer_name(id))
+                    .or_else(|| self.focus_anchor.clone());
+                (at, identity, name)
             })
-            .filter(|(at, identity, live, remembered)| {
-                at.is_some() || identity.is_some() || live.is_some() || remembered.is_some()
-            });
+            .filter(|(at, identity, name)| at.is_some() || identity.is_some() || name.is_some());
         // The keyboard was on the answer the trap itself chose, not on one the person put it on:
         // the build below reads the order the modal shows now and seats it there, rather than
         // restoring an answer that was only the first control laid out at the time.
@@ -2389,17 +2385,11 @@ impl App {
             self.set_focused_node(Some(node));
             self.accessibility.focus_trap_entry = None;
         }
-        if let Some((at, identity, live, remembered)) = trapped_focus
+        if let Some((at, identity, name)) = trapped_focus
             && self.accessibility.focus_trap_active
             && retained_focus.is_none()
             && !trap_entry_provisional
         {
-            // The same answer has the keyboard after the rebuild. When the
-            // tree no longer reports that answer, a control that still answers
-            // to the same name at the same place may take the keyboard: a
-            // rebuilt modal can show different answers, and the person's place
-            // there is the first one, as it already was by the focus order
-            // above.
             // SAFETY: the build above made this exact tree, exclusively owned.
             let restored = identity.and_then(|focus| unsafe {
                 focus.restore(
@@ -2409,15 +2399,17 @@ impl App {
                 )
             });
             let kept = restored.or_else(|| {
-                if let Some(named) = remembered.as_deref() {
+                if let Some(named) = name.as_deref() {
                     return self.unique_answering(named);
                 }
-                let at = at?;
-                let node = *self.focusable_order.get(at)?;
-                (self.answer_name(node) == live).then_some(node)
+                let node = *self.focusable_order.get(at?)?;
+                self.answer_name(node).is_none().then_some(node)
             });
             if let Some(node) = kept {
                 self.set_focused_node(Some(node));
+                // Even if the trap chose the same control this pass, the person
+                // chose it first. Keep that choice across subsequent layout passes.
+                self.accessibility.focus_trap_entry = None;
             }
         }
 
