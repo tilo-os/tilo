@@ -567,6 +567,99 @@ fn woken() -> (tilo_service::LoopWake, std::sync::mpsc::Receiver<()>) {
     (wake, heard)
 }
 
+/// The shell's link disappears after the layout has settled. Leave the
+/// fixture's writer available so a premature write would actually land.
+/// Replacing the link must deliver both the earlier edit and the gesture.
+#[test]
+fn an_offline_layout_and_its_authored_view_wait_for_the_shell_link() {
+    let service = crate::daemon_fixture::TestDaemon::start();
+    let cert = service.certificate();
+    let salt = tilo_desktop_model::ids::device_salt_of_key(&cert.device_public_key);
+    let person = hex::encode(cert.user_public_key);
+    let workspace = WorkspaceId::new();
+    service.found(workspace, "Layout");
+    let mut tree = one_window_of_notes(workspace, salt);
+    let records = tilo_session_client::device_records::DeviceRecords::held();
+    let (wake, _heard) = woken();
+    let mut layouts = Layouts::new(Arc::default(), wake, person.clone(), Some(&records));
+    let hold = Arc::new(Hold::default());
+    let writes: Arc<dyn crate::documents_api::DeviceWrites> = Arc::new(HeldWrites {
+        hold: Arc::clone(&hold),
+        inner: service.writes(),
+    });
+    let link = service.shell_client();
+    layouts.link = Some(link.clone());
+    service.attach_as(&layouts, &service.reads(), &writes);
+    let patience = std::time::Duration::from_secs(30);
+    look(&layouts, &mut tree);
+    layouts.finish_writes(&tree, patience);
+    look(&layouts, &mut tree);
+    let count = || hold.landed.load(std::sync::atomic::Ordering::SeqCst);
+    let saved = count();
+    assert!(saved > 0);
+    let kept = layouts.kept_pending.borrow().clone();
+    let pending = records.record(PENDING);
+    let prior = pending.read().unwrap();
+    link.end();
+    tilo_test_env::wait_until("the shell link ended", || layouts.disconnected());
+
+    tree.workspaces[0].strips[0].name = "Moved".into();
+    let before = tree.clone();
+    let group = &mut tree.workspaces[0].strips[0].window_groups[0];
+    group.maximized = true;
+    let action = tilo_session_core::layout::LayoutAction::Maximize {
+        strip: group.id,
+        maximized: true,
+    };
+    tree.external_revision += 1;
+    layouts.performed(
+        &before,
+        &tree,
+        &tilo_actions::Actor::Member(user(&person)),
+        &action,
+        &[],
+    );
+    assert!(layouts.settled(layouts.standing(), &tree));
+    layouts.capture(&tree);
+    layouts.wait_writes(patience);
+    assert_eq!(
+        count(),
+        saved,
+        "no request reached the writer while disconnected"
+    );
+    assert_eq!(pending.read().unwrap(), prior);
+    assert_eq!(*layouts.kept_pending.borrow(), kept);
+    assert_eq!(layouts.take_refusal(), None);
+    let layout = (workspace, Route::layout());
+    let view = (workspace, Route::view(&person));
+    let gesture = layouts.held(&layout, |held| {
+        held.pending_steps.last()?.acted.as_ref()?.context.gesture
+    });
+    assert!(gesture.is_some());
+    assert_eq!(
+        layouts.held(&view, |held| {
+            held.pending_view.last()?.acted.as_ref()?.context.gesture
+        }),
+        gesture
+    );
+
+    layouts.link = Some(service.shell_client());
+    assert!(!layouts.settled(layouts.standing(), &tree));
+    layouts.finish_writes(&tree, patience);
+    assert_eq!(layouts.take_refusal(), None);
+    assert_eq!(strips_in(&layouts.layout(workspace).unwrap())[0].0, "Moved");
+    let written = layouts.view_of(workspace, &person).unwrap();
+    assert!(
+        PersonView::read(&written)
+            .maximized
+            .contains(&tree.workspaces[0].strips[0].window_groups[0].id)
+    );
+    let resumed = count();
+    assert!(resumed > saved);
+    layouts.finish_writes(&tree, patience);
+    assert_eq!(count(), resumed, "a settled look sends no second edit");
+}
+
 /// A layout save runs off the loop: folding the record into the layout, committing this device's
 /// change and the workspace's answer are the task's; the look only hands the save over.
 #[test]

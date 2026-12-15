@@ -359,6 +359,7 @@ impl Session {
         let desktops = Rc::new(crate::layout::of_session(
             &options,
             std::sync::Arc::clone(&notes),
+            daemon_link.as_ref().ok().cloned(),
         ));
         let activity = crate::activity::Activity::new(
             options.records.as_ref(),

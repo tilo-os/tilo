@@ -721,6 +721,9 @@ fn write_change(
 /// person here has.
 #[derive(Default)]
 pub(crate) struct Layouts {
+    /// The shell link used by this desktop's record writers. A local store
+    /// without such a link can still write its own records.
+    link: Option<runtime_collab::ShellClient>,
     /// What each of this device's windows shows, as its app reports it: the record noted beside the
     /// window in the workspace's layout, so the person's other devices hold it and can continue the
     /// window there.
@@ -810,17 +813,28 @@ const PENDING: &str = "so.tilo.session-pending-layout";
 pub(crate) fn of_session(
     options: &crate::options::Options,
     notes: Arc<crate::continuations::Continuations>,
+    link: Option<runtime_collab::ShellClient>,
 ) -> Layouts {
-    Layouts::new(
+    let mut layouts = Layouts::new(
         notes,
         options.wake.clone(),
         options.person.clone(),
         options.records.as_ref(),
-    )
-    .hosting(crate::apps::runs_on_its_device)
+    );
+    layouts.link = link;
+    layouts.hosting(crate::apps::runs_on_its_device)
 }
 
 impl Layouts {
+    /// The daemon wakes the loop when this same shell has a link again.
+    /// Check before handing over an edit. Once sent, only its own answer
+    /// decides what came of it, even if the link has since gone away.
+    fn disconnected(&self) -> bool {
+        self.link
+            .as_ref()
+            .is_some_and(|link| link.link_status() != runtime_collab::ShellLink::Linked)
+    }
+
     /// This session's records, writing what its windows note of themselves (`notes`), on the loop
     /// `wake` wakes, and each workspace's view kept for `person`. `records` are the device's,
     /// where what a session could not write yet is kept for the one after.
@@ -906,6 +920,11 @@ impl Layouts {
         let Some(at) = &self.pending_at else {
             return;
         };
+        // The pending record uses the same link. Leave its last written
+        // value alone until the device can take a new one, including a clear.
+        if self.disconnected() {
+            return;
+        }
         let view = self
             .person
             .borrow()
@@ -1014,7 +1033,9 @@ impl Layouts {
     /// record is read or written again. Notes what was looked at.
     pub(crate) fn settled(&self, version: u64, tree: &Layout) -> bool {
         // A write under way is taken first, and while it is no record is read or written.
-        if !self.settle_publishing() {
+        // While disconnected, keep the last comparison and the local tree
+        // intact. The first linked pass captures edits before folding reads.
+        if !self.settle_publishing() || self.disconnected() {
             return true;
         }
         // An answer that changed since the last look is read in, whatever else moved.
@@ -1813,12 +1834,12 @@ impl Layouts {
         // write that says what was done.
         if let Some(why) = self.held_back(&key) {
             self.unwritten(workspace_id, Some(why));
-            if kept_back {
+            if kept_back || (acted.is_some() && self.disconnected()) {
                 self.remember(&key, workspace, acted, person);
             }
             return false;
         }
-        if self.waits_for_admission(&key, workspace, acted.as_ref(), person, kept_back) {
+        if self.waits_for_workspace(&key, workspace, acted.as_ref(), person, kept_back) {
             return false;
         }
         let read = self.reached(&key);
@@ -1926,15 +1947,10 @@ impl Layouts {
             .collect()
     }
 
-    /// Keep the change this look makes of `workspace` as a step of its own, written once it can be:
-    /// the layout as it stands after it, the arranging action that named it, and the step it is of
-    /// `person`'s, named here where they made it.
-    /// Whether this look waits for the workspace to admit this device, keeping what the person
-    /// arranged until it does. A device the workspace has not admitted keeps its layout here: the
-    /// workspace would refuse the write, and the person would hear a refusal they can do nothing
-    /// about. What they arranged is written on the look after the admission arrives, which moves
-    /// the daemon's view and this look again.
-    fn waits_for_admission(
+    /// The shell waits for its link and for this device's admission before
+    /// handing over any steps. An action can arrive outside a regular look,
+    /// even when only the person's view of the workspace changed.
+    fn waits_for_workspace(
         &self,
         key: &Key,
         workspace: &Workspace,
@@ -1942,19 +1958,23 @@ impl Layouts {
         person: &str,
         kept_back: bool,
     ) -> bool {
-        if self.admitted(workspace.id()) {
+        let offline = self.disconnected();
+        if !offline && self.admitted(workspace.id()) {
             return false;
         }
-        self.unwritten(
-            workspace.id(),
-            Some("the workspace has not admitted this device yet"),
-        );
-        if kept_back {
+        let why = if offline {
+            "the desktop is reconnecting to its daemon"
+        } else {
+            "the workspace has not admitted this device yet"
+        };
+        self.unwritten(workspace.id(), Some(why));
+        if kept_back || (offline && acted.is_some()) {
             self.remember(key, workspace, acted.cloned(), person);
         }
         true
     }
 
+    /// Keep the change as a step of its own, including who made it.
     fn remember(&self, key: &Key, workspace: &Workspace, acted: Option<Acted>, person: &str) {
         self.held(key, |held| {
             let moved = acted.is_some()
@@ -2641,7 +2661,7 @@ impl Layouts {
             let key = (workspace_id, route.clone());
             // A device the workspace has not admitted yet keeps this view here, as it keeps the
             // layout: what it changed is written on the look after the admission arrives.
-            if self.waits_for_admission(&key, workspace, None, person, false) {
+            if self.waits_for_workspace(&key, workspace, None, person, false) {
                 continue;
             }
             // What the person changed here, over what the record holds. A session ending writes the
@@ -3028,9 +3048,12 @@ impl Layouts {
     }
 
     /// The record of `key` this device writes on ([`base_of`]), and the revision the workspace's
-    /// copy is at. `None` while the workspace holds one this device cannot read yet and holds no
-    /// copy of its own: a write then would stand an empty one over what the workspace keeps.
+    /// copy is at. Direct edits and undo also need a link before changing the
+    /// local record and its history. Never write over a record we cannot read.
     fn copy(&self, key: &Key) -> Option<(automerge::AutoCommit, Option<[u8; 32]>)> {
+        if self.disconnected() {
+            return None;
+        }
         let reached = self.reached(key);
         let kept = self.held(key, |held| held.kept.clone());
         if reached.waiting && kept.is_none() {
