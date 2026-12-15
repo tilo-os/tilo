@@ -44,7 +44,7 @@ use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::standing;
 use tokio::sync::{Notify, mpsc, oneshot};
 
-use super::services::PersonDispatch;
+use super::services::{PersonDispatch, RuntimeActionProvider};
 use super::workspaces::ServiceWorkspaces;
 
 /// What this device's dispatch answers its person's shell with, read again as `workspaces`
@@ -522,8 +522,8 @@ fn forget_when_ended(
 struct Actions {
     kept: Arc<Kept>,
     dispatching: Arc<Dispatching>,
-    /// The dispatch of each workspace a shell called in, admitted once.
-    by_workspace: Arc<Mutex<HashMap<String, Arc<dyn ActionProvider + Send + Sync>>>>,
+    /// The person's unpressed dispatch in each workspace, for its current enrollment.
+    by_workspace: Arc<Mutex<HashMap<String, Arc<RuntimeActionProvider>>>>,
     /// The run of each agent the shell named as a caller, in each workspace, admitted once.
     agents: Arc<AgentRuns>,
 }
@@ -531,6 +531,33 @@ struct Actions {
 /// The runs of the agents the person admitted on their shell, by workspace and agent as the
 /// shell names it ([`PersonDispatch::agent_provider`]).
 type AgentRuns = Mutex<HashMap<String, Arc<dyn ActionProvider + Send + Sync>>>;
+
+impl Actions {
+    /// A member copy can be enrolled again while the shell stays open. The workspace
+    /// closes the old execution then. Discard it before the next request so the
+    /// ordinary admission path checks the person and the new enrollment afresh.
+    /// Keep explicit withdrawals as refusals. Never replay a call or revive its run.
+    fn cached(&self, workspace: &str) -> Option<Arc<RuntimeActionProvider>> {
+        let mut runs = self
+            .by_workspace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let run = runs.get(workspace)?;
+        let admission = run.admission()?;
+        let caller = admission.caller();
+        if caller.execution_is_live()
+            || caller
+                .execution_lease()
+                .is_some_and(|lease| lease.ended_because().is_some())
+        {
+            return Some(Arc::clone(run));
+        }
+        let ended = runs.remove(workspace);
+        drop(runs);
+        drop(ended);
+        None
+    }
+}
 
 impl ShellActions for Actions {
     fn dispatch(
@@ -593,20 +620,13 @@ impl ShellActions for Actions {
         // A press names a window of its own, which the cached dispatch does not: only a call
         // nobody pressed shares the workspace's one.
         let keep = pressed.is_none();
-        let cached = keep.then(|| {
-            self.by_workspace
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(&workspace)
-                .cloned()
-        });
         let caller = person.caller(&workspace);
         let agents = AgentsHere {
             person: person.clone(),
             workspace: workspace.clone(),
             runs: Arc::clone(&self.agents),
         };
-        if let Some(dispatch) = cached.flatten() {
+        if keep && let Some(dispatch) = self.cached(&workspace) {
             return Box::pin(std::future::ready(Ok((
                 Arc::new(Shell {
                     kept,
@@ -628,7 +648,7 @@ impl ShellActions for Actions {
                 tokio::task::spawn_blocking(move || person.provider_pressed(&asked, pressed))
                     .await
                     .map_err(|error| format!("the dispatch's admission stopped: {error}"))?
-                    .map(|provider| Arc::new(provider) as Arc<dyn ActionProvider + Send + Sync>)
+                    .map(Arc::new)
                     .map_err(|error| error.to_string())?;
             if keep {
                 by_workspace

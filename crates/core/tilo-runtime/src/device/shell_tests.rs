@@ -8,6 +8,112 @@ use tilo_test_env::SpawnUnderEnvLock as _;
 
 use super::*;
 
+/// The unpressed calls a desktop session sends through its authenticated link stay usable
+/// across a workspace enrollment change. Each fresh question needs its own confirmation.
+#[cfg(unix)]
+#[test]
+fn an_open_shell_can_raise_a_new_question_after_its_workspace_rejoins() {
+    use crate::RuntimeServices as _;
+    use crate::device::services::{Daemon, tests::isolated_root};
+    use tilo_actions::remote::TestProvider;
+    use tilo_actions::{ActionSpec, EncodedAction, ExecutionLocus, ResourceSpec};
+    use tilo_workspace_service::workspaces::{Refusal, fixtures::close_workspace_runs};
+
+    let Some(root) = isolated_root(
+        "device::shell::tests::an_open_shell_can_raise_a_new_question_after_its_workspace_rejoins",
+    ) else {
+        return;
+    };
+    let daemon = Daemon::start_reporting(&root, &mut |_| {}).unwrap();
+    let workspace = daemon.workspace().unwrap();
+    let id = WorkspaceId::parse(&workspace).unwrap();
+    let link = daemon.shell_link().unwrap();
+    link.set_nonblocking(true).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (shell, _link) = runtime_collab::ShellClient::open(
+            tokio::net::UnixStream::from_std(link).unwrap(),
+            tilo_action_calls::serve,
+        );
+        let action = ActionSpec::typed(
+            "answer",
+            "Answer",
+            "",
+            ExecutionLocus::ClientLocal,
+            vec![],
+            |_| EncodedAction {
+                type_id: "answer".into(),
+                payload: vec![],
+            },
+        );
+        let row = ResourceSpec::new("question", "session.asks", "Program").with_action(action);
+        let offered = CataloguePage::published("session.asks", &[row], &CatalogueQuery::default());
+        let program = Arc::new(TestProvider::new().answering(|_, _| {
+            Pending::ready(Err(ActionCallError::ConfirmationRequired(Box::default())))
+        }));
+        let _served = shell
+            .provide("session.asks", &offered, program.clone())
+            .await
+            .unwrap();
+        let dispatch = shell.dispatch();
+        let caller = Caller::local_system().in_workspace(workspace.clone());
+        let ask = || {
+            crate::device::test_support::invoke_json(
+                "session.asks",
+                "question",
+                "answer",
+                Map::new(),
+            )
+        };
+        let cards = daemon.workspaces().asked_store().unwrap();
+        let raise = || async {
+            let request = ask();
+            let invocation = request.invocation;
+            let receipt = dispatch.invoke(&caller, request).await.unwrap().unwrap();
+            assert!(matches!(receipt.status, ReceiptStatus::Accepted));
+            assert!(
+                cards
+                    .waiting_in(&workspace)
+                    .iter()
+                    .any(|card| card.invocation == invocation)
+            );
+            invocation
+        };
+        let first = raise().await;
+        let old = close_workspace_runs(daemon.workspaces(), id);
+        assert!(!old.is_empty());
+        let second = raise().await;
+        assert_ne!(first, second);
+        for run in &old {
+            assert!(matches!(
+                run.check(daemon.workspaces()),
+                Err(Refusal::Ended)
+            ));
+        }
+
+        // A deliberate withdrawal still tells the shell why it cannot ask. It does not
+        // open a new run, and the provider sees no extra attempt.
+        daemon
+            .workspaces()
+            .end_callers(Some(id), &|_| Some("Access withdrawn".into()));
+        assert!(matches!(
+            dispatch.invoke(&caller, ask()).await,
+            Some(Err(ActionCallError::Refused { reason })) if reason == "Access withdrawn"
+        ));
+        let sent = program.asked();
+        assert!(sent.iter().all(|request| request.approval().is_none()));
+        assert_eq!(
+            sent.iter()
+                .map(|request| request.invocation)
+                .collect::<Vec<_>>(),
+            [first, second]
+        );
+    });
+}
+
 /// The shell's change `command` to `workspace`'s people and settings, as it asks it.
 fn membership(workspace: &str, command: &WorkspaceMembershipCommand) -> InvokeRequest {
     let mut arguments = Map::new();

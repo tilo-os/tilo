@@ -50,6 +50,24 @@ pub fn needed<T, E: std::fmt::Display>(result: Result<T, E>, what: &str) -> T {
     result.unwrap_or_else(|error| panic!("{what}: {error}"))
 }
 
+/// Close the previous enrollment's executions exactly as a member copy does when it
+/// enrolls again. Keep their admissions so a test can check they remain closed.
+///
+/// # Panics
+///
+/// The fixture cannot read the workspace's execution registry.
+pub fn close_workspace_runs(
+    workspaces: &Workspaces,
+    workspace: WorkspaceId,
+) -> Vec<Arc<super::SessionAdmission>> {
+    let runs = needed(
+        workspaces.inner.executions.admissions(workspace),
+        "the workspace's admitted executions",
+    );
+    workspaces.inner.executions.fence(workspace);
+    runs
+}
+
 /// Another device of the person whose root (`[1; 32]`) certified the fixture's hosting
 /// device `cert`, admitted to `workspace`.
 pub async fn member_device(
