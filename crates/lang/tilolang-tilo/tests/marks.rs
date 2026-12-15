@@ -457,6 +457,176 @@ fn window_mark(view: &mut ViewInstance) -> UiNode {
         .expect("the window's header is marked")
 }
 
+/// Browser declares bookmarks before pages. Each page also owns several collections.
+/// The header must count what the two agents actually used, regardless of declaration order.
+#[test]
+fn the_browser_header_distinguishes_pages_bookmarks_and_mixed_activity() {
+    use tilo_app_id::apps::BROWSER;
+    use tilolang_runtime::ids::MemberId;
+    use tilolang_runtime::origin::OriginWrite;
+
+    let (ada, _) = Replica::new(
+        "ada",
+        Workspace::new(),
+        &[
+            (
+                include_str!("../../tilolang/tests/fixtures/file_explorer.tl"),
+                "",
+            ),
+            (
+                include_str!("../../tilolang/tests/fixtures/print_centre.tl"),
+                "",
+            ),
+            (
+                include_str!("../../../../apps/tl/browser/app.tl"),
+                include_str!("../../../../apps/tl/browser/app.ids"),
+            ),
+        ],
+    );
+    // A new change in the same second as one already seen must still count.
+    ada.host.set_clock(|| "2026-10-30T09:10:00Z".to_owned());
+    let browser = Value::resource(&ada.root(BROWSER));
+    let open = |title| {
+        let page = ada.call(BROWSER, "new_page", vec![browser.clone()]);
+        ada.host
+            .runtime()
+            .write_origin_for("seed", Some(ada.host.viewer().clone()), None, |change| {
+                change.write(vec![OriginWrite::Set {
+                    target: crate::fixtures::target(&page),
+                    fields: vec![("title".into(), Value::text(title))],
+                }])
+            })
+            .unwrap();
+        page
+    };
+    let first = open("On the ridge");
+    let second = open("At the shore");
+    let ivy = Actor::from(MemberId::agent("ivy", "ada"));
+    let elm = Actor::from(MemberId::agent("elm", "ada"));
+    // A change in a window's browsing state need not be an edit to the website.
+    let pause = |who: &Actor, page: &Value, on| {
+        ada.call_as(
+            who,
+            BROWSER,
+            "toggle_pause",
+            vec![page.clone(), Value::Bool(on)],
+        );
+    };
+    pause(&ivy, &first, true);
+    let single = window_mark(&mut ada.view(BROWSER));
+    assert_eq!(said(&single), "worked in “On the ridge”");
+    pause(&elm, &second, true);
+    let pages = window_mark(&mut ada.view(BROWSER));
+    assert_eq!(actors(&pages).len(), 2);
+    assert_eq!(pages.props.get("count"), Some(&Value::Int(2)));
+    assert_eq!(pages.props.get("kind"), Some(&Value::text("activity")));
+    assert_eq!(pages.props.get("noun_one"), Some(&Value::text("page")));
+    assert_eq!(pages.props.get("noun"), Some(&Value::text("pages")));
+
+    for page in [&first, &second] {
+        ada.host
+            .runtime()
+            .mark_seen(ada.host.viewer(), &crate::fixtures::target(page))
+            .unwrap();
+    }
+    for name in ["trail", "boat"] {
+        ada.call_as(
+            &ivy,
+            BROWSER,
+            "bookmark",
+            vec![
+                browser.clone(),
+                Value::text(format!("https://example.org/{name}")),
+                Value::some(Value::text(name)),
+            ],
+        );
+    }
+    let saved = window_mark(&mut ada.view(BROWSER));
+    assert_eq!(saved.props.get("count"), Some(&Value::Int(2)));
+    assert_eq!(saved.props.get("noun"), Some(&Value::text("bookmarks")));
+    assert_ne!(saved.props.get("kind"), Some(&Value::text("activity")));
+
+    pause(&elm, &second, false);
+    let newer = ada
+        .host
+        .runtime()
+        .unseen(ada.host.viewer(), &crate::fixtures::target(&second))
+        .unwrap();
+    assert_eq!(newer.len(), 1, "one later page change since the seen mark");
+    let mixed = window_mark(&mut ada.view(BROWSER));
+    assert_eq!(mixed.props.get("count"), Some(&Value::Int(3)));
+    for word in ["noun", "noun_one", "said"] {
+        assert!(!mixed.props.contains_key(word));
+    }
+}
+
+#[test]
+fn rows_and_header_keep_a_later_edit_and_removal_in_the_same_second() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), crate::fixtures::TASKS_SET);
+    ada.host.set_clock(|| "2026-10-30T09:10:00Z".to_owned());
+    let root = Value::resource(&ada.root(NOTES_APP));
+    let make = |title| {
+        let note = ada.call(NOTES_APP, "new_note", vec![root.clone()]);
+        ada.call_as(
+            &helper(),
+            NOTES_APP,
+            "retitle",
+            vec![note.clone(), Value::text(title)],
+        );
+        let at = crate::fixtures::target(&note);
+        assert!(
+            ada.host
+                .runtime()
+                .mark_seen(ada.host.viewer(), &at)
+                .unwrap()
+        );
+        at
+    };
+    let first = make("Errands");
+    let second = make("Old plans");
+    let mut before = ada.view(NOTES_APP);
+    assert!(
+        tree_marks(&mut before)
+            .iter()
+            .all(|(_, mark)| mark.is_none())
+    );
+    assert!(before.tree().of_kind("ui.ChangeMark").is_empty());
+
+    call(
+        &ada,
+        &helper(),
+        NOTES_APP,
+        "retitle",
+        vec![Value::resource(&first), Value::text("Shopping")],
+    );
+    call(
+        &ada,
+        &helper(),
+        NOTES_APP,
+        "delete",
+        vec![root, Value::resource(&second)],
+    );
+    for at in [&first, &second] {
+        assert_eq!(
+            ada.host
+                .runtime()
+                .unseen(ada.host.viewer(), at)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    let mut view = ada.view(NOTES_APP);
+    let rows = tree_marks(&mut view);
+    assert_eq!(said(marked(&rows, &first.id_string()).unwrap()), "renamed");
+    let removed = removed_rows(view.tree());
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].0, "Old plans");
+    let summary = window_mark(&mut view);
+    assert_eq!(summary.props.get("count"), Some(&Value::Int(2)));
+    assert_eq!(summary.props.get("noun"), Some(&Value::text("notes")));
+}
+
 /// What a window's mark opens: the views of its catch-up.
 fn catch_up(mark: &UiNode) -> UiNode {
     let part = mark

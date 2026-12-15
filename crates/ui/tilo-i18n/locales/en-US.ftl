@@ -966,6 +966,14 @@ change-window-changed = { $who } changed { $count ->
     [one] one { $one }
    *[other] { $count } { $noun }
 }
+change-window-activity = { $who } worked on { $count ->
+    [one] one { $one }
+   *[other] { $count } { $noun }
+}
+change-window-activity-more = { $who } worked on at least { $count ->
+    [one] one { $one }
+   *[other] { $count } { $noun }
+}
 # A window's mark when every change it counted only put items in: what is new, and who put it
 # there ("7 new messages from Mia and Leo").
 change-window-new = { $count ->

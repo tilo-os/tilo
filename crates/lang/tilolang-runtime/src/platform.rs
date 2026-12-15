@@ -2423,8 +2423,45 @@ impl Core {
         Ok(crate::seen::unseen(&versions, person, mark.as_ref(), &runs))
     }
 
-    /// The newest version of `at` `person` has not seen, if any: what a row's mark says,
-    /// answered by the index's newest version of the resource without its log.
+    /// A different change at the seen instant may follow the mark. Only the
+    /// record's history can decide that tie. A window already reads that
+    /// history for each candidate, while a row needs it only for a tie.
+    pub(crate) fn may_be_unseen(
+        person: &Actor,
+        newest: &crate::store::Version,
+        mark: Option<&SeenMark>,
+        runs: &[String],
+    ) -> bool {
+        crate::seen::is_marked(newest, person)
+            && !newest
+                .run
+                .as_ref()
+                .is_some_and(|run| runs.contains(&run.id))
+            && mark.is_none_or(|seen| {
+                newest.at > seen.at || (newest.at == seen.at && newest.change != seen.change)
+            })
+    }
+
+    /// Check the indexed version of a live or removed row. If the mark
+    /// fell out of the log, `versions_since` applies the timestamp fallback.
+    pub(crate) fn row_is_unseen(
+        &self,
+        person: &Actor,
+        at: &ResourceRef,
+        newest: &crate::store::Version,
+        mark: Option<&SeenMark>,
+        runs: &[String],
+    ) -> Result<bool, crate::store::StoreError> {
+        if !Self::may_be_unseen(person, newest, mark, runs) {
+            return Ok(false);
+        }
+        if mark.is_some_and(|seen| seen.at == newest.at) {
+            return Ok(self.store.borrow().versions_since(at, mark, 1)?.total > 0);
+        }
+        Ok(true)
+    }
+
+    /// The newest version of `at` `person` has not seen, if any.
     pub(crate) fn newest_unseen_of(
         &self,
         person: &Actor,
@@ -2435,7 +2472,9 @@ impl Core {
         };
         let mark = self.seen_mark_of_tree(person, at);
         let runs = self.seen_runs(person);
-        Ok(crate::seen::unseen(std::slice::from_ref(&newest), person, mark.as_ref(), &runs).pop())
+        Ok(self
+            .row_is_unseen(person, at, &newest, mark.as_ref(), &runs)?
+            .then_some(newest))
     }
 
     /// The first item of `at`'s collection `field` that `person` has not seen, oldest first (a
@@ -3200,11 +3239,12 @@ impl Core {
             Some(r) => self.title_of(&r.target, meta, declared)?,
             None => type_name.clone(),
         };
+        let (one, many) = self.record_nouns(declared);
         Ok(Value::Tuple(vec![
             Value::Text(title),
             Value::Text(type_name),
-            Value::Text(self.noun(&declared.id, 1, &declared.noun())),
-            Value::Text(self.noun(&declared.id, 2, &declared.plural())),
+            Value::Text(one),
+            Value::Text(many),
             meta.icon
                 .clone()
                 .map_or_else(Value::none, |icon| Value::some(Value::Text(icon))),
@@ -3218,6 +3258,14 @@ impl Core {
     fn noun(&self, id: &str, count: i64, source: &str) -> String {
         let key = format!("{}.noun", tilolang::messages::key_of(id));
         self.word_args(&key, &[("count".to_owned(), count.to_string())], source)
+    }
+
+    /// The record itself, even when it contains collections of other records.
+    pub(crate) fn record_nouns(&self, ty: &TypeMeta) -> (String, String) {
+        (
+            self.noun(&ty.id, 1, &ty.noun()),
+            self.noun(&ty.id, 2, &ty.plural()),
+        )
     }
 
     /// What one item the window of `ty` shows is called, singular and plural, in the reader's

@@ -953,6 +953,14 @@ change-window-changed = Geändert von { $who }: { $count ->
     [one] { $count } { $one }
    *[other] { $count } { $noun }
 }
+change-window-activity = Aktivität von { $who } auf { $count ->
+    [one] { $count } { $one }
+   *[other] { $count } { $noun }
+}
+change-window-activity-more = Aktivität von { $who } auf mindestens { $count ->
+    [one] { $count } { $one }
+   *[other] { $count } { $noun }
+}
 change-window-new = Neu von { $who }: { $count ->
     [one] { $count } { $one }
    *[other] { $count } { $noun }

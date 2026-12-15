@@ -31,7 +31,7 @@ pub struct ChangeMarkProps {
     pub noun_one: Option<String>,
     /// The task run it was part of, as its task is titled.
     pub run: Option<String>,
-    /// What they did: `created`, `changed` or `removed`.
+    /// What they did: `created`, `changed`, `removed`, or `activity` in device-local windows.
     #[component(data)]
     pub kind: Option<String>,
     /// How many changes of it the person has not seen.
@@ -216,11 +216,13 @@ impl ChangeMarkProps {
                     }
                 }
                 (Some(noun), _) => tilo_ui_base::i18n::widget_format(
-                    match (added, more) {
-                        (true, false) => "change-window-new",
-                        (true, true) => "change-window-new-more",
-                        (false, true) => "change-window-changed-more",
-                        (false, false) => "change-window-changed",
+                    match (self.kind.as_deref(), added, more) {
+                        (Some("activity"), _, false) => "change-window-activity",
+                        (Some("activity"), _, true) => "change-window-activity-more",
+                        (_, true, false) => "change-window-new",
+                        (_, true, true) => "change-window-new-more",
+                        (_, false, true) => "change-window-changed-more",
+                        (_, false, false) => "change-window-changed",
                     },
                     &[
                         ("who", names.into()),
@@ -418,6 +420,28 @@ impl component::Described for ChangeMark {
 
 #[cfg(test)]
 mod tests {
+    /// Read the actual button label exposed by the window's two-person mark.
+    fn activity_label(one: &str, many: &str, more: bool) -> String {
+        use tilo_ui_base::component::Person;
+        use tilo_ui_base::widget::Widget;
+
+        let leo = Person::named("Leo");
+        let mark = super::ChangeMarkProps {
+            window: true,
+            by: Some(leo.clone()),
+            by_all: vec![Person::named("Mia"), leo],
+            count: 2,
+            noun_one: Some(one.to_owned()),
+            noun: Some(many.to_owned()),
+            kind: Some("activity".to_owned()),
+            more,
+            ..super::ChangeMarkProps::default()
+        };
+        mark.pill("recent")
+            .and_then(|pill| Widget::tooltip(&pill).map(std::borrow::Cow::into_owned))
+            .unwrap_or_default()
+    }
+
     tilo_test_env::scenario! {
         /// The sentence a window's change mark says, in English and in German.
         /// Each phase was a test of its own and builds its own fixture.
@@ -442,6 +466,8 @@ mod tests {
             };
             assert_eq!(said(1), "Mia changed one message");
             assert_eq!(said(3), "Mia changed 3 messages");
+            assert_eq!(activity_label("page", "pages", false), "Mia and Leo worked on 2 pages");
+            assert_eq!(activity_label("page", "pages", true), "Mia and Leo worked on at least 2 pages");
         }
 
         // A window's mark of changes that only put items in says what is new and who put it there: "6 new
@@ -475,6 +501,8 @@ mod tests {
                 "change-mark-probe = Probe".to_owned(),
             )]);
             assert_eq!(language, "de-DE");
+            assert_eq!(activity_label("Seite", "Seiten", false), "Aktivität von Mia und Leo auf 2 Seiten");
+            assert_eq!(activity_label("Seite", "Seiten", true), "Aktivität von Mia und Leo auf mindestens 2 Seiten");
             let said = |who: &str, count: usize, more: bool| {
                 tilo_ui_base::i18n::widget_format(
                     if more {

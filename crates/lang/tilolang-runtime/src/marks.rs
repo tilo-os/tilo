@@ -210,14 +210,12 @@ impl Core {
         for (resource, removal) in removed {
             self.note_seen_reads(viewer, &resource, acc);
             let mark = self.seen_mark(viewer, &resource);
-            let unseen =
-                crate::seen::unseen(std::slice::from_ref(&removal), viewer, mark.as_ref(), &runs);
-            if unseen.is_empty() {
-                continue;
-            }
             let Some(at) = ResourceRef::parse_id(&resource, coll.item.clone()) else {
                 continue;
             };
+            if !self.row_is_unseen(viewer, &at, &removal, mark.as_ref(), &runs)? {
+                continue;
+            }
             let said = match &title {
                 Some(spec) => text_of(&self.store.borrow().read_before(
                     &at,
@@ -230,7 +228,7 @@ impl Core {
             let name = Value::Text(said.unwrap_or_default());
             let mut mark = UiNode::empty(CHANGE_MARK, &format!("{key}~change"));
             mark.props.insert("of".to_owned(), Value::resource(&at));
-            self.fill_mark(&mut mark, &at, &unseen, viewer, acc);
+            self.fill_mark(&mut mark, &at, std::slice::from_ref(&removal), viewer, acc);
             // A row of a list stands for the item in a list row; a node of a tree is a row of
             // its own, which says what it stood for.
             let mut row = if node.kind == TREE_VIEW {
@@ -351,15 +349,13 @@ impl Core {
             self.version_line(newest, at, viewer)
         };
         mark.props.insert("said".to_owned(), Value::Text(said));
-        // What one item of it is called, for a window's count: the type's own name in the
-        // window's language, or of what it holds when it is a document (a window of tasks says
-        // "tasks"). A window's mark stands for the document's own resource, whose type only the
-        // store names. Both numbers come from the type's one `<id>.noun` message, so the count
-        // and the noun agree.
-        if let Some((one, many)) = self
-            .resolved_type(at)
-            .as_deref()
-            .and_then(|ty| self.item_nouns(ty))
+        // A row presents its own item. The header names all the records it counted
+        // together in `name_window_records`.
+        if !mark.props.contains_key("window")
+            && let Some((one, many)) = self
+                .resolved_type(at)
+                .as_deref()
+                .and_then(|ty| self.item_nouns(ty))
         {
             mark.props.insert("noun_one".to_owned(), Value::Text(one));
             mark.props.insert("noun".to_owned(), Value::Text(many));
@@ -564,23 +560,8 @@ impl Core {
         // newest entry says it with ("Ada rescheduled it"); a window of a document where one
         // record changed names that record ("Ada changed Design review"); one where more did
         // counts them, by what one of them is called.
-        if at.item.is_some() {
-            mark.props.remove("noun");
-            mark.props.remove("noun_one");
-        } else if let [one] = changed.as_slice() {
-            mark.props.remove("noun");
-            mark.props.remove("noun_one");
-            let title = self.item_title(&one.at, one.versions.last());
-            mark.props.insert(
-                "said".to_owned(),
-                Value::Text(self.word_args(
-                    "tilolang-did-changed-titled",
-                    &[("title".to_owned(), title.clone())],
-                    &format!("changed {title}"),
-                )),
-            );
-        } else {
-            mark.props.remove("said");
+        if at.item.is_none() {
+            self.name_window_records(&mut mark, &changed);
         }
         let (count, added) = self.window_count(&at, &changed, viewer)?;
         mark.props.insert("count".to_owned(), Value::Int(count));
@@ -610,6 +591,44 @@ impl Core {
         Ok(())
     }
 
+    /// Count the records in the catch-up. The first collection a document declares may
+    /// be unrelated to any of them, and a record can have collections of its own.
+    /// Mixed and unknown types use the widget's generic count.
+    fn name_window_records(&self, mark: &mut UiNode, changed: &[Changed]) {
+        mark.props.remove("said");
+        let Some((first, rest)) = changed.split_first() else {
+            return;
+        };
+        let ty = &first.at.ty;
+        if ty.is_empty() || rest.iter().any(|other| other.at.ty != *ty) {
+            return;
+        }
+        let Ok((package, info)) = self.type_of_ref(ty) else {
+            return;
+        };
+        // A change in a device-local window can be an interaction such as a click
+        // or scroll. It does not establish that an external document was edited.
+        let page = crate::meta::window_page(&package.meta).is_some_and(|page| page.id == info.id);
+        if rest.is_empty() {
+            let title = self.item_title(&first.at, first.versions.last());
+            let (key, source) = if page {
+                ("tilolang-did-worked-in", format!("worked in “{title}”"))
+            } else {
+                ("tilolang-did-changed-titled", format!("changed {title}"))
+            };
+            let said = self.word_args(key, &[("title".to_owned(), title)], &source);
+            mark.props.insert("said".to_owned(), Value::Text(said));
+        } else if let Some(declared) = package.meta.types.iter().find(|t| t.id == info.id) {
+            let (one, many) = self.record_nouns(declared);
+            mark.props.insert("noun_one".to_owned(), Value::Text(one));
+            mark.props.insert("noun".to_owned(), Value::Text(many));
+            if page {
+                mark.props
+                    .insert("kind".to_owned(), Value::text("activity"));
+            }
+        }
+    }
+
     /// The records of what a window of `at` shows that someone changed since `viewer` last
     /// looked, newest first: each with the newest changes of it since their mark (a page of
     /// them) and how many it holds since then.
@@ -633,11 +652,10 @@ impl Core {
         for (resource, newest) in within.into_iter().filter(|(r, _)| shown(r)) {
             self.note_seen_reads(viewer, &resource, acc);
             let mark = self.seen_mark(viewer, &resource);
-            // Its newest change is the person's own, or one their mark names: nothing of it is
-            // unseen, and its log is not read.
-            if crate::seen::unseen(std::slice::from_ref(&newest), viewer, mark.as_ref(), &runs)
-                .is_empty()
-            {
+            // Only the newest version is available here. A different change at
+            // the same instant may follow the seen one. Let versions_since find
+            // the exact mark in the record's history in that case.
+            if !Self::may_be_unseen(viewer, &newest, mark.as_ref(), &runs) {
                 continue;
             }
             let Some(mut rid) = ResourceRef::parse_id(&resource, String::new()) else {
@@ -645,6 +663,13 @@ impl Core {
             };
             if let Ok(ty) = self.store.borrow().type_of(&rid) {
                 rid.ty = ty;
+            } else if newest.kind == VersionKind::Removed
+                && newest.resource == resource
+                && let Some(ty) = newest.left.as_ref().and_then(|left| left.ty.as_ref())
+            {
+                // The live record is gone. Its own removal still identifies
+                // the type of the item that left the collection.
+                rid.ty.clone_from(ty);
             }
             // An app preparing its own device-only item is local setup, whether
             // the window opened the item directly or shows it in its document.

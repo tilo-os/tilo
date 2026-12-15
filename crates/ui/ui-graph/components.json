@@ -580,7 +580,7 @@
         },
         {
           "name": "kind",
-          "doc": "What they did: `created`, `changed` or `removed`.",
+          "doc": "What they did: `created`, `changed`, `removed`, or `activity` in device-local windows.",
           "type": {
             "option": "text"
           },

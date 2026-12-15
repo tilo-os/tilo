@@ -82,6 +82,7 @@ tilolang-did-and = and
 tilolang-did-changed-list = changed { $names } and { $count } more
 # What a window of many records says where one of them changed ("Ada changed Design review").
 tilolang-did-changed-titled = changed { $title }
+tilolang-did-worked-in = worked in “{ $title }”
 
 # The catch-up a window's change mark opens: what changed since the person last looked, item by
 # item, and the one move that marks it all seen.

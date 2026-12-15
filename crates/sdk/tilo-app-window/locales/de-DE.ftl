@@ -57,6 +57,7 @@ tilolang-did-unmarked = hat { $field } aufgehoben
 tilolang-did-and = und
 tilolang-did-changed-list = hat { $names } und { $count } weitere geändert
 tilolang-did-changed-titled = hat { $title } geändert
+tilolang-did-worked-in = – Aktivität in „{ $title }“
 
 # Was sich geändert hat, seit die Person zuletzt hinsah, Stück für Stück, und der eine Schritt,
 # der es alles als gesehen markiert.

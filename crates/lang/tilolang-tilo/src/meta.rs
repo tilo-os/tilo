@@ -65,22 +65,7 @@ pub fn unreadable_types(meta: &Meta) -> Vec<String> {
 /// delivers a link of a scheme the app claims through, whether the app is open or not.
 pub const OPEN_LINK_ACTION: &str = "open_link";
 
-/// The kind a window's page engine serves for its whole lifetime. A device-local document
-/// (`readers: author here`) has no item to resume from another device. A window starts one
-/// through its root's primary action, or opens the particular one its launch named.
-#[must_use]
-pub fn window_page(meta: &Meta) -> Option<&TypeMeta> {
-    meta.engine.as_ref()?;
-    let page = meta.type_named(&meta.document_items.first()?.ty)?;
-    matches!(
-        page.readers,
-        Some(ReaderRule::Author {
-            here: true,
-            until: None
-        })
-    )
-    .then_some(page)
-}
+pub use tilolang_runtime::meta::window_page;
 
 /// Whether `action` returns the item that a window of this package shows as its page.
 #[must_use]

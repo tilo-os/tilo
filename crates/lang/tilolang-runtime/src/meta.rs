@@ -12,6 +12,23 @@ pub use tilolang::types::{EffectClass, MergeKind, Repr, Ty, TypeKey};
 /// Packages are described by the compiler's metadata.
 pub type Meta = PackageMeta;
 
+/// The kind a window's page engine serves for its whole lifetime. A device-local document
+/// (`readers: author here`) has no item to resume from another device. A window starts one
+/// through its root's primary action, or opens the particular one its launch named.
+#[must_use]
+pub fn window_page(meta: &Meta) -> Option<&TypeMeta> {
+    meta.engine.as_ref()?;
+    let page = meta.type_named(&meta.document_items.first()?.ty)?;
+    matches!(
+        page.readers,
+        Some(ReaderRule::Author {
+            here: true,
+            until: None
+        })
+    )
+    .then_some(page)
+}
+
 /// How a field merges concurrent edits, and so how a store keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FieldKind {
