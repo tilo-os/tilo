@@ -572,7 +572,7 @@ export function mountWebShell({
 
   splitPane.append(splitBody);
   const workbench = workspaceStage({
-    stage: splitStage, primary: splitPrimary, pane: splitPane, divider: splitResizer,
+    stage: splitStage, rail: railSlot, primary: splitPrimary, pane: splitPane, divider: splitResizer,
     open: openSplitPane, close: closeSplitPane, locale,
   });
   workbench.apps([]);
@@ -770,6 +770,8 @@ export function mountWebShell({
 
   function updateRailWidth() {
     const compact = isCompact();
+    railSlot.style.flexDirection = compact && overlayHere === 'none' ? 'row' : 'column';
+    railSlot.querySelector('.w-view-toggle').hidden = overlayHere !== 'none' || Boolean(pageViewer?.watching);
     if (overlayHere !== 'none') {
       railSlot.style.position = 'fixed';
       railSlot.style.inset = '0';
@@ -1526,6 +1528,7 @@ export function mountWebShell({
   globalThis.addEventListener?.('resize', onWindowResize);
 
   // Dismiss launcher on backdrop click
+  railSlot.append(railSlot.querySelector('.w-view-toggle'));
   railSlot.addEventListener('click', ev => {
     if (overlayHere === 'launcher') {
       if (!ev.target?.closest?.('[data-surface="floating"], [data-w="FloatingPanel"], [data-w="Autocomplete"], input, button, dialog, [role="menu"], [role="listbox"]')) {

@@ -882,6 +882,10 @@ test('workspace stage preserves edits through focus, resizing and refused docume
     const shell = mountWebShell({peer: {workspace: 'test'}});
     try {
       const bar = document.querySelector('.w-workbench-bar');
+      const trigger = document.querySelector('.tilo-web-rail .w-view-toggle');
+      if (!trigger || bar.offsetHeight) throw Error('The workspace reserves a toolbar');
+      trigger.click();
+      if (!bar.matches(':popover-open')) throw Error('Cannot open layout controls');
       const picker = bar.querySelector('select');
       const [first, second, both, end] = bar.querySelectorAll('button');
       const pane = document.querySelector('.w-split-pane');
@@ -898,6 +902,7 @@ test('workspace stage preserves edits through focus, resizing and refused docume
       picker.value = 'so.tilo.notes';
       picker.dispatchEvent(new Event('change'));
       await until(() => pane.querySelector('textarea'));
+      if (bar.matches(':popover-open')) throw Error('Picker stayed open over the document');
       const draft = pane.querySelector('textarea');
       draft.value = 'Half a sentence';
       const width = primary.offsetWidth;

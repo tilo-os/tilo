@@ -3,35 +3,59 @@ import {localeMessages, localized} from '../arrival.mjs';
 
 export const STAGE_CSS = `
 .w-workbench { flex: 1 1 0%; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.w-workbench-bar [hidden], .w-workbench-content > [hidden] { display: none !important; }
-.w-workbench-bar {
-  display: flex; align-items: center; gap: 8px; padding: 6px 12px; min-width: 0;
-  color: var(--tilo-text); background: var(--tilo-sidebar, var(--tilo-ground));
-  border-bottom: 1px solid var(--tilo-border); font: 500 13px/1.3 "Tilo Sans", sans-serif;
+.w-view-toggle[hidden], .w-workbench-bar [hidden], .w-workbench-content > [hidden] { display: none !important; }
+.w-view-toggle {
+  flex: none; display: grid; place-items: center; position: relative;
+  width: 40px; height: 40px; margin: 6px; border-radius: 10px;
+  background: transparent; color: var(--tilo-text); border: none; cursor: pointer;
 }
-.w-workbench-name { flex: none; max-width: 22%; color: var(--tilo-text-dim); }
-.w-workbench-name, .w-workbench-bar button, .w-workbench-bar select {
-  min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+.w-view-toggle::before {
+  content: ""; width: 16px; height: 14px; border: 1.5px solid; border-radius: 4px;
+  background: linear-gradient(currentColor,currentColor) center / 1.5px 100% no-repeat;
 }
-.w-workbench-bar button { flex: 0 1 auto; max-width: 34%; }
+.w-view-toggle:hover, .w-view-toggle[aria-expanded="true"],
 .w-workbench-bar button[aria-pressed="true"] { background: var(--tilo-selection, var(--tilo-raised)); }
-.w-workbench-bar select { margin-inline-start: auto; width: auto; max-width: 35%; }
-.w-workbench-bar .w-end-split { flex: none; width: 32px; }
+.w-view-toggle[data-split="true"]::after {
+  content: ""; position: absolute; right: 4px; top: 4px; width: 6px; height: 6px;
+  background: var(--tilo-accent); border-radius: 50%;
+}
+.w-workbench-bar {
+  position: fixed; inset: auto auto 8px 60px; margin: 0; box-sizing: border-box;
+  max-width: calc(100vw - 16px); width: 244px; padding: 6px;
+  border-radius: 12px; color: var(--tilo-text); background: var(--tilo-raised, var(--tilo-ground));
+  border: 1px solid var(--tilo-border); box-shadow: 0 8px 28px #0002;
+  font: 500 13px/1.3 "Tilo Sans", sans-serif;
+}
+.w-workbench-bar:popover-open { display: grid; gap: 4px; }
+.w-workbench-bar button, .w-workbench-bar select {
+  justify-content: flex-start; min-width: 0; width: 100%; min-height: 32px; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; text-align: start;
+}
+.w-workbench-bar .w-end-split { border-top: 1px solid var(--tilo-border); }
+@media (prefers-reduced-motion: no-preference) {
+  .w-workbench-bar:popover-open, .w-workbench-content > .w-split-pane:not([hidden]) {
+    animation: tilo-pane-in 150ms ease-out;
+  }
+  @keyframes tilo-pane-in { from { opacity: 0; transform: translateX(6px); } }
+}
 .w-workbench-content { flex: 1 1 0%; display: flex; min-width: 0; min-height: 0; }
 .w-workbench-content .w-split-pane { flex: 1 1 0%; min-width: 0; }
 .w-workbench-content .w-split-primary { flex: 1 1 0%; }
 .w-workbench-content[data-mode="both"] .w-split-primary { flex: 0 0 calc(var(--first) - 3px); }
 .w-split-resizer:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -2px; }
 @media (max-width: 900px) {
-  .w-workbench-name { display: none; }
-  .w-workbench-bar { padding: 5px 6px; gap: 4px; }
+
   .w-workbench-content .w-split-pane { width: 100%; }
+}
+@media (max-width: 768px) {
+  .w-workbench-bar { inset: auto 8px 64px auto; }
+  .tilo-web-rail > .ts-tl-host { min-width: 0; }
 }
 `;
 
 // On narrow displays switch between the two surfaces. A view can be an editor
 // with an open keyboard, so two stacked half-height viewports are not enough.
-export function workspaceStage({stage, primary, pane, divider, open, close, locale}) {
+export function workspaceStage({stage, rail, primary, pane, divider, open, close, locale}) {
   const doc = stage.ownerDocument;
   const narrow = doc.defaultView.matchMedia('(max-width: 900px)');
   function element(tag, cls) {
@@ -42,7 +66,11 @@ export function workspaceStage({stage, primary, pane, divider, open, close, loca
   }
   stage.classList.add('w-workbench');
   const bar = element('nav', 'w-workbench-bar');
-  const workspace = element('span', 'w-workbench-name');
+  bar.popover = 'auto';
+  const toggle = element('button', 'w-view-toggle');
+  toggle.popoverTargetElement = bar;
+  rail.append(toggle);
+  bar.ontoggle = () => toggle.setAttribute('aria-expanded', String(bar.matches(':popover-open')));
   const first = element('button', 'w-btn plain small');
   const second = element('button', 'w-btn plain small');
   const both = element('button', 'w-btn plain small');
@@ -52,8 +80,7 @@ export function workspaceStage({stage, primary, pane, divider, open, close, loca
   hint.disabled = true;
   choose.append(hint);
   const end = element('button', 'w-btn plain small w-end-split');
-  end.textContent = '×';
-  bar.append(workspace, first, second, both, choose, end);
+  bar.append(first, second, both, choose, end);
   const content = element('div', 'w-workbench-content');
   content.append(primary, divider, pane);
   stage.append(bar, content);
@@ -62,10 +89,13 @@ export function workspaceStage({stage, primary, pane, divider, open, close, loca
   function labels() {
     const say = (key, fallback) => localized(messages, 'stage-' + key, fallback);
     bar.setAttribute('aria-label', say('navigation', 'Workspace views'));
+    toggle.title = companion ? bar.getAttribute('aria-label') : say('open', 'Open beside');
+    toggle.setAttribute('aria-label', toggle.title);
+    toggle.dataset.split = String(companion);
     both.textContent = say('both', 'Side by side');
     hint.textContent = companion ? say('replace', 'Replace side view') : say('open', 'Open beside');
     choose.setAttribute('aria-label', hint.textContent);
-    end.title = say('close', 'Close side view');
+    end.textContent = end.title = say('close', 'Close side view');
     end.setAttribute('aria-label', end.title);
     divider.setAttribute('aria-label', say('resize', 'Resize views'));
   }
@@ -83,7 +113,7 @@ export function workspaceStage({stage, primary, pane, divider, open, close, loca
     primary.hidden = mode === 'second';
     pane.hidden = mode === 'first';
     divider.hidden = mode !== 'both';
-    first.disabled = !companion;
+    first.hidden = !companion;
     second.hidden = end.hidden = !companion;
     both.hidden = !companion || narrow.matches;
     for (const [i, button] of [first, second, both].entries()) {
@@ -96,14 +126,19 @@ export function workspaceStage({stage, primary, pane, divider, open, close, loca
     else show(mode);
   }
   narrow.addEventListener('change', layoutChanged);
-  first.onclick = () => show('first');
-  second.onclick = () => show('second');
-  both.onclick = () => show('both');
-  end.onclick = () => { close(); choose.focus(); };
+  function focusView(next) {
+    show(next);
+    bar.hidePopover();
+    toggle.focus();
+  }
+  first.onclick = () => focusView('first');
+  second.onclick = () => focusView('second');
+  both.onclick = () => focusView('both');
+  end.onclick = () => { close(); bar.hidePopover(); toggle.focus(); };
   choose.onchange = () => {
     const app = choose.value;
     choose.value = '';
-    if (app) open(app);
+    if (app) { open(app); bar.hidePopover(); toggle.focus(); }
   };
   divider.tabIndex = 0;
   divider.setAttribute('aria-valuemin', '30');
@@ -160,7 +195,7 @@ export function workspaceStage({stage, primary, pane, divider, open, close, loca
       choose.disabled = items.length === 0;
     },
     current(name, title, activate = true) {
-      workspace.textContent = workspace.title = name;
+      bar.title = name;
       first.textContent = first.title = title;
       primary.setAttribute('aria-label', title);
       if (activate && mode === 'second') show(narrow.matches ? 'first' : 'both');
@@ -171,6 +206,6 @@ export function workspaceStage({stage, primary, pane, divider, open, close, loca
       pane.setAttribute('aria-label', title);
       show(companion ? 'both' : 'first');
     },
-    dispose() { narrow.removeEventListener('change', layoutChanged); },
+    dispose() { toggle.remove(); narrow.removeEventListener('change', layoutChanged); },
   };
 }
