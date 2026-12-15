@@ -7892,6 +7892,27 @@ fn laid_out(harness: &mut ui::headless::Driver) -> &mut AppWindow {
         .expect("the window")
 }
 
+#[cfg(unix)]
+#[test]
+fn a_disconnected_window_offers_no_retry_on_a_dead_connection() {
+    use tilo_render_protocol::channel::Channel;
+    use tilo_render_protocol::patch::unix::ChannelTransport;
+
+    crate::i18n::ensure();
+    let (app, end) = Channel::pair().unwrap();
+    let mut window = AppWindow::new(Box::new(ChannelTransport::new(end).unwrap()), Vec::new());
+    drop(app);
+    window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (900, 700));
+    harness.relayout();
+    let words = ui::a11y::texts(harness.root_widget());
+    assert!(
+        words.iter().any(|text| text.contains("open the app again")),
+        "{words:?}"
+    );
+    assert!(!words.iter().any(|text| text.contains("Try again")));
+}
+
 #[test]
 fn a_page_that_cannot_settle_shows_the_error_state_and_settles() {
     crate::i18n::ensure();

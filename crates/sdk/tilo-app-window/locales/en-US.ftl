@@ -4,6 +4,8 @@ tilolang-title = Apps
 tilolang-home-heading = Apps
 tilolang-home-empty = No apps are installed.
 tilolang-open-failed = This app could not be opened.
+tilolang-disconnected = This app stopped responding
+tilolang-reopen = Close this window and open the app again.
 tilolang-view-failed = This couldn't be shown
 # A view whose read the device keeping its data did not answer, read again on the next change.
 tilolang-view-unanswered = The device keeping this didn't answer

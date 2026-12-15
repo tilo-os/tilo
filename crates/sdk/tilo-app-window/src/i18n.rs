@@ -183,6 +183,8 @@ mod tests {
             "tilolang-home-heading",
             "tilolang-home-empty",
             "tilolang-open-failed",
+            "tilolang-disconnected",
+            "tilolang-reopen",
             "tilolang-view-failed",
             "tilolang-try-again",
             "tilolang-seen-failed",

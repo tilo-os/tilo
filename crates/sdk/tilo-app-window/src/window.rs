@@ -1275,16 +1275,13 @@ impl AppWindow {
     }
 
     pub fn receive(&mut self) -> bool {
-        if self.connection == Connection::Ended {
-            return false;
-        }
         let mut any = false;
-        loop {
+        // NotStarted ends the connection with the reason the app supplied.
+        // Leave it on screen even when the peer has already hung up.
+        while self.connection == Connection::Live {
             let batch = match self.transport.recv() {
                 Ok(Some(batch)) => batch,
                 Ok(None) => break,
-                // The app went after the window already said why it shows nothing: that stays.
-                Err(tilo_render_protocol::WireError::Closed) if self.failed.is_some() => break,
                 Err(error) => {
                     // The app's end is gone: nothing more comes of it. Reading it again on every
                     // frame would refuse the same end again, and a refusal that replaced the
@@ -1363,15 +1360,20 @@ impl AppWindow {
         self.show_error(why);
     }
 
-    /// The platform's error state stands where the window's page would, saying `why` under it,
-    /// with Try again.
+    /// A live app can send its view again. Once disconnected, only reopening
+    /// the app can restore the connection.
     fn show_error(&mut self, why: &str) {
-        let try_again = Rc::clone(&self.try_again);
-        let state = ui::widget::EmptyState::new(t("tilolang-view-failed"))
-            .with_quote(why)
-            .with_action(t("tilolang-try-again"))
-            .with_action_id("window-try-again")
-            .on_click(move || try_again.set(true));
+        let state = if self.connection == Connection::Ended {
+            ui::widget::EmptyState::new(t("tilolang-disconnected"))
+                .with_message(t("tilolang-reopen"))
+        } else {
+            let try_again = Rc::clone(&self.try_again);
+            ui::widget::EmptyState::new(t("tilolang-view-failed"))
+                .with_quote(why)
+                .with_action(t("tilolang-try-again"))
+                .with_action_id("window-try-again")
+                .on_click(move || try_again.set(true))
+        };
         // What the window held of its views is no longer what the app holds: the app sends again
         // the levels it shows, and a detail it no longer shows is gone with the rest.
         if self.detail.take().is_some() {
