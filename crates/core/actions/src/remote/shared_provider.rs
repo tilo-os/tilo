@@ -58,6 +58,14 @@ impl<H: ActionProvider + ?Sized> ActionProvider for std::sync::Arc<H> {
         (**self).observe(caller, id)
     }
 
+    fn observe_pending(
+        &self,
+        caller: &Caller,
+        id: &InvocationId,
+    ) -> Pending<Option<InvocationState>> {
+        (**self).observe_pending(caller, id)
+    }
+
     fn observed(&self, caller: &Caller, id: &InvocationId, state: Option<&InvocationState>) {
         (**self).observed(caller, id, state);
     }

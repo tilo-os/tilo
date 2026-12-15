@@ -822,31 +822,32 @@ impl ActionProvider for Served {
         answer
     }
 
-    /// What a window reported of an invocation it runs is answered by the apps
-    /// this host serves at once; one still to move is followed with
-    /// [`Self::next_change`].
+    /// The apps answer through the workspace's certificate lookup. No invocation state
+    /// is available synchronously.
     fn observe(
+        &self,
+        _caller: &Caller,
+        _id: &tilo_actions::InvocationId,
+    ) -> Option<tilo_actions::remote::InvocationState> {
+        None
+    }
+
+    fn observe_pending(
         &self,
         caller: &Caller,
         id: &tilo_actions::InvocationId,
-    ) -> Option<tilo_actions::remote::InvocationState> {
-        let workspace = Served::workspace_of(caller)?;
-        let mut answer = self.later(
-            workspace,
-            caller.clone(),
-            RemoteActionMessage::Observe {
-                correlation: 0,
-                invocation: *id,
-                wait_ms: None,
-                seen: None,
-            },
-        );
-        match answer.poll_ready() {
-            tilo_actions::remote::PendingPoll::Ready(RemoteActionMessage::Update {
-                state, ..
-            }) => state,
-            _ => None,
-        }
+    ) -> Pending<Option<tilo_actions::remote::InvocationState>> {
+        let Some(workspace) = Served::workspace_of(caller) else {
+            return Pending::ready(None);
+        };
+        let id = *id;
+        self.later(workspace, caller.clone(), RemoteActionMessage::observe(id))
+            .map(move |reply| match reply {
+                RemoteActionMessage::Update {
+                    invocation, state, ..
+                } if invocation == id => state,
+                _ => None,
+            })
     }
 
     fn next_change(&self, caller: &Caller, id: &tilo_actions::InvocationId) -> Option<Pending<()>> {

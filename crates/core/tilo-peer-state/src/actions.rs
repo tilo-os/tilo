@@ -701,7 +701,7 @@ impl ActionService {
     /// else the first provider beside it that does. A provider that observes an invocation is the
     /// one that ran it, so what follows or cancels it is asked there. Keep
     /// that first observation. A single-delivery answer is handed over once.
-    fn owner(
+    async fn owner(
         &self,
         caller: &Caller,
         id: &tilo_actions::InvocationId,
@@ -709,12 +709,17 @@ impl ActionService {
         Arc<dyn ActionProvider + Send + Sync>,
         Option<InvocationState>,
     ) {
-        if let Some(state) = self.0.dispatcher.observe(caller, id) {
-            return (Arc::clone(&self.0.dispatcher), Some(state));
+        // An app may have to await the certified run that owns the invocation. A dropped
+        // answer cannot transfer ownership to a second provider.
+        let answer = self.0.dispatcher.observe_pending(caller, id).await;
+        if !matches!(answer, Some(None)) {
+            return (Arc::clone(&self.0.dispatcher), answer.flatten());
         }
-        for served in self.0.providers.lock_recover().iter() {
-            if let Some(state) = served.observe(caller, id) {
-                return (Arc::clone(served), Some(state));
+        let providers = self.0.providers.lock_recover().clone();
+        for served in providers {
+            let answer = served.observe_pending(caller, id).await;
+            if !matches!(answer, Some(None)) {
+                return (served, answer.flatten());
             }
         }
         (Arc::clone(&self.0.dispatcher), None)
@@ -1557,12 +1562,11 @@ impl ActionService {
                 })
             }
             RemoteActionMessage::Cancel { invocation } => {
-                let result = await_answer(
-                    self.alone(dispatcher)
-                        .unwrap_or_else(|| self.owner(caller, invocation).0)
-                        .cancel(caller, invocation),
-                )
-                .await;
+                let owner = match self.alone(dispatcher) {
+                    Some(only) => only,
+                    None => self.owner(caller, invocation).await.0,
+                };
+                let result = await_answer(owner.cancel(caller, invocation)).await;
                 Some(RemoteActionMessage::CancelResponse {
                     invocation: *invocation,
                     result,
@@ -1613,10 +1617,10 @@ impl ActionService {
     ) -> Option<InvocationState> {
         let (dispatcher, mut state) = match self.alone(dispatcher) {
             Some(only) => {
-                let state = only.observe(caller, invocation);
+                let state = only.observe_pending(caller, invocation).await?;
                 (only, state)
             }
-            None => self.owner(caller, invocation),
+            None => self.owner(caller, invocation).await,
         };
         let Some(wait_ms) = wait_ms else {
             return state;
@@ -1634,7 +1638,7 @@ impl ActionService {
                 return state;
             }
             let Some(remaining) = deadline.checked_duration_since(tilo_clock::now()) else {
-                return dispatcher.observe(caller, invocation);
+                return dispatcher.observe_pending(caller, invocation).await?;
             };
             match dispatcher.next_change(caller, invocation) {
                 Some(changed) => {
@@ -1643,7 +1647,7 @@ impl ActionService {
                 // A dispatcher that cannot tell follows its own schedule.
                 None => tokio::time::sleep(remaining.min(Duration::from_secs(1))).await,
             }
-            let next = dispatcher.observe(caller, invocation);
+            let next = dispatcher.observe_pending(caller, invocation).await?;
             if next == state {
                 // A wake that found nothing new costs a moment, so a
                 // dispatcher that signals at once is not asked in a loop.

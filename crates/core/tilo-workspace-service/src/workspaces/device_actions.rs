@@ -1381,6 +1381,25 @@ impl Answers {
         self.apps.get()
     }
 
+    /// The first observation from a provider, the work log or governance. A provider
+    /// that took the invocation can itself answer `None` for this caller. Only when
+    /// none of them took it is there an app to ask.
+    fn observed_here(&self, caller: &Caller, id: &InvocationId) -> Option<Option<InvocationState>> {
+        let logged = self.work.logged(caller, id);
+        if let Some(answers) = self.work.providers.observe(caller, id) {
+            return Some(answers.or(logged));
+        }
+        if logged.is_some() {
+            return Some(logged);
+        }
+        let workspace = caller.workspace().and_then(WorkspaceId::parse)?;
+        self.work
+            .governance()?
+            .in_workspace(workspace)
+            .observe(caller, id)
+            .map(Some)
+    }
+
     /// Whether this device's dispatch answers `target`: a provider registered
     /// here that reaches devices answers the token it names — an app process's
     /// token included — or published the address it calls.
@@ -1659,24 +1678,21 @@ impl ActionProvider for Answers {
     }
 
     fn observe(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState> {
-        let logged = self.work.logged(caller, id);
-        if let Some(answers) = self.work.providers.observe(caller, id) {
-            // A call its person's approve ran here is the provider's to say of while it says
-            // anything, and this work's once it ended.
-            return answers.or(logged);
+        self.observed_here(caller, id).flatten()
+    }
+
+    fn observe_pending(
+        &self,
+        caller: &Caller,
+        id: &InvocationId,
+    ) -> Pending<Option<InvocationState>> {
+        if let Some(answer) = self.observed_here(caller, id) {
+            return Pending::ready(answer);
         }
-        if logged.is_some() {
-            return logged;
-        }
-        let workspace = caller.workspace().and_then(WorkspaceId::parse)?;
-        if let Some(answers) = self
-            .work
-            .governance()
-            .and_then(|governance| governance.in_workspace(workspace).observe(caller, id))
-        {
-            return Some(answers);
-        }
-        self.apps()?.observe(caller, id)
+        self.apps().map_or_else(
+            || Pending::ready(None),
+            |apps| apps.observe_pending(caller, id),
+        )
     }
 
     fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {

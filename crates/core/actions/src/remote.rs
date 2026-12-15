@@ -1862,6 +1862,17 @@ pub trait ActionProvider {
     /// id this caller does not own.
     fn observe(&self, caller: &Caller, id: &InvocationId) -> Option<InvocationState>;
 
+    /// Look up the current state for this caller when the provider may need to await its
+    /// answer. This is one observation, including for a single-delivery result. The default
+    /// goes through the provider's own ownership checks in [`Self::observe`].
+    fn observe_pending(
+        &self,
+        caller: &Caller,
+        id: &InvocationId,
+    ) -> Pending<Option<InvocationState>> {
+        Pending::ready(self.observe(caller, id))
+    }
+
     /// The state [`Self::observe`] answered for `id` was read for `caller`'s call, on the
     /// caller's own thread: what a provider that counts the looks a tool makes of it keeps here.
     fn observed(&self, caller: &Caller, id: &InvocationId, state: Option<&InvocationState>) {
