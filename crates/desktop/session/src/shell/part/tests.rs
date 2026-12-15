@@ -960,46 +960,21 @@ fn a_part_draws_its_own_displays_strips_and_no_others() {
     );
 }
 
-/// Where the menu of the window the part shows as `name` stands, when it shows one. The strips
-/// say a window's name three times: its frame is named for it, and so is the bar it is lifted
-/// and aimed at by, both of them groups, and so is the window's own menu in that bar, which lists
-/// the commands of the place the window shows. The menu is the control of that name, not a group,
-/// whose centre the frame (the largest of them) holds. A window named by its frame alone has none.
-fn window_menu(part: &mut ShellPart, name: &str) -> Option<(f64, f64, f64, f64)> {
-    let (ox, oy) = part.host.widgets.placement().origin;
-    let host = part.host.widgets.host_mut();
-    let ids: std::collections::HashSet<_> = host.a11y_nodes_named(name).into_iter().collect();
-    let named: Vec<_> = host
-        .a11y_nodes()
+/// Match controls by their own accessible names inside the named window.
+/// The title is plain text in both a one-place strip and a canvas frame.
+fn window_control(part: &mut ShellPart, window: &str, control: &str) -> bool {
+    let Some((x, y, w, h)) = part
+        .control_bounds_all(window)
         .into_iter()
-        .filter(|(id, _)| ids.contains(id))
-        .filter_map(|(_, node)| {
-            let rect = node.bounds()?;
-            let bounds = (
-                f64::from(ox) + rect.x0,
-                f64::from(oy) + rect.y0,
-                rect.width(),
-                rect.height(),
-            );
-            Some((node.role() == ui::accesskit::Role::Group, bounds))
-        })
-        .collect();
-    let frame = named
-        .iter()
-        .map(|&(_, bounds)| bounds)
-        .max_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))?;
-    named
+        .max_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
+    else {
+        return false;
+    };
+    part.control_bounds_all(control)
         .into_iter()
-        .filter(|&(group, (x, y, w, h))| {
-            let (across, down) = (x + w / 2.0, y + h / 2.0);
-            !group
-                && across >= frame.0
-                && across <= frame.0 + frame.2
-                && down >= frame.1
-                && down <= frame.1 + frame.3
+        .any(|(left, top, width, height)| {
+            (x..x + w).contains(&(left + width / 2.0)) && (y..y + h).contains(&(top + height / 2.0))
         })
-        .map(|(_, bounds)| bounds)
-        .min_by(|a, b| (a.2 * a.3).total_cmp(&(b.2 * b.3)))
 }
 
 /// A part over the layout of one foreign window, its wells reporting to the handle it
@@ -1050,15 +1025,12 @@ fn the_screen_shows_the_layout_and_a_canvas_pan_carries_each_windows_well() {
         "the well stands on the output, under the bar: {well:?}"
     );
 
-    // Each window's own controls stand in its one bar — its menu, named for the window it is the
-    // menu of (the place shows a terminal and has no title of its own, so it is called by what
-    // it shows), and its close, beside its maximize; the framed canvas names the window by its
-    // frame alone, with no menu of the window's, and shows its entry (what typed text finds is
-    // placed on the canvas) instead.
+    // The foreign window in this strip has no published app menu. The
+    // strip can be maximized. Pinning is a control of the canvas instead.
     assert!(
-        window_menu(&mut part, "Terminal").is_some()
-            && labels.iter().any(|label| label == "Close")
-            && labels.iter().any(|label| label == "Maximize"),
+        window_control(&mut part, "Terminal", "Maximize")
+            && window_control(&mut part, "Terminal", "Close")
+            && !window_control(&mut part, "Terminal", "Pin place"),
         "the windows show their controls: {labels:?}; Terminal names {:?}",
         part.control_bounds_all("Terminal")
     );
@@ -1072,7 +1044,10 @@ fn the_screen_shows_the_layout_and_a_canvas_pan_carries_each_windows_well() {
     let named = part.control_bounds_all("Terminal");
     assert!(
         !named.is_empty()
-            && window_menu(&mut part, "Terminal").is_none()
+            && window_control(&mut part, "Terminal", "This window")
+            && window_control(&mut part, "Terminal", "Pin place")
+            && window_control(&mut part, "Terminal", "Close")
+            && !window_control(&mut part, "Terminal", "Maximize")
             && labels.iter().any(|label| label == CANVAS),
         "the canvas shows: {labels:?}; Terminal names {named:?}; refused {:?}",
         part.refusals()
