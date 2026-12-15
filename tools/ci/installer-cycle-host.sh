@@ -17,6 +17,12 @@ export TILO_INSTALLER_CYCLE_STORAGE=/var/tmp/tilo-installer-cycle-$$
 if [[ $1 == --preflight ]]; then
   work=$(mktemp -d /var/tmp/installer-host.XXXXXXXX)
   trap 'rm -rf -- "$work"' EXIT
+  # Exercise the same evidence filter as both installed-system tests.
+  out="$work/evidence"
+  mkdir "$out"
+  die() { echo "$*" >&2; exit 1; }
+  source os/dev/installer-cycle-lib.sh
+  prove_secret_scrubber
   for kind in windows linux; do test -s "$TILO_EFI_FIXTURES/$kind.efi"; done
   qemu-img create -q -f qcow2 "$work/blank" 16M
   python3 os/dev/profile-installer-qcow2.py "$work/blank" "$work/profiled" \

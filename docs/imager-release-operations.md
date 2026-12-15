@@ -58,6 +58,11 @@ testing is possible. The release catalogue refuses these builds before signing.
    disk with that transport and a sealed copy of its expected identity.
 3. Run `t test medium/cycle-aarch64 medium/cycle-x86_64`. Check encrypted
    erase, prepared partitions and guided installation beside another OS.
+   In the erase cycle, interrupt setup at identity backup. Unlock the disk,
+   sign in and check that the backup choice resumes. Choose **Later** and,
+   if offered extra media formats, **Not now**. On the welcome screen,
+   **Take a tour** walks through four pages. **Continue to desktop** skips
+   the tour. The VM exercises the tour and checks the installed desktop.
    Publication of either internal bundle requires both cycles and the x86-64
    internal install test. These VM tests do not qualify any physical model.
    Verify boot, recovery and device support on each model before listing it.

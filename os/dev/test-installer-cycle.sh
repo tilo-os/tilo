@@ -154,34 +154,12 @@ copy_evidence() {
   fi
   "$vm" status > "$out/$label-vm-status.txt" 2>&1 || true
 }
-scrub_artifact_secrets() {
-  local file leaked=0
-  while IFS= read -r -d '' file; do
-    if LC_ALL=C grep -aEqi \
-      '::tilo-recovery-key::|RECOVERY KEY.*(write|save|off-device)|[bcdfghjkmnpqrstvwxyz]{8}(-[bcdfghjkmnpqrstvwxyz]{8}){7}' \
-      "$file"; then
-      : > "$file"
-      leaked=1
-    fi
-  done < <(find "$out" -type f ! -name artifact-secret-redaction.txt -print0)
-  if [ "$leaked" -ne 0 ]; then
-    printf 'A diagnostic containing recovery material was withheld.\n' \
-      > "$out/artifact-secret-redaction.txt"
-    return 1
-  fi
-}
-# Prove the upload boundary itself rejects both the backend marker and the
-# recovery-key shape before any VM work begins. The canary and redaction notice
-# are removed after the expected rejection; a broken scrubber aborts the check.
-printf '%s\n%s\n' '::tilo-recovery-key::artifact-canary' \
-  'bbbbbbbb-cccccccc-dddddddd-ffffffff-gggggggg-hhhhhhhh-jjjjjjjj-kkkkkkkk' \
-  > "$out/.artifact-secret-canary.txt"
-if scrub_artifact_secrets; then
-  printf 'installer cycle: artifact secret scrubber accepted its canary\n' >&2
-  exit 1
-fi
-test ! -s "$out/.artifact-secret-canary.txt" || exit 1
-rm -f -- "$out/.artifact-secret-canary.txt" "$out/artifact-secret-redaction.txt"
+# shellcheck source=os/dev/installer-cycle-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/installer-cycle-lib.sh"
+
+die() { printf 'installer cycle: %s\n' "$*" >&2; exit 1; }
+
+prove_secret_scrubber
 
 cleanup() {
   local rc=$?
@@ -387,11 +365,6 @@ PY
     >> "$out/alongside-preservation.txt"
   rm -f -- "$raw"
 }
-
-# shellcheck source=os/dev/installer-screen.sh
-source "$(dirname "${BASH_SOURCE[0]}")/installer-screen.sh"
-
-die() { printf 'installer cycle: %s\n' "$*" >&2; exit 1; }
 
 # Prepared-alongside reuses the foreign ESP, so the production helper creates
 # same-filesystem systemd-boot entries for both controlled EFI applications.
@@ -795,37 +768,13 @@ fi
 unlock_target_to_greeter "$TILO_PASS" 09-resume-greeter \
   || die "interrupted first boot did not return to the password greeter"
 "$vm" login --passcode-only
-wait_screen 10-oobe-backup-resumed 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' 120 2 \
+# Recovery here is a failure even though the account login succeeded.
+backup_title='Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity'
+wait_screen 10-oobe-backup-resumed "$backup_title|Bring your identity back to this computer" 120 2 \
   || die "OOBE did not resume after an interrupted first boot"
-
-# A fresh identity must either save and verify its encrypted recovery material
-# or explicitly acknowledge that losing this device loses the identity. This
-# disposable cycle exercises the latter: from the first passphrase field, three
-# Tabs reach the mandatory acknowledgement, then Continue becomes available.
-"$vm" keys tab tab tab spc tab ret
-wait_screen 11-oobe-ready 'Your[[:space:]]+identity[[:space:]]+is[[:space:]]+ready' 60 2 \
-  || die "OOBE did not require and accept the backup-loss acknowledgement"
-
-# Ready is a replacement surface and focuses Take a quick tour. Traverse every
-# compositor-owned tutorial page and OCR each replacement surface so a tagged
-# release cannot ship a dead or unreachable tutorial behind healthy OOBE.
-"$vm" keys ret
-wait_screen 12-tour-move 'Everything[[:space:]]+is[[:space:]]+close[[:space:]]+at[[:space:]]+hand' 60 2 \
-  || die "desktop tutorial did not open its navigation page"
-
-# Each tutorial page reseats focus on Skip tour. Back and then Continue are the
-# next two controls, so this drives the same keyboard route a user receives.
-"$vm" keys tab tab ret
-wait_screen 13-tour-arrange 'A[[:space:]]+place[[:space:]]+for[[:space:]]+each[[:space:]]+kind[[:space:]]+of[[:space:]]+work' 60 2 \
-  || die "desktop tutorial did not advance to its organisation page"
-"$vm" keys tab tab ret
-wait_screen 14-tour-share 'Sharing[[:space:]]+stays[[:space:]]+deliberate' 60 2 \
-  || die "desktop tutorial did not advance to its collaboration page"
-"$vm" keys tab tab ret
-wait_screen 15-tour-start 'Your[[:space:]]+first[[:space:]]+five[[:space:]]+minutes' 60 2 \
-  || die "desktop tutorial did not advance to its first-steps page"
-"$vm" keys tab tab ret
-sleep 8
+ocr_flat "$out/10-oobe-backup-resumed.txt" | grep -Eqi "$backup_title" \
+  || die "the installed identity entered recovery instead of resuming backup"
+complete_first_login 11
 
 # The default installed workspace focuses its shipped Terminal tile. Prove the
 # configured hostname from that user-facing surface; no guest control channel

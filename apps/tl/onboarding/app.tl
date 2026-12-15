@@ -190,7 +190,8 @@ view setup(s: session.Setup) screen "Setup" {
     let short = space.height < 30.0
     // Several stacked choices can consume a landscape screen at large text sizes.
     let scroll_choices = short and (s.step == "intro" or s.step == "existing")
-    setup_card(s, space.compact or short, stage) {
+    let full_screen = space.compact or short
+    setup_card(s, full_screen, stage) {
         // The guided page draws where the person is, the page under it that scrolls, and the
         // ways forward that stay in view.
         ui.GuidedPage(
@@ -247,14 +248,14 @@ view setup(s: session.Setup) screen "Setup" {
                             done_page(s, short)
                         }
                         if scroll_choices {
-                            footer(s)
+                            footer(s, full_screen)
                         }
                     }
                 }
             }
             actions: {
                 if not scroll_choices {
-                    footer(s)
+                    footer(s, full_screen)
                 }
             }
         }
@@ -1034,7 +1035,7 @@ view first_task(number: Int, title: Text, body: Text) {
 
 // ---------------------------------------------------------------- the footer
 /// The step's ways forward, pinned under the page so they stay in view at every size.
-view footer(s: session.Setup) {
+view footer(s: session.Setup, full_screen: Bool) {
     if s.step == "tour" {
         actions {
             ui.Button("Skip tour", key: "Escape") {
@@ -1044,11 +1045,11 @@ view footer(s: session.Setup) {
                 on press: session.back(s)
             }
             if s.tour == 4 {
-                ui.Button("Enter Tilo", role: .primary) {
+                ui.Button("Enter Tilo", role: .primary, default_focus: true) {
                     on press: session.finish(s)
                 }
             } else {
-                ui.Button("Continue", role: .primary) {
+                ui.Button("Continue", role: .primary, default_focus: true) {
                     on press: session.continue(s)
                 }
             }
@@ -1192,9 +1193,14 @@ view footer(s: session.Setup) {
             }
         }
     } else if s.step == "ready" {
-        // Entering the desktop is the hand-off and the only way out of setup; it holds the
-        // keyboard's focus as every step's one action does, so Return takes it.
+        // Keep Return on the direct route to the desktop. Roomier screens can also
+        // offer a guided introduction without displacing the setup choices.
         actions {
+            if not full_screen {
+                ui.Button("Take a tour") {
+                    on press: session.choose(s, option: "tour")
+                }
+            }
             ui.Button(
                 "Continue to desktop",
                 icon: .arrow_right,

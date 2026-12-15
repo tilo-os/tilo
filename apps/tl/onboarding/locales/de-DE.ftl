@@ -236,6 +236,7 @@ d-l52qvdat = Fußzeile
     .w-i-understand-that-losing-this-device = Mir ist klar, dass ich diese Identität verliere, wenn ich dieses Gerät ohne Sicherung verliere.
     .w-create-local-identity = Lokale Identität erstellen
     .w-tick-the-acknowledgement-first = Bestätige zuerst den Hinweis
+    .w-take-a-tour = Tour starten
     .w-continue-to-desktop = Weiter zum Desktop
     .w-i-wrote-it-down = Ich habe ihn aufgeschrieben
     .w-type-the-three-words-back-first = Gib zuerst die drei Wörter ein
