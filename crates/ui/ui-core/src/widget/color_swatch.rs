@@ -214,8 +214,6 @@ impl ColorSwatchFace {
             self.paint_mark(scene, transform, theme);
             return;
         }
-        // The chosen swatch keeps its full fill; its mark is a ring outside
-        // it (see `paint_mark`), so choosing never shrinks the colour.
         let fill_rect = self.rect;
         let fill_radius = radius;
         let shape = RoundedRect::from_rect(fill_rect, fill_radius);
@@ -248,6 +246,14 @@ impl ColorSwatchFace {
                 None,
                 &style,
             );
+        } else if self.selected {
+            // The ring moves with the choice and the focus outline follows
+            // the keyboard. Keep the two distinct even without colour.
+            let side = self.rect.width().min(self.rect.height()) * 0.6;
+            let glyph = Rect::from_center_size(self.rect.center(), (side, side));
+            let fill = tilo_ui_base::tokens::colors::composite(self.color, ground);
+            let ink = colors.ink_on_any(&[fill], colors.text_primary, 4.5);
+            tilo_ui_base::icons::Icon::Check.draw(scene, transform, glyph, ink);
         }
     }
 
@@ -663,6 +669,8 @@ impl ColorSwatchPicker {
     }
 
     fn choose(&mut self, index: usize) {
+        self.dirty = true;
+        self.focus_index = index;
         // A choice the person may not make keeps the one shown; it is sent to be refused with why.
         if self
             .action
@@ -834,7 +842,6 @@ impl Widget for ColorSwatchPicker {
                 {
                     self.choose(i);
                     self.focused = true;
-                    self.focus_index = i;
                     *ctx.focus_target = Some(ctx.node_id);
                     *ctx.handled = true;
                 }
@@ -982,11 +989,12 @@ impl Widget for ColorSwatchPicker {
         let Some(index) = target
             .strip_prefix("swatch:")
             .and_then(|value| value.parse::<usize>().ok())
-            .filter(|index| *index < self.swatches.len())
+            .filter(|index| *index < self.swatches.len() && self.shown(*index) == *index)
         else {
             return false;
         };
         if matches!(action, tilo_ui_base::a11y::Action::Focus) {
+            self.dirty = true;
             self.focused = true;
             self.focus_index = index;
             return true;
@@ -1226,6 +1234,7 @@ mod tests {
             assert!(dispatch(&mut picker, &named_key(NamedKey::Space)));
             assert_eq!(picker.take_choice(), Some(1));
 
+            picker.mark_drawn();
             assert!(Widget::perform_semantic_action(
                 &mut picker,
                 "swatch:0",
@@ -1234,6 +1243,8 @@ mod tests {
                 &automerge::ROOT,
             ));
             assert_eq!(picker.take_choice(), Some(0));
+            assert!(picker.needs_redraw());
+            assert!(picker.accessibility().unwrap().children[0].state.focused);
             assert_eq!(
                 picker.swatch(0).map(|s| s.color),
                 Some(rgb(0x11, 0x22, 0x33))
@@ -1300,6 +1311,14 @@ mod tests {
             assert_eq!(picker.focus_index, 1);
             dispatch(&mut picker, &named_key(NamedKey::ArrowRight));
             assert_eq!(picker.focus_index, 3, "the arrows step over it");
+            assert!(!Widget::perform_semantic_action(
+                &mut picker,
+                "swatch:2",
+                &tilo_ui_base::a11y::Action::Activate,
+                &mut tilo_ui_base::widget::Edits::lend(&mut AutoCommit::new()),
+                &automerge::ROOT,
+            ));
+            assert!(picker.take_choice().is_none());
         }
 
         phase the_first_swatch_sits_on_the_content_edge;
