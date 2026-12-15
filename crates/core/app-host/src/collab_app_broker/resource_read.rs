@@ -211,15 +211,46 @@ impl AppBrokerState {
         (app, kind, resource): (&str, &str, &str),
     ) -> Result<(), ActionCallError> {
         super::action_provider::check_execution(caller)?;
-        match self.decide_for(caller, workspace, |workspace, actor, now| {
+        // A file or folder of the workspace's tree is read as the one decision on that item
+        // answers it, read from the tree on a thread of its own as every read of it is.
+        let item = (app == fs_protocol::tree::FILES_APP)
+            .then(|| {
+                fs_protocol::tree::file_of_resource(resource)
+                    .or_else(|| fs_protocol::tree::folder_of_resource(resource))
+            })
+            .flatten()
+            .zip(self.services.files_open.clone())
+            .zip(tilo_server_protocol::WorkspaceId::parse(workspace));
+        let decided = self.decide_for(caller, workspace, |workspace, actor, now| {
             let node = tilo_actions::resource_node(&workspace.policy.node(), app, kind, resource);
-            actor.answer_in(workspace, &node, ActionKind::Read, now) == Answer::Allow
-        }) {
-            Some(true) => Ok(()),
-            Some(false) => Err(ActionCallError::Refused {
+            let whole = actor.answer_in(workspace, &node, ActionKind::Read, now) == Answer::Allow;
+            (
+                whole,
+                item.is_some().then(|| (actor.access_in(workspace), now)),
+            )
+        });
+        let allowed = match (decided, item) {
+            (None, _) => return Err(ActionCallError::NotPermitted),
+            (Some((_, Some((access, now)))), Some(((path, puts), id))) => {
+                std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| {
+                            super::files_listing::with_reach(&*puts, (id, &access, now), |reach| {
+                                reach.shows(path)
+                            })
+                        })
+                        .join()
+                })
+                .is_ok_and(|read| read.unwrap_or(false))
+            }
+            (Some((whole, _)), _) => whole,
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(ActionCallError::Refused {
                 reason: RESOURCE_READ_REFUSED.into(),
-            }),
-            None => Err(ActionCallError::NotPermitted),
+            })
         }
     }
 }

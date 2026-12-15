@@ -321,6 +321,31 @@ impl Mount {
     }
 }
 
+impl Mount {
+    /// Wait until the mount's tree holds its `path`, as another device's write reaches it, and
+    /// answer the node it is.
+    async fn until_held(&self, what: &str, path: &str) -> u64 {
+        tilo_test_env::within(what, async {
+            loop {
+                // Subscribed under the lock the tree is looked at under: a write that lands after
+                // the look is announced to this receiver, never between the two.
+                let mut changed = {
+                    let mut namespace = self.tree.namespace.lock().unwrap();
+                    if let Some(ino) = namespace.resolve_path_ino(path) {
+                        return ino;
+                    }
+                    namespace.subscribe_changes()
+                };
+                changed
+                    .changed()
+                    .await
+                    .expect("the tree announces its changes while the mount holds it");
+            }
+        })
+        .await
+    }
+}
+
 /// Where a device shows `workspace`'s own files: the tree under its id.
 fn tree_of(workspace: &str) -> String {
     format!("{}/{workspace}", tilo_paths::WORKSPACE_TREES_DIR)
@@ -1051,4 +1076,165 @@ async fn a_file_a_mount_writes_is_in_the_workspace_folder_reading() {
         "the workspace's own folder lists its files, not the device's: {listed:?}"
     );
     drop(mount);
+}
+
+/// A member whose role is over the whole workspace, kept out of one folder by a Deny on that
+/// folder's item, reads neither the folder in the Files reading nor its files through the mount,
+/// while the rest of the workspace still reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_item_deny_keeps_a_role_member_out_of_that_folder() {
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
+    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+    let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
+    let (bob_key, bob_cert) = enrol(&bob, "Bob's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = start_kept_server(
+        state.path().join("server"),
+        &ada,
+        server_key,
+        server_cert.clone(),
+    )
+    .await;
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let workspace = hosted.create("Studio").await.unwrap().workspace;
+    hosted
+        .add_member(
+            &workspace,
+            &server_cert,
+            tilo_workspace_service::workspaces::AddMemberRequest {
+                request_id: fresh_id(),
+                user_public_key: bob_cert.user_public_key,
+                place: tilo_workspace_service::workspaces::MemberPlace::Role(Role::Viewer),
+                name: Some("Bob".into()),
+            },
+        )
+        .await
+        .expect("the owner adds Bob as a viewer");
+    for (cert, key) in [(&ada_cert, &ada_key), (&bob_cert, &bob_key)] {
+        hosted
+            .enter(&workspace, (cert, key))
+            .await
+            .expect("a member's device enters the workspace");
+    }
+    let site = Site {
+        server,
+        cert: server_cert.clone(),
+        workspace: workspace.clone(),
+    };
+    let ada_laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
+    let bob_laptop = laptop(&state.path().join("bob"), (&bob_key, &bob_cert), &site).await;
+    let ada_mount = mount(&ada_laptop, &state.path().join("ada-mount"), &workspace).await;
+    let bob_mount = mount(&bob_laptop, &state.path().join("bob-mount"), &workspace).await;
+
+    let (secret, open) = ("secret/plan.md", "open/notes.md");
+    ada_mount.file(secret);
+    ada_mount.file(open);
+    let secret_ino = bob_mount
+        .until_held("Bob's mount holds Ada's secret file", secret)
+        .await;
+    let open_ino = bob_mount
+        .until_held("Bob's mount holds Ada's open file", open)
+        .await;
+    let folder_node = {
+        let mut namespace = bob_mount.tree.namespace.lock().unwrap();
+        let folder = namespace.resolve_path_ino("secret").unwrap();
+        namespace.id_for_ino(folder).unwrap().to_owned()
+    };
+    bob_mount
+        .until(
+            "the viewer reads the file before the Deny",
+            secret_ino,
+            Access::Read,
+            Ok(()),
+        )
+        .await;
+
+    // The owner keeps Bob out of the one folder: a Deny of everything on its item, as the
+    // workspace's own grant.
+    let bob_hex = hex::encode(bob_cert.user_public_key);
+    let deny = tilo_action_policy::Grant::new(
+        "deny-secret",
+        tilo_action_policy::Grantee::person(bob_hex.clone()),
+        fs_protocol::file_action::node_scope(&workspace, &folder_node),
+        tilo_action_types::KindSet::ALL,
+        tilo_action_policy::Answer::Deny,
+        tilo_action_policy::Grantee::person(hex::encode(ada_cert.user_public_key)),
+    );
+    hosted
+        .change(
+            &workspace,
+            (&server_cert, fresh_id()),
+            tilo_action_policy::Change::Grant(deny),
+        )
+        .await
+        .expect("the owner keeps Bob out of the folder");
+    bob_mount
+        .until(
+            "Bob's mount finds no file in the denied folder",
+            secret_ino,
+            Access::Read,
+            Err(libc::ENOENT),
+        )
+        .await;
+    assert_eq!(
+        bob_mount.open(open_ino, Access::Read),
+        Ok(()),
+        "the rest of the workspace still reads"
+    );
+
+    // The reading Files follows, as Bob reads it at his window.
+    let folders: Arc<dyn super::local_files::Folders> = bob_laptop.own.clone();
+    let readings = super::files_readings::published(&folders);
+    let caller = tilo_app_host::services::Caller {
+        app_id: "so.tilo.file-explorer".to_owned(),
+        workspace: workspace.clone(),
+        opened_for: Some(Caller::local_person(bob_hex.clone()).in_workspace(&workspace)),
+    };
+    let read = |resource: &'static str| {
+        let (readings, caller) = (Arc::clone(&readings), caller.clone());
+        async move {
+            match readings.snapshot(&caller, resource).await {
+                Ok(Ok((_, Some(bytes)))) => {
+                    Some(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap())
+                }
+                _ => None,
+            }
+        }
+    };
+    let names = |value: &serde_json::Value| -> Vec<String> {
+        value["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["path"].as_str())
+            .map(str::to_owned)
+            .collect()
+    };
+    let root = read("files/folder~")
+        .await
+        .expect("Bob reads the workspace's folder");
+    assert_eq!(
+        names(&root),
+        ["open"],
+        "the denied folder is not listed: {root}"
+    );
+    let mut nowhere = read("files/folder~nowhere")
+        .await
+        .expect("a missing folder answers");
+    nowhere["folder"] = "secret".into();
+    nowhere["error"] = serde_json::Value::String(
+        nowhere["error"]
+            .as_str()
+            .unwrap()
+            .replace("nowhere", "secret"),
+    );
+    assert_eq!(
+        read("files/folder~secret").await,
+        Some(nowhere),
+        "the denied folder reads as one that is not there"
+    );
 }

@@ -36,6 +36,7 @@ pub mod earlier;
 pub mod edits;
 pub mod entry;
 mod grant;
+pub mod item;
 mod member_access;
 mod path;
 mod policy_edit;
@@ -80,6 +81,7 @@ pub fn session_answers<'g>(
 }
 
 pub use grant::{Answer, Context, Grant, GrantId, Grantee, Role};
+pub use item::Item;
 pub use member_access::MemberAccess;
 pub use path::{Level, PathError, Segment, TreePath};
 pub use policy_edit::{PolicyEdit, PresetMutationError, sort_presets, until_secs};

@@ -9,7 +9,7 @@
 //! it, so what a person sees is the workspace's folder and never a copy of it.
 //!
 //! Who reads it is decided by the workspace's own grants on the tree's records, as the listing
-//! the broker serves is decided ([`readable`]): a caller the workspace does not let read its
+//! the broker serves is decided ([`reach_of`]): a caller the workspace does not let read its
 //! files is answered nothing, and a watching view is asked again when the tree changes, so a
 //! grant taken back is a folder that stops reading.
 
@@ -19,8 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use fs_protocol::tree::{self, FILES_APP};
 use serde_json::{Map, Value};
-use tilo_action_policy::Answer;
-use tilo_action_types::ActionKind;
+use tilo_action_policy::Context;
 use tilo_app_host::services::Caller;
 use tilo_app_host::services::{PublishedResources, Reading, ResourceWatch};
 use tilo_broker_core::BrokerActor;
@@ -65,35 +64,41 @@ fn reader(folders: &dyn Folders, caller: &Caller) -> Option<BrokerActor> {
     }
 }
 
-/// What `caller` reads of what Files keeps of `workspace` now, each item `(path, folder)`:
-/// `None` for everything, when the workspace lets them read the tree's own records and list it,
-/// as the broker's listing decides it, and otherwise the items shared with them, each decided on
-/// its own node. Empty when they read nothing.
-fn readable(
+/// What `caller` reaches of `workspace`'s `tree` now, by the one decision on each item, decided
+/// for the caller ([`reader`]) as the broker's listing decides it: an agent by its own grants
+/// within its person's, an app within its own reach. `None` when no one reads.
+fn reach_of<'t>(
     folders: &dyn Folders,
     caller: &Caller,
     workspace: &str,
-) -> Option<Vec<(String, bool)>> {
+    tree: &'t access::TreeIndex<'t>,
+) -> Option<access::TreeReach<'t>> {
+    let held = folders.workspace(workspace)?;
+    let actor = reader(folders, caller)?;
+    let context = context(folders);
+    Some(actor.with_authority_in(&held, |authority| {
+        access::TreeReach::of_authority(authority, tree, &context)
+    }))
+}
+
+/// Whether the caller holds a rule on an item of `workspace`'s tree: without one, what they may
+/// do to every item is what they may do to the tree, and the tree need not be read to decide it.
+fn rules_on_items(folders: &dyn Folders, caller: &Caller, workspace: &str) -> bool {
     let (Some(held), Some(actor)) = (folders.workspace(workspace), reader(folders, caller)) else {
-        return Some(Vec::new());
+        return false;
     };
-    let reads = |node: &tilo_action_policy::TreePath| {
-        actor.answer_in(&held, node, ActionKind::Read, folders.now()) == Answer::Allow
-    };
-    let records = collab_types::document_node(workspace, FILES_APP, &tree::document_id());
-    if reads(&records) && reads(&access::nodes(workspace)[1]) {
-        return None;
-    }
-    let tree = tree_of(folders, workspace).unwrap_or_default();
-    Some(
-        held.policy
-            .grants
-            .iter()
-            .filter_map(|grant| fs_protocol::file_action::node_of_scope(&grant.node))
-            .filter_map(|node| tree.iter().find(|(id, ..)| id == node))
-            .filter(|(id, ..)| reads(&fs_protocol::file_action::node_scope(workspace, id)))
-            .map(|(_, path, folder)| (path.clone(), *folder))
-            .collect(),
+    let context = context(folders);
+    actor.with_authority_in(&held, |authority| {
+        access::names_items(authority.ruled_nodes(&context))
+    })
+}
+
+/// The time `folders` reads now, as a grant's lifetime is decided at.
+fn context(folders: &dyn Folders) -> Context<'static> {
+    Context::at_time(
+        std::time::SystemTime::UNIX_EPOCH
+            .checked_add(std::time::Duration::from_secs(folders.now()))
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH),
     )
 }
 
@@ -108,28 +113,6 @@ fn tree_of(folders: &dyn Folders, workspace: &str) -> Option<Vec<(String, String
             .map(|entry| (entry.id, entry.path, entry.folder))
             .collect()
     })
-}
-
-/// `listing` with only the entries of `items` and those below a folder of them.
-fn only_their_items(items: &[(String, bool)], mut listing: Value) -> Value {
-    let theirs = |at: &str| {
-        items.iter().any(|(path, folder)| {
-            path == at
-                || (*folder
-                    && at
-                        .strip_prefix(path.as_str())
-                        .is_some_and(|rest| rest.starts_with('/')))
-        })
-    };
-    if let Some(entries) = listing.get_mut("entries").and_then(Value::as_array_mut) {
-        entries.retain(|entry| {
-            entry
-                .get("path")
-                .and_then(Value::as_str)
-                .is_some_and(theirs)
-        });
-    }
-    listing
 }
 
 /// The folder the reading `resource` names, and what it asks the tree's `list`: a folder by its
@@ -148,23 +131,34 @@ fn asked(resource: &str) -> Option<(String, Map<String, Value>)> {
 
 /// What the folder `resource` names holds, as the workspace's tree has it now.
 fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Value, String> {
-    let (_, arguments) = asked(resource)
+    let (folder, arguments) = asked(resource)
         .ok_or_else(|| format!("`{resource}` is no folder of a workspace's tree"))?;
     let workspace = caller.workspace.as_str();
-    let items = readable(folders, caller, workspace);
-    if items.as_ref().is_some_and(Vec::is_empty) {
-        return Err("You can't read this workspace's files: it doesn't let you.".to_owned());
-    }
     let id = WorkspaceId::parse(workspace).ok_or("that workspace has no id this device reads")?;
     let puts = folders
         .puts()
         .ok_or("The workspace's folder is not served on this computer.")?;
-    let listing = puts.read(id, tree::LIST, &arguments)?;
+    // What the reader reaches, as the one decision on each item answers it: a member whose role
+    // is over the whole workspace reads every entry but what a Deny keeps from them, and one let
+    // into items alone reads theirs. The tree is read only where an item holds a rule for them.
+    let items = if rules_on_items(folders, caller, workspace) {
+        tree_of(folders, workspace)
+            .ok_or("The workspace's folder is not served on this computer.")?
+    } else {
+        Vec::new()
+    };
+    let tree = access::TreeIndex::new(workspace, &items);
+    let reach = reach_of(folders, caller, workspace, &tree)
+        .filter(access::TreeReach::reads_any)
+        .ok_or("You can't read this workspace's files: it doesn't let you.")?;
+    // A folder kept from the reader reads exactly as one that is not there.
+    if !folder.is_empty() && !reach.shows(&folder) {
+        return Err(format!("the workspace has no folder {folder:?}"));
+    }
     // A trashed entry is checked by where it stood, as a folder's entry is by where it is.
-    Ok(match items {
-        Some(items) => only_their_items(&items, as_shown(listing)),
-        None => as_shown(listing),
-    })
+    let mut listing = as_shown(puts.read(id, tree::LIST, &arguments)?);
+    reach.retain_entries(&mut listing);
+    Ok(listing)
 }
 
 /// `listing` as a view reads it: each entry's `changed` as a time, and a trashed entry's `path`
@@ -360,6 +354,7 @@ impl PublishedResources for Readings {
 mod tests {
     use super::*;
     use std::sync::Arc;
+    use tilo_action_policy::Answer;
 
     /// A folder's entry names its time in milliseconds; a record keeps the second it fell in.
     /// `Shared plan.md` is listed with `new_file`'s own time, and Files#show then opens it.
@@ -828,5 +823,96 @@ mod tests {
         let listing = reading(&trip(policy), &caller(&id), "files/folder~Trip")
             .expect("a reader of its own items reads the folder that holds them");
         assert_eq!(entry_paths(&listing), ["Trip/notes.md"]);
+    }
+
+    /// A grant on `node` of the workspace `policy` is about, naming [`ME`].
+    fn rule(policy: &mut WorkspacePolicy, node: &str, kinds: KindSet, answer: Answer) {
+        let id = format!("rule:{node}:{answer:?}");
+        policy.grants.push(Grant::new(
+            id,
+            tilo_action_policy::Grantee::person(ME),
+            fs_protocol::file_action::node_scope(&policy.workspace, node),
+            kinds,
+            answer,
+            tilo_action_policy::Grantee::person(OWNER),
+        ));
+    }
+
+    /// A shared folder with a folder inside it, and a file in each.
+    fn trip_tree() -> Vec<(String, String, bool)> {
+        vec![
+            ("record:trip".into(), "Trip".into(), true),
+            ("record:notes".into(), "Trip/notes.md".into(), false),
+            ("record:private".into(), "Trip/private".into(), true),
+            (
+                "record:secret".into(),
+                "Trip/private/secret.md".into(),
+                false,
+            ),
+        ]
+    }
+
+    /// A Deny on a folder inside a folder shared with a person makes it missing to them: it is
+    /// not listed, it does not read, and the mount does not reach it. The rest of the share still
+    /// reads.
+    #[test]
+    fn a_denied_folder_under_a_shared_folder_is_missing() {
+        let id = WorkspaceId::new().to_string();
+        let mut policy = WorkspacePolicy::new(id.clone(), OWNER);
+        share(&mut policy, "record:trip");
+        rule(&mut policy, "record:private", KindSet::ALL, Answer::Deny);
+        let folders = Folders::new(policy.clone(), trip_tree());
+        let listing =
+            reading(&folders, &caller(&id), "files/folder~Trip").expect("the share reads");
+        assert_eq!(entry_paths(&listing), ["Trip/notes.md"], "{listing}");
+        assert!(
+            reading(&folders, &caller(&id), "files/folder~Trip/private").is_err(),
+            "the denied folder does not read"
+        );
+
+        let mut workspace = Workspace::new(WorkspaceId::parse(&id).unwrap(), "Home");
+        workspace.policy = policy;
+        let trees = std::collections::BTreeMap::from([(id.clone(), trip_tree())]);
+        let listed = access::list(std::slice::from_ref(&workspace), ME, None, &trees);
+        let root =
+            tilo_paths::workspace_tree(std::path::Path::new(access::WORKSPACE_FILES), &id).unwrap();
+        let reached = |path: &str| {
+            tilo_capabilities::decide_capability(
+                &tilo_member_types::Acting::person(ME),
+                &tilo_capabilities::ResourceRef::FsPath(
+                    root.join(path).to_string_lossy().into_owned(),
+                ),
+                tilo_capabilities::Access::Read,
+                &listed.authority.capabilities,
+                None,
+            ) == tilo_capabilities::CapDecision::Allow
+        };
+        assert!(reached("Trip/notes.md"), "the mount reaches the share");
+        assert!(
+            !reached("Trip/private"),
+            "the mount does not reach the denied folder"
+        );
+        assert!(!reached("Trip/private/secret.md"), "nor what it holds");
+    }
+
+    /// A person the workspace banned reads nothing through a share of an item: the share answers
+    /// to the same party every other read is decided by.
+    #[test]
+    fn a_banned_person_reads_nothing_through_a_share() {
+        let id = WorkspaceId::new().to_string();
+        let mut policy = WorkspacePolicy::new(id.clone(), OWNER);
+        share(&mut policy, "record:trip");
+        policy.grants.push(tilo_action_policy::roles::block_grant(
+            &id,
+            ME,
+            tilo_action_policy::Grantee::person(OWNER),
+        ));
+        let banned = Folders::new(policy, trip_tree());
+        let none = Folders::new(WorkspacePolicy::new(id.clone(), OWNER), trip_tree());
+        assert_eq!(
+            reading(&banned, &caller(&id), "files/folder~Trip").map(|_| ()),
+            reading(&none, &caller(&id), "files/folder~Trip").map(|_| ()),
+            "a banned person reads as one with no share"
+        );
     }
 }

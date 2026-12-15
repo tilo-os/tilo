@@ -3028,8 +3028,10 @@ impl Workspaces {
         use crate::files::access::reads_path_as;
         use tilo_action_policy::{Grantee, Party};
         let context = tilo_action_policy::Context::at_time(tilo_clock::wall());
+        let (path, tree) = item;
+        let index = crate::files::access::TreeIndex::new(call.workspace, tree);
         let reads = |whole: &Party<'_>, items: &Party<'_>| {
-            reads_path_as((whole, items), call.workspace, item, &context)
+            reads_path_as((whole, items), (path, &index), &context)
         };
         let person = policy.party(&hex::encode(call.device.user_public_key));
         if !reads(&person, &person) {

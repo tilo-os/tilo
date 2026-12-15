@@ -340,6 +340,12 @@ impl MemberAccess {
         self.verdict(node, kind, cx).answer
     }
 
+    /// The one decision for `kind` on an item of a tree ([`crate::item`]).
+    #[must_use]
+    pub fn answer_item(&self, item: crate::Item<'_>, kind: ActionKind, cx: &Context<'_>) -> Answer {
+        self.authority().decide_item(item, kind, cx)
+    }
+
     /// Whether this access may take `kind` at `node` at `now`.
     #[must_use]
     pub fn allows(&self, node: &TreePath, kind: ActionKind, now: SystemTime) -> bool {

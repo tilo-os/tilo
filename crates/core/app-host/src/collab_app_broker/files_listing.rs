@@ -21,7 +21,7 @@ use fs_protocol::tree::{
     FILES_APP, FOLDER_KIND, LIST, READ_TEXT, file_of_resource, file_resource, folder_of_resource,
     folder_resource,
 };
-use tilo_action_policy::Answer;
+use tilo_action_policy::{Answer, Context, MemberAccess};
 use tilo_action_types::ActionKind;
 use tilo_actions::remote::{
     APPLICATION_RESOURCE_KIND, APPLICATION_RESOURCE_PREFIX, ActionCallError, Caller, CataloguePage,
@@ -35,6 +35,7 @@ use tilo_actions::{
 use tilo_desktop_model::Workspace;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_records::search::FOUND_FILE;
+use tilo_workspace_service::files::access;
 
 use super::action_provider::refusal;
 use super::host_action_admission::HostActionAdmission;
@@ -53,6 +54,45 @@ pub(super) fn may_read_tree(workspace: &Workspace, actor: &BrokerActor, now: u64
         &fs_protocol::tree::document_id(),
     );
     actor.answer_in(workspace, &records, ActionKind::Read, now) == Answer::Allow
+}
+
+/// Whether `actor` may read some of what Files keeps in `workspace` now: the tree's records, or
+/// an item of it a rule naming them lets them into. Which items, the tree itself answers
+/// ([`with_reach`]).
+fn may_read_some(workspace: &Workspace, actor: &BrokerActor, now: u64) -> bool {
+    may_read_tree(workspace, actor, now)
+        || actor.with_authority_in(workspace, |authority| {
+            access::names_items(authority.ruled_nodes(&Context::at_secs(now)))
+        })
+}
+
+/// What `access` reaches of `workspace`'s tree at `now` (seconds), handed to `answer`: the one
+/// decision on each item ([`access::TreeReach`]). The tree is read only where an item holds a
+/// rule for whoever acts; one that cannot be read answers nothing, rather than what a rule on it
+/// would have kept back.
+///
+/// # Errors
+/// The tree could not be read, in words a person reads.
+pub(super) fn with_reach<R>(
+    puts: &dyn crate::services::FilesTreePuts,
+    (workspace, access, now): (WorkspaceId, &MemberAccess, u64),
+    answer: impl FnOnce(&access::TreeReach<'_>) -> R,
+) -> Result<R, String> {
+    let authority = access.authority();
+    let context = Context::at_secs(now);
+    let items: Vec<(String, String, bool)> = if access::names_items(authority.ruled_nodes(&context))
+    {
+        (puts.entries(workspace, "", true)?.into_iter())
+            .map(|entry| (entry.id, entry.path, entry.folder))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let id = workspace.to_string();
+    let tree = access::TreeIndex::new(&id, &items);
+    Ok(answer(&access::TreeReach::of_authority(
+        &authority, &tree, &context,
+    )))
 }
 
 /// A read of the workspace's tree, as a row offers it: `action` on `resource`.
@@ -215,16 +255,18 @@ impl AppBrokerState {
                 reason: "the workspace's folder is not served on this host".into(),
             })));
         };
-        if !self
-            .decide_for(caller, workspace, may_read_tree)
-            .unwrap_or(false)
-        {
+        let Some((access, now)) = self
+            .decide_for(caller, workspace, |workspace, actor, now| {
+                may_read_some(workspace, actor, now).then(|| (actor.access_in(workspace), now))
+            })
+            .flatten()
+        else {
             return Some(Pending::ready(Ok(CataloguePage::from_rows(
                 String::new(),
                 Vec::new(),
                 query,
             ))));
-        }
+        };
         let Some(id) = WorkspaceId::parse(workspace) else {
             return Some(Pending::ready(Err(ActionCallError::UnknownAction)));
         };
@@ -233,17 +275,62 @@ impl AppBrokerState {
         // The tree is read on a thread of its own, as a put changes it: its read waits for the
         // workspace's records, which this device's runtime serves meanwhile.
         std::thread::spawn(move || {
-            let answer = puts
-                .entries(id, &folder, below)
-                .map(|entries| {
-                    let rows = entry_rows(&provider, &parent, &folder, entries);
-                    CataloguePage::from_rows(revision_of(&rows), rows, &query)
-                })
-                .map_err(|reason| ActionCallError::Unavailable { reason });
+            let answer = with_reach(&*puts, (id, &access, now), |reach| {
+                // A folder kept from the caller is listed exactly as one that is not there, and
+                // an item kept from them is not among what a folder holds.
+                if !folder.is_empty() && !reach.shows(&folder) {
+                    return Err(format!("the workspace has no folder {folder:?}"));
+                }
+                let mut entries = puts.entries(id, &folder, below)?;
+                entries.retain(|entry| reach.shows(&entry.path));
+                let rows = entry_rows(&provider, &parent, &folder, entries);
+                Ok(CataloguePage::from_rows(revision_of(&rows), rows, &query))
+            })
+            .and_then(|answer| answer)
+            .map_err(|reason| ActionCallError::Unavailable { reason });
             completer.complete(answer);
         });
         Some(page)
     }
+}
+
+/// Files' read `action` of the workspace's folder with `arguments`, as `reach` lets it: a folder
+/// or file kept from the caller reads exactly as one that is not there, and what a folder holds
+/// is listed without what is kept from them.
+///
+/// # Errors
+/// As [`crate::services::FilesTreePuts::read`], and a path kept from the caller as one that is not
+/// there.
+fn read_reached(
+    puts: &dyn crate::services::FilesTreePuts,
+    id: WorkspaceId,
+    reach: &access::TreeReach<'_>,
+    action: &str,
+    arguments: &Map<String, Value>,
+) -> Result<Value, String> {
+    let named = |key| {
+        arguments
+            .get(key)
+            .and_then(Value::as_str)
+            .map(|path| path.trim().trim_matches('/'))
+            .filter(|path| !path.is_empty())
+    };
+    if action == LIST {
+        if let Some(folder) = named("folder")
+            && !reach.shows(folder)
+        {
+            return Err(format!("the workspace has no folder {folder:?}"));
+        }
+    } else if let Some(file) = named("file")
+        && reach.access(file).is_none()
+    {
+        return Err(format!("the workspace has no {file:?}"));
+    }
+    let mut read = puts.read(id, action, arguments)?;
+    if action == LIST {
+        reach.retain_entries(&mut read);
+    }
+    Ok(read)
 }
 
 /// The rows a broker that keeps `puts` adds to the top of `workspace`'s listing for `actor`.
@@ -474,7 +561,7 @@ impl AppBrokerState {
             self.reads_content((caller, origin), (workspace, policy, now), &arguments)
                 || self.turn_carries(caller, workspace, &arguments, now)
         } else {
-            may_read_tree(workspace, policy, now)
+            may_read_some(workspace, policy, now)
         };
         if !allowed {
             return Err(ActionCallError::NotPermitted);
@@ -499,10 +586,22 @@ impl AppBrokerState {
         let call = admitted.id;
         let state = Arc::clone(self);
         let action = action.to_owned();
+        let access = policy.access_in(workspace);
+        // Content named by its address is read by whoever may read a resource naming it; a file
+        // or folder of the tree as the one decision on it answers.
+        let by_path = !arguments.contains_key("content");
         // The tree is read on a thread of its own, as a listing of it is: its read waits for the
         // workspace's records, which this device's runtime serves meanwhile.
         std::thread::spawn(move || {
-            let update = match puts.read(id, &action, &arguments) {
+            let read = if by_path {
+                with_reach(&*puts, (id, &access, now), |reach| {
+                    read_reached(&*puts, id, reach, &action, &arguments)
+                })
+                .and_then(|read| read)
+            } else {
+                puts.read(id, &action, &arguments)
+            };
+            let update = match read {
                 Ok(value) => InvocationUpdate::Succeeded {
                     invocation: admitted.invocation,
                     output: ActionOutput {

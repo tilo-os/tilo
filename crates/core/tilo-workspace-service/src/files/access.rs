@@ -6,12 +6,11 @@
 //! ([`fs_protocol::file_action::verb_node`]), and reading at the tree's own records' node, so
 //! the mount, the service and every receiver answer the same question.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use tilo_action_policy::{Answer, Context, Grantee, Party, TreePath, WorkspacePolicy};
+use tilo_action_policy::{Answer, Authority, Context, Item, Party, TreePath, WorkspacePolicy};
 use tilo_action_types::ActionKind;
 use tilo_capabilities::Access;
-use tilo_member_types::Acting;
 
 /// The nodes a member's access to `workspace`'s files is decided at: the tree's records, listing
 /// them and writing a file.
@@ -63,113 +62,384 @@ pub fn decide_party(party: &Party<'_>, workspace: &str, context: &Context<'_>) -
 /// Where a workspace's files appear in the mount: the path a role's access ranges over.
 pub const WORKSPACE_FILES: &str = "/var/workspace";
 
-/// One tree item shared with someone, by the path it stands at now.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TreeShare {
-    pub grantee: Grantee,
-    pub path: String,
-    pub folder: bool,
-    pub access: Access,
+/// One item of a workspace's tree: its node id, its path and whether it is a folder.
+type TreeItem = (String, String, bool);
+
+/// A workspace's tree, `(node id, path, folder)` per item, as the decisions over it walk it: the
+/// nodes the tree as a whole is decided at, and the items. A decision looks up only the few
+/// items it walks (the items a party holds a rule on, the folders above them, the children of a
+/// folder split around one), each set in one walk of the tree, so a party with no rule on any
+/// item costs nothing per item.
+pub struct TreeIndex<'t> {
+    workspace: String,
+    items: &'t [TreeItem],
+    /// The tree's records, listing it and writing a file ([`nodes`]).
+    whole: [TreePath; 3],
 }
 
-/// The tree items `policy` shares, each by the path its node stands at in `tree`: `(node id,
-/// path, folder)` per entry, as the workspace's tree lists it now. A share is a grant on the
-/// tree's own node of one item ([`fs_protocol::file_action::node_scope`]), which the shared
-/// folder tree model writes for a person let into one file or folder.
-#[must_use]
-pub fn tree_shares(policy: &WorkspacePolicy, tree: &[(String, String, bool)]) -> Vec<TreeShare> {
-    policy
-        .grants
-        .iter()
-        .filter(|grant| grant.answer == Answer::Allow)
-        .filter_map(|grant| {
-            let node = fs_protocol::file_action::node_of_scope(&grant.node)?;
-            let (path, folder) = tree
-                .iter()
-                .find(|(id, ..)| id == node)
-                .map(|(_, path, folder)| (path.clone(), *folder))?;
-            let access = if grant.kinds.contains(ActionKind::Undoable) {
-                Access::Write
-            } else if grant.kinds.contains(ActionKind::Read) {
-                Access::Read
-            } else {
-                return None;
-            };
-            Some(TreeShare {
-                grantee: grant.grantee.clone(),
-                path,
-                folder,
-                access,
-            })
+impl<'t> TreeIndex<'t> {
+    /// `items` of `workspace`'s tree, as the workspace lists them now.
+    #[must_use]
+    pub fn new(workspace: &str, items: &'t [TreeItem]) -> Self {
+        Self {
+            workspace: workspace.to_owned(),
+            items,
+            whole: nodes(workspace),
+        }
+    }
+
+    /// The node of the item at `path`, then each folder's above it, nearest first: the chain an
+    /// item is decided with ([`tilo_action_policy::item`]).
+    #[must_use]
+    pub fn chain(&self, path: &str) -> Vec<TreePath> {
+        self.chain_in(&self.ids_at(&folders_of(path).into_iter().collect()), path)
+    }
+
+    /// [`Self::chain`] of `path`, its items' ids found in `ids_at`.
+    fn chain_in(&self, ids_at: &HashMap<&str, &str>, path: &str) -> Vec<TreePath> {
+        (folders_of(path).into_iter())
+            .filter_map(|at| ids_at.get(at))
+            .map(|id| fs_protocol::file_action::node_scope(&self.workspace, id))
+            .collect()
+    }
+
+    /// The node id of the item at each of `paths` there is one at, in one walk of the tree.
+    fn ids_at(&self, paths: &Sought<'_>) -> HashMap<&'t str, &'t str> {
+        (self.items.iter())
+            .filter(|item| paths.has(&item.1))
+            .map(|(id, path, _)| (path.as_str(), id.as_str()))
+            .collect()
+    }
+
+    /// The items whose node ids are `ids`, in one walk of the tree.
+    fn with_ids(&self, ids: &Sought<'_>) -> Vec<&'t TreeItem> {
+        if ids.0.is_empty() {
+            return Vec::new();
+        }
+        (self.items.iter())
+            .filter(|item| ids.has(&item.0))
+            .collect()
+    }
+
+    /// The children of each of `folders`, in one walk of the tree.
+    fn children_of<'f>(&self, folders: Sought<'f>) -> Children<'f, 't> {
+        let mut of = vec![Vec::new(); folders.0.len()];
+        if !folders.0.is_empty() {
+            for item in self.items {
+                let at = folders.0.binary_search(&parent_of(&item.1)).ok();
+                if let Some(children) = at.and_then(|at| of.get_mut(at)) {
+                    children.push(item);
+                }
+            }
+        }
+        Children { folders, of }
+    }
+}
+
+/// The ids or paths a walk of a tree looks for, sorted: each item is found with a few
+/// comparisons rather than a hash of it, which a tree of many items feels.
+struct Sought<'a>(Vec<&'a str>);
+
+impl<'a> FromIterator<&'a str> for Sought<'a> {
+    fn from_iter<I: IntoIterator<Item = &'a str>>(sought: I) -> Self {
+        let mut sought: Vec<&str> = sought.into_iter().collect();
+        sought.sort_unstable();
+        sought.dedup();
+        Self(sought)
+    }
+}
+
+impl Sought<'_> {
+    fn has(&self, key: &str) -> bool {
+        self.0.binary_search(&key).is_ok()
+    }
+}
+
+/// The children of some folders of a tree ([`TreeIndex::children_of`]).
+struct Children<'f, 't> {
+    folders: Sought<'f>,
+    of: Vec<Vec<&'t TreeItem>>,
+}
+
+impl<'t> Children<'_, 't> {
+    fn get(&self, folder: &str) -> &[&'t TreeItem] {
+        (self.folders.0.binary_search(&folder).ok())
+            .and_then(|at| self.of.get(at))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+/// `path`, then each folder above it, nearest first.
+fn folders_of(path: &str) -> Vec<&str> {
+    let mut folders = vec![path];
+    let mut at = path;
+    while let Some((parent, _)) = at.rsplit_once('/') {
+        folders.push(parent);
+        at = parent;
+    }
+    folders
+}
+
+/// The folder `path` is in, `""` for the top of the tree.
+fn parent_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// What a party may do to an item: write it, only read it, or nothing, by the one decision on
+/// it ([`tilo_action_policy::item`]): reading where reading it and listing the tree allow,
+/// writing where the tree's records and writing a file allow too.
+fn item_access(
+    whole: &[TreePath; 3],
+    chain: &[TreePath],
+    decide: &dyn Fn(Item<'_>, ActionKind) -> Answer,
+) -> Option<Access> {
+    let [records, listing, writing] = whole;
+    let item = |whole| Item { whole, chain };
+    let reading = [records.clone(), listing.clone()];
+    let changing = [records.clone(), writing.clone()];
+    (decide(item(&reading), ActionKind::Read) == Answer::Allow).then(|| {
+        if decide(item(&changing), ActionKind::Undoable) == Answer::Allow {
+            Access::Write
+        } else {
+            Access::Read
+        }
+    })
+}
+
+/// What one party reaches of one workspace's tree, as the one decision on each item answers it.
+///
+/// The decision only changes at an item the party holds a rule on (a share, a grant naming them,
+/// a Deny), so those are decided one by one, the tree as a whole once, and every other item
+/// reads as the nearest such item above it, or the whole tree when there is none.
+pub struct TreeReach<'t> {
+    tree: &'t TreeIndex<'t>,
+    whole: Option<Access>,
+    /// Each item the party holds a rule on, by its path: whether it is a folder, and what the
+    /// party may do to it.
+    ruled: HashMap<&'t str, (bool, Option<Access>)>,
+}
+
+impl<'t> TreeReach<'t> {
+    /// What `party` reaches of `tree` at `context`'s time.
+    #[must_use]
+    pub fn of_party(party: &Party<'_>, tree: &'t TreeIndex<'t>, context: &Context<'_>) -> Self {
+        Self::deciding(tree, party.ruled_nodes(context), &|item, kind| {
+            party.decide_item(item, kind, context).answer
         })
-        .collect()
+    }
+
+    /// What `authority` reaches of `tree` at `context`'s time: a person and every delegation
+    /// bounding them.
+    #[must_use]
+    pub fn of_authority(
+        authority: &Authority<'_>,
+        tree: &'t TreeIndex<'t>,
+        context: &Context<'_>,
+    ) -> Self {
+        Self::deciding(tree, authority.ruled_nodes(context), &|item, kind| {
+            authority.decide_item(item, kind, context)
+        })
+    }
+
+    /// What `member` of `policy` reaches of `tree` at `context`'s time.
+    #[must_use]
+    pub fn of_member(
+        policy: &WorkspacePolicy,
+        member: &str,
+        tree: &'t TreeIndex<'t>,
+        context: &Context<'_>,
+    ) -> Self {
+        Self::of_party(&policy.party(member), tree, context)
+    }
+
+    fn deciding<'n>(
+        tree: &'t TreeIndex<'t>,
+        ruled: impl IntoIterator<Item = &'n TreePath>,
+        decide: &dyn Fn(Item<'_>, ActionKind) -> Answer,
+    ) -> Self {
+        let ids = (ruled.into_iter())
+            .filter_map(fs_protocol::file_action::node_of_scope)
+            .collect();
+        let items = tree.with_ids(&ids);
+        let above = (items.iter())
+            .flat_map(|item| folders_of(&item.1))
+            .collect();
+        let ids_at = tree.ids_at(&above);
+        let ruled = (items.into_iter())
+            .map(|(_, path, folder)| {
+                let chain = tree.chain_in(&ids_at, path);
+                (
+                    path.as_str(),
+                    (*folder, item_access(&tree.whole, &chain, decide)),
+                )
+            })
+            .collect();
+        Self {
+            tree,
+            whole: item_access(&tree.whole, &[], decide),
+            ruled,
+        }
+    }
+
+    /// What the party may do to the item at `path`, or to what stood there: `None` where it is
+    /// refused, which reads exactly as an item that is not there.
+    #[must_use]
+    pub fn access(&self, path: &str) -> Option<Access> {
+        let mut at = path;
+        loop {
+            if let Some((_, access)) = self.ruled.get(at) {
+                return *access;
+            }
+            match at.rsplit_once('/') {
+                Some((parent, _)) => at = parent,
+                None => return self.whole,
+            }
+        }
+    }
+
+    /// Whether the item at `path` shows to the party: one it reaches, or a folder on the way to
+    /// one, as the mount shows the folders above a place it reaches. Anything else reads exactly
+    /// as an item that is not there.
+    #[must_use]
+    pub fn shows(&self, path: &str) -> bool {
+        self.access(path).is_some()
+            || (self.ruled.iter()).any(|(item, (_, access))| {
+                access.is_some()
+                    && (item.strip_prefix(path)).is_some_and(|rest| rest.starts_with('/'))
+            })
+    }
+
+    /// Whether the party reads anything of the tree.
+    #[must_use]
+    pub fn reads_any(&self) -> bool {
+        self.whole.is_some() || self.ruled.values().any(|(_, access)| access.is_some())
+    }
+
+    /// Whether the party reaches the whole tree alike: what it may do to the tree is what it may
+    /// do to every item of it.
+    #[must_use]
+    pub fn whole_alike(&self) -> bool {
+        self.ruled.values().all(|(_, access)| *access == self.whole)
+    }
+
+    /// `listing`, a list of the tree's folder (`entries`, each with its `path`), with only the
+    /// entries that show to the party ([`Self::shows`]).
+    pub fn retain_entries(&self, listing: &mut serde_json::Value) {
+        if self.whole_alike() && self.whole.is_some() {
+            return;
+        }
+        if let Some(entries) =
+            (listing.get_mut("entries")).and_then(serde_json::Value::as_array_mut)
+        {
+            entries.retain(|entry| {
+                (entry.get("path").and_then(serde_json::Value::as_str))
+                    .is_some_and(|path| self.shows(path))
+            });
+        }
+    }
+
+    /// The places the party reaches as the mount names them: `(path, folder, access)`, `""` for
+    /// the whole tree. A place is a whole subtree, so one with an item below it that gets less is
+    /// named child by child around that item, and no place reaches past a narrower rule.
+    #[must_use]
+    pub fn places(&self) -> Vec<(&'t str, bool, Access)> {
+        let below = |item: &str, place: &str| {
+            place.is_empty() || (item.strip_prefix(place)).is_some_and(|rest| rest.starts_with('/'))
+        };
+        let mut open: Vec<(&'t str, bool, Access)> = self
+            .whole
+            .map(|access| ("", true, access))
+            .into_iter()
+            .collect();
+        for (&path, &(folder, access)) in &self.ruled {
+            if let Some(access) = access {
+                open.push((path, folder, access));
+            }
+        }
+        // The folders a place may be split at: every folder above an item the party holds a
+        // rule on, their children found in one walk of the tree.
+        let splits = (self.ruled.keys())
+            .flat_map(|path| folders_of(path).into_iter().skip(1).chain([""]))
+            .collect();
+        let children = self.tree.children_of(splits);
+        let mut places = Vec::new();
+        while let Some((path, folder, access)) = open.pop() {
+            let narrower = (self.ruled.iter()).any(|(item, (_, less))| {
+                *less < Some(access) && *item != path && below(item, path)
+            });
+            if !narrower {
+                places.push((path, folder, access));
+                continue;
+            }
+            let children = children.get(path).iter();
+            open.extend(
+                children
+                    .filter(|child| !self.ruled.contains_key(child.1.as_str()))
+                    .map(|child| (child.1.as_str(), child.2, access)),
+            );
+        }
+        places
+    }
 }
 
-/// Whether `member` reads the tree item at `path`: by their role over the whole workspace, by a
-/// share of that item, or by a share of a folder above it.
+/// Whether `member` of `policy` holds a rule on an item of the workspace's tree at `context`'s
+/// time: a share, a grant naming them or a Deny. Without one, what they may do to every item is
+/// what they may do to the tree as a whole ([`decide`]).
+#[must_use]
+pub fn rules_on_items(policy: &WorkspacePolicy, member: &str, context: &Context<'_>) -> bool {
+    names_items(policy.party(member).ruled_nodes(context))
+}
+
+/// Whether one of `nodes` is an item of a workspace's tree.
+pub fn names_items<'n>(nodes: impl IntoIterator<Item = &'n TreePath>) -> bool {
+    (nodes.into_iter()).any(|node| fs_protocol::file_action::node_of_scope(node).is_some())
+}
+
+/// Whether `member` reads the tree item at `path`, by the one decision on it.
 #[must_use]
 pub fn reads_path(
     policy: &WorkspacePolicy,
-    workspace: &str,
     member: &str,
     path: &str,
-    tree: &[(String, String, bool)],
+    tree: &TreeIndex<'_>,
     context: &Context<'_>,
 ) -> bool {
-    let party = policy.party(member);
-    reads_path_as((&party, &party), workspace, (path, tree), context)
+    TreeReach::of_member(policy, member, tree, context)
+        .access(path)
+        .is_some()
 }
 
-/// [`reads_path`] for `whole`, the party deciding the whole tree, and `items`, the one the shares
-/// of items are decided for: each share as a grant, so a Deny beside it and its lifetime hold. An
-/// agent's `items` names the agent alone: a share made to its person does not reach it. A Deny
-/// either names over the whole tree keeps every item of it from them.
+/// Whether the item at `path` reads to `whole`, the party deciding the whole tree, or to `items`,
+/// the one the rules on items are decided for. An agent's `items` names the agent alone, so a
+/// share made to its person does not reach it. A live Deny either holds on the item, a folder
+/// above it or the whole tree is final for both.
 #[must_use]
 pub fn reads_path_as(
     (whole, items): (&Party<'_>, &Party<'_>),
-    workspace: &str,
-    (path, tree): (&str, &[(String, String, bool)]),
+    (path, tree): (&str, &TreeIndex<'_>),
     context: &Context<'_>,
 ) -> bool {
-    if decide_party(whole, workspace, context).is_some() {
-        return true;
-    }
-    let [records, listing, _] = nodes(workspace);
-    let denied = |party: &Party<'_>, node: &TreePath| {
-        let decision = party.decide(node, ActionKind::Read, context);
-        decision.answer == Answer::Deny && decision.grant().is_some()
+    let [records, listing, _] = &tree.whole;
+    let reading = [records.clone(), listing.clone()];
+    let chain = tree.chain(path);
+    let refused = |party: &Party<'_>| {
+        party.denied_on(&chain, ActionKind::Read, context).is_some()
+            || reading.iter().any(|node| {
+                let decision = party.decide(node, ActionKind::Read, context);
+                decision.answer == Answer::Deny && decision.grant().is_some()
+            })
     };
-    if [whole, items]
-        .into_iter()
-        .any(|party| denied(party, &records) || denied(party, &listing))
-    {
+    if refused(whole) || refused(items) {
         return false;
     }
-    tree.iter()
-        .filter(|(_, at, folder)| {
-            at == path
-                || (*folder
-                    && path
-                        .strip_prefix(at.as_str())
-                        .is_some_and(|rest| rest.starts_with('/')))
-        })
-        .any(|(node, ..)| {
-            let node = fs_protocol::file_action::node_scope(workspace, node);
-            items.decide(&node, ActionKind::Read, context).answer == Answer::Allow
-        })
-}
-
-/// Whether `grantee` is `acting` or one of the people they act for: the reach a capability has,
-/// asked of the grantee alone.
-#[must_use]
-pub fn grantee_reaches(grantee: &Grantee, acting: &Acting) -> bool {
-    tilo_capabilities::CapOverride::new(
-        grantee.clone(),
-        tilo_capabilities::Scope::FsPath(String::new()),
-        tilo_capabilities::Effect::WorkspaceFileAccess,
-        Access::Read,
-    )
-    .reaches(acting)
+    let allows = |party: &Party<'_>, chain: &[TreePath]| {
+        let item = Item {
+            whole: &reading,
+            chain,
+        };
+        party.decide_item(item, ActionKind::Read, context).answer == Answer::Allow
+    };
+    allows(whole, &[]) || allows(items, &chain)
 }
 
 /// The access list the Files mounts enforce, and when it next changes by itself.
@@ -213,7 +483,12 @@ pub fn list<'a>(
                 && matches!(capability.scope, Scope::FsPath(_))
                 && matches!(capability.effect, Effect::Grant | Effect::Restrict)
         }) {
-            push_with_device(&mut capabilities, capability, acting.as_ref(), device);
+            push_with_device(
+                &mut capabilities,
+                capability.clone(),
+                acting.as_ref(),
+                device,
+            );
         }
         let id = workspace.id().to_string();
         let Some(path) = tilo_paths::workspace_tree(std::path::Path::new(WORKSPACE_FILES), &id)
@@ -228,9 +503,10 @@ pub fn list<'a>(
             .filter_map(|grant| match grant.lifetime {
                 Lifetime::Until(at)
                     if at > context.now_unix_ms
-                        && [&node, &listing, &writing]
+                        && ([&node, &listing, &writing]
                             .into_iter()
-                            .any(|target| context.covers(&grant.node, target)) =>
+                            .any(|target| context.covers(&grant.node, target))
+                            || fs_protocol::file_action::node_of_scope(&grant.node).is_some()) =>
                 {
                     Some(at)
                 }
@@ -241,7 +517,8 @@ pub fn list<'a>(
             (Some(next), Some(at)) => Some(next.min(at)),
             (next, at) => next.or(at),
         };
-        let scope = Scope::FsPath(path.to_string_lossy().into_owned());
+        let root = path.to_string_lossy().into_owned();
+        let scope = Scope::FsPath(root.clone());
         capabilities.push(
             CapOverride::new(
                 Grantee::role(tilo_action_policy::Role::Viewer),
@@ -252,33 +529,39 @@ pub fn list<'a>(
             .with_id(format!("workspace-files:{id}"))
             .lasting(Lifetime::UntilRevoked),
         );
-        for (member, _) in workspace.policy.people() {
-            let Some(access) = decide(&workspace.policy, &id, &member, &context) else {
+        // Each member's reach into the mount, and each other grantee's of an item of the tree,
+        // as the one decision on each item answers it: the workspace's own directory for one who
+        // reaches the whole tree alike, else each place they reach (a file's path, or a folder's
+        // whole subtree), so a person let into one item reads only it and a Deny inside a place
+        // they reach splits that place around it.
+        let until = refresh_at.map_or(Lifetime::UntilRevoked, Lifetime::Until);
+        let items = trees.get(&id);
+        let tree = TreeIndex::new(&id, items.map_or(&[][..], Vec::as_slice));
+        for (grantee, party) in parties(&workspace.policy) {
+            // Where the tree cannot be read, a party a rule on an item of it names reaches
+            // nothing of it: what the rule keeps from them could not be kept.
+            if items.is_none() && names_items(party.ruled_nodes(&context)) {
                 continue;
-            };
-            let capability = CapOverride::new(
-                Grantee::person(member.clone()),
-                scope.clone(),
-                Effect::WorkspaceFileAccess,
-                access,
-            )
-            .with_id(format!("role:{id}:{member}"))
-            .lasting(refresh_at.map_or(Lifetime::UntilRevoked, Lifetime::Until));
-            push_with_device(&mut capabilities, &capability, acting.as_ref(), device);
-        }
-        // Each item shared with someone is their own reach into the mount: a file's path, or a
-        // folder's whole subtree, so a person let into one item reads only it.
-        if let Some(tree) = trees.get(&id) {
-            for share in tree_shares(&workspace.policy, tree) {
+            }
+            let reach = TreeReach::of_party(&party, &tree, &context);
+            let shared = format!("file-share:{id}:{grantee}:");
+            for (place, _, access) in reach.places() {
                 let capability = CapOverride::new(
-                    share.grantee.clone(),
-                    Scope::FsPath(path.join(&share.path).to_string_lossy().into_owned()),
+                    grantee.clone(),
+                    Scope::FsPath(if place.is_empty() {
+                        root.clone()
+                    } else {
+                        format!("{root}/{place}")
+                    }),
                     Effect::WorkspaceFileAccess,
-                    share.access,
-                )
-                .with_id(format!("file-share:{id}:{}", share.path))
-                .lasting(Lifetime::UntilRevoked);
-                push_with_device(&mut capabilities, &capability, acting.as_ref(), device);
+                    access,
+                );
+                let id = match (place, &grantee) {
+                    ("", Grantee::Member(member)) => format!("role:{id}:{member}"),
+                    _ => shared.clone() + place,
+                };
+                let capability = capability.with_id(id).lasting(until);
+                push_with_device(&mut capabilities, capability, acting.as_ref(), device);
             }
         }
     }
@@ -286,6 +569,31 @@ pub fn list<'a>(
         authority: tilo_capabilities::FsAuthority { capabilities },
         refresh_at: next_refresh,
     }
+}
+
+/// Everyone `policy` may let into its files: each member, and each other grantee of a grant on
+/// an item of its tree, each as the party its decisions are made for.
+fn parties(policy: &WorkspacePolicy) -> Vec<(tilo_action_policy::Grantee, Party<'_>)> {
+    use tilo_action_policy::Grantee;
+    let mut parties: Vec<(Grantee, Party<'_>)> = (policy.people().into_iter())
+        .map(|(member, _)| {
+            let party = policy.party(&member);
+            (Grantee::person(member), party)
+        })
+        .collect();
+    let on_items = (policy.grants.iter())
+        .filter(|grant| fs_protocol::file_action::node_of_scope(&grant.node).is_some());
+    for grant in on_items {
+        if parties.iter().any(|(held, _)| *held == grant.grantee) {
+            continue;
+        }
+        let party = grant.grantee.person_id().map_or_else(
+            || policy.party_of(grant.grantee.clone()),
+            |person| policy.party(person),
+        );
+        parties.push((grant.grantee.clone(), party));
+    }
+    parties
 }
 
 fn person_key(person: &str) -> Option<[u8; 32]> {
@@ -297,22 +605,20 @@ fn person_key(person: &str) -> Option<[u8; 32]> {
 /// without widening anything.
 fn push_with_device(
     capabilities: &mut Vec<tilo_capabilities::CapOverride>,
-    capability: &tilo_capabilities::CapOverride,
+    capability: tilo_capabilities::CapOverride,
     acting: Option<&tilo_member_types::Acting>,
     device: Option<[u8; 32]>,
 ) {
-    capabilities.push(capability.clone());
-    let (Some(device), Some(acting)) = (device, acting) else {
-        return;
-    };
-    if !capability.reaches(acting) {
-        return;
-    }
-    let mut bound = capability.clone();
-    bound.grantee = tilo_action_policy::Grantee::Member(tilo_member_types::MemberId::person(
-        hex::encode(device),
-    ));
-    capabilities.push(bound);
+    let reaches = |_: &[u8; 32]| acting.is_some_and(|acting| capability.reaches(acting));
+    let bound = device.filter(reaches).map(|device| {
+        let mut bound = capability.clone();
+        bound.grantee = tilo_action_policy::Grantee::Member(tilo_member_types::MemberId::person(
+            hex::encode(device),
+        ));
+        bound
+    });
+    capabilities.push(capability);
+    capabilities.extend(bound);
 }
 
 impl crate::workspaces::Workspaces {
@@ -332,19 +638,19 @@ impl crate::workspaces::Workspaces {
             workspace.policy = policy;
             workspace.sandbox = self.sandbox_of(&id).await;
             held.push(workspace);
-            trees.insert(
-                id.clone(),
-                self.tree_items(parsed).await.unwrap_or_default(),
-            );
+            if let Some(items) = self.tree_items(parsed).await {
+                trees.insert(id.clone(), items);
+            }
         }
         list(&held, person, device, &trees)
     }
 
     /// Every node of `workspace`'s tree as `(id, path, folder)`, the node a share of it is given
     /// at with the path it stands at now, so a grant on the node reaches its place in the mount.
-    /// `None` while this device cannot read the tree. Read on the part's runtime, on a thread of
-    /// its own: the tree's read waits for the workspace's records, which that runtime serves
-    /// meanwhile, and what the read opens ends with the part.
+    /// `None` while this device cannot read the tree: nothing a rule on an item of it says can be
+    /// placed then. Read on the part's runtime, on a thread of its own: the tree's read waits for
+    /// the workspace's records, which that runtime serves meanwhile, and what the read opens ends
+    /// with the part.
     pub(crate) async fn tree_items(
         &self,
         workspace: tilo_server_protocol::WorkspaceId,
@@ -424,30 +730,24 @@ mod tests {
         ));
         workspace.policy = policy;
 
-        let shares = tree_shares(&workspace.policy, &tree);
-        assert_eq!(shares.len(), 1, "one item is shared: {shares:?}");
-        assert_eq!(shares[0].path, "Trip/notes.md");
-        assert!(!shares[0].folder);
-
         let context =
             Context::at_time(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1));
+        let index = TreeIndex::new(&id, &tree);
+        let reach = TreeReach::of_member(&workspace.policy, PERSON, &index, &context);
+        assert_eq!(
+            reach.places(),
+            [("Trip/notes.md", false, Access::Read)],
+            "one item is shared"
+        );
         assert!(reads_path(
             &workspace.policy,
-            &id,
             PERSON,
             "Trip/notes.md",
-            &tree,
+            &index,
             &context
         ));
         assert!(
-            !reads_path(
-                &workspace.policy,
-                &id,
-                PERSON,
-                "Trip/other.md",
-                &tree,
-                &context
-            ),
+            !reads_path(&workspace.policy, PERSON, "Trip/other.md", &index, &context),
             "a file beside the shared one is not shared"
         );
 
@@ -470,6 +770,176 @@ mod tests {
             capability(&other).is_none(),
             "the file beside it is nowhere in the list"
         );
+    }
+
+    /// A workspace sharing the folder `Trip` with [`PERSON`], with a folder and a file in it,
+    /// and `Old` beside it, by the grants `grants` names: `(grant id, item, answer, lapsed)`.
+    fn shared_trip(
+        grants: &[(&str, &str, Answer, bool)],
+    ) -> (Workspace, Vec<(String, String, bool)>) {
+        let mut workspace = Workspace::new(tilo_desktop_model::WorkspaceId::new(), "Home");
+        let id = workspace.id().to_string();
+        let tree = [
+            ("record:trip", "Trip", true),
+            ("record:notes", "Trip/notes.md", false),
+            ("record:private", "Trip/private", true),
+            ("record:secret", "Trip/private/secret.md", false),
+            ("record:old", "Old", true),
+            ("record:kept", "Old/kept.md", false),
+        ]
+        .map(|(node, path, folder)| (node.to_owned(), path.to_owned(), folder))
+        .to_vec();
+        let mut policy = tilo_action_policy::WorkspacePolicy::new(id.clone(), "owner");
+        for &(grant_id, node, answer, lapsed) in grants {
+            let mut grant = tilo_action_policy::Grant::new(
+                grant_id,
+                Grantee::person(PERSON),
+                fs_protocol::file_action::node_scope(&id, node),
+                tilo_action_types::KindSet::READ,
+                answer,
+                Grantee::person("owner"),
+            );
+            if lapsed {
+                grant.lifetime = Lifetime::Until(1_000);
+            }
+            policy.grants.push(grant);
+        }
+        workspace.policy = policy;
+        (workspace, tree)
+    }
+
+    /// Whether [`PERSON`] reads `path` of `workspace`, as the folder reading's filter asks and as
+    /// the mount's list lets them open it: both, so they cannot disagree.
+    fn person_reads(workspace: &Workspace, tree: &[(String, String, bool)], path: &str) -> bool {
+        let id = workspace.id().to_string();
+        let acting = Acting::person(PERSON);
+        let context = Context::at_time(tilo_clock::wall());
+        let filtered = reads_path(
+            &workspace.policy,
+            PERSON,
+            path,
+            &TreeIndex::new(&id, tree),
+            &context,
+        );
+        let trees = BTreeMap::from([(id.clone(), tree.to_vec())]);
+        let listed = list(std::slice::from_ref(workspace), PERSON, None, &trees).authority;
+        let root = tilo_paths::workspace_tree(std::path::Path::new(WORKSPACE_FILES), &id)
+            .expect("the workspace's place in the mount");
+        let opened = may_read(&listed, &acting, &root.join(path).to_string_lossy());
+        assert_eq!(
+            filtered, opened,
+            "the reading and the mount differ on {path}"
+        );
+        filtered
+    }
+
+    /// Whether [`PERSON`] writes `path` of `workspace`, as the mount's list lets them.
+    fn person_writes(workspace: &Workspace, tree: &[(String, String, bool)], path: &str) -> bool {
+        let id = workspace.id().to_string();
+        let trees = BTreeMap::from([(id.clone(), tree.to_vec())]);
+        let listed = list(std::slice::from_ref(workspace), PERSON, None, &trees).authority;
+        let root = tilo_paths::workspace_tree(std::path::Path::new(WORKSPACE_FILES), &id)
+            .expect("the workspace's place in the mount");
+        may_write(
+            &listed,
+            &Acting::person(PERSON),
+            &root.join(path).to_string_lossy(),
+        )
+    }
+
+    /// [`PERSON`] let into the item `node` of `workspace` as `role`, as the share action does it:
+    /// a member whose role is over that item alone.
+    fn share_with_role(workspace: &mut Workspace, node: &str, role: Role) {
+        let scope = fs_protocol::file_action::node_scope(&workspace.policy.workspace, node);
+        let entry = tilo_action_policy::ScopedRole {
+            scope,
+            role,
+            by: "owner".into(),
+        };
+        let assigned = workspace
+            .policy
+            .members
+            .entry(PERSON.to_owned())
+            .or_insert_with(|| tilo_action_policy::RoleAssignment { scopes: Vec::new() });
+        assigned.scopes.push(entry);
+        workspace.policy = workspace.policy.clone().with_current_roles();
+    }
+
+    /// A Deny on a folder inside a folder shared through the share action keeps that folder from
+    /// the person it was shared with: the Deny is the most specific rule there.
+    #[test]
+    fn a_denied_folder_inside_a_real_share_reads_as_missing() {
+        let (mut workspace, tree) =
+            shared_trip(&[("deny:private", "record:private", Answer::Deny, false)]);
+        share_with_role(&mut workspace, "record:trip", Role::Viewer);
+        assert!(
+            person_reads(&workspace, &tree, "Trip/notes.md"),
+            "the share reads"
+        );
+        assert!(
+            !person_reads(&workspace, &tree, "Trip/private"),
+            "the denied folder is missing"
+        );
+        assert!(
+            !person_reads(&workspace, &tree, "Trip/private/secret.md"),
+            "and so is what it holds"
+        );
+    }
+
+    /// A folder shared to read inside one shared to edit is only read: the mount lets nobody
+    /// write there through the wider share around it.
+    #[test]
+    fn a_read_share_inside_an_edit_share_is_only_read() {
+        let (mut workspace, tree) = shared_trip(&[]);
+        share_with_role(&mut workspace, "record:trip", Role::Editor);
+        share_with_role(&mut workspace, "record:private", Role::Viewer);
+        assert!(
+            person_writes(&workspace, &tree, "Trip/notes.md"),
+            "the edit share writes"
+        );
+        assert!(person_reads(&workspace, &tree, "Trip/private/secret.md"));
+        assert!(
+            !person_writes(&workspace, &tree, "Trip/private/secret.md"),
+            "the read share inside it is only read"
+        );
+    }
+
+    /// A Deny of writing on a folder inside an edit share keeps it readable and unwritten.
+    #[test]
+    fn a_denied_write_inside_an_edit_share_is_only_read() {
+        let (mut workspace, tree) = shared_trip(&[]);
+        workspace.policy.grants.push(tilo_action_policy::Grant::new(
+            "deny:private-writes",
+            Grantee::person(PERSON),
+            fs_protocol::file_action::node_scope(&workspace.policy.workspace, "record:private"),
+            tilo_action_types::KindSet::UNDOABLE,
+            Answer::Deny,
+            Grantee::person("owner"),
+        ));
+        share_with_role(&mut workspace, "record:trip", Role::Editor);
+        assert!(person_writes(&workspace, &tree, "Trip/notes.md"));
+        assert!(person_reads(&workspace, &tree, "Trip/private/secret.md"));
+        assert!(
+            !person_writes(&workspace, &tree, "Trip/private/secret.md"),
+            "the Deny takes writing away"
+        );
+    }
+
+    /// A Deny on a folder keeps it, and what it holds, from a member whose role is over the whole
+    /// workspace: the mount reaches the rest of the workspace and not the folder.
+    #[test]
+    fn a_denied_folder_is_missing_to_a_whole_workspace_role() {
+        let (mut workspace, tree) =
+            shared_trip(&[("deny:private", "record:private", Answer::Deny, false)]);
+        workspace
+            .policy
+            .members
+            .insert(PERSON.to_owned(), Role::Viewer.into());
+        workspace.policy = workspace.policy.clone().with_current_roles();
+        assert!(person_reads(&workspace, &tree, "Trip/notes.md"));
+        assert!(person_reads(&workspace, &tree, "Old/kept.md"));
+        assert!(!person_reads(&workspace, &tree, "Trip/private"));
+        assert!(!person_reads(&workspace, &tree, "Trip/private/secret.md"));
     }
 
     /// The list the mounts of the device `device` are told for `tree`'s workspaces, as `person`.

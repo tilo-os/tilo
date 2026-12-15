@@ -378,6 +378,27 @@ impl<'g> Party<'g> {
     }
 
     fn decide_grants(&self, node: &TreePath, kind: ActionKind, cx: &Context<'_>) -> Decision<'g> {
+        self.decide_grants_in(node, kind, cx, true)
+    }
+
+    /// [`Self::decide`] as if the party's role were over the whole workspace: what its grants say
+    /// at `node` outside the parts it holds ([`Self::within`]).
+    pub(crate) fn decide_unscoped(
+        &self,
+        node: &TreePath,
+        kind: ActionKind,
+        cx: &Context<'_>,
+    ) -> Decision<'g> {
+        self.decide_grants_in(node, kind, cx, false)
+    }
+
+    fn decide_grants_in(
+        &self,
+        node: &TreePath,
+        kind: ActionKind,
+        cx: &Context<'_>,
+        scoped: bool,
+    ) -> Decision<'g> {
         let node = &*crate::roles::decided_node(node);
         if kind == ActionKind::Read && crate::roles::in_unread_record(node) {
             return Decision {
@@ -427,7 +448,7 @@ impl<'g> Party<'g> {
                 basis: Basis::OwnRecord,
             };
         }
-        if self.outside_scope(node, kind, cx) {
+        if scoped && self.outside_scope(node, kind, cx) {
             return Decision {
                 answer: Answer::Deny,
                 basis: Basis::OutsideScope,
@@ -453,7 +474,10 @@ impl<'g> Party<'g> {
 
     /// The grants that can decide for this party: those naming one of its grantees
     /// ([`names`]). Every decision it makes reads these and no other.
-    fn deciding<'s>(&'s self, cx: &'s Context<'_>) -> impl Iterator<Item = &'g Grant> + 's {
+    pub(crate) fn deciding<'s>(
+        &'s self,
+        cx: &'s Context<'_>,
+    ) -> impl Iterator<Item = &'g Grant> + 's {
         let narrowed = self.narrowing.iter().any(|answer| answer.is_live(cx));
         let delegated: &[&'g Grant] = if narrowed { &[] } else { &self.delegated };
         self.grants
@@ -588,7 +612,12 @@ impl<'g> Authority<'g> {
 
     /// What the rules this authority is held to answer at `node`: a Shortcut's run's
     /// ([`Self::within_shortcut`]) and the app's reach ([`Self::within_app_reach`]).
-    fn held_answer(&self, node: &TreePath, kind: ActionKind, cx: &Context<'_>) -> Answer {
+    pub(crate) fn held_answer(
+        &self,
+        node: &TreePath,
+        kind: ActionKind,
+        cx: &Context<'_>,
+    ) -> Answer {
         let reach = match &self.app_reach {
             Some(reach) if node.id_at(Level::Action).is_some() => {
                 reach.decide(node, kind, cx).answer
