@@ -626,9 +626,11 @@ owner is offline, applied once when the owner next holds the workspace, and
 recorded in the owner's namespace so a restart neither drops nor repeats it.
 Following someone (focus, scroll position) is presence, not state.
 
-What one device decided for itself stays on that device: which strip and group
-are focused, widths, maximized groups, outputs, local file paths. That is the
-device's desktop, never a second copy of the workspace.
+The person's view (`desktop.person-view`) remembers their selected strip,
+group and tab, window widths and maximized groups across their devices.
+Each device keeps its own outputs and local file paths. The shell derives
+the frames for its displays locally. Its displays share one reading of
+the layout, so a second computer signing in cannot add another set of frames.
 
 **Continuing on another device.** Each device offers what it has in front —
 the app, the document it shows and the view it shows it through — in the
@@ -650,8 +652,12 @@ address or page record. An ordinary page in front can offer **Open here** to
 another certified device of the same person. Choosing it opens a separate
 window with the receiving device's own browser profile. It starts at the web
 address and can be used even after the other window closes. The two readers
-can keep their own pages in front, even when they share a tab group. The
-site must be reachable on the second device. Its sign-ins and the addresses
+can keep their own pages in front, even when they share a tab group. With
+independent pages side by side, maximizing one on the laptop leaves the
+tablet's selected page visible. Choosing the laptop's page on the tablet
+can bring it forward there. Viewing its contents still requires a live
+offer and the viewer's choice to watch. The site must be reachable on the
+second device for an independent copy. Its sign-ins and the addresses
 that name local services can differ.
 
 For a page, the person's Devices record identifies the source window and
