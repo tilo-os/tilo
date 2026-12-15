@@ -151,6 +151,9 @@ tilo_test_env::scenario! {
         let grid = MediaGrid::from_props("library", props);
         let mut host = harness(grid);
         let cards = host.root_widget().children();
+        let choice = cards[0].accessibility().expect("the card reports its choice");
+        assert_eq!(choice.role, tilo_ui_base::a11y::Role::ToggleButton);
+        assert_eq!(choice.state.checked, Some(false));
         let blue = cards[0].get_rect();
         let green = cards[1].get_rect();
         let both = Some(Value::List(vec![

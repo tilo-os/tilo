@@ -167,6 +167,7 @@ impl ListModel for Cards {
 /// place each stands in, and the place the pointer is over as the card under it says.
 #[derive(Default)]
 struct GridRange {
+    selectable: bool,
     order: Rc<std::cell::RefCell<Vec<Option<ResourceId>>>>,
     hovered: Rc<Cell<Option<usize>>>,
 }
@@ -199,7 +200,7 @@ fn build_card(cards: &Cards, at: usize, range: &GridRange) -> Element {
             held.clone_from(&props.item);
         }
     }
-    Box::new(card(props).slot(CardSlot {
+    Box::new(card(props).selectable(range.selectable).slot(CardSlot {
         hovered: Rc::clone(&range.hovered),
         index: at,
     }))
@@ -347,7 +348,10 @@ impl Described for MediaGrid {
                 let model = Cards {
                     rows: Rc::clone(&rows),
                 };
-                let range = Rc::new(GridRange::default());
+                let range = Rc::new(GridRange {
+                    selectable: !select.is_none(),
+                    ..GridRange::default()
+                });
                 let swept = Rc::clone(&range);
                 let list = VirtualList::new(
                     model,
@@ -389,11 +393,12 @@ impl Described for MediaGrid {
                 let order: Rc<std::cell::RefCell<Vec<Option<ResourceId>>>> = Rc::default();
                 let hovered: Rc<Cell<Option<usize>>> = Rc::default();
                 *order.borrow_mut() = cards.iter().map(|props| props.item.clone()).collect();
+                let selectable = !select.is_none();
                 let cards: Vec<MediaCard> = cards
                     .into_iter()
                     .enumerate()
                     .map(|(index, props)| {
-                        card(props).slot(CardSlot {
+                        card(props).selectable(selectable).slot(CardSlot {
                             hovered: Rc::clone(&hovered),
                             index,
                         })
@@ -433,6 +438,7 @@ impl Described for MediaGrid {
         };
         self.set_justified(justified);
         self.set_size(size.unwrap_or_default());
+        let selectable = !select.is_none();
         self.set_select(select);
         let (order, hovered) = self.range_cells();
         *order.borrow_mut() = cards.iter().map(|props| props.item.clone()).collect();
@@ -441,7 +447,7 @@ impl Described for MediaGrid {
                 .into_iter()
                 .enumerate()
                 .map(|(index, props)| {
-                    card(props).slot(CardSlot {
+                    card(props).selectable(selectable).slot(CardSlot {
                         hovered: Rc::clone(&hovered),
                         index,
                     })

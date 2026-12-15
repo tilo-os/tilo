@@ -21,6 +21,9 @@ use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{icons::AppImage, icons::Icon};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::Element, widget::MediaAspect, widget::TaffyTreeExt, widget::Widget};
+use tilo_ui_controls::widget::checkbox::{
+    CheckGlyph, CheckMotion, CheckPose, Checkbox, CheckboxFace,
+};
 use tilo_ui_controls::{widget::activation::Activation, widget::activation::Interaction};
 
 /// Where a card stands in its grid, and the cell the grid reads the card the pointer is over
@@ -171,6 +174,7 @@ pub struct MediaCardFace<'a> {
     hover_action: Option<Icon>,
     more: bool,
     selected: bool,
+    selection_mark: Option<CheckPose>,
     interaction: Interaction,
     /// It stands in a band as a pill: its art at the leading edge, its title beside it.
     compact: bool,
@@ -191,6 +195,7 @@ impl<'a> MediaCardFace<'a> {
             hover_action: None,
             more: false,
             selected: false,
+            selection_mark: None,
             interaction: Interaction::default(),
             compact: false,
         }
@@ -443,6 +448,13 @@ impl<'a> MediaCardFace<'a> {
         } else {
             art
         };
+        let check = self.selection_mark.filter(|_| !self.compact);
+        let check_side = m.icon.min(slot.width() * 0.25);
+        let check_inset = if check.is_some() {
+            check_side + 2.0 * m.inset
+        } else {
+            0.0
+        };
         if book && matches!(self.art, MediaArt::Placeholder) && !name.is_empty() {
             binding::paint(
                 ctx,
@@ -452,7 +464,7 @@ impl<'a> MediaCardFace<'a> {
                 self.meta[0].unwrap_or_default(),
                 self.menu_target(rect, &m)
                     .filter(|_| self.corner_menu(&m, rect.width()))
-                    .map_or(0.0, |target| {
+                    .map_or(check_inset, |target| {
                         Self::menu_disc(target, &m).y1 - slot.y0 + m.inset
                     }),
             );
@@ -465,6 +477,23 @@ impl<'a> MediaCardFace<'a> {
             for badge in self.badges {
                 paint_badge(ctx, &m, art, *badge);
             }
+        }
+        // The entire card toggles. Its check is part of the face, so it
+        // does not introduce another focus stop or a tiny pointer target.
+        if let Some(pose) = check {
+            let origin = if self.more {
+                slot.x0 + m.inset
+            } else {
+                slot.x1 - m.inset - check_side
+            };
+            let rect =
+                Rect::from_origin_size((origin, slot.y0 + m.inset), (check_side, check_side));
+            Checkbox::paint(
+                ctx.scene,
+                ctx.transform,
+                theme,
+                &CheckboxFace::new(rect, self.selected).pose(pose),
+            );
         }
         if let Some(icon) = self.hover_action
             && (self.interaction.hovered || self.interaction.focused)
@@ -650,15 +679,23 @@ impl<'a> MediaCardFace<'a> {
                 MediaBadge::Tag(tag, _) => value.push((*tag).to_owned()),
             }
         }
-        let mut node = AccessNode::new(Role::Button)
-            .with_optional_name(self.title.or(self.seed).map(str::to_owned))
-            .with_bounds(rect)
-            .with_state(
-                AccessState::new()
-                    .focusable(true)
-                    .focused(self.interaction.focused)
-                    .selected(self.selected),
-            );
+        let selecting = self.selection_mark.is_some();
+        let mut node = AccessNode::new(if selecting {
+            Role::ToggleButton
+        } else {
+            Role::Button
+        })
+        .with_optional_name(self.title.or(self.seed).map(str::to_owned))
+        .with_bounds(rect)
+        .with_state(
+            AccessState::new()
+                .focusable(true)
+                .focused(self.interaction.focused)
+                .selected(self.selected),
+        );
+        if selecting {
+            node.state.checked = Some(self.selected);
+        }
         if !value.is_empty() {
             node = node.with_value(value.join(", "));
         }
@@ -1105,6 +1142,7 @@ pub struct MediaCard {
     creator_rect: Rect,
     badges: Vec<OwnedBadge>,
     lift: tilo_ui_base::motion::Appearing,
+    selection_mark: Option<Box<CheckMotion>>,
     hover_action: Option<HoverAction>,
     /// Where it stands in its grid, when its grid takes a range of them.
     slot: Option<CardSlot>,
@@ -1192,6 +1230,9 @@ impl MediaCard {
     /// selection, press and focus stay with it.
     pub(crate) fn adopt(&mut self, mut other: Self) {
         std::mem::swap(&mut other.lift, &mut self.lift);
+        if self.selection_mark.is_some() && other.selection_mark.is_some() {
+            std::mem::swap(&mut other.selection_mark, &mut self.selection_mark);
+        }
         other.rect = self.rect;
         other.slot.clone_from(&self.slot);
         other.alone = self.alone;
@@ -1228,6 +1269,7 @@ impl MediaCard {
             bound: None,
             compact: false,
             lift: tilo_ui_base::motion::Appearing::closed(),
+            selection_mark: None,
             pressed_action: tilo_ui_controls::pointer_replay::HeldPress::default(),
             selected: false,
             activation: Activation::new(id),
@@ -1373,8 +1415,13 @@ impl MediaCard {
         self
     }
 
-    /// Where it stands in its grid, whose range gestures read the card the pointer is over from
-    /// it.
+    /// A grid taking a range also offers an individual toggle on every card.
+    pub(crate) fn selectable(mut self, selectable: bool) -> Self {
+        self.selection_mark = selectable.then(Box::default);
+        self
+    }
+
+    /// Where it stands in its grid, whose range gestures read this card's position.
     #[must_use]
     pub fn slot(mut self, slot: CardSlot) -> Self {
         self.slot = Some(slot);
@@ -1415,6 +1462,10 @@ impl MediaCard {
             .compact(self.compact)
             .interaction(self.activation.state);
         face.more = self.has_menu;
+        face.selection_mark = self
+            .selection_mark
+            .as_ref()
+            .map(|mark| mark.pose(tilo_ui_base::motion::frame_now()));
         if let Some(title) = &self.title {
             face = face.title(title);
         }
@@ -1621,6 +1672,14 @@ impl Widget for MediaCard {
         }
         let rect = self.rect;
         let state = &self.activation.state;
+        if let Some(mark) = &mut self.selection_mark {
+            mark.follow_input(
+                self.selected,
+                CheckGlyph::Check,
+                theme.motion(),
+                tilo_ui_base::motion::frame_now(),
+            );
+        }
         self.lift.follow(
             self.aspect == MediaAspect::Portrait
                 && !self.compact
@@ -1709,10 +1768,14 @@ impl Widget for MediaCard {
 
     fn needs_animation_frame(&self) -> bool {
         self.lift.is_moving()
+            || self
+                .selection_mark
+                .as_ref()
+                .is_some_and(|mark| mark.is_moving(tilo_ui_base::motion::frame_now()))
     }
 
     fn needs_redraw(&self) -> bool {
-        self.dirty || self.wants_measure || self.lift.is_moving()
+        self.dirty || self.wants_measure || self.needs_animation_frame()
     }
 
     fn mark_drawn(&mut self) {
