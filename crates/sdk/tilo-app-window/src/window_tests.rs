@@ -630,6 +630,19 @@ fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next()
         "the app's value from before the burst took them does not take the field's words"
     );
     window.act(edit("Hello there!"));
+    // The control reported its final character, but the window has not flushed
+    // this turn yet. The reply acknowledges every character except that one.
+    send(
+        &mut app,
+        &[ToUi::Bound {
+            level: Level::Root,
+            key: "field".to_owned(),
+            value: rich("Hello there"),
+            acked: 3,
+        }],
+    );
+    window.receive();
+    assert_eq!(window.bound_value("field"), Some(rich("Hello there!")));
     window.flush();
     // The letter goes on from what the window last sent, so it goes as the one letter it adds.
     let placed: Vec<_> = sent(&mut app)

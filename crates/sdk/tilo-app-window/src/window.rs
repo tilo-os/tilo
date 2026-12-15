@@ -1294,6 +1294,12 @@ impl AppWindow {
                     break;
                 }
             };
+            // Account for input against the tree and bound values the person saw. A
+            // reply can arrive after the field reported a key but before the turn's
+            // flush. Applying it first could replace the draft with an older echo.
+            if !any {
+                self.take_events();
+            }
             any = true;
             let messages: Vec<ToUi> = match wire::decode_batch(&batch) {
                 Ok(messages) => messages,
