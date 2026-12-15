@@ -617,8 +617,9 @@ fn at_window(root: &UiNode, detail: Option<&UiNode>) -> UiNode {
     // A view opened as a page of its own stands over what the window showed, a list beside it or
     // not, and Back returns to it.
     let page = detail.is_some_and(is_page);
-    if (!overview && !chooses) || page {
-        // A window of a page or a document goes back from the window after it.
+    if page || (!overview && !chooses && (detail.is_some() || !root.events.contains_key(BACK))) {
+        // A pushed document takes precedence. At the root, keep the view's own
+        // Back handler and its live availability for navigation within the view.
         shell.events.insert(BACK.to_owned(), Event::default());
         shell
             .props

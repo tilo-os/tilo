@@ -2128,6 +2128,47 @@ fn plain_page() -> Vec<ToUi> {
     }]
 }
 
+#[test]
+fn back_reaches_the_root_view_until_a_document_is_opened_over_it() {
+    tilo_ui_base::i18n::I18nManager::init("en-US");
+    let mut page = plain_page();
+    let ToUi::Open { tree, .. } = &mut page[0] else {
+        unreachable!()
+    };
+    tree.props.insert("title".to_owned(), Value::text("Books"));
+    tree.props
+        .insert("can_go_back".to_owned(), Value::Bool(true));
+    tree.events
+        .insert("back".to_owned(), crate::Event::default());
+    let mut body = UiNode::empty(PART, "shell#content");
+    body.props.insert("name".to_owned(), Value::text("content"));
+    body.children.push(UiNode::empty("ui.Scroll", "scroll"));
+    tree.children.push(body);
+    let (mut app, mut harness) = drawn(&page);
+    let messages = press_named(&mut app, &mut harness, "Back");
+    assert!(messages.iter().any(|message| matches!(
+        message, ToApp::Fire { level: Level::Root, key, event, .. }
+            if key == "shell" && event == "back"
+    )));
+    assert!(
+        !messages
+            .iter()
+            .any(|message| matches!(message, ToApp::Back))
+    );
+
+    open_page(
+        &mut app,
+        &mut harness,
+        &drafting_page(Level::Detail, note("b")),
+    );
+    let messages = press_named(&mut app, &mut harness, "Back");
+    assert!(
+        messages
+            .iter()
+            .any(|message| matches!(message, ToApp::Back))
+    );
+}
+
 /// The actions the window asked the app to run, as the app heard them.
 fn ran_actions(app: &mut local::End) -> Vec<ToApp> {
     sent(app)

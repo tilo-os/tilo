@@ -3629,6 +3629,7 @@ impl AppWindow {
         }
         if let UiEvent::Fire(key, name, _, _) = &event
             && *name == crate::shell::BACK
+            && self.detail.is_some()
             && self.built.as_ref().is_some_and(|built| built.key == *key)
         {
             self.out.push(ToApp::Back);
