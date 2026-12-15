@@ -254,23 +254,6 @@ impl ChangeTrackedDoc {
         self.doc.set_actor(actor);
     }
 
-    /// Commit what the document changed as its own founding, naming nobody: the one change a
-    /// mount may make before its workspace says whose device it is. Every holder decides it as
-    /// the signing device's person ([`tilo_actions::FrameworkChange::Genesis`] that is not the
-    /// derived founding is `Maker::Signer`), where a file action's entry naming no invoker is
-    /// refused.
-    pub(super) fn commit_founding(&mut self) {
-        self.naming = None;
-        if self.doc.pending_ops() > 0 {
-            self.unjournaled = true;
-            self.by_actions = 0;
-            self.committed = self.written;
-            self.doc.commit_with(
-                CommitOptions::default().with_message(FrameworkChange::Genesis.change_message()),
-            );
-        }
-    }
-
     /// Take `doc` in place of this document, what it holds beyond its last change committed as
     /// the mount's edit ([`Self::commit_named`]): a record founded again holds what this one read
     /// as, written by the mount.
@@ -345,6 +328,12 @@ impl ChangeTrackedDoc {
         self.revision
     }
 
+    /// Whether the document's changes name a person: what `act_as` makes them name, and what a
+    /// change of the mount made before it cannot.
+    pub(super) const fn named(&self) -> bool {
+        self.person.is_some()
+    }
+
     /// Whether the document holds an edit the file actions written into it since its journal
     /// last took it do not make again: one made outside a file action, pending or committed.
     pub(super) fn holds_unjournaled(&self) -> bool {
@@ -416,36 +405,55 @@ impl ChangeTrackedDoc {
 
     /// This document as far as it stands on `derived`'s founding alone: `None` when that
     /// founding is its only first change, else the document of the changes that build on
-    /// nothing but it (`derived` itself when it does not hold it).
+    /// nothing but it (`derived` itself when it does not hold it). A founding that is not the
+    /// one the record derives is left out, with everything built on it: a mount named its root
+    /// before its workspace said whose device it was, and no workspace admits what stands on
+    /// that. What builds on the derived founding alone stays — the workspace's own history
+    /// among it — so what the record reads as is written again over it as a change of the
+    /// mount's, never over the founding alone. Only `named` may leave a founding out, since
+    /// what it reads as must be written again by someone.
     pub(super) fn founded_apart(
         &mut self,
         mut derived: AutoCommit,
+        named: bool,
     ) -> Result<Option<AutoCommit>, automerge::AutomergeError> {
         let Some(founding) = derived.get_heads().first().copied() else {
             return Ok(None);
         };
         let founding = &founding;
         self.commit_named();
-        let mut changes: Vec<(ChangeHash, Vec<ChangeHash>)> = self
+        let genesis = FrameworkChange::Genesis.change_message();
+        let mut changes: Vec<(ChangeHash, Vec<ChangeHash>, bool)> = self
             .doc
             .get_changes_meta(&[])
             .into_iter()
-            .map(|change| (change.hash, change.deps))
+            .map(|change| {
+                // A founding that is not the one the record derives: a mount named its root
+                // before its workspace said whose device it was.
+                let stray =
+                    change.hash != *founding && change.message.as_deref() == Some(genesis.as_str());
+                (change.hash, change.deps, stray)
+            })
             .collect();
-        if !changes
+        let refused_line = named && changes.iter().any(|(_, _, stray)| *stray);
+        // The refused founding goes, and with it what depends on it: the changes after this
+        // that name it in their dependencies are never reached by the closure below, which
+        // walks only what builds on the founding the record derives.
+        changes.retain(|(_, _, stray)| !*stray);
+        let another_founding = changes
             .iter()
-            .any(|(hash, deps)| deps.is_empty() && hash != founding)
-        {
+            .any(|(hash, deps, _)| deps.is_empty() && hash != founding);
+        if !another_founding && !refused_line {
             return Ok(None);
         }
-        if !changes.iter().any(|(hash, _)| hash == founding) {
+        if !changes.iter().any(|(hash, _, _)| hash == founding) {
             return Ok(Some(derived));
         }
         // The changes that build on the founding alone, whatever order they were listed in.
         let mut alone = std::collections::HashSet::from([*founding]);
         loop {
             let before = alone.len();
-            changes.retain(|(hash, deps)| {
+            changes.retain(|(hash, deps, _)| {
                 let on_it = !deps.is_empty() && deps.iter().all(|dep| alone.contains(dep));
                 if on_it {
                     alone.insert(*hash);

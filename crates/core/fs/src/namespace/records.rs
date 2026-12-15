@@ -86,6 +86,10 @@ impl Namespace {
         for (_, doc) in ns.doc.each_mut() {
             doc.commit_named();
         }
+        // A tree opened as a person's device holds its root's identity: one a build kept while
+        // it named nobody has none, and takes it here rather than stay a tree no later build
+        // can name either.
+        ns.settle_root();
         Ok((ns, read))
     }
 

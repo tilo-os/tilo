@@ -421,14 +421,18 @@ impl Chunks {
     /// Found each record held here again on the founding the workspace derives for it alone, when
     /// it stands on another as well: one kept from before the workspace was part of every
     /// record's derivation, which the workspace refuses as a founding not its own, with every
-    /// change built on it, and one that took the derived founding in beside such a founding. What
-    /// the record reads as is written as the mount's edit over the changes it holds that build on
-    /// the derived founding alone. Answers the records founded again.
+    /// change built on it, and one that took the derived founding in beside such a founding, and
+    /// one whose mount named its root as a founding of its own before the workspace said whose
+    /// device it was, which no workspace admits either. What stands on the derived founding
+    /// alone stays — the workspace's own history among it — and what the record reads as is
+    /// written as the mount's edit over it; only the refused founding and what builds on it go.
+    /// Answers the records founded again.
     ///
     /// # Errors
     /// What a record reads as cannot be written over its founding.
     pub(super) fn found_again(&mut self) -> Result<Vec<TreeChunk>, AutomergeError> {
         self.write_closed();
+        let named = self.index.named();
         let mut again = Vec::new();
         for chunk in std::iter::once(0).chain(self.chunk_numbers()) {
             let Some(derived) = super::founding_document(&self.workspace, chunk) else {
@@ -441,7 +445,7 @@ impl Chunks {
             let Some(doc) = self.doc_mut(chunk) else {
                 continue;
             };
-            let Some(mut founded) = doc.founded_apart(derived)? else {
+            let Some(mut founded) = doc.founded_apart(derived, named)? else {
                 continue;
             };
             let Hydrated::Map(mut content) = doc.hydrate(&ROOT, None)? else {

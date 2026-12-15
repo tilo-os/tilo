@@ -3652,9 +3652,23 @@ impl Workspaces {
             hosted.ensure_surface(&self.inner.host.surfaces, app, envelope.surface.as_ref());
         }
         if whole {
-            self.store_of(&mut *hosted)
-                .check_batch(writes, device.device())
-                .map_err(|refusal| refused_words(&refusal))?;
+            let workspace = hosted.workspace_id().to_string();
+            let checked = self
+                .store_of(&mut *hosted)
+                .check_batch(writes, device.device());
+            if let Err(refusal) = checked {
+                // The record's own history is not one the store takes: no later write of it
+                // passes, so this device's folder answers its change at once. The batch may
+                // carry a record's placement and its content alike: the content names it.
+                if matches!(refusal, tilo_resource_store::Refusal::Underived(_))
+                    && let Some((_, record)) = writes
+                        .iter()
+                        .find_map(|write| collab_types::touch::content_resource(&write.doc))
+                {
+                    self.note_refused_for_good(&workspace, &record, refused_words(&refusal));
+                }
+                return Err(refused_words(&refusal).into());
+            }
         }
         self.take_resource_write(
             hosted,
@@ -3727,7 +3741,22 @@ impl Workspaces {
             match taken {
                 // Held, its part is taken with the action's last.
                 Taken::Kept | Taken::Held => {}
-                Taken::Refused(Some(refusal)) => return Err(refused_words(&refusal).into()),
+                Taken::Refused(Some(refusal)) => {
+                    // The store refused the record's own history: no later write of it passes
+                    // until it is written again, so this device's folder is told at once.
+                    if matches!(refusal, tilo_resource_store::Refusal::Underived(_))
+                        && let Some((_, record)) = writes
+                            .iter()
+                            .find_map(|write| collab_types::touch::content_resource(&write.doc))
+                    {
+                        self.note_refused_for_good(
+                            &hosted.workspace_id().to_string(),
+                            &record,
+                            refused_words(&refusal),
+                        );
+                    }
+                    return Err(refused_words(&refusal).into());
+                }
                 Taken::Refused(None) => {
                     return Err(crate::i18n::message(
                         None,
@@ -5233,9 +5262,24 @@ impl Workspaces {
         if taken_as_is {
             return Ok(());
         }
-        self.store_of(hosted)
-            .check_batch_with(writes, device, &OriginAdmission { origin })
-            .map_err(|refusal| refused_words(&refusal))
+        let checked =
+            self.store_of(hosted)
+                .check_batch_with(writes, device, &OriginAdmission { origin });
+        if let Err(refusal) = &checked
+            && matches!(refusal, tilo_resource_store::Refusal::Underived(_))
+            && let Some((_, record)) = writes
+                .iter()
+                .find_map(|write| collab_types::touch::content_resource(&write.doc))
+        {
+            // The record's own history is not one the store takes: no later write of it passes,
+            // so the folder that holds it answers at once rather than wait for one.
+            self.note_refused_for_good(
+                &hosted.workspace_id().to_string(),
+                &record,
+                refused_words(refusal),
+            );
+        }
+        checked.map_err(|refusal| refused_words(&refusal))
     }
 
     /// Take in, on a copy whose keys just arrived, a record the workspace holds that `writes` were
@@ -5535,6 +5579,7 @@ impl Workspaces {
         Option<crate::workspace_documents::Carrying>,
     ) {
         let author = device.device();
+        let workspace = hosted.workspace_id().to_string();
         let batches: Vec<&[tilo_resource_store::Written]> =
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
         // The frames the admission built, never framed again here.
@@ -5552,6 +5597,15 @@ impl Workspaces {
             if !judged_as_taken
                 && let Err(refusal) = self.store_of(&mut *hosted).check_batch(batch, author)
             {
+                // The record's own history is not one the store takes: its folder answers at
+                // once, rather than wait for a write that can never pass.
+                if matches!(refusal, tilo_resource_store::Refusal::Underived(_))
+                    && let Some((_, record)) = batch
+                        .iter()
+                        .find_map(|write| collab_types::touch::content_resource(&write.doc))
+                {
+                    self.note_refused_for_good(&workspace, &record, refused_words(&refusal));
+                }
                 taken = Err(refused_words(&refusal).into());
             } else {
                 taken = self

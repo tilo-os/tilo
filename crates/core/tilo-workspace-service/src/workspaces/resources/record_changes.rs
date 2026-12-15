@@ -581,7 +581,12 @@ impl Workspaces {
                     stamp,
                     parsed,
                 )
-                .map_err(|refused| refused.error.to_string())?
+                .map_err(|refused| {
+                    if Self::refuses_its_history(&refused.error) {
+                        self.note_refused_for_good(workspace, record, refused.error.to_string());
+                    }
+                    refused.error.to_string()
+                })?
             } else {
                 // A change the store holds already is no write: a window that started the record
                 // from the genesis every device derives sends that first change with its own, and
@@ -603,7 +608,12 @@ impl Workspaces {
                 }
                 store
                     .content_writes(&kind, record, parsed)
-                    .map_err(|error| error.to_string())?
+                    .map_err(|error| {
+                        if Self::refuses_its_history(&error) {
+                            self.note_refused_for_good(workspace, record, error.to_string());
+                        }
+                        error.to_string()
+                    })?
             };
             let action = match action.filter(|action| action.parts.len() > 1) {
                 Some(action) => Some(stored_action(
@@ -628,8 +638,25 @@ impl Workspaces {
             Err(Unkept::Behind) if !founding => Err(Unkept::Refused(format!(
                 "{kind} {record} was founded here before this change of it, which founds it again"
             ))),
-            kept => kept,
+            kept => {
+                if kept.is_ok() {
+                    // The record's history is one the store takes now: what it refused before
+                    // no longer holds its writes back.
+                    self.refused_history_is_written_again(workspace, record);
+                }
+                kept
+            }
         }
+    }
+
+    /// Whether a store's refusal of a write says no later write of the record passes: its
+    /// founding is not the one its kind and id derive. A kind the workspace has not been told of
+    /// yet (`Undeclared`) may be declared later, so it is retried, never held here.
+    fn refuses_its_history(error: &tilo_resource_store::StoreError) -> bool {
+        matches!(
+            error,
+            tilo_resource_store::StoreError::Refused(tilo_resource_store::Refusal::Underived(_))
+        )
     }
 
     /// Keep `writes`, a record's content and the placement that founds it, as `device`'s writes
@@ -5486,6 +5513,31 @@ mod tests {
         assert!(
             undecided.decide(read("note")).await.is_err(),
             "nor a read nobody decided"
+        );
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use tilo_resource_store::{Refusal as StoreRefusal, StoreError};
+
+    use super::Workspaces;
+
+    /// A store that refuses a record's own history refuses every later write of it, so what it
+    /// says is held and the folder answers at once; a kind the store has not been told of yet is
+    /// waited for, which is what the words of the two refusals do not tell apart.
+    #[test]
+    fn only_a_refused_founding_is_held_back() {
+        let underived = StoreError::Refused(StoreRefusal::Underived(
+            "a founding of `files.tree` that is not the one its kind derives".to_owned(),
+        ));
+        assert!(Workspaces::refuses_its_history(&underived));
+        let undeclared = StoreError::Refused(StoreRefusal::Undeclared(
+            "a founding of `files.tree`, whose kind `files.tree` no type here declares".to_owned(),
+        ));
+        assert!(
+            !Workspaces::refuses_its_history(&undeclared),
+            "a kind the workspace may declare is waited for"
         );
     }
 }

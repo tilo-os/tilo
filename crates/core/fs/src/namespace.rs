@@ -772,16 +772,43 @@ fn started_from(founding: Option<AutoCommit>) -> AutoCommit {
 
 impl Namespace {
     /// Name what this mount writes from now on as `person`'s, the person whose device the
-    /// workspace knows it as: what it wrote before keeps the name it was written under.
+    /// workspace knows it as: what it wrote before keeps the name it was written under. The
+    /// tree's root identity, which a mount that named nobody could not make, is made now as
+    /// the person's own change.
     pub fn act_as(&mut self, person: tilo_actions::MemberId) {
-        if self.person.as_ref() == Some(&person) {
+        if self.person.as_ref() != Some(&person) {
+            let writer = writer_actor(&person, self.doc.index().get_actor());
+            for (_, held) in self.doc.each_mut() {
+                held.act_as(person.clone(), writer.clone());
+            }
+            self.person = Some(person);
+        }
+        self.settle_root();
+    }
+
+    /// Make the tree's root identity, when the record holds none and the mount knows whose
+    /// device it is: a mount that named nobody made none, and a kept tree opened as a person's
+    /// device — one a build left waiting for the workspace — takes it here rather than stay a
+    /// tree no later build can name. The root is a change of the mount's, named as the root
+    /// folder's making.
+    pub(super) fn settle_root(&mut self) {
+        if self.person.is_none() || self.root_document_id().is_some() {
             return;
         }
-        let writer = writer_actor(&person, self.doc.index().get_actor());
-        for (_, held) in self.doc.each_mut() {
-            held.act_as(person.clone(), writer.clone());
+        let made = self.put_root().map(|()| {
+            let ambient = self.acting();
+            let index = self.doc.index_mut();
+            index.name_as(
+                &fs_protocol::tree::document_id(),
+                fs_protocol::file_action::did(fs_protocol::file_action::verbs::NEW_FOLDER),
+                ROOT_ID,
+                ambient.as_ref(),
+            );
+            index.commit_named();
+        });
+        if let Err(error) = made {
+            tracing::warn!(%error, "the tree's root identity is not made");
         }
-        self.person = Some(person);
     }
 
     /// This tree, written again as `person`'s certified device `author` names it: its records are
@@ -903,33 +930,42 @@ impl Namespace {
         let index = started_from(mount.founding(0));
         let chunks = Chunks::new(index, mount.person.clone(), mount.workspace.clone());
         let mut ns = Self::over(chunks, mount, 0);
-        let root_document_id = FileDocumentId::new();
-        ns.doc.put(
-            &Obj::index(),
-            ROOT_DOCUMENT_ID_KEY,
-            root_document_id.0.to_string(),
-        )?;
-        // Name the making of the tree's root folder now: a merge made later settles a pending
-        // change without its name, and a device signs only the changes that name what made them.
-        // A tree whose workspace has not said whose device it is cannot name the person: an entry
-        // naming nobody is refused by every holder, so the record would never go out. It is the
-        // record's founding instead, which every holder decides as the signing device's.
+        // The root's identity is a change of its own, named as the making of the tree's root
+        // folder: a merge made later settles a pending change without its name, and a device
+        // signs only the changes that name what made them. A mount whose workspace has not said
+        // whose device it is cannot name anybody yet: a change naming nobody is refused wherever
+        // it is read, and the only change a record may make unnamed is the founding its kind and
+        // id derive, which this one is not. It waits for the workspace instead, and is made as
+        // the mount learns whose device it is ([`Self::act_as`]). A bare mount, which no
+        // workspace reads, makes it now as its own edit.
         let named = ns.person.is_some();
-        let ambient = if named { ns.acting() } else { None };
-        let index = ns.doc.index_mut();
-        if named {
-            index.name_as(
-                &fs_protocol::tree::document_id(),
-                fs_protocol::file_action::did(fs_protocol::file_action::verbs::NEW_FOLDER),
-                ROOT_ID,
-                ambient.as_ref(),
-            );
+        if named || ns.doc.workspace() == MountAuthor::UNSHARED {
+            ns.put_root()?;
+            let ambient = if named { ns.acting() } else { None };
+            let index = ns.doc.index_mut();
+            if named {
+                index.name_as(
+                    &fs_protocol::tree::document_id(),
+                    fs_protocol::file_action::did(fs_protocol::file_action::verbs::NEW_FOLDER),
+                    ROOT_ID,
+                    ambient.as_ref(),
+                );
+            }
             index.commit_named();
-        } else {
-            index.commit_founding();
         }
         ns.rebuild_document_index();
         Ok(ns)
+    }
+
+    /// Put the tree's root identity into its own record, as the value alone: what the change that
+    /// makes it is named as belongs to the caller, which knows who the mount acts for.
+    fn put_root(&mut self) -> Result<(), automerge::AutomergeError> {
+        let root_document_id = FileDocumentId::new();
+        self.doc.put(
+            &Obj::index(),
+            ROOT_DOCUMENT_ID_KEY,
+            root_document_id.0.to_string(),
+        )
     }
 
     pub fn author(&self) -> &str {

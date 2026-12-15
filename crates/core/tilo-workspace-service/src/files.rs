@@ -313,6 +313,21 @@ impl tilo_fs::tree_sync::TreePeer for Copy {
             .and_then(|(_, person)| person)
     }
 
+    /// Why this device's copy will not take the record's own history, when its store said so:
+    /// a founding that is not the one its kind and id derives, handed out once for the write it
+    /// refused. It is not part of the refusal the write answers with, which an older build reads
+    /// as any other: a peer that never noted one lets its folder wait and retry as before.
+    fn refused_for_good(&self, chunk: TreeChunk) -> Option<String> {
+        self.workspaces
+            .take_refused_for_good(&self.name, &tilo_fs::tree_sync::document_for(chunk))
+    }
+
+    /// The tree was written again: what its store refused before no longer holds this copy.
+    fn forgotten_refused_for_good(&self, chunk: TreeChunk) {
+        self.workspaces
+            .refused_history_is_written_again(&self.name, &tilo_fs::tree_sync::document_for(chunk));
+    }
+
     /// The folder waits for the workspace until this device takes it in as a member copy:
     /// the same link, kept up or not, whose answers [`Self::answer_now`] reads. A workspace this
     /// device hosts is here from the moment it hosts it.

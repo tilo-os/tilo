@@ -680,18 +680,21 @@ fn a_write_names_its_file_actions_and_the_invoker_that_made_it() {
         .all(|change| {
             change.message().is_some_and(|message| {
                 tilo_actions::ActionContext::from_change_message(message).is_some()
-                    || tilo_actions::stamp::Label::of(message)
-                        == Some(tilo_actions::stamp::Label::Framework(
-                            tilo_actions::FrameworkChange::Genesis,
+                    || matches!(
+                        tilo_actions::stamp::Label::of(message),
+                        Some(tilo_actions::stamp::Label::Framework(
+                            tilo_actions::FrameworkChange::Genesis
+                                | tilo_actions::FrameworkChange::Native
                         ))
+                    )
             })
         });
     assert!(
         named,
         "every change of the tree's own document names what it was part of"
     );
-    // The root folder is the record's founding, which names nobody and is decided as the
-    // signing device's: a mount names no person here.
+    // The root's identity is the mount's own edit, naming nobody: a bare mount names no person,
+    // and no workspace reads the tree it keeps.
     assert_eq!(
         entries_of(&index),
         vec![(
@@ -1112,4 +1115,189 @@ fn a_file_open_since_its_create_is_made_with_its_content_as_one_action() {
     let copied = saved.lookup(saved_folder, "copied").unwrap().ino.0;
     assert_eq!(saved.hash_for(copied), Some(h(3)));
     assert!(saved.lookup(saved_folder, "draft").is_none());
+}
+
+/// A tree whose root was named as a founding of its own is opened as the workspace's device,
+/// after it took the workspace's history in: the refused founding goes and what stands on it,
+/// while what builds on the founding the workspace derives stays. The tree reads as it did —
+/// the mount's own renames and deletions and the workspace's deletions among what it reads —
+/// and nothing beside them changes.
+#[test]
+fn a_refused_founding_goes_and_the_workspaces_history_stays() {
+    use automerge::transaction::{CommitOptions, Transactable as _};
+    let workspace = "6f1c1b62-4f5e-4b8a-9b52-1f8a3f0f3a11";
+    let ada = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root([4; 32]));
+    let bob = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root([5; 32]));
+    // The workspace's own device holds three files, and deletes one of them.
+    let mut theirs = Namespace::new(MountAuthor::in_workspace(workspace, "ada", Some(ada)))
+        .expect("the workspace's tree opens");
+    for name in ["a.txt", "b.txt", "c.txt"] {
+        theirs
+            .create_file(ROOT_INO, name, None, 0, 1)
+            .expect("a file");
+    }
+    let c = theirs.resolve_path_ino("c.txt").expect("the file is there");
+    assert!(theirs.remove(c), "the workspace's device deletes a file");
+    // The mount named its root before its workspace said whose device it was, and then made
+    // files of its own: it renames one and deletes another.
+    let mut stuck = Namespace::new(MountAuthor::in_workspace(workspace, "bob", None))
+        .expect("the mount's tree opens");
+    let root = fs_protocol::FileDocumentId::new();
+    {
+        let index = stuck.doc.index_mut();
+        index
+            .put(automerge::ROOT, ROOT_DOCUMENT_ID_KEY, root.0.to_string())
+            .expect("the root's identity is written");
+        index.commit_with(
+            CommitOptions::default()
+                .with_message(collab_types::FrameworkChange::Genesis.change_message()),
+        );
+    }
+    stuck.act_as(bob.clone());
+    for name in ["x.txt", "y.txt"] {
+        stuck
+            .create_file(ROOT_INO, name, None, 0, 1)
+            .expect("a file");
+    }
+    assert!(
+        stuck.rename(ROOT_INO, "x.txt", ROOT_INO, "X.txt", 2),
+        "the mount renames its file"
+    );
+    let y = stuck.resolve_path_ino("y.txt").expect("the file is there");
+    assert!(stuck.remove(y), "the mount deletes its file");
+    // What the workspace's own device wrote to the tree's record, before the mount reaches it.
+    let their_record = theirs.document_heads().remove(&0).unwrap_or_default();
+    // The two devices reach each other: the mount holds the workspace's history, and the
+    // workspace's device's deletion among it.
+    let reached = theirs.document_writes(&BTreeMap::new());
+    stuck
+        .take_documents(
+            reached
+                .into_iter()
+                .map(|write| (write.chunk, write.changes))
+                .collect(),
+        )
+        .expect("what the workspace holds merges");
+    // The mount then renames one of the workspace's own files and deletes another: what it does
+    // to the workspace's tree is the mount's, and it is what the tree reads after the repair.
+    assert!(
+        stuck.rename(ROOT_INO, "b.txt", ROOT_INO, "B.txt", 3),
+        "the mount renames the workspace's file"
+    );
+    let a = stuck
+        .resolve_path_ino("a.txt")
+        .expect("the workspace's file is there");
+    assert!(stuck.remove(a), "the mount deletes the workspace's file");
+    // Opened again as the person's device, the tree reads as it did.
+    let records: Vec<(TreeChunk, Vec<u8>)> = stuck
+        .records()
+        .into_iter()
+        .map(|chunk| (chunk, stuck.save_document(chunk).expect("a record saves")))
+        .collect();
+    let mount = MountAuthor::in_workspace(workspace, "bob", Some(bob));
+    let mut opened = Namespace::from_records(mount, records).expect("the kept tree opens");
+    let has = |tree: &mut Namespace, name: &str| tree.lookup(ROOT_INO, name).is_some();
+    for kept in ["B.txt", "X.txt"] {
+        assert!(has(&mut opened, kept), "`{kept}` stays where it was");
+    }
+    for gone in ["a.txt", "b.txt", "c.txt", "x.txt", "y.txt"] {
+        assert!(!has(&mut opened, gone), "`{gone}` stays deleted or renamed");
+    }
+    let live = opened.live_node_ids();
+    assert_eq!(live.len(), 2, "nothing else is made or lost: {live:?}");
+    // The workspace's own changes to the tree's record are still its history, not content
+    // written again over nothing.
+    for hash in their_record {
+        assert!(
+            opened.doc.index_mut().has_change(&hash),
+            "the workspace's own change {hash} stays in the record"
+        );
+    }
+    assert!(
+        opened.document_id_for(ROOT_INO).is_some(),
+        "the tree holds the root it read as"
+    );
+}
+
+/// A change made before the workspace said whose device this is is kept in the tree, and the
+/// first `act_as` names it as the person's and writes the root identity it waited for: a tree
+/// no older build is left holding without a root.
+#[test]
+fn a_change_made_before_the_person_is_known_is_named_and_kept() {
+    let workspace = "6f1c1b62-4f5e-4b8a-9b52-1f8a3f0f3a11";
+    let mut namespace = Namespace::new(MountAuthor::in_workspace(workspace, "device", None))
+        .expect("the tree opens");
+    assert!(
+        namespace.document_id_for(ROOT_INO).is_none(),
+        "a mount naming nobody writes no root yet"
+    );
+    namespace
+        .create_dir(ROOT_INO, "made", 1)
+        .expect("a folder is made in the tree");
+    let person = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root([3; 32]));
+    namespace.act_as(person.clone());
+    assert!(
+        namespace.document_id_for(ROOT_INO).is_some(),
+        "the first act_as writes the root identity"
+    );
+    // What the change names is the person, and the folder it made is in the tree.
+    let changes = namespace.doc.index_mut().get_changes(&[]);
+    let named = changes.iter().any(|change| {
+        change
+            .message()
+            .and_then(tilo_actions::ActionContext::from_change_message)
+            .and_then(|context| context.invoker)
+            .is_some_and(|invoker| match &invoker.acting.by {
+                tilo_member_types::Actor::Member(member) => member.person_id() == Some(person.id()),
+                _ => false,
+            })
+    });
+    assert!(
+        named,
+        "the change made before the person was known names them now"
+    );
+    // Kept and opened again, the tree holds the entry and its root.
+    let mount = MountAuthor::in_workspace(workspace, "device", Some(person.clone()));
+    let records: Vec<_> = namespace
+        .records()
+        .into_iter()
+        .map(|chunk| {
+            (
+                chunk,
+                namespace.save_document(chunk).expect("a record saves"),
+            )
+        })
+        .collect();
+    let mut opened = Namespace::from_records(mount, records).expect("the kept tree opens");
+    assert!(
+        opened.resolve_path_ino("made").is_some(),
+        "the entry is kept"
+    );
+    assert!(
+        opened.document_id_for(ROOT_INO).is_some(),
+        "the root is kept"
+    );
+    // A tree kept before it named anybody, opened as a person's device, takes its root then:
+    // no build is left holding a tree that names no root.
+    let mut earlier = Namespace::new(MountAuthor::in_workspace(workspace, "device", None))
+        .expect("the tree opens");
+    earlier
+        .create_dir(ROOT_INO, "kept", 1)
+        .expect("a folder is made");
+    assert!(earlier.document_id_for(ROOT_INO).is_none());
+    let records: Vec<_> = earlier
+        .records()
+        .into_iter()
+        .map(|chunk| (chunk, earlier.save_document(chunk).expect("a record saves")))
+        .collect();
+    let mount = MountAuthor::in_workspace(workspace, "device", Some(person));
+    let mut reopened = Namespace::from_records(mount, records).expect("the kept tree opens");
+    assert!(
+        reopened.document_id_for(ROOT_INO).is_some(),
+        "opening it as a person's device writes the root it waited for"
+    );
+    assert!(
+        reopened.resolve_path_ino("kept").is_some(),
+        "the entry stays"
+    );
 }

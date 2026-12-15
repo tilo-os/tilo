@@ -2342,6 +2342,20 @@ async fn a_folder_waits_for_a_workspace_this_device_does_not_hold_yet() {
         },
     )
     .await;
+    // The first change made in the folder is taken: the root's identity waited for the
+    // workspace, so the tree founds on the founding every copy derives and names the person
+    // the workspace knows the device as.
+    let made = folder
+        .change(None, |tree| {
+            tree.create_dir(
+                tilo_fs::namespace::ROOT_INO,
+                "Probe",
+                tilo_clock::unix_now_ms(),
+            )
+            .ok_or_else(|| "the folder could not be made".to_owned())
+        })
+        .await;
+    assert!(made.is_ok(), "the folder takes the change: {made:?}");
     drop(folder);
     drop(copies);
     drop(serving);
@@ -2397,6 +2411,19 @@ async fn a_folder_opened_before_its_workspace_is_founded_here_stops_waiting_once
         },
     )
     .await;
+    // The first change made there is taken: its root identity waited for the workspace, and the
+    // person the workspace knows this device as names it now.
+    let made = folder
+        .change(None, |tree| {
+            tree.create_dir(
+                tilo_fs::namespace::ROOT_INO,
+                "Probe",
+                tilo_clock::unix_now_ms(),
+            )
+            .ok_or_else(|| "the folder could not be made".to_owned())
+        })
+        .await;
+    assert!(made.is_ok(), "the folder takes the change: {made:?}");
     drop(folder);
     drop(copies);
     host.shutdown().await;
@@ -3626,4 +3653,91 @@ async fn both_devices_read_each_other_in_the_workspace_members_resource() {
         assert!(named(&owner), "{side} names the owner: {people:?}");
         assert!(named(&joiner), "{side} names the joiner: {people:?}");
     }
+}
+
+/// Probe: a member's first folder change, in a workspace whose serving device made no folder
+/// change yet. `before_join` opens the folder before the invitation is redeemed (the fixture's
+/// order); otherwise it opens once the copy caught up (a daemon starting a folder for a
+/// workspace it already holds).
+#[cfg(feature = "files")]
+async fn probe_member_first_folder_change(before_join: bool, seed: u8) {
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Probe", seed).await;
+    let (member_key, member_cert) = device;
+    let workspace_id =
+        WorkspaceId::parse(&created.workspace).expect("the serving device's workspace id");
+    let member = member_service(member_state.path(), (member_key, member_cert.clone())).await;
+    let copies = member.workspaces().clone();
+    let kept = tempfile::tempdir().unwrap();
+    let store = Arc::new(
+        tilo_fs::ContentStore::open(kept.path().join("content"))
+            .await
+            .expect("a content store for the folder"),
+    );
+    let open = || async {
+        crate::files::start(
+            &copies,
+            workspace_id,
+            &kept.path().join("tree"),
+            member_cert.device_public_key,
+            Some(Arc::clone(&store)),
+            Some(crate::content::fixtures::hosts(false, false).a),
+        )
+        .await
+        .expect("the folder opens")
+    };
+    let early = if before_join {
+        Some(open().await)
+    } else {
+        None
+    };
+    copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    catching_up(&copies, workspace_id).await;
+    let folder = match early {
+        Some(folder) => folder,
+        None => open().await,
+    };
+    let made = folder
+        .change(None, |tree| {
+            tree.create_dir(
+                tilo_fs::namespace::ROOT_INO,
+                "Probe",
+                tilo_clock::unix_now_ms(),
+            )
+            .ok_or_else(|| "the folder could not be made".to_owned())
+        })
+        .await;
+    assert!(
+        made.is_ok(),
+        "the member's first folder change is taken: {made:?}"
+    );
+    assert!(
+        !folder
+            .status()
+            .stuck
+            .iter()
+            .any(|waiting| matches!(waiting, tilo_fs::tree_sync::Waiting::Refused(_))),
+        "the workspace refused nothing: {:?}",
+        folder.status().stuck
+    );
+    drop(folder);
+    drop(copies);
+    drop(serving);
+    member.shutdown().await;
+}
+
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn probe_member_first_folder_change_folder_opened_before_join() {
+    probe_member_first_folder_change(true, 61).await;
+}
+
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn probe_member_first_folder_change_folder_opened_after_join() {
+    probe_member_first_folder_change(false, 62).await;
 }

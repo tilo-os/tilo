@@ -1476,6 +1476,11 @@ struct WorkspacesInner {
     /// The app releases whose roots this device confirmed, so a bring-over opens each release's
     /// record once.
     roots_confirmed: std::sync::Mutex<std::collections::BTreeSet<installed_apps::RootedRelease>>,
+    /// The records whose store refused their own history, by workspace and record, with the
+    /// words it refused them in: a founding that is not the one their kind and id derive,
+    /// which no later write of them passes until they are written again. Held with this
+    /// device's copy, which met the refusal; a write that lands lets it go.
+    refused_for_good: std::sync::Mutex<std::collections::BTreeMap<(String, String), String>>,
     /// What each hosted workspace is read through without its lock
     /// ([`Workspaces::reading`]).
     readings: readings::Readings,
@@ -1886,6 +1891,37 @@ impl Workspaces {
         &self.inner.dir
     }
 
+    /// Note that the store refused `record`'s own history for good, in `why`: a founding that is
+    /// not the one its kind and id derive, which no later write of it passes until it is written
+    /// again. Held with this device's copy, whose folder answers the write it refused at once.
+    pub(crate) fn note_refused_for_good(&self, workspace: &str, record: &str, why: String) {
+        self.inner
+            .refused_for_good
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((workspace.to_owned(), (record.to_owned())), why);
+    }
+
+    /// The words of the refusal of `record`'s own history, handed out once: they belong to the
+    /// write the store refused, not to whatever wait or refusal comes after it.
+    pub(crate) fn take_refused_for_good(&self, workspace: &str, record: &str) -> Option<String> {
+        self.inner
+            .refused_for_good
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(workspace.to_owned(), (record.to_owned())))
+    }
+
+    /// `record`'s write landed here, or was written again: what its store refused before no
+    /// longer stands.
+    pub(crate) fn refused_history_is_written_again(&self, workspace: &str, record: &str) {
+        self.inner
+            .refused_for_good
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&(workspace.to_owned(), (record.to_owned())));
+    }
+
     /// The workspaces something reads the device's own settings in now.
     #[must_use]
     pub fn reading_workspaces(&self) -> Vec<String> {
@@ -2241,6 +2277,7 @@ impl Workspaces {
                 records,
                 member: member::Members::default(),
                 roots_confirmed: std::sync::Mutex::default(),
+                refused_for_good: std::sync::Mutex::default(),
                 executions: Arc::new(run_admission::ExecutionPins::new()),
                 dir: dir.clone(),
                 action_service,

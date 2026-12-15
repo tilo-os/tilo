@@ -2012,3 +2012,405 @@ async fn a_folder_holding_what_a_deny_keeps_neither_goes_to_the_trash_nor_is_del
         "nothing of the folder was destroyed"
     );
 }
+
+/// The tree record a device of an older build left behind: the founding every copy derives, and
+/// the making of its root named as a founding of its own, which no workspace admits. What this
+/// build reads as the record is its content, written again on the founding alone.
+fn a_tree_whose_root_was_named_as_a_founding_of_its_own(workspace: &str) -> Vec<u8> {
+    use automerge::transaction::{CommitOptions, Transactable as _};
+    use tilo_automerge::ApplyIncoming as _;
+    let founding = fs_protocol::tree::founding(workspace, &fs_protocol::tree::document_id())
+        .expect("the tree's founding derives");
+    let mut doc = automerge::AutoCommit::new();
+    doc.apply_incoming([founding])
+        .expect("the founding applies");
+    doc.set_actor(automerge::ActorId::random());
+    doc.put(
+        automerge::ROOT,
+        fs_protocol::tree::ROOT_DOCUMENT_ID_KEY,
+        uuid::Uuid::new_v4().to_string(),
+    )
+    .expect("the root's identity is written");
+    doc.commit_with(
+        CommitOptions::default()
+            .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
+    );
+    doc.save()
+}
+
+/// A member's folder opened before its workspace arrived holds no founding of its own: the root
+/// waits for the workspace, and the first folder made there is taken as a change of the tree
+/// every copy derives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_opened_before_its_workspace_arrives_founds_no_founding_of_its_own() {
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
+    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+    let (bob_key, bob_cert) = enrol(&bob, "Bob's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = start_kept_server(
+        state.path().join("server"),
+        &ada,
+        server_key,
+        server_cert.clone(),
+    )
+    .await;
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let workspace = hosted.create("Studio").await.unwrap().workspace;
+    hosted
+        .add_member(
+            &workspace,
+            &server_cert,
+            tilo_workspace_service::workspaces::AddMemberRequest {
+                request_id: fresh_id(),
+                user_public_key: bob_cert.user_public_key,
+                place: tilo_workspace_service::workspaces::MemberPlace::Role(Role::Editor),
+                name: Some("Bob".into()),
+            },
+        )
+        .await
+        .expect("the owner adds Bob as an editor");
+    hosted
+        .enter(&workspace, (&bob_cert, &bob_key))
+        .await
+        .expect("Bob's laptop is listed in the workspace");
+    let site = Site {
+        server,
+        cert: server_cert.clone(),
+        workspace: workspace.clone(),
+    };
+    let workspace_id =
+        tilo_server_protocol::WorkspaceId::parse(&workspace).expect("the workspace's id");
+    // Bob's daemon keeps its workspace's files before it holds the workspace: the folder is
+    // opened for the workspace the session names, and the copy arrives after it.
+    let bob_dir = state.path().join("bob");
+    let bob_laptop = daemon(&bob_dir, (&bob_key, &bob_cert), &site, false).await;
+    let store = Arc::new(
+        tilo_fs::ContentStore::open(bob_dir.join("content"))
+            .await
+            .expect("a content store for the folder"),
+    );
+    let folder = tilo_workspace_service::files::start(
+        bob_laptop.own.copies(),
+        workspace_id,
+        &bob_dir.join("tree"),
+        bob_cert.device_public_key,
+        Some(store),
+        Some(tilo_workspace_service::content::fixtures::hosts(false, false).a),
+    )
+    .await
+    .expect("the folder opens");
+    tilo_test_env::within("the folder waits for the workspace", async {
+        while !folder.status().waiting_for_workspace {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let login = login_to_as(
+        &site.server,
+        &site.workspace,
+        "tilo",
+        (&bob_cert, &site.cert),
+    );
+    let entered = tilo_test_env::within(
+        "the login enters its workspace",
+        tilo_api::daemon::enter::connect(&bob_key, &login, Some(bob_laptop.own.lent())),
+    )
+    .await
+    .expect("the login enters");
+    tilo_test_env::within(
+        "the device's service keeps the workspace",
+        bob_laptop.own.hold(&entered),
+    )
+    .await;
+    let mut caught_up = bob_laptop
+        .own
+        .copies()
+        .member_caught_up(workspace_id)
+        .expect("the copy is linked to the device serving it");
+    tilo_test_env::within(
+        "the member copy catches up with its serving device",
+        async {
+            caught_up
+                .wait_for(|caught_up| *caught_up)
+                .await
+                .expect("the copy's link stays open");
+        },
+    )
+    .await;
+    tilo_test_env::within("the folder stops waiting for the workspace", async {
+        while folder.status().waiting_for_workspace {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    // The first folder made there is taken by the workspace: nothing in the tree's history is a
+    // founding its kind does not derive, and the root is the person's own change.
+    let made = folder
+        .change(None, |tree| {
+            tree.create_dir(tilo_fs::ROOT_INO, "Probe", tilo_clock::unix_now_ms())
+                .ok_or_else(|| "the folder could not be made".to_owned())
+        })
+        .await;
+    assert!(made.is_ok(), "the folder takes the change: {made:?}");
+    assert!(
+        !folder
+            .status()
+            .stuck
+            .iter()
+            .any(|waiting| matches!(waiting, tilo_fs::tree_sync::Waiting::Refused(_))),
+        "the workspace refused nothing: {:?}",
+        folder.status().stuck
+    );
+    folder.stop(Duration::from_secs(10)).await;
+}
+
+/// A folder whose tree an older build named as a founding of its own recovers when this build
+/// opens it: what the record reads as is written again on the founding its workspace derives,
+/// and the changes made afterwards go out with no one having to repair or delete anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_whose_root_was_a_founding_of_its_own_is_written_again_when_it_opens() {
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
+    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+    let (bob_key, bob_cert) = enrol(&bob, "Bob's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = start_kept_server(
+        state.path().join("server"),
+        &ada,
+        server_key,
+        server_cert.clone(),
+    )
+    .await;
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let workspace = hosted.create("Studio").await.unwrap().workspace;
+    hosted
+        .add_member(
+            &workspace,
+            &server_cert,
+            tilo_workspace_service::workspaces::AddMemberRequest {
+                request_id: fresh_id(),
+                user_public_key: bob_cert.user_public_key,
+                place: tilo_workspace_service::workspaces::MemberPlace::Role(Role::Editor),
+                name: Some("Bob".into()),
+            },
+        )
+        .await
+        .expect("the owner adds Bob as an editor");
+    hosted
+        .enter(&workspace, (&bob_cert, &bob_key))
+        .await
+        .expect("Bob's laptop is listed in the workspace");
+    let site = Site {
+        server,
+        cert: server_cert.clone(),
+        workspace: workspace.clone(),
+    };
+    let workspace_id =
+        tilo_server_protocol::WorkspaceId::parse(&workspace).expect("the workspace's id");
+    let bob_laptop = laptop(&state.path().join("bob"), (&bob_key, &bob_cert), &site).await;
+    let mut caught_up = bob_laptop
+        .own
+        .copies()
+        .member_caught_up(workspace_id)
+        .expect("the copy is linked to the device serving it");
+    tilo_test_env::within(
+        "the member copy catches up with its serving device",
+        async {
+            caught_up
+                .wait_for(|caught_up| *caught_up)
+                .await
+                .expect("the copy's link stays open");
+        },
+    )
+    .await;
+    // What the older build kept of the tree: its root named as a founding of its own.
+    let tree_dir = state.path().join("bob").join("old-tree");
+    std::fs::create_dir_all(&tree_dir).unwrap();
+    std::fs::write(
+        tree_dir.join("0.automerge"),
+        a_tree_whose_root_was_named_as_a_founding_of_its_own(&workspace),
+    )
+    .unwrap();
+    let store = Arc::new(
+        tilo_fs::ContentStore::open(state.path().join("bob").join("content"))
+            .await
+            .expect("a content store for the folder"),
+    );
+    let folder = tilo_workspace_service::files::start(
+        bob_laptop.own.copies(),
+        workspace_id,
+        &tree_dir,
+        bob_cert.device_public_key,
+        Some(store),
+        Some(tilo_workspace_service::content::fixtures::hosts(false, false).a),
+    )
+    .await
+    .expect("the folder opens");
+    // No one repairs anything: the changes made here go out as the mount's own.
+    let made = folder
+        .change(None, |tree| {
+            tree.create_dir(tilo_fs::ROOT_INO, "Healed", tilo_clock::unix_now_ms())
+                .ok_or_else(|| "the folder could not be made".to_owned())
+        })
+        .await;
+    assert!(made.is_ok(), "the folder takes the change: {made:?}");
+    folder.stop(Duration::from_secs(10)).await;
+}
+
+/// A folder that hit the refused founding before its workspace was here recovers once it is: the
+/// tree is written again as the person's, and the entries made while its history stood refused
+/// and any change after that go out with no one having to repair or delete anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_that_hit_a_refused_founding_recovers_keeping_its_entries() {
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
+    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+    let (bob_key, bob_cert) = enrol(&bob, "Bob's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = start_kept_server(
+        state.path().join("server"),
+        &ada,
+        server_key,
+        server_cert.clone(),
+    )
+    .await;
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let workspace = hosted.create("Studio").await.unwrap().workspace;
+    hosted
+        .add_member(
+            &workspace,
+            &server_cert,
+            tilo_workspace_service::workspaces::AddMemberRequest {
+                request_id: fresh_id(),
+                user_public_key: bob_cert.user_public_key,
+                place: tilo_workspace_service::workspaces::MemberPlace::Role(Role::Editor),
+                name: Some("Bob".into()),
+            },
+        )
+        .await
+        .expect("the owner adds Bob as an editor");
+    hosted
+        .enter(&workspace, (&bob_cert, &bob_key))
+        .await
+        .expect("Bob's laptop is listed in the workspace");
+    let site = Site {
+        server,
+        cert: server_cert.clone(),
+        workspace: workspace.clone(),
+    };
+    let workspace_id =
+        tilo_server_protocol::WorkspaceId::parse(&workspace).expect("the workspace's id");
+    // Bob's daemon opens the tree an older build kept for the workspace, before it holds the
+    // workspace: the record still stands on the founding that build named for its root.
+    let bob_dir = state.path().join("bob");
+    let bob_laptop = daemon(&bob_dir, (&bob_key, &bob_cert), &site, false).await;
+    let tree_dir = bob_dir.join("tree");
+    std::fs::create_dir_all(&tree_dir).unwrap();
+    std::fs::write(
+        tree_dir.join("0.automerge"),
+        a_tree_whose_root_was_named_as_a_founding_of_its_own(&workspace),
+    )
+    .unwrap();
+    let store = Arc::new(
+        tilo_fs::ContentStore::open(bob_dir.join("content"))
+            .await
+            .expect("a content store for the folder"),
+    );
+    let folder = tilo_workspace_service::files::start(
+        bob_laptop.own.copies(),
+        workspace_id,
+        &tree_dir,
+        bob_cert.device_public_key,
+        Some(store),
+        Some(tilo_workspace_service::content::fixtures::hosts(false, false).a),
+    )
+    .await
+    .expect("the folder opens");
+    let login = login_to_as(
+        &site.server,
+        &site.workspace,
+        "tilo",
+        (&bob_cert, &site.cert),
+    );
+    let entered = tilo_test_env::within(
+        "the login enters its workspace",
+        tilo_api::daemon::enter::connect(&bob_key, &login, Some(bob_laptop.own.lent())),
+    )
+    .await
+    .expect("the login enters");
+    tilo_test_env::within(
+        "the device's service keeps the workspace",
+        bob_laptop.own.hold(&entered),
+    )
+    .await;
+    let mut caught_up = bob_laptop
+        .own
+        .copies()
+        .member_caught_up(workspace_id)
+        .expect("the copy is linked to the device serving it");
+    tilo_test_env::within(
+        "the member copy catches up with its serving device",
+        async {
+            caught_up
+                .wait_for(|caught_up| *caught_up)
+                .await
+                .expect("the copy's link stays open");
+        },
+    )
+    .await;
+    // The folder is written again as the person the workspace knows the device as, and a change
+    // made here goes out: the folder is the person's, with the entry made while its history
+    // stood refused kept.
+    let made = folder
+        .change(None, |tree| {
+            tree.create_dir(tilo_fs::ROOT_INO, "Refused", tilo_clock::unix_now_ms())
+                .ok_or_else(|| "the folder could not be made".to_owned())
+        })
+        .await;
+    eprintln!("DEBUG after change: {made:?} status {:?}", folder.status());
+    assert!(
+        made.is_ok(),
+        "the folder takes the change after the repair: {made:?}"
+    );
+    assert!(
+        folder
+            .namespace
+            .lock()
+            .unwrap()
+            .resolve_path_ino("Refused")
+            .is_some(),
+        "the entry made while the history was refused stays"
+    );
+    tilo_test_env::within("the folder recovers", async {
+        let mut attempt = 0;
+        loop {
+            let made = folder
+                .change(None, |tree| {
+                    tree.create_dir(
+                        tilo_fs::ROOT_INO,
+                        format!("Healed{attempt}"),
+                        tilo_clock::unix_now_ms(),
+                    )
+                    .ok_or_else(|| "the folder could not be made".to_owned())
+                })
+                .await;
+            if made.is_ok() {
+                return;
+            }
+            attempt += 1;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    folder.stop(Duration::from_secs(10)).await;
+}

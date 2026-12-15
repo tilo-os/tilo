@@ -782,6 +782,28 @@ pub(crate) fn describe_folder(workspace: &serde_json::Value) -> String {
 mod tests {
     use super::*;
 
+    /// A folder a daemon of a build before this one wrote is read by this one as it was: the
+    /// state and the reason a person reads are the same, and the refusal a store cannot get past
+    /// is the daemon's own, never in the reading.
+    #[test]
+    fn a_folders_reading_an_older_daemon_wrote_is_read_unchanged() {
+        let said = describe_folder(&serde_json::json!({
+            "at": "Studio",
+            "name": "Ada's laptop",
+            "connected": true,
+            "stuck": [{"refused": {"other": "a founding of a tree is not the one its kind derives"}}],
+            "state": "stuck",
+            "files": 3,
+            "local_bytes": 2048,
+            "bytes": 4096,
+        }));
+        assert!(
+            said.contains("changes made here wait: the server didn't take some changes"),
+            "{said}"
+        );
+        assert!(said.contains("3 files"), "{said}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_signed_in_computer_distinguishes_a_silent_daemon_from_a_stopped_one() {

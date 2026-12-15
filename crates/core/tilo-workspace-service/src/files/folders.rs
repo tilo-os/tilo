@@ -181,3 +181,84 @@ impl ResourceReads for Folders {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tilo_fs::tree_sync::{FolderState, Refusal, Status, Waiting};
+
+    use super::{Folder, FolderList};
+
+    /// The `tilo.folders` reading as the build before this one reads it (`cac2cf5133c6`): a
+    /// shell of that build shows every folder this one publishes, and the refusal a store cannot
+    /// get past is held here, never among the reading's fields.
+    #[derive(serde::Deserialize)]
+    #[allow(
+        dead_code,
+        clippy::struct_excessive_bools,
+        reason = "a decoder mirrors a wire type whole"
+    )]
+    struct OlderStatus {
+        opened: bool,
+        waiting_for_workspace: bool,
+        sent: bool,
+        durable: bool,
+        files: usize,
+        path: String,
+        bytes: u64,
+        #[serde(skip)]
+        local_bytes: u64,
+        paused: bool,
+        stuck: Vec<Waiting>,
+        host_lacks: Option<u32>,
+        state: FolderState,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code, reason = "a decoder mirrors a wire type whole")]
+    struct OlderFolder {
+        workspace: String,
+        name: String,
+        server: String,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        waiting: bool,
+        status: OlderStatus,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code, reason = "a decoder mirrors a wire type whole")]
+    struct OlderList {
+        folders: Vec<OlderFolder>,
+    }
+
+    #[test]
+    fn a_folders_reading_decodes_before_this_build() {
+        let status = Status {
+            files: 2,
+            stuck: vec![Waiting::Refused(Refusal::Other(
+                "a change was refused".to_owned(),
+            ))],
+            refused_for_good: Some("a founding is not the one its kind derives".to_owned()),
+            state: FolderState::Stuck,
+            ..Status::default()
+        };
+        let reading = FolderList {
+            folders: vec![Folder {
+                workspace: "207953f8-1cd4-47a9-9b7e-c0c49d69934d".to_owned(),
+                name: "Studio".to_owned(),
+                server: "home-server".to_owned(),
+                path: "/home/ada/Studio".to_owned(),
+                waiting: false,
+                status,
+            }],
+        };
+        let json = serde_json::to_vec(&reading).expect("the reading writes");
+        let older: OlderList =
+            serde_json::from_slice(&json).expect("a build before this one reads the reading");
+        assert_eq!(older.folders.len(), 1);
+        assert_eq!(older.folders[0].name, "Studio");
+        assert_eq!(older.folders[0].status.files, 2);
+        assert_eq!(older.folders[0].status.stuck.len(), 1);
+    }
+}
