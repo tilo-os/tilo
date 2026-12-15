@@ -1743,7 +1743,7 @@ action open_window(resource: host.Resource) {
                 assert_eq!(number_prop(page, "reveal"), Some(block));
                 assert_eq!(number_prop(page, "reveal_character"), Some(start));
                 assert_eq!(page.props.get("active_match"), Some(&Value::List(vec![
-                    Value::Int(block), Value::Int(start), Value::Int(start + 3),
+                    Value::Int(block), Value::Int(start), Value::Int(start.saturating_add(3)),
                 ])));
             };
             search(&mut window, " THE ");

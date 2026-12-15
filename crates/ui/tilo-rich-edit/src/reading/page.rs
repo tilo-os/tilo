@@ -243,14 +243,14 @@ fn draw_lines(
                 }
                 let x = paint.rect.x0 + f64::from(block.indent) + f64::from(run.x);
                 let y = line_y + f64::from(run.y);
-                let mut edge = |at| {
+                let mut edge = |at: usize| {
                     x + run_advance(
                         text,
                         block,
                         run,
                         line.glyph_scale,
                         paint.base_family,
-                        at - run_from,
+                        at.saturating_sub(run_from),
                     )
                 };
                 let x0 = edge(lo);

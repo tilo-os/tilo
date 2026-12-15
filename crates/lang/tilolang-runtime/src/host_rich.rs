@@ -44,7 +44,7 @@ fn match_ranges(rich: &RichValue, query: &str) -> Value {
     if !query.is_empty() {
         for (index, block) in rich.blocks.iter().enumerate() {
             let mut byte = 0;
-            let mut character = 0;
+            let mut character = 0usize;
             for (start, end) in
                 tilo_doc::find::ranges(&block.text, query, tilo_doc::find::FindOptions::default())
             {
@@ -53,8 +53,8 @@ fn match_ranges(rich: &RichValue, query: &str) -> Value {
                 else {
                     continue;
                 };
-                let first = character + before.chars().count();
-                character = first + matched.chars().count();
+                let first = character.saturating_add(before.chars().count());
+                character = first.saturating_add(matched.chars().count());
                 byte = end;
                 hits.push(Value::List(
                     [index, first, character]

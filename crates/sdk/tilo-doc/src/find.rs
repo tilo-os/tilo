@@ -84,7 +84,7 @@ fn case_folded_ranges(haystack: &str, needle: &str) -> Vec<(usize, usize)> {
         return haystack
             .to_ascii_lowercase()
             .match_indices(&folded)
-            .map(|(start, matched)| (start, start + matched.len()))
+            .map(|(start, matched)| (start, start.saturating_add(matched.len())))
             .collect();
     }
     let boundaries = haystack
