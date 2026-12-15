@@ -553,6 +553,26 @@ impl Core {
         self.decide_delivered(ctx, aref, false)
     }
 
+    /// Decide a direct opening with the same target and person as an ordinary
+    /// invocation. No dispatch, press or prior approval can answer an ask here.
+    pub(crate) fn allows_opening(&self, actor: &Actor, action: &str, target: &ResourceRef) -> bool {
+        let opening = (action, vec![Value::resource(target)]).into();
+        let ctx = ExecCtx {
+            invoker: actor.clone(),
+            app: None,
+            holds_connection: false,
+            chain: Vec::new(),
+            approved_by: None,
+            identity: None,
+            from: None,
+            at: None,
+            gesture: None,
+        };
+        self.decide(&ctx, &opening)
+            .is_ok_and(|decision| decision.policy == Decision::Allow && !decision.undecided)
+            && matches!(self.unmet(&opening, actor), Ok(None))
+    }
+
     /// What the authority is asked of `aref`: the action as its package declares it, its
     /// contract with it, written by the module that declares it unless `aref`'s author is
     /// another, and delivered admitted when `admitted`. The one reading of a call's declaration

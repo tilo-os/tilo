@@ -1360,6 +1360,14 @@ impl Runtime {
         pkg.meta.opened_of(&info.id).map(|action| action.id.clone())
     }
 
+    /// Whether the existing resource's opening action is allowed now, without
+    /// running the action or asking for consent again during a handover.
+    #[must_use]
+    pub fn allows_opening(&self, actor: &Actor, target: &ResourceRef) -> bool {
+        self.opened_action(&target.ty)
+            .is_some_and(|action| self.core.allows_opening(actor, &action, target))
+    }
+
     /// The `closed action` of the resource type `ty` (an id), by its id: what closing a window of
     /// one of its resources runs, as the person whose window it was. `None` for a type that
     /// declares none.

@@ -917,6 +917,39 @@ impl ViewInstance {
         Ok(true)
     }
 
+    /// A `set` of a `kept` selection compiles to the window-only keep
+    /// operation. Only the root view's own slot may receive this exact item.
+    pub fn show_retained(&self, target: &ResourceRef) -> Result<bool, RuntimeError> {
+        let Some(aref) = self.answer_to_show(target)? else {
+            return Ok(false);
+        };
+        let [Value::Text(state), Value::Opt(Some(value))] = aref.args.as_slice() else {
+            return Ok(false);
+        };
+        let Some(root) = self.live.bound(crate::live::ROOT) else {
+            return Ok(false);
+        };
+        if aref.action != KEEP_ACTION
+            || aref.author.as_ref() != Some(&root.target.module)
+            || !matches!(value.as_ref(), Value::Ref(item) if item.target.as_ref() == target)
+            || !self
+                .core
+                .registry
+                .borrow()
+                .package(&root.target.module)
+                .is_some_and(|package| {
+                    package.view(&root.target.view).is_some_and(|view| {
+                        view.state.iter().any(|slot| slot.kept && &slot.id == state)
+                    })
+                })
+        {
+            return Ok(false);
+        }
+        self.platform_keep(&aref)?;
+        self.place_asks.set(self.place_asks.get().wrapping_add(1));
+        Ok(true)
+    }
+
     /// Why the view's answer to showing `target` would refuse it, in its `require`'s words,
     /// without running any of it: what a window says of an item it was asked to show that is no
     /// longer there (an agent taken out of the workspace while a link to it was on its way).
