@@ -4897,14 +4897,23 @@ fn suggestions(b: Browser, typed: Text) -> List<Suggestion> {
     let all = saved.map(k -> page_suggestion(.bookmark, k.title, k.url))
         + visited.map(v -> page_suggestion(.visited, v.title, v.url))
         + imported.map(v -> page_suggestion(.imported, v.title, v.url))
-    let once: List<Suggestion> = []
+    // Keep only the four places the menu can show in each group. A deep history can
+    // contain thousands of mentions before the first matching address.
+    let leading: List<Suggestion> = []
+    let mentions: List<Suggestion> = []
     for s in all {
-        if not once.any(held -> bare(held.url) == bare(s.url)) {
-            once = once + [s]
+        if leading.len() < 4 {
+            let address = bare(s.url)
+            if address.starts_with(q) {
+                if not leading.any(held -> bare(held.url) == address) {
+                    leading = leading + [s]
+                }
+            } else if mentions.len() < 4 and not mentions.any(held -> bare(held.url) == address) {
+                mentions = mentions + [s]
+            }
         }
     }
-    let leading = once.filter(s -> bare(s.url).starts_with(q))
-    let pages = (leading + once.filter(s -> not bare(s.url).starts_with(q))).take(4)
+    let pages = (leading + mentions).take(4)
     let search = Suggestion(
         kind: .search,
         title: std.say("Search for “{words}”"),

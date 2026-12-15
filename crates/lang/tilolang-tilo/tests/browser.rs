@@ -893,6 +893,44 @@ pub(crate) mod cases {
     }
 
     #[test]
+    fn a_matching_address_surfaces_even_after_a_full_menu_of_title_matches() {
+        let b = Browser::new();
+        for i in 0..8 {
+            b.run(
+                "bookmark",
+                &[
+                    ("b", Value::resource(&b.root)),
+                    ("url", Value::text(format!("https://routes.example/{i}"))),
+                    (
+                        "title",
+                        Value::some(Value::text(format!("Ferry notes {i}"))),
+                    ),
+                ],
+            );
+        }
+        b.run(
+            "visit",
+            &[
+                ("b", Value::resource(&b.root)),
+                ("url", Value::text("https://ferry.example/uno")),
+                ("title", Value::text("Uno crossings")),
+                ("at", Value::text("2026-11-24T09:00:00Z")),
+            ],
+        );
+        let mut view = b.page_view();
+        type_address(&mut view, "ferry");
+        let rows = offered(&view);
+        assert_eq!(rows.len(), 5);
+        assert_eq!(
+            rows[0],
+            ("Uno crossings".into(), "ferry.example/uno".into())
+        );
+        assert_eq!(rows[4].0, "Search for “ferry”");
+        choose_suggestion(&view, "Uno crossings");
+        assert_eq!(b.page.last()["url"], "https://ferry.example/uno");
+    }
+
+    #[test]
     fn focusing_an_address_shows_local_recent_pages_only_until_typing_or_leaving() {
         let mut b = address_bar_world();
         let mut view = b.page_view();
