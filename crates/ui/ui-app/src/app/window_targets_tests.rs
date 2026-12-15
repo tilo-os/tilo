@@ -2162,6 +2162,45 @@ fn a_click_that_waits_reaches_nothing_under_what_was_drawn_over_it() {
 /// and the dialog's own control of the same name does not take it either: the person agreed to
 /// neither.
 #[test]
+fn a_waiting_footer_click_follows_its_sheet_only() {
+    use crate::widget::{DeclaredModal, ModalProps};
+    use tilo_ui_base::component::{Event, Intent};
+
+    let answers = tilo_ui_base::Intents::default();
+    let sheet = |key: &str| -> Box<dyn tilo_ui_base::widget::Widget> {
+        Box::new(DeclaredModal::from_props(
+            key,
+            ModalProps {
+                open: true,
+                title: "Settings".into(),
+                secondary: Some("Done".into()),
+                act_secondary: Event::View(Intent::new(&answers, key, "act_secondary")),
+                ..ModalProps::default()
+            },
+        ))
+    };
+    for next in ["reading", "library"] {
+        let mut driver = shown(sheet("reading"));
+        let at = middle(&driver, "reading.secondary");
+        let app = driver.app_mut();
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+        app.surface_input(&TestWindow, cursor_moved(at.x, at.y), false);
+        app.layout.structure_dirty = true;
+        app.surface_input(&TestWindow, mouse_press(), false);
+        app.surface_input(&TestWindow, mouse_release(), false);
+        assert!(answers.take().is_empty(), "the click waits for layout");
+        goes_on_showing(&mut driver, sheet(next));
+        let taken = answers.take();
+        if next == "reading" {
+            assert_eq!(taken.len(), 1);
+            assert_eq!(taken[0].key, "reading");
+        } else {
+            assert!(taken.is_empty(), "a different Done cannot take the click");
+        }
+    }
+}
+
+#[test]
 fn a_click_that_waits_reaches_nothing_under_a_dialog_that_opened_over_it() {
     let pressed = Pressed::default();
     let mut driver = shown(buttons(&pressed, &[("remove", "Remove")]));

@@ -327,8 +327,14 @@ impl Widget for DeclaredModal {
 impl Described for DeclaredModal {
     type Props = ModalProps;
 
-    fn from_props(_key: &str, props: ModalProps) -> Self {
-        Self::new(props)
+    fn from_props(key: &str, props: ModalProps) -> Self {
+        let mut modal = Self::new(props);
+        // A press waiting for layout can follow the same answer across a rebuild.
+        // Another sheet's identically labelled answer must have its own identity.
+        if !key.is_empty() {
+            modal.dialog = modal.dialog.with_test_id(key);
+        }
+        modal
     }
 
     /// What it asks, how it is answered and whether it is open change where the dialog stands,
