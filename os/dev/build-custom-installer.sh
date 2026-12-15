@@ -244,6 +244,24 @@ elif [ -n "$OFFLINE_TARGET_DIR" ] && [ "${TILO_INSTALLER_DEV_TARGET:-0}" = 0 ]; 
   bash "$TILO_OS_DIR/dev/install-cached-cosign.sh" --guest "$live_arch" \
     "$INSTALLER_CONTEXT/rootfs/usr/libexec/tilo-cosign"
 fi
+# A self-install copies this overlay to the target. Use the same offline store
+# as the dev VM when the base lacks a published runtime. The helper emits
+# empty directories if the base already has one. Keep the development
+# publisher out of every distribution medium and preloaded target.
+if [[ -n ${TILO_INSTALLER_DEV_RUNTIME:-} ]]; then
+  [[ ${TILO_UNVERIFIED_VM_INSTALL:-0} == 1 && -z $OFFLINE_TARGET_DIR ]] \
+    || die "a development runtime is only for a VM self-install"
+  runtime="$INSTALLER_CONTEXT/runtime"
+  mkdir "$runtime"
+  podman run --rm --pull=never --network=none --entrypoint /bin/bash \
+    -v "$TILO_OS_DIR/scripts:/run/tilo-scripts:ro" \
+    -v "$TILO_INSTALLER_DEV_RUNTIME:/run/tilo-dev-env-runtime:ro" \
+    -v "$runtime:/out" "$TILO_IMAGE" \
+    /run/tilo-scripts/ensure-dev-env-runtime.sh /run/tilo-dev-env-runtime /usr/bin/app /out
+  cp -a "$runtime/tree/." "$INSTALLER_CONTEXT/rootfs/"
+  cp -a "$runtime/record/." "$INSTALLER_CONTEXT/rootfs/"
+  rm -rf "$runtime"
+fi
 podman build "${build_network_args[@]}" \
   --build-arg "TILO_BASE_IMAGE=$TILO_IMAGE" \
   --build-arg "TILO_INSTALLER_DEV_SSH=$DEV_LOGIN" \

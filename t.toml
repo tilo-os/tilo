@@ -6739,9 +6739,9 @@ name = "dev-installer-medium-{arch}"
 # installs from container storage, so it pulls no image.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/installer-medium.sh {arch} /target/os/{arch}/image /target/publish/dev-installer-medium/{arch}"
-needs = ["os-image-{arch}", "bootc-alongside-{arch}"]
+needs = ["os-image-{arch}", "bootc-alongside-{arch}", "env-runtime-dev-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
-env = { TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/{arch}/bootc" }
+env = { TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/{arch}/bootc", TILO_INSTALLER_DEV_RUNTIME = "/target/publish/env-runtime/dev/{arch}" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/publish/dev-installer-medium/{arch}/disk.qcow2", "/target/publish/dev-installer-medium/{arch}/disk.qcow2.sha256", "/target/publish/dev-installer-medium/{arch}/disk.qcow2.hardware.json", "/target/publish/dev-installer-medium/{arch}/source.json"]
