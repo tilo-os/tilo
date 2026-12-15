@@ -748,7 +748,7 @@ impl DeterministicAudit {
                         };
                         audit
                             .outgoing
-                            .insert(ref_id.clone(), clean_single_line(body, 1_200));
+                            .insert(ref_id.clone(), clean_single_line(body, body.len()));
                         if acc.last_out_ref.is_empty() || at > instant(&acc.last_out_iso) {
                             acc.last_out_iso.clone_from(&m.date_iso);
                             acc.last_out_ref = ref_id;
@@ -823,7 +823,7 @@ impl DeterministicAudit {
                 if me_last {
                     audit
                         .outgoing
-                        .insert(ref_id.clone(), clean_single_line(newest, 1_500));
+                        .insert(ref_id.clone(), clean_single_line(newest, newest.len()));
                     if let Some(at) = dated.and_then(instant) {
                         msg_outbounds.push(MsgOutbound {
                             counterparty_tokens: topic_tokens(who),
@@ -1179,8 +1179,12 @@ impl DeterministicAudit {
             .parse::<jiff::Timestamp>()
             .ok()?;
         let mut candidates = self.promise_sources(item);
-        let source = super::sources::passage(sections, candidates.next()?)?;
-        let sent = source.observed_ms?;
+        let id = candidates.next()?;
+        let sent = super::sources::passage(sections, id)?.observed_ms?;
+        let original = self.outgoing.get(id)?;
+        if !super::timing::quotes_sentence(original, item.promised.trim()) {
+            return None;
+        }
         if candidates.next().is_some() || sent > now_ms {
             return None;
         }
@@ -1938,6 +1942,82 @@ mod tests {
         assert!(result("I will let you know by 2027-04-07T14:00:00Z.", "").is_none());
         assert!(result("I will update you by 2027-04-06T16:00:00+02:00.", "").is_some());
         assert!(result("I'll report back tomorrow afternoon.", "tomorrow afternoon").is_some());
+    }
+
+    #[test]
+    fn a_schedule_needs_the_whole_time_in_the_original_sent_sentence() {
+        let accepted = |body: &str, promised: &str, phrase: &str, due: &str| {
+            let sections = DeviceContextSections {
+                mail: Some(vec![MailThreadItem {
+                    direction: "outbound".into(),
+                    sender: "Me".into(),
+                    mailbox: "Sent".into(),
+                    subject: "Weekly dispatch".into(),
+                    body: body.into(),
+                    date_iso: "2027-04-05T06:00:00Z".into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            };
+            let item = CallToAction {
+                promised: promised.into(),
+                review_when: Some(phrase.into()),
+                review_at: Some(due.into()),
+                source_refs: vec!["src:mail-001".into()],
+                ..Default::default()
+            };
+            DeterministicAudit::analyze(&sections)
+                .promised_review(&item, &sections, Some(&jiff::tz::TimeZone::UTC), i64::MAX)
+                .is_some()
+        };
+        let sentence = "I'll report tomorrow at 09:00.";
+        let due = "2027-04-06T09:00:00Z";
+        let later = "2027-04-06T20:00:00Z";
+        let today = "2027-04-05T09:00:00Z";
+        assert!(accepted(sentence, sentence, "tomorrow at 09:00", due));
+        assert!(!accepted(sentence, sentence, "tomorrow", later));
+        assert!(!accepted(sentence, sentence, "09:00", today));
+        assert!(!accepted(
+            sentence,
+            "I'll report tomorrow",
+            "tomorrow",
+            later
+        ));
+        assert!(!accepted(sentence, "I'll report tomorrow", "tomorrow", due));
+        assert!(!accepted(sentence, sentence, "tomorrow at 09:00", later));
+        for suffix in [
+            " am",
+            " pm",
+            " CET",
+            " Pacific time",
+            " +09:00",
+            " Europe/Paris",
+        ] {
+            let full = format!("I'll report tomorrow at 09:00{suffix}.");
+            assert!(
+                !accepted(&full, &full, "tomorrow at 09:00", due),
+                "{suffix}"
+            );
+            assert!(
+                !accepted(&full, sentence, "tomorrow at 09:00", due),
+                "{suffix}"
+            );
+        }
+        let explicit = "I'll report tomorrow at 9:00 pm.";
+        assert!(accepted(
+            explicit,
+            explicit,
+            "tomorrow at 9:00 pm",
+            "2027-04-06T21:00:00Z"
+        ));
+        assert!(!accepted(explicit, explicit, "tomorrow at 9:00 pm", due));
+        let other =
+            format!("Yesterday's van left at 07:00. {sentence} This evening we leave at 20:00.");
+        assert!(accepted(&other, sentence, "tomorrow at 09:00", due));
+        let conflict = "I'll report by 2027-04-06T09:00:00Z PST.";
+        assert!(!accepted(conflict, conflict, "2027-04-06T09:00:00Z", due));
+        let unknown = "I'll report tomorrow at 09:00 CST.";
+        assert!(!accepted(unknown, unknown, "tomorrow at 09:00 CST", due));
     }
 
     #[test]

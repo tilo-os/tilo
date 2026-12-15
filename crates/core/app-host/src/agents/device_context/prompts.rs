@@ -141,8 +141,8 @@ exact raw source IDs (e.g. `[\"src:mail-004\", \"src:cal-002\"]`) in `sourceRefs
 synthesized without a direct raw item pointer, set `provenance: \"inferred\"` (otherwise `\"source-verified\"`). \
 NEVER treat Stage 2/3/4 items labeled `provenance: \"inferred\"` as verified facts or chain new claims onto derived text without finding a raw `[src:...]` pointer!
 - If the user sent the latest message, use `\"waiting-on-other\"` unless they promised a follow-up. \
-  Copy their exact promise into `promised`. For a blocked progress update only, record the promised \
-  check-back time in `reviewAt` (ISO 8601 with UTC offset) and its exact time phrase in `reviewWhen`. Keep it waiting until then. Give work \
+  Copy their entire sent sentence into `promised`. For a blocked progress update only, record the promised \
+  check-back time in `reviewAt` (ISO 8601 with UTC offset) and the full quoted date, clock, meridiem and zone together in `reviewWhen`. Keep it waiting until then. Give work \
   that is useful now its own open item without `reviewAt`, even when it has a future deadline.
 - CHRONOLOGICAL CLOSURE: NEVER surface items closed by a later signed confirmation, remediated \
 security advisory, payment receipt, or cancellation/reschedule.

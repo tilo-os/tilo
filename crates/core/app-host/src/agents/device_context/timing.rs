@@ -4,6 +4,90 @@
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
+/// Match the sent sentence before trusting either model quotation. In
+/// particular, the model cannot end its quote just before a time or zone.
+/// Other sentences can have their own, unrelated dates.
+pub(super) fn quotes_sentence(sent: &str, quote: &str) -> bool {
+    let sentence = quote.trim_end_matches(['.', '!']).trim_end();
+    let Some((lead, rest)) = sent.split_once(sentence) else {
+        return false;
+    };
+    let start = lead.trim_end();
+    if sentence.is_empty()
+        || sentence.contains('?')
+        || rest.contains(sentence)
+        || !(start.is_empty() || start.ends_with(['.', '!', '?']) || start.ends_with("Me:"))
+    {
+        return false;
+    }
+    rest.is_empty()
+        || rest
+            .strip_prefix(['.', '!'])
+            .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+}
+
+/// Only use a relative clock phrase when its date and all its qualifiers
+/// were included. An unfamiliar suffix may be a time zone. Never assume
+/// that the sender meant the person's local zone in that case.
+fn complete_local_phrase(promise: &str, phrase: &str) -> bool {
+    let text = promise.trim_end_matches(['.', '!']).trim_end();
+    let phrase = phrase.trim_end_matches(['.', '!']).trim_end();
+    let Some(prefix) = text.strip_suffix(phrase) else {
+        return false;
+    };
+    if phrase.is_empty() || prefix.is_empty() || prefix.ends_with(char::is_alphanumeric) {
+        return false;
+    }
+    !has_other_time(prefix)
+}
+
+fn has_other_time(text: &str) -> bool {
+    text.split_whitespace().any(|word| {
+        let word = word.trim_matches(['(', ')', ',', ';', '.', '!', '?']);
+        let lower = word.to_lowercase();
+        word.chars().any(char::is_numeric)
+            || word.contains('/')
+            || ((2..=5).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_uppercase()))
+            || matches!(
+                lower.as_str(),
+                "today"
+                    | "tomorrow"
+                    | "tonight"
+                    | "morning"
+                    | "afternoon"
+                    | "evening"
+                    | "midnight"
+                    | "noon"
+                    | "monday"
+                    | "tuesday"
+                    | "wednesday"
+                    | "thursday"
+                    | "friday"
+                    | "saturday"
+                    | "sunday"
+                    | "next"
+                    | "week"
+                    | "month"
+                    | "heute"
+                    | "morgen"
+                    | "vormittag"
+                    | "nachmittag"
+                    | "abend"
+                    | "montag"
+                    | "dienstag"
+                    | "mittwoch"
+                    | "donnerstag"
+                    | "freitag"
+                    | "samstag"
+                    | "sonntag"
+                    | "utc"
+                    | "gmt"
+                    | "time"
+                    | "zone"
+            )
+    })
+}
+
 /// An absolute instant needs no locale. For a relative expression, compare
 /// civil days and wall times in the person's configured zone. Adding 24 hours
 /// would be wrong across an offset change.
@@ -29,32 +113,30 @@ pub(super) fn supported(
     {
         return false;
     }
-    let mut absolute = promise
-        .split_whitespace()
-        .filter_map(|word| {
-            let Ok(at) = word
-                .trim_matches(['(', ')', '.', ',', ';'])
-                .parse::<Timestamp>()
-            else {
-                // An ordinary word cannot establish an absolute instant.
-                return None;
-            };
-            Some(at)
-        })
-        .peekable();
-    if absolute.peek().is_some() {
-        return absolute.all(|at| at == due)
-            && (when.is_empty()
-                || when.split_whitespace().any(|word| {
-                    word.trim_matches(['(', ')', '.', ',', ';'])
-                        .parse::<Timestamp>()
-                        .is_ok_and(|at| at == due)
-                }));
+    let mut absolute = promise.split_whitespace().filter_map(|word| {
+        let Ok(at) = word
+            .trim_matches(['(', ')', '.', ',', ';'])
+            .parse::<Timestamp>()
+        else {
+            // An ordinary word cannot establish an absolute instant.
+            return None;
+        };
+        Some((word.trim_matches(['(', ')', '.', ',', ';']), at))
+    });
+    if let Some((stamp, at)) = absolute.next() {
+        let Some((before, after)) = promise.split_once(stamp) else {
+            return false;
+        };
+        return at == due
+            && absolute.next().is_none()
+            && (when.is_empty() || when.contains(stamp))
+            && !has_other_time(before)
+            && !has_other_time(after);
     }
     let (Some(zone), Ok(sent)) = (zone, Timestamp::from_millisecond(sent_ms)) else {
         return false;
     };
-    if when.is_empty() || when == promise {
+    if !complete_local_phrase(promise, when) {
         return false;
     }
     let local = due.to_zoned(zone.clone());
@@ -66,7 +148,7 @@ pub(super) fn supported(
         return false;
     }
     let day = sent.to_zoned(zone.clone()).date();
-    let lower = when.trim_matches(['.', ',', ';']).to_lowercase();
+    let lower = when.trim_matches(['.', ',', ';', '!']).to_lowercase();
     let words: Vec<_> = lower
         .split_whitespace()
         .filter(|word| !matches!(*word, "by" | "at" | "on" | "um" | "bis" | "this"))
