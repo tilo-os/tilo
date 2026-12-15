@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import AssistantCore
+import AssistantMacContext
 import Observation
 
 /// One invocation of the shortcut, including only the sources the person can
@@ -10,8 +11,9 @@ final class DesktopHandoff {
     let id = UUID()
     var prompt = ""
     struct Input: Equatable {
-        let request: String
+        var request: String
         let windows: [WindowContext]
+        let recognized: Bool
         let image: Bool
         let region: CGRect?
         let excluded: Set<CGWindowID>
@@ -26,16 +28,21 @@ final class DesktopHandoff {
     private(set) var preparing = false
     private(set) var searching = false
     private(set) var assessing = false
-    private(set) var verifying = false
-    private(set) var failure: String?
-    private(set) var notice: String?
+    var verifying = false
+    var failure: String?
+    var notice: String?
+    var checked: String?
+    var assignment: SnapshotAssignment?
+    var receipt: SnapshotTask?
+    var response = ""
     private(set) var answer: SnapshotAssessment?
+    private(set) var question: String?
     private(set) var candidates: [SnapshotObservation] = []
     private(set) var included = Set<String>()
     var expanded = false
     var proposedText = ""
 
-    @ObservationIgnored private var origin: Input?
+    @ObservationIgnored var origin: Input?
     @ObservationIgnored private var sources: [DesktopSnapshotSource] = []
     @ObservationIgnored private var searchTerms: String?
     @ObservationIgnored private var preflight: Task<Void, Never>?
@@ -46,13 +53,14 @@ final class DesktopHandoff {
         self.person = person
         observed = at
         self.resource = resource
-        if let pasted {
-            let bounded = Self.bounded(pasted, bytes: 6_144)
+        if let pasted, let clean = WindowOutline.sanitized(pasted) {
+            let bounded = Self.bounded(clean.text, bytes: 6_144)
             paste = SnapshotObservation(id: "paste", kind: "pasted", label: "Pasted text",
                                         text: bounded, partial: pasted != bounded)
             expanded = true
         } else {
             paste = nil
+            if pasted != nil { notice = "This excerpt couldn’t be shared safely. Choose different text." }
         }
     }
 
@@ -70,13 +78,11 @@ final class DesktopHandoff {
         return current.id == person.id && current.workspaceID == workspace
     }
 
-    func start(_ layer: DesktopLayer) {
-        loadOptions(layer)
-    }
-
-    func loadOptions(_ layer: DesktopLayer) {
+    func loadOptions(_ layer: DesktopLayer, recent: Bool = false) {
         preflight?.cancel()
+        let warning = options == nil ? notice : nil
         invalidate()
+        notice = warning
         options = nil
         failure = nil
         guard belongs(to: layer.model.person), !layer.setupRequired, !layer.offline else {
@@ -92,6 +98,7 @@ final class DesktopHandoff {
                       belongs(to: layer.model.person) else { return }
                 options = result
                 preparing = false
+                if recent { findContext(layer, recent: true) }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 preparing = false
@@ -103,7 +110,8 @@ final class DesktopHandoff {
     func input(_ layer: DesktopLayer) -> Input {
         let context = layer.windowContext
         return Input(request: layer.text.trimmingCharacters(in: .whitespacesAndNewlines),
-                     windows: context.selected, image: context.includesImage, region: context.region,
+                     windows: context.selected, recognized: context.recognized,
+                     image: context.includesImage, region: context.region,
                      excluded: context.excluded, approval: context.revision)
     }
 
@@ -111,7 +119,8 @@ final class DesktopHandoff {
         if let resource { return [resource.observation] }
         if let paste { return [paste] }
         return input.windows.enumerated().map { n, window in
-            SnapshotObservation(id: "window_\(n)", kind: window.primary ? "window" : "nearby",
+            SnapshotObservation(id: input.recognized && window.primary ? "image_text" : "window_\(n)",
+                                kind: window.primary ? "window" : "nearby",
                                 label: Self.bounded(window.heading, bytes: 384),
                                 text: window.outline, partial: window.partial,
                                 atMs: Int64(observed.timeIntervalSince1970 * 1_000))
@@ -123,6 +132,18 @@ final class DesktopHandoff {
         return DesktopSnapshotSources.query(request: current.request, observations: base(current))
     }
 
+    /// Omit a sensitive host observation entirely. Rewriting part of one
+    /// would break the provenance that lets the host re-open it.
+    static func shareable(_ text: String) -> Bool {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
+        guard let clean = WindowOutline.sanitized(text) else { return false }
+        return !clean.sensitive && !clean.truncated && !text.unicodeScalars.contains(where: \.properties.isBidiControl)
+    }
+
+    private static func shareable(_ item: SnapshotObservation) -> Bool {
+        shareable(item.label) && shareable(item.text)
+    }
+
     func selected(_ layer: DesktopLayer) -> [SnapshotObservation] {
         let current = input(layer)
         let relevant = origin == current ? candidates.filter { included.contains($0.id) } : []
@@ -131,9 +152,10 @@ final class DesktopHandoff {
 
     func canAssess(_ layer: DesktopLayer) -> Bool {
         guard let options, belongs(to: layer.model.person), !assessing, !searching, !verifying,
-              answer == nil, !layer.offline, !layer.setupRequired else { return false }
+              answer == nil, receipt == nil, !layer.offline, !layer.setupRequired else { return false }
         let basis = input(layer)
-        guard basis.request.utf8.count <= 4_096, !basis.image || options.vision else { return false }
+        guard basis.request.utf8.count <= 4_096, question == nil || !basis.request.isEmpty,
+              !basis.image || options.vision else { return false }
         let offered = selected(layer)
         return (basis.image || !offered.isEmpty || !basis.request.isEmpty)
             && offered.count <= 12 && offered.reduce(0) { $0 + $1.text.utf8.count } <= 12_288
@@ -149,7 +171,17 @@ final class DesktopHandoff {
     }
 
     func inputChanged(_ layer: DesktopLayer) {
-        if let origin, origin != input(layer) { invalidate() }
+        let current = input(layer)
+        guard var previous = origin, previous != current else { return }
+        previous.request = current.request
+        guard previous == current else { invalidate(); return }
+        // A clarification must not silently discard the checked context, run
+        // a new search, or bring back any unchecked observations.
+        let asked = question ?? (answer?.next.kind == "ask" ? answer?.missing : nil)
+        cancelWork()
+        if let asked, !asked.isEmpty, Self.shareable(asked) { question = asked }
+        origin = current
+        failure = nil
     }
 
     func invalidate() {
@@ -169,11 +201,26 @@ final class DesktopHandoff {
         work = nil
         timeout = nil
         answer = nil
+        question = nil
+        checked = nil
+        assignment = nil
+        receipt = nil
+        response = ""
         proposedText = ""
         assessing = false
         searching = false
         verifying = false
         notice = nil
+    }
+
+    func stopChecking() {
+        guard verifying, assignment != nil || receipt != nil else { cancelWork(); return }
+        // A write might already have reached the device. Retain the exact
+        // submission/receipt for a check instead of inventing a new id.
+        work?.cancel()
+        work = nil
+        verifying = false
+        notice = "Stopped checking. A change already sent to Tasks may still finish."
     }
 
     func stop() {
@@ -193,24 +240,27 @@ final class DesktopHandoff {
 
     /// Offer matching excerpts for review. Looking them up does not consent
     /// to sending them to the model. Each one starts unchecked.
-    func findContext(_ layer: DesktopLayer) {
+    func findContext(_ layer: DesktopLayer, recent: Bool = false) {
         guard !assessing, let options, !layer.windowContext.pending else { return }
         invalidate()
         let basis = input(layer)
         guard valid(layer, basis) else { fail(.sourcesChanged); return }
         origin = basis
-        if let chat = layer.page.chat {
+        if recent {
+            guard layer.snapshot == nil, layer.target == nil, resource == nil, paste == nil,
+                  basis.windows.isEmpty, !basis.image else { fail(.invalidRequest); return }
+        } else if let chat = layer.page.chat {
             sources = DesktopSnapshotSources.conversation(model: layer.model, chat: chat,
                                                           request: basis.request, observations: base(basis))
         }
         candidates = sources.map(\.observation)
         expanded = true
-        let terms = query(layer)
-        guard !terms.isEmpty else {
+        let terms = recent ? "" : query(layer)
+        guard recent || !terms.isEmpty else {
             if candidates.isEmpty { notice = "Add a project name or a few distinctive words to narrow the search." }
             return
         }
-        searchTerms = terms
+        searchTerms = recent ? nil : terms
         searching = true
         let source = layer.model.source
         timeout = Task { [weak self] in
@@ -222,17 +272,32 @@ final class DesktopHandoff {
         }
         work = Task { [weak self, weak layer] in
             do {
-                let found = try await source.snapshotContext(route: options.route, query: terms, limit: 6,
-                    validating: { [weak self, weak layer] in
-                        guard let self, let layer else { return false }
-                        return self.searching && self.valid(layer, basis)
-                    })
+                let validate: SnapshotValidation = { [weak self, weak layer] in
+                    guard let self, let layer else { return false }
+                    return self.searching && self.valid(layer, basis)
+                }
+                let found: [SnapshotObservation]
+                if recent {
+                    let request = SnapshotReview(route: options.route, operation: .recent)
+                    guard case .recent(let items) = try await source.inspectSnapshot(request, validating: validate) else {
+                        throw SnapshotError.invalidResponse
+                    }
+                    found = items
+                } else {
+                    found = try await source.snapshotContext(route: options.route, query: terms, limit: 6, validating: validate)
+                }
                 guard !Task.isCancelled, let self, let layer else { return }
                 guard valid(layer, basis) else { fail(.sourcesChanged); return }
                 timeout?.cancel()
                 searching = false
-                candidates.append(contentsOf: found)
-                if candidates.isEmpty { notice = "No related activity found." }
+                let accepted = found.filter { Self.shareable($0) }
+                candidates.append(contentsOf: accepted)
+                candidates.sort { ($0.atMs ?? .max) < ($1.atMs ?? .max) }
+                if found.count > accepted.count {
+                    notice = "Some activity was left out because it may contain private information."
+                } else if candidates.isEmpty {
+                    notice = recent ? "No recent work available. Add a detail or paste text." : "No related activity found."
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.fail(error as? SnapshotError ?? .unavailable)
@@ -245,7 +310,12 @@ final class DesktopHandoff {
         let basis = input(layer)
         if let origin, origin != basis { invalidate() }
         guard valid(layer, basis) else { fail(.sourcesChanged); return }
+        guard Self.shareable(basis.request) else {
+            failure = "Remove codes or sensitive information from your request before sharing."
+            return
+        }
         let observations = selected(layer)
+        let asked = question
         guard !basis.image || options.vision else { fail(.visionUnavailable); return }
         let source = layer.model.source
         let context = layer.windowContext
@@ -265,7 +335,7 @@ final class DesktopHandoff {
                 }
                 let request = SnapshotRequest(route: options.route,
                     observedAtMs: Int64(observed.timeIntervalSince1970 * 1_000),
-                    request: basis.request, observations: observations, image: image.map(Self.transport))
+                    request: basis.request, observations: observations, image: image.map(Self.transport), question: asked)
                 let result = try await source.assessSnapshot(request, validating: { [weak self, weak layer] in
                     guard let self, let layer else { return false }
                     return self.assessing && self.valid(layer, basis) && self.selected(layer) == observations
@@ -273,6 +343,7 @@ final class DesktopHandoff {
                 try Task.checkCancellation()
                 guard valid(layer, basis), selected(layer) == observations else { fail(.sourcesChanged); return }
                 answer = result
+                question = nil
                 proposedText = result.next.draft
                 assessing = false
             } catch {
@@ -298,58 +369,137 @@ final class DesktopHandoff {
         failure = error.errorDescription
     }
 
-    /// A proposed read may refer only to an already reviewed observation.
-    /// Its original source is re-read independently, without an agent tool
-    /// call, a new screen capture, or a model-supplied resource address.
-    func checkSource(_ layer: DesktopLayer) {
-        guard let answer, answer.next.kind == "read", let options,
-              let item = selected(layer).first(where: { $0.id == answer.next.target }),
-              let basis = origin, !verifying else { return }
+    struct Check {
+        let basis: Input
+        let observations: [SnapshotObservation]
+        let route: String
+        let validate: SnapshotValidation
+
+        var history: [SnapshotObservation] { observations.filter { $0.id.hasPrefix("h_") } }
+
+        @MainActor func requireCurrent() throws {
+            try Task.checkCancellation()
+            guard validate() else { throw SnapshotError.sourcesChanged }
+        }
+    }
+
+    /// One cancellable follow-up against the same panel and consent. The
+    /// bridge calls validate again immediately before crossing into WebKit.
+    func check(_ layer: DesktopLayer, perform: @escaping @MainActor (Check) async throws -> Void) {
+        guard let basis = origin, let options, !verifying, !assessing, !searching else { return }
         guard valid(layer, basis) else { fail(.sourcesChanged); return }
         verifying = true
+        failure = nil
         notice = nil
-        let source = layer.model.source
-        work = Task { [weak self, weak layer] in
-            guard let self, let layer else { return }
+        let approved = selected(layer)
+        let request = Check(basis: basis, observations: approved, route: options.route) { [weak self, weak layer] in
+            guard let self, let layer else { return false }
+            return self.verifying && self.valid(layer, basis) && self.options == options && self.selected(layer) == approved
+        }
+        work = Task { [weak self] in
             do {
-                let verified: Bool
-                if let index = basis.windows.indices.first(where: { "window_\($0)" == item.id }) {
-                    verified = await layer.windowContext.verify(basis.windows[index])
-                } else if item.id.hasPrefix("h_"), let searchTerms {
-                    let current = try await source.snapshotContext(route: options.route, query: searchTerms, limit: 6,
-                        validating: { [weak self, weak layer] in
-                            guard let self, let layer else { return false }
-                            return self.verifying && self.valid(layer, basis) && self.selected(layer).contains(item)
-                        })
-                    verified = current.contains(item)
-                } else if let original = ([resource].compactMap { $0 } + sources).first(where: { $0.observation.id == item.id }) {
-                    verified = original.current() == item
-                } else {
-                    verified = paste == item
-                }
+                try request.requireCurrent()
+                try await perform(request)
                 try Task.checkCancellation()
-                guard verified, valid(layer, basis) else {
-                    if item.kind == "window" || item.kind == "nearby" || item == resource?.observation {
-                        // A title and geometry match cannot undo an observed change
-                        // in content. Invalidate the frame as well as its text.
-                        layer.cancelCapture(clear: true)
-                        layer.target = nil
-                        layer.captureFailure = .unavailable
-                    }
-                    fail(.sourcesChanged)
-                    return
-                }
-                verifying = false
-                expanded = true
-                if item.kind == "pasted" { notice = "This is the text you pasted." }
-                else if item.kind == "window" && layer.windowContext.recognized {
-                    notice = "The text matches the captured image. The live window wasn’t read again."
-                } else { notice = "Checked again. This source is unchanged." }
+                self?.verifying = false
+                self?.work = nil
             } catch {
-                guard !Task.isCancelled else { return }
-                self.fail(error as? SnapshotError ?? .unavailable)
+                guard !Task.isCancelled, let self else { return }
+                let problem = error as? SnapshotError ?? .unavailable
+                if problem == .unconfirmedTask || problem == .unavailable || problem == .unsupported {
+                    verifying = false
+                    work = nil
+                    failure = problem.errorDescription
+                } else { fail(problem) }
             }
         }
+    }
+
+    /// No new image is taken. In particular OCR of a frozen crop cannot
+    /// establish that an application's current state is unchanged.
+    func verifyWindow(_ window: WindowContext, in layer: DesktopLayer) async throws {
+        let verified = await layer.windowContext.verify(window)
+        try Task.checkCancellation()
+        guard verified else {
+            layer.cancelCapture(clear: true)
+            layer.target = nil
+            layer.captureFailure = .unavailable
+            throw SnapshotError.sourcesChanged
+        }
+    }
+
+    func checkSource(_ layer: DesktopLayer) {
+        guard let answer, answer.next.kind == "read",
+              let item = selected(layer).first(where: { $0.id == answer.next.target }) else { return }
+        let source = layer.model.source
+        check(layer) { [self] request in
+            let basis = request.basis
+            if let index = basis.windows.indices.first(where: { "window_\($0)" == item.id }) {
+                try await verifyWindow(basis.windows[index], in: layer)
+            } else if item.id.hasPrefix("h_") {
+                let read = SnapshotReview(route: request.route, operation: .verify, observations: [item])
+                do {
+                    let result = try await source.inspectSnapshot(read, validating: request.validate)
+                    guard result != .unavailable else { throw SnapshotError.unavailable }
+                    guard result == .current else { throw SnapshotError.sourcesChanged }
+                } catch SnapshotError.unsupported {
+                    // Older hosts can repeat only the original approved search.
+                    guard let searchTerms else { throw SnapshotError.unsupported }
+                    let current = try await source.snapshotContext(route: request.route, query: searchTerms, limit: 6,
+                                                                   validating: request.validate)
+                    guard current.contains(item) else { throw SnapshotError.sourcesChanged }
+                }
+            } else if item == resource?.current(), let address = DesktopSnapshotSources.resourceQuery(item) {
+                let saved = try await source.snapshotContext(route: request.route, query: address, limit: 6,
+                                                              validating: request.validate)
+                try request.requireCurrent()
+                guard let record = saved.first(where: {
+                    $0.reference == address && ["resource", "assignment"].contains($0.kind) && Self.shareable($0)
+                }) else {
+                    notice = "No saved version was available to compare."
+                    return
+                }
+                if candidates.contains(where: { $0.reference == address && $0 != record && included.contains($0.id) }) {
+                    throw SnapshotError.sourcesChanged
+                }
+                candidates.removeAll { $0.reference == address && $0 != record }
+                if !candidates.contains(record) { candidates.insert(record, at: 0) }
+                expanded = true
+                notice = "Saved version found. Select it to include it in a new review. Unsaved changes may differ."
+                return
+            } else if !sources.contains(where: { $0.current() == item }) {
+                notice = "This is a fixed excerpt. It has no live source to check."
+                return
+            }
+            try request.requireCurrent()
+            checked = item.id
+            expanded = true
+            notice = "Checked again. This source is unchanged."
+        }
+    }
+
+    func watchable(_ layer: DesktopLayer) -> SnapshotObservation? {
+        guard let answer, answer.next.kind == "wait" else { return nil }
+        let items = selected(layer).filter {
+            $0.id.hasPrefix("h_") && ["assignment", "resource"].contains($0.kind) &&
+                $0.reference?.hasPrefix("tl:") == true && answer.evidence.contains($0.id)
+        }
+        return items.count == 1 ? items.first : nil
+    }
+
+    func waitForChange(_ layer: DesktopLayer) {
+        guard let item = watchable(layer) else { return }
+        check(layer) { [self] request in
+            let read = SnapshotReview(route: request.route, operation: .watch, observations: [item])
+            let result = try await layer.model.source.inspectSnapshot(read, validating: request.validate)
+            try request.requireCurrent()
+            switch result {
+            case .changed: throw SnapshotError.sourcesChanged
+            case .current: notice = "No change confirmed. Checking has stopped."
+            default: notice = "This source can’t report changes. No check is running."
+            }
+        }
+        if verifying { notice = "Waiting up to 30 seconds for a change to this source…" }
     }
 }
 #endif

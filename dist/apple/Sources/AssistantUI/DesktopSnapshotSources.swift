@@ -56,16 +56,24 @@ enum DesktopSnapshotSources {
         guard !references.isEmpty || !clues.isEmpty else { return [] }
 
         let now = Date(), session = feed.session, visible = model.conversation(chat).items.suffix(24)
+        func related(_ excerpt: Excerpt) -> Bool {
+            if let link = excerpt.link {
+                return references.contains(link)
+            }
+            let shared = clues.intersection(words(in: excerpt.text))
+            return shared.count >= 2 || shared.contains(where: isIdentifier)
+        }
         var sources: [DesktopSnapshotSource] = []
         var seen = Set<String>()
-        for item in feed.items.reversed() {
-            guard visible.contains(item), let excerpt = Excerpt(item, chat: chat, now: now) else { continue }
-            if let link = excerpt.link {
-                guard references.contains(link) else { continue }
-            } else {
-                let shared = clues.intersection(words(in: excerpt.text))
-                guard shared.count >= 2 || shared.contains(where: isIdentifier) else { continue }
+        func latest(in items: [Item], at now: Date) -> Excerpt? {
+            for item in items.reversed() {
+                if let excerpt = Excerpt(item, chat: chat, now: now), related(excerpt) { return excerpt }
             }
+            return nil
+        }
+        let newest = latest(in: feed.items, at: now)
+        for item in feed.items.reversed() {
+            guard visible.contains(item), let excerpt = Excerpt(item, chat: chat, now: now), related(excerpt) else { continue }
             guard seen.insert(excerpt.text).inserted else { continue }
             let observation = SnapshotObservation(id: "c_" + UUID().uuidString, kind: "conversation",
                 label: "You · Current chat", text: excerpt.text, partial: excerpt.partial,
@@ -75,7 +83,8 @@ enum DesktopSnapshotSources {
                       let current = model.source.snapshotMessages(in: chat, owner: person), current.session == session,
                       let item = current.items.first(where: { $0.id == excerpt.id }),
                       model.conversation(chat).items.suffix(24).contains(item) else { return false }
-                return Excerpt(item, chat: chat, now: Date()) == excerpt
+                let now = Date()
+                return Excerpt(item, chat: chat, now: now) == excerpt && latest(in: current.items, at: now) == newest
             })
             if sources.count == 2 { break }
         }
@@ -120,13 +129,13 @@ enum DesktopSnapshotSources {
     static func query(request: String, observations: [SnapshotObservation]) -> String {
         let chosen = terms(request: request, observations: [])
         if !chosen.isEmpty { return chosen.joined(separator: " ") }
-        if observations.count == 1, let item = observations.first, item.kind == "resource",
-           item.id.hasPrefix("r_"), let reference = item.reference, reference.utf8.count <= 512,
-           reference.wholeMatch(of: /record:so\.tilo\.[a-z0-9.-]+:root-[a-z0-9-]+\/[A-Za-z0-9_-]+/) != nil,
-           safe(reference) {
-            return "tl:" + String(reference.dropFirst("record:".count))
-        }
+        if observations.count == 1, let item = observations.first, let exact = resourceQuery(item) { return exact }
         return terms(request: "", observations: observations).joined(separator: " ")
+    }
+
+    static func resourceQuery(_ item: SnapshotObservation) -> String? {
+        guard let reference = item.reference, safe(reference) else { return nil }
+        return item.savedRecord
     }
 
     /// A short suggestion for a separate, opt-in lookup. Never feed history,

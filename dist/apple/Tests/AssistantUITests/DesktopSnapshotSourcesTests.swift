@@ -174,6 +174,22 @@ final class DesktopSnapshotSourcesTests: XCTestCase {
         XCTAssertNil(selected.current())
     }
 
+    func testANewerCorrectionOnTheSameRecordRetiresTheReviewButAnotherProjectDoesNot() async throws {
+        let earlier = Item(id: "first", at: Date(timeIntervalSinceNow: -12),
+                           .message(Message(.person, "Keep this version", live: [first])))
+        let (model, source) = try await ready([earlier])
+        let resource = try XCTUnwrap(self.resource(first))
+        let found = DesktopSnapshotSources.conversation(model: model, chat: .main, request: "", observations: [resource])
+        let selected = try XCTUnwrap(found.first)
+        XCTAssertNotNil(selected.current())
+        source.post(Item(id: "different", at: Date(timeIntervalSinceNow: -6),
+                         .message(Message(.person, "Change this version", live: [second]))))
+        XCTAssertNotNil(selected.current())
+        source.post(Item(id: "corrected", at: Date(timeIntervalSinceNow: -3),
+                         .message(Message(.person, "Use the changes instead", live: [first]))))
+        XCTAssertNil(selected.current())
+    }
+
     func testSearchUsesSpecificApprovedCluesWithoutRecyclingHistoryOrSecrets() {
         for request in ["Continue my work", "Help with this file", "Untitled window • toolbar",
                         "password: Indigo Harbour", "Bearer imaginarykey456 document status",

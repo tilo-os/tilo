@@ -8,6 +8,7 @@ struct DesktopComposer: View {
 
     private var placeholder: String {
         if let review = layer.handoff {
+            if review.question != nil || review.answer?.next.kind == "ask" { return "Your answer…" }
             return review.answer == nil ? "Add a detail if you like…" : "Clarify or correct the goal…"
         }
         if layer.snapshot != nil { return "Ask about this window…" }
@@ -19,7 +20,7 @@ struct DesktopComposer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let snapshot = layer.snapshot { DesktopWindowTile(layer: layer, image: snapshot) }
+            if let snapshot = layer.snapshot, !showingTask { DesktopWindowTile(layer: layer, image: snapshot) }
             if let review = layer.handoff { DesktopHandoffView(layer: layer, review: review) }
             if layer.handoff == nil, let answer = layer.draft.answers {
                 AnsweredLine(answered: answer, drop: { layer.draft.answers = nil })
@@ -30,19 +31,21 @@ struct DesktopComposer: View {
                 WindowDraftReview(draft: $layer.draft).desktopStretch().padding(.horizontal, 17)
             }
             VStack(spacing: 4) {
-                HStack(spacing: 10) {
-                    DesktopTool(label: "Shortcuts", icon: "tilo", side: 36, size: 32) { layer.perform(.shortcuts) }
-                    MarkdownField(text: $layer.text, label: placeholder, focus: layer.focusRequest,
-                        sent: { layer.page == .fresh || layer.handoff != nil ? [] : layer.conversation.items },
-                        registerCancelStepping: { _ in }, onSend: layer.submit, desktopPrompt: true)
-                        .padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 44)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .id(layer.handoff?.id.uuidString ?? (layer.page == .fresh ? "new" : layer.chat.routeName))
-                        .disabled(layer.busy)
-                    transport.frame(width: 40, height: 40)
+                if !showingTask {
+                    HStack(spacing: 10) {
+                        DesktopTool(label: "Shortcuts", icon: "tilo", side: 36, size: 32) { layer.perform(.shortcuts) }
+                        MarkdownField(text: $layer.text, label: placeholder, focus: layer.focusRequest,
+                            sent: { layer.page == .fresh || layer.handoff != nil ? [] : layer.conversation.items },
+                            registerCancelStepping: { _ in }, onSend: layer.submit, desktopPrompt: true)
+                            .padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 44)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .id(layer.handoff?.id.uuidString ?? (layer.page == .fresh ? "new" : layer.chat.routeName))
+                            .disabled(layer.busy)
+                        transport.frame(width: 40, height: 40)
+                    }
+                    .frame(minHeight: 50)
+                    .padding(.leading, 1).padding(.trailing, 3)
                 }
-                .frame(minHeight: 50)
-                .padding(.leading, 1).padding(.trailing, 3)
 
                 HStack(spacing: 4) {
                     tools.padding(.leading, 1)
@@ -69,9 +72,11 @@ struct DesktopComposer: View {
         }
     }
 
+    private var showingTask: Bool { layer.handoff?.assignment != nil || layer.handoff?.receipt != nil }
+
     @ViewBuilder private var transport: some View {
         if let review = layer.handoff, review.assessing || review.verifying {
-            DesktopTool(label: "Stop checking", icon: "stop.fill", side: 34, tone: .muted, action: review.cancelWork)
+            DesktopTool(label: "Stop checking", icon: "stop.fill", side: 34, tone: .muted, action: review.stopChecking)
         } else if layer.busy { ProgressView().controlSize(.small) }
         else if layer.handoff != nil {
             DesktopTool(label: "Dictate", icon: "audio-lines", side: 36, action: layer.startVoice)
@@ -89,16 +94,17 @@ struct DesktopComposer: View {
             ProgressView().controlSize(.small)
             Text("Capturing window…").desktopType(13, color: RosterColor.ink2)
         } else if let review = layer.handoff {
-            if review.answer != nil {
+            if review.assessing || review.verifying {
+                ProgressView().controlSize(.small)
+                Text(showingTask ? "Checking Tasks…" : review.verifying ? "Checking source…" : "Checking your work…")
+                    .desktopType(13, color: RosterColor.ink2)
+                if showingTask { transport }
+            } else if review.assignment == nil && (review.answer != nil || review.receipt != nil) {
                 pill("Review again", icon: "arrow.counterclockwise") {
                     review.cancelWork()
                     layer.focusRequest += 1
                 }
-            } else if review.assessing || review.verifying {
-                ProgressView().controlSize(.small)
-                Text(review.verifying ? "Checking source…" : "Checking your work…")
-                    .desktopType(13, color: RosterColor.ink2)
-            } else {
+            } else if !showingTask {
                 DesktopButton("Continue my work ↵", .primary, action: layer.submit)
                     .disabled(!layer.canSubmit)
                     .help("Use only the sources shown here. Nothing is sent to another person.")
@@ -199,8 +205,8 @@ struct DesktopCaptureView: View {
             let denied = failure == .permission
             DesktopHeader(layer: layer, title: failure == .protected ? "Protected window" :
                             (denied ? "Window access is off" : "Window unavailable"))
-            Text(failure == .protected ? "This window stays private. You can choose a safe excerpt yourself." :
-                    "Use the shortcut from the window you want, or paste a few lines to continue without window access.")
+            Text(failure == .protected ? "This window stays private. Choose a safe excerpt or start from your workspace." :
+                    "You can choose recent work from your workspace, paste text or continue without this window.")
                 .desktopType(15, color: RosterColor.ink2).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 .desktopStretch().padding(.horizontal, 22).frame(minHeight: 66)
             if let problem = layer.problem {
@@ -208,9 +214,10 @@ struct DesktopCaptureView: View {
             }
             HStack(spacing: 8) {
                 Spacer()
-                DesktopButton("Continue without it") { layer.back() }
+                DesktopButton("Continue without it") { layer.withoutWindow(recent: false) }
                 if denied { DesktopButton("Allow access…", .secondary, action: layer.allowWindow) }
-                DesktopButton("Paste text", .primary, action: layer.usePastedContext)
+                DesktopButton("Paste text", .secondary, action: layer.usePastedContext)
+                DesktopButton("Recent work", .primary) { layer.withoutWindow(recent: true) }
             }.padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 16)
         }
     }

@@ -38,8 +38,7 @@ struct DesktopWindowTile: View {
             .accessibilityValue(layer.windowContext.caption(for: image.application))
             .help(layer.windowContext.caption(for: image.application))
             DesktopTool(label: "Remove window and text", icon: "x", side: 28, size: 15, tone: .muted) {
-                layer.cancelCapture(clear: true)
-                layer.focusRequest += 1
+                layer.removeWindow()
             }.padding(.trailing, 12)
         }
         .padding(.horizontal, 14).padding(.top, 14)
@@ -223,7 +222,7 @@ struct DesktopWindowReview: View {
                 Color.clear.frame(width: 0, height: 1)
             }.layoutPriority(-1)
             Spacer(minLength: 0)
-            DesktopButton("Remove") { layer.cancelCapture(clear: true); layer.focusRequest += 1 }.fixedSize()
+            DesktopButton("Remove", action: layer.removeWindow).fixedSize()
         }
         .padding(.horizontal, 14).frame(height: 60)
     }

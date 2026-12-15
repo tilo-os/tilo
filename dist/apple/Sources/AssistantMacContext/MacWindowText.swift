@@ -112,7 +112,7 @@ extension WindowTreeSource {
 /// Walk only the matched window. Bound AX work as well as outgoing bytes.
 /// Indentation represents the named or semantically significant ancestors,
 /// independent of the anonymous layout wrappers used by any particular app.
-enum WindowOutline {
+package enum WindowOutline {
     static func read<Source: WindowTreeSource>(window: CaptureWindow, source: Source, root: Source.Node,
                                                until deadline: ContinuousClock.Instant) -> MacWindowReading {
         guard window.eligible, !window.protected else { return .protected }
@@ -265,7 +265,7 @@ enum WindowOutline {
 
     /// Use the shared redaction rules before any truncation or line splitting.
     /// Keep code indentation, blank lines and paragraph boundaries intact.
-    static func sanitized(_ raw: String) -> (text: String, sensitive: Bool, truncated: Bool)? {
+    package static func sanitized(_ raw: String) -> (text: String, sensitive: Bool, truncated: Bool)? {
         guard !raw.isEmpty else { return nil }
         let bounded = prefix(raw, bytes: 24 * 1_024).filter {
             !$0.unicodeScalars.contains(where: \.properties.isBidiControl)

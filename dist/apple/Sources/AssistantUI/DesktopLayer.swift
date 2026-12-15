@@ -142,8 +142,8 @@ package final class DesktopLayer {
         get { handoff?.prompt ?? draft.text }
         set {
             if let handoff {
-                if handoff.prompt != newValue { handoff.invalidate() }
                 handoff.prompt = newValue
+                handoff.inputChanged(self)
             } else {
                 editedHere = true
                 draft.text = newValue
@@ -487,7 +487,7 @@ package final class DesktopLayer {
         focusRequest += 1
     }
 
-    func startHandoff(resource: DesktopSnapshotSource? = nil, pasted: String? = nil) {
+    func startHandoff(resource: DesktopSnapshotSource? = nil, pasted: String? = nil, recent: Bool = false) {
         handoff?.stop()
         let review = DesktopHandoff(person: model.person, at: snapshot?.observedAt ?? Date(),
                                     resource: resource, pasted: pasted)
@@ -501,8 +501,25 @@ package final class DesktopLayer {
             do { try await Task.sleep(for: .seconds(600)) } catch { return }
             self?.expireSnapshot()
         }
-        review.start(self)
+        review.loadOptions(self, recent: recent)
         focusRequest += 1
+    }
+
+    /// Drop even the title and target before asking about unrelated work.
+    /// Never retry a protected window or fall through to sending a chat.
+    func withoutWindow(recent: Bool) {
+        let words = handoff?.prompt
+        cancelCapture(clear: true)
+        target = nil
+        resourceTarget = nil
+        explanation = nil
+        startHandoff(recent: recent)
+        if let words { handoff?.prompt = words }
+    }
+
+    func removeWindow() {
+        if handoff != nil { withoutWindow(recent: false) }
+        else { cancelCapture(clear: true); focusRequest += 1 }
     }
 
     func useChatInstead() {
@@ -525,10 +542,13 @@ package final class DesktopLayer {
             explanation = "Copy some text, then choose Paste text."
             return
         }
+        let words = handoff?.prompt
         cancelCapture(clear: true)
+        target = nil
         resourceTarget = nil
         explanation = nil
         startHandoff(pasted: value)
+        if let words { handoff?.prompt = words }
     }
 
     func cancelCapture(clear: Bool) {

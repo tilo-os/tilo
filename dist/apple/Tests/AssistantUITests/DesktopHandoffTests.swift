@@ -55,13 +55,15 @@ final class DesktopHandoffTests: XCTestCase {
         }
     }
 
-    private func start(_ recorder: Recorder = Recorder(), vision: Bool = true) async throws -> (DesktopLayer, MemorySource) {
+    private func start(_ recorder: Recorder = Recorder(), vision: Bool = true,
+                       configure: (inout MemorySource.Content) -> Void = { _ in }) async throws -> (DesktopLayer, MemorySource) {
         var content = MemorySource.Content()
         content.session = .signedIn(owner)
         content.snapshotRoute = SnapshotOptions(route: String(repeating: "a", count: 64), model: "Test",
                                                 destination: "https://model.example", vision: vision)
         content.relatedActivity = { terms, _ in await recorder.search(terms) }
         content.reviewSnapshot = { try await recorder.assess($0) }
+        configure(&content)
         let source = MemorySource(content)
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -152,13 +154,13 @@ final class DesktopHandoffTests: XCTestCase {
             let look = scheme == .dark ? "dark" : "light"
             drive.picture("mac-snapshot-ready-\(look)", of: host)
             drive.key("\r", code: 36)
-            await drive.until("the private draft to be ready") { drive.has("Copy draft") }
+            await drive.until("the private result to be ready") { drive.has("Copy result") }
             await drive.settle(260)
             drive.picture("mac-snapshot-draft-\(look)", of: host)
             XCTAssertLessThanOrEqual(size.width, frame.width)
             XCTAssertLessThanOrEqual(size.height, frame.height)
             XCTAssertEqual(board.string(forType: .string), "Clipboard before review")
-            drive.press("Copy draft")
+            drive.press("Copy result")
             XCTAssertEqual(board.string(forType: .string), "Please review the new cover.")
             XCTAssertTrue(source.items().isEmpty)
             let count = await recorder.requests.count
@@ -356,6 +358,335 @@ final class DesktopHandoffTests: XCTestCase {
             }
             XCTAssertTrue(source.items().isEmpty)
             layer.dismiss()
+        }
+    }
+
+    private actor Ledger {
+        var requests: [SnapshotRequest] = []
+        var reads: [SnapshotReview] = []
+        var submissions: [SnapshotAssignment] = []
+        var cancelled = false
+        let hold: Bool
+
+        init(hold: Bool = false) { self.hold = hold }
+
+        func inspect(_ review: SnapshotReview) async throws -> SnapshotReview.Result {
+            reads.append(review)
+            switch review.operation {
+            case .recent:
+                return .recent([
+                    .init(id: "h_job", kind: "assignment", label: "Unfinished pass", text: "Two samples left.",
+                          reference: "tl:so.tilo.tasks:root-tasks/i6"),
+                    .init(id: "h_other", kind: "activity", label: "Other project", text: "Unrelated action", reference: "calls/2"),
+                    .init(id: "h_auth", kind: "activity", label: "Verification code 333333", text: "Hidden", reference: "calls/4")
+                ])
+            case .assignment: return .assignment(agent: "scout")
+            case .verify: return .current
+            case .watch:
+                if hold {
+                    do { try await Task.sleep(for: .seconds(30)) }
+                    catch { cancelled = true; throw error }
+                }
+                return .changed
+            }
+        }
+
+        func ask(_ request: SnapshotRequest) -> SnapshotAssessment {
+            requests.append(request)
+            let ids = request.observations.map(\.id)
+            let clarify = request.request.isEmpty
+            return SnapshotAssessment(state: "Two samples remain.", evidence: ids, goals: [],
+                missing: clarify ? "Which tolerance applies?" : "",
+                next: .init(kind: clarify ? "ask" : "wait", summary: "Check for the run result.",
+                            target: "", check: "Inspect both observations."), usedImage: false)
+        }
+
+        func apply(_ action: SnapshotTask.Action) throws -> SnapshotTask {
+            switch action {
+            case .submit(let input, let selected):
+                XCTAssertTrue(selected.isEmpty)
+                submissions.append(input)
+            case .status(let id): XCTAssertEqual(id, "root-tasks/i6")
+            case .reply: XCTFail("No response was approved.")
+            }
+            return SnapshotTask(id: "root-tasks/i6", binding: "generation-1", status: "Assigned · Waiting for the assistant")
+        }
+    }
+
+    /// Two different starting screens must lead to the same *selected*
+    /// evidence. Check both invocations against the recorded transport.
+    func testMissingPermissionsAndAnIncidentalWindowLeadToTheSameApprovedWork() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let ledger = Ledger()
+        for incidental in [false, true] {
+            let (layer, source) = try await start { content in
+                content.inspectSnapshot = { try await ledger.inspect($0) }
+                content.reviewSnapshot = { await ledger.ask($0) }
+                content.relatedActivity = { _, _ in XCTFail("No query was approved"); return [] }
+            }
+            defer { layer.dismiss() }
+            layer.windowContext.request = { XCTFail("No access was requested") }
+            if incidental {
+                layer.stage(WindowSnapshot(source: window))
+                try await until { layer.canSubmit }
+            } else {
+                layer.windowContext.trusted = { false }
+                layer.captureFailure = .permission
+            }
+            let frame = CGRect(x: 0, y: 0, width: 640, height: 824)
+            let panel = HeldWindow.make(frame, [.borderless])
+            let drive = Drive(panel)
+            let host = NSHostingView(rootView: layer.surface(maximum: frame.size) { _ in }
+                .environment(\.colorScheme, incidental ? .dark : .light)
+                .frame(width: frame.width, height: frame.height))
+            panel.contentView = host
+            defer { panel.contentView = nil; panel.close() }
+            await drive.until("recent work without window access") { drive.has("Recent work") }
+            drive.press("Recent work")
+            await drive.until("the available workspace sources") { drive.has("Unfinished pass") }
+            let review = try XCTUnwrap(layer.handoff)
+            try await until { !review.preparing && !review.searching }
+            XCTAssertNil(layer.snapshot)
+            XCTAssertNil(layer.target)
+            XCTAssertFalse(layer.canSubmit)
+            XCTAssertTrue(review.selected(layer).isEmpty)
+            XCTAssertEqual(review.candidates.map(\.id), ["h_job", "h_other"])
+            XCTAssertFalse(drive.shows("Indigo Harbour"))
+            XCTAssertFalse(drive.shows("333333"))
+            drive.press("Unfinished pass")
+            await drive.until("only the chosen task") { layer.canSubmit && drive.has("Check status") }
+            XCTAssertEqual(review.taskIDs(layer), ["root-tasks/i6"])
+            let look = incidental ? "dark" : "light"
+            await drive.settle(200)
+            drive.picture("mac-recent-\(look)", of: host)
+            drive.press("Continue my work ↵")
+            await drive.until("one clarifying question") { drive.shows("Which tolerance applies?") }
+            XCTAssertEqual(review.answer?.next.kind, "ask")
+            layer.text = "Use"
+            XCTAssertEqual(review.question, "Which tolerance applies?")
+            layer.text = "Use the earlier tolerance"
+            XCTAssertNil(review.answer)
+            XCTAssertEqual(review.selected(layer).map(\.id), ["h_job"])
+            layer.submit()
+            try await until { review.answer?.next.kind == "wait" }
+            XCTAssertNil(review.question)
+            XCTAssertFalse(review.canOfferTask(layer))
+            await drive.until("a bounded check of that task") { drive.has("Wait for a change · 30s") }
+            await drive.settle(200)
+            drive.picture("mac-wait-\(look)", of: host)
+            drive.press("Wait for a change · 30s")
+            try await until { !review.verifying }
+            XCTAssertNil(review.answer)
+            XCTAssertNotNil(review.failure)
+            XCTAssertTrue(review.candidates.isEmpty)
+            XCTAssertTrue(source.items().isEmpty)
+            XCTAssertTrue(panel.asked.isEmpty)
+        }
+        let calls = await ledger.requests
+        XCTAssertEqual(calls.map(\.request), ["", "Use the earlier tolerance", "", "Use the earlier tolerance"])
+        XCTAssertEqual(calls.map(\.question), [nil, "Which tolerance applies?", nil, "Which tolerance applies?"])
+        for call in calls {
+            XCTAssertEqual(call.observations.map(\.id), ["h_job"])
+            XCTAssertNil(call.image)
+        }
+        let reads = await ledger.reads
+        XCTAssertEqual(reads.map(\.operation), [.recent, .watch, .recent, .watch])
+        XCTAssertEqual(reads.map { $0.observations.map(\.id) }, [[], ["h_job"], [], ["h_job"]])
+    }
+
+    func testAnExcludedSourceCannotRideAlongInThePreviousQuestion() async throws {
+        let ledger = Ledger()
+        let (layer, _) = try await start { content in
+            content.inspectSnapshot = { try await ledger.inspect($0) }
+            content.reviewSnapshot = { await ledger.ask($0) }
+        }
+        defer { layer.dismiss() }
+        layer.withoutWindow(recent: true)
+        let review = try XCTUnwrap(layer.handoff)
+        try await until { !review.preparing && !review.searching }
+        let original = try XCTUnwrap(review.candidates.first)
+        review.toggle(original)
+        layer.submit()
+        try await until { review.answer?.next.kind == "ask" }
+        layer.text = "The second one"
+        XCTAssertNotNil(review.question)
+        review.toggle(original)
+        XCTAssertNil(review.question)
+        layer.submit()
+        try await until { review.answer != nil }
+        let calls = await ledger.requests
+        let last = try XCTUnwrap(calls.last)
+        XCTAssertNil(last.question)
+        XCTAssertTrue(last.observations.isEmpty)
+    }
+
+    func testASavedVersionIsReadByIdentityAndStaysUncheckedUntilReviewed() async throws {
+        let reference = "record:example.layout:root-frames/plate"
+        let record = SnapshotObservation(id: "r_visible", kind: "resource", label: "Untitled", text: "Untitled",
+                                         partial: true, reference: reference)
+        let current = SnapshotObservation(id: "h_stored", kind: "resource", label: "Untitled",
+                                          text: "Last changed by you", partial: true,
+                                          reference: "tl:example.layout:root-frames/plate")
+        let (layer, source) = try await start { content in
+            content.relatedActivity = { terms, _ in
+                XCTAssertEqual(terms, current.reference)
+                return [.init(id: "h_elsewhere", kind: "resource", label: "Untitled", text: "Other project",
+                              reference: "tl:example.layout:root-frames/other"), current]
+            }
+            content.reviewSnapshot = { request in
+                XCTAssertEqual(request.observations, [record])
+                return SnapshotAssessment(state: "An editor is open.", evidence: [record.id], goals: [], missing: "",
+                    next: .init(kind: "read", summary: "Check for a saved revision.", target: record.id,
+                                check: "Inspect the last change."), usedImage: false)
+            }
+        }
+        defer { layer.dismiss() }
+        layer.startHandoff(resource: DesktopSnapshotSource(observation: record) { true })
+        let review = try XCTUnwrap(layer.handoff)
+        try await until { layer.canSubmit }
+        layer.submit()
+        try await until { review.answer != nil }
+        review.checkSource(layer)
+        try await until { !review.verifying }
+        XCTAssertEqual(review.candidates, [current])
+        XCTAssertEqual(review.selected(layer), [record])
+        XCTAssertFalse(layer.canSubmit)
+        XCTAssertNil(review.checked)
+        review.toggle(current)
+        XCTAssertNil(review.answer)
+        XCTAssertEqual(review.selected(layer), [record, current])
+        XCTAssertTrue(layer.canSubmit)
+        XCTAssertTrue(source.items().isEmpty)
+    }
+
+    func testFirstUseWithoutAnyHistoryCanStartFromOneRequestAndRejectsAnUnsafePaste() async throws {
+        let recorder = Recorder()
+        let (layer, source) = try await start(recorder)
+        defer { layer.dismiss() }
+        layer.windowContext.trusted = { false }
+        layer.windowContext.request = { XCTFail("No permission was requested.") }
+        layer.begin(.capture, target: nil)
+        XCTAssertNotNil(layer.captureFailure)
+        layer.withoutWindow(recent: false)
+        try await until { layer.handoff?.options != nil }
+        XCTAssertFalse(layer.canSubmit)
+        layer.text = "Compare the two options I described."
+        XCTAssertTrue(layer.canSubmit)
+        layer.submit()
+        try await until { layer.handoff?.answer != nil }
+        let sent = await recorder.requests
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertTrue(try XCTUnwrap(sent.first).observations.isEmpty)
+        XCTAssertNil(sent.first?.image)
+        let queries = await recorder.queries
+        XCTAssertTrue(queries.isEmpty)
+        layer.startHandoff(pasted: "Verification code 843201")
+        let next = try XCTUnwrap(layer.handoff)
+        try await until { next.options != nil }
+        XCTAssertNil(next.paste)
+        XCTAssertNotNil(next.notice)
+        XCTAssertFalse(layer.canSubmit)
+        XCTAssertTrue(source.items().isEmpty)
+    }
+
+    func testDismissingAWaitCancelsTheSubscriptionAndAnExistingTaskDoesNotStartANewOne() async throws {
+        let ledger = Ledger(hold: true)
+        let (layer, _) = try await start { content in
+            content.inspectSnapshot = { try await ledger.inspect($0) }
+            content.reviewSnapshot = { await ledger.ask($0) }
+            content.snapshotTask = { try await ledger.apply($0) }
+        }
+        defer { layer.dismiss() }
+        layer.withoutWindow(recent: true)
+        let review = try XCTUnwrap(layer.handoff)
+        try await until { !review.preparing && !review.searching }
+        review.toggle(try XCTUnwrap(review.candidates.first))
+        review.checkTask("root-tasks/i6", in: layer)
+        try await until { review.receipt != nil }
+        XCTAssertFalse(layer.canSubmit)
+        review.cancelWork()
+        layer.text = "Inspect the pass"
+        layer.submit()
+        try await until { review.watchable(layer) != nil }
+        review.waitForChange(layer)
+        try await until { await ledger.reads.count == 2 }
+        layer.dismiss()
+        try await until { await ledger.cancelled }
+        XCTAssertNil(review.answer)
+        XCTAssertNil(review.receipt)
+        let writes = await ledger.submissions
+        XCTAssertTrue(writes.isEmpty)
+    }
+
+    func testOnlyTheReviewedTextPersistsAndReturnCannotAssignItInEitherAppearance() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        for scheme in [ColorScheme.light, .dark] {
+            let ledger = Ledger()
+            let (layer, source) = try await start { content in
+                content.inspectSnapshot = { try await ledger.inspect($0) }
+                content.snapshotTask = { try await ledger.apply($0) }
+            }
+            layer.startHandoff(pasted: "Reference withheld from Tasks\npassword=private-sentinel")
+            let review = try XCTUnwrap(layer.handoff)
+            XCTAssertFalse(try XCTUnwrap(review.paste).text.contains("private-sentinel"))
+            try await until { layer.canSubmit }
+            layer.submit()
+            try await until { review.answer != nil }
+            review.proposedText = "Check the cover against the updated dimensions."
+            let frame = CGRect(x: 0, y: 0, width: 640, height: 824)
+            let panel = HeldWindow.make(frame, [.borderless])
+            let drive = Drive(panel)
+            let host = NSHostingView(rootView: layer.surface(maximum: frame.size) { _ in }
+                .environment(\.colorScheme, scheme).frame(width: frame.width, height: frame.height))
+            panel.contentView = host
+            defer { layer.dismiss(); panel.contentView = nil; panel.close() }
+            await drive.until("the optional task action") { drive.has("Review task…") }
+            drive.press("Review task…")
+            await drive.until("the actual confirmation") { drive.has("Assign in Tasks") }
+            let approved = try XCTUnwrap(review.assignment)
+            XCTAssertTrue(approved.brief.contains(review.proposedText))
+            XCTAssertFalse(approved.brief.contains("withheld"))
+            let look = scheme == .dark ? "dark" : "light"
+            await drive.settle(200)
+            drive.picture("mac-review-task-\(look)", of: host)
+            drive.key("\r", code: 36)
+            await drive.settle(40)
+            let before = await ledger.submissions
+            XCTAssertTrue(before.isEmpty)
+            drive.press("Assign in Tasks")
+            await drive.until("the actual task receipt") { drive.has("Open in Tasks") }
+            let after = await ledger.submissions
+            XCTAssertEqual(after, [approved])
+            XCTAssertTrue(source.items().isEmpty)
+            XCTAssertNil(review.assignment)
+            XCTAssertEqual(review.receipt?.id, "root-tasks/i6")
+            XCTAssertTrue(panel.asked.isEmpty)
+        }
+    }
+
+    func testStaleWindowAndWithdrawnConfirmationBothStopBeforeTasks() async throws {
+        for closing in [false, true] {
+            let ledger = Ledger()
+            let (layer, _) = try await start { content in
+                content.inspectSnapshot = { try await ledger.inspect($0) }
+                content.snapshotTask = { try await ledger.apply($0) }
+            }
+            defer { layer.dismiss() }
+            layer.stage(WindowSnapshot(source: window))
+            let review = try XCTUnwrap(layer.handoff)
+            try await until { layer.canSubmit }
+            layer.submit()
+            try await until { review.answer != nil }
+            review.reviewTask(layer)
+            try await until { review.assignment != nil }
+            if closing { layer.dismiss() }
+            else { layer.windowContext.read = { _ in .protected } }
+            review.confirmTask(layer)
+            try await until { !review.verifying }
+            let writes = await ledger.submissions
+            XCTAssertTrue(writes.isEmpty)
+            XCTAssertNil(review.assignment)
+            XCTAssertNil(layer.snapshot)
         }
     }
 }

@@ -12,10 +12,26 @@ struct DesktopHandoffView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if layer.snapshot == nil { localSource }
-            if let answer = review.answer { result(answer) }
-            disclosure
-            if review.expanded { evidence }
+            if let receipt = review.receipt {
+                taskStatus(receipt)
+            } else if let task = review.assignment {
+                confirm(task)
+            } else {
+                if review.resource != nil || review.paste != nil { localSource }
+                if let answer = review.answer { result(answer) }
+                if let question = review.question {
+                    HStack(alignment: .top, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Replying to").desktopType(13, .semibold)
+                            detail(question)
+                        }
+                        DesktopTool(label: "Remove question", icon: "x", side: 28, size: 14, action: review.cancelWork)
+                    }
+                }
+                disclosure
+                if review.expanded { evidence }
+                existingTasks
+            }
             if let failure = review.failure {
                 HStack {
                     detail(failure)
@@ -26,7 +42,7 @@ struct DesktopHandoffView: View {
             } else if let notice = review.notice {
                 detail(notice)
             }
-            if review.answer == nil { destination }
+            if review.answer == nil && review.receipt == nil { destination }
         }
         .padding(.horizontal, 20).padding(.top, 14)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: review.expanded)
@@ -42,8 +58,7 @@ struct DesktopHandoffView: View {
                     .desktopType(13, color: DesktopStyle.dim).lineLimit(2)
             }.desktopStretch()
             DesktopTool(label: "Remove source", icon: "x", side: 28, size: 14) {
-                layer.cancelCapture(clear: true)
-                layer.focusRequest += 1
+                layer.withoutWindow(recent: false)
             }
         }
     }
@@ -68,9 +83,13 @@ struct DesktopHandoffView: View {
                 if !review.candidates.isEmpty {
                     DesktopButton("Clear related activity", action: review.invalidate)
                 } else if review.options != nil, !layer.windowContext.pending {
-                    DesktopButton("Find related activity", .secondary) { review.findContext(layer) }
-                        .help("Look for matches in this conversation and permitted workspace sources. You choose which matches to include.")
-                        .accessibilityHint(Text("Search terms · \(review.query(layer))"))
+                    if !review.query(layer).isEmpty {
+                        DesktopButton("Find related activity", .secondary) { review.findContext(layer) }
+                            .help("Search this conversation and permitted workspace sources for “\(review.query(layer))”. Choose what to include.")
+                            .accessibilityHint(Text("Search terms · \(review.query(layer))"))
+                    }
+                    DesktopButton("Recent work") { layer.withoutWindow(recent: true) }
+                        .help("Discard this capture and show your recent workspace actions and open assignments instead.")
                 }
             }
             Spacer(minLength: 0)
@@ -89,9 +108,14 @@ struct DesktopHandoffView: View {
                 detail("This model can’t view images. Remove the image in Review or use text instead.")
             } else if layer.text.utf8.count > 4_096 {
                 detail("Shorten your request before continuing.")
-            } else if !layer.windowContext.canShare && review.paste == nil && review.resource == nil && !layer.windowContext.pending {
-                detail("No window text selected. Review the window, add a detail, or paste text.")
-                DesktopButton("Paste text", .secondary, action: layer.usePastedContext)
+            } else if review.selected(layer).count > 12 || review.selected(layer).reduce(0, { $0 + $1.text.utf8.count }) > 12_288 {
+                detail("There’s too much to share at once. Uncheck a source to continue.")
+            } else if !layer.windowContext.canShare && review.paste == nil && review.resource == nil &&
+                        review.included.isEmpty && !layer.windowContext.pending {
+                if review.candidates.isEmpty {
+                    detail("Choose recent work, paste text or add a detail to continue.")
+                    DesktopButton("Paste text", .secondary, action: layer.usePastedContext)
+                }
             }
             if !layer.draft.files.isEmpty || layer.draft.answers != nil || layer.draft.liveTopic != nil || !layer.draft.windowContext.isEmpty {
                 detail("Other chat attachments and replies stay in your draft.")
@@ -215,15 +239,20 @@ struct DesktopHandoffView: View {
             }
             if !answer.next.check.isEmpty { detail(answer.next.check) }
             if answer.next.kind == "read" {
-                DesktopButton("Check source again", .secondary) { review.checkSource(layer) }
+                DesktopButton(answer.next.target == review.resource?.observation.id ? "Look up saved version" : "Check source again",
+                              .secondary) { review.checkSource(layer) }
                     .disabled(review.verifying)
+            }
+            if let item = review.watchable(layer) {
+                DesktopButton("Wait for a change · 30s", .secondary) { review.waitForChange(layer) }
+                    .disabled(review.verifying).help(item.label)
             }
             if !answer.next.draft.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Draft for review").desktopType(14, .semibold)
+                        Text("Prepared for you").desktopType(14, .semibold)
                         Spacer()
-                        DesktopButton("Copy draft", .secondary) {
+                        DesktopButton("Copy result", .secondary) {
                             let board = layer.model.pasteboard
                             board.clearContents()
                             board.setString(review.proposedText, forType: .string)
@@ -239,15 +268,82 @@ struct DesktopHandoffView: View {
                         .overlay {
                             TextEditor(text: $review.proposedText)
                                 .font(.system(size: 15)).scrollContentBackground(.hidden)
-                                .accessibilityLabel("Proposed draft")
+                                .accessibilityLabel("Prepared result")
                         }
                         .padding(9)
                         .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 9))
                 }
             }
+            if review.canOfferTask(layer) {
+                DesktopButton("Review task…", .secondary) { review.reviewTask(layer) }
+                    .help("Check whether your assistant can take this on. Review the exact text before saving it in Tasks.")
+                    .disabled(review.verifying)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .desktopStretch()
+    }
+
+    @ViewBuilder private var existingTasks: some View {
+        ForEach(review.taskIDs(layer), id: \.self) { id in
+            let item = review.selected(layer).first { $0.reference == "tl:so.tilo.tasks:" + id }
+            VStack(alignment: .leading, spacing: 4) {
+                detail(item?.label ?? "Task")
+                HStack {
+                    DesktopButton("Open in Tasks", .secondary) { review.openTask(id, in: layer) }
+                    DesktopButton("Check status") { review.checkTask(id, in: layer) }
+                        .help("Read the current status of an assignment you made.")
+                }
+            }.disabled(review.verifying || review.assessing)
+        }
+    }
+
+    private func confirm(_ task: SnapshotAssignment) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Assign to your assistant").desktopType(15, .semibold)
+            detail("Tasks will save the text below for workspace members who have access. Your assistant gets \(SnapshotAssignment.seconds) seconds and no tools. No image or other source is attached.")
+            if layer.windowContext.includesImage || layer.windowContext.recognized {
+                detail("The image reflects the moment you captured it. Check the text against your work before assigning.")
+            }
+            detail("Assistant · " + task.agent)
+            // DesktopRoot scrolls long reviews. Keep the confirmation below
+            // the entire brief, including its final verification step.
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: task.goal).desktopType(15, .semibold)
+                Text(verbatim: task.brief).desktopType(14)
+            }.fixedSize(horizontal: false, vertical: true).textSelection(.enabled).desktopStretch().padding(12)
+                .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 10))
+            HStack {
+                Spacer()
+                DesktopButton("Back") { review.assignment = nil; review.failure = nil }
+                DesktopButton("Assign in Tasks", .primary) { review.confirmTask(layer) }
+            }.disabled(review.verifying)
+        }
+    }
+
+    private func taskStatus(_ task: SnapshotTask) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text(verbatim: task.status).desktopType(15, .semibold)
+            if let detail = task.detail {
+                Text(verbatim: detail).desktopType(14).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let reply = task.reply {
+                TextField(reply == .answer ? "Answer in Tasks" : "What should change?", text: $review.response, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...5).desktopType(14).padding(10)
+                    .background(DesktopStyle.wash, in: RoundedRectangle(cornerRadius: 9))
+                detail("Your reply will be saved on this task and can resume the same assistant.")
+            }
+            HStack {
+                DesktopButton("Open in Tasks", .secondary) { review.openTask(task.id, in: layer) }
+                DesktopButton("Refresh") { review.checkTask(task.id, in: layer) }
+                Spacer()
+                if let reply = task.reply {
+                    DesktopButton(reply == .answer ? "Answer in Tasks" : "Request revision", .primary) { review.replyToTask(layer) }
+                        .disabled(!(1...4_096).contains(review.response.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count))
+                }
+            }
+        }.disabled(review.verifying)
     }
 }
 #endif
