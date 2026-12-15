@@ -931,7 +931,7 @@ tilo_test_env::scenario! {
 fn a_view_declared_key_shows_as_the_buttons_shortcut_hint() {
     use super::component::ButtonProps;
     use tilo_ui_base::component::Described;
-    let button = Button::from_props(
+    let mut button = Button::from_props(
         "go",
         ButtonProps {
             label: "Run".into(),
@@ -944,6 +944,19 @@ fn a_view_declared_key_shows_as_the_buttons_shortcut_hint() {
         Some(tilo_ui_base::platform::Shortcut::from("Ctrl+Enter")),
         "the prop the view set is the hint the face draws"
     );
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    let mut text = TextRenderer::new();
+    button.set_interaction_environment(InteractionEnvironment::TOUCH);
+    let touch = button.intrinsic_width(&mut text);
+    assert_eq!(
+        button.declared_key(),
+        Some(tilo_ui_base::platform::Shortcut::from("Ctrl+Enter"))
+    );
+    let mut plain = Button::new("go", "Run");
+    plain.set_interaction_environment(InteractionEnvironment::TOUCH);
+    assert_eq!(touch, plain.intrinsic_width(&mut text));
+    button.set_interaction_environment(InteractionEnvironment::POINTER);
+    assert!(button.intrinsic_width(&mut text) > touch);
     let none = Button::from_props(
         "go",
         ButtonProps {

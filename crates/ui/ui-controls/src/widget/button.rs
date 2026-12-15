@@ -2289,7 +2289,12 @@ impl Button {
     fn content(&self) -> (String, Option<String>) {
         (
             localized_label(&self.label),
-            self.shortcut.as_ref().map(shortcut_text),
+            // Touch controls keep their space for the label. The declared
+            // key still works, including on a phone with an attached keyboard.
+            self.shortcut
+                .as_ref()
+                .filter(|_| self.interaction.supports_hover())
+                .map(shortcut_text),
         )
     }
 
