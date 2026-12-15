@@ -2088,7 +2088,7 @@ check = "os-raspberry-pi-boot"
 [[unrequired]]
 suite = "os/dev/test-installer-cycle.sh"
 reason = "boots VMs (KVM) from a built installer image"
-check = "installer-cycle-x86_64"
+check = "installer-cycle-{arch}"
 
 [[unrequired]]
 suite = "os/tests/native_atspi_smoke.sh"

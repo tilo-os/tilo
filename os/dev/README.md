@@ -246,6 +246,21 @@ runs the graphical installer (`installer/`, binary `tilo-installer`) under `cage
 and **self-installs the booted image** onto a target disk — offline, no network
 pull.
 
+Choose the smallest check that exercises the change. Replace `aarch64` with
+`x86_64` for an Intel or AMD guest. Each check runs on a native KVM worker.
+
+| What changed | Command | What runs |
+| --- | --- | --- |
+| VM host, tools or profile overlay | `t test medium/preflight-aarch64` | Check the worker and fixtures without building the OS |
+| Installer, encryption or first login | `t test installer-cycle-aarch64` | Install the development image onto an empty virtual disk, cold boot, unlock and check the desktop |
+| Distribution disk or partition handling | `t test medium/cycle-aarch64` | Exercise erase, prepared alongside and guided alongside on the release medium |
+
+The single install reuses the development OS build without release LTO.
+For screenshots and logs from that exact run, use
+`t outputs --run RUN_ID installer-cycle-aarch64` and look under
+`target/installer-cycle/aarch64/`. The development disk is unsigned.
+Release qualification still requires both architectures and all three modes.
+
 For Windows ARM64 development, `t test dev-installer-medium-aarch64` builds the
 ARM64 installer medium from the OS image of the same commit, and `t outputs
 dev-installer-medium-aarch64` writes it out; it does not rebuild or sign the OS.

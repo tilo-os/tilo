@@ -6992,22 +6992,23 @@ on = ["dispatch"]
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
-# The complete graphical installation cycle on this tree's installer medium: the live installer
+# One erase install for iteration without release LTO. medium/cycle also tests both
+# alongside paths on the distribution disk. The live installer is
 # driven only through the actions its own console publishes, the encrypted target opened by the
 # passphrase after a cold power cycle, and the installed desktop's first login read off the
 # framebuffer (os/dev/test-installer-cycle.sh).
 [[check]]
-name = "installer-cycle-x86_64"
-run = "bash tools/ci/installer-cycle-host.sh env TILO_VM_DISPLAY=2d TILO_ACCEL=kvm TILO_DISTROBOX= TILO_MEM=8192 TILO_VM_CYCLE=installer-cycle TILO_BOOT_WAIT_SECS=1800 TILO_INSTALLER_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/test-installer-cycle.sh /target/publish/dev-installer-medium/x86_64/disk.qcow2 --graphics software --out /target/installer-cycle"
-needs = ["dev-installer-medium-x86_64", "tilo-vm-tool-x86_64", "installer-cycle-tools-x86_64"]
-image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+name = "installer-cycle-{arch}"
+run = "bash tools/ci/installer-cycle-host.sh env TILO_VM_DISPLAY=2d TILO_ACCEL=kvm TILO_DISTROBOX= TILO_MEM=6144 TILO_QEMU_START_SECS=600 TILO_VM_CYCLE=installer-cycle TILO_BOOT_WAIT_SECS=1800 TILO_INSTALLER_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/test-installer-cycle.sh /target/publish/dev-installer-medium/{arch}/disk.qcow2 --graphics software --out /target/installer-cycle/{arch}"
+needs = ["dev-installer-medium-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
-requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
-outputs = ["/target/installer-cycle/**"]
+outputs = ["/target/installer-cycle/{arch}/**"]
 # A failed run keeps what the guest and its installer said: the serial tail
 # before the install begins and the installer's console state.
-evidence = ["/target/installer-cycle/**"]
+evidence = ["/target/installer-cycle/{arch}/**"]
 cache = false
 git = true
 timeout_secs = 10800
@@ -7016,6 +7017,8 @@ timeout_secs = 10800
 heavy = true
 default = false
 on = ["dispatch"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
 
 # Fetch and verify only the reviewed OS release. Keep registry redirects and
 # transparency log access out of the disk builder. No credentials are needed.
