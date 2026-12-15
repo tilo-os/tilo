@@ -378,9 +378,24 @@ pub fn honourable(
             now,
         )?),
         Offer::Withdrawn => Err(JoinError::new(WITHDRAWN)),
-        Offer::Redeemed => Err(JoinError::new(REDEEMED)),
+        // The code says what the words do: the invitation was redeemed before, so the device
+        // asking may be in the workspace already, and proves the membership it committed rather
+        // than reading the invitation as spent.
+        Offer::Redeemed => Err(JoinError::coded(
+            REDEEMED,
+            tilo_workspace_join::JOIN_COMPLETED_REFRESH,
+        )),
         Offer::Unissued => Err(JoinError::new(UNISSUED)),
     }
+}
+
+/// Whether `(code, message)`, as a host answered a join, says the invitation was redeemed
+/// before: the device asking may be in the workspace already, and proves the membership it
+/// committed instead of reading its invitation as spent. A host from before the refresh code
+/// answers the same in words.
+#[must_use]
+pub fn already_redeemed(code: u16, message: &str) -> bool {
+    code == tilo_workspace_join::JOIN_COMPLETED_REFRESH || message == REDEEMED
 }
 
 impl JoinLog {

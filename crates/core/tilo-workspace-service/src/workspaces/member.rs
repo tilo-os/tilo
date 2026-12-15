@@ -1070,6 +1070,37 @@ impl Workspaces {
             .map_err(|error| error.to_string())?
         {
             JoinTransportResponse::Challenge(answer) => answer,
+            JoinTransportResponse::Error { code, message }
+                if crate::join_log::already_redeemed(code, &message) =>
+            {
+                // The host redeemed this invitation for this device before: it is in the
+                // workspace already, so prove the membership the host committed and land in it,
+                // rather than tell the person their invitation is spent.
+                let bootstrap = match self
+                    .prove_own(&device, &address.endpoint_addr, workspace, &[])
+                    .await
+                {
+                    Ok(bootstrap) => bootstrap,
+                    // The device is not in the workspace: its invitation's refusal is the true
+                    // one, unless the host names where the workspace is kept now, which the
+                    // join follows as it does elsewhere.
+                    Err(why) if tilo_workspace_join::kept_elsewhere(&why).is_none() => {
+                        return Err(format!("the workspace's device refused: {message}"));
+                    }
+                    Err(why) => return Err(why),
+                };
+                return self
+                    .land(
+                        &device,
+                        &bootstrap,
+                        &hint,
+                        &address.endpoint_addr,
+                        workspace,
+                        join.grant().invitee_name.as_deref(),
+                        name,
+                    )
+                    .await;
+            }
             JoinTransportResponse::Error { message, .. } => {
                 return Err(format!("the workspace's device refused: {message}"));
             }
@@ -1104,20 +1135,43 @@ impl Workspaces {
         self.keep_own_admission(workspace, &key, &admission)?;
         // Keeping the workspace here signs again, in a turn of its own.
         drop(turn);
+        self.land(
+            &device,
+            &bootstrap,
+            &hint,
+            &address.endpoint_addr,
+            workspace,
+            join.grant().invitee_name.as_deref(),
+            name,
+        )
+        .await
+    }
+
+    /// Land in `workspace`, which the host admitted this device to as `bootstrap`, held from
+    /// `hint` and named `name` among its people: the one asked with, else the one their profile
+    /// keeps, else the one the invitation gave them (`invitee_name`).
+    async fn land(
+        &self,
+        device: &MemberDevice,
+        bootstrap: &JoinBootstrap,
+        hint: &TransportHint,
+        at: &iroh::EndpointAddr,
+        workspace: WorkspaceId,
+        invitee_name: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<WorkspaceId, String> {
         if bootstrap.workspace_id != workspace {
             return Err("the device admitted this to another workspace".into());
         }
-        // The name they go by: the one asked with, else the one their profile keeps, else the one
-        // the invitation gave them.
         let kept = self.kept_person_name(device.cert.user_public_key);
         let name = name
             .or(kept.as_deref())
-            .or_else(|| join.grant().invitee_name.as_deref())
+            .or(invitee_name)
             .map(str::trim)
             .filter(|name| !name.is_empty());
-        let joined = self.keep_joined(&device, &bootstrap, &hint).await;
+        let joined = self.keep_joined(device, bootstrap, hint).await;
         if let Some(name) = name
-            && let Err(why) = self.name_at(&address.endpoint_addr, workspace, name).await
+            && let Err(why) = self.name_at(at, workspace, name).await
         {
             tracing::debug!(%why, "the person is not named in the workspace they joined");
         }

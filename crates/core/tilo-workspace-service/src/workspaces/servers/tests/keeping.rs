@@ -16,8 +16,8 @@ use tilo_user_identity::{DeviceCapabilities, RevocationList, WorkspaceList};
 use super::super::keeping::keep_listed;
 use super::super::{Servers, apply, device_id, read};
 use crate::workspaces::fixtures::{
-    TestGroupKeys, TestHost, device_cert, hosting_device, invitation_by, list_workspace, lists,
-    test_host, test_host_holding, test_host_holding_as_member,
+    TestGroupKeys, TestHost, device_cert, hosting_device, invitation_by, invitation_text,
+    list_workspace, lists, test_host, test_host_holding, test_host_holding_as_member,
 };
 use crate::workspaces::{MemberDevice, Workspaces, person_workspace};
 use tilo_server_protocol::WorkspaceId;
@@ -393,8 +393,16 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
         !lists(phone, &site).await,
         "a workspace this device did not join is not on the person's list"
     );
-    let again = phone.join_member(&invited).await.expect_err("spent");
-    assert!(again.contains("already redeemed"), "{again}");
+    // The invitation was spent on the join above: asking it again lands the device the host
+    // admitted then, rather than telling the person their invitation is refused.
+    phone
+        .join_member(&invited)
+        .await
+        .expect("a spent invitation lands the device it admitted");
+    assert!(
+        phone.state(&joined).await.is_some(),
+        "it holds the workspace the host admitted it to"
+    );
     let invited = invitation_by(&them, &theirs, &their_cert, &joined, 73, &person).await;
     let (revoked, now) = (RevocationList::new(), tilo_clock::unix_now_ns());
     let join =
@@ -411,6 +419,146 @@ async fn a_join_while_the_list_is_still_arriving_keeps_it_and_the_list_names_it_
         .unwrap();
     let refused = phone.join_member(&invited).await.expect_err("taken back");
     assert!(refused.contains("cancelled"), "{refused}");
+}
+
+/// A join the host already admitted, asked again, lands in the workspace. The device that lost
+/// the host's answer, or whose person pastes the same invitation once more, is in the workspace
+/// already: the ask hears that and holds what it is in, rather than a refusal saying the
+/// invitation is spent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_the_host_already_admitted_lands_when_it_is_asked_again() {
+    let devices = desk_and_laptop().await;
+    let workspaces = devices.laptop.workspaces();
+    let state = tempfile::tempdir().unwrap();
+    let them = SigningKey::from_bytes(&[9; 32]);
+    let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
+    let theirs = test_host(state.path(), &their_key, &their_cert).await;
+    let joined = theirs
+        .workspaces()
+        .create("Theirs")
+        .await
+        .unwrap()
+        .workspace;
+    let person = hosting_device().1;
+    let invited = invitation_by(&them, &theirs, &their_cert, &joined, 75, &person).await;
+    workspaces
+        .join_member(&invited)
+        .await
+        .expect("the laptop joins");
+    assert!(
+        workspaces.state(&joined).await.is_some(),
+        "the join answers once it is held"
+    );
+    // The same invitation once more, as a person whose answer never landed asks it: the host
+    // holds this device in the workspace already, so the ask lands there and is no refusal.
+    workspaces
+        .join_member(&invited)
+        .await
+        .expect("a join the host already admitted lands in the workspace");
+    assert!(
+        workspaces.state(&joined).await.is_some(),
+        "the workspace the host admitted this device to is held here"
+    );
+}
+
+/// A join whose answer never landed holds the workspace the host already admitted it to when it
+/// is asked again: the joining side does not hold what the answer was to bring, and the ask
+/// lands by proving the membership the host committed rather than being refused as spent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_whose_answer_was_lost_lands_when_it_is_asked_again() {
+    let devices = desk_and_laptop().await;
+    let workspaces = devices.laptop.workspaces();
+    let state = tempfile::tempdir().unwrap();
+    let them = SigningKey::from_bytes(&[9; 32]);
+    let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
+    let theirs = test_host(state.path(), &their_key, &their_cert).await;
+    let joined = theirs
+        .workspaces()
+        .create("Theirs")
+        .await
+        .unwrap()
+        .workspace;
+    let person = hosting_device().1;
+    let invited = invitation_by(&them, &theirs, &their_cert, &joined, 76, &person).await;
+    workspaces
+        .join_member(&invited)
+        .await
+        .expect("the laptop joins");
+    // The answer never reached this device: it holds none of what it joined.
+    workspaces
+        .release(&joined)
+        .await
+        .expect("the copy the answer was to bring is let go");
+    // Asking again lands in the workspace the host already admitted this device to.
+    workspaces
+        .join_member(&invited)
+        .await
+        .expect("a join whose answer was lost lands when it is asked again");
+    assert!(
+        workspaces.state(&joined).await.is_some(),
+        "the workspace the host admitted this device to is held here"
+    );
+}
+
+/// An invitation one person's device redeemed admits no other person: another person's device
+/// presenting the same invitation after the host spent it is refused, in the invitation's own
+/// words, and holds nothing of the workspace.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_redeemed_invitation_admits_no_other_person() {
+    let devices = desk_and_laptop().await;
+    let laptop = devices.laptop.workspaces();
+    let state = tempfile::tempdir().unwrap();
+    let them = SigningKey::from_bytes(&[9; 32]);
+    let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
+    let theirs = test_host(state.path(), &their_key, &their_cert).await;
+    let joined = theirs
+        .workspaces()
+        .create("Theirs")
+        .await
+        .unwrap()
+        .workspace;
+    let issued = theirs
+        .workspaces()
+        .issue(
+            &joined,
+            &their_cert,
+            tilo_server_protocol::workspaces::IssueInvitationRequest {
+                request_id: [77; 32],
+                role: tilo_workspace_join::Role::Editor,
+                recipient_user_public_key: None,
+                invitee_name: None,
+                expires_at_ns: tilo_clock::unix_now_ns().saturating_add(86_400_000_000_000),
+                inviter_name: None,
+            },
+        )
+        .await
+        .expect("the workspace issues an open invitation");
+    let invited = invitation_text(&issued.signed_invitation);
+    laptop
+        .join_member(&invited)
+        .await
+        .expect("the person's device redeems the open invitation");
+    assert!(laptop.state(&joined).await.is_some(), "it joined");
+    // Another person's device, holding the same invitation the host has spent.
+    let stranger_dir = tempfile::tempdir().unwrap();
+    let stranger_root = SigningKey::from_bytes(&[7; 32]);
+    let (stranger_key, stranger_cert) =
+        device_cert(&stranger_root, "stranger", DeviceCapabilities::member());
+    let stranger_host = test_host(stranger_dir.path(), &stranger_key, &stranger_cert).await;
+    let stranger = stranger_host.workspaces();
+    stranger.set_member_device(Arc::new(MemberDevice {
+        cert: stranger_cert.clone(),
+        signer: Arc::new(stranger_key),
+    }));
+    let refused = stranger
+        .join_member(&invited)
+        .await
+        .expect_err("a spent invitation admits nobody else");
+    assert!(refused.contains("already redeemed"), "{refused}");
+    assert!(
+        stranger.state(&joined).await.is_none(),
+        "nothing of the workspace is held by the stranger"
+    );
 }
 
 /// The person's phone, let in by their laptop's ticket a moment ago: it holds a member copy of

@@ -1230,10 +1230,11 @@ fn a_pasted_invitation_link_joins_its_workspace_and_its_people() {
     wait_until_the_directory_is_done(&mut session);
 }
 
-/// A spent invitation still names a workspace this computer belongs to. Its refusal must
-/// leave the person in the window they were using when they pasted it again.
+/// A spent invitation still names a workspace this computer belongs to. Pasting it again lands
+/// the person in that workspace, where the window they were using stays open: the invitation is
+/// not theirs to hear as refused, because the host admitted this device when it first joined.
 #[test]
-fn a_refused_second_join_keeps_the_workspace_and_its_open_tab() {
+fn a_second_join_of_the_lounge_lands_and_keeps_its_open_tab() {
     let _settled = tilo_ui_base::motion::testing::settled();
     tilo_secrets::keep_in_memory_for_process();
     let mut home = tilo_test_env::TestHome::new().expect("a test home");
@@ -1271,21 +1272,35 @@ fn a_refused_second_join_keeps_the_workspace_and_its_open_tab() {
             && window_in_front(session) == Some(chat)
     });
 
+    let joined_before = said(&session)
+        .iter()
+        .filter(|notice| notice.contains("You joined"))
+        .count();
     open_directory(&mut session);
     paste_link(&mut session, &invitation);
-    wait_until(
-        &mut session,
-        "the site's refusal of the spent invitation",
-        |session| {
-            said(session)
-                .iter()
-                .any(|notice| notice.contains("already redeemed"))
-        },
+    // The host admitted this device when it first joined: the same invitation lands it again,
+    // saying so once more, rather than refusing it as spent.
+    wait_until(&mut session, "the second join lands", |session| {
+        said(session)
+            .iter()
+            .filter(|notice| notice.contains("You joined"))
+            .count()
+            > joined_before
+            && !session
+                .workspace_directory()
+                .expect("the session hosts the workspace directory")
+                .is_open()
+    });
+    assert!(
+        !said(&session)
+            .iter()
+            .any(|notice| notice.contains("already redeemed")),
+        "the invitation is not refused as spent: the host admitted this device already"
     );
     assert_eq!(
         session.workspace_in_front().as_deref(),
         Some(lounge.workspace.as_str()),
-        "the device still holds the lounge and shows it in front"
+        "the device holds the lounge and shows it in front"
     );
     assert_eq!(window_in_front(&session), Some(chat), "the same Chat tab");
 }
