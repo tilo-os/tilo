@@ -1419,7 +1419,7 @@ impl Task {
                 let request_id: [u8; 32] = rand::random();
                 tilo_peer_state::membership::prove(
                     self.config.cert.device_public_key,
-                    |request| ask_join(&link, request),
+                    |request| async { ask_join(&link, request).await.map_err(Into::into) },
                     request_id,
                     workspace_id,
                     &self.config.cert,
@@ -1447,10 +1447,12 @@ impl Task {
             #[cfg(target_arch = "wasm32")]
             tilo_server_client::Carrier::Direct | tilo_server_client::Carrier::Relay => {
                 let _ = served;
-                Err("a page proves its membership only on its host's WebTransport listener".into())
+                Err(tilo_workspace_join::JoinError::device(
+                    "a page proves its membership only on its host's WebTransport listener",
+                ))
             }
         }
-        .map_err(LinkError::Unavailable)?;
+        .map_err(|error| LinkError::Unavailable(error.to_string()))?;
         self.owner
             .install_member(
                 workspace_id,

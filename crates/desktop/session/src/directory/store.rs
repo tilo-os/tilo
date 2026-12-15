@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::Status;
 use crate::invite as sheet;
 use tilo_net::Client;
+use tilo_session_client::EnrollFailure;
 use tilo_startup_metrics::JOIN_FLOW_TARGET;
 use tokio::sync::mpsc;
 
@@ -78,6 +79,8 @@ pub struct Store {
     /// The join whose enrollment into its workspace is on its way, by the
     /// workspace's key, while it is.
     settling: std::cell::RefCell<Option<String>>,
+    /// The settling join's name and start: what its still-reaching report is due for, while it is.
+    report: std::cell::RefCell<Option<(String, std::time::Instant)>>,
     /// Why joining a listing failed, by its key, until it is joined.
     pub(crate) failures: std::cell::RefCell<BTreeMap<String, String>>,
     /// The workspaces joined since the caller last took them, for the shell
@@ -199,9 +202,24 @@ impl Store {
 
     /// The join whose enrollment is on its way, by the workspace it is for, while
     /// it is: the sheet says so until it lands.
-    pub fn expect_enrollment(&self, workspace: &str) {
+    pub fn expect_enrollment(&self, workspace: &str, name: &str) {
+        let name = match name.trim() {
+            "" => self.listed_name(workspace).unwrap_or_default(),
+            name => name.to_owned(),
+        };
+        *self.report.borrow_mut() = Some((name, std::time::Instant::now()));
         *self.settling.borrow_mut() = Some(workspace.to_owned());
         *self.note.borrow_mut() = Some(crate::i18n::t("directory-joining"));
+    }
+
+    /// The settling join's name, when it has waited `after` and its person has not heard of it:
+    /// the report is due now, and once.
+    pub fn take_still_reaching(&self, after: std::time::Duration) -> Option<String> {
+        let mut report = self.report.borrow_mut();
+        let (_, started) = report.as_ref()?;
+        (started.elapsed() >= after)
+            .then(|| report.take())?
+            .map(|(name, _)| name)
     }
 
     /// Whether a join is still being settled.
@@ -212,25 +230,35 @@ impl Store {
     /// What became of the enrollment into the workspace of `key`: the join is
     /// settled, either way.
     ///
-    /// A failure is said where the person pressed, and the row offers to
-    /// join again.
-    pub fn enrolled(&self, key: &str, name: &str, result: &Result<(), String>) {
+    /// A refusal is said where the person pressed, in the workspace's or the invitation's own
+    /// words. A failure of this computer, which refused nothing, is said as what the person can
+    /// do about it. Either way the row offers to join again.
+    pub fn enrolled(&self, key: &str, name: &str, result: &Result<(), EnrollFailure>) {
         if self.settling.borrow().as_deref() != Some(key) {
             return;
         }
         *self.settling.borrow_mut() = None;
-        match result {
-            Ok(()) => *self.note.borrow_mut() = None,
-            Err(reason) => {
-                self.failing(crate::i18n::words(
+        *self.report.borrow_mut() = None;
+        let words = |kind: &str| crate::i18n::words(kind, &[("name", name)]);
+        let (said, line) = match result {
+            Ok(()) => return *self.note.borrow_mut() = None,
+            Err(EnrollFailure::Refused(reason)) => (
+                crate::i18n::words(
                     "directory-join-failed",
                     &[("name", name), ("error", reason)],
-                ));
-                self.failures
-                    .borrow_mut()
-                    .insert(key.to_owned(), reason.clone());
+                ),
+                reason.clone(),
+            ),
+            Err(EnrollFailure::Device(why)) => {
+                tracing::warn!(%why, %name, "a join this computer could not take in");
+                (
+                    words("directory-join-unreachable"),
+                    words("directory-join-unreachable-line"),
+                )
             }
-        }
+        };
+        self.failing(said);
+        self.failures.borrow_mut().insert(key.to_owned(), line);
     }
 
     /// The listing this caller is joining, by its key, while it is.
@@ -488,10 +516,12 @@ async fn read(
 /// or from the caller's own enrollment.
 #[cfg(test)]
 mod tests {
+    use tilo_session_client::EnrollFailure;
+
     #[test]
     fn a_join_on_its_way_is_not_a_failure_to_say() {
         let store = super::Store::default();
-        store.expect_enrollment("1d198715");
+        store.expect_enrollment("1d198715", "Lounge");
         assert!(
             store.take_failures_to_say().is_empty(),
             "the sheet says the join is on its way; the person is not told it failed"
@@ -499,7 +529,9 @@ mod tests {
         store.enrolled(
             "1d198715",
             "Lounge",
-            &Err("the workspace's host refused: invitation was cancelled".into()),
+            &Err(EnrollFailure::Refused(
+                "the workspace's host refused: invitation was cancelled".into(),
+            )),
         );
         assert_eq!(
             store.take_failures_to_say(),
@@ -509,9 +541,65 @@ mod tests {
             ],
             "the refusal is said where the person is, in the host's own words"
         );
+        assert_eq!(
+            store.failures.borrow().get("1d198715").map(String::as_str),
+            Some("the workspace's host refused: invitation was cancelled"),
+            "the row keeps the reason alone, never the whole sentence"
+        );
         assert!(
             store.take_failures_to_say().is_empty(),
             "and it is said once"
+        );
+    }
+
+    /// A join this computer could not take in is said as what the person can check, and its row
+    /// keeps a line short enough to stand after "Didn't join:".
+    #[test]
+    fn a_join_this_computer_could_not_take_in_says_what_to_check() {
+        let store = super::Store::default();
+        store.expect_enrollment("1d198715", "Lounge");
+        store.enrolled(
+            "1d198715",
+            "Lounge",
+            &Err(EnrollFailure::Device(
+                "the link ended before the workspace answered".into(),
+            )),
+        );
+        assert_eq!(
+            store.take_failures_to_say(),
+            [crate::i18n::words(
+                "directory-join-unreachable",
+                &[("name", "Lounge")]
+            )],
+            "the person reads what they can check"
+        );
+        assert_eq!(
+            store.failures.borrow().get("1d198715"),
+            Some(&crate::i18n::words(
+                "directory-join-unreachable-line",
+                &[("name", "Lounge")]
+            )),
+            "the row line says where it did not get to, once"
+        );
+    }
+
+    /// A join this computer's own Tilo lost under it reads as this computer failing, never as
+    /// the workspace refusing.
+    #[test]
+    fn a_join_this_computer_lost_is_said_as_this_computer_failing() {
+        let store = super::Store::default();
+        store.expect_enrollment("1d198715", "Lounge");
+        store.enrolled(
+            "1d198715",
+            "Lounge",
+            &Err(EnrollFailure::Device("the daemon lost the action".into())),
+        );
+        assert_eq!(
+            store.take_failures_to_say(),
+            [crate::i18n::words(
+                "directory-join-unreachable",
+                &[("name", "Lounge")]
+            )]
         );
     }
 }

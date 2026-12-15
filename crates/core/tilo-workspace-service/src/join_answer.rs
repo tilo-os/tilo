@@ -566,7 +566,75 @@ impl WorkspaceJoinService for JoinAnswer {
         remote_endpoint: [u8; 32],
         request: JoinTransportRequest,
     ) -> JoinTransportResponse {
+        #[cfg(test)]
+        self.0.stalling_joins().stall().await;
         self.answer(remote_endpoint, request, tilo_clock::unix_now_ns())
             .await
+    }
+}
+
+/// A test's hold on a host's join answers: a host that never answers is how a join is held at
+/// its wait on the link, while another join and a take-in must not wait with it.
+#[cfg(test)]
+#[derive(Debug)]
+pub struct StallingJoins {
+    /// Whether answers are held from now on.
+    holding: std::sync::atomic::AtomicBool,
+    /// Gives one permit each time an answer is held, so a test waits for the hold itself.
+    reached: tokio::sync::Semaphore,
+    /// Whether held answers go on: a `watch` keeps the latest word, so a hold taken and let go
+    /// between two polls is not missed.
+    released: tokio::sync::watch::Sender<bool>,
+}
+
+#[cfg(test)]
+impl Default for StallingJoins {
+    fn default() -> Self {
+        let (released, _) = tokio::sync::watch::channel(true);
+        Self {
+            holding: std::sync::atomic::AtomicBool::new(false),
+            reached: tokio::sync::Semaphore::new(0),
+            released,
+        }
+    }
+}
+
+#[cfg(test)]
+impl StallingJoins {
+    /// Hold every join answer from here until [`Self::let_go`].
+    pub fn hold(&self) {
+        self.released.send_replace(false);
+        self.holding
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Wait until a join answer is held.
+    pub async fn held(&self) {
+        self.reached
+            .acquire()
+            .await
+            .expect("the permits are never closed")
+            .forget();
+    }
+
+    /// Let every held join answer go, and answer every later one at once.
+    pub fn let_go(&self) {
+        self.holding
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.released.send_replace(true);
+    }
+
+    /// Wait here while answers are held.
+    async fn stall(&self) {
+        if !self.holding.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        self.reached.add_permits(1);
+        let mut open = self.released.subscribe();
+        while !*open.borrow() {
+            if open.changed().await.is_err() {
+                return;
+            }
+        }
     }
 }

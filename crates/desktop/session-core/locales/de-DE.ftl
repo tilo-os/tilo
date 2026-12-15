@@ -843,6 +843,7 @@ session-removed-from-workspace-body = Er ist von diesem Rechner verschwunden.
 session-host-no-longer-admits = Der Host von { $name } lässt dieses Gerät nicht mehr herein
 session-host-no-longer-admits-body = Was darin liegt, bleibt auf diesem Rechner, und du kannst es weiter lesen. Um es von hier zu entfernen, verlasse den Arbeitsbereich.
 session-joined-workspace = Du bist { $name } beigetreten
+session-join-still-reaching = Verbindung zu { $name } wird noch hergestellt. Es öffnet sich, sobald das Gerät, das es aufbewahrt, antwortet.
 session-workspace-list-refused = Deine Arbeitsbereiche konnten nicht geändert werden
 session-workspace-list-refused-moved = Seine Fenster sind jetzt in { $workspace }.
 session-join-failed-title = Arbeitsbereich konnte nicht beigetreten werden

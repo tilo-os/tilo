@@ -37,8 +37,9 @@ use tilo_server_protocol::ended::{DeletionError, Ended, WorkspaceDeletion};
 use tilo_server_protocol::refusal::Refusal;
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_join::{
-    JoinBootstrap, JoinChallengeRequest, JoinCompleteRequest, JoinProof, JoinTransportRequest,
-    JoinTransportResponse, TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1, TransportHint,
+    JoinBootstrap, JoinChallengeRequest, JoinCompleteRequest, JoinError, JoinProof,
+    JoinTransportRequest, JoinTransportResponse, TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1,
+    TransportHint,
 };
 
 use super::actions::NAME;
@@ -102,9 +103,10 @@ pub(super) struct Members {
     /// Held while a copy is taken in: a workspace joined while the session holds what it took
     /// part in before is kept once.
     pub(super) holding: tokio::sync::Mutex<()>,
-    /// Held while this device signs its own way into a workspace, by an invitation or as a
-    /// further device of its person: a join and an entry never both sign for one device at once,
-    /// so it writes its way in once and the second finds it in.
+    /// Held where this device's membership state changes: the reads a join makes before it
+    /// waits, the check for a workspace held already, and the hold itself. It is never held
+    /// across a wait, so a host that never answers holds no other join and no take-in; the
+    /// signing of one workspace's rows is serialized per workspace by its signing turn.
     entering: tokio::sync::Mutex<()>,
     /// The device the copies act as, once the embedder hands it to the
     /// service ([`Workspaces::set_member_device`]): the certificate a login
@@ -969,29 +971,37 @@ impl Workspaces {
     ///
     /// The link names no invitation this device can read, the host a retained link names cannot
     /// be reached, or it answers with anything but the invitation the link names.
-    async fn invitation_bytes(&self, link: &str, device: &MemberDevice) -> Result<Vec<u8>, String> {
-        match invitation_source(link)? {
-            InvitationSource::Text => tilo_workspace_join::invitation_bytes(link),
-            InvitationSource::PageSecret(text) => tilo_workspace_join::invitation_bytes(text),
+    async fn invitation_bytes(
+        &self,
+        link: &str,
+        device: &MemberDevice,
+    ) -> Result<Vec<u8>, JoinError> {
+        match invitation_source(link).map_err(JoinError::new)? {
+            InvitationSource::Text => {
+                Ok(tilo_workspace_join::invitation_bytes(link).map_err(JoinError::new)?)
+            }
+            InvitationSource::PageSecret(text) => {
+                Ok(tilo_workspace_join::invitation_bytes(text).map_err(JoinError::new)?)
+            }
             InvitationSource::Retained(locator) => {
                 let client = WorkspaceJoinClient::new(self.inner.host.endpoint.clone());
                 let signed = client
                     .resolve_invitation(&locator, device.cert.clone())
                     .await
                     .map_err(|error| {
-                        format!(
+                        JoinError::device(format!(
                             "the invitation's host could not be reached, so this link cannot be \
                              opened yet: {error}"
-                        )
+                        ))
                     })?;
                 // Only the invitation the link names is redeemed: the bytes its host answered are
                 // checked against the link before anything in them is used.
                 if !locator.reference.matches(&signed) {
-                    return Err(
+                    return Err(JoinError::new(
                         "the invitation's host answered with a different invitation than \
                                 this link names"
                             .to_owned(),
-                    );
+                    ));
                 }
                 Ok(signed)
             }
@@ -1006,7 +1016,8 @@ impl Workspaces {
     /// The invitation is not for this device, that device refuses or cannot be
     /// reached, or the copy could not be kept.
     pub async fn join_member(&self, invitation: &str) -> Result<WorkspaceId, String> {
-        Box::pin(self.join_member_as(invitation, None)).await
+        let joined = Box::pin(self.join_member_as(invitation, None)).await;
+        joined.map_err(|failure| failure.to_string())
     }
 
     /// [`Self::join_member`], and then name the person `name` among the workspace's people
@@ -1022,22 +1033,26 @@ impl Workspaces {
         &self,
         invitation: &str,
         name: Option<&str>,
-    ) -> Result<WorkspaceId, String> {
+    ) -> Result<WorkspaceId, JoinError> {
         // The join's steps keep the invitation, its routes and every answer it waits on: the box
         // keeps them off the stack of whoever asks, as a server's start keeps its own.
         Box::pin(self.join_member_as_inner(invitation, name)).await
     }
 
     /// [`Self::join_member_as`]'s steps.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one join, from its invitation to the workspace it lands"
+    )]
     async fn join_member_as_inner(
         &self,
         invitation: &str,
         name: Option<&str>,
-    ) -> Result<WorkspaceId, String> {
-        let _one_join = self.inner.member.entering.lock().await;
-        let device = self.member_identity()?;
-        holds_copies(&device.cert)?;
-        let now_ns = tilo_clock::try_unix_now_ns().ok_or("the clock is before the Unix epoch")?;
+    ) -> Result<WorkspaceId, JoinError> {
+        let device = self.member_identity().map_err(JoinError::device)?;
+        holds_copies(&device.cert).map_err(JoinError::new)?;
+        let now_ns = tilo_clock::try_unix_now_ns()
+            .ok_or_else(|| JoinError::device("the clock is before the Unix epoch"))?;
         let signed = self.invitation_bytes(invitation, &device).await?;
         // The invitation's own signature is what is redeemed here, whatever carried it: a link
         // that named the invitation at its host only fetched these bytes.
@@ -1049,15 +1064,15 @@ impl Workspaces {
         )?;
         let workspace = join.grant().workspace_id;
         if workspace.is_nil() {
-            return Err("invitation names no valid workspace".into());
+            return Err(JoinError::new("invitation names no valid workspace"));
         }
-        let (hint, address) = invitation_route(&join)?;
+        let (hint, address) = invitation_route(&join).map_err(JoinError::new)?;
         address
             .validate_invitation(join.grant())
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| JoinError::device(error.to_string()))?;
         let client = WorkspaceJoinClient::new(self.inner.host.endpoint.clone());
         let request_id: [u8; 32] = rand::random();
-        let answer = match client
+        let asked = client
             .request(
                 address.endpoint_addr.clone(),
                 JoinTransportRequest::Challenge(JoinChallengeRequest {
@@ -1067,44 +1082,17 @@ impl Workspaces {
                 }),
             )
             .await
-            .map_err(|error| error.to_string())?
-        {
-            JoinTransportResponse::Challenge(answer) => answer,
-            JoinTransportResponse::Error { code, message }
-                if crate::join_log::already_redeemed(code, &message) =>
-            {
-                // The host redeemed this invitation for this device before: it is in the
-                // workspace already, so prove the membership the host committed and land in it,
-                // rather than tell the person their invitation is spent.
-                let bootstrap = match self
-                    .prove_own(&device, &address.endpoint_addr, workspace, &[])
-                    .await
-                {
-                    Ok(bootstrap) => bootstrap,
-                    // The device is not in the workspace: its invitation's refusal is the true
-                    // one, unless the host names where the workspace is kept now, which the
-                    // join follows as it does elsewhere.
-                    Err(why) if tilo_workspace_join::kept_elsewhere(&why).is_none() => {
-                        return Err(format!("the workspace's device refused: {message}"));
-                    }
-                    Err(why) => return Err(why),
-                };
-                return self
-                    .land(
-                        &device,
-                        &bootstrap,
-                        &hint,
-                        &address.endpoint_addr,
-                        workspace,
-                        join.grant().invitee_name.as_deref(),
-                        name,
-                    )
-                    .await;
-            }
-            JoinTransportResponse::Error { message, .. } => {
-                return Err(format!("the workspace's device refused: {message}"));
-            }
-            _ => return Err("the host answered no enrollment challenge".into()),
+            .map_err(|error| JoinError::device(error.to_string()))?;
+        let Some(answer) = self
+            .challenge_of(
+                (&device, &hint, workspace),
+                &address.endpoint_addr,
+                (&join, name),
+                asked,
+            )
+            .await?
+        else {
+            return Ok(workspace);
         };
         // This device signs its own admission, the invitation its authority:
         // the device that answered carries it to the workspace unchanged. It may be in the
@@ -1120,7 +1108,7 @@ impl Workspaces {
             &tilo_user_identity::RevocationList::new(),
             tilo_clock::unix_now_ns(),
         )?;
-        let admission = tilo_peer_state::own_admission::sign_own_admission(
+        let admission = match tilo_peer_state::own_admission::sign_own_admission(
             &workspace.to_string(),
             (&answer.governance, &self.own_admissions(workspace, &key)),
             &redemption,
@@ -1128,11 +1116,57 @@ impl Workspaces {
             device.signer.as_ref(),
             now,
         )
-        .await?;
-        let proof = tilo_workspace_join::sign_join_proof(answer.challenge, device.signer.as_ref())?;
+        .await
+        {
+            Ok(admission) => admission,
+            // This device signed its way in on this invitation already, under its own earlier
+            // request: a join of it at the same time lands by proving that, not by signing the
+            // invitation a second time.
+            Err(reason) if reason.contains("already redeemed") => {
+                drop(turn);
+                return self
+                    .land_already_redeemed(
+                        &device,
+                        &address.endpoint_addr,
+                        workspace,
+                        &hint,
+                        join.grant().invitee_name.as_deref(),
+                        name,
+                        &reason,
+                    )
+                    .await;
+            }
+            Err(reason) => return Err(JoinError::device(reason)),
+        };
+        let proof = tilo_workspace_join::sign_join_proof(answer.challenge, device.signer.as_ref())
+            .map_err(JoinError::device)?;
         let bootstrap =
-            Self::complete_join(&client, &address.endpoint_addr, proof, admission.clone()).await?;
-        self.keep_own_admission(workspace, &key, &admission)?;
+            match Self::complete_join(&client, &address.endpoint_addr, proof, admission.clone())
+                .await
+            {
+                Ok(bootstrap) => bootstrap,
+                // The host finished this invitation while this device signed: it is in, so the
+                // membership it committed is proved and landed, as a spent invitation's ask is.
+                Err(why) if why.code() == tilo_workspace_join::JOIN_COMPLETED_REFRESH => {
+                    // The admission signed for this answer was never kept, so nothing is
+                    // forgotten; the turn goes before the proof that takes it again.
+                    drop(turn);
+                    return self
+                        .land_already_redeemed(
+                            &device,
+                            &address.endpoint_addr,
+                            workspace,
+                            &hint,
+                            join.grant().invitee_name.as_deref(),
+                            name,
+                            &why.to_string(),
+                        )
+                        .await;
+                }
+                Err(why) => return Err(why),
+            };
+        self.keep_own_admission(workspace, &key, &admission)
+            .map_err(JoinError::device)?;
         // Keeping the workspace here signs again, in a turn of its own.
         drop(turn);
         self.land(
@@ -1147,6 +1181,74 @@ impl Workspaces {
         .await
     }
 
+    /// The host's answer to this device's challenge: the challenge it signs, or nothing when
+    /// the host says it redeemed this invitation for this device already, which is landed here.
+    async fn challenge_of(
+        &self,
+        (device, hint, workspace): (&MemberDevice, &TransportHint, WorkspaceId),
+        at: &iroh::EndpointAddr,
+        (join, name): (&tilo_workspace_join::VerifiedJoin, Option<&str>),
+        answer: JoinTransportResponse,
+    ) -> Result<Option<tilo_workspace_join::JoinChallengeResponse>, JoinError> {
+        match answer {
+            JoinTransportResponse::Challenge(challenge) => Ok(Some(challenge)),
+            JoinTransportResponse::Error { code, message }
+                if crate::join_log::already_redeemed(code, &message) =>
+            {
+                self.land_already_redeemed(
+                    device,
+                    at,
+                    workspace,
+                    hint,
+                    join.grant().invitee_name.as_deref(),
+                    name,
+                    &message,
+                )
+                .await?;
+                Ok(None)
+            }
+            JoinTransportResponse::Error { message, .. } => Err(JoinError::new(format!(
+                "the workspace's device refused: {message}"
+            ))),
+            _ => Err(JoinError::device(
+                "the host answered no enrollment challenge",
+            )),
+        }
+    }
+
+    /// A host answered that it redeemed this invitation for this device before: prove the
+    /// membership the host committed and land in it, rather than tell the person their
+    /// invitation is spent. A device that is not in after all hears its proof's own refusal,
+    /// unless the host says where the workspace is kept now, which the join follows.
+    async fn land_already_redeemed(
+        &self,
+        device: &MemberDevice,
+        at: &iroh::EndpointAddr,
+        workspace: WorkspaceId,
+        hint: &TransportHint,
+        invitee_name: Option<&str>,
+        name: Option<&str>,
+        message: &str,
+    ) -> Result<WorkspaceId, JoinError> {
+        let bootstrap = match self.prove_own(device, at, workspace, &[]).await {
+            Ok(bootstrap) => bootstrap,
+            // A link that failed while proving is this computer's failure, never the spent
+            // invitation; a kept-elsewhere refusal passes on whole; the host's refusal of the
+            // proof is answered with the invitation's own words.
+            Err(why) if why.is_device() => return Err(why),
+            Err(why) if tilo_workspace_join::kept_elsewhere(&why.to_string()).is_some() => {
+                return Err(why);
+            }
+            Err(_) => {
+                return Err(JoinError::new(format!(
+                    "the workspace's device refused: {message}"
+                )));
+            }
+        };
+        self.land(device, &bootstrap, hint, at, workspace, invitee_name, name)
+            .await
+    }
+
     /// Land in `workspace`, which the host admitted this device to as `bootstrap`, held from
     /// `hint` and named `name` among its people: the one asked with, else the one their profile
     /// keeps, else the one the invitation gave them (`invitee_name`).
@@ -1159,9 +1261,11 @@ impl Workspaces {
         workspace: WorkspaceId,
         invitee_name: Option<&str>,
         name: Option<&str>,
-    ) -> Result<WorkspaceId, String> {
+    ) -> Result<WorkspaceId, JoinError> {
         if bootstrap.workspace_id != workspace {
-            return Err("the device admitted this to another workspace".into());
+            return Err(JoinError::new(
+                "the device admitted this to another workspace".to_owned(),
+            ));
         }
         let kept = self.kept_person_name(device.cert.user_public_key);
         let name = name
@@ -1169,7 +1273,10 @@ impl Workspaces {
             .or(invitee_name)
             .map(str::trim)
             .filter(|name| !name.is_empty());
-        let joined = self.keep_joined(device, bootstrap, hint).await;
+        let joined = self
+            .keep_joined(device, bootstrap, hint)
+            .await
+            .map_err(JoinError::device);
         if let Some(name) = name
             && let Err(why) = self.name_at(at, workspace, name).await
         {
@@ -1206,20 +1313,36 @@ impl Workspaces {
         endpoint_addr: &iroh::EndpointAddr,
         proof: JoinProof,
         admission: Vec<Vec<u8>>,
-    ) -> Result<JoinBootstrap, String> {
+    ) -> Result<JoinBootstrap, JoinError> {
         match client
             .request(
                 endpoint_addr.clone(),
                 JoinTransportRequest::Complete(JoinCompleteRequest { proof, admission }),
             )
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(|error| JoinError::device(error.to_string()))?
         {
             JoinTransportResponse::Complete(bootstrap) => Ok(bootstrap),
-            JoinTransportResponse::Error { message, .. } => {
-                Err(format!("the workspace's device refused: {message}"))
+            // The host finished this invitation between this device's challenge and its
+            // completion: the answer names it as already redeemed, which the ask knows how to
+            // land, rather than as a refusal.
+            JoinTransportResponse::Error { code, message }
+                if crate::join_log::already_redeemed(code, &message) =>
+            {
+                // The words say the host finished this invitation meanwhile, whether it
+                // answered the refresh code or a plain refusal: both land the join by the
+                // membership the host committed.
+                Err(JoinError::coded(
+                    crate::join_log::REDEEMED,
+                    tilo_workspace_join::JOIN_COMPLETED_REFRESH,
+                ))
             }
-            _ => Err("the host did not complete the enrollment".into()),
+            JoinTransportResponse::Error { message, .. } => Err(JoinError::new(format!(
+                "the workspace's device refused: {message}"
+            ))),
+            _ => Err(JoinError::device(
+                "the host did not complete the enrollment".to_owned(),
+            )),
         }
     }
 
@@ -1311,13 +1434,15 @@ impl Workspaces {
         workspace: WorkspaceId,
         hint: &TransportHint,
     ) -> Result<WorkspaceId, String> {
-        let _entering = self.inner.member.entering.lock().await;
+        // The proof waits on the device serving the workspace; the gate is taken again where
+        // the copy is held, and not across that wait.
         self.prove_and_hold(workspace, hint).await
     }
 
     /// [`Self::hold_as_member`], unless the workspace is held and synced here as this device
-    /// already: what the person's list or a copied machine asks of this device. A
-    /// join on its way is waited for, and what it admitted is not entered again.
+    /// already: what the person's list or a copied machine asks of this device. A join on its
+    /// way is not waited for; this proves the membership itself, and a workspace a join lands
+    /// first is found held.
     ///
     /// # Errors
     ///
@@ -1327,11 +1452,16 @@ impl Workspaces {
         workspace: WorkspaceId,
         hint: &TransportHint,
     ) -> Result<WorkspaceId, String> {
-        let _entering = self.inner.member.entering.lock().await;
-        if self.member_link_up(workspace) && self.holds_as_this_device(&workspace.to_string()).await
         {
-            return Ok(workspace);
+            let _entering = self.inner.member.entering.lock().await;
+            if self.member_link_up(workspace)
+                && self.holds_as_this_device(&workspace.to_string()).await
+            {
+                return Ok(workspace);
+            }
         }
+        // The proof waits on the device serving the workspace; the gate is taken again where
+        // the copy is held, and a workspace a join landed first is found held there.
         self.prove_and_hold(workspace, hint).await
     }
 
@@ -1362,7 +1492,7 @@ impl Workspaces {
                     .hold_member(&device, &bootstrap, hint, Enrollment::Proven)
                     .await;
             }
-            Err(refused) => refused,
+            Err(refused) => refused.to_string(),
         };
         // A device that let the workspace go names the devices keeping it now: entered at the
         // first of them that answers, one step on and no further.
@@ -1386,10 +1516,23 @@ impl Workspaces {
                         .hold_member(&device, &bootstrap, kept, Enrollment::Proven)
                         .await;
                 }
-                Err(error) => why = error,
+                Err(error) => why = error.to_string(),
             }
         }
         Err(why)
+    }
+
+    /// How many rows this device signed of its own into `workspace` and keeps for its next
+    /// signing: what a test checks after a refused entry leaves none.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn own_admission_rows(&self, workspace: WorkspaceId) -> usize {
+        match self.member_identity() {
+            Ok(device) => self
+                .own_admissions(workspace, &device.cert.device_public_key)
+                .len(),
+            Err(_) => 0,
+        }
     }
 
     /// Keep `list`, `workspace`'s member list as this device's session holds it once it entered
@@ -1414,7 +1557,7 @@ impl Workspaces {
         host: &iroh::EndpointAddr,
         workspace: WorkspaceId,
         held: &[Vec<u8>],
-    ) -> Result<tilo_workspace_join::JoinBootstrap, String> {
+    ) -> Result<tilo_workspace_join::JoinBootstrap, JoinError> {
         let key = device.cert.device_public_key;
         let _turn = tilo_peer_state::own_admission::signing_turn(&workspace.to_string(), key).await;
         let (bootstrap, signed) = tilo_peer_state::owner::enroll::prove_membership(
@@ -1426,7 +1569,8 @@ impl Workspaces {
             (&self.own_admissions(workspace, &key), held),
         )
         .await?;
-        self.keep_own_admission(workspace, &key, &signed)?;
+        self.keep_own_admission(workspace, &key, &signed)
+            .map_err(JoinError::device)?;
         Ok(bootstrap)
     }
 
@@ -1490,6 +1634,10 @@ impl Workspaces {
         hint: &TransportHint,
         enrollment: Enrollment,
     ) -> Result<WorkspaceId, String> {
+        // Holding is the device-wide change a join, a take-in and the list's pass all make, so
+        // it is taken under the gate and re-checks what is held: the waits that led here, the
+        // proof and its answer, ran outside it.
+        let _entering = self.inner.member.entering.lock().await;
         holds_copies(&device.cert)?;
         if self.stopped() {
             return Err(

@@ -91,9 +91,10 @@ pub use tilo_server_protocol::DocumentAnswer;
 pub enum EnrollFailure {
     /// The host, the invitation or the workspace refused: nothing was joined.
     Refused(String),
-    /// This device could not take the workspace in (an isolated Automerge worker crashed,
-    /// overran its deadline or never started). Nothing says the join was refused: the workspace
-    /// stays where the join made it, and the next join attempt proceeds.
+    /// This device could not take the workspace in: its link failed, the host could not be
+    /// reached, the exchange did not complete, or an isolated Automerge worker crashed, overran
+    /// its deadline or never started. Nothing says the join was refused: the workspace stays
+    /// where the join made it, and the next join attempt proceeds.
     Device(String),
 }
 impl EnrollFailure {
@@ -101,6 +102,23 @@ impl EnrollFailure {
     #[must_use]
     pub fn is_device_failure(&self) -> bool {
         matches!(self, Self::Device(_))
+    }
+
+    /// What a daemon answered a join: `None` when it joined the workspace, and the failure its
+    /// answer carries otherwise — its kind, as the daemon named it, and its words.
+    #[must_use]
+    pub fn from_join_answer(answer: &serde_json::Value) -> Option<Self> {
+        let failed = answer.get("failed")?;
+        let why = failed.get("why")?.as_str()?.to_owned();
+        // A code the answer does not name is this computer's own: it lost the join under it.
+        let code = failed.get("code").and_then(serde_json::Value::as_u64);
+        let device =
+            code.is_none_or(|code| code == u64::from(tilo_workspace_join::JOIN_DEVICE_FAILED));
+        Some(if device {
+            Self::Device(why)
+        } else {
+            Self::Refused(why)
+        })
     }
 }
 impl std::fmt::Display for EnrollFailure {
@@ -111,6 +129,7 @@ impl std::fmt::Display for EnrollFailure {
     }
 }
 impl std::error::Error for EnrollFailure {}
+
 impl From<String> for EnrollFailure {
     fn from(reason: String) -> Self {
         Self::Refused(reason)
@@ -118,7 +137,7 @@ impl From<String> for EnrollFailure {
 }
 impl From<&str> for EnrollFailure {
     fn from(reason: &str) -> Self {
-        Self::Refused(reason.into())
+        Self::Refused(reason.to_owned())
     }
 }
 impl From<tilo_peer_state::owner::InstallError> for EnrollFailure {
@@ -137,4 +156,46 @@ pub struct Enrolled {
     pub workspace_id: tilo_desktop_model::WorkspaceId,
     /// `Ok` once this device holds the workspace and takes part in it.
     pub result: Result<(), EnrollFailure>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::EnrollFailure;
+
+    /// A join's answer says which way it went, and when it gave nothing, which kind of failure
+    /// it was: the daemon names it, so the session never sorts error strings.
+    #[test]
+    fn a_joins_answer_names_the_failure_kind_it_carries() {
+        let joined = serde_json::json!("2f2a1c1e-6c55-4a3f-9a6c-3a5c1b1f2a3b");
+        assert_eq!(EnrollFailure::from_join_answer(&joined), None);
+
+        let refused = serde_json::json!({
+            "failed": { "code": 403, "why": "invitation was already redeemed" }
+        });
+        assert_eq!(
+            EnrollFailure::from_join_answer(&refused),
+            Some(EnrollFailure::Refused(
+                "invitation was already redeemed".to_owned()
+            ))
+        );
+
+        let device = serde_json::json!({
+            "failed": { "code": 503, "why": "the link ended before the workspace answered" }
+        });
+        assert_eq!(
+            EnrollFailure::from_join_answer(&device),
+            Some(EnrollFailure::Device(
+                "the link ended before the workspace answered".to_owned()
+            ))
+        );
+
+        // The daemon answered for its own action but named no kind: it lost the join under it,
+        // which is this computer failing, never the workspace refusing.
+        let lost = serde_json::json!({ "failed": { "why": "the daemon lost the action" } });
+        assert!(
+            EnrollFailure::from_join_answer(&lost)
+                .expect("a failure")
+                .is_device_failure()
+        );
+    }
 }

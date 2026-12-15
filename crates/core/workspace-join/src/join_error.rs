@@ -57,6 +57,19 @@ impl JoinError {
         }
     }
 
+    /// This computer failing to take the workspace in — its link failed, the host was not
+    /// reached, or the exchange did not complete — which the workspace never refused.
+    pub fn device(message: impl Into<String>) -> Self {
+        Self::coded(message, crate::JOIN_DEVICE_FAILED)
+    }
+
+    /// Whether this computer failed to take the workspace in, rather than the workspace or the
+    /// invitation refusing.
+    #[must_use]
+    pub const fn is_device(&self) -> bool {
+        self.code == crate::JOIN_DEVICE_FAILED
+    }
+
     /// The code a workspace join answer carries for this refusal.
     #[must_use]
     pub const fn code(&self) -> u16 {
@@ -74,7 +87,9 @@ impl std::error::Error for JoinError {}
 
 impl From<String> for JoinError {
     fn from(message: String) -> Self {
-        Self::new(message)
+        // Untyped words say nothing about who failed: they are this computer's, never a
+        // refusal the workspace made, which is always named as one.
+        Self::device(message)
     }
 }
 

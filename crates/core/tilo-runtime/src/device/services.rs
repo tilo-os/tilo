@@ -6501,6 +6501,7 @@ impl tilo_api::session::Here for Daemon {
             )
             .await
             .map(|workspace| workspace.to_string())
+            .map_err(|failure| failure.to_string())
         })
     }
 
@@ -6522,6 +6523,7 @@ impl tilo_api::session::Here for Daemon {
             )
             .await
             .map(|workspace| workspace.to_string())
+            .map_err(|failure| failure.to_string())
         })
     }
 

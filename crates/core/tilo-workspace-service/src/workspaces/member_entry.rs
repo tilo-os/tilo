@@ -9,7 +9,7 @@ use std::time::Duration;
 use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::entering::{Entered, Entering, Through};
 use tilo_server_protocol::web::PageHost;
-use tilo_workspace_join::TransportHint;
+use tilo_workspace_join::{JoinError, TransportHint};
 
 use super::holds_copies;
 use crate::workspaces::Workspaces;
@@ -32,7 +32,7 @@ impl Workspaces {
         workspace: WorkspaceId,
         host: &PageHost,
         name: Option<&str>,
-    ) -> Result<WorkspaceId, String> {
+    ) -> Result<WorkspaceId, JoinError> {
         Box::pin(self.join_entry_inner(workspace, host, name)).await
     }
 
@@ -42,21 +42,26 @@ impl Workspaces {
         workspace: WorkspaceId,
         host: &PageHost,
         name: Option<&str>,
-    ) -> Result<WorkspaceId, String> {
-        let _one_join = self.inner.member.entering.lock().await;
-        let device = self.member_identity()?;
-        holds_copies(&device.cert)?;
-        if workspace.is_nil() {
-            return Err("the entry names no workspace".into());
-        }
-        if self.member_link_up(workspace) && self.holds_as_this_device(&workspace.to_string()).await
+    ) -> Result<WorkspaceId, JoinError> {
+        // What the entry needs here, under the device's gate and released before any wait: a
+        // host that never answers holds no other join and no take-in.
         {
-            return Ok(workspace);
+            let _one_join = self.inner.member.entering.lock().await;
+            if self.member_link_up(workspace)
+                && self.holds_as_this_device(&workspace.to_string()).await
+            {
+                return Ok(workspace);
+            }
+        }
+        let device = self.member_identity().map_err(JoinError::device)?;
+        holds_copies(&device.cert).map_err(JoinError::new)?;
+        if workspace.is_nil() {
+            return Err(JoinError::new("the entry names no workspace"));
         }
         let address = host
             .address
             .as_ref()
-            .ok_or("the entry's host names nowhere it is reached")?;
+            .ok_or_else(|| JoinError::new("the entry's host names nowhere it is reached"))?;
         let remote = Arc::new(self.action_service().remote(
             &self.inner.host.endpoint,
             &address.endpoint_addr,
@@ -98,45 +103,75 @@ impl Workspaces {
                     (governance, list_at),
                     &list,
                 )
-                .await?;
+                .await
+                .map_err(JoinError::device)?;
             let (answered, admission) = self
                 .sign_and_ask(&remote, &device, &entering, (workspace, &list), through)
                 .await?;
             entered = answered;
             if matches!(entered, Entered::Admitted { .. }) {
                 list = if taken {
-                    tilo_peer_state::member_list_since::with_own(&list, &admission)?
+                    tilo_peer_state::member_list_since::with_own(&list, &admission)
+                        .map_err(JoinError::device)?
                 } else {
                     Vec::new()
                 };
             }
         }
+        self.land_entry(&device, (workspace, entered, list), host, name)
+            .await
+    }
+
+    /// The entry admitted this device as `entered`: take the address its host gave, prove the
+    /// membership at the device serving the workspace, and keep the copy here.
+    async fn land_entry(
+        &self,
+        device: &super::MemberDevice,
+        (workspace, entered, list): (WorkspaceId, Entered, Vec<Vec<u8>>),
+        host: &PageHost,
+        name: Option<&str>,
+    ) -> Result<WorkspaceId, JoinError> {
         let hint = match entered {
             Entered::Admitted {
                 host: Some(hint), ..
             } => hint,
             Entered::Admitted { host: None, .. } => {
-                return Err("the workspace's host keeps no address to take it in from".into());
+                return Err(JoinError::new(
+                    "the workspace's host keeps no address to take it in from",
+                ));
             }
-            Entered::Refused(refusal) => return Err(refusal.reason().to_owned()),
+            // The entry's own refusal, in its words, coded as a refusal: never this computer
+            // failing to reach the host.
+            Entered::Refused(refusal) => return Err(JoinError::new(refusal.reason().to_owned())),
             Entered::Sign { .. } => {
-                return Err(tilo_server_protocol::entering::KEPT_CHANGING.into());
+                // The entry's list moved while this device signed it: transient, not a
+                // refusal. Joining again helps.
+                return Err(JoinError::device(
+                    tilo_server_protocol::entering::KEPT_CHANGING,
+                ));
             }
         };
         let hint: TransportHint = postcard::from_bytes(&hint).map_err(|error| {
-            format!("the host's address for the workspace does not read: {error}")
+            JoinError::device(format!(
+                "the host's address for the workspace does not read: {error}"
+            ))
         })?;
         if hint.host.device_public_key != host.server_cert.device_public_key {
-            return Err("the workspace is kept by another host than its entry names".into());
+            return Err(JoinError::new(
+                "the workspace is kept by another host than its entry names",
+            ));
         }
         let (served, _) = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::authenticate_transport_hint(&hint)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| JoinError::device(error.to_string()))?;
         let bootstrap = self
-            .prove_own(&device, &served.endpoint_addr, workspace, &list)
+            .prove_own(device, &served.endpoint_addr, workspace, &list)
             .await?;
-        let joined = self.keep_joined(&device, &bootstrap, &hint).await;
+        let joined = self
+            .keep_joined(device, &bootstrap, &hint)
+            .await
+            .map_err(JoinError::device);
         if joined.is_ok() {
-            self.name_entered((&served.endpoint_addr, workspace), &device, name)
+            self.name_entered((&served.endpoint_addr, workspace), device, name)
                 .await;
         }
         joined
@@ -215,7 +250,7 @@ impl Workspaces {
         entering: &Entering,
         (workspace, governance): (WorkspaceId, &[Vec<u8>]),
         through: Through,
-    ) -> Result<(Entered, Vec<Vec<u8>>), String> {
+    ) -> Result<(Entered, Vec<Vec<u8>>), JoinError> {
         let invitation = match &through {
             Through::Invitation { invitation, .. } => Some(invitation.as_slice()),
             Through::Entry => None,
@@ -236,12 +271,19 @@ impl Workspaces {
             tilo_clock::wall(),
         )
         .await
-        .map_err(|reason| format!("this device could not sign its own admission: {reason}"))?;
+        .map_err(|reason| {
+            JoinError::device(format!(
+                "this device could not sign its own admission: {reason}"
+            ))
+        })?;
         // Kept before it leaves: a hand-over of the workspace that reaches this device before
         // the host's answer signs on top of it.
         self.keep_own_admission(workspace, &key, &admission)
-            .map_err(|reason| format!("this device could not keep its own admission: {reason}"))?;
-        drop(turn);
+            .map_err(|reason| {
+                JoinError::device(format!(
+                    "this device could not keep its own admission: {reason}"
+                ))
+            })?;
         let signed = Entering {
             through,
             admission,
@@ -249,10 +291,13 @@ impl Workspaces {
         };
         let answered = ask(remote, &device.cert, &signed).await;
         // A refused row leaves nothing of it in the workspace, so the next try signs its first
-        // change again rather than one every copy would refuse.
+        // change again rather than one every copy would refuse. The turn is held until the row
+        // is kept or forgotten: no other signer of this workspace may build on a row this
+        // entry is about to drop.
         if !matches!(answered, Ok(Entered::Admitted { .. })) {
             self.forget_own_admission(workspace, &key);
         }
+        drop(turn);
         Ok((answered?, signed.admission))
     }
 }
@@ -262,22 +307,38 @@ async fn ask(
     remote: &Arc<tilo_peer_state::actions::RemoteDevice>,
     cert: &tilo_user_identity::DeviceCert,
     entering: &Entering,
-) -> Result<Entered, String> {
+) -> Result<Entered, JoinError> {
     let request = tilo_server_protocol::workspaces::entry_invoke(
         entering,
         cert,
         tilo_actions::InvocationId::new(),
-    )?;
+    )
+    .map_err(JoinError::device)?;
     match Arc::clone(remote)
         .invoke_until_settled(request, ENTRY_ANSWER_WITHIN)
         .await
     {
         Some(Ok(tilo_actions::InvocationUpdate::Succeeded { output, .. })) => {
             tilo_server_protocol::workspaces::entered_reply(&output.value.unwrap_or_default())
+                .map_err(JoinError::device)
         }
-        Some(Ok(tilo_actions::InvocationUpdate::Failed { error, .. })) => Err(error.message),
-        Some(Ok(_)) => Err("the workspace's host did not answer the entry in time".into()),
-        Some(Err(error)) => Err(error.to_string()),
-        None => Err("the workspace's host is not reached".into()),
+        // The entry's provider refused this device, or does not offer the entry to it: the
+        // person hears the entry's reason, never to check their connection.
+        Some(Err(error @ tilo_actions::remote::ActionCallError::Refused { .. })) => {
+            Err(JoinError::new(format!(
+                "the workspace's entry refused this device: {error}"
+            )))
+        }
+        Some(Err(tilo_actions::remote::ActionCallError::NotPermitted)) => Err(JoinError::new(
+            "the workspace's entry does not admit this device",
+        )),
+        Some(Ok(tilo_actions::InvocationUpdate::Failed { error, .. })) => {
+            Err(JoinError::device(error.message))
+        }
+        Some(Ok(_)) => Err(JoinError::device(
+            "the workspace's host did not answer the entry in time",
+        )),
+        Some(Err(error)) => Err(JoinError::device(error.to_string())),
+        None => Err(JoinError::device("the workspace's host is not reached")),
     }
 }

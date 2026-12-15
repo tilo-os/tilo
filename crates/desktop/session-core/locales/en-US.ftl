@@ -809,6 +809,7 @@ session-removed-from-workspace-body = It is gone from this computer.
 session-host-no-longer-admits = { $name }’s host no longer lets this device in
 session-host-no-longer-admits-body = What’s in it stays on this computer, and you can still read it. To remove it from here, leave the workspace.
 session-joined-workspace = You joined { $name }
+session-join-still-reaching = Still trying to reach { $name }. It opens when the device that keeps it answers.
 session-workspace-list-refused = Couldn't change your workspaces
 session-workspace-list-refused-moved = Its windows are now in { $workspace }.
 session-join-failed-title = Couldn't join the workspace

@@ -515,10 +515,16 @@ impl Refusal {
         }
     }
 
-    /// Why joining failed: a host that answered no did not let it in; anything else is read
+    /// Why joining failed: a host that answered no did not let it in; a host that could not be
+    /// reached for the copy refused nothing and is said to be unreached; anything else is read
     /// from the error as entering's is.
     fn joining(error: tilo_server_client::CertifyError) -> Self {
         match error {
+            // The host that keeps the workspace could not be reached for the copy: the device
+            // keeping it is unreached, and refused nothing.
+            tilo_server_client::CertifyError::Transport(
+                tilo_server_client::LinkError::Unavailable(_),
+            ) => Self::Unreached,
             tilo_server_client::CertifyError::Denied(_) => Self::NotLetIn,
             other => Self::entering(&other.into()),
         }
@@ -980,6 +986,19 @@ mod tests {
         let phone = unreached.worded(DeviceKind::Phone);
         assert_eq!(phone.title, "Can’t reach your workspace");
         assert!(!phone.words.contains("os error"), "{}", phone.words);
+
+        // A host that could not be reached for the copy of a workspace is unreached, not a
+        // workspace that refused the device.
+        let away = Refusal::joining(tilo_server_client::CertifyError::Transport(
+            tilo_server_client::LinkError::Unavailable(
+                "The workspace could not be reached at the host that keeps it".to_owned(),
+            ),
+        ));
+        assert_eq!(away, Refusal::Unreached);
+        let not_let_in = Refusal::joining(tilo_server_client::CertifyError::Denied(
+            "not in".to_owned(),
+        ));
+        assert_eq!(not_let_in, Refusal::NotLetIn);
     }
 
     /// A list write that failed leaves the list unwritten, and the next look writes it: the person's

@@ -1154,23 +1154,35 @@ pub(super) async fn listed(
                 serde_json::from_value(host).map_err(|error| {
                     format!("`host` is not a host as a directory publishes one: {error}")
                 })?;
-            let joined = Box::pin(workspaces.copies().join_entry(
+            match Box::pin(workspaces.copies().join_entry(
                 workspace,
                 &host,
                 super::services::person_name().as_deref(),
             ))
-            .await?;
-            Ok(Value::String(joined.to_string()))
+            .await
+            {
+                Ok(joined) => Ok(Value::String(joined.to_string())),
+                // The entry's refusal, or this computer failing to reach the host: the session
+                // reads which by the code, as it does for an invitation's join.
+                Err(failure) => Ok(serde_json::json!({
+                    "failed": { "code": failure.code(), "why": failure.to_string() }
+                })),
+            }
         }
-        JOIN => Ok(Value::String(
-            Box::pin(
-                workspaces
-                    .copies()
-                    .join_member_as(text("invite")?, super::services::person_name().as_deref()),
-            )
-            .await?
-            .to_string(),
-        )),
+        JOIN => match Box::pin(
+            workspaces
+                .copies()
+                .join_member_as(text("invite")?, super::services::person_name().as_deref()),
+        )
+        .await
+        {
+            Ok(workspace) => Ok(Value::String(workspace.to_string())),
+            // The join gave no workspace: which way, and why, as the session reads it — never an
+            // action error, which reads as the action failing.
+            Err(failure) => Ok(serde_json::json!({
+                "failed": { "code": failure.code(), "why": failure.to_string() }
+            })),
+        },
         BRANCH => {
             let source = text("workspace")?.to_owned();
             let name = text("name")?.to_owned();

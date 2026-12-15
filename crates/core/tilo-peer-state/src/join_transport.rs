@@ -21,8 +21,20 @@ use tilo_workspace_join::{
     TRANSPORT_IROH_WORKSPACE_HOST_ENDPOINT_ADDR_V1, TransportHint, VerifiedJoin, sign_join_proof,
 };
 
-/// How long one join exchange may take, on either side.
+/// How long a join exchange waits for a slot in the host's join service. A bound on the host's
+/// queue only, never the person's join: an exchange that started runs until the link answers or
+/// ends, and a device waits for its link's own answer or end.
 pub const WORKSPACE_JOIN_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long the peer has to open the join stream and finish its request. These phases hold no
+/// slot; the clock only reclaims the task and its buffers from a peer that keeps its link up
+/// and sends a byte at a time.
+const JOIN_PEER_WITHIN: Duration = Duration::from_secs(10);
+
+/// How long the peer has to take its answer. The answer is committed once the host's work
+/// answers, so this clock only reclaims the task: the slot is given back as soon as the peer
+/// acknowledged the answer, and this is the longest a peer that never does can hold it.
+const JOIN_ANSWER_WITHIN: Duration = Duration::from_secs(60);
 
 /// The unique signed Iroh address that serves this exact workspace and issued the invitation.
 pub(crate) fn invitation_host(
@@ -224,22 +236,21 @@ impl WorkspaceJoinClient {
         }
     }
 
-    /// Send one bounded typed request over a fresh bidirectional stream.
+    /// Send one bounded typed request over a fresh bidirectional stream and wait for its answer
+    /// on the link itself: the frame that comes back is the link coming up, and the connection's
+    /// own end is the link failing. No bound of the exchange decides the outcome; a link that
+    /// stays open and silent is ended by the transport's own idle end, part of the link.
     ///
     /// # Errors
     ///
-    /// Returns `WorkspaceJoinError` if the request cannot be sent or its reply is rejected.
+    /// Returns `WorkspaceJoinError` if the request cannot be sent, its reply is rejected, or the
+    /// link ends before the workspace answers.
     pub async fn request(
         &self,
         address: iroh::EndpointAddr,
         request: JoinTransportRequest,
     ) -> Result<JoinTransportResponse, WorkspaceJoinError> {
-        tokio::time::timeout(
-            WORKSPACE_JOIN_EXCHANGE_TIMEOUT,
-            self.request_inner(address, request),
-        )
-        .await
-        .map_err(|_| WorkspaceJoinError::Timeout)?
+        self.request_inner(address, request).await
     }
 
     async fn request_inner(
@@ -291,6 +302,9 @@ impl WorkspaceJoinClient {
             .map_err(WorkspaceJoinError::Transport)?;
         send.finish()
             .map_err(|error| WorkspaceJoinError::Transport(error.to_string()))?;
+        // The answer is the link coming up: the read fails as a transport failure the moment
+        // the link ends, so a host that closes without answering is a link ending, not a
+        // refusal, and no clock decides the person's join.
         let response = record(&mut recv, MAX_WORKSPACE_JOIN_RESPONSE_BYTES).await?;
         postcard::from_bytes(&response)
             .map_err(|error| WorkspaceJoinError::Decode(error.to_string()))
@@ -438,7 +452,7 @@ fn response_error(response: JoinTransportResponse) -> WorkspaceJoinError {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use server::{WorkspaceJoinProtocol, bounded_accept};
+pub use server::WorkspaceJoinProtocol;
 
 /// The server half: one bounded postcard request and reply per
 /// bidirectional stream, bound to the authenticated remote endpoint.
@@ -451,7 +465,7 @@ mod server {
         WorkspaceJoinService,
     };
 
-    use super::WORKSPACE_JOIN_EXCHANGE_TIMEOUT;
+    use super::{JOIN_ANSWER_WITHIN, JOIN_PEER_WITHIN, WORKSPACE_JOIN_EXCHANGE_TIMEOUT};
 
     const MAX_CONCURRENT_EXCHANGES: usize = 64;
 
@@ -475,45 +489,10 @@ mod server {
 
     impl<S: WorkspaceJoinService> ProtocolHandler for WorkspaceJoinProtocol<S> {
         async fn accept(&self, connection: iroh::endpoint::Connection) -> Result<(), AcceptError> {
-            bounded_accept(
-                &self.exchanges,
-                WORKSPACE_JOIN_EXCHANGE_TIMEOUT,
-                "workspace join exchange",
-                self.exchange(&connection),
-            )
-            .await
+            self.exchange(&connection)
+                .await
+                .map_err(|error| AcceptError::from_err(std::io::Error::other(error.to_string())))
         }
-    }
-
-    /// Run one `what` exchange under a slot of `exchanges` and `timeout`:
-    /// a burst queues for a slot, and only an exchange that cannot get one
-    /// before the timeout fails.
-    pub async fn bounded_accept<E: std::fmt::Display>(
-        exchanges: &Arc<tokio::sync::Semaphore>,
-        timeout: std::time::Duration,
-        what: &str,
-        exchange: impl Future<Output = Result<(), E>>,
-    ) -> Result<(), AcceptError> {
-        let _permit = tokio::time::timeout(timeout, exchanges.clone().acquire_owned())
-            .await
-            .map_err(|_| {
-                AcceptError::from_err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    format!("{what} waited out the queue for a slot"),
-                ))
-            })?
-            .map_err(|_| {
-                AcceptError::from_err(std::io::Error::other(format!("{what} queue closed")))
-            })?;
-        tokio::time::timeout(timeout, exchange)
-            .await
-            .map_err(|_| {
-                AcceptError::from_err(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    format!("{what} timed out"),
-                ))
-            })?
-            .map_err(|error| AcceptError::from_err(std::io::Error::other(error.to_string())))
     }
 
     impl<S: WorkspaceJoinService> WorkspaceJoinProtocol<S> {
@@ -522,14 +501,45 @@ mod server {
             connection: &iroh::endpoint::Connection,
         ) -> Result<(), WorkspaceJoinError> {
             let remote_endpoint = *connection.remote_id().as_bytes();
-            let (mut send, mut recv) = connection
-                .accept_bi()
-                .await
-                .map_err(|error| WorkspaceJoinError::Transport(error.to_string()))?;
-            let bytes = super::record(&mut recv, MAX_WORKSPACE_JOIN_REQUEST_BYTES).await?;
+            // What the peer controls holds no slot: the stream opening, the request, the
+            // answer's flow control and the close. A clock only reclaims the task and its
+            // buffers from a peer that keeps its link up and sends nothing.
+            let (mut send, mut recv) =
+                tokio::time::timeout(JOIN_PEER_WITHIN, connection.accept_bi())
+                    .await
+                    .map_err(|_| {
+                        WorkspaceJoinError::Transport(
+                            "the peer did not open its join stream".into(),
+                        )
+                    })?
+                    .map_err(|error| WorkspaceJoinError::Transport(error.to_string()))?;
+            let bytes = tokio::time::timeout(
+                JOIN_PEER_WITHIN,
+                super::record(&mut recv, MAX_WORKSPACE_JOIN_REQUEST_BYTES),
+            )
+            .await
+            .map_err(|_| {
+                WorkspaceJoinError::Transport("the peer did not finish its join request".into())
+            })??;
             let request = postcard::from_bytes(&bytes)
                 .map_err(|error| WorkspaceJoinError::Decode(error.to_string()))?;
+            // The request is complete: the host's work is what a slot bounds, and no longer.
+            let slot = tokio::time::timeout(
+                WORKSPACE_JOIN_EXCHANGE_TIMEOUT,
+                self.exchanges.clone().acquire_owned(),
+            )
+            .await
+            .map_err(|_| {
+                WorkspaceJoinError::Transport(
+                    "the join exchange waited out the queue for a slot".into(),
+                )
+            })?
+            .map_err(|_| WorkspaceJoinError::Transport("the join service stopped".into()))?;
             let response = self.service.handle(remote_endpoint, request).await;
+            // The host has answered: the slot goes before the answer is written, so a peer
+            // that takes none of it, or reads it slowly, holds no slot. The answer is committed
+            // then, and only devices that proved themselves reach this path.
+            drop(slot);
             let bytes = postcard::to_stdvec(&response)
                 .map_err(|error| WorkspaceJoinError::Encode(error.to_string()))?;
             if bytes.len() > MAX_WORKSPACE_JOIN_RESPONSE_BYTES {
@@ -537,12 +547,31 @@ mod server {
                     "workspace join response exceeds the wire limit".into(),
                 ));
             }
-            crate::frames::write_frame(&mut send, &bytes)
-                .await
-                .map_err(WorkspaceJoinError::Transport)?;
-            send.finish()
-                .map_err(|error| WorkspaceJoinError::Transport(error.to_string()))?;
-            connection.closed().await;
+            // The answer is handed over outside any slot: the clock here only reclaims the
+            // task and the buffer from a peer that never takes it.
+            let answered = tokio::time::timeout(JOIN_ANSWER_WITHIN, async {
+                crate::frames::write_frame(&mut send, &bytes)
+                    .await
+                    .map_err(WorkspaceJoinError::Transport)?;
+                send.finish()
+                    .map_err(|error| WorkspaceJoinError::Transport(error.to_string()))?;
+                // The peer acknowledged the answer, or stopped: either ends this task.
+                if let Err(stopped) = send.stopped().await {
+                    tracing::warn!(%stopped, "the peer stopped taking its answer");
+                }
+                Ok::<(), WorkspaceJoinError>(())
+            })
+            .await;
+            match answered {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => return Err(error),
+                Err(elapsed) => {
+                    tracing::warn!(
+                        ?elapsed,
+                        "the peer did not take its answer; the host lets the exchange go"
+                    );
+                }
+            }
             Ok(())
         }
     }
@@ -622,6 +651,315 @@ mod tests {
             &[(*client_endpoint.id().as_bytes(), request)]
         );
 
+        router.shutdown().await.unwrap();
+        client_endpoint.close().await;
+    }
+
+    /// A host that is slow but alive still answers: no bound of the join cuts an exchange that
+    /// started, and the device waits on its link's own answer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_host_slower_than_a_join_bound_still_answers() {
+        #[derive(Clone, Debug)]
+        struct Slow;
+
+        impl WorkspaceJoinService for Slow {
+            async fn handle(
+                &self,
+                _remote_endpoint: [u8; 32],
+                _request: JoinTransportRequest,
+            ) -> JoinTransportResponse {
+                tokio::time::sleep(std::time::Duration::from_secs(31)).await;
+                JoinTransportResponse::Error {
+                    code: 409,
+                    message: "answered at last".into(),
+                }
+            }
+        }
+
+        let server = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[3; 32]),
+        )
+        .await;
+        let router = iroh::protocol::Router::builder(server.clone())
+            .accept(WORKSPACE_JOIN_ALPN, WorkspaceJoinProtocol::new(Slow))
+            .spawn();
+        let client_endpoint = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[4; 32]),
+        )
+        .await;
+        let client = WorkspaceJoinClient::new(client_endpoint.clone());
+        let response = client
+            .request(
+                tilo_workspace_service::workspaces::fixtures::loopback_addr(&server),
+                JoinTransportRequest::Inspect {
+                    signed_invitation: vec![1, 1, 2, 3],
+                },
+            )
+            .await
+            .expect("a slow host still answers");
+        assert_eq!(
+            response,
+            JoinTransportResponse::Error {
+                code: 409,
+                message: "answered at last".into(),
+            }
+        );
+        router.shutdown().await.unwrap();
+        client_endpoint.close().await;
+    }
+
+    /// A link the host ends without answering is this device's link failing, not a refusal and
+    /// not a clock: the request ends when the link does.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_link_the_host_ends_fails_the_request_as_a_link_ending() {
+        #[derive(Clone, Debug)]
+        struct Ends;
+
+        impl iroh::protocol::ProtocolHandler for Ends {
+            async fn accept(
+                &self,
+                connection: iroh::endpoint::Connection,
+            ) -> Result<(), iroh::protocol::AcceptError> {
+                connection.close(0u32.into(), b"gone");
+                Ok(())
+            }
+        }
+
+        let server = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[5; 32]),
+        )
+        .await;
+        let router = iroh::protocol::Router::builder(server.clone())
+            .accept(WORKSPACE_JOIN_ALPN, Ends)
+            .spawn();
+        let client_endpoint = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[6; 32]),
+        )
+        .await;
+        let client = WorkspaceJoinClient::new(client_endpoint.clone());
+        let error = client
+            .request(
+                tilo_workspace_service::workspaces::fixtures::loopback_addr(&server),
+                JoinTransportRequest::Inspect {
+                    signed_invitation: vec![9, 9, 9],
+                },
+            )
+            .await
+            .expect_err("the host ended the link without an answer");
+        assert!(
+            matches!(error, WorkspaceJoinError::Transport(_)),
+            "a link ending is this device's transport failing: {error:?}"
+        );
+        router.shutdown().await.unwrap();
+        client_endpoint.close().await;
+    }
+
+    /// A peer that opens the join exchange and never finishes its request holds no slot: the
+    /// host ends the exchange within its bound, whichever side stops sending.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_that_sends_nothing_is_cut_and_frees_its_slot() {
+        #[derive(Clone, Debug)]
+        struct Answers;
+
+        impl WorkspaceJoinService for Answers {
+            async fn handle(
+                &self,
+                _remote_endpoint: [u8; 32],
+                _request: JoinTransportRequest,
+            ) -> JoinTransportResponse {
+                JoinTransportResponse::Error {
+                    code: 409,
+                    message: "answered".into(),
+                }
+            }
+        }
+
+        let server = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[9; 32]),
+        )
+        .await;
+        let router = iroh::protocol::Router::builder(server.clone())
+            .accept(WORKSPACE_JOIN_ALPN, WorkspaceJoinProtocol::new(Answers))
+            .spawn();
+        let client_endpoint = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[10; 32]),
+        )
+        .await;
+        let connection = client_endpoint
+            .connect(
+                tilo_workspace_service::workspaces::fixtures::loopback_addr(&server),
+                WORKSPACE_JOIN_ALPN,
+            )
+            .await
+            .expect("the peer dials the host");
+        let (mut send, _recv) = connection
+            .open_bi()
+            .await
+            .expect("the peer opens the exchange");
+        // A length prefix promising a request larger than the bytes that follow, then a byte
+        // every few seconds so the connection never falls idle: a peer that keeps its link up
+        // without ever sending the request (or the four bytes of its length) it announced.
+        let pinging = tokio::spawn(async move {
+            if send.write_all(&[64_u8, 0, 0, 0]).await.is_ok() {
+                for _ in 0..8 {
+                    if send.write_all(&[0_u8]).await.is_err() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                }
+            }
+        });
+        let ended =
+            tokio::time::timeout(std::time::Duration::from_secs(35), connection.closed()).await;
+        assert!(
+            ended.is_ok(),
+            "the host ends an exchange that never sends its request"
+        );
+        pinging.abort();
+        router.shutdown().await.unwrap();
+        client_endpoint.close().await;
+    }
+
+    /// A peer that never reads, with a receive window of a single byte, takes none of its
+    /// answer and cannot take a slot with it: sixty-four of them, and an honest exchange still
+    /// lands.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn peers_that_never_read_hold_no_slots() {
+        #[derive(Clone, Debug)]
+        struct Answers;
+
+        impl WorkspaceJoinService for Answers {
+            async fn handle(
+                &self,
+                _remote_endpoint: [u8; 32],
+                _request: JoinTransportRequest,
+            ) -> JoinTransportResponse {
+                JoinTransportResponse::Error {
+                    code: 409,
+                    message: "answered".into(),
+                }
+            }
+        }
+
+        let server = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[11; 32]),
+        )
+        .await;
+        let router = iroh::protocol::Router::builder(server.clone())
+            .accept(WORKSPACE_JOIN_ALPN, WorkspaceJoinProtocol::new(Answers))
+            .spawn();
+        // The peer that never reads says so on its transport: one byte of stream receive
+        // window, so the host's answer cannot be written to it.
+        let transport = iroh::endpoint::QuicTransportConfig::builder()
+            .stream_receive_window(iroh::endpoint::VarInt::from_u32(1))
+            .build();
+        let stalled_endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+            .secret_key(iroh::SecretKey::from_bytes(&[12; 32]))
+            .transport_config(transport)
+            .bind()
+            .await
+            .expect("a loopback endpoint binds");
+        let client_endpoint = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[15; 32]),
+        )
+        .await;
+        let addr = tilo_workspace_service::workspaces::fixtures::loopback_addr(&server);
+        let bytes = postcard::to_stdvec(&JoinTransportRequest::Inspect {
+            signed_invitation: vec![1, 2, 3],
+        })
+        .unwrap();
+        // Every exchange in the host's budget is taken by a peer that sends its request and
+        // keeps its stream open without reading a byte of the answer.
+        let mut unread = Vec::new();
+        for _ in 0..64 {
+            let connection = stalled_endpoint
+                .connect(addr.clone(), WORKSPACE_JOIN_ALPN)
+                .await
+                .unwrap();
+            let (mut send, recv) = connection.open_bi().await.unwrap();
+            crate::frames::write_frame(&mut send, &bytes).await.unwrap();
+            send.finish().unwrap();
+            unread.push((connection, recv));
+        }
+        // An honest exchange lands while none of them reads: the slot bounded the host's work,
+        // not the peer's window.
+        let client = WorkspaceJoinClient::new(client_endpoint.clone());
+        let answered = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client.request(
+                addr,
+                JoinTransportRequest::Inspect {
+                    signed_invitation: vec![4, 5, 6],
+                },
+            ),
+        )
+        .await
+        .expect("a peer that never reads holds no slot")
+        .expect("the honest exchange is answered");
+        assert_eq!(
+            answered,
+            JoinTransportResponse::Error {
+                code: 409,
+                message: "answered".into(),
+            }
+        );
+        drop(unread);
+        router.shutdown().await.unwrap();
+        client_endpoint.close().await;
+        stalled_endpoint.close().await;
+    }
+
+    /// A peer that connects, asks and closes in a loop is answered each time: an exchange that
+    /// ends gives its slot back, and nothing is kept of the one before it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_that_reconnects_in_a_loop_is_answered_each_time() {
+        #[derive(Clone, Debug)]
+        struct Answers;
+
+        impl WorkspaceJoinService for Answers {
+            async fn handle(
+                &self,
+                _remote_endpoint: [u8; 32],
+                _request: JoinTransportRequest,
+            ) -> JoinTransportResponse {
+                JoinTransportResponse::Error {
+                    code: 409,
+                    message: "answered".into(),
+                }
+            }
+        }
+
+        let server = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[13; 32]),
+        )
+        .await;
+        let router = iroh::protocol::Router::builder(server.clone())
+            .accept(WORKSPACE_JOIN_ALPN, WorkspaceJoinProtocol::new(Answers))
+            .spawn();
+        let client_endpoint = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(
+            &ed25519_dalek::SigningKey::from_bytes(&[14; 32]),
+        )
+        .await;
+        let client = WorkspaceJoinClient::new(client_endpoint.clone());
+        let addr = tilo_workspace_service::workspaces::fixtures::loopback_addr(&server);
+        for round in 0..64_u8 {
+            let response = client
+                .request(
+                    addr.clone(),
+                    JoinTransportRequest::Inspect {
+                        signed_invitation: vec![round],
+                    },
+                )
+                .await
+                .expect("each exchange in a loop is answered");
+            assert_eq!(
+                response,
+                JoinTransportResponse::Error {
+                    code: 409,
+                    message: "answered".into(),
+                }
+            );
+        }
         router.shutdown().await.unwrap();
         client_endpoint.close().await;
     }

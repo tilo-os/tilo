@@ -80,14 +80,27 @@ async fn a_computer_joins_a_public_workspace_through_its_open_entry() {
         })
     };
 
-    // An entry the workspace has not opened refuses, in its own words, and leaves nothing here.
-    let refused = joining()
-        .await
-        .expect_err("a workspace that is not public admits nobody");
-    assert!(
-        refused.contains("not public"),
-        "the refusal says why: {refused}"
+    // An entry the workspace has not opened refuses, in its own words, marked as the entry's
+    // refusal and not as this computer failing to reach the host.
+    let refusal = tilo_test_env::within(
+        "the entry answers its refusal",
+        crate::device::shell::listed(&own, runtime_collab::wire::shell::JOIN, &asked),
+    )
+    .await
+    .expect("the entry's refusal is a typed answer");
+    let failed = refusal
+        .get("failed")
+        .expect("the answer carries what became of the join");
+    assert_eq!(
+        failed.get("code").and_then(serde_json::Value::as_u64),
+        Some(403),
+        "an entry's refusal is coded as a refusal: {refusal}"
     );
+    let why = failed
+        .get("why")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    assert!(why.contains("not public"), "the refusal says why: {why}");
     assert!(
         !copies.is_member(&lounge).await.unwrap(),
         "a refused join holds nothing"
@@ -168,4 +181,63 @@ async fn a_computer_joins_a_public_workspace_through_its_open_entry() {
     );
 
     server.shutdown().await;
+}
+
+/// Two entries of one workspace on one computer overlap, and the entry refuses both: the rows
+/// they sign are one after the other on the signing turn, and neither is left behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_entries_of_one_workspace_overlap_and_the_refusal_leaves_nothing() {
+    // Bob's host keeps the Lounge with its entry closed; Ada's laptop asks twice at once.
+    let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
+    let (host_key, host_cert) = enrol(&bob, "lounge-host", DeviceCapabilities::member());
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (laptop_key, laptop_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server =
+        start_kept_server(state.path().join("host"), &bob, host_key, host_cert.clone()).await;
+    let hosted = server
+        .workspaces()
+        .expect("the host has workspaces")
+        .clone();
+    let lounge = hosted.create("Lounge").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&lounge).expect("the workspace's id");
+    let host = PageHost {
+        server_cert: host_cert.clone(),
+        address: Some(PageHostAddress {
+            endpoint_addr: server.node_addr(),
+            relay_url: None,
+            web: None,
+        }),
+        origin: None,
+    };
+    let reached = tilo_server_client::ServerAddress::at(server.node_addr());
+    let own = ServiceWorkspaces::open_for_test(
+        &state.path().join("laptop"),
+        &laptop_key,
+        &laptop_cert,
+        &reached,
+    )
+    .await
+    .expect("the laptop's own service opens");
+    let copies = own.copies();
+    let (first, second) = tokio::join!(
+        copies.join_entry(id, &host, Some("Ada")),
+        copies.join_entry(id, &host, Some("Ada")),
+    );
+    for refusal in [first, second] {
+        let refusal = refusal.expect_err("an entry that is not public admits nobody");
+        assert!(
+            refusal.to_string().contains("not public"),
+            "the refusal says why: {refusal}"
+        );
+    }
+    assert!(
+        copies.state(&lounge).await.is_none(),
+        "a refused pair holds nothing"
+    );
+    assert_eq!(
+        copies.own_admission_rows(id),
+        0,
+        "a refused pair leaves no row it signed behind"
+    );
 }

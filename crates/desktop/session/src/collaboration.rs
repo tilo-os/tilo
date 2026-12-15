@@ -18,6 +18,7 @@ impl Session {
         // show: a workspace this device joined arrives on the shell whether or not this session
         // takes part in the peer network.
         self.shared.follow_enrollments();
+        self.shared.report_still_reaching();
         tilo_startup_metrics::launch_present_phase("enrollments");
         // What the workspaces' live sessions heard — presence, a call's voice, a shared window's
         // picture — is taken before what reads it this pass, on a session whose peer network is

@@ -75,6 +75,8 @@ pub const JOIN_PROOF_LAPSED: u16 = 410;
 /// workspace's current state through the membership exchange
 /// ([`JoinTransportRequest::MembershipChallenge`]) instead.
 pub const JOIN_COMPLETED_REFRESH: u16 = 409;
+/// This computer failing to take the workspace in, never the workspace refusing.
+pub const JOIN_DEVICE_FAILED: u16 = 503;
 
 /// The `code` of a [`JoinTransportResponse::Error`] from a device that let the workspace go: its
 /// message is [`KEPT_ELSEWHERE`] and the devices keeping the workspace now, as its governance

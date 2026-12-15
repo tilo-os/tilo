@@ -537,6 +537,12 @@ pub(crate) fn joined_notice(notices: &dyn Notices, name: &str) {
     workspace_notice(notices, ("session-joined-workspace", None), name);
 }
 
+/// Tell the person `name`'s join is still trying to reach the device that keeps it: a report,
+/// not a failure, and the join goes on.
+pub(crate) fn still_reaching_notice(notices: &dyn Notices, name: &str) {
+    workspace_notice(notices, ("session-join-still-reaching", None), name);
+}
+
 /// Say this device holds the workspace `name` but `host` , its host, has not taken it in yet: a
 /// machine copied from one of the person's devices is a device of its own, and its apps take part
 /// in nothing there until the host admits it, which it does once it can reach it. Only a device's
@@ -577,4 +583,39 @@ fn typed_site(text: &str) -> Option<String> {
     let text = text.trim();
     (!text.is_empty() && text.contains('.') && !text.chars().any(char::is_whitespace))
         .then(|| text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::{Notice, Notices, still_reaching_notice};
+
+    /// The person's notifications, recorded as a host shows them.
+    #[derive(Default)]
+    struct Shown(RefCell<Vec<Notice>>);
+
+    impl Notices for Shown {
+        fn show(&self, notice: &Notice) {
+            self.0.borrow_mut().push(notice.clone());
+        }
+
+        fn withdraw(&self, _: &str) {}
+    }
+
+    /// A join still being reached says so, naming what it waits for and what will open it.
+    #[test]
+    fn a_join_still_being_reached_says_what_it_waits_for() {
+        let shown = Shown::default();
+        still_reaching_notice(&shown, "Lounge");
+        let shown = shown.0.borrow();
+        assert_eq!(shown.len(), 1, "it is said once");
+        let title = &shown[0].title;
+        assert!(title.contains("Still trying to reach"), "{title}");
+        assert!(title.contains("Lounge"), "{title}");
+        assert!(
+            title.contains("the device that keeps it"),
+            "the words name what is waited for: {title}"
+        );
+    }
 }

@@ -350,7 +350,7 @@ impl Offer {
 }
 
 /// The refusal an invitation someone already redeemed reads.
-const REDEEMED: &str = "invitation was already redeemed";
+pub(crate) const REDEEMED: &str = "invitation was already redeemed";
 /// The refusal an invitation this workspace never issued reads.
 const UNISSUED: &str = "invitation was not issued by this host";
 /// The refusal an invitation someone took back reads.
@@ -392,10 +392,12 @@ pub fn honourable(
 /// Whether `(code, message)`, as a host answered a join, says the invitation was redeemed
 /// before: the device asking may be in the workspace already, and proves the membership it
 /// committed instead of reading its invitation as spent. A host from before the refresh code
-/// answers the same in words.
+/// answers the same in words, and so does a completion that finds the invitation spent under
+/// another request of this device's.
 #[must_use]
 pub fn already_redeemed(code: u16, message: &str) -> bool {
-    code == tilo_workspace_join::JOIN_COMPLETED_REFRESH || message == REDEEMED
+    code == tilo_workspace_join::JOIN_COMPLETED_REFRESH
+        || message.starts_with("invitation was already redeemed")
 }
 
 impl JoinLog {

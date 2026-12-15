@@ -1374,6 +1374,10 @@ struct WorkspacesInner {
     /// count of the process's passes would take in the passes of every other test's host.
     #[cfg(test)]
     list_passes: std::sync::atomic::AtomicU64,
+    /// A test's hold on this host's join answers, so a join can wait on a host that does not
+    /// answer while another join and a take-in run ([`Workspaces::stalling_joins`]).
+    #[cfg(test)]
+    stalling_joins: crate::join_answer::StallingJoins,
     /// Whether the part that served on this service has ended: every copy of it a task still
     /// holds builds, numbers and keeps no change any more, and the part that starts next opens
     /// these stores as the device's one writer ([`Workspaces::stop`]).
@@ -2153,6 +2157,8 @@ impl Workspaces {
                 draining: std::sync::atomic::AtomicBool::new(false),
                 #[cfg(test)]
                 list_passes: std::sync::atomic::AtomicU64::new(0),
+                #[cfg(test)]
+                stalling_joins: crate::join_answer::StallingJoins::default(),
                 stopped: std::sync::atomic::AtomicBool::new(false),
                 stops: tokio::sync::watch::channel(false).0,
                 kept_workspaces: tokio::sync::watch::channel(0).0,
@@ -2698,6 +2704,14 @@ impl Workspaces {
     #[must_use]
     pub fn join_service(&self) -> crate::join_answer::JoinAnswer {
         crate::join_answer::JoinAnswer(self.clone())
+    }
+
+    /// A test's hold on this host's join answers: [`crate::join_answer::StallingJoins::hold`]
+    /// makes the next answers wait, and `let_go` lets them go.
+    #[cfg(test)]
+    #[must_use]
+    pub fn stalling_joins(&self) -> &crate::join_answer::StallingJoins {
+        &self.inner.stalling_joins
     }
 
     /// The action service the host answers its workspaces' member devices on, as its

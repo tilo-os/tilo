@@ -29,6 +29,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use tilo_desktop_model::{Workspace, WorkspaceId};
 
@@ -38,6 +39,11 @@ use tilo_startup_metrics::JOIN_FLOW_TARGET;
 use crate::directory;
 use crate::platform::notice::Notices;
 use crate::workspace_settings;
+
+/// How long a join may wait before the person is told the device keeping the workspace is still
+/// being reached: a report only, the join going on as the link answers or ends.
+#[cfg(not(target_family = "wasm"))]
+const JOIN_REPORT_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Say the person left the workspace `name` , and what became of its windows.
 pub(crate) fn left_workspace(notices: &dyn Notices, name: &str) {
@@ -660,13 +666,27 @@ impl crate::Shared {
             arguments,
         );
         self.directory_store
-            .expect_enrollment(&joined.granted.workspace);
+            .expect_enrollment(&joined.granted.workspace, &joined.name);
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let wake = Arc::clone(&self.wake_handle);
+            drop(crate::landing::off_loop(async move {
+                tokio::time::sleep(JOIN_REPORT_AFTER).await;
+                wake();
+            }));
+        }
         let joins = Rc::clone(&self.joins);
         self.landings
             .then(crate::landing::off_loop(asked), move |outcome| {
                 let result = match outcome {
-                    Some(Ok(_)) => Ok(()),
-                    Some(Err(error)) => Err(tilo_session_client::EnrollFailure::Refused(error)),
+                    // The daemon's answer says which way the join went and, when it gave
+                    // nothing, its code: a typed answer, never a string sorted here.
+                    Some(Ok(answer)) => {
+                        tilo_session_client::EnrollFailure::from_join_answer(&answer)
+                            .map_or(Ok(()), Err)
+                    }
+                    // The action did not answer: this computer's own Tilo lost it.
+                    Some(Err(error)) => Err(tilo_session_client::EnrollFailure::Device(error)),
                     None => return,
                 };
                 joins.borrow_mut().push(tilo_session_client::Enrolled {
@@ -674,6 +694,15 @@ impl crate::Shared {
                     result,
                 });
             });
+    }
+
+    /// Tell the person, if the join still waits, that the device keeping the workspace is still
+    /// being reached: a report only, said once, and the join goes on.
+    pub(crate) fn report_still_reaching(&self) {
+        let Some(name) = self.directory_store.take_still_reaching(JOIN_REPORT_AFTER) else {
+            return;
+        };
+        crate::directory::still_reaching_notice(&*self.telling(), &name);
     }
 
     /// The name the workspace's governance gives it, once this device holds the workspace: the one
@@ -784,12 +813,8 @@ impl crate::Shared {
                     tracing::warn!(%key, %error, "a workspace was not joined");
                 }
             }
-            let said = enrolled
-                .result
-                .as_ref()
-                .map_err(ToString::to_string)
-                .copied();
-            self.directory_store.enrolled(&key, &listed, &said);
+            self.directory_store
+                .enrolled(&key, &listed, &enrolled.result);
             settled = true;
         }
         self.joins.borrow_mut().extend(arriving);

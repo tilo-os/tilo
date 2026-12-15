@@ -500,6 +500,111 @@ async fn a_join_whose_answer_was_lost_lands_when_it_is_asked_again() {
     );
 }
 
+/// A host that never answers a join holds no other join and no take-in: the device takes its
+/// gate for what a join reads and writes here, and never across the wait on the link.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_silent_host_holds_no_other_join_or_take_in() {
+    let devices = desk_and_laptop().await;
+    let laptop = devices.laptop.workspaces();
+    // The host that never answers: its join service is held before the laptop asks.
+    let state = tempfile::tempdir().unwrap();
+    let them = SigningKey::from_bytes(&[9; 32]);
+    let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
+    let theirs = test_host(state.path(), &their_key, &their_cert).await;
+    let joined = theirs
+        .workspaces()
+        .create("Theirs")
+        .await
+        .unwrap()
+        .workspace;
+    let person = hosting_device().1;
+    let invited = invitation_by(&them, &theirs, &their_cert, &joined, 77, &person).await;
+    theirs.workspaces().stalling_joins().hold();
+    let waiting = {
+        let laptop = laptop.clone();
+        tokio::spawn(async move { laptop.join_member(&invited).await })
+    };
+    // The join waits on the host that does not answer.
+    theirs.workspaces().stalling_joins().held().await;
+
+    // Another invitation lands while the first join waits.
+    let state = tempfile::tempdir().unwrap();
+    let other = SigningKey::from_bytes(&[10; 32]);
+    let (other_key, other_cert) = device_cert(&other, "home", DeviceCapabilities::member());
+    let answered = test_host(state.path(), &other_key, &other_cert).await;
+    let second = answered
+        .workspaces()
+        .create("Answered")
+        .await
+        .unwrap()
+        .workspace;
+    let invited_second = invitation_by(&other, &answered, &other_cert, &second, 78, &person).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        laptop.join_member(&invited_second),
+    )
+    .await
+    .expect("a silent host's join holds no other join")
+    .expect("the other join lands");
+    assert!(
+        laptop.state(&second).await.is_some(),
+        "the workspace the other host answered is held here"
+    );
+
+    // A take-in lands too, as the person's own desk workspace is taken in from the desk.
+    let made = WorkspaceId::parse(&devices.made).expect("the desk's workspace names an id");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        laptop.hold_as_member(made, &devices.hint),
+    )
+    .await
+    .expect("a silent host's join holds no take-in")
+    .expect("the take-in lands");
+    assert!(
+        laptop.state(&devices.made).await.is_some(),
+        "the workspace the take-in proved is held here"
+    );
+
+    // The held join lands once its host answers, and holds what it joined.
+    theirs.workspaces().stalling_joins().let_go();
+    waiting
+        .await
+        .expect("the join's task did not panic")
+        .expect("the held join lands once its host answers");
+    assert!(
+        laptop.state(&joined).await.is_some(),
+        "the workspace the held join landed in is held here"
+    );
+}
+
+/// One invitation joins twice at once: both asks land in the workspace, and neither person is
+/// told the invitation was spent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_joins_of_one_invitation_at_once_both_land() {
+    let devices = desk_and_laptop().await;
+    let laptop = devices.laptop.workspaces().clone();
+    let state = tempfile::tempdir().unwrap();
+    let them = SigningKey::from_bytes(&[9; 32]);
+    let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
+    let theirs = test_host(state.path(), &their_key, &their_cert).await;
+    let joined = theirs
+        .workspaces()
+        .create("Theirs")
+        .await
+        .unwrap()
+        .workspace;
+    let person = hosting_device().1;
+    let invited = invitation_by(&them, &theirs, &their_cert, &joined, 79, &person).await;
+    let (first, second) = tokio::join!(laptop.join_member(&invited), laptop.join_member(&invited));
+    for landed in [first, second] {
+        landed.expect("a join of one invitation lands, however many ask at once");
+    }
+    assert!(
+        laptop.state(&joined).await.is_some(),
+        "the workspace both joins landed in is held here"
+    );
+}
+
 /// An invitation one person's device redeemed admits no other person: another person's device
 /// presenting the same invitation after the host spent it is refused, in the invitation's own
 /// words, and holds nothing of the workspace.

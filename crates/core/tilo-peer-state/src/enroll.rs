@@ -256,7 +256,8 @@ pub async fn prepare_and_complete(
                 identity.signer.as_ref(),
                 (&[], &[]),
             )
-            .await?;
+            .await
+            .map_err(|error| error.to_string())?;
             current(&identity, identity_topic, &device)?;
             active(&owner, &intent, &id)?;
             VerifiedNativeEnrollment::finalize(intent, id, bootstrap)
@@ -285,7 +286,8 @@ pub async fn prepare_and_complete(
                 identity.signer.as_ref(),
                 (&[], &[]),
             )
-            .await?;
+            .await
+            .map_err(|error| error.to_string())?;
             current(&identity, identity_topic, &device)?;
             active(&owner, &intent, &id)?;
             VerifiedNativeEnrollment::finalize(intent, id, bootstrap)
@@ -367,7 +369,7 @@ pub async fn prove_membership(
     device: &DeviceCert,
     signer: &dyn collab_types::signer::DeviceSigner,
     (earlier, held): (&[Vec<u8>], &[Vec<u8>]),
-) -> Result<(join::JoinBootstrap, Vec<Vec<u8>>), String> {
+) -> Result<(join::JoinBootstrap, Vec<Vec<u8>>), join::JoinError> {
     let mut request_id = [0; 32];
     rand_core::Rng::fill_bytes(
         &mut getrandom::rand_core::UnwrapErr(getrandom::SysRng),
@@ -379,7 +381,7 @@ pub async fn prove_membership(
             client
                 .request(host.clone(), request)
                 .await
-                .map_err(|error| error.to_string())
+                .map_err(|error| join::JoinError::device(error.to_string()))
         },
         request_id,
         workspace_id,
@@ -452,7 +454,8 @@ pub async fn renew_membership(
         identity.signer.as_ref(),
         (&[], &[]),
     )
-    .await?;
+    .await
+    .map_err(|error| error.to_string())?;
     current(&identity, topic, &renewed)?;
     owner.renew_membership(workspace, &renewed, &bootstrap, tilo_clock::wall())?;
     Ok(true)

@@ -456,10 +456,11 @@ impl Device {
         host: &[u8],
     ) -> Result<(), CertifyError> {
         match postcard::from_bytes::<tilo_workspace_join::TransportHint>(host) {
-            Ok(hint) => links
-                .take_in(workspace, hint)
-                .await
-                .map_err(|why| CertifyError::Denied(Self::could_not_reach_host(&why))),
+            Ok(hint) => links.take_in(workspace, hint).await.map_err(|why| {
+                // The host that keeps the workspace could not be reached for the copy: a
+                // link failure, typed, so its reader says unreached rather than not let in.
+                CertifyError::Transport(LinkError::Unavailable(Self::could_not_reach_host(&why)))
+            }),
             Err(error) => {
                 tracing::warn!(%workspace, %error, "the host's address for a workspace does not read; this device's service does not hold it");
                 Ok(())
@@ -471,9 +472,11 @@ impl Device {
     /// person reads why the workspace is not here, not a raw error string.
     #[cfg(not(target_arch = "wasm32"))]
     fn could_not_reach_host(why: &str) -> String {
+        // The person reads it as a link failure they can act on, never as the workspace
+        // refusing them.
         format!(
-            "The workspace could not be reached at the host that keeps it: {why}. Try again in a \
-             moment."
+            "The workspace could not be reached at the host that keeps it: {why}. Try again in \
+             a moment."
         )
     }
 
@@ -2089,13 +2092,13 @@ mod tests {
         let refused = Device::hand_over(&links, WorkspaceId::new(), &host_word())
             .await
             .expect_err("the host did not answer");
-        let CertifyError::Denied(message) = refused else {
-            panic!("the enter reads a denial: {refused:?}");
+        let CertifyError::Transport(LinkError::Unavailable(message)) = refused else {
+            panic!("the enter reads an unreached host: {refused:?}");
         };
         assert!(
             message.contains("The workspace could not be reached at the host that keeps it"),
             "a person reads what could not be reached: {message}"
         );
-        assert!(message.contains(&why), "the refusal says why: {message}");
+        assert!(message.contains(&why), "the enter says why: {message}");
     }
 }

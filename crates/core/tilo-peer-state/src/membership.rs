@@ -37,10 +37,10 @@ pub async fn prove<F, Fut>(
     device: &DeviceCert,
     signer: &dyn collab_types::signer::DeviceSigner,
     (earlier, held): (&[Vec<u8>], &[Vec<u8>]),
-) -> Result<(join::JoinBootstrap, Vec<Vec<u8>>), String>
+) -> Result<(join::JoinBootstrap, Vec<Vec<u8>>), join::JoinError>
 where
     F: Fn(JoinTransportRequest) -> Fut,
-    Fut: Future<Output = Result<JoinTransportResponse, String>>,
+    Fut: Future<Output = Result<JoinTransportResponse, join::JoinError>>,
 {
     let delegation = endpoint_delegation(endpoint, device, signer).await?;
     let challenge = since(
@@ -54,8 +54,14 @@ where
     )?;
     let (challenge, governance) = match received(ask(challenge).await?, held)? {
         JoinTransportResponse::MembershipChallenge(value) => (value.challenge, value.governance),
-        JoinTransportResponse::Error { message, .. } => return Err(refused(&message)),
-        _ => return Err("the host answered no membership challenge".into()),
+        JoinTransportResponse::Error { message, .. } => {
+            return Err(join::JoinError::new(refused(&message)));
+        }
+        _ => {
+            return Err(join::JoinError::device(
+                "the host answered no membership challenge",
+            ));
+        }
     };
     // A further device of a member writes its own row; a device the
     // workspace lists already writes nothing. A redemption of its own the host
@@ -79,8 +85,10 @@ where
     )?;
     match received(ask(complete).await?, held)? {
         JoinTransportResponse::MembershipComplete(bootstrap) => Ok((bootstrap, admission)),
-        JoinTransportResponse::Error { message, .. } => Err(refused(&message)),
-        _ => Err("the host answered no membership".into()),
+        JoinTransportResponse::Error { message, .. } => {
+            Err(join::JoinError::new(refused(&message)))
+        }
+        _ => Err(join::JoinError::device("the host answered no membership")),
     }
 }
 
@@ -183,5 +191,32 @@ impl From<crate::MembershipError> for tilo_workspace_join::JoinError {
     /// membership refusal already has.
     fn from(error: crate::MembershipError) -> Self {
         Self::new(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refused;
+
+    /// A host's words reach a person without control characters, bounded, and a kept-elsewhere
+    /// refusal whole, as the device follows where the workspace is kept now.
+    #[test]
+    fn a_hosts_refusal_is_fit_to_show() {
+        assert_eq!(
+            refused("gone \u{1b}[31m now"),
+            "the workspace's host refused: gone [31m now"
+        );
+        let long = refused(&"x".repeat(400));
+        assert!(
+            long.ends_with(&"x".repeat(240)) && long.chars().count() < 300,
+            "a host's words are bounded: {} characters",
+            long.chars().count()
+        );
+        let kept = format!("{} elsewhere", crate::join::KEPT_ELSEWHERE);
+        assert_eq!(
+            refused(&kept),
+            kept,
+            "where the workspace is kept now passes whole"
+        );
     }
 }
