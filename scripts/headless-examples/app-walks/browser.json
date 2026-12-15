@@ -130,28 +130,21 @@
     },
     {
       "id": "bookmark",
-      "said": "The page is bookmarked from its menu and the library shows it",
+      "said": "Bookmark the page from the toolbar, then find it in the library",
       "ops": [
         {
           "press_any": [
-            "Page"
+            "Bookmark"
           ]
         },
         {
           "wait_for": {
-            "shown": {
-              "menuitem": "Bookmark this page"
-            }
-          }
-        },
-        {
-          "press": {
-            "menuitem": "Bookmark this page"
+            "shown": "Remove bookmark"
           }
         },
         {
           "press_any": [
-            "Page"
+            "Library"
           ]
         },
         {
@@ -183,7 +176,7 @@
         {
           "must": {
             "see": [
-              "Bookmark",
+              "Remove bookmark",
               {
                 "prefix": "http://"
               }
@@ -262,14 +255,14 @@
           "must": {
             "see": [
               "Private window",
-              "Address and search"
+              "Private address and search"
             ],
             "within": 15
           }
         },
         {
           "press_any": [
-            "Page"
+            "Private window"
           ]
         },
         {
@@ -300,7 +293,7 @@
           "must": {
             "see": [
               "Private window",
-              "Page"
+              "Private address and search"
             ],
             "within": 15
           }
@@ -325,7 +318,7 @@
           "must": {
             "see": [
               "Private window",
-              "Address and search"
+              "Private address and search"
             ],
             "within": 15
           }
@@ -343,14 +336,14 @@
           "must": {
             "see": [
               "Private window",
-              "Page"
+              "Private address and search"
             ],
             "within": 15
           }
         },
         {
           "press_any": [
-            "Page"
+            "More actions"
           ]
         },
         {
@@ -372,7 +365,7 @@
           "must": {
             "see": [
               "Private window",
-              "Address and search"
+              "Private address and search"
             ],
             "within": 15
           }
@@ -390,7 +383,7 @@
           "must": {
             "see": [
               "Private window",
-              "Page"
+              "Private address and search"
             ],
             "within": 15
           }

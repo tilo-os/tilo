@@ -2955,8 +2955,14 @@ fn normalized(url: Text) -> Text {
     let said = url.trim()
     let lower = said.lower()
     if lower.starts_with("http://") or lower.starts_with("https://") {
-        said
-    } else if looks_like_site(lower) { "https://{said}" } else { "" }
+        return said
+    }
+    // A dot in a path or a data URL's payload does not make it a bare host.
+    let first = lower.split("/").first() ?? ""
+    let name = first.split(":").first() ?? ""
+    if looks_like_site(lower) and (name.contains(".") or name == "localhost") {
+        "https://{said}"
+    } else { "" }
 }
 
 /// The origin of a site's address: scheme, host and port, without a path. Empty for anything
@@ -2968,8 +2974,12 @@ fn origin_of(url: Text) -> Text {
     }
     let parts = said.split("://")
     let scheme = parts.at(0) ?? "https"
-    let after = parts.at(parts.len() - 1) ?? ""
-    let host = after.split("/").at(0) ?? ""
+    // The address in a redirect parameter is never the site the controls act on.
+    let after = parts.at(1) ?? ""
+    let authority = after.split("/").first() ?? ""
+    let before_query = authority.split("?").first() ?? ""
+    let before_fragment = before_query.split("#").first() ?? ""
+    let host = before_fragment.split("@").last() ?? ""
     if host == "" { "" } else { "{scheme}://{host}" }
 }
 
@@ -3787,153 +3797,232 @@ view page_window(b: Browser) {
     }
 }
 
-/// The page's menu: its library and settings, what this site's protection and forms are, and
-/// how the page is read.
-view page_menu(b: Browser, p: Page, level: State<Float>, reading: State<Bool>) {
-    ui.MenuButton("Page", icon: .menu) {
-        ui.MenuItem("New page", icon: .plus, key: "Ctrl+T") {
-            on choose: new_related_page(p)
-        }
-        ui.MenuItem("New private window", icon: .eye_off, key: "Ctrl+Shift+P") {
-            on choose: new_private_page(b)
-        }
-        if isolated(p) {
-            ui.MenuItem("Downloads", icon: .download) {
-                on choose: open(p, view: private_downloads)
+/// Copy only the loaded page's link. A draft belongs to the field, and offering a live
+/// view belongs to the shell.
+action copy_page_link(p: Page) uses clipboard (icon: .link, label: "Copy page link") {
+    require not isolated(p) and p.url != "" "Open an ordinary page to copy its link"
+    clipboard.copy(p.url)
+}
+
+/// Reading and protection commands belong to the site control in the address. On the
+/// smallest windows these same commands are part of the window's More menu.
+view site_commands(
+    b: Browser,
+    p: Page,
+    level: State<Float>,
+    reading: State<Bool>,
+    group: Option<Text>,
+) {
+    ui.MenuItem("Site information", icon: .shield, group: group) {
+        on choose: read_site(p)
+    }
+    ui.MenuItem("Reader view", icon: .book_open, checked: .some(reading), group: group) {
+        on choose: set(reading, not reading).then(reader(p, not reading))
+    }
+    ui.MenuItem("Zoom in", icon: .plus, group: group) {
+        on choose: zoom(p, zoomed_in(level)).then(set(level, zoomed_in(level)))
+    }
+    ui.MenuItem("Zoom out", icon: .minus, group: group) {
+        on choose: zoom(p, zoomed_out(level)).then(set(level, zoomed_out(level)))
+    }
+    let percent = (level * 100.0).round()
+    ui.MenuItem(
+        if percent == 100 { "Actual size" } else { "Actual size ({percent}%)" },
+        icon: .zoom_in,
+        group: group,
+    ) {
+        on choose: zoom(p, 1.0).then(set(level, 1.0))
+    }
+    ui.MenuItem(
+        if p.muted { "Unmute the page" } else { "Mute the page" },
+        icon: .headphone_off,
+        group: group,
+    ) {
+        on choose: mute(p, not p.muted)
+    }
+    if not isolated(p) and origin_of(p.url) != "" {
+        let site = origin_of(p.url)
+        if b.sites_without_protection.contains(site) {
+            ui.MenuItem("Turn tracker protection on for this site", icon: .shield, group: group) {
+                on choose: set_site_protection(b, site, true).then(sync_site_exceptions(p))
             }
         } else {
-            for a in b.accounts {
-                ui.MenuItem(std.say("Open {a.title}"), icon: .user) {
-                    on choose: open_account(b, a)
+            ui.MenuItem("Turn tracker protection off for this site", icon: .shield, group: group) {
+                on choose: set_site_protection(b, site, false).then(sync_site_exceptions(p))
+            }
+        }
+        ui.MenuItem("Forget this site’s forms", icon: .trash, group: group) {
+            on choose: forget_site_forms(b, site)
+        }
+    }
+}
+
+/// The library uses the window's existing places, including the private download list.
+template view library_commands(b: Browser, p: Page, group: Option<Text>) {
+    if not isolated(p) {
+        ui.MenuItem("Bookmarks", icon: .bookmark, group: group) {
+            on choose: open_library(b, "bookmarks").then(open(p, view: library))
+        }
+        ui.MenuItem("History", icon: .clock, group: group) {
+            on choose: open_library(b, "history").then(open(p, view: library))
+        }
+    }
+    ui.MenuItem("Downloads", icon: .download, group: group) {
+        on choose: if isolated(p) {
+            open(p, view: private_downloads)
+        } else {
+            open_library(b, "downloads").then(open(p, view: library))
+        }
+    }
+    if not isolated(p) {
+        ui.MenuItem("Extensions", icon: .puzzle, group: group) {
+            on choose: open_library(b, "extensions").then(open(p, view: library))
+        }
+    }
+}
+
+/// The window has one More menu. Keep the commands that leave the bar at smaller sizes at
+/// the top, then the window's places and the less frequent page and account commands.
+view page_commands(
+    b: Browser,
+    p: Page,
+    level: State<Float>,
+    reading: State<Bool>,
+    compact: Bool,
+    inset: Bool,
+    roomy: Bool,
+) {
+    if p.url != "" {
+        if not roomy {
+            ui.MenuItem("Next web page", icon: .chevron_right, key: "Alt+ArrowRight") {
+                on choose: forward(p).then(refresh_page(p))
+            }
+        }
+        if not inset {
+            if p.loading {
+                ui.MenuItem("Stop loading", icon: .x) {
+                    on choose: stop_loading(p).then(refresh_page(p))
                 }
-            }
-            for a in b.accounts {
-                ui.MenuItem(std.say("Remove {a.title}"), icon: .trash) {
-                    on choose: remove_account(p, a)
-                }
-            }
-            ui.MenuItem("History", icon: .clock) {
-                on choose: open_library(b, "history").then(open(p, view: library))
-            }
-            ui.MenuItem("Bookmarks", icon: .star) {
-                on choose: open_library(b, "bookmarks").then(open(p, view: library))
-            }
-            ui.MenuItem("Downloads", icon: .download) {
-                on choose: open_library(b, "downloads").then(open(p, view: library))
-            }
-            ui.MenuItem("Extensions", icon: .puzzle) {
-                on choose: open_library(b, "extensions").then(open(p, view: library))
-            }
-            ui.MenuItem(
-                if p.paused { "Resume history" } else { "Pause history" },
-                icon: .clock,
-                checked: .some(p.paused),
-            ) {
-                on choose: toggle_pause(p)
-            }
-            if p.url != "" {
-                ui.MenuItem("Find this page’s logins", icon: .key) {
-                    on choose: discover_logins(p)
-                }
-                ui.MenuItem("Saved logins", icon: .key) {
-                    on choose: list_saved_logins(p)
+            } else {
+                ui.MenuItem("Reload page", icon: .refresh, key: "Ctrl+R") {
+                    on choose: reload(p).then(refresh_page(p))
                 }
             }
         }
-        ui.MenuItem("Browser settings", icon: .settings) {
-            on choose: open(b, view: browser_settings)
-        }
-        if let video = p.media {
-            ui.MenuItem(
-                if p.pip { "Return from picture in picture" } else { "Picture in picture" },
-                icon: .picture_in_picture_2,
-                description: if video.label == "" { .none } else { .some(video.label) },
-            ) {
-                on choose: float_page_video(p, not p.pip)
+        if not isolated(p) {
+            if not roomy {
+                if let saved = b.bookmarks.find(k -> k.url == normalized(p.url)) {
+                    ui.MenuItem("Remove bookmark", icon: .bookmark) {
+                        on choose: remove_bookmark(saved)
+                    }
+                } else {
+                    ui.MenuItem("Bookmark this page", icon: .bookmark) {
+                        on choose: bookmark(b, p.url, .some(p.title))
+                    }
+                }
             }
+            ui.MenuItem("Copy page link", icon: .link) {
+                on choose: copy_page_link(p)
+            }
+        }
+        if not inset {
+            ui.MenuSeparator()
+            site_commands(b, p, level, reading, .some(std.say("Page settings")))
+        }
+        ui.MenuSeparator()
+    }
+    ui.MenuItem("New page", icon: .plus, key: "Ctrl+T") {
+        on choose: new_related_page(p)
+    }
+    ui.MenuItem("New private window", icon: .eye_off, key: "Ctrl+Shift+P") {
+        on choose: new_private_page(b)
+    }
+    if compact {
+        library_commands(b, p, .some(std.say("Library")))
+    }
+    if not isolated(p) {
+        ui.MenuItem(
+            if p.paused { "Resume history" } else { "Pause history" },
+            icon: .clock,
+            checked: .some(p.paused),
+        ) {
+            on choose: toggle_pause(p)
+        }
+    }
+    if p.url != "" {
+        ui.MenuItem("Page activity", icon: .clock) {
+            on choose: open(p, view: page_activity)
+        }
+        ui.MenuItem("Print", icon: .printer, key: "Ctrl+P") {
+            on choose: print_page(p)
+        }
+    }
+    // The engine can report media and history before it delivers the new location.
+    if let video = p.media {
+        ui.MenuItem(
+            if p.pip { "Return from picture in picture" } else { "Picture in picture" },
+            icon: .picture_in_picture_2,
+            description: if video.label == "" { .none } else { .some(video.label) },
+        ) {
+            on choose: float_page_video(p, not p.pip)
+        }
+    }
+    if p.url != "" or not p.back.is_empty() or not p.forward.is_empty() {
+        ui.MenuItem("Earlier pages", icon: .arrow_left, group: "Navigation") {
+            on choose: read_back_history(p)
         }
         for e in p.back {
-            ui.MenuItem(e.title, icon: .arrow_left) {
+            ui.MenuItem(e.title, icon: .arrow_left, group: "Navigation") {
                 on choose: go_history_entry(p, e.entry)
             }
+        }
+        ui.MenuItem("Later pages", icon: .arrow_right, group: "Navigation") {
+            on choose: read_forward_history(p)
         }
         for e in p.forward {
-            ui.MenuItem(e.title, icon: .arrow_right) {
+            ui.MenuItem(e.title, icon: .arrow_right, group: "Navigation") {
                 on choose: go_history_entry(p, e.entry)
             }
         }
+    }
+    if p.url != "" {
+        ui.MenuItem("Developer tools", icon: .code, group: "Developer") {
+            on choose: developer_tools(p)
+        }
+        ui.MenuItem("Check page requests", icon: .refresh, group: "Developer") {
+            on choose: refresh_page(p)
+        }
+    }
+    if not isolated(p) {
         for e in b.extensions {
-            if not isolated(p) and e.enabled and e.side_panel {
+            if e.enabled and e.side_panel {
                 ui.MenuItem("Open {e.name}’s side panel", icon: .panel_right) {
                     on choose: open_side_panel(p, e)
                 }
             }
         }
         if p.url != "" {
-            ui.MenuItem("Page activity", icon: .clock) {
-                on choose: open(p, view: page_activity)
+            ui.MenuItem("Find this page’s logins", icon: .key, group: "Accounts and logins") {
+                on choose: discover_logins(p)
             }
-            ui.MenuItem("Print", icon: .printer, key: "Ctrl+P") {
-                on choose: print_page(p)
-            }
-            if not isolated(p) and p.url != "" {
-                ui.MenuItem("Bookmark this page", icon: .star) {
-                    on choose: bookmark(b, p.url, .some(p.title))
-                }
-            }
-            ui.MenuItem("Reader view", icon: .book_open) {
-                on choose: set(reading, not reading).then(reader(p, not reading))
-            }
-            ui.MenuItem(
-                if p.muted { "Unmute the page" } else { "Mute the page" },
-                icon: .headphone_off,
-            ) {
-                on choose: mute(p, not p.muted)
-            }
-            ui.MenuItem("Earlier pages", icon: .arrow_left) {
-                on choose: read_back_history(p)
-            }
-            ui.MenuItem("Later pages", icon: .arrow_right) {
-                on choose: read_forward_history(p)
-            }
-            ui.MenuItem("Zoom in", icon: .plus) {
-                on choose: zoom(p, zoomed_in(level)).then(set(level, zoomed_in(level)))
-            }
-            ui.MenuItem("Zoom out", icon: .minus) {
-                on choose: zoom(p, zoomed_out(level)).then(set(level, zoomed_out(level)))
-            }
-            let percent = (level * 100.0).round()
-            ui.MenuItem(
-                if percent == 100 { "Actual size" } else { "Actual size ({percent}%)" },
-                icon: .zoom_in,
-            ) {
-                on choose: zoom(p, 1.0).then(set(level, 1.0))
-            }
-            ui.MenuItem("Site information", icon: .shield) {
-                on choose: read_site(p)
-            }
-            ui.MenuItem("Developer tools", icon: .code) {
-                on choose: developer_tools(p)
-            }
-            if not isolated(p) and origin_of(p.url) != "" {
-                let site = origin_of(p.url)
-                if b.sites_without_protection.contains(site) {
-                    ui.MenuItem("Turn tracker protection on for this site", icon: .shield) {
-                        on choose: set_site_protection(b, site, true).then(sync_site_exceptions(p))
-                    }
-                } else {
-                    ui.MenuItem("Turn tracker protection off for this site", icon: .shield) {
-                        on choose: set_site_protection(b, site, false).then(sync_site_exceptions(p))
-                    }
-                }
-                ui.MenuItem("Forget this site’s forms", icon: .trash) {
-                    on choose: forget_site_forms(b, site)
-                }
-            }
-            ui.MenuItem("Check page requests", icon: .refresh) {
-                on choose: refresh_page(p)
+            ui.MenuItem("Saved logins", icon: .key, group: "Accounts and logins") {
+                on choose: list_saved_logins(p)
             }
         }
+        for a in b.accounts {
+            ui.MenuItem(std.say("Open {a.title}"), icon: .user, group: "Accounts and logins") {
+                on choose: open_account(b, a)
+            }
+        }
+        for a in b.accounts {
+            ui.MenuItem(std.say("Remove {a.title}"), icon: .trash, group: "Accounts and logins") {
+                on choose: remove_account(p, a)
+            }
+        }
+    }
+    ui.MenuSeparator()
+    ui.MenuItem("Browser settings", icon: .settings) {
+        on choose: open(b, view: browser_settings)
     }
 }
 
@@ -3949,6 +4038,8 @@ view page_view(p: Page) {
     // can finish while someone is already typing the next place to go.
     state address: Text = page_location(p) kept
     state drafting: Bool = false kept
+    // Focus is local to this presentation. Restoring a draft must not open its suggestions.
+    state editing: Bool = false
     // What the address bar's suggestions answer: what was typed, once the typing paused.
     state settled: Text = "" kept
     state failed: Text = "" kept
@@ -3959,6 +4050,11 @@ view page_view(p: Page) {
     if p.fullscreen {
         page_presented(p, address, drafting, failed)
     } else {
+        let compact = space.compact
+        let roomy = space.width_class == .expanded or space.width_class == .wide
+        // At the smallest width the window buttons and Back leave enough room for the
+        // site alone. Never squeeze the address behind its own controls.
+        let inset = p.url != "" and (not compact or space.width >= 27.0 and not editing)
         ui.NavShell(
             content_kind: .canvas,
             title: if p.title != "" {
@@ -3967,12 +4063,35 @@ view page_view(p: Page) {
         ) {
             on search(typed: Text): find_in_page(p, typed)
             leading: {
-                page_address(b, p, address, drafting, settled, zoom, reading, failed)
+                page_address(
+                    b,
+                    p,
+                    address,
+                    drafting,
+                    editing,
+                    settled,
+                    zoom,
+                    reading,
+                    failed,
+                    compact,
+                    inset,
+                    roomy,
+                )
+            }
+            actions: {
+                page_actions(b, p)
+            }
+            menu: {
+                stack {
+                    ui.ContextMenu {
+                        page_commands(b, p, zoom, reading, compact, inset, roomy)
+                    }
+                }
             }
             content: {
-                stack(fill: 1.0, gap: .none) {
+                stack(fill, gap: .none) {
                     page_banners(p)
-                    page_content(b, p, address, drafting, settled, failed, answer_text)
+                    page_content(b, p, address, drafting, editing, settled, failed, answer_text)
                 }
             }
         }
@@ -3986,6 +4105,7 @@ view page_content(
     p: Page,
     address: State<Text>,
     drafting: State<Bool>,
+    editing: State<Bool>,
     settled: State<Text>,
     failed: State<Text>,
     answer_text: State<Text>,
@@ -3995,20 +4115,10 @@ view page_content(
             on tick: set(settled, address)
         }
     }
-    if let om = p.omnibox {
-        stack(padding: .related) {
-            ui.Section(if om.name == "" { "From the address" } else { om.name }) {
-                for r in om.rows {
-                    omnibox_row(p, r)
-                }
-            }
-        }
-    }
-    page_extension_bar(b, p)
-    page_suggestions(b, p, address, drafting, settled, failed)
+    page_extension_notices(p)
     page_find(p)
     page_progress(p)
-    page_body(b, p, address, drafting, failed)
+    page_body(b, p, address, drafting, editing, failed)
     page_dialog(p, answer_text)
     if not isolated(p) {
         page_logins(p)
@@ -4022,16 +4132,8 @@ view page_content(
     }
 }
 
-/// What the page's window says of itself above the page: a private window, an agent browsing
-/// as a visitor, and what the page's account said.
+/// An agent visiting without the person's sign-ins and anything the account asks of them.
 view page_banners(p: Page) {
-    if p.private_window {
-        ui.Banner(
-            "Private window",
-            message: "Closing this window clears history and sign-ins. Saved files stay where you put them.",
-            kind: .info,
-        )
-    }
     if p.visitor {
         ui.Banner(
             "Not signed in",
@@ -4044,19 +4146,34 @@ view page_banners(p: Page) {
     }
 }
 
-/// The page's address bar, with what it offers for the page and what the address answered.
+/// The field's controls sit in its well. They are the same buttons and commands a keyboard,
+/// assistive technology or a walk operates anywhere else in the window.
 view page_address(
     b: Browser,
     p: Page,
     address: State<Text>,
     drafting: State<Bool>,
+    editing: State<Bool>,
     settled: State<Text>,
     zoom: State<Float>,
     reading: State<Bool>,
     failed: State<Text>,
+    compact: Bool,
+    inset: Bool,
+    roomy: Bool,
 ) {
-    row(gap: .tight, align: .center, fill: 1.0) {
-        if p.url != "" {
+    row(gap: .tight, align: .center, fill) {
+        if not compact {
+            ui.MenuButton(
+                if p.private_window { "Private window" } else { "Library" },
+                icon: if p.private_window { .eye_off } else { .panel_left },
+                icon_only: true,
+                role: .plain,
+            ) {
+                library_commands(b, p, .none)
+            }
+        }
+        if p.url != "" and not (compact and editing) {
             ui.Button(
                 "Previous web page",
                 icon: .chevron_left,
@@ -4066,99 +4183,148 @@ view page_address(
             ) {
                 on press: back(p).then(refresh_page(p))
             }
-            ui.Button(
-                "Next web page",
-                icon: .chevron_right,
-                role: .plain,
-                icon_only: true,
-                key: "Alt+ArrowRight",
-            ) {
-                on press: forward(p).then(refresh_page(p))
-            }
-            if p.loading {
-                ui.Button("Stop loading", icon: .x, role: .plain, icon_only: true) {
-                    on press: stop_loading(p).then(refresh_page(p))
-                }
-            } else {
+            if roomy {
                 ui.Button(
-                    "Reload page",
-                    icon: .refresh,
+                    "Next web page",
+                    icon: .chevron_right,
                     role: .plain,
                     icon_only: true,
-                    key: "Ctrl+R",
+                    key: "Alt+ArrowRight",
                 ) {
-                    on press: reload(p).then(refresh_page(p))
+                    on press: forward(p).then(refresh_page(p))
                 }
             }
         }
-        ui.TextInput(
-            bind: address,
-            name: "Address and search",
-            placeholder: "Address and search",
-            key: "Ctrl+L",
-            select_on_key: true,
-            verbatim: true,
-            fill: 1.0,
-        ) {
-            on changed(typed: Text): set(drafting, true).then(typed_address(p, typed))
-            on cancel: set(drafting, false)
-                .then(set(address, page_location(p)))
-                .then(set(settled, ""))
-                .then(address_left(p))
-            on blur: address_left(p)
-            on submit(typed: Text): set(failed, "")
-                .then(set(drafting, false))
-                .then(set(settled, ""))
-                .then(submit_address(p, typed))
+        if compact and p.private_window and not inset {
+            ui.Icon(.eye_off)
         }
-        if not isolated(p) and p.paused {
-            ui.Button(
-                "Resume history",
-                icon: .clock,
-                role: .plain,
-                icon_only: true,
-                toggled: true,
-            ) {
-                on press: toggle_pause(p)
+        row(fill, distribute: .center, align: .center, gap: .none) {
+            layers(fill, max: 48rem) {
+                row(at: .center, fill, align: .center) {
+                    ui.TextInput(
+                        bind: address,
+                        name: if p.private_window {
+                            "Private address and search"
+                        } else { "Address and search" },
+                        placeholder: if compact { "Address" } else { "Address and search" },
+                        key: "Ctrl+L",
+                        select_on_key: true,
+                        web_address: p.url,
+                        inset_buttons: inset,
+                        fill: 1.0,
+                    ) {
+                        page_suggestions(b, p, address, drafting, editing, settled, failed)
+                        on focus: set(editing, true)
+                        on changed(typed: Text): set(editing, true)
+                            .then(set(drafting, true))
+                            .then(typed_address(p, typed))
+                        on cancel: set(editing, false)
+                            .then(set(drafting, false))
+                            .then(set(address, page_location(p)))
+                            .then(set(settled, ""))
+                            .then(address_left(p))
+                            .then(blur())
+                        on blur: if editing {
+                            set(editing, false).then(address_left(p))
+                        } else { set(settled, "") }
+                        on submit(typed: Text): set(failed, "")
+                            .then(set(editing, false))
+                            .then(set(drafting, false))
+                            .then(set(settled, ""))
+                            .then(blur())
+                            .then(submit_address(p, typed))
+                    }
+                }
+                if inset {
+                    row(at: .leading, align: .center) {
+                        ui.MenuButton(
+                            "Page settings",
+                            icon: if compact and p.private_window {
+                                .eye_off
+                            } else if editing { .globe } else { .sliders_horizontal },
+                            icon_only: true,
+                            role: .plain,
+                        ) {
+                            site_commands(b, p, zoom, reading, .none)
+                        }
+                    }
+                    if not editing {
+                        row(at: .trailing, align: .center) {
+                            if p.loading {
+                                ui.Button("Stop loading", icon: .x, role: .plain, icon_only: true) {
+                                    on press: stop_loading(p).then(refresh_page(p))
+                                }
+                            } else {
+                                ui.Button(
+                                    "Reload page",
+                                    icon: .refresh,
+                                    role: .plain,
+                                    icon_only: true,
+                                    key: "Ctrl+R",
+                                ) {
+                                    on press: reload(p).then(refresh_page(p))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        if not isolated(p) and p.url != "" {
-            ui.Button("Bookmark", icon: .star, role: .plain, icon_only: true) {
-                on press: bookmark(b, p.url, .some(p.title))
+        if roomy and not isolated(p) and p.url != "" {
+            if let saved = b.bookmarks.find(k -> k.url == normalized(p.url)) {
+                ui.Button(
+                    "Remove bookmark",
+                    icon: .bookmark,
+                    role: .plain,
+                    icon_only: true,
+                    toggled: true,
+                ) {
+                    on press: remove_bookmark(saved)
+                }
+            } else {
+                ui.Button("Bookmark", icon: .bookmark, role: .plain, icon_only: true) {
+                    on press: bookmark(b, p.url, .some(p.title))
+                }
             }
         }
-        if not isolated(p) and is_store_page(p.url) {
-            ui.Button("Add to Browser", icon: .puzzle, role: .plain) {
-                on press: install_store_extension(p, p.url).then(list_extensions(p))
-            }
-        }
-        if let video = p.media {
-            ui.Button(
-                if p.pip { "Return from picture in picture" } else { "Picture in picture" },
-                icon: .picture_in_picture_2,
-                role: .plain,
-                icon_only: true,
-                toggled: p.pip,
-                description: if video.label == "" { .none } else { .some(video.label) },
-            ) {
-                on press: float_page_video(p, not p.pip)
-            }
-        }
-        page_menu(b, p, zoom, reading)
     }
 }
 
-/// The extensions' buttons for the page, and what the extensions told about it.
-view page_extension_bar(b: Browser, p: Page) {
-    if not p.buttons.is_empty() {
-        row {
-            for button in p.buttons {
-                ui.Button(button_label(b, button), icon: .puzzle, role: .plain) {
-                    on press: click_extension(p, button)
-                }
+/// Contextual tools use the shell's overflow so extensions never consume a row of the page.
+template view page_actions(b: Browser, p: Page) {
+    if not isolated(p) and p.paused {
+        ui.Button("Resume history", icon: .clock, role: .plain, icon_only: true, toggled: true) {
+            on press: toggle_pause(p)
+        }
+    }
+    if not isolated(p) and is_store_page(p.url) {
+        ui.Button("Add to Browser", icon: .puzzle, role: .plain) {
+            on press: install_store_extension(p, p.url).then(list_extensions(p))
+        }
+    }
+    if let video = p.media {
+        ui.Button(
+            if p.pip { "Return from picture in picture" } else { "Picture in picture" },
+            icon: .picture_in_picture_2,
+            role: .plain,
+            icon_only: true,
+            toggled: p.pip,
+            description: if video.label == "" { .none } else { .some(video.label) },
+        ) {
+            on press: float_page_video(p, not p.pip)
+        }
+    }
+    if not isolated(p) {
+        for button in p.buttons {
+            ui.Button(button_label(b, button), icon: .puzzle, icon_only: true, role: .plain) {
+                on press: click_extension(p, button)
             }
         }
     }
+}
+
+/// What the page's extensions told the person.
+view page_extension_notices(p: Page) {
     for n in p.notices {
         stack(padding: .related) {
             ui.Banner(
@@ -4184,36 +4350,73 @@ view page_extension_bar(b: Browser, p: Page) {
     }
 }
 
-/// What the address bar suggests for what was typed, once the typing paused.
-view page_suggestions(
+/// The field's own drawer keeps the page in place and the keyboard in the address. While
+/// an extension answers its keyword the rows belong to that extension alone.
+template view page_suggestions(
     b: Browser,
     p: Page,
     address: State<Text>,
     drafting: State<Bool>,
+    editing: State<Bool>,
     settled: State<Text>,
     failed: State<Text>,
 ) {
-    if drafting and not isolated(p) and address.trim() != "" {
-        let found = suggestions(b, settled)
-        if not found.is_empty() {
-            stack(padding: .related) {
-                ui.Section("Suggestions") {
-                    // Choosing one keeps its address available and dismisses suggestions.
-                    for s in found {
-                        ui.ListRow(
-                            title: s.title,
-                            secondary: s.secondary,
-                            icon: if s.kind == .bookmark {
-                                .star
-                            } else if s.kind == .search { .search } else { .clock },
-                        ) {
-                            on activate: set(failed, "")
-                                .then(set(drafting, false))
-                                .then(set(settled, ""))
-                                .then(set(address, s.url))
-                                .then(navigate(p, s.url))
-                        }
+    if not isolated(p) {
+        if let om = p.omnibox {
+            ui.Suggestion(
+                "extension",
+                label: if om.name == "" { "From the address" } else { om.name },
+                header: true,
+            )
+            for r in om.rows {
+                ui.Suggestion(r.content, label: r.title, subtitle: r.content, icon: .puzzle) {
+                    on choose: set(editing, false)
+                        .then(set(drafting, false))
+                        .then(set(settled, ""))
+                        .then(choose_omnibox(p, r.content))
+                        .then(blur())
+                }
+            }
+        } else if editing {
+            let recent = not drafting and not p.paused and p.account == ""
+            let found = if recent {
+                b.visits
+                    .filter(v -> true)
+                    .sort_by(v -> v.last, desc)
+                    .take(3)
+                    .map(v -> page_suggestion(.visited, v.title, v.url))
+            } else if drafting and address.trim() != "" and settled == address {
+                suggestions(b, settled)
+            } else { [] }
+            if not found.is_empty() {
+                ui.Suggestion(
+                    "places",
+                    label: if recent { "Recently visited" } else { "Suggestions" },
+                    header: true,
+                )
+                for s in found {
+                    ui.Suggestion(
+                        s.url,
+                        label: s.title,
+                        subtitle: s.secondary,
+                        icon: if s.kind == .bookmark {
+                            .bookmark
+                        } else if s.kind == .search { .search } else { .clock },
+                    ) {
+                        on choose: set(failed, "")
+                            .then(set(editing, false))
+                            .then(set(drafting, false))
+                            .then(set(settled, ""))
+                            .then(set(address, s.url))
+                            .then(navigate(p, s.url))
+                            .then(blur())
                     }
+                }
+            }
+            // Copy has no destination. It leaves the page, its history and the draft alone.
+            if not drafting and p.url != "" {
+                ui.Suggestion("copy", label: "Copy page link", icon: .copy) {
+                    on choose: set(editing, false).then(copy_page_link(p)).then(blur())
                 }
             }
         }
@@ -4252,6 +4455,7 @@ view page_body(
     p: Page,
     address: State<Text>,
     drafting: State<Bool>,
+    editing: State<Bool>,
     failed: State<Text>,
 ) {
     if p.retry_address != "" or failed != "" {
@@ -4285,9 +4489,20 @@ view page_body(
         and p.media == .none {
         row(fill, align: .center, distribute: .center, padding: .group) {
             stack(gap: .related, align: .center) {
-                ui.Icon(.globe, size: .large)
-                ui.Text("New page", role: .subheading)
-                ui.Text("Enter a web address or search above.", secondary: true)
+                if p.private_window {
+                    ui.Icon(.eye_off, size: .large)
+                    ui.Text("Private window", role: .subheading)
+                    ui.Text(
+                        "Closing this window clears history and sign-ins. Saved files stay where you put them.",
+                        secondary: true,
+                        max: 28rem,
+                    )
+                    ui.Text("This window can’t be shared live.", secondary: true, role: .caption)
+                } else {
+                    ui.Icon(.globe, size: .large)
+                    ui.Text("New page", role: .subheading)
+                    ui.Text("Enter a web address or search above.", secondary: true)
+                }
             }
         }
     } else {
@@ -4306,7 +4521,13 @@ view page_body(
                             } else { normalized(landed) },
                         )
                         .then(went_to(p, landed))
-                        .then(refresh_page(p))
+                        .then(
+                            if editing and not drafting {
+                                // A link or an action can navigate while the blank field has focus.
+                                // Return the keyboard to the page unless a new draft is under way.
+                                set(editing, false).then(blur()).then(refresh_page(p))
+                            } else { refresh_page(p) },
+                        )
                     on fail(why: Text): set(failed, why)
                     on picture_in_picture_closed: float_page_video(p, false)
                 }
@@ -4653,14 +4874,6 @@ view page_presented(p: Page, address: State<Text>, drafting: State<Bool>, failed
             on fail(why: Text): set(failed, why).then(leave_fullscreen(p))
         }
         on exit: leave_fullscreen(p)
-    }
-}
-
-/// One row the extension whose keyword the address addresses offers: what choosing it sends the
-/// extension.
-view omnibox_row(p: Page, r: OmniboxRow) {
-    ui.ListRow(title: r.title, secondary: r.content, icon: .puzzle) {
-        on activate: choose_omnibox(p, r.content)
     }
 }
 

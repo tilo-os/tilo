@@ -765,16 +765,27 @@ pub(crate) mod cases {
 
     /// The rows the address bar offers, top to bottom: each one's title and what it says under it.
     fn offered(view: &ViewInstance) -> Vec<(String, String)> {
-        let Some(section) = of_kind(view.tree(), "ui.Section")
+        of_kind(view.tree(), "ui.Suggestion")
             .into_iter()
-            .find(|s| text_prop(s, "title") == "Suggestions")
-        else {
-            return Vec::new();
-        };
-        of_kind(section, "ui.ListRow")
-            .into_iter()
-            .map(|r| (text_prop(r, "title"), text_prop(r, "secondary")))
+            .filter(|row| row.props.get("header") != Some(&Value::Bool(true)))
+            .map(|r| {
+                // A command like Copy page link has no destination under its label.
+                let subtitle = if r.props.contains_key("subtitle") {
+                    text_prop(r, "subtitle")
+                } else {
+                    String::new()
+                };
+                (text_prop(r, "label"), subtitle)
+            })
             .collect()
+    }
+
+    fn choose_suggestion(view: &ViewInstance, label: &str) {
+        let row = of_kind(view.tree(), "ui.Suggestion")
+            .into_iter()
+            .find(|row| text_prop(row, "label") == label)
+            .unwrap_or_else(|| panic!("no suggestion {label} in\n{}", dump(view.tree())));
+        view.fire(&row.key, "choose").unwrap();
     }
 
     /// Types `typed` into the address field and lets the typing pause: the bar offers nothing
@@ -804,6 +815,9 @@ pub(crate) mod cases {
         b.page("went_to", &[("url", Value::text(first))]);
         let mut view = b.page_view();
         let field = address_field(&view);
+        view.fire(&field, "focus").unwrap();
+        view.poll_patches().unwrap();
+        assert!(offered(&view).contains(&("Copy page link".into(), String::new())));
         let page = of_kind(view.tree(), "ui.WebView")[0].key.clone();
         view.fire_with(&page, "navigate", Some(&Value::text(next)))
             .unwrap();
@@ -820,6 +834,105 @@ pub(crate) mod cases {
         view.poll_patches().unwrap();
         assert_eq!(view.bound_value(&field), Some(Value::text(first)));
         assert!(offered(&view).is_empty());
+    }
+
+    #[test]
+    fn site_controls_follow_the_current_host_even_when_the_link_contains_another_url() {
+        let b = Browser::new();
+        let address = "https://islands.example:444?return=https://boats.example/route";
+        b.page("went_to", &[("url", Value::text(address))]);
+        b.page("read_site", &[]);
+        assert_eq!(b.page.last()["origin"], "https://islands.example:444");
+        b.page(
+            "went_to",
+            &[("url", Value::text("data:text/html,islands.example"))],
+        );
+        assert_eq!(b.text(&b.opened, "url"), address);
+    }
+
+    #[test]
+    fn a_window_can_narrow_while_typing_and_still_drive_the_same_page() {
+        let b = Browser::new();
+        let url = "https://islands.example/ferry?from=uno#sunday";
+        b.page("went_to", &[("url", Value::text(url))]);
+        let mut view = b.page_view();
+        let field = address_field(&view);
+        type_address(&mut view, "island times");
+        for width in [95.0, 44.0, 28.0, 22.0] {
+            view.set_space("", tilolang_runtime::Space::from_rem(width, 42.0));
+            view.poll_patches().unwrap();
+            assert_eq!(text_inputs(&view), std::slice::from_ref(&field));
+            assert_eq!(view.bound_value(&field), Some(Value::text("island times")));
+            assert!(!offered(&view).is_empty());
+            assert!(
+                of_kind(view.tree(), "ui.TextInput")
+                    .iter()
+                    .any(|field| field.events.contains_key("cancel"))
+            );
+            assert!(plain_button(&view, "Page").is_none());
+            assert!(of_kind(view.tree(), "ui.TabStrip").is_empty());
+        }
+        view.fire(&field, "cancel").unwrap();
+        view.poll_patches().unwrap();
+        assert_eq!(view.bound_value(&field), Some(Value::text(url)));
+        assert!(plain_button(&view, "Previous web page").is_some());
+        for (command, op) in [("Next web page", "forward"), ("Reload page", "reload")] {
+            assert!(plain_button(&view, command).is_none());
+            let menu = of_kind(view.tree(), "ui.ContextMenu")
+                .into_iter()
+                .flat_map(|area| of_kind(area, "ui.MenuItem"))
+                .find(|item| text_prop(item, "label") == command)
+                .unwrap_or_else(|| panic!("missing {command} in More"))
+                .key
+                .clone();
+            b.page.forget();
+            view.fire(&menu, "choose").unwrap();
+            view.poll_patches().unwrap();
+            assert!(b.page.ops().iter().any(|asked| asked == op));
+        }
+    }
+
+    #[test]
+    fn focusing_an_address_shows_local_recent_pages_only_until_typing_or_leaving() {
+        let mut b = address_bar_world();
+        let mut view = b.page_view();
+        let field = address_field(&view);
+        view.fire(&field, "focus").unwrap();
+        view.poll_patches().unwrap();
+        assert!(
+            offered(&view).contains(&("Kitchen diary".into(), "example.org/kitchen-diary".into()))
+        );
+        assert!(!dump(view.tree()).contains("Imported kitchen"));
+        type_address(&mut view, "ferry timetable");
+        assert!(!offered(&view).is_empty());
+        view.fire(&field, "blur").unwrap();
+        view.poll_patches().unwrap();
+        assert!(of_kind(view.tree(), "ui.Suggestion").is_empty());
+        assert_eq!(
+            view.bound_value(&field),
+            Some(Value::text("ferry timetable"))
+        );
+
+        b.page("toggle_pause", &[("paused", Value::Bool(true))]);
+        let mut paused = b.page_view();
+        paused.fire(&address_field(&paused), "focus").unwrap();
+        paused.poll_patches().unwrap();
+        assert!(!dump(paused.tree()).contains("Kitchen diary"));
+
+        b.opened = returned_ref(b.run("new_private_page", &[("b", Value::resource(&b.root))]));
+        let mut private = b.page_view();
+        let field = address_field(&private);
+        private.fire(&field, "focus").unwrap();
+        private.poll_patches().unwrap();
+        assert!(of_kind(private.tree(), "ui.Suggestion").is_empty());
+        private.edit(&field, &Value::text("kitchen")).unwrap();
+        private
+            .fire_with(&field, "changed", Some(&Value::text("kitchen")))
+            .unwrap();
+        private.poll_patches().unwrap();
+        assert!(of_kind(private.tree(), "ui.Suggestion").is_empty());
+        assert!(of_kind(private.tree(), "ui.Timer").is_empty());
+        assert!(!dump(private.tree()).contains("Kitchen diary"));
     }
 
     fn visit_at(b: &Browser, clock: &Rc<RefCell<String>>, at: &str, url: &str, title: &str) {
@@ -1476,7 +1589,9 @@ pub(crate) mod cases {
             assert!(plain_button(&empty, "Reload page").is_none());
             assert!(!of_kind(empty.tree(), "ui.MenuButton").is_empty());
             b.page("went_to", &[("url", Value::text("https://example.org/"))]);
-            let view = b.page_view();
+            let mut view = b.page_view();
+            view.set_space("", tilolang_runtime::Space::from_rem(90.0, 57.0));
+            view.poll_patches().unwrap();
             assert_eq!(text_inputs(&view), [address_field(&view)]);
             for command in ["Previous web page", "Next web page", "Reload page"] {
                 let key = plain_button(&view, command).expect("page navigation");
@@ -2238,16 +2353,25 @@ pub(crate) mod cases {
 
             let view = b.view("page_view", vec![Value::resource(&made)]);
             assert!(
-                !of_kind(view.tree(), "ui.Banner").is_empty(),
-                "the window says it is private:\n{}",
+                of_kind(view.tree(), "ui.MenuButton").iter().any(|control|
+                    control.props.get("icon") == Some(&Value::text("eye-off"))
+                        && control.props.get("label") == Some(&Value::text("Private window"))
+                ),
+                "the private window has a visible, named indicator in its toolbar:\n{}",
                 dump(view.tree())
             );
+            assert!(of_kind(view.tree(), "ui.TextInput").iter().any(|field|
+                field.props.get("name") == Some(&Value::text("Private address and search"))
+            ));
 
             // An ordinary page says nothing on the same window.
             let open = returned_ref(b.run("new_page", &[("b", Value::resource(&b.root))]));
             let view = b.view("page_view", vec![Value::resource(&open)]);
             assert!(
-                of_kind(view.tree(), "ui.Banner").is_empty(),
+                !dump(view.tree()).contains("Private address and search")
+                    && !of_kind(view.tree(), "ui.MenuButton").iter().any(|control|
+                        control.props.get("label") == Some(&Value::text("Private window"))
+                    ),
                 "an ordinary page shows no private notice"
             );
         }
@@ -3398,13 +3522,7 @@ pub(crate) mod cases {
                 ],
             );
             let view = b.page_view();
-            let rows = of_kind(view.tree(), "ui.ListRow");
-            let cat = rows
-                .iter()
-                .find(|node| node.props.get("title") == Some(&Value::text("cat")))
-                .unwrap_or_else(|| panic!("no suggestion row in\n{}", dump(view.tree())));
-            let cat = cat.key.clone();
-            view.fire(&cat, "activate").unwrap();
+            choose_suggestion(&view, "cat");
             assert_eq!(
                 b.page.ops().last().map(String::as_str),
                 Some("address_entered")
@@ -3427,7 +3545,9 @@ pub(crate) mod cases {
                 .unwrap();
             assert_eq!(b.page.ops().last().map(String::as_str), Some("navigate"));
             assert_eq!(b.page.last()["url"].as_str(), Some("https://example.org"));
-            let view = b.page_view();
+            let mut view = b.page_view();
+            view.fire(&address, "focus").unwrap();
+            view.poll_patches().unwrap();
             view.fire(&address, "blur").unwrap();
             assert_eq!(
                 b.page.ops().last().map(String::as_str),
@@ -3566,16 +3686,7 @@ pub(crate) mod cases {
             );
 
             // A page another browser's history holds is opened like any other.
-            let row = |view: &ViewInstance, title: &str| {
-                of_kind(view.tree(), "ui.ListRow")
-                    .into_iter()
-                    .find(|r| r.props.get("title") == Some(&Value::text(title)))
-                    .unwrap_or_else(|| panic!("no row {title} in\n{}", dump(view.tree())))
-                    .key
-                    .clone()
-            };
-            view.fire(&row(&view, "Imported kitchen"), "activate")
-                .unwrap();
+            choose_suggestion(&view, "Imported kitchen");
             assert_eq!(b.page.last()["op"], "navigate");
             assert_eq!(b.page.last()["url"], "https://imported.example.net/kitchen");
             assert_eq!(
@@ -3587,8 +3698,7 @@ pub(crate) mod cases {
 
             // The search row asks the person's search engine for the words.
             type_address(&mut view, "kitchen scales");
-            view.fire(&row(&view, "Search for “kitchen scales”"), "activate")
-                .unwrap();
+            choose_suggestion(&view, "Search for “kitchen scales”");
             assert_eq!(
                 b.page.last()["url"],
                 "https://duckduckgo.com/?q=kitchen+scales"

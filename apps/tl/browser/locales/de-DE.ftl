@@ -426,6 +426,18 @@ d-r7exe3by = Seitenfenster
     .w-new-page = Neue Seite
 
 d-vsaswu4a = Seitenansicht
+    .w-library = Bibliothek
+    .w-accounts-and-logins = Konten und Anmeldungen
+    .w-developer = Entwicklung
+    .w-navigation = Navigation
+    .w-address = Adresse
+    .w-page-settings = Seiteneinstellungen
+    .w-copy-page-link = Seitenlink kopieren
+    .w-remove-bookmark = Lesezeichen entfernen
+    .w-private-window = Privates Fenster
+    .w-private-address-and-search = Private Adresse und Suche
+    .w-closing-this-window-clears-history-and = Beim Schließen dieses Fensters verschwinden Verlauf und Anmeldungen. Gespeicherte Dateien bleiben am gewählten Ort.
+    .w-this-window-can-t-be-shared = Dieses Fenster lässt sich nicht live teilen.
     .w-printing = Drucken
     .w-type-your-answer = Antwort eingeben
     .w-downloads = Downloads
@@ -447,7 +459,6 @@ d-vsaswu4a = Seitenansicht
     .w-resume-history = Verlauf fortsetzen
     .w-address-and-search = Adresse und Suche
     .w-check-page-requests = Seitenanfragen prüfen
-    .w-page = Seite
     .w-your-answer = Deine Antwort
     .w-history = Verlauf
     .w-bookmarks = Lesezeichen
@@ -462,6 +473,7 @@ d-vsaswu4a = Seitenansicht
     .w-forget-this-site-s-forms = Formulare dieser Seite vergessen
     .w-open-s-side-panel = Seitenleiste von { $name } öffnen
     .w-from-the-address = Aus der Adresse
+    .w-recently-visited = Zuletzt besucht
     .w-suggestions = Vorschläge
     .w-picture-in-picture = Bild im Bild
     .w-return-from-picture-in-picture = Zurück aus Bild im Bild
@@ -487,14 +499,18 @@ d-vsaswu4a = Seitenansicht
     .w-remove = { $title } entfernen
 
 d-gttvz5pl = Seitenhinweise
-    .w-private-window = Privates Fenster
-    .w-closing-this-window-clears-history-and = Beim Schließen dieses Fensters verschwinden Verlauf und Anmeldungen. Gespeicherte Dateien bleiben am gewählten Ort.
     .w-not-signed-in = Nicht angemeldet
     .w-an-agent-browses-this-page-as = Ein Agent liest diese Seite wie jeder Besucher: keine deiner Anmeldungen, Cookies oder gespeicherten Anmeldedaten erreicht sie.
 
-d-og2hrfdo = Erweiterungsleiste der Seite
+d-tmjkvfyn = Seitenlink kopieren
+    .doc = Kopiert nur den Link zur geladenen Seite.
+    .w-open-an-ordinary-page-to-copy = Öffne eine normale Seite, um ihren Link zu kopieren
+
+d-alxahkeo = Seitenlink kopieren~present
+
+d-zfrrnpev = Hinweise von Erweiterungen
     .w-notification = Mitteilung
-    .w-dismiss = Wegnehmen
+    .w-dismiss = Schließen
 
 d-dn2zd3gq = Suche auf der Seite
     .w-of = { $find_at } von { $find_count }
@@ -2029,8 +2045,6 @@ d-2i3y5ghv = Adresse bestätigen
 d-2i3y5ghv-text = Text
 
 d-w6ddwf3p = Seitenleiste öffnen
-
-d-d4fifkih = Adressvorschlag
 
 d-3cives3x = Worte zur Verbindung
     .w-secure-connection = Gesicherte Verbindung
