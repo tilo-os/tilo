@@ -231,7 +231,10 @@ wire_structs! {
     }
     camel DeviceContextView { summary: DeviceSummary, sections: DeviceContextSections }
     camel DeviceContextRead { devices: Vec<DeviceContextView> }
-    camel SearchHit { device_name: String, source: ContextSource, title: String, detail: String, date_iso: String }
+    camel SearchHit {
+        device_name: String, source: ContextSource, title: String, detail: String, date_iso: String,
+        @str reference: String, @nz32 rank: u32, @flag partial: bool, @str attribution: String,
+    }
     camel DeviceContextSearchResult { query: String, hits: Vec<SearchHit>, total_matches: u32 }
     /// The task that accepted this commitment's last delivered observation.
     camel OpenLoopTask {
@@ -424,42 +427,9 @@ fn first_non_empty<'a>(a: &'a str, b: &'a str) -> &'a str {
     if a.is_empty() { b.trim() } else { a }
 }
 
-struct SearchSink<'a> {
-    device: &'a str,
-    terms: Vec<String>,
-    filter: Option<ContextSource>,
-    cap: usize,
-    hits: Vec<SearchHit>,
-    total: u32,
-}
-impl SearchSink<'_> {
-    fn allows(&self, src: ContextSource) -> bool {
-        self.filter.is_none_or(|w| w == src)
-    }
-    fn check(
-        &mut self,
-        source: ContextSource,
-        haystack: &str,
-        title: &str,
-        detail: &str,
-        date_iso: &str,
-    ) {
-        let lower = haystack.to_ascii_lowercase();
-        if !self.terms.iter().all(|term| lower.contains(term)) {
-            return;
-        }
-        self.total = self.total.saturating_add(1);
-        if self.hits.len() < self.cap {
-            self.hits.push(SearchHit {
-                device_name: self.device.to_owned(),
-                source,
-                title: truncate_utf8(title, 180),
-                detail: truncate_utf8(detail, 360),
-                date_iso: date_iso.to_owned(),
-            });
-        }
-    }
-}
+mod search;
+use search::SearchSink;
+pub use search::{ActivityQuery, ContextSearch};
 
 impl DeviceContextSections {
     /// Projects and local AI conversations share the Files consent and transfer
@@ -775,26 +745,9 @@ impl DeviceContextSections {
         source_filter: Option<ContextSource>,
         limit: usize,
     ) -> (Vec<SearchHit>, u32) {
-        let terms: Vec<String> = query
-            .split_whitespace()
-            .map(str::to_ascii_lowercase)
-            .filter(|t| !t.is_empty())
-            .collect();
-        if terms.is_empty() {
-            return (Vec::new(), 0);
-        }
-        let mut sink = SearchSink {
-            device: device_name,
-            terms,
-            filter: source_filter,
-            cap: limit.clamp(1, MAX_SEARCH_HITS),
-            hits: Vec::new(),
-            total: 0,
-        };
-        self.search_personal(&mut sink);
-        self.search_schedule(&mut sink);
-        self.search_activity(&mut sink);
-        (sink.hits, sink.total)
+        let mut search = ContextSearch::keywords(query, source_filter, limit);
+        search.include(device_name, "", self);
+        search.finish()
     }
 
     fn search_personal(&self, sink: &mut SearchSink<'_>) {
@@ -871,7 +824,7 @@ impl DeviceContextSections {
                     ev.attendees.join(" "),
                     ev.notes_excerpt
                 );
-                let with = if ev.attendees.is_empty() {
+                let with = if ev.attendees.is_empty() || sink.activity() {
                     String::new()
                 } else {
                     format!(" · with {}", ev.attendees.join(", "))
@@ -881,7 +834,11 @@ impl DeviceContextSections {
                 } else {
                     format!(" · {}", ev.notes_excerpt)
                 };
-                let detail = format!("{}{with}{notes}", ev.calendar);
+                let detail = if sink.activity() {
+                    ev.notes_excerpt.clone()
+                } else {
+                    format!("{}{with}{notes}", ev.calendar)
+                };
                 sink.check(
                     ContextSource::Calendar,
                     &hay,
@@ -901,7 +858,11 @@ impl DeviceContextSections {
                 } else {
                     format!(" · {}", x.notes_excerpt)
                 };
-                let detail = format!("{}{done}{notes}", x.list);
+                let detail = if sink.activity() {
+                    format!("{}{done}", x.notes_excerpt)
+                } else {
+                    format!("{}{done}{notes}", x.list)
+                };
                 sink.check(
                     ContextSource::Reminders,
                     &format!("{} {} {}", x.title, x.list, x.notes_excerpt),
@@ -915,6 +876,21 @@ impl DeviceContextSections {
             && let Some(xs) = &self.messages
         {
             for x in xs {
+                if sink.activity() {
+                    // A thread's last activity does not date each excerpt.
+                    // Keep the speaker and the displayed date in the snippet.
+                    for snippet in x.recent_snippets.iter().rev() {
+                        sink.attributed(
+                            ContextSource::Messages,
+                            "",
+                            &x.contact_name,
+                            snippet,
+                            "",
+                            &x.service,
+                        );
+                    }
+                    continue;
+                }
                 let detail = x.recent_snippets.join(" | ");
                 sink.check(
                     ContextSource::Messages,
@@ -941,7 +917,7 @@ impl DeviceContextSections {
             && let Some(xs) = &self.notes
         {
             for x in xs {
-                let detail = if x.folder.is_empty() {
+                let detail = if x.folder.is_empty() || sink.activity() {
                     x.excerpt.clone()
                 } else {
                     format!("{} · {}", x.folder, x.excerpt)
@@ -959,21 +935,16 @@ impl DeviceContextSections {
             && let Some(xs) = &self.mail
         {
             for x in xs {
-                let preview = if x.snippet.is_empty() {
-                    truncate_utf8(&x.body, 220)
+                let preview = first_non_empty(&x.body, &x.snippet);
+                let detail = if sink.activity() {
+                    preview.to_owned()
                 } else {
-                    x.snippet.clone()
+                    format!(
+                        "From {} ({}) in {} · {preview}",
+                        x.sender, x.sender_address, x.mailbox
+                    )
                 };
-                let tail = if preview.is_empty() {
-                    String::new()
-                } else {
-                    format!(" · {preview}")
-                };
-                let detail = format!(
-                    "From {} ({}) in {}{tail}",
-                    x.sender, x.sender_address, x.mailbox
-                );
-                sink.check(
+                sink.attributed(
                     ContextSource::Mail,
                     &format!(
                         "{} {} {} {} {} {}",
@@ -982,6 +953,7 @@ impl DeviceContextSections {
                     &x.subject,
                     &detail,
                     &x.date_iso,
+                    &format!("{} {}", x.direction, x.sender),
                 );
             }
         }
@@ -989,7 +961,11 @@ impl DeviceContextSections {
             && let Some(b) = &self.browsing
         {
             for p in &b.recent_pages {
-                let detail = format!("{}{}", p.domain, p.path);
+                let detail = if sink.activity() {
+                    p.domain.clone()
+                } else {
+                    format!("{}{}", p.domain, p.path)
+                };
                 sink.check(
                     ContextSource::Browsing,
                     &format!("{} {} {}", p.title, p.domain, p.path),
@@ -998,19 +974,21 @@ impl DeviceContextSections {
                     &p.visited_iso,
                 );
             }
-            for bm in &b.bookmarks {
-                let detail = format!("Bookmark ({}) · {}", bm.folder, bm.domain);
-                sink.check(
-                    ContextSource::Browsing,
-                    &format!("{} {} {}", bm.title, bm.domain, bm.folder),
-                    &bm.title,
-                    &detail,
-                    "",
-                );
-            }
-            for d in &b.top_domains {
-                let detail = format!("{} visits ({})", d.visit_count, d.browser);
-                sink.check(ContextSource::Browsing, &d.domain, &d.domain, &detail, "");
+            if !sink.activity() {
+                for bm in &b.bookmarks {
+                    let detail = format!("Bookmark ({}) · {}", bm.folder, bm.domain);
+                    sink.check(
+                        ContextSource::Browsing,
+                        &format!("{} {} {}", bm.title, bm.domain, bm.folder),
+                        &bm.title,
+                        &detail,
+                        "",
+                    );
+                }
+                for d in &b.top_domains {
+                    let detail = format!("{} visits ({})", d.visit_count, d.browser);
+                    sink.check(ContextSource::Browsing, &d.domain, &d.domain, &detail, "");
+                }
             }
         }
         self.search_apps_files(sink);
@@ -1039,7 +1017,9 @@ impl DeviceContextSections {
             && let Some(xs) = &self.files
         {
             for x in xs {
-                let detail = if x.readme_excerpt.is_empty() {
+                let detail = if sink.activity() {
+                    format!("{} {} {}", x.branch, x.detail, x.readme_excerpt)
+                } else if x.readme_excerpt.is_empty() {
                     format!("{} in {} {}", x.kind, x.folder, x.detail)
                         .trim()
                         .to_owned()

@@ -17,12 +17,13 @@ pub use open_loops::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tilo_actions::remote::person_device_context::{
-    self, ClearDeviceContext, ContextSource, DeviceContextRead, DeviceContextSearchResult,
-    DeviceContextSections, DeviceContextStatus, DeviceContextView, DeviceSummary,
-    DistillDeviceContext, MAX_DEVICE_NAME_BYTES, MAX_DEVICES, MAX_OS_VERSION_BYTES,
+    self, ClearDeviceContext, ContextSearch, ContextSource, DeviceContextRead,
+    DeviceContextSearchResult, DeviceContextSections, DeviceContextStatus, DeviceContextView,
+    DeviceSummary, DistillDeviceContext, MAX_DEVICE_NAME_BYTES, MAX_DEVICES, MAX_OS_VERSION_BYTES,
     MAX_PLATFORM_BYTES, MAX_QUERY_BYTES, MAX_SEARCH_HITS, MAX_SECTION_JSON_BYTES,
     MAX_SUMMARY_BYTES, OpenLoopItem, OpenLoopsQuery, ReadDeviceContext, ResolveLoopRequest,
-    ResolveLoopResult, SearchDeviceContext, SyncDeviceContext, is_valid_device_id, truncate_utf8,
+    ResolveLoopResult, SearchDeviceContext, SearchHit, SyncDeviceContext, is_valid_device_id,
+    truncate_utf8,
 };
 use tilo_actions::remote::{ActionCallError, Caller, CatalogueRow, InvokeRequest};
 use tilo_lock::MutexRecover as _;
@@ -1503,24 +1504,89 @@ impl PersonServices {
         let limit = usize::try_from(req.limit.unwrap_or(12))
             .unwrap_or(12)
             .clamp(1, MAX_SEARCH_HITS);
-        let (mut hits, mut total_matches) = (Vec::new(), 0_u32);
-        for (id, summary) in &state.devices {
-            let (found, total) = self.committed_sections(person, state, id)?.search(
-                &summary.device_name,
-                query,
-                req.source,
-                limit.saturating_sub(hits.len()).max(1),
-            );
-            total_matches = total_matches.saturating_add(total);
-            if hits.len() < limit {
-                hits.extend(found.into_iter().take(limit.saturating_sub(hits.len())));
-            }
-        }
+        let mut search = ContextSearch::keywords(query, req.source, limit);
+        self.search_committed(person, state, &mut search, || true)?;
+        let (hits, total_matches) = search.finish();
         Ok(DeviceContextSearchResult {
             query: query.to_owned(),
             hits,
             total_matches,
         })
+    }
+
+    fn search_committed(
+        &self,
+        person: &[u8; 32],
+        state: &DeviceContextStore,
+        search: &mut ContextSearch,
+        reading: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        for (id, device) in &state.devices {
+            if !reading() {
+                break;
+            }
+            let revision = state.input_version(device);
+            if !search.uses_revision(&revision) {
+                continue;
+            }
+            // Only a completed, digest-checked snapshot can support a later
+            // assessment. An unavailable device contributes no evidence.
+            let sections = if search.is_activity() {
+                if !state.slots.contains_key(id) {
+                    continue;
+                }
+                let Ok(mut sections) = self.committed_sections(person, state, id) else {
+                    continue;
+                };
+                for source in ContextSource::ALL {
+                    if !device.enabled_sources.contains(&source)
+                        || !device.present_sources.contains(&source)
+                    {
+                        clear_section_field(&mut sections, source);
+                    }
+                }
+                sections
+            } else {
+                self.committed_sections(person, state, id)?
+            };
+            search.include(&device.device_name, &revision, &sections);
+        }
+        Ok(())
+    }
+
+    /// The activity part of `assistant.context#search`, for an authenticated
+    /// owner reviewing work in their private workspace. It never searches a
+    /// summary, starts a scan or keeps the search or its answer. Reopening a
+    /// passage uses the same source checks and the exact current sealed bytes.
+    pub async fn device_activity(
+        &self,
+        person: [u8; 32],
+        workspace: &str,
+        mut search: ContextSearch,
+    ) -> Vec<SearchHit> {
+        if !search.is_activity() || !self.owns_for_person(&person, workspace) {
+            return Vec::new();
+        }
+        let lock = person_sections_lock(&person).lock_owned().await;
+        let services = self.clone();
+        // Dropping the request cannot interrupt a sealed file read already
+        // in progress. It does stop the worker opening another device.
+        let request = Arc::new(());
+        let reading = Arc::downgrade(&request);
+        let hits = tokio::task::spawn_blocking(move || {
+            let _guard = lock;
+            let state = services.load_device_context_store(&person).ok()?;
+            services
+                .search_committed(&person, &state, &mut search, || reading.strong_count() > 0)
+                .ok()?;
+            Some(search.finish().0)
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+        drop(request);
+        hits
     }
 
     /// The private metadata file is the commit point for every prepared slot.
