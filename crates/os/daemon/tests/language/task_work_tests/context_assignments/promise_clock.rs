@@ -211,7 +211,7 @@ fn a_future_update_is_quiet_with_suggestions_only() {
     });
 }
 
-fn sent_mail(now: i64, due: i64, letters: &[(&str, &str)]) -> (Value, Reply) {
+fn sent_mail(now: i64, due: i64, letters: &[(&str, &str)], when: Option<&str>) -> (Value, Reply) {
     let mut mail = Vec::new();
     let mut items = Vec::new();
     for (subject, body) in letters {
@@ -221,7 +221,7 @@ fn sent_mail(now: i64, due: i64, letters: &[(&str, &str)]) -> (Value, Reply) {
         }));
         items.push(json!({
             "area":"Fieldwork","title":subject,"status":"open","source":"Mail",
-            "promised":body,"reviewAt":iso(due),"evidence":body,
+            "promised":body,"reviewAt":iso(due),"reviewWhen":when,"evidence":body,
             "sourceRefs":[format!("src:mail-{:03}", mail.len())]
         }));
     }
@@ -246,6 +246,7 @@ fn an_invented_check_back_time_cannot_postpone_a_real_request() {
                 "Write the trail sign",
                 "I will write a sign asking hikers to stay on the path.",
             )],
+            Some("sign"),
         );
         model.script.then(review);
         model
@@ -303,7 +304,8 @@ fn two_promises_due_together_get_distinct_drafts_in_one_review() {
                 "I will update you by {} even if the inspection is pending.",
                 iso(due)
             );
-            let (data, review) = sent_mail(now, due, &[(LATER, &promise(due)), (PIER, &pier)]);
+            let (data, review) =
+                sent_mail(now, due, &[(LATER, &promise(due)), (PIER, &pier)], None);
             model.script.then(review.clone());
             call(&owner, context::target(context::SYNC), data).await;
             let waiting = reviewed(&host).await;

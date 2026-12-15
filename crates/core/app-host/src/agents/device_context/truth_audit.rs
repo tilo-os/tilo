@@ -1129,52 +1129,58 @@ impl DeterministicAudit {
 
     /// A dependency and the person's own obligation to send an update can
     /// both be outstanding. Only a cited, actual outgoing promise can wake it.
-    pub(super) fn cites_sent_promise(&self, item: &super::CallToAction) -> bool {
+    fn promise_sources<'a>(
+        &'a self,
+        item: &'a super::CallToAction,
+    ) -> impl Iterator<Item = &'a str> {
         let words = item.promised.trim();
-        words.chars().count() >= 8
-            && !words.ends_with('?')
-            && item.source_refs.iter().any(|id| {
-                self.outgoing
-                    .get(id)
-                    .is_some_and(|sent| sent.contains(words))
+        item.source_refs
+            .iter()
+            .map(String::as_str)
+            .filter(move |id| {
+                words.chars().count() >= 8
+                    && !words.ends_with('?')
+                    && self
+                        .outgoing
+                        .get(*id)
+                        .is_some_and(|sent| sent.contains(words))
                     && self.thread_directions.iter().any(|dir| {
-                        &dir.last_outbound_ref == id && dir.whose_move == "counterparty-owes-reply"
+                        dir.last_outbound_ref == *id && dir.whose_move == "counterparty-owes-reply"
                     })
             })
     }
 
-    pub(super) fn promised_review(&self, item: &super::CallToAction) -> Option<i64> {
-        let time = item
+    pub(super) fn cites_sent_promise(&self, item: &super::CallToAction) -> bool {
+        self.promise_sources(item).next().is_some()
+    }
+
+    pub(super) fn promised_review(
+        &self,
+        item: &super::CallToAction,
+        sections: &DeviceContextSections,
+        zone: Option<&jiff::tz::TimeZone>,
+        now_ms: i64,
+    ) -> Option<i64> {
+        let due = item
             .review_at
             .as_deref()?
             .trim()
             .parse::<jiff::Timestamp>()
             .ok()?;
-        if !self.cites_sent_promise(item) {
+        let mut candidates = self.promise_sources(item);
+        let source = super::sources::passage(sections, candidates.next()?)?;
+        let sent = source.observed_ms?;
+        if candidates.next().is_some() || sent > now_ms {
             return None;
         }
-        // A generic promise to do work is not a reason to postpone it.
-        // Prefer the unambiguous time if the message gives an exact instant.
-        let mut instants = item
-            .promised
-            .split_whitespace()
-            .filter_map(|token| {
-                let Ok(at) = token
-                    .trim_matches(['(', ')', '.', ',', ';'])
-                    .parse::<jiff::Timestamp>()
-                else {
-                    // Most words of the quoted promise are not timestamps.
-                    return None;
-                };
-                Some(at)
-            })
-            .peekable();
-        if instants.peek().is_some() {
-            return instants.any(|at| at == time).then(|| time.as_millisecond());
-        }
-        let when = item.review_when.as_deref()?.trim();
-        (!when.is_empty() && when != item.promised.trim() && item.promised.contains(when))
-            .then(|| time.as_millisecond())
+        super::timing::supported(
+            sent,
+            item.promised.trim(),
+            item.review_when.as_deref(),
+            due,
+            zone,
+        )
+        .then(|| due.as_millisecond())
     }
 
     /// A draft may be retired only with a passage from a newer observation
@@ -1192,17 +1198,15 @@ impl DeterministicAudit {
         }
         let original = topic_tokens(&format!("{} {}", item.title, item.opened_evidence));
         scan_src_tokens(&hint.evidence).iter().any(|id| {
-            if !self.is_valid_ref(id) || id.starts_with("src:cal-") || id.starts_with("src:rem-") {
+            if !self.is_valid_ref(id) {
                 return false;
             }
             let Some(source) = super::sources::passage(sections, id) else {
                 return false;
             };
-            let Ok(at) = source.at.parse::<jiff::Timestamp>() else {
-                return false;
-            };
-            at.as_millisecond() > item.updated_at_ms
-                && at.as_millisecond() <= now_ms
+            source
+                .observed_ms
+                .is_some_and(|at| item.updated_at_ms < at && at <= now_ms)
                 && completion_passage(&source.text, quote)
                 && shares_entity_topic(&original, &topic_tokens(&source.text))
         })
@@ -1904,9 +1908,21 @@ mod tests {
                 source_refs: vec!["src:mail-001".into()],
                 ..Default::default()
             };
-            DeterministicAudit::analyze(&sections).promised_review(&item)
+            DeterministicAudit::analyze(&sections).promised_review(
+                &item,
+                &sections,
+                Some(&jiff::tz::TimeZone::UTC),
+                i64::MAX,
+            )
         };
         assert!(result("I will prepare the replacement instructions.", "").is_none());
+        assert!(
+            result(
+                "I will prepare the replacement instructions.",
+                "replacement"
+            )
+            .is_none()
+        );
         assert!(result("I will prepare the replacement instructions.", "next week").is_none());
         assert!(result("I will let you know by 2027-04-07T14:00:00Z.", "").is_none());
         assert!(result("I will update you by 2027-04-06T16:00:00+02:00.", "").is_some());
@@ -1948,6 +1964,45 @@ mod tests {
             audit.audit_distill_output(&mut report);
             assert_eq!(report.calls_to_action[0].status, expected);
         }
+    }
+
+    #[test]
+    fn a_later_unrelated_chat_cannot_date_a_previous_completion() {
+        use tilo_actions::remote::person_device_context::{MessageThreadItem, OpenLoopItem};
+        let claim = "The bicycle inspection was completed.";
+        let now = "2027-04-06T14:30:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        let item = OpenLoopItem {
+            id: "bicycle".into(),
+            title: "Check the bicycle inspection".into(),
+            updated_at_ms: now.saturating_sub(1),
+            ..Default::default()
+        };
+        let proof = super::super::ResolvedLoopHint {
+            loop_id: item.id.clone(),
+            evidence: "Inspector [src:msg-001]".into(),
+            quote: claim.into(),
+        };
+        let resolves = |recent_snippets| {
+            let sections = DeviceContextSections {
+                messages: Some(vec![MessageThreadItem {
+                    contact_name: "Facilities".into(),
+                    last_message_iso: "2027-04-06T14:30:00Z".into(),
+                    recent_snippets,
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            };
+            DeterministicAudit::analyze(&sections)
+                .confirms_completion(&sections, &item, &proof, now)
+        };
+        assert!(resolves(vec![claim.into()]));
+        assert!(!resolves(vec![
+            "The printer has moved.".into(),
+            claim.into()
+        ]));
     }
 
     #[test]

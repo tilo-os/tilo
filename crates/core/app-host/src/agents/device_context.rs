@@ -7,6 +7,7 @@ mod mcp_sweep;
 mod prompts;
 mod questions;
 mod sources;
+mod timing;
 mod truth_audit;
 
 pub(super) use questions::{ConfirmedFact, late_question};
@@ -2560,6 +2561,9 @@ impl ServerAgents {
         // A promise can fall due while the model is answering. This is the
         // instant through which this pass has actually considered deadlines.
         let reviewed_at_ms = tilo_clock::unix_now_ms_i64();
+        let review_zone = super::turn_context::model_zone(
+            &services.person_day_in(&keeper, Some(&workspace)).zone,
+        );
         let distilled_loops: Vec<DistilledOpenLoop> = parsed
             .calls_to_action
             .iter()
@@ -2574,7 +2578,9 @@ impl ServerAgents {
                         && open.state.is_active()
                         && open.linked_task.as_ref().is_none_or(|t| t.workspace == workspace)
                 });
-                let review_at_ms = stage_audit.promised_review(item);
+                let review_at_ms = stage_audit.promised_review(
+                    item, &pending.sections, review_zone.as_ref(), reviewed_at_ms,
+                );
                 let due = review_at_ms.or_else(|| prior.and_then(|it| it.review_at_ms))
                     .is_some_and(|at| at <= reviewed_at_ms);
                 let update_due = due && state == OpenLoopState::WaitingOnOther

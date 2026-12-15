@@ -249,7 +249,7 @@ pub async fn owns_workspace(workspaces: &Workspaces, person: &[u8; 32], workspac
             .all(|(who, mark)| *who == person || mark.removed)
 }
 
-const fn weekday_name(weekday: jiff::civil::Weekday) -> &'static str {
+pub(super) const fn weekday_name(weekday: jiff::civil::Weekday) -> &'static str {
     match weekday {
         jiff::civil::Weekday::Monday => "Monday",
         jiff::civil::Weekday::Tuesday => "Tuesday",
@@ -299,6 +299,12 @@ pub fn format_current_time(day: &Day, zone: &TimeZone, now_ms: i64) -> Option<St
     })
 }
 
+/// A server's local time zone is not evidence of its person's local date.
+pub(super) fn model_zone(name: &str) -> Option<TimeZone> {
+    let zone = tilo_person_services::person_day::validate_zone(name).ok()?;
+    TimeZone::get(&zone).ok()
+}
+
 /// Only the host clock and a canonical time zone belong in model instructions.
 /// A source's dates describe events. They cannot set the time of the request.
 pub(super) fn model_clock(now_ms: i64, person_zone: Option<&str>) -> String {
@@ -306,8 +312,7 @@ pub(super) fn model_clock(now_ms: i64, person_zone: Option<&str>) -> String {
         return format!("Tilo's clock reads {now_ms} Unix milliseconds.");
     };
     let local = person_zone
-        .and_then(|name| tilo_person_services::person_day::validate_zone(name).ok())
-        .and_then(|name| TimeZone::get(&name).ok())
+        .and_then(model_zone)
         .map(|zone| {
             let local = now.to_zoned(zone);
             format!(
