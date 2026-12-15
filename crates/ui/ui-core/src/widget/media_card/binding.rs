@@ -4,8 +4,16 @@
 use super::{MediaArt, MediaMetrics, PaintCtx, TextRenderer, TextStyle};
 use tilo_ui_base::num::{f32_of_f64, f64_of_usize};
 use tilo_ui_base::tokens::colors::{PresenceHue, mix8};
-use vello::kurbo::{BezPath, Circle, Point, Rect, RoundedRect};
+use vello::kurbo::{Affine, BezPath, Circle, Ellipse, Point, Rect, RoundedRect, Stroke};
 use vello::peniko::{BlendMode, Brush, Color, Fill, Gradient};
+
+/// Let the first letters influence the design as much as the last ones.
+fn design(title: &str) -> u32 {
+    let seed = title
+        .bytes()
+        .fold(0_u32, |v, b| v.rotate_left(5) ^ u32::from(b));
+    seed ^ (seed >> 16)
+}
 
 /// Fit the type before abbreviating a long title. Keep short titles large.
 fn typeset(
@@ -15,11 +23,16 @@ fn typeset(
     height: f64,
 ) -> (TextStyle, Vec<String>, f64) {
     let width = f32_of_f64(w * 0.80);
+    // Jacket type scales with the physical cover. The card's caption below
+    // remains live UI text at the reader's preferred scale.
+    let classic = design(title) & 1024 == 0;
     let heading = |scale| {
-        TextStyle::new(f32_of_f64(w * scale))
-            .with_family(tilo_ui_base::text_render::FontChoice::Serif)
-            .with_line_height(1.18)
-            .strong()
+        let style = TextStyle::content(f32_of_f64(w * scale)).with_line_height(1.15);
+        if classic {
+            style.with_family(tilo_ui_base::text_render::FontChoice::Serif)
+        } else {
+            style.strong()
+        }
     };
     for scale in [0.125, 0.103, 0.085] {
         let style = heading(scale);
@@ -69,7 +82,9 @@ pub(super) fn paint(
     let colors = &ctx.theme.tokens.colors;
     let hue = PresenceHue::of_identity(title);
     let dye = colors.presence.hue(hue);
-    let cloth = mix8(colors.surfaces.raised, dye, 0.39);
+    let seed = design(title);
+    let saturation = 0.23 + f32_of_f64(f64::from((seed >> 12) % 4) * 0.10);
+    let cloth = mix8(colors.surfaces.raised, dye, saturation);
     let ink = colors.ink_on(cloth, ctx.theme.text_primary, 7.0);
     let w = art.width();
     let h = art.height();
@@ -84,17 +99,29 @@ pub(super) fn paint(
     );
     ctx.scene
         .fill(Fill::NonZero, ctx.transform, cloth, None, &art);
-    let accent = colors.presence.hue(PresenceHue::from_slot(hue.slot() + 5));
-    landscape(ctx, art, title, cloth, dye, accent, ink);
-    // A shadow in the hinge and a narrow highlight along the curved spine.
-    let edge = mix8(cloth, ink, 0.45);
+    let shift = if seed & (1 << 17) == 0 { 3 } else { 5 };
+    let accent = colors
+        .presence
+        .hue(PresenceHue::from_slot(hue.slot() + shift));
+    match seed % 7 {
+        4 if seed & (1 << 17) == 0 => botanical(ctx, art, accent, dye, ink),
+        4 => botanical(ctx, art, dye, accent, ink),
+        5 if seed & 1024 != 0 => sunrise(ctx, art, cloth, dye, accent),
+        5 => orbits(ctx, art, dye, accent, ink),
+        6 => arcade(ctx, art, cloth, dye, accent),
+        _ => landscape(ctx, art, seed, cloth, dye, accent, ink),
+    }
+    // A translucent hinge carries the illustration all the way around the
+    // spine. The highlight stays on the raised edge in either theme.
+    let shade = ctx.theme.tokens.elevation.contact.color;
     let wash = Gradient::new_linear(art.origin(), Point::new(art.x0 + w * 0.09, art.y0))
         .with_stops([
-            (0.0_f32, mix8(cloth, ink, 0.20)),
-            (0.34, cloth),
-            (0.57, mix8(cloth, dye, 0.5)),
-            (0.75, edge),
-            (1.0, cloth),
+            (0.0_f32, shade.with_alpha(0.20)),
+            (0.23, colors.light.with_alpha(0.18)),
+            (0.47, shade.with_alpha(0.03)),
+            (0.65, shade.with_alpha(0.24)),
+            (0.78, colors.light.with_alpha(0.13)),
+            (1.0, colors.light.with_alpha(0.0)),
         ]);
     ctx.scene.fill(
         Fill::NonZero,
@@ -106,7 +133,7 @@ pub(super) fn paint(
     // A thumbnail has room for a monogram. The row carries the title and byline.
     let Some(author) = author else {
         let initials = tilo_ui_base::widget::initials_for_name(title);
-        let style = TextStyle::new(f32_of_f64(w * 0.30))
+        let style = TextStyle::content(f32_of_f64(w * 0.30))
             .with_family(tilo_ui_base::text_render::FontChoice::Serif)
             .strong();
         let (width, height) = ctx.text.measure_style(&initials, None, &style);
@@ -138,7 +165,8 @@ pub(super) fn paint(
         );
         y += leading;
     }
-    let byline = TextStyle::new(f32_of_f64(w * 0.068)).with_letter_spacing(f32_of_f64(w * 0.002));
+    let byline =
+        TextStyle::content(f32_of_f64(w * 0.068)).with_letter_spacing(f32_of_f64(w * 0.002));
     let author = ctx
         .text
         .elide_to_width_style(author, f32_of_f64(w * 0.79), &byline);
@@ -153,20 +181,134 @@ pub(super) fn paint(
     ctx.scene.pop_layer();
 }
 
+/// Draw the lower illustration in units of cover width, centred on the
+/// fore-edge side of the hinge. The jacket itself clips the bleed.
+fn print_transform(ctx: &PaintCtx<'_>, art: Rect) -> Affine {
+    ctx.transform
+        * Affine::translate((art.x0 + art.width() * 0.535, art.y1))
+        * Affine::scale(art.width())
+}
+
+fn botanical(ctx: &mut PaintCtx<'_>, art: Rect, dye: Color, accent: Color, ink: Color) {
+    let transform = print_transform(ctx, art);
+    let stem = mix8(dye, ink, 0.45);
+    for (x, y, size) in [
+        (-0.31, -0.24, 0.10),
+        (0.29, -0.19, 0.13),
+        (-0.03, -0.37, 0.16),
+    ] {
+        let mut branch = BezPath::new();
+        branch.move_to((x, y));
+        branch.quad_to((x * 0.6, y * 0.5), (x * 0.7, 0.04));
+        ctx.scene
+            .stroke(&Stroke::new(0.009), transform, stem, None, &branch);
+        for side in [-1.0, 1.0] {
+            let leaf = Ellipse::new(
+                (x * 0.75 + side * 0.055, y * 0.34),
+                (0.085, 0.035),
+                -side * 0.8,
+            );
+            ctx.scene.fill(Fill::NonZero, transform, stem, None, &leaf);
+        }
+        let bloom = transform * Affine::translate((x, y)) * Affine::scale(size);
+        for i in 0..8 {
+            let petal = Ellipse::new((0.0, -0.51), (0.23, 0.5), 0.0);
+            let rotate = Affine::rotate(f64::from(i) * std::f64::consts::FRAC_PI_4);
+            ctx.scene
+                .fill(Fill::NonZero, bloom * rotate, dye, None, &petal);
+        }
+        ctx.scene.fill(
+            Fill::NonZero,
+            bloom,
+            accent,
+            None,
+            &Circle::new(Point::ORIGIN, 0.34),
+        );
+    }
+}
+
+fn sunrise(ctx: &mut PaintCtx<'_>, art: Rect, cloth: Color, dye: Color, accent: Color) {
+    let transform = print_transform(ctx, art) * Affine::translate((0.08, 0.02));
+    let ray = mix8(cloth, dye, 0.64);
+    let mut fan = BezPath::new();
+    for i in 0..15 {
+        let start = std::f64::consts::PI * f64::from(i) / 15.0;
+        let end = start + std::f64::consts::PI / 30.0;
+        fan.move_to(Point::ORIGIN);
+        fan.line_to((start.cos() * 0.54, -start.sin() * 0.54));
+        fan.line_to((end.cos() * 0.54, -end.sin() * 0.54));
+        fan.close_path();
+    }
+    ctx.scene.fill(Fill::NonZero, transform, ray, None, &fan);
+    ctx.scene.fill(
+        Fill::NonZero,
+        transform,
+        accent,
+        None,
+        &Circle::new(Point::ORIGIN, 0.24),
+    );
+}
+
+fn orbits(ctx: &mut PaintCtx<'_>, art: Rect, dye: Color, accent: Color, ink: Color) {
+    let transform = print_transform(ctx, art) * Affine::translate((-0.15, 0.07));
+    let line = mix8(dye, ink, 0.37);
+    for (r, angle) in [
+        (0.23, -2.0_f64),
+        (0.34, -0.65),
+        (0.46, -2.25),
+        (0.57, -1.15),
+    ] {
+        ctx.scene.stroke(
+            &Stroke::new(0.006),
+            transform,
+            line,
+            None,
+            &Circle::new(Point::ORIGIN, r),
+        );
+        let planet = Circle::new((r * angle.cos(), r * angle.sin()), r * 0.115);
+        ctx.scene.fill(
+            Fill::NonZero,
+            transform,
+            if r > 0.5 { accent } else { line },
+            None,
+            &planet,
+        );
+    }
+    ctx.scene.fill(
+        Fill::NonZero,
+        transform,
+        dye,
+        None,
+        &Circle::new(Point::ORIGIN, 0.16),
+    );
+}
+
+fn arcade(ctx: &mut PaintCtx<'_>, art: Rect, cloth: Color, dye: Color, accent: Color) {
+    let transform = print_transform(ctx, art);
+    for (i, color) in [dye, cloth, dye, cloth, accent].into_iter().enumerate() {
+        let radius = 0.43 - 0.062 * f64_of_usize(i);
+        let arch = RoundedRect::new(
+            -radius,
+            -0.53 + 0.062 * f64_of_usize(i),
+            radius,
+            0.4,
+            radius,
+        );
+        ctx.scene.fill(Fill::NonZero, transform, color, None, &arch);
+    }
+}
+
 /// A small print in three planes. Vary the composition separately from the dye
 /// so two books of the same colour remain distinguishable on a shelf.
 fn landscape(
     ctx: &mut PaintCtx<'_>,
     art: Rect,
-    title: &str,
+    seed: u32,
     cloth: Color,
     dye: Color,
     accent: Color,
     ink: Color,
 ) {
-    let seed = title
-        .bytes()
-        .fold(0_u32, |v, b| v.rotate_left(5) ^ u32::from(b));
     let mirror = seed & 4 != 0;
     let point = |x: f64, y: f64| {
         Point::new(
@@ -197,19 +339,16 @@ fn landscape(
             );
         }
     }
-    for (layer, color) in [
+    for (layer, color) in (0_u32..).zip([
         mix8(cloth, dye, 0.60),
         mix8(dye, ink, 0.21),
         mix8(dye, ink, 0.61),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ]) {
         let mut path = BezPath::new();
         path.move_to(point(0.0, 1.0));
-        let offset = f64_of_usize(layer) * 0.08;
-        let y = 0.75 + offset;
-        match seed % 4 {
+        let offset = f64::from(layer) * 0.08;
+        let y = 0.79 + offset * 0.9;
+        match seed % 7 {
             0 => {
                 path.line_to(point(0.0, y));
                 path.line_to(point(0.28 + offset * 0.5, y - 0.108));
@@ -229,7 +368,8 @@ fn landscape(
                 path.line_to(point(0.0, y));
                 for i in 0..10 {
                     let x = f64::from(i) * 0.1;
-                    let top = y - 0.012 * f64::from((i * 7 + seed % 9) % 9);
+                    let height = seed.rotate_left(i * 3 + layer) & 7;
+                    let top = y - 0.010 * f64::from(height);
                     path.line_to(point(x, top));
                     path.line_to(point(x + 0.10, top));
                 }
@@ -259,6 +399,12 @@ mod tests {
         let title = "A Natural History of the North Atlantic Coast and Its Many Islands";
         let (_, lines, _) = typeset(&mut text, title, 147.0, 70.0);
         assert_eq!(lines.join(" "), title);
+        // Enlarging the surrounding interface must not push the printed
+        // title into the byline or truncate it while the cover stays put.
+        text.set_text_scale(2.0);
+        let (_, enlarged, leading) = typeset(&mut text, title, 147.0, 70.0);
+        assert_eq!(enlarged.join(" "), title);
+        assert!(leading * f64_of_usize(enlarged.len()) <= 70.0);
         for title in [
             title,
             "DieDonaudampfschifffahrtsgesellschaft",

@@ -438,6 +438,13 @@ impl<'a> MediaCardFace<'a> {
         } else {
             art
         };
+        if book {
+            let mut shadow = theme.tokens.elevation.contact;
+            let rise = tilo_ui_base::num::f32_of_f64(m.lift * lift);
+            shadow.offset_y += rise;
+            shadow.blur += rise * 2.0;
+            tilo_ui_base::surface::shadow(ctx.scene, ctx.transform, art, radius, &shadow);
+        }
         let check = self.selection_mark.filter(|_| !self.compact);
         let check_side = m.icon.min(slot.width() * 0.25);
         let check_inset = if check.is_some() {
