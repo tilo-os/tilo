@@ -19,6 +19,7 @@ type Book (untitled: "Untitled book") {
     language: Text = "en"
     /// The address of the file's content: opening the same file again opens this book.
     source: Text
+    catalogue_urls: Set<Text>
     /// The address of its cover's picture, when the package carries one.
     cover: Text = ""
     favorites: Set<Actor>
@@ -136,6 +137,7 @@ type Found (title: title) {
     author: Text
     /// The address its EPUB reads at.
     url: Text
+    cover: Text = ""
     language: Text
     /// The words it was found for, so a new search takes the old answers away.
     query: Text
@@ -1273,11 +1275,11 @@ fn names_in(fields: Map<json.Value>, list: Text, key: Text) -> List<Text> {
     }
 }
 
-/// The address a found book's EPUB reads at, or none where its answer names no EPUB.
-fn epub_in(fields: Map<json.Value>) -> Text {
-    match fields.get("formats") {
+// Only use catalogue links to Gutenberg, including artwork a window loads on display.
+fn format_in(fields: Map<json.Value>, media: Text) -> Text {
+    let url = match fields.get("formats") {
         .some(value) => match value {
-            .object(formats) => text_in(formats, "application/epub+zip"),
+            .object(formats) => text_in(formats, media).trim(),
             .string(text) => "",
             .array(items) => "",
             .number(number) => "",
@@ -1286,6 +1288,9 @@ fn epub_in(fields: Map<json.Value>) -> Text {
         },
         .none => "",
     }
+    if url.starts_with("https://www.gutenberg.org/") or url.starts_with("https://gutenberg.org/") {
+        url
+    } else { "" }
 }
 
 // A valid empty result and an unreadable reply have different consequences for the shelf.
@@ -1332,7 +1337,7 @@ action find_books(lib: Library, query: Text) uses web (
         for book in books {
             match book {
                 .object(fields) => {
-                    let url = epub_in(fields)
+                    let url = format_in(fields, "application/epub+zip")
                     let title = text_in(fields, "title").trim()
                     if url != "" and title != "" and not lib.found.any(f -> f.url == url) {
                         lib.found.insert(
@@ -1340,6 +1345,7 @@ action find_books(lib: Library, query: Text) uses web (
                                 title: title,
                                 author: names_in(fields, "authors", "name").join(", "),
                                 url: url,
+                                cover: format_in(fields, "image/jpeg"),
                                 language: strings_in(fields, "languages").first() ?? "",
                                 query: words,
                                 summary: strings_in(fields, "summaries").first() ?? "",
@@ -1360,6 +1366,16 @@ action find_books(lib: Library, query: Text) uses web (
     }
 }
 
+// A file can have more than one catalogue address. Keep the addresses on the
+// book so removing it makes the result downloadable again.
+fn catalogue_books(lib: Library) -> List<Book> {
+    lib.books.filter(b -> not b.catalogue_urls.is_empty())
+}
+
+fn catalogue_copy(downloads: List<Book>, f: Found) -> Option<Book> {
+    downloads.find(b -> b.catalogue_urls.any(url -> url == f.url))
+}
+
 /// Downloads the book an online search found and opens it: the window opens the book the
 /// action returns, as it opens what any primary action makes. An answer that did not come
 /// leaves the book found, so the person can ask again.
@@ -1367,6 +1383,9 @@ action download_found(lib: Library, f: Found) -> Option<Book> uses web (
     icon: .cloud_download,
     did: "downloaded a book",
 ) {
+    if let held = catalogue_copy(catalogue_books(lib), f) {
+        return .some(held)
+    }
     let answer = web.get(f.url)
     if not answer.ok {
         f.download_failed = true
@@ -1374,10 +1393,8 @@ action download_found(lib: Library, f: Found) -> Option<Book> uses web (
     }
     let file = File.of_bytes("{f.title}.epub", answer.body)
     let book = open_book(lib, file)
-    lib.found.remove(f)
-    if lib.found.is_empty() {
-        lib.online_query = ""
-    }
+    book.catalogue_urls.add(f.url)
+    f.download_failed = false
     return .some(book)
 }
 
@@ -2301,16 +2318,43 @@ view found_books(lib: Library, found: Collection<Found>) {
                             )
                         } else {
                             stack(gap: .none) {
+                                let downloads = catalogue_books(lib)
                                 for f in found.sort_by(.title) {
-                                    ui.ListRow(
-                                        item: f,
-                                        title: f.title,
-                                        secondary: f.author,
-                                        value: f.language,
-                                        icon: .book_open,
-                                        disclosure: true,
-                                    ) {
-                                        on activate: open(f)
+                                    let held = catalogue_copy(downloads, f)
+                                    stack(gap: .none) {
+                                        ui.ListRow(
+                                            item: f,
+                                            title: f.title,
+                                            secondary: display_author(f.author),
+                                            note: if held != .none {
+                                                .some("In library")
+                                            } else if f.download_failed {
+                                                .some("Download failed")
+                                            } else { .none },
+                                            value: f.language,
+                                            picture: held?.cover ?? f.cover,
+                                            aspect: .portrait,
+                                            disclosure: true,
+                                        ) {
+                                            on activate: open(f)
+                                        }
+                                        ui.ContextMenu {
+                                            ui.MenuItem("Preview", icon: .book_open) {
+                                                on choose: open(f)
+                                            }
+                                            if let b = held {
+                                                ui.MenuItem("Open in library", icon: .library) {
+                                                    on choose: open(b)
+                                                }
+                                            } else {
+                                                ui.MenuItem(
+                                                    "Download and read",
+                                                    icon: .cloud_download,
+                                                ) {
+                                                    on choose: download_found(lib, f)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -2351,10 +2395,12 @@ view found_books(lib: Library, found: Collection<Found>) {
 /// A result opened from system search or the catalogue. Download only on request.
 view found_page(f: Found) {
     let lib = root Library
+    let held = catalogue_copy(catalogue_books(lib), f)
+    let byline = display_author(f.author)
     on show(b: Book): open(b)
-    ui.NavShell(title: "Project Gutenberg", content_kind: .reading) {
+    ui.NavShell(title: "Preview", content_kind: .reading) {
         actions: {
-            ui.Button("Library", icon: .book_open) {
+            ui.Button("Library", icon: .book_open, icon_only: true, role: .plain) {
                 on press: open(lib)
             }
         }
@@ -2363,26 +2409,53 @@ view found_page(f: Found) {
                 page {
                     stack(gap: .group) {
                         stack(gap: .related) {
-                            stack(gap: .related) {
-                                text(f.title, role: .title)
-                                if f.author != "" {
-                                    text(f.author, secondary: true)
+                            row(gap: .group, align: .center) {
+                                stack(min: 6rem, max: 6rem) {
+                                    ui.Image(
+                                        src: held?.cover ?? f.cover,
+                                        alt: f.title,
+                                        jacket_title: held?.title ?? f.title,
+                                        jacket_author: display_author(held?.author ?? f.author),
+                                        fit: .contain,
+                                        max: 6rem,
+                                    )
                                 }
-                                text(
-                                    if f.language == "" { "EPUB" } else { "EPUB · {f.language}" },
-                                    role: .caption,
-                                    secondary: true,
-                                )
+                                stack(gap: .related, fill) {
+                                    text("Project Gutenberg", role: .caption, secondary: true)
+                                    text(f.title, role: .heading)
+                                    text(byline, secondary: true)
+                                    text(
+                                        if f.language == "" {
+                                            "EPUB"
+                                        } else { "EPUB · {f.language}" },
+                                        role: .caption,
+                                        secondary: true,
+                                    )
+                                }
                             }
-                            if f.download_failed {
-                                ui.Banner(
-                                    "Couldn’t download this book",
-                                    message: "Check your connection and try again.",
-                                    kind: .error,
-                                )
-                            }
-                            ui.Button("Download and read", role: .primary, icon: .cloud_download) {
-                                on press: download_found(lib, f)
+                            if let b = held {
+                                ui.Button("Open in library", role: .primary, icon: .book_open) {
+                                    on press: open(b)
+                                }
+                            } else {
+                                if f.download_failed {
+                                    ui.Banner(
+                                        "Couldn’t download this book",
+                                        message: "Check your connection and try again.",
+                                        kind: .error,
+                                    )
+                                }
+                                ui.Button(
+                                    if f.download_failed {
+                                        "Try again"
+                                    } else { "Download and read" },
+                                    role: .primary,
+                                    icon: if f.download_failed {
+                                        .refresh
+                                    } else { .cloud_download },
+                                ) {
+                                    on press: download_found(lib, f)
+                                }
                             }
                             if f.summary != "" {
                                 text(f.summary, role: .reading)

@@ -76,7 +76,7 @@ action open_window(resource: host.Resource) {
     }
 
     /// The answer Project Gutenberg's search gives for one book, as gutendex answers it.
-    const SEARCH: &str = r#"{"count":1,"results":[{"title":"The Tide Glass","authors":[{"name":"Ada Ferrer"}],"languages":["en"],"summaries":["A glass holds the sea."],"subjects":["Sea stories"],"formats":{"application/epub+zip":"https://www.gutenberg.org/ebooks/1.epub"}}]}"#;
+    const SEARCH: &str = r#"{"count":1,"results":[{"title":"The Tide Glass","authors":[{"name":"Ada Ferrer"}],"languages":["en"],"summaries":["A glass holds the sea."],"subjects":["Sea stories"],"formats":{"image/jpeg":"https://www.gutenberg.org/cache/epub/1/cover.jpg","application/epub+zip":"https://www.gutenberg.org/ebooks/1.epub"}}]}"#;
 
     /// What a device's content store and network said: the files it keeps, and the requests it
     /// What a path on the device's disk holds: whether it is a folder, and its bytes.
@@ -1247,6 +1247,9 @@ action open_window(resource: host.Resource) {
             );
             let result = books.found_online();
             let preview = books.window("found_page", vec![Value::resource(&result)]);
+            let art = "https://www.gutenberg.org/cache/epub/1/cover.jpg";
+            assert_eq!(books.said(&result, "cover"), art);
+            assert_eq!(text_prop(of_kind(preview.tree(), "ui.Image")[0], "src"), art);
             assert_eq!(books.said(&result, "summary"), "A glass holds the sea.");
             assert_eq!(books.said(&result, "subjects"), "Sea stories");
             assert!(of_kind(preview.tree(), "ui.Button")
@@ -1262,7 +1265,9 @@ action open_window(resource: host.Resource) {
                     ("lib", Value::resource(&books.lib)), ("query", Value::text(words)),
                 ]));
             };
+            books.device.reply_once(200, &SEARCH.replace("www.gutenberg.org/cache", "www.gutenberg.org.invalid/cache"));
             search("  Brontë & Co+  ");
+            assert_eq!(books.said(&books.found_online(), "cover"), "");
             assert!(books.device.requests().iter().any(|url|
                 url.ends_with("?search=Bront%C3%AB%20%26%20Co%2B")));
             let held = books.found_online();
@@ -1302,6 +1307,8 @@ action open_window(resource: host.Resource) {
             assert_eq!(found, books.found_online(), "a failed download can be retried");
             let preview = books.window("found_page", vec![Value::resource(&found)]);
             assert_eq!(of_kind(preview.tree(), "ui.Banner").len(), 1);
+            assert!(of_kind(preview.tree(), "ui.Button").iter()
+                .any(|button| text_prop(button, "label") == "Try again"));
             let made = match books.call(
                 "download_found",
                 books.args(
@@ -1335,11 +1342,33 @@ action open_window(resource: host.Resource) {
                 "the download is the answer's own address: {:?}",
                 books.device.requests()
             );
-            assert_eq!(
-                books.rt.project(&books.rt.read(&books.lib, "found").unwrap())["count"],
-                serde_json::json!(0),
-                "the answer is taken away once its book stands on the shelf"
-            );
+            assert_eq!(found, books.found_online(), "the result keeps its place after download");
+            let saved = books.window("found_page", vec![Value::resource(&found)]);
+            assert!(of_kind(saved.tree(), "ui.Banner").is_empty());
+            assert!(of_kind(saved.tree(), "ui.Button").iter()
+                .any(|button| text_prop(button, "label") == "Open in library"));
+
+            books.call("find_books", books.args("find_books", &[
+                ("lib", Value::resource(&books.lib)), ("query", Value::text("Ada")),
+            ]));
+            let again = books.found_online();
+            let results = books.window("found_books", vec![
+                Value::resource(&books.lib), books.rt.read(&books.lib, "found").unwrap(),
+            ]);
+            assert_eq!(text_prop(of_kind(results.tree(), "ui.ListRow")[0], "note"), "In library");
+            let menu = of_kind(results.tree(), "ui.ContextMenu")[0];
+            assert!(of_kind(menu, "ui.MenuItem").iter()
+                .any(|item| text_prop(item, "label") == "Open in library"));
+            let before = books.device.requests();
+            match books.call("download_found", books.args("download_found", &[
+                ("lib", Value::resource(&books.lib)), ("f", Value::resource(&again)),
+            ])) {
+                InvokeOutcome::Done(Value::Opt(Some(held))) => {
+                    assert_eq!(returned_ref(InvokeOutcome::Done(*held)), made);
+                }
+                other => panic!("missing local copy: {other:?}"),
+            }
+            assert_eq!(books.device.requests(), before, "reopen without downloading again");
             let shelf = books.rt.project(&books.rt.read(&books.lib, "books").unwrap());
             assert_eq!(shelf["count"], serde_json::json!(1), "the book is on the shelf");
             let book = books.opened_books()[0].clone();

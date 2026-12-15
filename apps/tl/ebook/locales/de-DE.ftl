@@ -22,6 +22,8 @@ d-nczhbvr6 = Sprache
 d-uufjkgr3 = Quelle
     .doc = Die Adresse des Inhalts der Datei: dieselbe Datei noch einmal zu öffnen öffnet dieses Buch.
 
+d-clpkuup2 = Katalogadressen
+
 d-t7fdn6od = Umschlag
     .doc = Die Adresse des Bildes seines Umschlags, wenn das Paket eines mitbringt.
 
@@ -163,6 +165,8 @@ d-5z23zsgs = Autor
 
 d-5kd3qulh = Adresse
     .doc = Die Adresse, unter der sein EPUB zu lesen ist.
+
+d-szdccseu = Umschlag
 
 d-rgyfsse6 = Sprache
 
@@ -644,6 +648,11 @@ d-jnthvtdd = Gefundene Bücher
     .w-clear-results = Ergebnisse löschen
     .w-no-epubs-found = Keine EPUBs gefunden
     .w-try-a-different-title-or-author = Versuche es mit einem anderen Titel oder Autor.
+    .w-in-library = In der Bibliothek
+    .w-download-failed = Download fehlgeschlagen
+    .w-preview = Vorschau
+    .w-open-in-library = In der Bibliothek öffnen
+    .w-download-and-read = Herunterladen und lesen
     .w-explore = Entdecken
     .w-mystery = Krimis
     .w-arthur-conan-doyle = Arthur Conan Doyle
@@ -653,10 +662,13 @@ d-jnthvtdd = Gefundene Bücher
     .w-jules-verne = Jules Verne
 
 d-5ogtyowa = Buchvorschau
+    .w-preview = Vorschau
     .w-project-gutenberg = Project Gutenberg
     .w-library = Bibliothek
     .w-epub = EPUB
     .w-epub-2 = EPUB · { $language }
+    .w-open-in-library = In der Bibliothek öffnen
+    .w-try-again = Erneut versuchen
     .w-couldn-t-download-this-book = Dieses Buch konnte nicht heruntergeladen werden
     .w-check-your-connection-and-try-again = Prüfe deine Verbindung und versuche es erneut.
     .w-download-and-read = Herunterladen und lesen
@@ -984,6 +996,8 @@ d-q33bgrfq = Leselayout setzen~present
 d-7bcvumwe = Favoriten
 
 d-4sdasjae = Gruppen
+
+d-defhqkyd-filter-catalogue_urls = Katalogadressen
 
 d-defhqkyd-filter-favorites = Favoriten
 
