@@ -69,4 +69,10 @@ scenario "returning to a book" {
     hills.chapters.insert(
         Chapter(title: "Home", body: RichText("We took the hill road."), book: hills),
     )
+    let club = lib.collections.insert(BookCollection(name: "Book club"))
+    invoke(set_membership(sea, club, true))
+    invoke(set_membership(atlas, club, true))
+    invoke(rename_collection(club, "Winter reading"))
+    invoke(set_membership(atlas, club, false))
+    invoke(collect_book(hills, "Weekend reads"))
 }

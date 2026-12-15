@@ -507,7 +507,16 @@ d-yseykhty = Bibliothek
     .w-library = Bibliothek
     .w-find-books-online = Bücher online suchen
     .w-add-an-epub-to-start-reading = Füge ein EPUB hinzu und lies los. Bücher merkt sich deine Leseposition.
+    .w-rename-collection = Sammlung umbenennen…
     .w-delete-collection = Sammlung löschen…
+    .w-this-collection-is-empty = Diese Sammlung ist leer
+    .w-open-a-book-s-menu-and = Öffne das Menü eines Buchs und wähle „Sammlungen“, um es hier hinzuzufügen.
+    .w-browse-library = Bibliothek durchsuchen
+    .w-remove-from-collection = Aus Sammlung entfernen
+    .w-rename-collection-2 = Sammlung umbenennen
+    .w-rename = Umbenennen
+    .w-collection-name = Name der Sammlung
+    .w-a-collection-with-this-name-already = Eine Sammlung mit diesem Namen gibt es bereits
     .w-show-covers = Cover anzeigen
     .w-show-list = Liste anzeigen
     .w-no-matching-books = Keine passenden Bücher
@@ -894,6 +903,22 @@ d-z5xoivcb = Buch zur Sammlung hinzufügen
     .w-a-collection-needs-a-name = Eine Sammlung braucht einen Namen
 
 d-z5xoivcb-name = Name
+
+d-xqhx3o2o = Sammlungszugehörigkeit festlegen
+    .did = Sammlungen des Buches geändert
+
+d-xqhx3o2o-collection = Sammlung
+
+d-xqhx3o2o-included = Enthalten
+
+d-x53svqmy = Sammlung umbenennen
+    .did = Sammlung umbenannt
+    .w-a-collection-needs-a-name = Eine Sammlung braucht einen Namen
+    .w-a-collection-with-this-name-already = Eine Sammlung mit diesem Namen gibt es bereits
+
+d-x53svqmy-name = Name
+
+d-mzc5k34c = Sammlung umbenennen
 
 d-rye3jtgy = Sammlungszugehörigkeit ändern
     .did = Sammlungen des Buches geändert
