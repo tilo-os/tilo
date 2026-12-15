@@ -805,6 +805,14 @@ action set_scheme(lib: Library, name: Text) (did: "chose the page palette") {
     lib.scheme = name
 }
 
+// Resolve the index against the names the person saw, even when a collaborator
+// has just added a palette ahead of it.
+action choose_scheme(lib: Library, names: List<Text>, index: Int) (did: "chose the page palette") {
+    if let name = names.at(index) {
+        if lib.schemes.any(s -> s.name == name) { set_scheme(lib, name) }
+    }
+}
+
 /// A palette of the person's own, from a paper and an ink colour.
 action add_scheme(lib: Library, name: Text, page: Text, ink: Text) (did: "made a page palette") {
     require name.trim() != "" "A palette is made under a name"
@@ -1651,7 +1659,7 @@ view library(lib: Library) {
         book_details(b, editing, edit_title, edit_author, edit_subject, edit_language)
     }
     if let b = filing {
-        ui.ModalDialog(title: "Collections", open: true, primary: "Done") {
+        ui.ModalDialog(title: "Collections", open: true, secondary: "Done") {
             body: {
                 stack(gap: .related) {
                     text(b.title, role: .label)
@@ -1668,7 +1676,7 @@ view library(lib: Library) {
                     }
                 }
             }
-            on act_primary: set(filing, .none).then(set(draft, ""))
+            on act_secondary: set(filing, .none).then(set(draft, ""))
             on dismiss: set(filing, .none).then(set(draft, ""))
         }
     }
@@ -2030,17 +2038,48 @@ template view type_controls(lib: Library) {
 }
 
 /// Typography, layout and colour are the same controls at every window size.
-view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State<Bool>) {
-    ui.ModalDialog(title: "Reading settings", open: show_settings, primary: "Done") {
-        on act_primary: set(show_settings, false)
+view reader_settings_panel(lib: Library, show_settings: State<Bool>) {
+    let themes = lib.schemes.sort_by(.name)
+    let names = themes.map(s -> s.name)
+    let current_theme = scheme_of(lib)?.name ?? lib.scheme
+    let current_font = match lib.fonts.find(f -> f.family == lib.face) {
+        .some(f) => font_title(f),
+        .none => font_family_title(lib.face),
+    }
+    let mode = lib.reading_mode
+    ui.ModalDialog(title: "Reading settings", open: show_settings, secondary: "Done") {
+        on act_secondary: set(show_settings, false)
         on dismiss: set(show_settings, false)
-        stack(gap: .group) {
+        stack(gap: .related) {
             row(gap: .related, align: .center, wrap: true) {
                 text("Theme")
                 spacer()
-                for s in lib.schemes.sort_by(.name) {
-                    ui.Button(s.name, size: .small, toggled: lib.scheme == s.name) {
-                        on press: set_scheme(lib, s.name)
+                text(current_theme, secondary: true)
+            }
+            row(gap: .related, align: .center, padding: .tight) {
+                ui.ColorSwatchPicker(
+                    swatches: themes.map(s -> s.page),
+                    inks: themes.map(s -> s.ink),
+                    names: names,
+                    columns: 5,
+                    selected: names.index_of(current_theme) ?? -1,
+                    label: "Theme",
+                ) {
+                    on change(i): choose_scheme(lib, names, i)
+                }
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                text("Font")
+                spacer()
+                ui.MenuButton(current_font, icon: .type) {
+                    for f in shown_fonts(lib) {
+                        ui.MenuItem(
+                            font_title(f),
+                            checked: lib.face == f.family,
+                            sample: f.family,
+                        ) {
+                            on choose: set_face(lib, f.family)
+                        }
                     }
                 }
             }
@@ -2059,7 +2098,7 @@ view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State
                             } else if i == 1 { "Two pages" } else { "Scrolled" },
                             checked: mode_index(mode) == i,
                         ) {
-                            on choose: set(mode, mode_for(i)).then(set_reading_mode_index(lib, i))
+                            on choose: set_reading_mode_index(lib, i)
                         }
                     }
                 }
@@ -2083,22 +2122,8 @@ view reader_settings_panel(lib: Library, mode: State<Text>, show_settings: State
                 }
             }
             type_controls(lib)
-            row(gap: .related, align: .center, wrap: true) {
-                ui.MenuButton("Font: {font_family_title(lib.face)}", icon: .type, size: .small) {
-                    for f in shown_fonts(lib) {
-                        ui.MenuItem(
-                            font_title(f),
-                            checked: lib.face == f.family,
-                            sample: f.family,
-                        ) {
-                            on choose: set_face(lib, f.family)
-                        }
-                    }
-                }
-                spacer()
-                ui.Button("All settings", icon: .settings, size: .small) {
-                    on press: set(show_settings, false).then(open(lib))
-                }
+            ui.Button("All settings", icon: .settings, role: .plain) {
+                on press: set(show_settings, false).then(open(lib, view: library_settings))
             }
         }
     }
@@ -2196,9 +2221,6 @@ view book_page(b: Book) {
     state place: Float = my_place(b, invoker)
     state reveal: List<Int> = []
     state pages: Int = 1
-    // How this window shows the page: a page at a time, one column scrolled, or two pages
-    // side by side.
-    state mode: Text = library.reading_mode
     // In-reader quick settings and annotations panels.
     state show_settings: Bool = false
     state show_marks: Bool = false
@@ -2222,6 +2244,7 @@ view book_page(b: Book) {
     state edit_subject: Text = ""
     state edit_language: Text = ""
     let lib = root Library
+    let mode = lib.reading_mode
     let open_chapter = b.chapters.at(chapter)
     let chapter_marks = b.marks.filter(m -> m.chapter == chapter)
     let all_marks_count = b.marks.filter(m -> m.kind != "comment").len()
@@ -2575,7 +2598,7 @@ view book_page(b: Book) {
             }
         }
     }
-    reader_settings_panel(lib, mode, show_settings)
+    reader_settings_panel(lib, show_settings)
     annotations_panel(b, marks_filter, commenting, comment_text, chapter, reveal, show_marks)
     if let target = details {
         book_details(target, details, edit_title, edit_author, edit_subject, edit_language)

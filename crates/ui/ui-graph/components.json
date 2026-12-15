@@ -685,6 +685,20 @@
           "data": true
         },
         {
+          "name": "names",
+          "doc": "Optional names in swatch order, used in tooltips and by assistive technology.",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
+          "name": "inks",
+          "doc": "Optional ink colours in swatch order. Each supplied ink previews type on that background.",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
           "name": "columns",
           "doc": "How many stand in a row.",
           "type": "int"

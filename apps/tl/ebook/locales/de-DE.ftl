@@ -639,7 +639,7 @@ d-tntic6tx = Buchseite
     .w-wide = Breit
     .w-text-size = Textgröße
     .w-line-spacing = Zeilenabstand
-    .w-font = Schriftart: { $font_family_title }
+    .w-font = Schriftart
     .w-all-settings = Alle Einstellungen
     .w-done = Fertig
     .w-all = Alle
@@ -961,3 +961,10 @@ d-kfdvrrjc-filter-last_read = Zuletzt gelesen
 d-ybps4msq = Als ungelesen markieren
     .did = hat ein Buch als ungelesen markiert
     .doc = Setzt nur die eigene Leseposition zurück.
+
+d-qtxdkyda = Seitenpalette auswählen
+    .did = Seitenpalette ausgewählt
+
+d-qtxdkyda-names = Namen
+
+d-qtxdkyda-index = Index

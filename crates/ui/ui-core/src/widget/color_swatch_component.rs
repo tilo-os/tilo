@@ -15,6 +15,10 @@ pub struct ColorSwatchPickerProps {
     #[component(required)]
     #[component(data)]
     pub swatches: Vec<String>,
+    /// Optional names in swatch order, used in tooltips and by assistive technology.
+    pub names: Vec<String>,
+    /// Optional ink colours in swatch order. Each supplied ink previews type on that background.
+    pub inks: Vec<String>,
     /// How many stand in a row.
     pub columns: i64,
     /// Which is chosen, counted from 0: none until a person chooses one.
@@ -26,49 +30,55 @@ pub struct ColorSwatchPickerProps {
     pub change: Event,
 }
 
+impl ColorSwatchPickerProps {
+    fn column_count(&self) -> usize {
+        usize::try_from(self.columns.max(1)).unwrap_or(1)
+    }
+
+    pub(crate) fn samples(
+        &self,
+    ) -> impl Iterator<Item = (ColorSwatch, Option<vello::peniko::Color>)> {
+        use crate::color::parse_hex;
+        self.swatches.iter().enumerate().map(|(i, hex)| {
+            // Keep the index even while a colour is incomplete in an editor.
+            let color = parse_hex(hex.trim()).unwrap_or(vello::peniko::Color::TRANSPARENT);
+            let name = self.names.get(i).filter(|s| !s.trim().is_empty()).cloned();
+            let ink = self.inks.get(i).and_then(|s| parse_hex(s.trim()));
+            (ColorSwatch { color, name }, ink)
+        })
+    }
+}
+
 impl Described for ColorSwatchPicker {
     type Props = ColorSwatchPickerProps;
 
-    fn from_props(key: &str, props: ColorSwatchPickerProps) -> Self {
-        let ColorSwatchPickerProps {
-            swatches,
-            columns,
-            selected,
-            label,
-            change,
-        } = props;
-        let swatches: Vec<ColorSwatch> = swatches
-            .iter()
-            .filter_map(|hex| crate::color::parse_hex(hex.trim()).map(ColorSwatch::new))
-            .collect();
-        let count = usize::try_from(columns.max(1)).unwrap_or(1);
-        let _ = key;
-        let mut picker = Self::new(swatches, count);
-        if let Some(index) = selected.and_then(|index| usize::try_from(index).ok()) {
-            picker.set_selected(Some(index));
-        }
-        if let Some(label) = label {
-            picker = picker.with_accessible_name(label);
-        }
-        if !change.is_none() {
-            picker = picker.on_change(move |index| {
-                change.fire(Some(Value::Int(i64::try_from(index).unwrap_or(i64::MAX))));
-            });
-        }
+    fn from_props(_key: &str, props: ColorSwatchPickerProps) -> Self {
+        let mut picker = Self::new([], props.column_count());
+        picker.apply_samples(props);
         picker
     }
 
     fn set_props(&mut self, props: ColorSwatchPickerProps) -> bool {
-        if props.swatches.len() != self.count() {
+        if props.swatches.len() != self.count() || props.column_count() != self.columns {
             return false;
         }
-        self.set_accessible_name(props.label);
-        self.set_selected(
-            props
-                .selected
-                .and_then(|index| usize::try_from(index).ok())
-                .filter(|index| *index < self.count()),
-        );
+        self.apply_samples(props);
         true
+    }
+}
+
+impl ColorSwatchPicker {
+    fn apply_samples(&mut self, props: ColorSwatchPickerProps) {
+        (self.swatches, self.inks) = props.samples().unzip();
+        self.set_accessible_name(props.label);
+        self.set_selected(props.selected.and_then(|index| usize::try_from(index).ok()));
+        let change = props.change;
+        self.on_change = if change.is_none() {
+            None
+        } else {
+            Some(Box::new(move |index| {
+                change.fire(Some(Value::Int(i64::try_from(index).unwrap_or(i64::MAX))));
+            }))
+        };
     }
 }

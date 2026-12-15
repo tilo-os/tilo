@@ -854,6 +854,42 @@ action open_window(resource: host.Resource) {
                 "opening Settings from the library reaches the saved palette");
         }
 
+        phase a_theme_previews_its_ink_and_paper_and_an_open_page_follows_the_layout;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let mut page = books.book_window(&book);
+            let settings = of_kind(page.tree(), "ui.Button")
+                .into_iter()
+                .find(|node| text_prop(node, "label") == "Reading settings")
+                .unwrap().key.clone();
+            page.press(&settings).unwrap();
+            page.poll_patches().unwrap();
+            let themes = of_kind(page.tree(), "ui.ColorSwatchPicker")
+                .into_iter()
+                .find(|node| text_prop(node, "label") == "Theme")
+                .expect("the page offers its palettes");
+            let list = |name| match themes.props.get(name) {
+                Some(Value::List(values)) => values.clone(),
+                other => panic!("missing {name}: {other:?}"),
+            };
+            let index = list("names").iter().position(|v| v == &Value::text("Night")).unwrap();
+            let paper = list("swatches")[index].clone();
+            let ink = list("inks")[index].clone();
+            let key = themes.key.clone();
+            page.fire_with(&key, "change", Some(&Value::Int(i64::try_from(index).unwrap()))).unwrap();
+            page.poll_patches().unwrap();
+            assert_eq!(books.said(&books.lib, "scheme"), "Night");
+            let reading = of_kind(page.tree(), "ui.Reading")[0];
+            assert_eq!(reading.props.get("paper"), Some(&paper));
+            assert_eq!(reading.props.get("ink"), Some(&ink));
+            books.call("set_reading_mode", books.args("set_reading_mode", &[
+                ("lib", Value::resource(&books.lib)), ("mode", Value::text("continuous")),
+            ]));
+            page.poll_patches().unwrap();
+            assert_eq!(prop(of_kind(page.tree(), "ui.Reading")[0], "mode"), "continuous");
+        }
+
         phase the_faces_the_device_has_are_offered;
         {
             let books = Books::new();
@@ -956,6 +992,7 @@ action open_window(resource: host.Resource) {
                 .find(|menu| of_kind(menu, "ui.MenuItem").iter()
                     .any(|item| text_prop(item, "label") == "Serif"))
                 .expect("the reader offers its visible faces");
+            assert_eq!(text_prop(menu, "label"), "Our own sans");
             assert!(
                 of_kind(menu, "ui.MenuItem")
                     .iter()

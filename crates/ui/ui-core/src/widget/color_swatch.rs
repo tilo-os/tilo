@@ -47,7 +47,7 @@ impl ColorSwatch {
 
 /// CSS colour string for a swatch, carried in its accessibility node's value so
 /// web renderers can paint the real swatch colour instead of raw text.
-fn swatch_css_color(color: Color) -> String {
+pub(crate) fn swatch_css_color(color: Color) -> String {
     let rgba = color.to_rgba8();
     if rgba.a == 0 {
         "transparent".to_owned()
@@ -105,6 +105,7 @@ pub struct ColorSwatchFace {
     color: Color,
     name: String,
     marker: Option<String>,
+    marker_ink: Option<Color>,
     none: bool,
     selected: bool,
     hovered: bool,
@@ -119,6 +120,7 @@ impl ColorSwatchFace {
             color,
             name: name.into(),
             marker: None,
+            marker_ink: None,
             none: false,
             selected: false,
             hovered: false,
@@ -231,7 +233,9 @@ impl ColorSwatchFace {
         self.paint_mark(scene, transform, theme);
         if let Some(marker) = &self.marker {
             let style = theme.text(TextRole::Caption).strong();
-            let ink = colors.ink_on_any(&[self.color], colors.text_primary, 4.5);
+            let ink = self
+                .marker_ink
+                .unwrap_or_else(|| colors.ink_on_any(&[self.color], colors.text_primary, 4.5));
             let (width, height) = text.measure_style(marker, None, &style);
             text.draw_style(
                 scene,
@@ -344,6 +348,7 @@ const SWATCH_EDGE_CONTRAST: f64 = 1.4;
 
 pub struct ColorSwatchPicker {
     swatches: Vec<ColorSwatch>,
+    inks: Vec<Option<Color>>,
     /// The most swatches a row takes.
     columns: usize,
     /// The swatches a row takes in the width it was laid out in: `columns`, or fewer where
@@ -395,6 +400,7 @@ impl ColorSwatchPicker {
         Self {
             dirty: true,
             swatches: swatches.into_iter().collect(),
+            inks: Vec::new(),
             columns: columns.max(1),
             fit: columns.max(1),
             drawn_as: Vec::new(),
@@ -776,10 +782,14 @@ impl Widget for ColorSwatchPicker {
             if self.shown(i) != i {
                 continue;
             }
-            let face = ColorSwatchFace::of(*rect, swatch)
+            let mut face = ColorSwatchFace::of(*rect, swatch)
                 .selected(chosen == Some(i) && sliding.is_none())
                 .focused(self.focused && self.focus_index == i)
                 .hovered(self.hovered == Some(i));
+            if let Some(Some(ink)) = self.inks.get(i) {
+                face = face.marker("Aa");
+                face.marker_ink = Some(*ink);
+            }
             match self.painter.as_mut() {
                 Some(painter) => {
                     painter(scene, transform, *rect, i, theme, text_renderer);
@@ -1024,6 +1034,37 @@ mod tests {
         /// A swatch and the picker of swatches.
         /// Each phase was a test of its own and builds its own fixture.
         fn colour_swatches_paint_name_and_choose;
+
+        phase a_live_palette_keeps_names_and_actions_matched_to_the_painted_order;
+        {
+            use tilo_ui_base::component::{Described, Event, Intent, Value};
+            let queue = tilo_ui_base::Intents::default();
+            let palette = |name: &str, paper: &str, event: &str| ColorSwatchPickerProps {
+                swatches: vec!["#".into(), paper.into()],
+                inks: vec!["#000000".into(), "#33291d".into()],
+                names: vec!["Custom".into(), name.into()],
+                columns: 2,
+                selected: Some(1),
+                change: Event::View(Intent::new(&queue, "theme", event)),
+                ..ColorSwatchPickerProps::default()
+            };
+            let mut picker = ColorSwatchPicker::from_props("theme", palette("Paper", "#ffffff", "old"));
+            lay_out(&mut picker);
+            assert!(picker.set_props(palette("Sepia", "#f5ead6", "new")));
+            let tree = picker.accessibility().unwrap();
+            assert_eq!(tree.value.as_deref(), Some("Sepia"));
+            let target = &tree.children[1];
+            assert_eq!(target.name.as_deref(), Some("Sepia"));
+            assert_eq!(target.value.as_deref(), Some("#f5ead6"));
+            let at = picker.synthetic_accessibility_rect(&[1]).unwrap().center();
+            assert_eq!(picker.tooltip_target_at(at).unwrap().1, "Sepia");
+            dispatch(&mut picker, &tilo_ui_base::synthetic_input::cursor_moved(at.x,at.y));
+            dispatch(&mut picker, &tilo_ui_base::synthetic_input::mouse_press());
+            let fired = queue.take();
+            assert_eq!(fired.len(),1);
+            assert_eq!(fired[0].event, "new");
+            assert_eq!(fired[0].value, Some(Value::Int(1)));
+        }
 
         phase a_sampled_grid_tells_each_choice_and_paints_its_samples;
         {

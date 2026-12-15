@@ -1557,22 +1557,33 @@ impl WebRender for Charge {
 
 impl WebRender for ColorSwatchPicker {
     fn render_web(props: ColorSwatchPickerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-color-picker\"");
+        use crate::widget::color_swatch::swatch_css_color;
+        out.push_str("<div class=\"w-color-picker\" role=\"group\"");
         ctx.write_key_attr(out);
+        if let Some(label) = &props.label {
+            let _ = write!(out, " aria-label=\"{}\"", escape(label));
+        }
         out.push('>');
-        for (i, swatch) in props.swatches.iter().enumerate() {
-            let sel = if props.selected == i64::try_from(i).ok() {
-                " selected"
-            } else {
-                ""
-            };
+        for (i, (swatch, ink)) in props.samples().enumerate() {
+            let selected = props.selected == i64::try_from(i).ok();
+            let sel = if selected { " selected" } else { "" };
+            let name = escape(&swatch.spoken_name());
             let _ = write!(
                 out,
-                "<button type=\"button\" class=\"w-swatch{sel}\" style=\"background:{}\" \
-                 data-a=\"fire\" data-ev=\"change\" data-k=\"{}\" data-val=\"{i}\"></button>",
-                escape(swatch),
+                "<button type=\"button\" class=\"w-swatch{sel}\" aria-pressed=\"{selected}\" \
+                 title=\"{name}\" aria-label=\"{name}\" style=\"background:{}\" \
+                 data-a=\"fire\" data-ev=\"change\" data-k=\"{}\" data-val=\"{i}\">",
+                swatch_css_color(swatch.color),
                 escape(ctx.key())
             );
+            if let Some(ink) = ink {
+                let _ = write!(
+                    out,
+                    "<span aria-hidden=\"true\" style=\"color:{}\">Aa</span>",
+                    swatch_css_color(ink)
+                );
+            }
+            out.push_str("</button>");
         }
         out.push_str("</div>");
     }
