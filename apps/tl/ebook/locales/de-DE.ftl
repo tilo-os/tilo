@@ -472,8 +472,9 @@ d-nvonvbnv-block = Block
 d-nvonvbnv-character = Zeichen
 
 d-y7xiu6cu = Kommentieren
+    .w-choose-a-highlight-or-note-in = Wähle eine Markierung oder Notiz in diesem Buch
     .w-write-a-comment-first = Schreib zuerst einen Kommentar
-    .doc = Kommentiert die Markierung `m` im Buch `b`.
+    .doc = Kommentiert eine Markierung oder Notiz in diesem Buch.
     .did = kommentierte eine Markierung
 
 d-y7xiu6cu-m = M
@@ -481,6 +482,7 @@ d-y7xiu6cu-m = M
 d-y7xiu6cu-text = Text
 
 d-kyszv557 = Farbe ändern
+    .w-choose-a-highlight-or-note-in = Wähle eine Markierung oder Notiz in diesem Buch
     .doc = Färbt eine Markierung um, und die Notizen dazu.
     .did = änderte die Farbe einer Markierung
 
@@ -489,6 +491,7 @@ d-kyszv557-m = M
 d-kyszv557-color = Farbe
 
 d-3c4owmt6 = Markierung löschen
+    .w-choose-an-annotation-in-this-book = Wähle eine Anmerkung in diesem Buch
     .doc = Löscht eine Markierung, und die Kommentare dazu.
     .did = löschte eine Markierung
 
@@ -806,7 +809,18 @@ d-tntic6tx = Buchseite
     .w-chapter = Kapitel { $value }
     .w-comment = Kommentieren
     .w-delete = Löschen
-    .w-comment-on-the-highlight = Die Markierung kommentieren
+    .w-write-a-comment = Schreib einen Kommentar
+    .w-add-note = Notiz hinzufügen
+    .w-edit-comment = Kommentar bearbeiten
+    .w-edit-your-comment = Bearbeite deinen Kommentar
+    .w-save-comment = Kommentar speichern
+    .w-updated-while-you-were-writing = Während des Schreibens aktualisiert
+    .w-copy-draft = Entwurf kopieren
+    .w-use-latest-version = Neueste Version übernehmen
+    .w-annotation-removed = Anmerkung entfernt
+    .w-this-passage-is-no-longer-saved = Diese Stelle ist nicht mehr gespeichert.
+    .w-copy-comment = Kommentar kopieren
+    .w-comment-options = Kommentaroptionen
     .w-send-comment = Kommentar senden
     .w-favorite = Favorit
     .w-collections = Sammlungen…
@@ -818,7 +832,6 @@ d-tntic6tx = Buchseite
     .w-of-selected-books = { $total } von { $len } ausgewählten Büchern
     .w-cancel = Abbrechen
     .w-copy = Kopieren
-    .w-edit-the-note = Die Notiz bearbeiten
     .w-finished = Beendet
     .w-save = Speichern
 
@@ -885,10 +898,18 @@ d-4wmsw3oj = Beendet setzen
 
 d-4wmsw3oj-finished = Beendet
 
-d-rhst3sds = Eine Notiz bearbeiten
-    .doc = Schreibt neu, was eine Notiz oder ein Kommentar sagt.
-    .w-only-its-author-can-edit-a = Nur die verfassende Person kann eine Notiz bearbeiten
-    .w-write-a-note-first = Schreib zuerst eine Notiz
+d-jibepfhs = Farbe ändern~present
+
+d-obe5wyyn = Markierung löschen~present
+
+d-rhst3sds = Anmerkung bearbeiten
+    .doc = Ergänzt eine Markierung um eine Notiz oder bearbeitet eine eigene Notiz oder einen eigenen Kommentar.
+    .w-choose-a-highlight-note-or-comment = Wähle eine Markierung, eine Notiz oder einen Kommentar in diesem Buch
+    .w-only-the-author-can-edit-this = Nur die verfassende Person kann diese Anmerkung bearbeiten
+    .w-write-something-first = Schreib zuerst etwas
+    .w-this-annotation-has-changed-check-the = Diese Anmerkung wurde geändert. Prüfe vor dem Speichern die neueste Version.
+
+d-rhst3sds-original = Original
 
 d-rhst3sds-m = M
 

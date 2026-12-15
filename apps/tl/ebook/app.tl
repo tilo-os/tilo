@@ -1240,8 +1240,13 @@ action toggle_bookmark(b: Book, chapter: Int, block: Int, character: Int = 0) us
     )
 }
 
-/// Comments on the highlight `m`, in the book `b`.
+fn on_passage(b: Book, m: Mark) -> Bool {
+    (m.kind == "highlight" or m.kind == "note") and b.marks.any(x -> x == m)
+}
+
+/// Comments on a highlight or note in this book.
 action comment(b: Book, m: Mark, text: RichText) uses time (did: "commented on a highlight") {
+    require on_passage(b, m) "Choose a highlight or note in this book"
     require text.text.trim() != "" "Write a comment first"
     b.marks.insert(
         Mark(
@@ -1263,6 +1268,7 @@ action comment(b: Book, m: Mark, text: RichText) uses time (did: "commented on a
 
 /// Recolours a highlight, and the notes on it.
 action change_color(b: Book, m: Mark, color: Text) (did: "recoloured a highlight") {
+    require on_passage(b, m) "Choose a highlight or note in this book"
     m.color = color
     for note in b.marks.filter(x -> x.on == m.id) {
         note.color = color
@@ -1275,10 +1281,22 @@ action choose_highlighter(b: Book, m: Mark, index: Int) (did: "recoloured a high
     change_color(b, m, highlighter_at(index))
 }
 
-/// Rewrites what a note or a comment says. Only its author may.
-action edit_mark_text(b: Book, m: Mark, text: RichText) (icon: .pencil, label: "Edit a note") {
-    require created(m)?.owner == invoker "Only its author can edit a note"
-    require text.text.trim() != "" "Write a note first"
+fn revision_of(words: RichText) -> Text {
+    words.markdown(links: Map<Text>(), from: "")
+}
+
+/// Adds a note to an existing highlight or edits the author's note or comment.
+action edit_mark_text(b: Book, m: Mark, text: RichText, original: Option<Text> = .none) (
+    icon: .pencil,
+    label: "Edit annotation",
+) {
+    require b.marks.any(x -> x == m) and m.kind != "bookmark" "Choose a highlight, note or comment in this book"
+    require created(m)?.owner == invoker "Only the author can edit this annotation"
+    require text.text.trim() != "" "Write something first"
+    require original == .none or original == .some(revision_of(m.text)) "This annotation has changed. Check the latest version before saving."
+    if m.kind == "highlight" {
+        m.kind = "note"
+    }
     m.text = text
 }
 
@@ -1289,15 +1307,11 @@ action copy_passage(text: Text) uses clipboard (icon: .copy, label: "Copy the pa
 
 /// Deletes a mark, and the comments on it.
 destructive action delete_mark(b: Book, m: Mark) (did: "deleted a mark") {
+    require b.marks.any(x -> x == m) "Choose an annotation in this book"
     for note in b.marks.filter(x -> x.on == m.id) {
         b.marks.remove(note)
     }
     b.marks.remove(m)
-}
-
-/// The comments on `m`.
-fn comments_on(b: Book, m: Mark) -> List<Mark> {
-    b.marks.filter(x -> x.kind == "comment" and x.on == m.id)
 }
 
 /// The text a field of a JSON object holds, or empty where it holds none.
@@ -2958,76 +2972,162 @@ fn reading_order(marks: List<Mark>) -> List<Mark> {
 view annotations_panel(
     b: Book,
     marks_filter: State<Int>,
-    commenting: State<Option<Mark>>,
-    comment_text: State<RichText>,
     chapter: State<Int>,
     reveal: State<List<Int>>,
     origin: State<List<Int>>,
     departure: List<Int>,
     show_marks: State<Bool>,
 ) {
-    let filtered = if marks_filter == 1 {
-        b.marks.filter(m -> m.kind == "highlight")
-    } else if marks_filter == 2 {
-        b.marks.filter(m -> m.kind == "note")
-    } else if marks_filter == 3 {
-        b.marks.filter(m -> m.kind == "bookmark")
-    } else { b.marks.filter(m -> m.kind != "comment") }
-    ui.ModalDialog(title: "Annotations", open: show_marks, secondary: "Close") {
-        on act_secondary: set(show_marks, false)
-        on dismiss: set(show_marks, false)
-        stack(gap: .related) {
-            row(gap: .related, align: .center) {
-                ui.MenuButton(
-                    if marks_filter == 1 {
-                        "Highlights"
-                    } else if marks_filter == 2 {
-                        "Notes"
-                    } else if marks_filter == 3 { "Bookmarks" } else { "All" },
-                    icon: .list,
-                ) {
-                    ui.MenuItem("All", checked: marks_filter == 0) {
-                        on choose: set(marks_filter, 0)
+    state editing: Text = ""
+    state replying: Bool = false
+    state draft: RichText = RichText("")
+    state original: RichText = RichText("")
+    if editing != "" {
+        if let m = b.marks.find(x -> x.id == editing) {
+            let is_comment = m.kind == "comment"
+            let prior = revision_of(original)
+            let changed = not replying and prior != revision_of(m.text)
+            ui.ModalDialog(
+                title: if replying {
+                    "Comment"
+                } else if is_comment {
+                    "Edit comment"
+                } else if m.kind == "highlight" { "Add note" } else { "Edit note" },
+                open: show_marks,
+                primary: if replying {
+                    "Send comment"
+                } else if is_comment { "Save comment" } else { "Save note" },
+                primary_enabled: draft.text.trim() != ""
+                    and not changed
+                    and (replying or revision_of(draft) != prior),
+                secondary: "Cancel",
+            ) {
+                on act_secondary: set(editing, "")
+                on dismiss: set(editing, "")
+                on act_primary: if replying {
+                    comment(b, m, draft).then(set(editing, ""))
+                } else {
+                    edit_mark_text(b, m, draft, .some(prior))
+                        .then(
+                            set(
+                                marks_filter,
+                                if marks_filter == 1 and m.kind == "highlight" {
+                                    2
+                                } else { marks_filter },
+                            ),
+                        )
+                        .then(set(editing, ""))
+                }
+                stack(gap: .group) {
+                    text(passage_preview(m.excerpt), role: .reading)
+                    if replying and m.kind == "note" {
+                        text(m.text.text, secondary: true)
                     }
-                    ui.MenuItem("Highlights", checked: marks_filter == 1) {
-                        on choose: set(marks_filter, 1)
-                    }
-                    ui.MenuItem("Notes", checked: marks_filter == 2) {
-                        on choose: set(marks_filter, 2)
-                    }
-                    ui.MenuItem("Bookmarks", checked: marks_filter == 3) {
-                        on choose: set(marks_filter, 3)
+                    rich_input(
+                        bind: draft,
+                        placeholder: if replying {
+                            "Write a comment"
+                        } else if is_comment {
+                            "Edit your comment"
+                        } else { "Write a note on the passage" },
+                    )
+                    if changed {
+                        text("Updated while you were writing", role: .label)
+                        text(m.text.text)
+                        ui.Button("Copy draft", icon: .copy) {
+                            on press: copy_passage(draft.text)
+                        }
+                        ui.Button("Use latest version", icon: .refresh) {
+                            on press: set(original, m.text).then(set(draft, m.text))
+                        }
                     }
                 }
-                spacer()
-                text("{filtered.len()}", role: .caption, secondary: true)
             }
-            if filtered.is_empty() {
-                text(
-                    if marks_filter == 3 {
-                        "No bookmarks yet. Use the bookmark on the page to save your place."
-                    } else if marks_filter == 2 {
-                        "No notes yet. Select a passage and choose Add note."
-                    } else if marks_filter == 1 {
-                        "No highlights yet. Select a passage and choose Highlight."
-                    } else {
-                        "No annotations yet. Select a passage to highlight or add a note."
-                    },
-                    secondary: true,
-                )
-            } else {
-                for m in reading_order(filtered) {
-                    mark_line(
-                        b,
-                        m,
-                        commenting,
-                        comment_text,
-                        chapter,
-                        reveal,
-                        origin,
-                        departure,
-                        show_marks,
+        } else {
+            ui.ModalDialog(title: "Annotation removed", open: show_marks, secondary: "Close") {
+                on dismiss: set(editing, "")
+                on act_secondary: set(editing, "")
+                text("This passage is no longer saved.")
+                if draft.text.trim() != "" {
+                    text(draft.text)
+                    ui.Button("Copy draft", icon: .copy) {
+                        on press: copy_passage(draft.text)
+                    }
+                }
+            }
+        }
+    } else {
+        let replies = b.marks.filter(m -> m.kind == "comment")
+        let filtered = if marks_filter == 1 {
+            b.marks.filter(m -> m.kind == "highlight")
+        } else if marks_filter == 2 {
+            b.marks.filter(m -> m.kind == "note")
+        } else if marks_filter == 3 {
+            b.marks.filter(m -> m.kind == "bookmark")
+        } else { b.marks.filter(m -> m.kind != "comment") }
+        ui.ModalDialog(title: "Annotations", open: show_marks, secondary: "Close") {
+            on act_secondary: set(show_marks, false)
+            on dismiss: set(show_marks, false)
+            stack(gap: .related) {
+                row(gap: .related, align: .center) {
+                    ui.MenuButton(
+                        if marks_filter == 1 {
+                            "Highlights"
+                        } else if marks_filter == 2 {
+                            "Notes"
+                        } else if marks_filter == 3 { "Bookmarks" } else { "All" },
+                        icon: .list,
+                    ) {
+                        ui.MenuItem("All", checked: marks_filter == 0) {
+                            on choose: set(marks_filter, 0)
+                        }
+                        ui.MenuItem("Highlights", checked: marks_filter == 1) {
+                            on choose: set(marks_filter, 1)
+                        }
+                        ui.MenuItem("Notes", checked: marks_filter == 2) {
+                            on choose: set(marks_filter, 2)
+                        }
+                        ui.MenuItem("Bookmarks", checked: marks_filter == 3) {
+                            on choose: set(marks_filter, 3)
+                        }
+                    }
+                    spacer()
+                    text("{filtered.len()}", role: .caption, secondary: true)
+                }
+                if filtered.is_empty() {
+                    text(
+                        if marks_filter == 3 {
+                            "No bookmarks yet. Use the bookmark on the page to save your place."
+                        } else if marks_filter == 2 {
+                            "No notes yet. Select a passage and choose Add note."
+                        } else if marks_filter == 1 {
+                            "No highlights yet. Select a passage and choose Highlight."
+                        } else {
+                            "No annotations yet. Select a passage to highlight or add a note."
+                        },
+                        secondary: true,
                     )
+                } else {
+                    let ordered = reading_order(filtered)
+                    for m in ordered {
+                        if ordered.first() != .some(m) {
+                            divider()
+                        }
+                        mark_line(
+                            b,
+                            m,
+                            replies,
+                            editing,
+                            replying,
+                            draft,
+                            original,
+                            chapter,
+                            reveal,
+                            origin,
+                            departure,
+                            show_marks,
+                        )
+                    }
                 }
             }
         }
@@ -3065,8 +3165,6 @@ view book_page(b: Book) {
     state noting: Bool = false
     state custom_colour: Bool = false
     state note_text: RichText = RichText("")
-    state commenting: Option<Mark> = .none
-    state comment_text: RichText = RichText("")
     // What the book's own details are edited to before they are saved.
     state details: Option<Book> = .none
     state filing: List<Text> = []
@@ -3654,17 +3752,7 @@ view book_page(b: Book) {
         }
     }
     reader_settings_panel(lib, show_settings, b, chapter, block_here, character)
-    annotations_panel(
-        b,
-        marks_filter,
-        commenting,
-        comment_text,
-        chapter,
-        reveal,
-        origin,
-        departure,
-        show_marks,
-    )
+    annotations_panel(b, marks_filter, chapter, reveal, origin, departure, show_marks)
     if not filing.is_empty() {
         collection_picker(lib, [b], filing)
     }
@@ -3784,26 +3872,40 @@ template view book_details(
 template view annotation_commands(
     b: Book,
     m: Mark,
-    editing: State<Bool>,
+    editing: State<Text>,
+    replying: State<Bool>,
     draft: State<RichText>,
+    original: State<RichText>,
     colouring: State<Bool>,
-    commenting: State<Option<Mark>>,
-    comment_text: State<RichText>,
 ) {
-    ui.MenuItem("Copy passage", icon: .copy) {
-        on choose: copy_passage(m.excerpt)
-    }
-    if m.kind != "bookmark" {
-        if m.kind == "note" and created(m)?.owner == invoker {
-            ui.MenuItem("Edit note", icon: .pencil) {
-                on choose: set(draft, m.text).then(set(editing, true))
-            }
+    if m.kind == "comment" {
+        ui.MenuItem("Copy comment", icon: .copy) {
+            on choose: copy_passage(m.text.text)
         }
+    } else {
+        ui.MenuItem("Copy passage", icon: .copy) {
+            on choose: copy_passage(m.excerpt)
+        }
+    }
+    if m.kind != "bookmark" and created(m)?.owner == invoker {
+        ui.MenuItem(
+            if m.kind == "comment" {
+                "Edit comment"
+            } else if m.kind == "highlight" { "Add note" } else { "Edit note" },
+            icon: .pencil,
+        ) {
+            on choose: set(original, m.text)
+                .then(set(draft, m.text))
+                .then(set(replying, false))
+                .then(set(editing, m.id))
+        }
+    }
+    if m.kind == "highlight" or m.kind == "note" {
         ui.MenuItem("Change colour", icon: .palette) {
             on choose: set(colouring, not colouring)
         }
         ui.MenuItem("Comment", icon: .message_square) {
-            on choose: set(commenting, m).then(set(comment_text, RichText("")))
+            on choose: set(draft, RichText("")).then(set(replying, true)).then(set(editing, m.id))
         }
     }
     ui.MenuSeparator()
@@ -3816,16 +3918,17 @@ template view annotation_commands(
 view mark_line(
     b: Book,
     m: Mark,
-    commenting: State<Option<Mark>>,
-    comment_text: State<RichText>,
+    replies: List<Mark>,
+    editing: State<Text>,
+    replying: State<Bool>,
+    draft: State<RichText>,
+    original: State<RichText>,
     chapter: State<Int>,
     reveal: State<List<Int>>,
     origin: State<List<Int>>,
     departure: List<Int>,
     show_marks: State<Bool>,
 ) {
-    state editing: Bool = false
-    state draft: RichText = m.text
     state colouring: Bool = false
     let name = b.chapters.at(m.chapter)?.title ?? ""
     let location = if name == "" { "Chapter {m.chapter + 1}" } else { name }
@@ -3858,20 +3961,12 @@ view mark_line(
                         icon_only: true,
                         role: .plain,
                     ) {
-                        annotation_commands(
-                            b,
-                            m,
-                            editing,
-                            draft,
-                            colouring,
-                            commenting,
-                            comment_text,
-                        )
+                        annotation_commands(b, m, editing, replying, draft, original, colouring)
                     }
                 }
             }
             ui.ContextMenu {
-                annotation_commands(b, m, editing, draft, colouring, commenting, comment_text)
+                annotation_commands(b, m, editing, replying, draft, original, colouring)
             }
         }
         if colouring {
@@ -3884,47 +3979,44 @@ view mark_line(
                 on change(i): choose_highlighter(b, m, i).then(set(colouring, false))
             }
         }
-        if not editing and m.text.text != "" {
-            text(m.text.text)
-        }
-        if editing {
-            stack(gap: .related) {
-                rich_input(bind: draft, placeholder: "Edit the note")
-                row(gap: .related, wrap: true) {
-                    ui.Button("Save", icon: .check) {
-                        on press: edit_mark_text(b, m, draft).then(set(editing, false))
-                    }
-                    ui.Button("Cancel", icon: .x) {
-                        on press: set(editing, false)
-                    }
-                }
-            }
-        }
         if m.kind != "bookmark" {
-            for c in comments_on(b, m) {
-                ui.ListRow(
-                    title: c.text.text,
-                    wrap_title: true,
-                    secondary: "Comment",
-                    icon: .message_square,
-                )
-            }
-        }
-        if let on = commenting {
-            if on == m {
-                stack(gap: .related) {
-                    rich_input(bind: comment_text, placeholder: "Comment on the highlight")
-                    row(gap: .related, wrap: true) {
-                        ui.Button("Send comment", icon: .send) {
-                            on press: comment(b, m, comment_text)
-                                .then(set(commenting, .none))
-                                .then(
-                                    set(comment_text, RichText("")),
+            let comments = replies.filter(x -> x.on == m.id)
+            let thread = if m.kind == "note" { [m] + comments } else { comments }
+            for c in thread {
+                let made = created(c)
+                stack(gap: .none) {
+                    row(gap: .related, align: .start) {
+                        avatar(made?.who)
+                        stack(gap: .tight, fill: 1.0) {
+                            if let who = made?.who {
+                                text(who.name() ?? phrase("tilolang-unnamed-member"), role: .label)
+                            }
+                            if let at = made?.at {
+                                ui.Time(at, role: .caption, secondary: true)
+                            }
+                            text(c.text.text)
+                        }
+                        if c.kind == "comment" {
+                            ui.MenuButton(
+                                "Comment options",
+                                icon: .ellipsis,
+                                icon_only: true,
+                                role: .plain,
+                            ) {
+                                annotation_commands(
+                                    b,
+                                    c,
+                                    editing,
+                                    replying,
+                                    draft,
+                                    original,
+                                    colouring,
                                 )
+                            }
                         }
-                        ui.Button("Cancel", icon: .x) {
-                            on press: set(commenting, .none).then(set(comment_text, RichText("")))
-                        }
+                    }
+                    ui.ContextMenu {
+                        annotation_commands(b, c, editing, replying, draft, original, colouring)
                     }
                 }
             }

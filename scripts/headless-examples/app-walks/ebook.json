@@ -353,7 +353,7 @@
         {
           "click_any": [
             {
-              "prefix": "Comment on the highlight"
+              "prefix": "Write a comment"
             }
           ]
         },
@@ -364,6 +364,24 @@
           "press_any": [
             "Send comment"
           ]
+        },
+        {
+          "wait_for": "A thought"
+        },
+        {
+          "click_any": ["Comment options"]
+        },
+        {
+          "click": "Edit comment"
+        },
+        {
+          "wait_for": "Save comment"
+        },
+        {
+          "press_any": ["Cancel"]
+        },
+        {
+          "wait_for": "A thought"
         },
         {
           "key": "Escape"

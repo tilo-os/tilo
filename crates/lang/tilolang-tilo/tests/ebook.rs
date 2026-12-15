@@ -825,6 +825,88 @@ action open_window(resource: host.Resource) {
             );
         }
 
+        phase a_highlight_keeps_its_thread_when_its_author_adds_a_note;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let rich = |s: &str| Value::Rich(tilolang_runtime::rich::RichValue::from_text(s));
+            books.call("highlight", books.args("highlight", &[
+                ("b", Value::resource(&book)),
+                ("chapter", Value::Int(0)),
+                ("ranges", Value::List(vec![Value::Int(1), Value::Int(4), Value::Int(14)])),
+                ("color", Value::text("#f5d76e")),
+            ]));
+            let mark = books.mark_of(&book);
+            let args = |action: &str, words: &str| books.args(action, &[
+                ("b", Value::resource(&book)),
+                ("m", Value::resource(&mark)),
+                ("text", rich(words)),
+            ]);
+            books.call("comment", args("comment", "Look at the tide"));
+            let edit = books.app.action("edit_mark_text");
+            assert!(books.rt.invoke_action(&person("other"),
+                (edit.as_str(), args("edit_mark_text", "Not mine"))).is_err());
+            let mut reader = books.book_window(&book);
+            let annotations = of_kind(reader.tree(), "ui.Button").into_iter()
+                .find(|node| text_prop(node, "label") == "Annotations").unwrap().key.clone();
+            reader.press(&annotations).unwrap();
+            reader.poll_patches().unwrap();
+            let choose = |window: &mut ViewInstance, label: &str| {
+                let key = of_kind(window.tree(), "ui.MenuItem").into_iter()
+                    .find(|item| text_prop(item, "label") == label).unwrap().key.clone();
+                window.fire(&key, "choose").unwrap();
+                window.poll_patches().unwrap();
+            };
+            let dialog = |window: &ViewInstance, title: &str| {
+                of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                    .find(|node| text_prop(node, "title") == title).unwrap().clone()
+            };
+            let write = |window: &mut ViewInstance, title: &str, words: &str| {
+                let editor = dialog(window, title);
+                let field = of_kind(&editor, "ui.RichInput")[0].key.clone();
+                window.edit(&field, &rich(words)).unwrap();
+                window.poll_patches().unwrap();
+            };
+            choose(&mut reader, "Add note");
+            write(&mut reader, "Add note", "  ");
+            assert_eq!(flag_prop(&dialog(&reader, "Add note"), "primary_enabled"), Some(false));
+            write(&mut reader, "Add note", "First clue");
+            let save = dialog(&reader, "Add note").key;
+            reader.fire(&save, "act_primary").unwrap();
+            reader.poll_patches().unwrap();
+            assert_eq!(books.said(&mark, "kind"), "note");
+            assert_eq!(books.said(&mark, "color"), "#f5d76e");
+            assert_eq!(books.mark_field(&book, "start"), serde_json::json!(4));
+            choose(&mut reader, "Edit comment");
+            write(&mut reader, "Edit comment", "Watch the tide");
+            let save = dialog(&reader, "Edit comment").key;
+            reader.fire(&save, "act_primary").unwrap();
+            reader.poll_patches().unwrap();
+            choose(&mut reader, "Copy comment");
+            assert_eq!(books.device.clip.text(), "Watch the tide");
+            choose(&mut reader, "Edit note");
+            write(&mut reader, "Edit note", "My draft");
+            let stale = args("edit_mark_text", "From my other device");
+            books.call("edit_mark_text", stale);
+            reader.poll_patches().unwrap();
+            let editor = dialog(&reader, "Edit note");
+            assert_eq!(flag_prop(&editor, "primary_enabled"), Some(false));
+            let copy = of_kind(&editor, "ui.Button").into_iter()
+                .find(|node| text_prop(node, "label") == "Copy draft").unwrap().key.clone();
+            reader.press(&copy).unwrap();
+            assert_eq!(books.device.clip.text(), "My draft");
+            assert_eq!(books.mark_field(&book, "text"), serde_json::json!("From my other device"));
+            reader.fire(&editor.key, "act_secondary").unwrap();
+            reader.poll_patches().unwrap();
+            let list = dialog(&reader, "Annotations");
+            assert_eq!(of_kind(&list, "ui.ListRow").len(), 1);
+            let row = of_kind(&list, "ui.ListRow")[0].key.clone();
+            reader.fire(&row, "activate").unwrap();
+            reader.poll_patches().unwrap();
+            let page = of_kind(reader.tree(), "ui.Reading")[0];
+            assert_eq!(number_prop(page, "reveal_character"), Some(4));
+        }
+
         phase two_bookmarks_in_one_paragraph_return_to_their_own_words;
         {
             let books = Books::new();
