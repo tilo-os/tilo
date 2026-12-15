@@ -341,10 +341,13 @@ view traditional_bar() {
             on press: session.overview()
         }
         action_bar(layout, room)
-        style_menu(space.compact)
+        // The person menu also offers layouts on a phone.
+        if room != .one {
+            style_menu(false)
+        }
         spacer
         clock_or_news(space.compact, bar_is_narrow(space.width))
-        if room != .one {
+        if room == .roomy {
             people_button(hide_faces: false)
         }
         if not space.compact {
