@@ -389,8 +389,8 @@ async fn a_move_after_the_end_does_not_keep_what_serves_the_link_waiting() {
     );
 }
 
-/// An idle session sets nothing that wakes what serves its link: over a minute of the paused
-/// clock, neither task is woken, so neither runs on a timer of its own.
+/// Over a minute of the paused clock nothing wakes the tasks waiting for heard
+/// objects, demand changes or the next key.
 #[tokio::test(start_paused = true, flavor = "current_thread")]
 async fn an_idle_link_wakes_nothing_on_a_timer() {
     use crate::live_session::session_for_test;
@@ -405,12 +405,20 @@ async fn an_idle_link_wakes_nothing_on_a_timer() {
     let demand = broadcast
         .create_track(super::DEMAND, moq_net::track::Info::default())
         .unwrap();
+    let input = broadcast.create_track(super::INPUT, None).unwrap();
+    let mut reader = super::Reader::new(
+        input
+            .subscribe(moq_net::track::Subscription::default().with_max_age(super::CAPTURE_RETAIN)),
+        true,
+    );
     let (counting, waker) = Counting::new();
     let mut context = std::task::Context::from_waker(&waker);
     let mut handing = Box::pin(super::hand_heard(Arc::clone(&live), heard));
     let mut saying = Box::pin(super::say_demands(Arc::clone(&live), demand));
+    let mut reading = Box::pin(reader.next());
     assert!(handing.as_mut().poll(&mut context).is_pending());
     assert!(saying.as_mut().poll(&mut context).is_pending());
+    assert!(reading.as_mut().poll(&mut context).is_pending());
     let woken = counting.count();
     for _ in 0..60 {
         tokio::time::advance(Duration::from_secs(1)).await;

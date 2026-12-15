@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::Task;
 use crate::carrier;
 use crate::live::Track;
-use crate::live_session::{Heard, LAST_MOVE, LiveSession, Next, next};
+use crate::live_session::{Heard, LAST_MOVE, LiveSession, Next, Reader};
 use crate::page::PageObject;
 use crate::video::{Layer, Source, VideoObject};
 use crate::voice::VoiceObject;
@@ -283,16 +283,15 @@ async fn take_one(broadcast: moq_net::broadcast::Consumer, name: String, live: A
     let Some(producer) = opened(&broadcast, &name).await else {
         return;
     };
-    // Control words say the state the desktop is in now: what it said before this reader
-    // started still stands, so they are read from the oldest group kept. Only a control word is
-    // ever read that way; capture and media start at the newest.
-    let control = matches!(name.as_str(), SHOW | HEARING);
+    // Input queued while the link opened belongs to this link. Read it from the
+    // beginning, like the control words that say what the desktop shows and hears.
+    let control = matches!(name.as_str(), SHOW | HEARING | INPUT);
     let start = if control {
         Some(moq_net::track::Position::group(0))
     } else {
         producer.latest().map(moq_net::track::Position::group)
     };
-    let Ok(mut subscriber) = producer
+    let Ok(subscriber) = producer
         .subscribe(
             moq_net::track::Subscription::default()
                 .with_max_age(CAPTURE_RETAIN)
@@ -302,8 +301,9 @@ async fn take_one(broadcast: moq_net::broadcast::Consumer, name: String, live: A
     else {
         return;
     };
+    let mut reader = Reader::new(subscriber, name == INPUT);
     loop {
-        match next(&mut subscriber).await {
+        match reader.next().await {
             Next::Datagram(datagram) => {
                 if name == AUDIO {
                     send_audio(&live, &datagram.payload);
@@ -431,7 +431,7 @@ async fn hand_heard(live: Arc<LiveSession>, track: moq_net::track::Producer) {
             let Ok(body) = postcard::to_allocvec(&HeardWire::of(&heard)) else {
                 continue;
             };
-            if !write_one(&track, &mut sequence, &body) {
+            if !write_one(&track, &mut sequence, &body, heard.track == Track::Input) {
                 return;
             }
         }
@@ -478,7 +478,7 @@ async fn say_demands(live: Arc<LiveSession>, track: moq_net::track::Producer) {
             let Ok(body) = serde_json::to_vec(&demand) else {
                 return;
             };
-            if !write_one(&track, &mut sequence, &body) {
+            if !write_one(&track, &mut sequence, &body, false) {
                 return;
             }
         }
@@ -523,7 +523,7 @@ async fn say_state(live: Arc<LiveSession>, track: moq_net::track::Producer) {
             return;
         };
         let said = tokio::time::Instant::now();
-        if !write_one(&track, &mut sequence, &body) || ended {
+        if !write_one(&track, &mut sequence, &body, false) || ended {
             return;
         }
         // The sender lives in the session this task holds, so this is never an error: the end is
@@ -571,11 +571,20 @@ fn held_tracks(held: &moq_net::origin::Producer) -> Option<Handed> {
 }
 
 /// Write `body` as one group of `track`.
-fn write_one(track: &moq_net::track::Producer, sequence: &mut u64, body: &[u8]) -> bool {
+fn write_one(
+    track: &moq_net::track::Producer,
+    sequence: &mut u64,
+    body: &[u8],
+    input: bool,
+) -> bool {
     let Ok(mut group) = track.append_group() else {
         return false;
     };
-    let at = Timestamp::from_scale(*sequence, 1_000_000).unwrap_or(Timestamp::ZERO);
+    let at = if input {
+        Timestamp::now()
+    } else {
+        Timestamp::from_scale(*sequence, 1_000_000).unwrap_or(Timestamp::ZERO)
+    };
     *sequence = sequence.wrapping_add(1);
     group.write_frame(at, body).is_ok() && group.finish().is_ok()
 }

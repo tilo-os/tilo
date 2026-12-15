@@ -33,16 +33,21 @@ use tilo_live::roster::Roster;
 const DAEMON: [u8; 32] = [1; 32];
 const PEER: [u8; 32] = [2; 32];
 
-/// The relay the sessions meet on: in-process, admitting nobody, since each joins the relay
-/// this device serves.
+/// Both sessions are local. The peer may watch just the daemon's first page,
+/// so asking for it exercises the whole demand path through the desktop link.
 fn local_relay() -> Relay {
-    struct Nobody;
-    impl RelayAuthority for Nobody {
+    struct Local;
+    impl RelayAuthority for Local {
         fn admit<'a>(&'a self, _peer: Peer, _proof: &'a [u8]) -> Admission<'a> {
             Box::pin(std::future::ready(Err(Denied)))
         }
+        fn page(&self, viewer: &Namespace, publisher: &Namespace, tab: u64) -> bool {
+            tab == 1
+                && viewer == &Namespace::new(&scope(), PEER)
+                && publisher == &Namespace::new(&scope(), DAEMON)
+        }
     }
-    Relay::new(Arc::new(Nobody))
+    Relay::new(Arc::new(Local))
 }
 
 fn joined(relay: &Relay, device: [u8; 32], keys: &ContentKeys) -> LiveSession {
@@ -377,6 +382,29 @@ fn own_daemon(
     })
 }
 
+/// Send each event once, as a desktop does, without waiting for any of them to arrive.
+async fn input(driving: &Call, driven: &Call, events: &[&str]) {
+    for event in events {
+        driving.publish(Track::Input, 0, event.as_bytes()).unwrap();
+    }
+    let mut received = Vec::new();
+    let _ = until(|| {
+        while let Some(heard) = driven.try_recv() {
+            assert_eq!(
+                (heard.sender, heard.track),
+                (driving.device(), Track::Input)
+            );
+            received.push(String::from_utf8(heard.body).unwrap());
+        }
+        (received.len() >= events.len()).then_some(())
+    })
+    .await;
+    assert_eq!(
+        received, events,
+        "each event reaches the desk once and in order"
+    );
+}
+
 tilo_test_env::scenario! {
     fn a_persons_devices_reach_each_other_through_their_daemons_and_nobody_else_does;
 
@@ -424,13 +452,25 @@ tilo_test_env::scenario! {
                 Call::open_toward(laptop.links(), Toward::Device { device: desk_key }, laptop_key)
                     .await
                     .expect("the laptop's daemon joins the desk's scope at the desk's relay");
-            let heard = until(|| {
-                driving.publish(Track::Input, 0, b"key a").unwrap();
-                driven.try_recv().filter(|heard| heard.track == Track::Input)
-            })
-            .await
-            .expect("the desk hears the laptop's input");
-            assert_eq!((heard.sender, heard.body.as_slice()), (laptop_key, &b"key a"[..]));
+            // A shortcut right as the link opens, then isolated events with no successor to
+            // flush them, and another shortcut immediately behind a burst of pointer motion.
+            let shortcut = ["Super down", "Tab down", "Tab up", "Super up"];
+            input(&driving, &driven, &shortcut).await;
+            input(&driving, &driven, &["A down"]).await;
+            input(&driving, &driven, &["A up"]).await;
+            let moves: Vec<_> = (0..64).map(|x| format!("pointer {x}")).collect();
+            let mut burst: Vec<_> = moves.iter().map(String::as_str).collect();
+            burst.extend(shortcut);
+            input(&driving, &driven, &burst).await;
+
+            // The desk reopens its link while the laptop is still publishing. None of the
+            // previous keys, even the last release still at the relay, may be played again.
+            drop(driven);
+            let driven =
+                Call::open_toward(desk.links(), Toward::Device { device: desk_key }, desk_key)
+                    .await
+                    .unwrap();
+            input(&driving, &driven, &["B down", "B up"]).await;
 
             // A device of another person presents its own certificate and is turned away: its
             // daemon cannot join the desk's scope, and its desktop's link closes unopened.
@@ -442,8 +482,8 @@ tilo_test_env::scenario! {
                 "another person's device opens no link into the desk's scope"
             );
             assert!(
-                std::iter::from_fn(|| driven.try_recv()).all(|heard| heard.sender == laptop_key),
-                "nothing of the other person's device reached the desk"
+                driven.try_recv().is_none(),
+                "neither repeated input nor another person's input reached the desk"
             );
         });
     }
@@ -550,6 +590,19 @@ async fn call_and_peer() -> (Relay, Arc<LiveSession>, Arc<LiveSession>, Arc<Call
         .await
         .unwrap();
     (relay, daemon, peer, call)
+}
+
+/// An ungranted page cannot start capture even beside a page the peer can watch.
+#[tokio::test(start_paused = true)]
+async fn the_desktop_is_asked_only_for_the_page_its_peer_may_watch() {
+    let (_relay, daemon, peer, call) = call_and_peer().await;
+    peer.show(DAEMON, &[Track::Page(2), Track::Page(1)]);
+    without_a_clock(|| call.wanted_pages().contains(&1).then_some(()))
+        .await
+        .expect("the allowed page reaches the desktop");
+    settle().await;
+    assert_eq!(daemon.wanted_pages(), [1]);
+    assert_eq!(call.wanted_pages(), [1]);
 }
 
 /// Let every task the runtime holds run to rest, without moving its paused clock.

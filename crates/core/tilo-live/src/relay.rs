@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use crate::authority::{AuthorityDriver, Verdict};
 use crate::carrier;
 pub use crate::carrier::{HANDSHAKE_BUDGET, SETUP_BUDGET};
-use crate::live_session::{Next, next};
+use crate::live_session::{Next, Reader, next};
 use crate::voice;
 
 /// Sessions still being admitted at once: what a relay holds for peers it has
@@ -1086,11 +1086,11 @@ async fn copy_checked_group(
     }
 }
 
-/// Copy one opaque live session track (presence, activity) unread ([`opaque_bounds`]).
+/// Copy one opaque live session track unread ([`opaque_bounds`]).
 async fn copy_opaque(
     source: moq_net::broadcast::Consumer,
     name: String,
-    output: moq_net::track::Producer,
+    mut output: moq_net::track::Producer,
     counters: Arc<Counters>,
 ) {
     let input = match source.track(name.as_str()) {
@@ -1106,7 +1106,33 @@ async fn copy_opaque(
         let _ = output.abort(moq_net::Error::NotFound);
         return;
     };
-    copy_checked(input, output, &counters, opaque_bounds()).await;
+    if crate::live::parse_track(&name) != Some(crate::live::Track::Input) {
+        copy_checked(input, output, &counters, opaque_bounds()).await;
+        return;
+    }
+    // A fourth event must not cancel the first. Copy input serially to the
+    // driven device, which subscribes locally on this relay.
+    let age = input.info().max_age.min(OPAQUE_RETAIN);
+    let mut reader = Reader::new(input, true);
+    let bounds = opaque_bounds();
+    while let Next::Group(group) = reader.next().await {
+        // Allow the first reader to attach. A returning reader skips cached keys.
+        if output.latest().is_none() {
+            let _ = tokio::time::timeout(age, output.subscription_changed()).await;
+        }
+        let Ok(out) = output.create_group(moq_net::group::Info::from(group.sequence)) else {
+            counters.dropped.fetch_add(1, Ordering::Relaxed);
+            continue;
+        };
+        let copy = copy_checked_group(*group, out.clone(), counters.clone(), Arc::clone(&bounds));
+        if tokio::time::timeout(age, copy).await.is_err() {
+            // The track caches a producer too. Release a reader waiting on the
+            // partial group even if the sender never finishes the stream.
+            let _ = out.abort(moq_net::Error::Cancel);
+            counters.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let _ = output.abort(moq_net::Error::Cancel);
 }
 
 /// Serve the tracks subscribers ask of one publication — its call's voice and
@@ -1407,8 +1433,72 @@ mod status_all_tests {
 
 #[cfg(test)]
 mod publication_tests {
-    use super::Publications;
+    use super::{Publications, carrier, copy_opaque};
     use std::time::Duration;
+
+    /// A shortcut's release overtakes its press, then the next press never arrives.
+    /// A late copy of that press must not be applied after its release.
+    #[tokio::test(start_paused = true)]
+    async fn input_waits_for_a_reordered_event_but_moves_past_a_gap() {
+        let result: Result<(), moq_net::Error> = async {
+            let age = Duration::from_millis(100);
+            let (origin, _task) =
+                carrier::OriginTask::produce(carrier::origin_config(1 << 20, age));
+            let broadcast = origin.create_broadcast("device")?;
+            let input = broadcast.create_track("input", None)?;
+            let output = broadcast.create_track("copy", None)?;
+            let mut to =
+                output.subscribe(moq_net::track::Subscription::default().with_max_age(age));
+            let _copy = crate::Task::spawn(copy_opaque(
+                broadcast.consume(),
+                "input".to_owned(),
+                output,
+                std::sync::Arc::default(),
+            ));
+            let send = |sequence: u64| {
+                let mut group = input.create_group(moq_net::group::Info::from(sequence))?;
+                group.write_frame(moq_net::Timestamp::now(), b"key".as_slice())?;
+                group.finish()
+            };
+            send(1)?;
+            assert!(
+                tokio::time::timeout(age / 2, to.recv_group())
+                    .await
+                    .is_err()
+            );
+            let mut receive = async || {
+                tokio::time::timeout(age * 2, to.recv_group())
+                    .await
+                    .expect("a gap must not stall input")?
+                    .ok_or(moq_net::Error::Closed)
+            };
+            send(0)?;
+            assert_eq!(receive().await?.sequence, 0);
+            assert_eq!(receive().await?.sequence, 1);
+            send(3)?;
+            assert_eq!(receive().await?.sequence, 3);
+            send(2)?;
+            send(4)?;
+            assert_eq!(receive().await?.sequence, 4);
+
+            // A stream that starts but never finishes must also release the reader.
+            let unfinished = input.create_group(moq_net::group::Info::from(5_u64))?;
+            send(6)?;
+            let mut partial = receive().await?;
+            assert_eq!(partial.sequence, 5);
+            assert!(
+                tokio::time::timeout(age * 2, partial.read_frame())
+                    .await
+                    .expect("the relay must end a stalled copy")
+                    .is_err()
+            );
+            assert_eq!(receive().await?.sequence, 6);
+            unfinished.abort(moq_net::Error::Cancel)?;
+            Ok(())
+        }
+        .await;
+        result.expect("the relay carries the test input");
+    }
 
     /// Two sessions publishing one namespace never live at once: the second takes the first's
     /// place and the first is woken to close its publication, so no session shadows another's

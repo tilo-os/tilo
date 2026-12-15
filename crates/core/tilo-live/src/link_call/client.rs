@@ -151,7 +151,8 @@ impl Call {
         // The reader's view of what the daemon hands back: the daemon announces its broadcast
         // before the session starts, and a view made from the origin reads it as it is.
         let handed = held.consume();
-        let readers = vec![Task::spawn(read_held(handed, Arc::clone(&shared)))];
+        let own = matches!(toward, Toward::Device { .. });
+        let readers = vec![Task::spawn(read_held(handed, Arc::clone(&shared), own))];
         Ok(Arc::new(Self {
             shared,
             device,
@@ -426,7 +427,11 @@ impl Call {
             let tracks = self.tracks.lock_recover();
             tracks.get(name).cloned().ok_or(LiveError::Unavailable)?
         };
-        let at = self.now();
+        let at = if name == INPUT {
+            Timestamp::now()
+        } else {
+            self.now()
+        };
         let mut group = track.append_group().map_err(|_| LiveError::Unavailable)?;
         group
             .write_frame(at, body)
@@ -466,7 +471,7 @@ impl std::fmt::Debug for Call {
 }
 
 /// Read what the daemon publishes on `held` until the link ends.
-async fn read_held(handed: moq_net::origin::Consumer, shared: Arc<Shared>) {
+async fn read_held(handed: moq_net::origin::Consumer, shared: Arc<Shared>, own: bool) {
     let Ok(broadcast) = handed.routed_broadcast(HELD).await else {
         shared.finish();
         return;
@@ -476,6 +481,7 @@ async fn read_held(handed: moq_net::origin::Consumer, shared: Arc<Shared>) {
             broadcast.clone(),
             name.to_owned(),
             Arc::clone(&shared),
+            own && name == HEARD,
         ))
     });
     let _ = broadcast.closed().await;
@@ -484,7 +490,12 @@ async fn read_held(handed: moq_net::origin::Consumer, shared: Arc<Shared>) {
 }
 
 /// Read one track the daemon publishes.
-async fn read_one(broadcast: moq_net::broadcast::Consumer, name: String, shared: Arc<Shared>) {
+async fn read_one(
+    broadcast: moq_net::broadcast::Consumer,
+    name: String,
+    shared: Arc<Shared>,
+    input: bool,
+) {
     let mut gone = std::pin::pin!(broadcast.closed());
     let producer = loop {
         if let Ok(producer) = broadcast.track(name.as_str()) {
@@ -497,7 +508,7 @@ async fn read_one(broadcast: moq_net::broadcast::Consumer, name: String, shared:
     };
     // Everything still kept: what the daemon said before this link started reading is the
     // state the session is in.
-    let Ok(mut subscriber) = producer
+    let Ok(subscriber) = producer
         .subscribe(
             moq_net::track::Subscription::default()
                 .with_max_age(crate::link_call::HELD_RETAIN)
@@ -507,8 +518,9 @@ async fn read_one(broadcast: moq_net::broadcast::Consumer, name: String, shared:
     else {
         return;
     };
+    let mut reader = crate::live_session::Reader::new(subscriber, input);
     loop {
-        match crate::live_session::next(&mut subscriber).await {
+        match reader.next().await {
             crate::live_session::Next::Datagram(_) => {}
             crate::live_session::Next::Group(mut group) => {
                 while let Ok(Some(frame)) = group.read_frame().await {

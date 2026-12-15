@@ -1077,8 +1077,9 @@ fn redial_wait(attempt: u32) -> Duration {
 /// ([`Shared::forget_readers`]) and is drawn again from the next word that arrives.
 ///
 /// The live session ends instead where no carrier can be opened again: a dial that hands over a carrier
-/// once ([`Dial::redials`]), or a relay that will not admit this device now. What holds the live session
-/// then joins it again, with the keys and membership it has by then.
+/// once ([`Dial::redials`]), or a relay that will not admit this device now. A device's input
+/// also needs a fresh publication, since redialling with its cached groups would repeat keys.
+/// What holds the live session then joins it again, with the keys and membership it has by then.
 async fn reconnect(
     shared: Arc<Shared>,
     dial: Arc<dyn Dial>,
@@ -1099,7 +1100,7 @@ async fn reconnect(
             return;
         }
         shared.forget_readers();
-        if !dial.redials() {
+        if !dial.redials() || shared.join.scope.device_of().is_some() {
             shared.end();
             return;
         }
@@ -1192,7 +1193,8 @@ impl LiveSession {
     /// The dial is kept: a carrier that goes away mid-session — a network that
     /// dropped, a laptop that slept — is dialled again ([`Dial::redials`]), and
     /// the live session carries the same session over it, so what this device says and
-    /// hears survives the gap.
+    /// hears survives the gap. Device input ends with its carrier, so opening it
+    /// again cannot play a previous shortcut twice.
     ///
     /// # Errors
     ///
@@ -1363,7 +1365,7 @@ impl LiveSession {
             }
         }
         let (sealer, producer) = self.outlet(track)?;
-        write_group(&producer, &sealer, objects)
+        write_group(&producer, &sealer, track, objects)
     }
 
     /// Say `said` on this device's share track, as one burst: what a viewer of a shared window
@@ -2217,24 +2219,7 @@ async fn receive_track(shared: &Arc<Shared>, device: [u8; 32], track: Track, del
         } else {
             (live::track(track), 0)
         };
-        // A reader that attaches late starts at the newest group the track
-        // holds: the presence a peer said before it joined is what it draws,
-        // instead of waiting out the heartbeat.
-        let subscription = match broadcast.track(name.as_str()) {
-            Ok(producer) => {
-                let newest = producer.latest();
-                producer
-                    .subscribe(
-                        moq_net::track::Subscription::default()
-                            .with_max_age(retain(track))
-                            .with_start(newest.map(moq_net::track::Position::group)),
-                    )
-                    .await
-                    .ok()
-            }
-            Err(_) => None,
-        };
-        let Some(mut subscriber) = subscription else {
+        let Some(mut subscriber) = subscribe(&broadcast, &name, track).await else {
             if call_media {
                 // The device is not in this call yet, or its relay does not carry it to this
                 // one: asked again once the call moves, or a moment on.
@@ -2285,6 +2270,31 @@ async fn receive_track(shared: &Arc<Shared>, device: [u8; 32], track: Track, del
         // place is read once announced.
         let _ = broadcast.closed().await;
     }
+}
+
+/// The latest presence is still current. A returning desktop must skip cached
+/// input. The relay waits for the first reader before forwarding the first key.
+async fn subscribe(
+    broadcast: &moq_net::broadcast::Consumer,
+    name: &str,
+    track: Track,
+) -> Option<moq_net::track::Subscriber> {
+    let producer = broadcast.track(name).ok()?;
+    let start = if track == Track::Input {
+        producer
+            .latest()
+            .and_then(moq_net::track::Position::after_group)
+    } else {
+        producer.latest().map(moq_net::track::Position::group)
+    };
+    producer
+        .subscribe(
+            moq_net::track::Subscription::default()
+                .with_max_age(retain(track))
+                .with_start(start),
+        )
+        .await
+        .ok()
 }
 
 /// How long a reader of a call's media waits before it asks a device again for a call track
@@ -2477,6 +2487,7 @@ fn hear_voice(shared: &Shared, device: [u8; 32], name: &str, object: &VoiceObjec
 fn write_group(
     producer: &moq_net::track::Producer,
     sealer: &Sealer,
+    track: Track,
     objects: &[(u32, &[u8])],
 ) -> Result<(), LiveError> {
     let Some(&(last, _)) = objects.last() else {
@@ -2487,8 +2498,14 @@ fn write_group(
         .map_err(|_| LiveError::Unavailable)?;
     for &(sequence, body) in objects {
         let frame = sealer.seal(sequence, body)?;
-        let timestamp = moq_net::Timestamp::from_scale(u64::from(sequence), 1)
-            .unwrap_or(moq_net::Timestamp::ZERO);
+        // MoQ ages a backlog by presentation time. The four events of one shortcut
+        // can all be in the same millisecond, even though their sequences differ.
+        let timestamp = if track == Track::Input {
+            moq_net::Timestamp::now()
+        } else {
+            moq_net::Timestamp::from_scale(u64::from(sequence), 1)
+                .unwrap_or(moq_net::Timestamp::ZERO)
+        };
         group
             .write_frame(timestamp, frame)
             .map_err(|_| LiveError::Unavailable)?;
@@ -2503,6 +2520,59 @@ pub(crate) enum Next {
     Datagram(moq_net::Datagram),
     Group(Box<moq_net::group::Consumer>),
     End,
+}
+
+/// Input groups start at zero on each link and publication. `MoQ` gives each group its
+/// own stream and schedules newer groups first. Its ordered cursor skips gaps, so cap
+/// that cursor at the next event until it arrives or its retention window has passed.
+/// Later groups stay in the transport's bounded cache.
+#[cfg(feature = "relay")]
+pub(crate) enum Reader {
+    Arrival(moq_net::track::Subscriber),
+    Input(moq_net::track::Ordered, u64),
+}
+
+#[cfg(feature = "relay")]
+impl Reader {
+    pub(crate) fn new(track: moq_net::track::Subscriber, input: bool) -> Self {
+        if input {
+            Self::Input(track.ordered(), 0)
+        } else {
+            Self::Arrival(track)
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Next {
+        let (track, expected) = match self {
+            Self::Arrival(track) => return next(track).await,
+            Self::Input(track, expected) => (track, expected),
+        };
+        track.set_groups(..=*expected);
+        // An idle keyboard has no deadline. Start a single wait only when a later
+        // group really overtook this one. Newer arrivals cannot extend the wait.
+        let ready = moq_net::kio::wait(|waiter| match track.poll_next_group(waiter) {
+            Poll::Ready(group) => Poll::Ready(Some(group)),
+            Poll::Pending if track.latest().is_some_and(|seq| seq > *expected) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        })
+        .await;
+        let group = if let Some(group) = ready {
+            group
+        } else {
+            let age = track.info().max_age.min(track.subscription().max_age);
+            if let Ok(group) = tokio::time::timeout(age, track.next_group()).await {
+                group
+            } else {
+                track.set_groups(..);
+                track.next_group().await
+            }
+        };
+        let Ok(Some(group)) = group else {
+            return Next::End;
+        };
+        *expected = group.sequence.saturating_add(1);
+        Next::Group(Box::new(group))
+    }
 }
 
 /// The next object on `track`, from datagrams or a stream. Either one that ends or breaks
