@@ -52,7 +52,16 @@ session_failure_labels() {
     line ~ /so[.]tilo[.]terminal/ && line ~ /did not start/ { print "terminal launch failed" }
     line ~ /so[.]tilo[.]terminal/ && line ~ /permission denied|not permitted/ { print "terminal permission denied" }
     line ~ /engine is missing from this device/ { print "app engine missing" }
-    line ~ /ush: no default runtime to import/ { print "shell runtime unavailable" }
+    # The supervisor can import on demand even if the background import did not run.
+    line ~ /ush: no default runtime to import/ { print "shell preload skipped" }
+    line ~ /ush: importing the default runtime failed|ush: could not start the runtime import/ { print "shell preload failed" }
+    line ~ /so[.]tilo[.]terminal|tilolang[-_]process/ {
+      if (line ~ /operation not permitted/) print "app operation denied"
+      if (line ~ /permission denied/) print "app access denied"
+      if (line ~ /connection reset by peer/) print "app connection reset"
+      if (line ~ /connection refused/) print "app connection refused"
+      if (line ~ /exited with (status|code)|exit status/) print "app process exited"
+    }
     line ~ /ush: .*host opened no shell/ { print "shell launch failed" }
     line ~ /openterminal/ && line ~ /refused|denied/ { print "terminal action refused" }
     line ~ /authentication failure/ { print "authentication failure" }
@@ -74,8 +83,11 @@ prove_secret_scrubber() {
     "canary: undefined symbol: private_name" \
     "ush: the workspace host opened no shell reason=refused: Test openTerminal $(cat "$marker")" \
     "an instance did not start app=so.tilo.terminal /home/canary" \
+    "ush: no default runtime to import ahead of its first use why=/home/canary" \
+    "tilolang-process: Operation not permitted $(cat "$marker")" \
+    "so.tilo.terminal: Connection reset by peer /home/canary" \
     "so.tilo.terminal started" "unrelated permission denied" | session_failure_labels)
-  [[ $labels == $'identity refused\nloader error\npermission denied\nshell launch failed\nterminal action refused\nterminal launch failed' ]] \
+  [[ $labels == $'app connection reset\napp operation denied\nidentity refused\nloader error\npermission denied\nshell launch failed\nshell preload skipped\nterminal action refused\nterminal launch failed' ]] \
     || die "unexpected serial diagnostic labels"
   if scrub_artifact_secrets; then
     die "artifact secret scrubber accepted its canaries"
@@ -88,8 +100,7 @@ prove_secret_scrubber() {
 # the identity. Continue from the backup choice without creating another.
 complete_first_login() {
   local prefix="$1"
-  # An existing identity sees the device name instead of the welcome title.
-  # Both paths offer the same workspace choices.
+  # New and returning users reach the same optional workspace choices.
   local media='Play more video and audio formats' ready='Make Tilo yours'
   # From the first passphrase, pass the confirmation and save controls
   # to choose Later. No backup is saved on this disposable machine.

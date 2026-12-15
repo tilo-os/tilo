@@ -742,7 +742,7 @@ session_failure() {
   inspect+='for part in published waiting; do grep -q identity-ready "$HOME/.config/tilo/settings-$part.json" 2>/dev/null && echo "backup-$part"; done; '
   # Desktop startup can bury the launch error long before OCR times out.
   # Keep the serial request bounded even when an app floods its stderr.
-  inspect+='pattern="so[.]tilo[.]terminal|instance did not start|engine is missing|openTerminal|ush: "; '
+  inspect+='pattern="so[.]tilo[.]terminal|tilolang[-_]process|instance did not start|engine is missing|openTerminal|ush: "; '
   inspect+='grep -aiE "$pattern" ~/.local/state/tilo/session-logs/latest.log | tail -c 8192; echo; '
   inspect+='journalctl -b -o cat --no-pager _UID=$(id -u) --grep="$pattern" -n 30 | tail -c 8192; echo; '
   inspect+='tail -c 12000 ~/.local/state/tilo/session-logs/latest.log; '
