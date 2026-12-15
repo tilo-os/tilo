@@ -768,7 +768,9 @@ if [ "$oobe_started" -ne 1 ]; then
 fi
 # Backing up is offered, never forced on someone who already uses Tilo: the
 # same screen keeps the way to join the person they have on another device.
-grep -Eqi 'another[[:space:]]+device' "$out/07-first-boot-oobe.txt" \
+# Framebuffer OCR sometimes keeps only the subtitle of the sign-in row.
+# Both lines identify this route. A mention of Devices in the backup hint does not.
+grep -Eqi 'another[[:space:]]+device|code from your other device to sign in' "$out/07-first-boot-oobe.txt" \
   || die "first-boot backup does not offer joining from another device"
 
 # Simulate power loss at the durable identity/backup boundary.  The following
