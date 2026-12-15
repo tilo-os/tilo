@@ -19,11 +19,13 @@
 //! workspace. The endpoints the device's relay turned away ([`tilo_live::link::TURNED_AWAY`]) are
 //! followed the same way.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures_util::future::{AbortHandle, abortable};
+use futures_util::stream::{FuturesUnordered, StreamExt as _};
 use runtime_collab::wire::shell::{ShellCall, ShellInCall, ShellWord, SpokenFor};
 use tilo_desktop_model::WorkspaceId;
 use tilo_live::capture::Session as CaptureSession;
@@ -34,6 +36,9 @@ use tilo_lock::MutexRecover as _;
 use tilo_session_client::followed_reading::FollowedReading;
 
 mod own_devices;
+#[cfg(test)]
+mod tests;
+
 pub(crate) use own_devices::{Lane, OwnDevices};
 
 /// How a live session is read by the capture loops: the one session surface, whether it is the
@@ -194,8 +199,6 @@ struct Shared {
     view: std::sync::OnceLock<Arc<crate::workspace_view::WorkspaceView>>,
     /// This workspace's link, by workspace: the one place this desktop is in its live session.
     calls: Mutex<BTreeMap<WorkspaceId, Arc<Call>>>,
-    /// How long each workspace waits before it asks its daemon for a link again.
-    waits: Mutex<BTreeMap<WorkspaceId, Duration>>,
     /// Counts each live session opened: what wakes the session to read them again.
     moves: AtomicU64,
     /// Told when the session's workspaces are to be read again, beside the key service that
@@ -220,7 +223,6 @@ impl Live {
                 device,
                 view: std::sync::OnceLock::new(),
                 calls: Mutex::default(),
-                waits: Mutex::default(),
                 moves: AtomicU64::new(0),
                 readopt: tokio::sync::Notify::new(),
                 wake,
@@ -263,8 +265,6 @@ impl Live {
         self.shared.readopt.notify_one();
     }
 
-    /// Run for the rest of the session, opening each workspace's link with `links` on the
-    /// daemon's socket. Only the first call counts.
     /// Take part in the live sessions of the workspaces `view` reads the daemon keeping, from now
     /// on: one the daemon takes in later is opened as it arrives.
     pub(crate) fn follow_workspaces(&self, view: Arc<crate::workspace_view::WorkspaceView>) {
@@ -272,7 +272,9 @@ impl Live {
         self.shared.readopt.notify_one();
     }
 
-    pub(crate) fn open_links(&mut self, links: Links) {
+    /// Run for the rest of the session, opening each workspace's link with `links` on the
+    /// daemon's socket. Only the first call counts.
+    fn open_links(&mut self, links: Links, linking: tokio::sync::watch::Receiver<u64>) {
         if self.shared.links.set(links).is_err() {
             return;
         }
@@ -280,7 +282,7 @@ impl Live {
         let shared = Arc::clone(&self.shared);
         match std::thread::Builder::new()
             .name("tilo-live".into())
-            .spawn(move || run(shared, stopped))
+            .spawn(move || run(shared, linking, stopped))
         {
             Ok(thread) => {
                 self.thread = Some(thread);
@@ -380,7 +382,8 @@ impl Live {
         self.follow_turned_away(turned);
         self.follow_sessions(sessions);
         self.tell_through(daemon.clone());
-        self.open_links(Arc::new(move || {
+        let linking = daemon.linking();
+        let links: Links = Arc::new(move || {
             let daemon = daemon.clone();
             Box::pin(async move {
                 let stream = daemon
@@ -393,7 +396,8 @@ impl Live {
                     Box::new(writer) as Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
                 ))
             })
-        }));
+        });
+        self.open_links(links, linking);
     }
 }
 
@@ -408,7 +412,11 @@ impl Drop for Live {
 
 /// The live session's thread: one link per workspace, each opened through the daemon and
 /// reopened when it ends.
-fn run(shared: Arc<Shared>, mut stopped: tokio::sync::mpsc::UnboundedReceiver<()>) {
+fn run(
+    shared: Arc<Shared>,
+    linking: tokio::sync::watch::Receiver<u64>,
+    mut stopped: tokio::sync::mpsc::UnboundedReceiver<()>,
+) {
     let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -421,84 +429,135 @@ fn run(shared: Arc<Shared>, mut stopped: tokio::sync::mpsc::UnboundedReceiver<()
     let _ = shared.runtime.set(runtime.handle().clone());
     runtime.spawn(tell_daemon(Arc::clone(&shared)));
     runtime.block_on(async move {
-        loop {
-            let view = shared.view.get().cloned();
-            let seen = view.as_ref().map_or(0, |view| view.revision());
-            let workspaces = view
-                .as_ref()
-                .map(|view| view.workspaces())
-                .unwrap_or_default();
-            for workspace in &workspaces {
-                open_or_keep(&shared, *workspace).await;
-            }
-            let changed = async {
-                match &view {
-                    Some(view) => view.until(|view| view.revision() != seen).await,
-                    None => std::future::pending().await,
-                }
-            };
-            tokio::select! {
-                () = shared.readopt.notified() => {}
-                () = changed => {}
-                _ = stopped.recv() => return,
-                () = tokio::time::sleep(RETRY_LONGEST) => {}
-            }
+        tokio::select! {
+            () = follow_links(&shared, linking) => {}
+            _ = stopped.recv() => {}
         }
     });
 }
 
-/// Open `workspace`'s link unless one is live, and let go of one that ended.
-async fn open_or_keep(shared: &Arc<Shared>, workspace: WorkspaceId) {
-    {
-        let mut calls = shared.calls.lock_recover();
-        if calls.get(&workspace).is_some_and(|call| !call.ended()) {
-            return;
-        }
-        calls.remove(&workspace);
-    }
+/// Each workspace opens independently. Poll the futures here so a departure or a new
+/// daemon can cancel a pending open before it installs a link from the old view.
+async fn follow_links(shared: &Shared, mut linking: tokio::sync::watch::Receiver<u64>) {
     let Some(links) = shared.links.get() else {
         return;
     };
-    let links = Arc::clone(links);
-    let device = shared.device;
-    let opened = Call::open(move || links(), workspace.to_string(), device).await;
-    match opened {
-        Ok(call) => {
-            let wake = Arc::clone(&shared.wake);
-            call.set_wake(Arc::clone(&wake));
-            {
-                let weak = Arc::downgrade(shared);
-                let moved = Arc::clone(&wake);
-                call.set_ended(Arc::new(move || {
-                    if let Some(shared) = weak.upgrade() {
-                        shared.moves.fetch_add(1, Ordering::Relaxed);
-                        drop(shared);
-                    }
-                    moved();
-                }));
+    let mut following = FuturesUnordered::new();
+    let mut workers = BTreeMap::<WorkspaceId, AbortHandle>::new();
+    loop {
+        let view = shared.view.get();
+        let seen = view.map_or(0, |view| view.revision());
+        let held: BTreeSet<_> = view
+            .into_iter()
+            .flat_map(|view| view.workspaces())
+            .collect();
+        workers.retain(|id, worker| {
+            if held.contains(id) {
+                return true;
             }
-            shared.calls.lock_recover().insert(workspace, call);
-            shared.waits.lock_recover().insert(workspace, RETRY_FIRST);
-            shared.moves.fetch_add(1, Ordering::Relaxed);
-            (shared.wake)();
-            tracing::debug!(%workspace, "the desktop's live link is open");
+            worker.abort();
+            false
+        });
+        shared.retain_links(|id| held.contains(id));
+        for workspace in held {
+            workers.entry(workspace).or_insert_with(|| {
+                let (task, cancel) = abortable(keep_link(shared, links, workspace));
+                following.push(task);
+                cancel
+            });
         }
-        Err(error) => {
-            let wait = {
-                let mut waits = shared.waits.lock_recover();
-                let wait = waits.get(&workspace).copied().unwrap_or(RETRY_FIRST);
-                let next = wait.saturating_mul(2).min(RETRY_LONGEST);
-                waits.insert(workspace, next);
-                wait
-            };
-            tilo_failure::ignored!(
-                "the workspace's link is asked for again on the next pass",
-                tracing::debug!(%workspace, %error, ?wait,
-                    "the daemon opened no live link for the workspace yet")
-            );
-            tokio::time::sleep(wait).await;
+        let changed = async {
+            match view {
+                Some(view) => view.until(|view| view.revision() != seen).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            moved = linking.changed() => {
+                if moved.is_err() {
+                    return;
+                }
+                // The new daemon owns none of the old sockets. Leave no pending
+                // handshake or retry delay from that daemon in front of this one.
+                following.clear();
+                workers.clear();
+                shared.retain_links(|_| false);
+            }
+            () = shared.readopt.notified() => {}
+            () = changed => {}
+            // Drain cancelled workers without rereading the entire view for each.
+            () = async { while following.next().await.is_some() {} }, if !following.is_empty() => {}
         }
     }
+}
+
+impl Shared {
+    fn links_changed(&self) {
+        self.moves.fetch_add(1, Ordering::Relaxed);
+        (self.wake)();
+    }
+
+    fn retain_links(&self, keep: impl Fn(&WorkspaceId) -> bool) {
+        let mut calls = self.calls.lock_recover();
+        let before = calls.len();
+        calls.retain(|id, _| keep(id));
+        if calls.len() != before {
+            drop(calls);
+            self.links_changed();
+        }
+    }
+}
+
+/// Wait only on this workspace's failure or on the end of its actual link. While
+/// the shell is disconnected, the generation watch will start us again on relink.
+async fn keep_link(shared: &Shared, links: &Links, workspace: WorkspaceId) {
+    let mut wait = RETRY_FIRST;
+    while shared
+        .shell
+        .get()
+        .is_none_or(|shell| shell.link_status() == runtime_collab::ShellLink::Linked)
+    {
+        let (call, ended) = match open_link(links, workspace, shared.device).await {
+            Ok(opened) => opened,
+            Err(error) => {
+                tilo_failure::ignored!(
+                    "the workspace asks again after its own wait",
+                    tracing::debug!(%workspace, %error, ?wait,
+                        "the daemon opened no live link for the workspace yet")
+                );
+                tokio::time::sleep(wait).await;
+                wait = wait.saturating_mul(2).min(RETRY_LONGEST);
+                continue;
+            }
+        };
+        call.set_wake(Arc::clone(&shared.wake));
+        shared.calls.lock_recover().insert(workspace, call);
+        shared.links_changed();
+        tracing::debug!(%workspace, "the desktop's live link is open");
+        ended.notified().await;
+        shared.calls.lock_recover().remove(&workspace);
+        shared.links_changed();
+        wait = RETRY_FIRST;
+    }
+}
+
+async fn open_link(
+    links: &Links,
+    workspace: WorkspaceId,
+    device: [u8; 32],
+) -> Result<(Arc<Call>, Arc<tokio::sync::Notify>), String> {
+    let links = Arc::clone(links);
+    let call = Call::open(move || links(), workspace.to_string(), device).await?;
+    let ended = Arc::new(tokio::sync::Notify::new());
+    let notify = Arc::clone(&ended);
+    call.set_ended(Arc::new(move || notify.notify_one()));
+    // The reader starts during open. A link already gone before its callback
+    // was installed is a failed open and must back off too.
+    if call.ended() {
+        return Err("the live link ended while it was opening".to_owned());
+    }
+    Ok((call, ended))
 }
 
 /// What the session tells the device's daemon of the person: their word in each workspace, and
