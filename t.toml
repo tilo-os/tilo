@@ -4679,10 +4679,32 @@ default = false
 [[check]]
 name = "ask-banner-shots"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-# `t test ask-banner-shots --test <name>` runs the tests a run names instead of the module: a named
-# test runs at the laptop display, and the phone pass is the whole module's.
+# Keep both sizes even for a named test. The phone can take a different path to an answer.
 tests = "env"
-run = "set -eu\nrm -rf /target/ask-banner-shots\nsiblings=$(bash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents) || exit 1\neval \"$siblings\"\nif [ -n \"${T_TESTS:-}\" ]; then\n  mkdir -p /target/ask-banner-shots\n  printf '%s\\n' \"$T_TESTS\" > /target/ask-banner-shots/named-tests.txt\n  for test in $T_TESTS; do\n    ASK_BANNER_DISPLAY=1280x800 TL_SHELL_SHOTS=/target/ask-banner-shots/desktop bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- \"$test\" --exact --test-threads=1\n  done\nelse\n  ASK_BANNER_DISPLAY=1280x800 TL_SHELL_SHOTS=/target/ask-banner-shots/desktop bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\n  ASK_BANNER_DISPLAY=390x844 TL_SHELL_SHOTS=/target/ask-banner-shots/phone bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- ask_banner:: --test-threads=1\nfi\n"
+run = '''
+set -euo pipefail
+out=/target/ask-banner-shots
+rm -rf "$out"
+siblings=$(bash tools/build-sibling-binaries.sh tilolang-process:tilolang-process=tilolang-process/app-launch launcher:tilo-launcher=launcher/dev-overrides tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents)
+eval "$siblings"
+filters=(ask_banner::)
+if [ -n "${T_TESTS:-}" ]; then
+  mkdir -p "$out"
+  printf '%s\n' "$T_TESTS" > "$out/named-tests.txt"
+  filters=(--exact)
+  for test in $T_TESTS; do
+    filters+=("$test")
+  done
+fi
+run_questions() {
+  ASK_BANNER_DISPLAY="$1" TL_SHELL_SHOTS="$out/$2" \
+    bash tools/test-env.sh cargo test --locked -p tilo-session --test it --features ui/test-support -- \
+    "${filters[@]}" --test-threads=1 | tee "/tmp/ask-banner-$2.log"
+  grep -Eq '^test result: ok[.] [1-9][0-9]* passed' "/tmp/ask-banner-$2.log"
+}
+run_questions 1280x800 desktop
+run_questions 390x844 phone
+'''
 requires = ["arch=any"]
 # The session starts the apps a test opens in the launcher's sandbox: bubblewrap in a user
 # namespace of the app's own, which a job makes one of for itself. A strict job's filter refuses

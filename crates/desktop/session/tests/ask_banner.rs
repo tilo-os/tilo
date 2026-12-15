@@ -766,6 +766,21 @@ fn an_answer_pressed_by_what_it_does_is_never_another_of_its_name() {
             .filter(|identity| identity.ends_with("\u{1f}approve\u{1f}resolve"))
             .collect::<Vec<_>>()
     };
+    // A phone shows one banner and a way to the rest in the notification centre.
+    let more = "1 more question";
+    let stacked = crate::common::wait_for(&mut session, "both pending questions", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        if crate::common::on_screen_at(session, more, width, height).is_some() {
+            Some(true)
+        } else {
+            (allows(session).len() == 2).then_some(false)
+        }
+    });
+    if stacked {
+        assert_eq!(allows(&mut session).len(), 1);
+        crate::common::press_at(&mut session, more, width, height);
+    }
     let both = crate::common::wait_for(&mut session, "two questions' Allow", |session| {
         session.settle_services();
         session.step(REFRESH).expect("step");

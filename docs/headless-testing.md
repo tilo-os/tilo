@@ -29,7 +29,13 @@ and press. It skips building the separate launcher, daemon and CLI.
 
 For permission changes, follow with `t test ask-banner-shots` to exercise
 the daemon and launcher on desktop and phone layouts in light and dark
-themes. An installed image still needs its own boot and sign-in check.
+themes. To check a single interaction at both sizes, pass its full test name.
+
+```sh
+t test ask-banner-shots --test ask_banner::an_answer_pressed_by_what_it_does_is_never_another_of_its_name
+```
+
+An installed image still needs its own boot and sign-in check.
 
 ## What a session publishes
 
