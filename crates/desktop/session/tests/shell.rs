@@ -155,7 +155,7 @@ fn waiting(session: &Session) -> usize {
 
 use crate::common::helpers::until_ok as until;
 
-use crate::common::helpers::says;
+use crate::common::helpers::{row_says, says};
 
 /// Keep the screen as `name.png` where `TL_SHELL_SHOTS` names, and its bar's band as `name-bar.png`
 /// .
@@ -4150,16 +4150,6 @@ fn the_quick_settings_switches_change_what_they_publish() {
         published(session, "network")["airplane-mode"] == serde_json::json!(true)
     });
     keep(&mut session, "shell-quick-settings-switches");
-}
-
-/// Whether the row named `name` says `line` under it, as a reader hears the row's line after its
-/// name.
-fn row_says(session: &Session, name: &str, line: &str) -> bool {
-    session
-        .a11y_windows()
-        .into_iter()
-        .flat_map(|(_, _, tree)| tree.nodes.into_iter())
-        .any(|(_, node)| node.label() == Some(name) && node.description() == Some(line))
 }
 
 /// A network the laptop keeps is its own resource with its own actions: the row's menu sets it to

@@ -23,7 +23,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 use tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use tilo_compositor::KeyRepeat;
-use tilo_session::devices::{RESOURCE, resource};
+use tilo_session::devices::{DevicesAction, RESOURCE, RowPart, resource};
 use tilo_session::{Options, Service, Session};
 use tilo_session_core::shell::OVERLAYS;
 
@@ -35,7 +35,7 @@ const WIDTH: i32 = 1280;
 const TALL: i32 = 4000;
 
 /// One press the panel sent to the devices resource.
-type Press = (String, Map<String, Value>);
+type Press = (String, RowPart);
 
 /// The session's `session:devices` resource, published by the test with the remote audio service's
 /// rows and one other device: what the panel draws, and what a press on it reaches.
@@ -62,9 +62,12 @@ impl Service for Devices {
         if resource != RESOURCE {
             return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
         }
-        self.calls
-            .borrow_mut()
-            .push((action.to_owned(), arguments.clone()));
+        let pressed =
+            tilo_service::decode::<DevicesAction>(&self.resources(), resource, action, arguments)?;
+        let DevicesAction::Press { row, part } = pressed else {
+            return Err(ApiError::Unknown(ActionAddress::new(resource, action)));
+        };
+        self.calls.borrow_mut().push((row, part));
         Ok(tilo_service::Started::Done(
             tilo_actions::ActionOutput::default(),
         ))
@@ -84,6 +87,8 @@ fn reading() -> Value {
             "display": true,
             "wakeable": false,
             "audio_output": true,
+            "seen_ms": 0,
+            "storage": [],
         }],
         "playing": "Clair de lune",
         "chosen": 7,
@@ -109,13 +114,17 @@ fn session(calls: &Rc<RefCell<Vec<Press>>>) -> Session {
 }
 
 fn session_showing(calls: &Rc<RefCell<Vec<Press>>>, devices: Value) -> Session {
+    // Publish the same complete reading as the device service, including
+    // empty displays, connection, and remote-use lists.
+    let devices: tilo_device_surfaces::devices::DevicesView =
+        serde_json::from_value(devices).expect("the device service's reading");
     let mut session = Session::headless(
         Options {
             person: "Pat".to_owned(),
             services: vec![
                 Box::new(settings_sections::service::SettingsService::new()),
                 Box::new(Devices {
-                    reading: devices,
+                    reading: serde_json::to_value(devices).expect("the fields the shell reads"),
                     calls: Rc::clone(calls),
                 }),
             ],
@@ -167,23 +176,21 @@ fn press(session: &mut Session, name: &str) {
 
 /// The presses `calls` took, once the last one is `part` on `row`.
 #[track_caller]
-fn until_pressed(session: &mut Session, calls: &Rc<RefCell<Vec<Press>>>, row: &str, part: &str) {
-    crate::common::wait_for(session, format!("a press of {part} on {row}"), |session| {
-        session.settle_services();
-        session.step(REFRESH).expect("step");
-        calls
-            .borrow()
-            .iter()
-            .any(|(action, arguments)| {
-                action == "press"
-                    && arguments.get("row").and_then(Value::as_str) == Some(row)
-                    && arguments.get("part").and_then(Value::as_str) == Some(part)
-            })
-            .then_some(())
-    });
+fn until_pressed(session: &mut Session, calls: &Rc<RefCell<Vec<Press>>>, row: &str, part: RowPart) {
+    crate::common::wait_for(
+        session,
+        format!("a press of {part:?} on {row}"),
+        |session| {
+            session.settle_services();
+            session.step(REFRESH).expect("step");
+            let calls = calls.borrow();
+            let (observed, choice) = calls.last()?;
+            (observed == row && *choice == part).then_some(())
+        },
+    );
 }
 
-use crate::common::helpers::says;
+use crate::common::helpers::{row_says, says};
 
 #[test]
 fn a_device_asking_for_the_sound_is_allowed_and_turned_down_where_it_stands() {
@@ -199,16 +206,12 @@ fn a_device_asking_for_the_sound_is_allowed_and_turned_down_where_it_stands() {
         session.accessible_labels()
     );
     press(&mut session, "Allow");
-    until_pressed(&mut session, &calls, "audio:ask:12", "allow");
+    until_pressed(&mut session, &calls, "audio:ask:12", RowPart::Allow);
     press(&mut session, "Decline");
-    until_pressed(&mut session, &calls, "audio:ask:12", "decline");
-    assert!(
-        calls
-            .borrow()
-            .iter()
-            .filter(|(action, _)| action == "press")
-            .count()
-            >= 2,
+    until_pressed(&mut session, &calls, "audio:ask:12", RowPart::Decline);
+    assert_eq!(
+        calls.borrow().len(),
+        2,
         "both answers reached the resource: {:?}",
         calls.borrow()
     );
@@ -223,14 +226,14 @@ fn a_route_is_stopped_and_the_stopped_one_dismissed() {
     open_quick_settings(&mut session);
 
     assert!(
-        says(&session, "Playing on Ada's laptop"),
+        row_says(&session, "Clair de lune", "Playing on Ada's laptop"),
         "the route says what it is doing: {:?}",
         session.accessible_labels()
     );
     press(&mut session, "Stop");
-    until_pressed(&mut session, &calls, "audio:route:10", "action");
+    until_pressed(&mut session, &calls, "audio:route:10", RowPart::Action);
     press(&mut session, "Dismiss");
-    until_pressed(&mut session, &calls, "audio:route:11", "action");
+    until_pressed(&mut session, &calls, "audio:route:11", RowPart::Action);
 }
 
 #[test]
@@ -247,9 +250,9 @@ fn the_sounds_to_send_are_listed_and_one_is_chosen() {
         session.accessible_labels()
     );
     press(&mut session, "Music");
-    until_pressed(&mut session, &calls, "audio:sound:8", "row");
+    until_pressed(&mut session, &calls, "audio:sound:8", RowPart::Row);
     assert!(
-        says(&session, "Takes the sound you send"),
+        row_says(&session, "Ada's laptop", "Takes the sound you send"),
         "the device that can take it says so: {:?}",
         session.accessible_labels()
     );
@@ -264,7 +267,7 @@ fn a_device_offers_the_row_that_drives_it_with_this_pointer() {
     open_quick_settings(&mut session);
 
     press(&mut session, "Drive Ada's laptop with this pointer");
-    until_pressed(&mut session, &calls, "laptop", "control");
+    until_pressed(&mut session, &calls, "laptop", RowPart::Control);
 }
 
 #[test]
@@ -277,14 +280,18 @@ fn a_nearby_screen_can_be_arranged_before_its_first_connection() {
     let mut session = session_showing(&calls, devices);
     open_quick_settings(&mut session);
     assert!(
-        says(&session, "In reach"),
+        row_says(&session, "Ada's laptop", "In reach"),
         "{:?}",
         session.accessible_labels()
     );
-    assert!(!says(&session, "Takes the sound you send"));
+    assert!(!row_says(
+        &session,
+        "Ada's laptop",
+        "Takes the sound you send"
+    ));
     assert!(!says(&session, "Use Ada's laptop's connection"));
     press(&mut session, "Drive Ada's laptop with this pointer");
-    until_pressed(&mut session, &calls, "laptop", "control");
+    until_pressed(&mut session, &calls, "laptop", RowPart::Control);
 }
 
 /// The session's slot for a panel beside the caret that asked for it: quick settings opens clear

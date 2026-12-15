@@ -67,6 +67,16 @@ pub fn says(session: &Session, words: &str) -> bool {
         .any(|label| label.contains(words))
 }
 
+/// Whether the row named `name` says `line` under it, as a reader hears the row's line after its
+/// name.
+pub fn row_says(session: &Session, name: &str, line: &str) -> bool {
+    session
+        .a11y_windows()
+        .into_iter()
+        .flat_map(|(_, _, tree)| tree.nodes.into_iter())
+        .any(|(_, node)| node.label() == Some(name) && node.description() == Some(line))
+}
+
 /// Invoke `action` on `resource` with JSON object `arguments`, panicking on error.
 #[track_caller]
 pub fn invoke(session: &mut Session, resource: &str, action: &str, arguments: Value) {
