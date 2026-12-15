@@ -49,8 +49,10 @@ fixture() {
         4) printf 'Choose a backup passphrase' ;;
         5|6) printf 'Unlock\nTilo' ;;
         7) printf 'Welcome back' ;;
+        8) printf 'Cycle User  Password' ;;
       esac > "$run/$2.png" ;;
     status) echo running ;;
+    greeter-ready) test "$(cat "$run/count")" = 8 ;;
     type)
       test "$#" = 2 && test "$2" = - && test "$(cat)" = dummy-secret || return 1
       cat "$run/count" >> "$run/typed" ;;
@@ -69,6 +71,7 @@ unlock_target_to_greeter dummy-secret result
             result = subprocess.run(['bash', '-c', script, 'test', str(library), temporary],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((Path(temporary) / 'result.txt').read_text(), 'Cycle User  Password')
             self.assertEqual((Path(temporary) / 'typed').read_text().splitlines(), ['5'])
             self.assertNotIn('dummy-secret', result.stderr + result.stdout)
 
@@ -88,10 +91,11 @@ fixture() {
     status) echo running ;;
     shot) cp "$run/display" "$run/$2.png" ;;
     type) test "$2" = - && test "$(cat)" = "$TILO_PASS" ;;
-    keys) test "$2" = ret && echo 'Welcome back' > "$run/display" ;;
+    greeter-ready) grep -q 'Password' "$run/display" ;;
+    keys) test "$2" = ret && echo 'Cycle User  Password' > "$run/display" ;;
     login)
       test "$#" = 2 && test "$2" = --passcode-only || exit 92
-      grep -q 'Welcome back' "$run/display" || exit 93
+      grep -q 'Password' "$run/display" || exit 93
       printf 'Back up your\nTilo identity' > "$run/display" ;;
   esac
 }

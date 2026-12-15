@@ -64,6 +64,7 @@
 #   ./os/dev/vm.sh status                       is it running?
 #   ./os/dev/vm.sh stop                         power off
 #   ./os/dev/vm.sh capture-boot [DIR]          boot->greeter->login->desktop demo
+#   ./os/dev/vm.sh greeter-ready               check whether the greeter accepts input
 #   ./os/dev/vm.sh greeter-acceptance [DIR]    judge the sign-in screen's scanned-out
 #                                             frames: idle, pointer, typing latency,
 #                                             a wrong passcode (os/dev/greeter-acceptance.py)
@@ -754,6 +755,7 @@ case "$sub" in
   status) cmd_status;;
   stop) cmd_stop;;
   capture-boot) cmd_capture_boot "$@";;
+  greeter-ready) greeter_accepts_input 1;;
   greeter-acceptance) cmd_greeter_acceptance "$@";;
   check-frame) cmd_check_frame "$@";;
   -h|--help|"") awk 'NR > 1 && !/^#/ { exit } NR > 1' "$0";;

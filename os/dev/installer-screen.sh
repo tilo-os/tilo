@@ -24,12 +24,22 @@ disk_prompt() {
   ocr_flat "$1" | grep -Eqi 'Unlock Tilo|enter passphrase for disk'
 }
 
+# The greeter may show only a name and password field. Ask the focused
+# greeter itself, while still retaining the frame from the same boot.
+screen_matches() {
+  if [ "$1" = @greeter ]; then
+    "$vm" greeter-ready
+  else
+    ocr_flat "$out/observe.txt" | grep -Eqi "$1"
+  fi
+}
+
 wait_screen() {
   local unlock="${5:-}" sent=0
   local saved="$1" pattern="$2" attempts="${3:-60}" delay="${4:-5}" image i
   for i in $(seq 1 "$attempts"); do
     if image="$(shot_ocr observe 2>"$out/$saved-shot.txt")"; then
-      if ocr_flat "$out/observe.txt" | grep -Eqi "$pattern"; then
+      if screen_matches "$pattern"; then
         cp -f "$image" "$out/$saved.png" || return 1
         cp -f "$out/observe.txt" "$out/$saved.txt" || return 1
         rm -f -- "$out/$saved-shot.txt"
@@ -55,5 +65,5 @@ wait_screen() {
 # A later boot must require account authentication even if first-run setup
 # was interrupted. vm.sh checks that the greeter accepts input before typing.
 unlock_target_to_greeter() {
-  wait_screen "$2" 'Welcome[[:space:]]+back|Sign[[:space:]]+in' 120 2 "$1"
+  wait_screen "$2" @greeter 120 2 "$1"
 }
