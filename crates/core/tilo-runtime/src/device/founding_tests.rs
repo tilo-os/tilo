@@ -1242,6 +1242,14 @@ const BUSY_CLEANUP: Duration = Duration::from_secs(120);
 /// already had before the port was named.
 const START_AGAIN_WITHIN: Duration = Duration::from_secs(90);
 
+fn available_udp_port() -> u16 {
+    std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
 /// Another person's computer logs in here with a ticket, which makes this computer theirs: the
 /// part that served ends, while the work closing behind it is still busy, and starts again as
 /// them. The endpoint outlives the part that served on it: the part that starts takes the port
@@ -1251,11 +1259,7 @@ fn a_part_that_starts_again_takes_the_port_the_part_that_ended_bound() {
     let Some(profile) = isolated_root(KEEPS_THE_PORT_TEST) else {
         return;
     };
-    let port = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = available_udp_port();
     let mut environment = isolated_environment();
     environment
         .set(crate::device::services::PORT_ENV, port.to_string())
@@ -2010,11 +2014,7 @@ fn stopping_a_part_frees_what_it_served() {
             .push(format!("{thread}: {panic}"));
         earlier(panic);
     }));
-    let port = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = available_udp_port();
     let mut environment = isolated_environment();
     environment.set(crate::device::services::PORT_ENV, port.to_string());
     let keys = tilo_api::calls::device_keys();
@@ -2033,6 +2033,7 @@ fn stopping_a_part_frees_what_it_served() {
         .wait_for_person(Duration::from_secs(120))
         .expect("the person's services run");
     let services = running.services(Duration::from_secs(120)).unwrap();
+    use_device_and_shell(&socket, &services);
     let workspaces = Arc::downgrade(services.serving());
     let copies = services.serving().copies().downgrade();
     let processes = services
@@ -2092,6 +2093,40 @@ fn stopping_a_part_frees_what_it_served() {
     );
     assert_endpoint_rebinds(port);
     drop(environment);
+}
+
+/// A founding alone uses the unclaimed device. Leave an answered call
+/// in the person's history and an admitted workspace on a real shell
+/// link. Neither should keep the broker after the part ends.
+fn use_device_and_shell(socket: &Path, services: &crate::device::services::Daemon) {
+    use crate::RuntimeServices as _;
+    use tilo_actions::remote::{ActionProvider as _, Caller, CatalogueQuery, ReceiptStatus};
+
+    let info = device_call(socket, "info", json!({}));
+    assert!(matches!(info, ReceiptStatus::Completed { .. }), "{info:?}");
+    let caller = Caller::local_system().in_workspace(services.workspace().unwrap());
+    let link = services.shell_link().unwrap();
+    link.set_nonblocking(true).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (shell, _link) = runtime_collab::ShellClient::open(
+            tokio::net::UnixStream::from_std(link).unwrap(),
+            tilo_action_calls::serve,
+        );
+        let query = CatalogueQuery {
+            max_results: 1,
+            ..CatalogueQuery::default()
+        };
+        shell
+            .dispatch()
+            .query(&caller, query)
+            .await
+            .expect("the shell got a reply")
+            .expect("the person's workspace admitted the shell");
+    });
 }
 
 fn assert_endpoint_rebinds(port: u16) {

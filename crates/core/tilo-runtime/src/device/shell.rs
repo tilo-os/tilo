@@ -180,8 +180,6 @@ pub(crate) fn services(
                 changed: standing.changed(),
             }),
             dispatching,
-            by_workspace: Arc::default(),
-            agents: Arc::default(),
         }),
         standing,
         published: Some(published),
@@ -212,7 +210,7 @@ pub(crate) fn services(
 pub(crate) struct Dispatching {
     /// The one dispatch the person's own calls reach, filled as the part's broker serves it and
     /// let go of as the part ends: it reaches the broker back, which serves these shell services.
-    person: std::sync::RwLock<Option<PersonDispatch>>,
+    person: std::sync::RwLock<Option<Arc<PersonRuns>>>,
     /// Moves as the person's dispatch starts or stops serving calls, and as a provider a shell
     /// serves is offered again: what a shell waits on instead of a clock of its own.
     moved: tokio::sync::watch::Sender<u64>,
@@ -220,6 +218,18 @@ pub(crate) struct Dispatching {
     api: OnceLock<([u8; 32], std::sync::Weak<super::services::Daemon>)>,
     /// What serves an agent program's MCP connection as the person's agent for that program.
     agents: OnceLock<AgentPrograms>,
+}
+
+/// A provider can reach the broker that serves the shell. Keep these
+/// runs with the person who admitted them, so forgetting the person also
+/// releases those providers. An admission finishing late can only fill
+/// its original person's cache.
+struct PersonRuns {
+    dispatch: PersonDispatch,
+    /// Unpressed calls in a workspace share one current enrollment.
+    by_workspace: Mutex<HashMap<String, Arc<RuntimeActionProvider>>>,
+    /// Agents are admitted independently of their person's own run.
+    agents: Arc<AgentRuns>,
     /// The API each run of a program a seat handed over is served: one for all the connections
     /// of that run, so what a program session keeps (a REPL's `let`s) lasts from one call to the
     /// next, and never for another run, which the person's yes did not cover. Kept with the
@@ -237,7 +247,6 @@ impl Default for Dispatching {
             moved: tokio::sync::watch::channel(0).0,
             api: OnceLock::default(),
             agents: OnceLock::default(),
-            programs: Arc::default(),
         }
     }
 }
@@ -262,14 +271,37 @@ pub(crate) type AgentPrograms = Arc<
 impl Dispatching {
     /// The person's calls reach `person` from now on.
     pub(crate) fn serve(&self, person: PersonDispatch) {
-        *self.person.write().unwrap_or_else(PoisonError::into_inner) = Some(person);
+        let running = Arc::new(PersonRuns {
+            dispatch: person,
+            by_workspace: Mutex::default(),
+            agents: Arc::default(),
+            programs: Arc::default(),
+        });
+        let previous = self
+            .person
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(running);
+        drop(previous);
         self.moved();
+    }
+
+    fn current(&self) -> Option<Arc<PersonRuns>> {
+        self.person
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Let go of the person's dispatch, as the part that served it ends: it reaches the part's
     /// app broker back, so the broker outlives the part while the dispatch is kept.
     pub(crate) fn forget_person(&self) {
-        *self.person.write().unwrap_or_else(PoisonError::into_inner) = None;
+        let previous = self
+            .person
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        drop(previous);
         self.moved();
     }
 
@@ -393,7 +425,13 @@ impl Dispatching {
         let pid = run.pid();
         let key = (seat, pid, program.exe.display().to_string());
         let runtime = tilo_rt::part().handle();
-        let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
+        let running = self
+            .current()
+            .ok_or("this device's dispatch is not up yet")?;
+        let mut programs = running
+            .programs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let api = if let Some(api) = kept(&mut programs, &key) {
             api
         } else {
@@ -404,7 +442,7 @@ impl Dispatching {
             let image = super::local::image_of(pid).or_else(|| program.image.clone());
             let api = super::api_lane::handed_program(&daemon, seat, &key.2, image)?;
             programs.insert(key.clone(), (run.clone(), Arc::clone(&api)));
-            forget_when_ended(Arc::downgrade(&self.programs), key, run);
+            forget_when_ended(Arc::downgrade(&running.programs), key, run);
             api
         };
         drop(programs);
@@ -522,17 +560,13 @@ fn forget_when_ended(
 struct Actions {
     kept: Arc<Kept>,
     dispatching: Arc<Dispatching>,
-    /// The person's unpressed dispatch in each workspace, for its current enrollment.
-    by_workspace: Arc<Mutex<HashMap<String, Arc<RuntimeActionProvider>>>>,
-    /// The run of each agent the shell named as a caller, in each workspace, admitted once.
-    agents: Arc<AgentRuns>,
 }
 
 /// The runs of the agents the person admitted on their shell, by workspace and agent as the
 /// shell names it ([`PersonDispatch::agent_provider`]).
 type AgentRuns = Mutex<HashMap<String, Arc<dyn ActionProvider + Send + Sync>>>;
 
-impl Actions {
+impl PersonRuns {
     /// A member copy can be enrolled again while the shell stays open. The workspace
     /// closes the old execution then. Discard it before the next request so the
     /// ordinary admission path checks the person and the new enrollment afresh.
@@ -601,13 +635,7 @@ impl ShellActions for Actions {
                 }),
             ));
         }
-        let person = self
-            .dispatching
-            .person
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let Some(person) = person else {
+        let Some(running) = self.dispatching.current() else {
             return Box::pin(std::future::ready(Err(
                 "this device's dispatch is not up yet".to_owned(),
             )));
@@ -620,13 +648,13 @@ impl ShellActions for Actions {
         // A press names a window of its own, which the cached dispatch does not: only a call
         // nobody pressed shares the workspace's one.
         let keep = pressed.is_none();
-        let caller = person.caller(&workspace);
+        let caller = running.dispatch.caller(&workspace);
         let agents = AgentsHere {
-            person: person.clone(),
+            person: running.dispatch.clone(),
             workspace: workspace.clone(),
-            runs: Arc::clone(&self.agents),
+            runs: Arc::clone(&running.agents),
         };
-        if keep && let Some(dispatch) = self.cached(&workspace) {
+        if keep && let Some(dispatch) = running.cached(&workspace) {
             return Box::pin(std::future::ready(Ok((
                 Arc::new(Shell {
                     kept,
@@ -641,7 +669,7 @@ impl ShellActions for Actions {
         // call that arrives as a login enters one. It runs on a thread of its own: this is the
         // one thread every shell's calls are served on, and an admission that waits must not
         // hold up the calls beside it, a launch's among them.
-        let by_workspace = Arc::clone(&self.by_workspace);
+        let person = running.dispatch.clone();
         Box::pin(async move {
             let asked = workspace.clone();
             let admitted =
@@ -651,7 +679,8 @@ impl ShellActions for Actions {
                     .map(Arc::new)
                     .map_err(|error| error.to_string())?;
             if keep {
-                by_workspace
+                running
+                    .by_workspace
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(workspace.clone(), Arc::clone(&admitted));
