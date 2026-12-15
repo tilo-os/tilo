@@ -2840,6 +2840,10 @@ class Walk:
                 deadline)
             x, y, w, h = target["rect"]
             self.session.click_at(x + w / 2, y + h / 2)
+            # The app can publish its controls behind the shell's question.
+            # A following press must wait until the sheet releases input.
+            if wait:
+                self.op_must_not([target["name"]])
         if wait:
             until_value(f"the window of {self.v['id']}", self.window_of, deadline)
             # The app's own process in the session's store, where the launcher
