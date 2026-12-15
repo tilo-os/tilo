@@ -78,7 +78,7 @@ unlock_target_to_greeter dummy-secret result
     def test_interrupted_setup_authenticates_before_resuming_identity_backup(self):
         library = Path(__file__).resolve().parents[1] / 'dev/installer-screen.sh'
         start = SCRIPT.index('unlock_target_to_greeter "$TILO_PASS" 09-')
-        resume = SCRIPT[start:SCRIPT.index('# A fresh identity', start)]
+        resume = SCRIPT[start:SCRIPT.index('complete_first_login 11', start)]
         script = r'''
 set -euo pipefail
 source "$1"
@@ -160,13 +160,12 @@ if wait_screen result ready 1 0; then exit 91; fi
             matches = list(pattern.finditer(SCRIPT))
             self.assertEqual([match.group(1) for match in matches],
                              ['boot-installer', 'boot-target', 'boot-target', 'boot-target'])
-            # Only the installer's boot carries the install proof; only the
-            # first installed boot serves its serial line; the rest name no
-            # further argument.
+            # Only the installer carries the proof. Every installed boot
+            # needs the serial socket for failure diagnostics.
             self.assertEqual(
                 [((match.group(2) or '').strip(), (match.group(3) or '').strip()) for match in matches],
                 [('"${proof_arg[@]}"', '"${proof_arg[@]}"'),
-                 ('--serial-socket', '--serial-socket'), ('', ''), ('', '')])
+                 *[('--serial-socket', '--serial-socket')] * 3])
             blocks = [match.group(0) for match in matches]
             script = ('set -euo pipefail\n' + parser + '\n' + medium_trust + '\n' + proof_selection
                       + '\nvm=fixture\nfixture() { printf "%s|%s|%s|%s\\n" "$1" "$2" "$3" "${4:-}"; }\n'
@@ -188,9 +187,7 @@ if wait_screen result ready 1 0; then exit 91; fi
                         proof_flag = '--install-proof' if signed else ''
                         self.assertEqual(result.stdout.splitlines(),
                             [f'boot-installer|{flag}|{tpm_flag}|{proof_flag}',
-                             f'boot-target|{flag}|{tpm_flag}|--serial-socket',
-                             f'boot-target|{flag}|{tpm_flag}|',
-                             f'boot-target|{flag}|{tpm_flag}|'])
+                             *[f'boot-target|{flag}|{tpm_flag}|--serial-socket'] * 3])
             result = subprocess.run(['bash', '-c', script, 'cycle', '/fixture/medium', '--graphics', 'bad'],
                                     text=True, capture_output=True)
             self.assertEqual(result.returncode, 2)
