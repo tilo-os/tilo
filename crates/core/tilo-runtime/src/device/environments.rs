@@ -140,7 +140,7 @@ impl Paid {
 /// when this host pays for their machines.
 pub struct Environments {
     /// The socket of the runtime that keeps this device's Terminal environments.
-    runtime: PathBuf,
+    runtime: Option<PathBuf>,
     paid: Option<Paid>,
     timing: Timing,
     asking: OnceLock<Asking>,
@@ -209,12 +209,16 @@ impl Environments {
     /// This device's: its runtime, and the machines its environment pays for.
     #[must_use]
     pub fn here() -> Self {
-        Self::new(super::ush_line::socket(), Paid::from_env())
+        Self::with_runtime(None, Paid::from_env())
     }
 
     /// The environments of the runtime at `runtime`, and the machines `paid` pays for.
     #[must_use]
     pub fn new(runtime: PathBuf, paid: Option<Paid>) -> Self {
+        Self::with_runtime(Some(runtime), paid)
+    }
+
+    fn with_runtime(runtime: Option<PathBuf>, paid: Option<Paid>) -> Self {
         Self {
             runtime,
             paid,
@@ -787,10 +791,19 @@ impl Environments {
     /// any.
     fn branch_environments(&self, source: &str, branch: &str) -> Result<bool, String> {
         // No runtime runs here, so no workspace has environments to copy.
-        if !self.runtime.exists() {
+        let endpoint = self
+            .runtime
+            .clone()
+            .map_or_else(super::ush_line::endpoint, super::ush_line::Endpoint::local);
+        if !endpoint
+            .path
+            .try_exists()
+            .map_err(|error| error.to_string())?
+        {
             return Ok(false);
         }
-        let stream = tilo_files::native::socket::connect(&self.runtime)
+        let stream = endpoint
+            .connect()
             .map_err(|error| format!("the Terminal environments: {error}"))?;
         let asked = (|| -> Result<serde_json::Value, String> {
             stream

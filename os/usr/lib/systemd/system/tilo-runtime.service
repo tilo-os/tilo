@@ -23,6 +23,7 @@ Group=tilo
 # The key is this account's own file; the group gives the certificates people
 # give it, and the enrollment paths its person's session shares with it.
 SupplementaryGroups=tilo-identity
+SupplementaryGroups=tilo-shell
 Environment=HOME=/var/lib/tilo/state
 Environment=TILO_RUNTIME_PROFILE=/var/lib/tilo/state
 # Its own runtime directory, never /run/tilo: that one is root's (tmpfiles,

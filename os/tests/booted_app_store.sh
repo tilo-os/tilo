@@ -189,8 +189,13 @@ if on 'test -x /usr/libexec/tilo-ush'; then
 else
   bad "/usr/libexec/tilo-ush is missing — Terminal opens no shell"
 fi
-if on 'test -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tilo/services/ush.sock"'; then
-  ok "the ush service socket is bound for this session"
+if on 'uid=$(id -u)
+    socket=/run/tilo-ush/$uid/ush.sock
+    local_name="${XDG_RUNTIME_DIR:-/run/user/$uid}/tilo/services/ush.sock"
+    test -S "$socket" && test "$socket" -ef "$local_name" &&
+      test "$(stat -c "%u:%G:%a" "$socket")" = "$uid:tilo-shell:660" &&
+      test "$(stat -c "%u:%G:%a" "/run/tilo-ush/$uid")" = "$uid:tilo-shell:2710"'; then
+  ok "the login and device daemon reach one shell listener with no access for other users"
 else
   bad "no ush socket at \$XDG_RUNTIME_DIR/tilo/services/ush.sock; tilo-ush.service says:
 $(on 'systemctl --user status tilo-ush.service 2>&1' | head -8 | sed 's/^/      /')"

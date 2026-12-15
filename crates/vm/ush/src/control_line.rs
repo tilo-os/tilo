@@ -35,15 +35,21 @@ pub struct Answer {
 
 /// The daemon's connection to the shell runtime listening at its socket.
 pub struct ControlLine {
-    socket: PathBuf,
+    open: Box<dyn Fn() -> io::Result<UnixStream> + Send + Sync>,
     held: Mutex<Option<UnixStream>>,
 }
 
 impl ControlLine {
     /// The shell runtime listening at `socket`.
     pub fn at(socket: impl Into<PathBuf>) -> Self {
+        let socket = socket.into();
+        Self::connecting(move || tilo_files::native::socket::connect(&socket))
+    }
+
+    /// Resolve and authenticate the login each time the daemon needs a new connection.
+    pub fn connecting(open: impl Fn() -> io::Result<UnixStream> + Send + Sync + 'static) -> Self {
         Self {
-            socket: socket.into(),
+            open: Box::new(open),
             held: Mutex::new(None),
         }
     }
@@ -99,7 +105,7 @@ impl ControlLine {
     }
 
     fn connect(&self) -> io::Result<UnixStream> {
-        let mut stream = tilo_files::native::socket::connect(&self.socket).map_err(|error| {
+        let mut stream = (self.open)().map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("Tilo's shell runtime is not running here: {error}"),
