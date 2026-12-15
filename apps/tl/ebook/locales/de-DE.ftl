@@ -278,7 +278,7 @@ d-ap57yp5t-path = Pfad
 d-3gvqo77t = Ordner geprüft
     .doc = Liest jeden überwachten Ordner erneut: was die Plattform ausführt, wenn sich einer ändert.
 
-d-mjbtpsjr = Buch entfernen
+d-mjbtpsjr = Buch aus gemeinsamer Bibliothek entfernen
     .doc = Nimmt ein Buch samt seinen Kapiteln und Markierungen aus dem Regal.
     .did = entfernte ein Buch
 
@@ -507,6 +507,16 @@ d-xcsag6do = Bücher auswählen
     .w-changes-to-are-saved-as-you = Änderungen an „{ $name }“ werden sofort gespeichert.
 
 d-yseykhty = Bibliothek
+    .w-select-books = Bücher auswählen
+    .w-selected = { $len } ausgewählt
+    .w-clear-selection = Auswahl aufheben
+    .w-select-all = Alle auswählen
+    .w-choose-books-to-manage-together = Mehrere Bücher gemeinsam verwalten
+    .w-add-to-favorites = Zu Favoriten hinzufügen
+    .w-remove-from-favorites = Aus Favoriten entfernen
+    .w-add-to-collection = Zur Sammlung hinzufügen
+    .w-more-actions = Weitere Aktionen
+    .w-mark-finished = Als gelesen markieren
     .w-library = Bibliothek
     .w-unread = Ungelesen
     .w-no-collections-yet = Noch keine Sammlungen
@@ -552,7 +562,7 @@ d-yseykhty = Bibliothek
     .w-book-details = Buchdetails
     .w-favorite = Favorit
     .w-collections = Sammlungen
-    .w-remove-from-library = Aus der Bibliothek entfernen…
+    .w-remove-from-shared-library = Aus gemeinsamer Bibliothek entfernen…
     .w-save = Speichern
     .w-cancel = Abbrechen
     .w-title = Titel
@@ -565,12 +575,6 @@ d-yseykhty = Bibliothek
     .w-done = Fertig
     .w-new-collection = Neue Sammlung
     .w-add = Hinzufügen
-    .w-remove = „{ $title }“ entfernen?
-    .w-this-removes-the-book-reading-progress = Dadurch werden das Buch, der Lesefortschritt und die Anmerkungen für alle in dieser Bibliothek entfernt. Die Originaldatei bleibt erhalten.
-    .w-remove-2 = Entfernen
-    .w-delete = „{ $name }“ löschen?
-    .w-all-books-stay-in-the-library = Alle Bücher bleiben in der Bibliothek.
-    .w-delete-2 = Löschen
 
 d-cmr5ibgv = Leseeinstellungen
     .w-hide-controls-while-reading = Bedienelemente beim Lesen ausblenden
@@ -954,7 +958,6 @@ d-gn5krovl-name = Name
 
 d-z5xoivcb = Buch zur Sammlung hinzufügen
     .did = Buch zu einer Sammlung hinzugefügt
-    .w-a-collection-needs-a-name = Eine Sammlung braucht einen Namen
 
 d-z5xoivcb-name = Name
 
@@ -979,12 +982,12 @@ d-rye3jtgy = Sammlungszugehörigkeit ändern
 
 d-rye3jtgy-g = Sammlung
 
-d-vg7xy6wb = Sammlung löschen
+d-vg7xy6wb = Sammlung löschen und Bücher behalten
     .did = Sammlung gelöscht
 
 d-4bitqw7j = Neue Sammlung
 
-d-vtptx4ql = Buch zur Sammlung hinzufügen
+d-grkbewmw = Bücher zur Sammlung hinzufügen
 d-ydm5cvo3 = Seiten
     .doc = Seitenzahl des zuletzt gesetzten Kapitels, bei fortlaufendem Text null.
 d-kfdvrrjc-filter-pages = Seiten
@@ -1020,3 +1023,44 @@ d-qtxdkyda = Seitenpalette auswählen
 d-qtxdkyda-names = Namen
 
 d-qtxdkyda-index = Index
+
+
+d-d7ddyfte = Favoriten ändern
+    .doc = Ändert die ausgewählten Bücher gemeinsam.
+    .did = Favoriten geändert
+
+d-d7ddyfte-books = Bücher
+
+d-d7ddyfte-favorite = Favorit
+
+d-ciucnem3 = Bücher als gelesen markieren
+    .did = Bücher als gelesen markiert
+
+d-ciucnem3-books = Bücher
+
+d-idcvahwd = Bücher als ungelesen markieren
+    .did = Bücher als ungelesen markiert
+
+d-idcvahwd-books = Bücher
+
+d-v7yxwkhx = Sammlung bearbeiten
+    .did = Sammlung geändert
+
+d-v7yxwkhx-books = Bücher
+
+d-v7yxwkhx-g = Sammlung
+
+d-v7yxwkhx-included = Enthalten
+
+d-ch3r7u6k = Bücher zur Sammlung hinzufügen
+    .did = Bücher zur Sammlung hinzugefügt
+    .w-a-collection-needs-a-name = Eine Sammlung braucht einen Namen
+
+d-ch3r7u6k-books = Bücher
+
+d-ch3r7u6k-name = Name
+
+d-x7v35g5k = Bücher aus gemeinsamer Bibliothek entfernen
+    .did = Bücher entfernt
+
+d-x7v35g5k-books = Bücher

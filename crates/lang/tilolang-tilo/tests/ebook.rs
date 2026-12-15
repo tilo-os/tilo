@@ -1310,6 +1310,96 @@ action open_window(resource: host.Resource) {
             assert_eq!(titles, ["The Tide Glass"], "the shelf shows its book");
         }
 
+        phase choosing_books_changes_only_the_selection_and_confirms_shared_removal;
+        {
+            let books = Books::new();
+            let first = books.open();
+            // The same edition with an archive comment has a different content address.
+            let mut other = tideglass();
+            assert_eq!(other.pop(), Some(0));
+            assert_eq!(other.pop(), Some(0));
+            other.extend_from_slice(b"\x01\x00B");
+            let second = returned_ref(books.call("open_book", books.args("open_book", &[
+                ("lib", Value::resource(&books.lib)),
+                ("file", Value::file(books.device.files.keeping("Second.epub", "application/epub+zip", &other))),
+            ])));
+            assert_ne!(first, second);
+            let mut window = books.window("library", vec![Value::resource(&books.lib)]);
+            let act = |window: &mut ViewInstance, kind: &str, label: &str, event: &str| {
+                let key = of_kind(window.tree(), kind).into_iter()
+                    .find(|node| text_prop(node, "label") == label)
+                    .unwrap_or_else(|| panic!("missing {kind} {label}")).key.clone();
+                window.fire(&key, event).unwrap();
+                window.poll_patches().unwrap();
+            };
+            let press = |w: &mut ViewInstance, label: &str| act(w, "ui.Button", label, "press");
+            assert_eq!(books.opened_books().len(), 2, "both editions remain on the shelf");
+            press(&mut window, "Select books");
+            let card = of_kind(window.tree(), "ui.MediaCard")[0].key.clone();
+            window.fire(&card, "activate").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(flag_prop(of_kind(window.tree(), "ui.MediaCard")[0], "selected"), Some(true));
+            press(&mut window, "Select all");
+            assert!(of_kind(window.tree(), "ui.MediaCard").iter().all(|c| flag_prop(c, "selected") == Some(true)));
+            assert_eq!(text_prop(of_kind(window.tree(), "ui.NavShell")[0], "title"), "2 selected");
+            press(&mut window, "Add to favorites");
+            let select = |window: &mut ViewInstance, place: &str| {
+                let key = of_kind(window.tree(), "ui.NavList")[0].key.clone();
+                window.fire_with(&key, "select", Some(&Value::text(place))).unwrap();
+                window.poll_patches().unwrap();
+            };
+            select(&mut window, "favorites");
+            assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 2, "both editions are favorites");
+            press(&mut window, "Select books");
+            press(&mut window, "Select all");
+            press(&mut window, "Add to collection");
+            let field = of_kind(window.tree(), "ui.TextInput")[0].key.clone();
+            window.edit(&field, &Value::text("Editions")).unwrap();
+            window.poll_patches().unwrap();
+            press(&mut window, "Add");
+            let place = of_kind(window.tree(), "ui.NavItem").into_iter()
+                .find(|row| text_prop(row, "label") == "Editions").unwrap();
+            let id = text_prop(place, "key");
+            select(&mut window, &id);
+            assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 2, "one new collection holds both");
+            press(&mut window, "Select books");
+            let grid = of_kind(window.tree(), "ui.MediaGrid")[0].key.clone();
+            window.fire_with(&grid, "select", Some(&Value::List(vec![Value::resource(&second)]))).unwrap();
+            window.poll_patches().unwrap();
+            act(&mut window, "ui.MenuItem", "Mark finished", "choose");
+            select(&mut window, "finished");
+            assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 1);
+            press(&mut window, "Select books");
+            press(&mut window, "Select all");
+            // Let the system ask exactly once. A declined request leaves both
+            // the stored books and the selection intact.
+            let dispatch = Dispatch::new();
+            books.rt.set_foreign_invoker(dispatch.clone());
+            for approve in [false, true] {
+                let key = of_kind(window.tree(), "ui.MenuItem").into_iter()
+                    .find(|node| text_prop(node, "label") == "Remove from shared library…")
+                    .unwrap().key.clone();
+                let InvokeOutcome::Asked(call) = window.fire(&key, "choose").unwrap() else {
+                    panic!("removing books waits for the system confirmation");
+                };
+                assert!(of_kind(window.tree(), "ui.ModalDialog").is_empty());
+                let shelf = books.rt.project(&books.rt.read(&books.lib, "books").unwrap());
+                assert_eq!(shelf["count"], 2, "until approved, both books stay");
+                if approve {
+                    let (action, args) = dispatch.asked();
+                    assert_eq!(action, books.app.action("remove_books"));
+                    let result = books.rt.invoke_approved_through(&me(), None, (action, args), None).unwrap();
+                    assert!(matches!(result, InvokeOutcome::Done(_)), "{result:?}");
+                }
+                books.rt.call_ended(&call, approve);
+                window.poll_patches().unwrap();
+            }
+            assert_eq!(dispatch.len(), 2, "one confirmation for each press");
+            let shelf = books.rt.project(&books.rt.read(&books.lib, "books").unwrap());
+            assert_eq!(shelf["count"], 1);
+            assert_eq!(shelf["items"][0]["id"], first.id_string());
+        }
+
         phase a_reader_can_fill_an_empty_collection_and_return_to_their_filtered_shelf;
         {
             let books = Books::new();

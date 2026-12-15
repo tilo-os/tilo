@@ -535,6 +535,31 @@
         {"wait_for": {"shown": "The Tide Glass"}},
         {"must_not": ["No favorites yet"]}
       ]
+    },
+    {
+      "id": "select-books",
+      "said": "Select a cover without opening its book",
+      "ops": [
+        {"press": "More actions"},
+        {"wait_for": "Select books"},
+        {"press": "Select books"},
+        {"wait_for": "Select all"},
+        {"click": "The Tide Glass"},
+        {"wait_for": "Remove from favorites"},
+        {"wait_for": "Add to collection"}
+      ]
+    },
+    {
+      "id": "clear-books",
+      "said": "Clear the selection and go back without changing any favorites",
+      "ops": [
+        {"press": "Clear selection"},
+        {"wait_for": "Select all"},
+        {"must_not": ["Remove from favorites"]},
+        {"press": "Back"},
+        {"wait_for": {"shown": "The Tide Glass"}},
+        {"must_not": ["No favorites yet"]}
+      ]
     }
   ]
 }
