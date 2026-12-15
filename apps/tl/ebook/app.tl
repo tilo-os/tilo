@@ -240,6 +240,16 @@ action file_books(books: List<Book>, g: BookCollection, included: Bool) (
     }
 }
 
+/// Save a single change to a shared collection. Untouched books may have
+/// moved into or out of it while the picker was open.
+action revise_collection(g: BookCollection, added: List<Book>, removed: List<Book>) (
+    did: "changed a collection",
+) {
+    require not added.is_empty() or not removed.is_empty() "Choose books to add or remove"
+    file_books(added, g, true)
+    file_books(removed, g, false)
+}
+
 action collect_books(books: List<Book>, name: Text) (did: "collected books") {
     require name.trim() != "" "A collection needs a name"
     let lib = root Library
@@ -1739,42 +1749,27 @@ view collection_picker(lib: Library, books: List<Book>, filing: State<List<Text>
     }
 }
 
-/// A collection is edited in place. Rows keep their positions as membership changes.
-view choose_books(lib: Library, g: BookCollection) {
-    stack(fill, gap: .related, padding: .group) {
-        text("Choose books", role: .title)
-        text("Changes to “{g.name}” are saved as you go.", secondary: true)
-        ui.VirtualList(name: g.name, fill) {
-            for b in lib.books.sort_by(.title) {
-                let included = b.groups.any(id -> id == g.id)
-                ui.ListItem(value: b.id) {
-                    ui.ListRow(
-                        title: b.title,
-                        secondary: author_of(b),
-                        picture: b.cover,
-                        aspect: .portrait,
-                        choice: included,
-                    ) {
-                        on activate: set_membership(b, g, not included)
-                    }
-                }
-            }
-        }
-    }
-}
-
 template view manage_books(
     books: List<Book>,
     chosen: List<Book>,
     group: Option<BookCollection>,
     listed: Bool,
     large_covers: Bool,
+    choosing: Bool,
+    members: List<Text>,
+    initial: State<List<Text>>,
     picked: State<List<Text>>,
     showing: State<Int>,
     filing: State<List<Text>>,
 ) {
-    let add = chosen.any(b -> not b.favorites.any(w -> w == invoker))
+    let marked = if choosing { chosen.map(b -> b.id) } else { picked }
+    let add = not choosing and chosen.any(b -> not b.favorites.any(w -> w == invoker))
     stack(fill, gap: .related, padding: .group) {
+        if choosing {
+            if let g = group {
+                text(g.name, role: .heading)
+            }
+        }
         if listed {
             ui.VirtualList(name: "Books", fill) {
                 for b in books {
@@ -1784,9 +1779,10 @@ template view manage_books(
                             secondary: author_of(b),
                             picture: b.cover,
                             aspect: .portrait,
-                            choice: picked.contains(b.id),
+                            choice: marked.contains(b.id),
                         ) {
-                            on activate: set(picked, toggle_pick(picked, b.id))
+                            on activate: set(picked, toggle_pick(marked, b.id))
+                                .then(set(initial, members))
                         }
                     }
                 }
@@ -1794,6 +1790,7 @@ template view manage_books(
         } else {
             ui.MediaGrid(size: if large_covers { .regular } else { .small }, fill) {
                 on select(items: List<Book>): set(picked, items.map(b -> b.id))
+                    .then(set(initial, members))
                 for b in books {
                     ui.MediaCard(
                         item: b,
@@ -1802,16 +1799,39 @@ template view manage_books(
                         meta: [author_of(b), progress_of(b, invoker)],
                         progress: shelf_progress(b, invoker),
                         aspect: .portrait,
-                        selected: picked.contains(b.id),
+                        selected: marked.contains(b.id),
                     ) {
-                        on activate: set(picked, toggle_pick(picked, b.id))
+                        on activate: set(picked, toggle_pick(marked, b.id))
+                            .then(set(initial, members))
                     }
                 }
             }
         }
         row(align: .center, gap: .related) {
             spacer()
-            if chosen.is_empty() {
+            if choosing {
+                if let g = group {
+                    let added = chosen.filter(b -> not members.contains(b.id))
+                    let removed = books.filter(
+                        b -> members.contains(b.id) and not marked.contains(b.id),
+                    )
+                    if added.is_empty() and removed.is_empty() {
+                        ui.Button("Done", icon: .check, role: .primary) {
+                            on press: set(showing, 0).then(set(picked, [])).then(set(initial, []))
+                        }
+                    } else {
+                        ui.Button("Cancel", role: .plain) {
+                            on press: set(showing, 0).then(set(picked, [])).then(set(initial, []))
+                        }
+                        ui.Button("Save", icon: .check, role: .primary, key: "Ctrl+S") {
+                            on press: revise_collection(g, added, removed)
+                                .then(set(showing, 0))
+                                .then(set(picked, []))
+                                .then(set(initial, []))
+                        }
+                    }
+                }
+            } else if chosen.is_empty() {
                 text("Choose books to manage together", secondary: true)
             } else {
                 ui.Button(
@@ -1857,6 +1877,7 @@ view library(lib: Library) {
     state listed: Bool = false
     state large_covers: Bool = false
     state picked: List<Text> = []
+    state initial: List<Text> = []
     state scope: Text = ""
     state renaming: Option<BookCollection> = .none
     state editing: Option<Book> = .none
@@ -1885,7 +1906,8 @@ view library(lib: Library) {
     } else if active_scope == "reading" {
         "Reading"
     } else if active_scope == "finished" { "Finished" } else { "All books" }
-    let books = shelf(lib, invoker, active_scope)
+    let choosing = showing == 3 and group != .none
+    let books = if choosing { lib.books.sort_by(.title) } else { shelf(lib, invoker, active_scope) }
     let resume = if active_scope == "" and books.len() > 1 {
         books
             .filter(
@@ -1897,13 +1919,25 @@ view library(lib: Library) {
     let places = not lib.books.is_empty() or not lib.collections.is_empty()
     let destination = if active_scope == "" { "all" } else { active_scope }
     let target = group?.id ?? ""
-    let choosing = showing == 3 and group != .none
     let selecting = showing == 4 and not books.is_empty() and scope == active_scope
-    let chosen = if selecting { books.filter(b -> picked.contains(b.id)) } else { [] }
+    // Only the difference between the last gesture and its baseline is
+    // ours. Keep following live membership for every untouched book.
+    let members = if choosing {
+        books.filter(b -> b.groups.any(id -> id == target)).map(b -> b.id)
+    } else { [] }
+    let chosen = if choosing {
+        books.filter(
+            b -> if initial.contains(b.id) == picked.contains(b.id) {
+                members.contains(b.id)
+            } else { picked.contains(b.id) },
+        )
+    } else if selecting { books.filter(b -> picked.contains(b.id)) } else { [] }
     let on_shelf = showing != 1 and showing != 2 and not choosing and not selecting
     ui.NavShell(
         content_kind: .grid,
-        title: if selecting {
+        title: if choosing {
+            if chosen.is_empty() { "Choose books" } else { "{chosen.len()} selected" }
+        } else if selecting {
             if chosen.is_empty() { "Select books" } else { "{chosen.len()} selected" }
         } else if group != .none or not places or showing == 1 or showing == 2 {
             "Books"
@@ -1914,7 +1948,7 @@ view library(lib: Library) {
         content_key: "{showing}/{active_scope}/{listed}",
         can_go_back: not on_shelf,
     ) {
-        on back: set(showing, 0).then(set(picked, [])).then(set(filing, []))
+        on back: set(showing, 0).then(set(picked, [])).then(set(initial, [])).then(set(filing, []))
         on drop(files: List<File>): import_books(lib, target, false, files)
         sidebar: {
             if places and (on_shelf or selecting and space.width >= 42.0) {
@@ -1945,17 +1979,24 @@ view library(lib: Library) {
             }
         }
         actions: {
-            if selecting {
+            if selecting or choosing {
                 ui.Button(
                     if chosen.len() == books.len() { "Clear selection" } else { "Select all" },
                     role: .plain,
                 ) {
-                    on press: if chosen.len() == books.len() {
-                        set(picked, [])
-                    } else { set(picked, books.map(b -> b.id)) }
+                    on press: set(
+                            picked,
+                            if chosen.len() == books.len() { [] } else { books.map(b -> b.id) },
+                        )
+                        .then(set(initial, members))
                 }
             }
             if on_shelf {
+                if group != .none and not books.is_empty() {
+                    ui.Button("Choose books", icon: .book_open, role: .plain) {
+                        on press: set(initial, []).then(set(picked, [])).then(set(showing, 3))
+                    }
+                }
                 ui.Button(
                     if group != .none { "Import into collection" } else { "Add books" },
                     icon: .file_plus,
@@ -2003,7 +2044,7 @@ view library(lib: Library) {
                     }
                 }
             }
-            if selecting or on_shelf and not lib.books.is_empty() {
+            if selecting or choosing or on_shelf and not lib.books.is_empty() {
                 ui.Button(
                     if listed { "Show covers" } else { "Show list" },
                     icon: if listed { .layout_grid } else { .list },
@@ -2032,12 +2073,20 @@ view library(lib: Library) {
                 library_settings(lib)
             } else if showing == 2 {
                 found_books(lib, lib.found)
-            } else if selecting {
-                manage_books(books, chosen, group, listed, large_covers, picked, showing, filing)
-            } else if choosing {
-                if let g = group {
-                    choose_books(lib, g)
-                }
+            } else if selecting or choosing {
+                manage_books(
+                    books,
+                    chosen,
+                    group,
+                    listed,
+                    large_covers,
+                    choosing,
+                    members,
+                    initial,
+                    picked,
+                    showing,
+                    filing,
+                )
             } else if lib.books.is_empty() and group == .none {
                 ui.EmptyState(
                     "No books yet",
@@ -2063,12 +2112,6 @@ view library(lib: Library) {
                                 icon_only: true,
                                 role: .plain,
                             ) {
-                                if not lib.books.is_empty() {
-                                    ui.MenuItem("Choose books", icon: .book_open) {
-                                        on choose: set(showing, 3)
-                                    }
-                                    ui.MenuSeparator()
-                                }
                                 collection_commands(g, renaming, draft)
                             }
                         }
@@ -2149,7 +2192,9 @@ view library(lib: Library) {
                                     import_books(lib, target, true),
                                     accept: ["application/epub+zip", ".epub"],
                                 )
-                            } else { set(showing, 3) }
+                            } else {
+                                set(initial, []).then(set(picked, [])).then(set(showing, 3))
+                            }
                         }
                     } else if books.is_empty() {
                         ui.EmptyState(

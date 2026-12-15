@@ -1805,19 +1805,65 @@ action open_window(resource: host.Resource) {
             let id = text_prop(folder, "key");
             select(&mut window, &id);
             assert_eq!(cards(&window), 0);
-            let empty = of_kind(window.tree(), "ui.EmptyState")[0].key.clone();
-            window.fire_with(&empty, "act", None).unwrap();
+            let press = |w: &mut ViewInstance, label: &str| {
+                let key = of_kind(w.tree(), "ui.Button").into_iter()
+                    .find(|button| text_prop(button, "label") == label)
+                    .unwrap_or_else(|| panic!("missing {label}")).key.clone();
+                w.fire(&key, "press").unwrap();
+                w.poll_patches().unwrap();
+            };
+            let choose = |w: &mut ViewInstance| {
+                let empty = of_kind(w.tree(), "ui.EmptyState")[0].key.clone();
+                w.fire_with(&empty, "act", None).unwrap();
+                w.poll_patches().unwrap();
+            };
+            choose(&mut window);
+            let card = of_kind(window.tree(), "ui.MediaCard")[0];
+            assert_eq!(flag_prop(card, "selected"), Some(false));
+            let key = card.key.clone();
+            window.fire(&key, "activate").unwrap();
             window.poll_patches().unwrap();
+            press(&mut window, "Show list");
+            assert_eq!(flag_prop(of_kind(window.tree(), "ui.ListRow")[0], "choice"), Some(true));
+            let shell = of_kind(window.tree(), "ui.NavShell")[0].key.clone();
+            window.fire_with(&shell, "back", None).unwrap();
+            window.poll_patches().unwrap();
+            assert!(!of_kind(window.tree(), "ui.EmptyState").is_empty(), "Back discards the draft");
+
+            choose(&mut window);
             let choice = of_kind(window.tree(), "ui.ListRow")[0];
             assert_eq!(flag_prop(choice, "choice"), Some(false));
             let key = choice.key.clone();
             window.fire(&key, "activate").unwrap();
             window.poll_patches().unwrap();
-            assert_eq!(flag_prop(of_kind(window.tree(), "ui.ListRow")[0], "choice"), Some(true));
-            let shell = of_kind(window.tree(), "ui.NavShell")[0].key.clone();
-            window.fire_with(&shell, "back", None).unwrap();
-            window.poll_patches().unwrap();
+            press(&mut window, "Save");
+            press(&mut window, "Show covers");
             assert_eq!(cards(&window), 1);
+            press(&mut window, "Choose books");
+            assert_eq!(flag_prop(of_kind(window.tree(), "ui.MediaCard")[0], "selected"), Some(true));
+            press(&mut window, "Clear selection");
+            press(&mut window, "Cancel");
+            assert_eq!(cards(&window), 1, "Cancel keeps the saved selection");
+
+            press(&mut window, "Choose books");
+            press(&mut window, "Clear selection");
+            // Another window adds a book while this one removes the first.
+            let salt = returned_ref(books.call("open_book", books.args("open_book", &[
+                ("lib", Value::resource(&books.lib)),
+                ("file", Value::file(books.device.files.keeping("Salt.epub", "application/epub+zip", &saltroad()))),
+            ])));
+            books.call("collect_book", books.args("collect_book", &[
+                ("b", Value::resource(&salt)), ("name", Value::text("Winter reading")),
+            ]));
+            window.poll_patches().unwrap();
+            let selected: Vec<_> = of_kind(window.tree(), "ui.MediaCard").into_iter()
+                .filter(|card| flag_prop(card, "selected") == Some(true))
+                .map(|card| text_prop(card, "title")).collect();
+            assert_eq!(selected, [books.said(&salt, "title")], "untouched books follow other editors");
+            press(&mut window, "Save");
+            let remaining = of_kind(window.tree(), "ui.MediaCard");
+            assert_eq!(remaining.len(), 1);
+            assert_eq!(text_prop(remaining[0], "title"), books.said(&salt, "title"));
             books.call("rename_collection", books.args("rename_collection", &[
                 ("g", Value::resource(&group)), ("name", Value::text("Winter favourites")),
             ]));
@@ -1826,7 +1872,9 @@ action open_window(resource: host.Resource) {
             books.call("delete_collection", books.args("delete_collection", &[("g", Value::resource(&group))]));
             window.poll_patches().unwrap();
             assert_eq!(text_prop(of_kind(window.tree(), "ui.NavShell")[0], "title"), "All books");
-            assert_eq!(books.opened_books(), [book]);
+            let library = books.opened_books();
+            assert_eq!(library.len(), 2);
+            assert!(library.contains(&book) && library.contains(&salt));
         }
 
         phase a_finished_book_leaves_a_shelf_that_hides_finished_books;

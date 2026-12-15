@@ -674,6 +674,45 @@
         {"wait_for": {"shown": "The Tide Glass"}},
         {"must_not": ["No favorites yet"]}
       ]
+    },
+    {
+      "id": "review-collection",
+      "said": "Review collection membership in both views and cancel without removing a book",
+      "ops": [
+        {"press": "Winter reading"},
+        {"wait_for": "Choose books"},
+        {"press": "Choose books"},
+        {"wait_for": "Clear selection"},
+        {"press": "Clear selection"},
+        {"wait_for": "Select all"},
+        {"press": "Show list"},
+        {"wait_for": "Show covers"},
+        {"press": "Cancel"},
+        {"wait_for": "Choose books"},
+        {"wait_for": {"shown": "The Tide Glass"}},
+        {"must_not": ["This collection is empty"]}
+      ]
+    },
+    {
+      "id": "change-collection",
+      "said": "Remove a book from the collection and add it back from the library",
+      "ops": [
+        {"press": "Choose books"},
+        {"wait_for": "Clear selection"},
+        {"press": "Clear selection"},
+        {"press": "Save"},
+        {"wait_for": {"shown": "This collection is empty"}},
+        {"press": "Choose books"},
+        {"wait_for": "Select all"},
+        {"press": "Select all"},
+        {"wait_for": "Clear selection"},
+        {"press": "Show covers"},
+        {"wait_for": "Show list"},
+        {"press": "Save"},
+        {"wait_for": "Collection options"},
+        {"wait_for": {"shown": "The Tide Glass"}},
+        {"must_not": ["This collection is empty", "Cancel"]}
+      ]
     }
   ]
 }

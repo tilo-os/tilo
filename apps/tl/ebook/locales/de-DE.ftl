@@ -548,11 +548,19 @@ d-vwfvgnvc = Farbschema anlegen~present
 
 d-f2pjguwz = Farbschema löschen~present
 
-d-xcsag6do = Bücher auswählen
-    .w-choose-books = Bücher auswählen
-    .w-changes-to-are-saved-as-you = Änderungen an „{ $name }“ werden sofort gespeichert.
+d-yjz4l5l7 = Sammlung bearbeiten
+    .doc = Ändere die Buchauswahl einer geteilten Sammlung in einem Schritt.
+    .did = Sammlung geändert
+    .w-choose-books-to-add-or-remove = Wähle Bücher zum Hinzufügen oder Entfernen aus.
+
+d-yjz4l5l7-added = Hinzugefügt
+
+d-yjz4l5l7-removed = Entfernt
+
+d-m72wwvkp = Sammlung bearbeiten~present
 
 d-yseykhty = Bibliothek
+    .w-done = Fertig
     .w-select-books = Bücher auswählen
     .w-selected = { $len } ausgewählt
     .w-clear-selection = Auswahl aufheben
