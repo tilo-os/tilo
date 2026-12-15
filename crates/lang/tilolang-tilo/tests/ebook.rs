@@ -1611,11 +1611,46 @@ action open_window(resource: host.Resource) {
             assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 2, "both editions are favorites");
             press(&mut window, "Select books");
             press(&mut window, "Select all");
-            press(&mut window, "Add to collection");
-            let field = of_kind(window.tree(), "ui.TextInput")[0].key.clone();
-            window.edit(&field, &Value::text("Editions")).unwrap();
+            books.call("collect_book", books.args("collect_book", &[
+                ("b", Value::resource(&first)), ("name", Value::text("Winter")),
+            ]));
             window.poll_patches().unwrap();
-            press(&mut window, "Add");
+            let close = |window: &mut ViewInstance, event: &str| {
+                let key = of_kind(window.tree(), "ui.ModalDialog")[0].key.clone();
+                window.fire(&key, event).unwrap();
+                window.poll_patches().unwrap();
+            };
+            let choose_winter = |window: &mut ViewInstance, mixed, checked| {
+                let dialog = of_kind(window.tree(), "ui.ModalDialog")[0];
+                let winter = of_kind(dialog, "ui.ListRow").into_iter()
+                    .find(|row| text_prop(row, "title") == "Winter").unwrap();
+                assert_eq!(flag_prop(winter, "mixed"), Some(mixed));
+                assert_eq!(flag_prop(winter, "choice"), Some(checked));
+                let key = winter.key.clone();
+                window.fire(&key, "activate").unwrap();
+                window.poll_patches().unwrap();
+            };
+            press(&mut window, "Add to collection");
+            choose_winter(&mut window, true, false);
+            choose_winter(&mut window, false, true);
+            choose_winter(&mut window, false, false);
+            choose_winter(&mut window, true, false);
+            close(&mut window, "act_secondary");
+            press(&mut window, "Add to collection");
+            choose_winter(&mut window, true, false);
+            press(&mut window, "New collection");
+            let field = of_kind(window.tree(), "ui.TextInput")[0].key.clone();
+            for (name, enabled) in [(" winter ", false), ("Editions", true)] {
+                window.edit(&field, &Value::text(name)).unwrap();
+                window.poll_patches().unwrap();
+                assert_eq!(flag_prop(of_kind(window.tree(), "ui.ModalDialog")[0], "primary_enabled"), Some(enabled));
+            }
+            close(&mut window, "act_primary");
+            let winter = of_kind(window.tree(), "ui.NavItem").into_iter()
+                .find(|row| text_prop(row, "label") == "Winter").unwrap();
+            let winter_id = text_prop(winter, "key");
+            select(&mut window, &winter_id);
+            assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 2);
             let place = of_kind(window.tree(), "ui.NavItem").into_iter()
                 .find(|row| text_prop(row, "label") == "Editions").unwrap();
             let id = text_prop(place, "key");

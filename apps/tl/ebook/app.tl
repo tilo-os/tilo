@@ -260,6 +260,26 @@ fn toggle_pick(ids: List<Text>, id: Text) -> List<Text> {
     if ids.contains(id) { ids.filter(x -> x != id) } else { [ids, [id]].flat_map(x -> x) }
 }
 
+/// Apply just the choices the reader changed, leaving other collections alone.
+action organize_books(
+    books: List<Book>,
+    added: List<BookCollection>,
+    removed: List<BookCollection>,
+    name: Text,
+) (did: "organized books") {
+    require not books.is_empty() "These books are no longer in the library"
+    if name.trim() != "" {
+        let created = new_collection(library, name)
+        file_books(books, created, true)
+    }
+    for g in added {
+        file_books(books, g, true)
+    }
+    for g in removed {
+        file_books(books, g, false)
+    }
+}
+
 /// Make a shared collection before choosing its books.
 action new_collection(lib: Library, name: Text) -> BookCollection (
     icon: .folder_plus,
@@ -1511,7 +1531,7 @@ template view shelf_commands(
     edit_author: State<Text>,
     edit_subject: State<Text>,
     edit_language: State<Text>,
-    filing: State<Option<Book>>,
+    filing: State<List<Text>>,
 ) {
     ui.MenuItem("Read", icon: .book_open) {
         on choose: open(b)
@@ -1537,7 +1557,7 @@ template view shelf_commands(
         }
     }
     ui.MenuItem("Collections…", icon: .folder_open) {
-        on choose: set(filing, b)
+        on choose: set(filing, [b.id])
     }
     if let g = group {
         ui.MenuItem("Remove from collection", icon: .minus) {
@@ -1560,6 +1580,104 @@ template view collection_commands(
     }
     ui.MenuItem("Delete collection…", icon: .trash_2, destructive: true) {
         on choose: delete_collection(g)
+    }
+}
+
+/// A partial choice cycles through all, none and the original selection.
+view collection_picker(
+    lib: Library,
+    books: List<Book>,
+    filing: State<List<Text>>,
+    showing: State<Int>,
+) {
+    state creating: Bool = false
+    state name: Text = ""
+    state include: List<Text> = []
+    state exclude: List<Text> = []
+    let added = lib.collections.filter(g -> include.contains(g.id))
+    let removed = lib.collections.filter(g -> exclude.contains(g.id))
+    let taken = name_taken(lib, "", name)
+    let changed = name.trim() != "" or not added.is_empty() or not removed.is_empty()
+    ui.ModalDialog(
+        title: "Collections",
+        open: true,
+        primary: "Save",
+        primary_enabled: changed and not taken and not books.is_empty(),
+        secondary: "Cancel",
+    ) {
+        stack(gap: .related) {
+            if books.is_empty() {
+                text("These books are no longer in the library", secondary: true)
+            } else {
+                if books.len() == 1 {
+                    if let b = books.first() {
+                        ui.ListRow(
+                            title: b.title,
+                            secondary: author_of(b),
+                            picture: b.cover,
+                            aspect: .portrait,
+                        )
+                    }
+                } else {
+                    text("{books.len()} selected", role: .heading)
+                }
+                if creating or lib.collections.is_empty() or name != "" {
+                    ui.TextInput(bind: name, placeholder: "New collection", autofocus: true)
+                } else {
+                    ui.Button("New collection", icon: .folder_plus, role: .plain) {
+                        on press: set(creating, true)
+                    }
+                }
+                if taken {
+                    text("A collection with this name already exists", role: .caption)
+                }
+                for g in lib.collections.sort_by(.name) {
+                    let count = books.filter(b -> b.groups.any(id -> id == g.id)).len()
+                    let some = count > 0 and count < books.len()
+                    let adding = include.contains(g.id)
+                    let removing = exclude.contains(g.id)
+                    let mixed = some and not adding and not removing
+                    let all = adding or not removing and count == books.len()
+                    let total = if adding { books.len() } else if removing { 0 } else { count }
+                    ui.ListRow(
+                        title: g.name,
+                        wrap_title: true,
+                        icon: .folder,
+                        secondary: if books.len() > 1 {
+                            "{total} of {books.len()} selected books"
+                        } else { "" },
+                        choice: all,
+                        mixed: mixed,
+                    ) {
+                        on activate: if adding and some {
+                            set(include, toggle_pick(include, g.id))
+                                .then(
+                                    set(exclude, toggle_pick(exclude, g.id)),
+                                )
+                        } else if removing or all and not adding {
+                            set(exclude, toggle_pick(exclude, g.id))
+                        } else { set(include, toggle_pick(include, g.id)) }
+                    }
+                }
+            }
+        }
+        on act_primary: organize_books(books, added, removed, name)
+            .then(set(name, ""))
+            .then(set(creating, false))
+            .then(set(include, []))
+            .then(set(exclude, []))
+            .then(set(filing, []))
+            .then(set(showing, 0))
+        on act_secondary: set(name, "")
+            .then(set(creating, false))
+            .then(set(include, []))
+            .then(set(exclude, []))
+            .then(set(filing, []))
+        on dismiss: set(name, "")
+            .then(set(creating, false))
+            .then(set(include, []))
+            .then(set(exclude, []))
+            .then(set(filing, []))
     }
 }
 
@@ -1594,8 +1712,7 @@ template view manage_books(
     listed: Bool,
     picked: State<List<Text>>,
     showing: State<Int>,
-    filing_many: State<Bool>,
-    draft: State<Text>,
+    filing: State<List<Text>>,
 ) {
     let add = chosen.any(b -> not b.favorites.any(w -> w == invoker))
     stack(fill, gap: .related, padding: .group) {
@@ -1647,7 +1764,7 @@ template view manage_books(
                     on press: favorite_books(chosen, add).then(set(showing, 0))
                 }
                 ui.Button("Add to collection", icon: .folder, icon_only: space.width < 42.0) {
-                    on press: set(draft, "").then(set(filing_many, true))
+                    on press: set(filing, chosen.map(b -> b.id))
                 }
                 ui.MenuButton("More actions", icon: .ellipsis, icon_only: true) {
                     ui.MenuItem("Mark finished", icon: .circle_check) {
@@ -1680,7 +1797,6 @@ view library(lib: Library) {
     state showing: Int = 0
     state listed: Bool = false
     state picked: List<Text> = []
-    state filing_many: Bool = false
     state scope: Text = ""
     state renaming: Option<BookCollection> = .none
     state editing: Option<Book> = .none
@@ -1689,7 +1805,7 @@ view library(lib: Library) {
     state edit_author: Text = ""
     state edit_subject: Text = ""
     state edit_language: Text = ""
-    state filing: Option<Book> = .none
+    state filing: List<Text> = []
     state draft: Text = ""
     on show(b: Book): open(b)
     on show(g: BookCollection): set(scope, g.id).then(set(showing, 0))
@@ -1737,7 +1853,7 @@ view library(lib: Library) {
         content_key: "{showing}/{active_scope}/{listed}",
         can_go_back: not on_shelf,
     ) {
-        on back: set(showing, 0).then(set(picked, [])).then(set(filing_many, false))
+        on back: set(showing, 0).then(set(picked, [])).then(set(filing, []))
         on drop(files: List<File>): drop_books(lib, files)
         sidebar: {
             if places and (on_shelf or selecting and space.width >= 42.0) {
@@ -1824,9 +1940,7 @@ view library(lib: Library) {
             if on_shelf {
                 if not books.is_empty() {
                     ui.Button("Select books", icon: .circle_check, in_menu: true) {
-                        on press: set(picked, [])
-                            .then(set(filing_many, false))
-                            .then(set(showing, 4))
+                        on press: set(picked, []).then(set(filing, [])).then(set(showing, 4))
                     }
                 }
                 ui.Button("Find books online", icon: .search, in_menu: true) {
@@ -1843,7 +1957,7 @@ view library(lib: Library) {
             } else if showing == 2 {
                 found_books(lib, lib.found)
             } else if selecting {
-                manage_books(books, chosen, group, listed, picked, showing, filing_many, draft)
+                manage_books(books, chosen, group, listed, picked, showing, filing)
             } else if choosing {
                 if let g = group {
                     choose_books(lib, g)
@@ -2024,56 +2138,12 @@ view library(lib: Library) {
             }
         }
     }
-    if selecting and not chosen.is_empty() and filing_many {
-        ui.ModalDialog(title: "Add to collection", open: true, secondary: "Cancel") {
-            body: {
-                stack(gap: .related) {
-                    row(align: .center, gap: .related) {
-                        ui.TextInput(bind: draft, placeholder: "New collection", fill)
-                        ui.Button("Add", icon: .plus) {
-                            on press: collect_books(chosen, draft)
-                                .then(set(draft, ""))
-                                .then(set(filing_many, false))
-                                .then(set(showing, 0))
-                        }
-                    }
-                    for g in lib.collections.sort_by(.name) {
-                        ui.ListRow(title: g.name, icon: .folder) {
-                            on activate: file_books(chosen, g, true)
-                                .then(set(filing_many, false))
-                                .then(set(showing, 0))
-                        }
-                    }
-                }
-            }
-            on act_secondary: set(filing_many, false).then(set(draft, ""))
-            on dismiss: set(filing_many, false).then(set(draft, ""))
-        }
+    if not filing.is_empty() {
+        let targets = lib.books.filter(b -> filing.contains(b.id))
+        collection_picker(lib, targets, filing, showing)
     }
     if let b = editing {
         book_details(b, editing, original, edit_title, edit_author, edit_subject, edit_language)
-    }
-    if let b = filing {
-        ui.ModalDialog(title: "Collections", open: true, secondary: "Done") {
-            body: {
-                stack(gap: .related) {
-                    text(b.title, role: .label)
-                    row(gap: .related, align: .center) {
-                        ui.TextInput(bind: draft, placeholder: "New collection", fill)
-                        ui.Button("Add", icon: .plus) {
-                            on press: collect_books([b], draft).then(set(draft, ""))
-                        }
-                    }
-                    for g in lib.collections.sort_by(.name) {
-                        ui.Toggle(g.name, shown: b.groups.any(id -> id == g.id)) {
-                            on check(included): set_membership(b, g, included)
-                        }
-                    }
-                }
-            }
-            on act_secondary: set(filing, .none).then(set(draft, ""))
-            on dismiss: set(filing, .none).then(set(draft, ""))
-        }
     }
     if let g = renaming {
         let taken = name_taken(lib, g.id, draft)

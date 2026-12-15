@@ -595,6 +595,19 @@
       ]
     },
     {
+      "id": "collect-book",
+      "said": "File the favorite in a new collection from its cover menu",
+      "ops": [
+        {"right_click": "The Tide Glass"},
+        {"click": "Collections…"},
+        {"wait_for": "New collection"},
+        {"type": "Winter reading"},
+        {"press": "Save"},
+        {"wait_for": "Winter reading"},
+        {"must_not": ["Save"]}
+      ]
+    },
+    {
       "id": "select-books",
       "said": "Select a cover without opening its book",
       "ops": [
@@ -604,7 +617,11 @@
         {"wait_for": "Select all"},
         {"click": "The Tide Glass"},
         {"wait_for": "Remove from favorites"},
-        {"wait_for": "Add to collection"}
+        {"wait_for": "Add to collection"},
+        {"press": "Add to collection"},
+        {"wait_for": "New collection"},
+        {"press": "Cancel"},
+        {"wait_for": "Clear selection"}
       ]
     },
     {

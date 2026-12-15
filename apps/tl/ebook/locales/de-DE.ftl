@@ -597,9 +597,9 @@ d-yseykhty = Bibliothek
     .w-choose-a-cover = Cover auswählen
     .w-remove-cover = Cover entfernen
     .w-collections-2 = Sammlungen…
-    .w-done = Fertig
     .w-new-collection = Neue Sammlung
-    .w-add = Hinzufügen
+    .w-these-books-are-no-longer-in = Diese Bücher sind nicht mehr in der Bibliothek
+    .w-of-selected-books = { $total } von { $len } ausgewählten Büchern
 
 d-cmr5ibgv = Leseeinstellungen
     .w-the-last-light-lingered-on-the = Das letzte Licht lag noch auf dem Wasser. Am anderen Ufer der Bucht gingen die ersten Lampen in den Fenstern an.
@@ -1147,3 +1147,18 @@ d-x7v35g5k = Bücher aus gemeinsamer Bibliothek entfernen
     .did = Bücher entfernt
 
 d-x7v35g5k-books = Bücher
+
+d-vdiihzqf = Bücher organisieren
+    .doc = Ändert nur die ausgewählten Sammlungen und lässt alle anderen unverändert.
+    .did = Bücher organisiert
+    .w-these-books-are-no-longer-in = Diese Bücher sind nicht mehr in der Bibliothek
+
+d-vdiihzqf-books = Bücher
+
+d-vdiihzqf-added = Hinzugefügt
+
+d-vdiihzqf-removed = Entfernt
+
+d-vdiihzqf-name = Name
+
+d-22eak6oe = Bücher organisieren~present
