@@ -142,11 +142,8 @@ impl CallLanes for AppShells {
                 // are answered meanwhile.
                 let (lane, correlation, open) = (Arc::clone(lane), *correlation, open.clone());
                 let started = std::thread::Builder::new()
-                    .name("tilo-shell-open".into())
-                    .spawn(move || {
-                        let result = lane.open(&open);
-                        (lane.out)(opened(correlation, result));
-                    });
+                    .name("tilo-shell".into())
+                    .spawn(move || lane.serve(correlation, &open));
                 if let Err(error) = started {
                     return Take::Answer(opened(
                         correlation,
@@ -205,8 +202,17 @@ impl Lane {
     }
 
     /// Open `open` from the source, keep it and carry what it prints to the app.
-    fn open(&self, open: &ShellOpen) -> Result<ShellOpened, ActionCallError> {
-        (self.allowed)().map_err(|reason| ActionCallError::Refused { reason })?;
+    fn serve(self: Arc<Self>, correlation: u64, open: &ShellOpen) {
+        let result = (self.allowed)()
+            .map_err(|reason| ActionCallError::Refused { reason })
+            .and_then(|()| self.source.open(&self.workspace, open));
+        let session = match result {
+            Ok(session) => session,
+            Err(error) => {
+                (self.out)(opened(correlation, Err(error)));
+                return;
+            }
+        };
         let OpenedShell {
             input,
             output,
@@ -216,7 +222,7 @@ impl Lane {
             name,
             relay_session,
             commands,
-        } = self.source.open(&self.workspace, open)?;
+        } = session;
         let shell = self.next.fetch_add(1, Ordering::Relaxed);
         held(&self.shells).insert(
             shell,
@@ -227,18 +233,18 @@ impl Lane {
             },
         );
         let (out, shells) = (Arc::clone(&self.out), Arc::downgrade(&self.shells));
-        std::thread::Builder::new()
-            .name("tilo-shell-output".into())
-            .spawn(move || carry_output(shell, output, report, &out, &shells))
-            .map_err(|error| ActionCallError::Unavailable {
-                reason: error.to_string(),
-            })?;
-        Ok(ShellOpened {
+        // LineClient installs the receiver when it reads this answer. A shell may have
+        // printed its prompt or exited already, so send all three frames on one thread.
+        let answer = ShellOpened {
             shell,
             name,
             relay_session,
             commands,
-        })
+        };
+        out(opened(correlation, Ok(answer)));
+        // A blocked read must not keep the connection (and the session lease) alive.
+        drop(self);
+        carry_output(shell, output, report, &out, &shells);
     }
 }
 

@@ -820,6 +820,58 @@ mod tests {
         LineClient::of_stream(near).unwrap()
     }
 
+    #[test]
+    fn a_shell_that_prints_and_exits_at_open_delivers_both_in_order() {
+        use crate::shells::{AppShells, Asker, OpenedShell, ShellSource};
+        use tilo_action_line::ShellHeard;
+        use tilo_actions::remote::shell::ShellOpen;
+
+        struct Immediate;
+        impl ShellSource for Immediate {
+            fn open(&self, _: &str, _: &ShellOpen) -> Result<OpenedShell, ActionCallError> {
+                Ok(OpenedShell {
+                    input: Box::new(std::io::sink()),
+                    output: Box::new(std::io::Cursor::new(b"ready\r\n")),
+                    resize: Box::new(|_, _| {}),
+                    report: Box::new(|| "done".into()),
+                    keep: Box::new(()),
+                    name: "ush".into(),
+                    relay_session: None,
+                    commands: false,
+                })
+            }
+        }
+
+        let (near, far) = UnixStream::pair().unwrap();
+        let server = std::thread::spawn(move || {
+            let writer = Mutex::new(far.try_clone().unwrap());
+            let shells = AppShells::new(
+                "w",
+                Asker::Person,
+                Arc::new(|| Ok(())),
+                Arc::new(Immediate),
+                Arc::new(move |line| writeln!(writer.lock().unwrap(), "{line}").unwrap()),
+            );
+            let provider = Arc::new(TestProvider::new());
+            serve_lines_with(
+                |_| Ok((provider.clone(), Caller::local_person("ada"))),
+                &HostedContentPuts::default(),
+                None,
+                BufReader::new(far),
+                std::io::sink(),
+                None,
+                Some(&shells),
+            );
+        });
+        let client = LineClient::of_stream(near).unwrap();
+        let (_, heard) = client.open_shell(ShellOpen::default()).unwrap();
+        let next = || heard.recv_timeout(tilo_test_env::hang_bound()).unwrap();
+        assert_eq!(next(), ShellHeard::Output(b"ready\r\n".to_vec()));
+        assert_eq!(next(), ShellHeard::Ended("done".into()));
+        drop(client);
+        server.join().unwrap();
+    }
+
     fn target() -> RemoteActionTarget {
         RemoteActionTarget {
             provider: "notes".into(),
