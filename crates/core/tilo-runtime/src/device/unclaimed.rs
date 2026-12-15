@@ -1053,6 +1053,63 @@ impl DeviceOnly {
         answer
     }
 
+    /// A return ticket admits only the named shell action. Run it through
+    /// the same native session as a local supervisor, including checks on the
+    /// client and on the workspace's host. Never give that session to the peer.
+    #[cfg(target_os = "linux")]
+    fn shell_callback(
+        &self,
+        mut request: InvokeRequest,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        use crate::RuntimeServices as _;
+        let Some(seat) = &self.1 else {
+            return Pending::ready(Err(ActionCallError::NotPermitted));
+        };
+        let Some(workspace) = seat
+            .shell_login()
+            .and_then(|uid| super::ush_line::redeem(uid, &mut request))
+        else {
+            return Pending::ready(Err(ActionCallError::NotPermitted));
+        };
+        let Some(part) = self.0.serving() else {
+            return Pending::ready(Err(self.needs_a_person()));
+        };
+        if super::confined::workspace_of(part.workspaces().device_cert()).is_some() {
+            return Pending::ready(Err(ActionCallError::NotPermitted));
+        }
+        let hand = Arc::clone(&seat.handed);
+        let (done, answer) = tilo_actions::remote::pending();
+        self.0.runtime.spawn(async move {
+            let made = tokio::task::spawn_blocking(move || {
+                let factory = part.mcp_session_factory(&workspace)?;
+                crate::seats::making_for(Some(hand), || {
+                    factory(tilo_mcp::Asked {
+                        workspace: Some(&workspace),
+                        key: None,
+                    })
+                })
+            })
+            .await;
+            let result = match made {
+                Ok(Ok(session)) => {
+                    let tree = session.walk();
+                    tree.provider()
+                        .invoke(tree.caller(), request)
+                        .await
+                        .unwrap_or_else(|| {
+                            Err(ActionCallError::unavailable(
+                                "the shell request ended before the device answered",
+                            ))
+                        })
+                }
+                Ok(Err(error)) => Err(ActionCallError::unavailable(error.to_string())),
+                Err(error) => Err(ActionCallError::unavailable(error.to_string())),
+            };
+            done.complete(result);
+        });
+        answer
+    }
+
     /// Whether this connection is the person's own, whose part answers as them: the device's own
     /// account on its own daemon, or the person it serves. Root of a computer's daemon, another
     /// account, a founding session and a stranger reach the device's own actions alone.
@@ -1680,7 +1737,10 @@ impl ActionProvider for DeviceOnly {
                 // Listed as the running providers, in no workspace, as a person's daemon lists the
                 // device's beside their workspace's apps.
                 None => {
-                    let mut page = device_only_catalogue(&query);
+                    let mut page = device_only_catalogue(
+                        &query,
+                        self.1.as_ref().and_then(Seated::shell_login).is_some(),
+                    );
                     page.providers.extend(providers(""));
                     page.providers.push(crate::seats::provider());
                     if self.packages().is_some() {
@@ -1694,7 +1754,10 @@ impl ActionProvider for DeviceOnly {
                     }
                     Ok(page)
                 }
-                Some(PROVIDER) => Ok(device_only_catalogue(&query)),
+                Some(PROVIDER) => Ok(device_only_catalogue(
+                    &query,
+                    self.1.as_ref().and_then(Seated::shell_login).is_some(),
+                )),
                 Some(crate::seats::PROVIDER) => Ok(crate::seats::catalogue(&query)),
                 Some(_) => Err(self.needs_a_person()),
             },
@@ -1736,6 +1799,10 @@ impl ActionProvider for DeviceOnly {
         }
         if request.target.provider != PROVIDER || address.resource != RESOURCE {
             return self.answer_by_the_person(request);
+        }
+        #[cfg(target_os = "linux")]
+        if super::shell_runtime::asks(&request) {
+            return self.shell_callback(request);
         }
         if super::key_use::FOR_THE_SYSTEM.contains(&address.action.as_str()) {
             return self.for_the_system(invocation, &address.action, &request.argument);

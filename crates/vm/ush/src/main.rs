@@ -123,9 +123,34 @@ Inside a guest:
   history restore ID               put one back
 ";
 
+/// Read the supervisor's return ticket only on a served session and
+/// never from a descriptor already owned by the terminal or editor.
+fn session_store(opts: &SessionOptions, callback: Option<&str>) -> anyhow::Result<Store> {
+    let mut store = Store::discover();
+    if let Some(fd) = callback {
+        use std::os::fd::{AsFd as _, AsRawFd as _};
+        let number = fd.parse::<i32>()?;
+        anyhow::ensure!(
+            number > ush::setup::TERMINAL_FD
+                && opts
+                    .terminal
+                    .as_ref()
+                    .is_some_and(|tty| tty.as_raw_fd() != number)
+                && opts
+                    .editor
+                    .as_ref()
+                    .is_none_or(|editor| editor.as_fd().as_raw_fd() != number),
+            "invalid shell callback descriptor"
+        );
+        store.read_callback(ush::setup::adopt_terminal(fd)?)?;
+    }
+    Ok(store)
+}
+
 fn host(args: &[String]) -> anyhow::Result<i32> {
     let mut opts = SessionOptions::default();
     let mut script: Option<String> = None;
+    let mut callback = None;
     let mut i: usize = 0;
     while i < args.len() {
         let Some(arg) = args.get(i) else { break };
@@ -151,6 +176,11 @@ fn host(args: &[String]) -> anyhow::Result<i32> {
             }
             "--host-root" => {
                 opts.host_root = PathBuf::from(value()?);
+                i = i.saturating_add(2);
+            }
+            "--callback-fd" => {
+                anyhow::ensure!(callback.is_none(), "duplicate shell callback");
+                callback = Some(value()?);
                 i = i.saturating_add(2);
             }
             "--editor-fd" => {
@@ -188,7 +218,7 @@ fn host(args: &[String]) -> anyhow::Result<i32> {
     init_tracing(opts.verbose);
     let served = opts.terminal.is_some();
     let run = || -> anyhow::Result<i32> {
-        let store = Store::discover();
+        let store = session_store(&opts, callback.as_deref())?;
         let images = images();
         let builder = Arc::new(SharedBuilds::new(builder(), Arc::clone(&images)));
         let mut session = Session::new(store, opts, images, builder);

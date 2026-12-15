@@ -99,7 +99,7 @@ impl ShellSource for Runtime {
             report: Box::new(move || {
                 std::mem::take(&mut *ended.lock().unwrap_or_else(PoisonError::into_inner))
             }),
-            keep: Box::new(lease),
+            keep: Box::new((lease, answer.callback)),
             name: if open.target.get("kind").and_then(Value::as_str) == Some("host") {
                 "host".into()
             } else {

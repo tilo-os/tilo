@@ -47,6 +47,35 @@ enum Route {
     },
 }
 
+impl ServeRequest {
+    /// The exact hosted shell the supervisor may ask the daemon for.
+    /// Used at both ends of the control connection.
+    #[must_use]
+    pub fn hosted_request(&self, workspace: &str) -> Option<Request> {
+        let Self::OpenSession {
+            target: tilo_environment::Target::Environment { record: None, .. },
+            cols,
+            rows,
+            command,
+            record,
+            host_session,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if !command.is_empty() || workspace == crate::workspace::PRIMARY {
+            return None;
+        }
+        Some(Request::new(
+            workspace,
+            record.as_deref().unwrap_or_default(),
+            (*cols, *rows),
+            host_session.as_deref(),
+        ))
+    }
+}
+
 /// Serve `req` from the shell of the workspace's host when a server hosts `store`'s workspace;
 /// `None` when none does, and the session opens on this device.
 ///
@@ -59,32 +88,25 @@ pub(super) fn serve_hosted(
     store: &Store,
     req: &ServeRequest,
 ) -> anyhow::Result<Option<Served>> {
-    let ServeRequest::OpenSession {
-        cols,
-        rows,
-        command,
-        record,
-        host_session,
-        ..
-    } = req
-    else {
+    let Some(request) = req.hosted_request(store.workspace_id().as_str()) else {
         return Ok(None);
     };
-    // A program asked for by name runs where the window's own environment is.
-    if !command.is_empty() || store.workspace_id().is_primary() {
-        return Ok(None);
-    }
     let Some(daemon) = crate::images::device_actions() else {
+        if store.callback.is_some() {
+            reply(
+                writer,
+                &ServeResponse::Denied {
+                    reason: "Tilo could not reach this workspace. Try opening Terminal again."
+                        .into(),
+                },
+                None,
+            )?;
+            return Ok(Some(Served::Refused));
+        }
         return Ok(None);
     };
-    let request = Request::new(
-        store.workspace_id().as_str(),
-        record.as_deref().unwrap_or_default(),
-        (*cols, *rows),
-        host_session.as_deref(),
-    );
     let mut told = Ok(());
-    let route = ask(&daemon, &request, || {
+    let route = ask(&daemon, &request, store.callback.as_ref(), || {
         told = reply(writer, &ServeResponse::Waiting, None);
     });
     told?;
@@ -101,7 +123,7 @@ pub(super) fn serve_hosted(
         }
         Route::Opened { session, stream } => (session, stream),
     };
-    let (master, slave) = super::open_pty(*cols, *rows)?;
+    let (master, slave) = super::open_pty(request.cols, request.rows)?;
     let slave = OwnedFd::from(slave);
     // Keys and what is drawn pass through untouched: the host's terminal does the rest.
     crate::hosted_vm::Raw::new(&slave).keep();
@@ -149,18 +171,26 @@ struct Leased<'a> {
 
 /// Ask the device's daemon for `request`'s shell and take the stream it hands over; `hosted`
 /// runs once the daemon says a host is asked.
-fn ask(daemon: &DeviceActions, request: &Request, hosted: impl FnOnce()) -> Route {
-    let args = match serde_json::to_value(request) {
+fn ask(
+    daemon: &DeviceActions,
+    request: &Request,
+    callback: Option<&crate::store::Callback>,
+    hosted: impl FnOnce(),
+) -> Route {
+    let mut args = match serde_json::to_value(request) {
         Ok(args) => args,
         Err(error) => return Route::Refused(error.to_string()),
     };
+    if let Some(callback) = callback {
+        callback.attach(&mut args);
+    }
     let answer = daemon.ask_receiving(OPEN_TERMINAL, args, |native| {
         runtime_portal::fd_transport::recv_with_fd(native)
     });
     let (answer, handed) = match answer {
         Ok(answered) => answered,
         // No daemon answers: nothing of this computer reaches a host.
-        Err(refused) if refused.not_running() => return Route::Local,
+        Err(refused) if callback.is_none() && refused.not_running() => return Route::Local,
         Err(refused) => return Route::Refused(refused.message),
     };
     if answer.get("hosted").and_then(serde_json::Value::as_bool) != Some(true) {

@@ -780,6 +780,8 @@ fn parse_service_request(
 #[derive(Debug, Default, serde::Deserialize)]
 struct RequestScope {
     #[serde(default)]
+    callback: Option<crate::store::Callback>,
+    #[serde(default)]
     workspace: Option<String>,
 }
 
@@ -794,14 +796,17 @@ fn serve_request(
     let Some(req) = parse_service_request(writer, line)? else {
         return Ok(Served::Malformed);
     };
-    let asked = serde_json::from_str::<RequestScope>(line)
-        .unwrap_or_default()
-        .workspace;
+    let scope = serde_json::from_str::<RequestScope>(line)?;
+    let asked = scope.workspace;
     // The app the session's shell acts as: the one the launcher wrote on the connection, or
     // Terminal for a caller outside every sandbox (the daemon's line, the in-process Terminal).
     let app = caller.app_id().to_owned();
     let store = &match crate::workspace::scope_of(caller, launched, asked.as_deref()) {
-        Ok(workspace) => store.for_workspace(&workspace),
+        Ok(workspace) => {
+            let mut scoped = store.for_workspace(&workspace);
+            scoped.callback = scope.callback;
+            scoped
+        }
         Err(reason) => {
             AuditLog::at(store.audit_dir()).append(
                 &crate::audit::AuditEntry::new("serve", "-", "workspace", false).because(&reason),
@@ -1604,6 +1609,35 @@ fn spawn_attached(
             });
         }
     }
+    // Only the trusted setup process reads the callback. It consumes and closes
+    // the pipe before building a guest. Neither argv nor the environment carries it.
+    let callback_pipe = if let Some(callback) = &launch.store.callback {
+        use std::os::unix::process::CommandExt;
+        let (read, mut write) = std::io::pipe()?;
+        if callback.0.len() != 64 {
+            return Err(std::io::Error::other("invalid shell callback"));
+        }
+        write.write_all(callback.0.as_bytes())?;
+        let read = if read.as_raw_fd() == crate::setup::TERMINAL_FD {
+            read.try_clone()?
+        } else {
+            read
+        };
+        let fd = read.as_raw_fd();
+        cmd.arg("--callback-fd").arg(fd.to_string());
+        // SAFETY: only this read end, held until spawn, is inherited by setup.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        Some(read)
+    } else {
+        None
+    };
     if !launch.command.is_empty() {
         cmd.arg("--").args(launch.command);
     }
@@ -1635,6 +1669,7 @@ fn spawn_attached(
     };
     let (read, write) = diagnostics_pipe()?;
     let child = spawn_on_pty_with(cmd, slave, Some(write))?;
+    drop(callback_pipe);
     drop(moved_editor);
     Ok((child, read))
 }
@@ -1774,6 +1809,62 @@ mod tests {
     use super::*;
     use tilo_environment::{DEFAULT_RECORD, PackageId};
     use tilo_test_env::SpawnUnderEnvLock as _;
+
+    #[test]
+    fn shell_callback_follows_the_daemons_workspace_and_returns_a_denial() {
+        use serde_json::{Value, json};
+        use std::os::unix::net::UnixListener;
+        const WORKSPACE: &str = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path());
+        let documents = UnixListener::bind(store.records_root()).unwrap();
+        let socket = dir.path().join("supervisor");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let supervisor = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            serve_one(&stream, &store, Path::new("/")).unwrap();
+        });
+        let daemon = std::thread::spawn(move || {
+            let (mut stream, _) = documents.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let call: Value = serde_json::from_str(&line).unwrap();
+            let args = &call["params"]["arguments"];
+            assert_eq!(args["path"], "devices#terminalRecords");
+            assert_eq!(args["args"]["workspace"], WORKSPACE);
+            assert_eq!(args["args"]["callback"], "ab".repeat(32));
+            let refused = json!({"jsonrpc":"2.0","id":1,"result":{
+                "content":[{"type":"text","text":""}],
+                "structuredContent":{"status":"failed","error":{"code":"shell-runtime","message":"denied by workspace"}}
+            }});
+            writeln!(stream, "{refused}").unwrap();
+        });
+        let line = crate::control_line::ControlLine::at(socket).with_callback(|_, _, _| {
+            Ok(Some(crate::control_line::ReturnTicket {
+                ticket: "ab".repeat(32),
+                lease: Box::new(()),
+            }))
+        });
+        let answer = line
+            .ask_value(
+                WORKSPACE,
+                &json!({
+                    "op":"list-environments", "workspace":"another", "callback":"forged"
+                }),
+            )
+            .unwrap();
+        drop(line);
+        supervisor.join().unwrap();
+        daemon.join().unwrap();
+        assert_eq!(answer["result"], "denied");
+        assert!(
+            answer["reason"]
+                .as_str()
+                .unwrap()
+                .contains("denied by workspace")
+        );
+        assert!(!answer.to_string().contains(&"ab".repeat(32)));
+    }
 
     #[test]
     fn a_marked_host_shell_is_a_login_shell_and_tab_completes() {

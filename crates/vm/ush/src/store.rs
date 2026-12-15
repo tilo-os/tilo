@@ -37,8 +37,27 @@ pub const FILES_ENV: &str = "TILO_USH_FILES";
 
 pub const WORKSPACE_ID_ENV: &str = "TILO_USH_WORKSPACE_ID";
 
+/// A return call belongs to one workspace. Keep its proof out of diagnostics.
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
+pub(crate) struct Callback(pub(crate) String);
+
+impl std::fmt::Debug for Callback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Callback(…)")
+    }
+}
+
+impl Callback {
+    pub(crate) fn attach(&self, args: &mut serde_json::Value) {
+        if let Some(object) = args.as_object_mut() {
+            object.insert("callback".into(), self.0.clone().into());
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Store {
+    pub(crate) callback: Option<Callback>,
     root: PathBuf,
     records: PathBuf,
     grant_root: Option<PathBuf>,
@@ -48,6 +67,23 @@ pub struct Store {
 }
 
 impl Store {
+    /// Take the supervisor's proof before starting any guest process.
+    ///
+    /// # Errors
+    /// The inherited pipe did not carry a complete callback.
+    pub fn read_callback(&mut self, fd: std::os::fd::OwnedFd) -> std::io::Result<()> {
+        use std::io::Read as _;
+        let mut bytes = [0; 64];
+        std::fs::File::from(fd).read_exact(&mut bytes)?;
+        if !bytes.iter().all(u8::is_ascii_hexdigit) {
+            return Err(std::io::Error::other("invalid shell callback"));
+        }
+        self.callback = Some(Callback(
+            String::from_utf8(bytes.to_vec()).map_err(std::io::Error::other)?,
+        ));
+        Ok(())
+    }
+
     pub fn discover() -> Self {
         let moved = std::env::var_os(STORE_ENV).is_some();
         let mut store = if let Some(raw) = std::env::var_os(STORE_ENV) {
@@ -58,6 +94,7 @@ impl Store {
             let data =
                 tilo_paths::data_dir().unwrap_or_else(tilo_paths::xdg::runtime_dir_or_default);
             Self {
+                callback: None,
                 root: data.join("ush"),
                 // With no device of the person's there is no daemon, and no record is read: the
                 // person is told so as they ask for one.
@@ -97,6 +134,7 @@ impl Store {
     pub fn at(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         Self {
+            callback: None,
             records: root.join("records"),
             root,
             grant_root: None,
@@ -128,6 +166,9 @@ impl Store {
                 .as_deref()
                 .and_then(|files| tilo_paths::workspace_tree(files, id.as_str()))
         };
+        if id != &self.workspace_id {
+            store.callback = None;
+        }
         store.workspace_id = id.clone();
         store
     }
@@ -282,6 +323,7 @@ mod tests {
             let data = PathBuf::from("/home/you/.local/share");
             let session = PathBuf::from("/run/user/1000/tilo-session/agent.sock");
             let base = Store {
+                callback: None,
                 root: data.join("ush"),
                 records: session.clone(),
                 grant_root: None,

@@ -1469,6 +1469,8 @@ impl Seats {
             SIGNED_IN => self.signed_in(seat, args, handed),
             LEFT => uid_in(args).and_then(|uid| {
                 let was = self.admission.left(seat.uid, uid)?;
+                #[cfg(target_os = "linux")]
+                crate::device::ush_line::forget(uid);
                 self.keys.lock_recover().remove(&uid);
                 self.forget_seats(uid);
                 Ok(json!({"left": was}))
@@ -1859,6 +1861,19 @@ impl Seated {
             handed: Arc::default(),
             received: Arc::default(),
         }
+    }
+
+    /// Only a signed-in login's unlinked service may present a shell callback.
+    /// Its account alone grants neither workspace access nor a shell.
+    pub(crate) fn shell_login(&self) -> Option<u32> {
+        let uid = self.seat.uid;
+        (cfg!(target_os = "linux")
+            && self.seats.system()
+            && matches!(self.seat.admitted, Admitted::Stranger)
+            && self.seats.admission.signed_in_now(uid)
+            && self.seats.admission.admit(uid) == self.seat.account
+            && self.seats.shell_runtime(&self.seat).is_ok())
+        .then_some(uid)
     }
 
     /// Keep `descriptors`, which the client sent with its first line, for the call that hands

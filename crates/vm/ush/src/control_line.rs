@@ -31,12 +31,23 @@ const PROTOCOL: u16 = crate::supervisor::SERVICE_PROTOCOL;
 pub struct Answer {
     pub line: Vec<u8>,
     pub descriptors: Vec<OwnedFd>,
+    pub(crate) callback: Option<Box<dyn Send>>,
 }
+
+/// The return ticket goes to the supervisor. Its lease stays with the
+/// daemon and ends with the request, or with the shell it opened.
+pub struct ReturnTicket {
+    pub ticket: String,
+    pub lease: Box<dyn Send>,
+}
+
+type Issue = fn(&UnixStream, &str, &Value) -> io::Result<Option<ReturnTicket>>;
 
 /// The daemon's connection to the shell runtime listening at its socket.
 pub struct ControlLine {
     open: Box<dyn Fn() -> io::Result<UnixStream> + Send + Sync>,
     held: Mutex<Option<UnixStream>>,
+    callback: Option<Issue>,
 }
 
 impl ControlLine {
@@ -51,7 +62,15 @@ impl ControlLine {
         Self {
             open: Box::new(open),
             held: Mutex::new(None),
+            callback: None,
         }
+    }
+
+    /// Have the device daemon authorize the runtime's return calls for each request.
+    #[must_use]
+    pub fn with_callback(mut self, callback: Issue) -> Self {
+        self.callback = Some(callback);
+        self
     }
 
     /// Ask `request` in `workspace` and wait for the answer. A runtime that says it waits (a
@@ -66,12 +85,6 @@ impl ControlLine {
                   share one line"
     )]
     pub fn ask(&self, workspace: &str, request: &Value) -> io::Result<Answer> {
-        let mut request = request.clone();
-        if let Some(fields) = request.as_object_mut() {
-            fields.insert("workspace".into(), Value::String(workspace.to_owned()));
-        }
-        let mut line = serde_json::to_vec(&request).map_err(io::Error::other)?;
-        line.push(b'\n');
         let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
         // A connection the runtime let go of (it restarted) fails as the request is written: it
         // is made again once, and the request asked on the new one.
@@ -80,10 +93,27 @@ impl ControlLine {
                 Some(stream) => stream,
                 None => held.insert(self.connect()?),
             };
+            let mut scoped = request.clone();
+            let mut callback = None;
+            if let Some(fields) = scoped.as_object_mut() {
+                fields.insert("workspace".into(), Value::String(workspace.to_owned()));
+                fields.remove("callback");
+                if let Some(issue) = self.callback
+                    && let Some(ticket) = issue(stream, workspace, request)?
+                {
+                    fields.insert("callback".into(), Value::String(ticket.ticket));
+                    callback = Some(ticket.lease);
+                }
+            }
+            let mut line = serde_json::to_vec(&scoped).map_err(io::Error::other)?;
+            line.push(b'\n');
             let written = stream.write_all(&line).and_then(|()| stream.flush());
             let answered = written.and_then(|()| answer(stream));
             match answered {
-                Ok(answer) => return Ok(answer),
+                Ok(mut answer) => {
+                    answer.callback = callback;
+                    return Ok(answer);
+                }
                 Err(error) => {
                     *held = None;
                     if again || error.kind() != io::ErrorKind::BrokenPipe {
@@ -142,7 +172,11 @@ fn answer(stream: &UnixStream) -> io::Result<Answer> {
                 continue;
             }
             stream.set_read_timeout(Some(ANSWER_WITHIN))?;
-            return Ok(Answer { line, descriptors });
+            return Ok(Answer {
+                line,
+                descriptors,
+                callback: None,
+            });
         }
         let (bytes, mut came) = runtime_portal::fd_transport::recv_with_fds(stream)?;
         if bytes.is_empty() {

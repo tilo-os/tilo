@@ -104,11 +104,17 @@ pub(crate) fn catalogue(query: &CatalogueQuery) -> CataloguePage {
 /// logging it in with a ticket, making it a new or a restored person's first device, and what
 /// its key does.
 #[must_use]
-pub(crate) fn device_only_catalogue(query: &CatalogueQuery) -> CataloguePage {
+pub(crate) fn device_only_catalogue(query: &CatalogueQuery, shell_login: bool) -> CataloguePage {
     catalogue_of(query, |action| {
         matches!(action, INFO | LOG_IN | FOUND | RESTORE)
             || matches!(action, super::records::SET | super::records::REMOVE)
             || super::key_use::asked_of_the_key(action)
+            || (shell_login
+                && matches!(
+                    action,
+                    tilo_device_identity::login::OPEN_TERMINAL
+                        | tilo_device_identity::login::TERMINAL_RECORDS
+                ))
     })
 }
 

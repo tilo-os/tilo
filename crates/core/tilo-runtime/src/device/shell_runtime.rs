@@ -75,12 +75,18 @@ pub(crate) fn descriptors() -> Vec<ActionDescriptor> {
         ParamType::Text,
         "The workspace the Terminal window runs for.",
     );
+    let callback = ActionParam::optional(
+        "callback",
+        ParamType::Text,
+        "The device daemon's return ticket for this workspace.",
+    );
     vec![
         descriptor(
             TERMINAL_RECORDS,
             "Read or write the environment records Terminal keeps in a workspace.",
             &[
                 workspace.clone(),
+                callback.clone(),
                 ActionParam::required(
                     "command",
                     ParamType::Object,
@@ -93,6 +99,7 @@ pub(crate) fn descriptors() -> Vec<ActionDescriptor> {
             "Carry the shell of a Terminal session in a hosted workspace to this device.",
             &[
                 workspace,
+                callback,
                 ActionParam::optional("record", ParamType::Text, "The Terminal session record."),
                 ActionParam::required("cols", ParamType::Integer, "The terminal's columns."),
                 ActionParam::required("rows", ParamType::Integer, "The terminal's rows."),

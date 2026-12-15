@@ -7,18 +7,144 @@
 //! login: the runtime it asks is the device person's login's, on a listener shared only with
 //! the device daemon. Its service cannot traverse anyone’s private runtime directory.
 
+use serde_json::Value;
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+
+use tilo_lock::MutexRecover as _;
 
 use tilo_api::daemon::admission::{Admission, installed};
-use ush::control_line::ControlLine;
+use ush::control_line::{ControlLine, ReturnTicket};
+use ush::supervisor::ServeRequest;
 
 /// The login's shell runtime, as this daemon reaches it.
 pub(crate) fn here() -> &'static ControlLine {
     static HERE: OnceLock<ControlLine> = OnceLock::new();
-    HERE.get_or_init(|| ControlLine::connecting(|| endpoint().connect()))
+    HERE.get_or_init(|| ControlLine::connecting(|| endpoint().connect()).with_callback(issue))
+}
+
+/// Only the login supervisor that received this request can present its
+/// return ticket. A record lookup never grants a hosted shell. An open
+/// grants one attempt for exactly the session the daemon asked for.
+struct Callback {
+    digest: blake3::Hash,
+    uid: u32,
+    workspace: String,
+    open: Option<runtime_portal::workspace_terminal::Request>,
+    read_only: bool,
+}
+
+static CALLBACKS: Mutex<Vec<Callback>> = Mutex::new(Vec::new());
+
+pub(crate) fn forget(uid: u32) {
+    CALLBACKS.lock_recover().retain(|grant| grant.uid != uid);
+}
+
+struct Lease(blake3::Hash);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        CALLBACKS
+            .lock_recover()
+            .retain(|entry| entry.digest != self.0);
+    }
+}
+
+fn issue(
+    stream: &UnixStream,
+    workspace: &str,
+    request: &Value,
+) -> io::Result<Option<ReturnTicket>> {
+    let Some(admission) = installed().filter(|a| a.system()) else {
+        return Ok(None);
+    };
+    let uid = rustix::net::sockopt::socket_peercred(stream)?.uid.as_raw();
+    if admission.device_person_uid() != Some(uid) || !admission.signed_in_now(uid) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "sign in before opening a shell",
+        ));
+    }
+    register(uid, workspace, request).map(Some)
+}
+
+pub(crate) fn register(uid: u32, workspace: &str, request: &Value) -> io::Result<ReturnTicket> {
+    let asked =
+        serde_json::from_value::<ServeRequest>(request.clone()).map_err(io::Error::other)?;
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    let ticket = hex::encode(bytes);
+    let grant = Callback {
+        digest: blake3::hash(ticket.as_bytes()),
+        uid,
+        workspace: workspace.to_owned(),
+        open: asked.hosted_request(workspace),
+        read_only: matches!(asked, ServeRequest::ListEnvironments),
+    };
+    let lease = Box::new(Lease(grant.digest));
+    CALLBACKS.lock_recover().push(grant);
+    Ok(ReturnTicket { ticket, lease })
+}
+
+impl Callback {
+    fn allows(
+        &mut self,
+        uid: u32,
+        digest: &blake3::Hash,
+        action: &str,
+        args: &serde_json::Map<String, Value>,
+    ) -> bool {
+        use tilo_device_identity::login::{OPEN_TERMINAL, TERMINAL_RECORDS};
+        if self.uid != uid
+            || &self.digest != digest
+            || args.get("workspace").and_then(Value::as_str) != Some(&self.workspace)
+        {
+            return false;
+        }
+        match action {
+            TERMINAL_RECORDS if self.read_only => {
+                use collab_types::store::wire::Command;
+                matches!(
+                    args.get("command")
+                        .and_then(|command| serde_json::from_value(command.clone()).ok()),
+                    Some(Command::Records | Command::RecordChanges { .. })
+                )
+            }
+            TERMINAL_RECORDS => true,
+            OPEN_TERMINAL
+                if self.open.is_some()
+                    && self.open
+                        == runtime_portal::workspace_terminal::Request::of(&Value::Object(
+                            args.clone(),
+                        )) =>
+            {
+                self.open = None;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Strip the ticket before the typed action reaches any provider or history.
+pub(super) fn redeem(
+    uid: u32,
+    request: &mut tilo_actions::remote::InvokeRequest,
+) -> Option<String> {
+    let tilo_actions::remote::InvokeArgument::Json(args) = &mut request.argument else {
+        return None;
+    };
+    let Value::String(ticket) = args.remove("callback")? else {
+        return None;
+    };
+    let digest = blake3::hash(ticket.as_bytes());
+    CALLBACKS.lock_recover().iter_mut().find_map(|grant| {
+        grant
+            .allows(uid, &digest, &request.target.address.action, args)
+            .then(|| grant.workspace.clone())
+    })
 }
 
 /// The daemon may start before first login founds the device person.

@@ -69,6 +69,7 @@ struct Held {
 #[derive(Debug, Clone)]
 pub struct Records {
     /// The device daemon's native endpoint, which keeps Terminal's documents.
+    callback: Option<crate::store::Callback>,
     documents: PathBuf,
     workspace: String,
     confinement: Option<Confinement>,
@@ -81,6 +82,7 @@ impl Records {
     /// The primary workspace's records, kept by the daemon at `documents`.
     pub fn at(documents: impl Into<PathBuf>) -> Self {
         Self {
+            callback: None,
             documents: documents.into(),
             workspace: PRIMARY_WORKSPACE.to_owned(),
             confinement: None,
@@ -94,6 +96,7 @@ impl Records {
     /// and one that reached the record anyway is not read.
     pub fn of(store: &crate::store::Store) -> Self {
         Self {
+            callback: store.callback.clone(),
             documents: store.records_root().to_path_buf(),
             workspace: store.workspace_id().as_str().to_owned(),
             confinement: store.confinement(),
@@ -154,11 +157,12 @@ impl Records {
             return Err(RecordError::Unreachable);
         }
         let workspace = (!self.is_primary()).then_some(self.workspace.as_str());
+        let mut args = serde_json::json!({ "workspace": workspace, "command": command });
+        if let Some(callback) = &self.callback {
+            callback.attach(&mut args);
+        }
         let answer = DeviceActions::at(&self.documents)
-            .ask(
-                TERMINAL_RECORDS,
-                serde_json::json!({ "workspace": workspace, "command": command }),
-            )
+            .ask(TERMINAL_RECORDS, args)
             .map_err(|refused| {
                 if refused.not_running() {
                     tracing::info!(%refused, "ush: no daemon keeps Terminal's documents");
