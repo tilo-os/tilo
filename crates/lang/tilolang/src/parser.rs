@@ -4,12 +4,12 @@
 //! Syntax errors are recovered at statement and item boundaries, so one run reports several.
 
 use crate::ast::{
-    ActionDecl, ActionOpt, ActionRole, AliasDecl, AppHeader, Arg, AssignOp, BinOp, Block,
-    DefaultViewDecl, EnumDecl, Expr, ExprKind, FieldDecl, FnDecl, GroupDecl, Ident, Item, LetBind,
-    LiveDecl, MatchArm, MergeSpec, Module, NodeId, Param, Pattern, Place, ReadersDecl, RootDecl,
-    ScenarioDecl, SearchBlock, SearchEntry, SearchEntryKind, StateDecl, Stmt, StmtKind, StrPart,
-    TitleDecl, TypeDecl, TypeExpr, TypeExprKind, UiArm, UiCall, UiKind, UiStmt, UnOp, UntitledDecl,
-    UseDecl, VariantDecl, ViewDecl, ViewsDecl, WindowDocument,
+    ActionDecl, ActionOpt, ActionRole, AliasDecl, AppHeader, AppWindow, Arg, AssignOp, BinOp,
+    Block, DefaultViewDecl, EnumDecl, Expr, ExprKind, FieldDecl, FnDecl, GroupDecl, Ident, Item,
+    LetBind, LiveDecl, MatchArm, MergeSpec, Module, NodeId, Param, Pattern, Place, ReadersDecl,
+    RootDecl, ScenarioDecl, SearchBlock, SearchEntry, SearchEntryKind, StateDecl, Stmt, StmtKind,
+    StrPart, TitleDecl, TypeDecl, TypeExpr, TypeExprKind, UiArm, UiCall, UiKind, UiStmt, UnOp,
+    UntitledDecl, UseDecl, VariantDecl, ViewDecl, ViewsDecl, WindowDocument,
 };
 use crate::diag::{Diagnostic, Span};
 use crate::lexer::{Comment, StrPiece, Tok, Token, lex, lex_at};
@@ -216,6 +216,7 @@ struct AppOptions {
     rust: Option<String>,
     native: Option<String>,
     splash_budget: Option<u32>,
+    window: Option<AppWindow>,
 }
 
 /// The launcher categories an app declares (`category: .office`), in lower case.
@@ -519,7 +520,8 @@ impl<'a> Parser<'a> {
             }
             let key = self.ident(
                 "`icon`, `category`, `tagline`, `keywords`, `previously`, `splash_budget`, \
-                 `resources`, `windows`, `document`, `web`, `connections`, `schemes` or `engine`",
+                 `window`, `resources`, `windows`, `document`, `web`, `connections`, `schemes` or \
+                 `engine`",
             )?;
             self.expect(&Tok::Colon)?;
             if key.name == "tagline" {
@@ -705,6 +707,20 @@ impl<'a> Parser<'a> {
                     );
                 };
                 out.splash_budget = Some(ms);
+            } else if key.name == "window" {
+                if out.window.is_some() {
+                    return self.fail(key.span, "`window:` is given twice".to_owned());
+                }
+                let view = self.ident(
+                    "the view the app's window opens, such as `shell_settings` in `window: \
+                     shell_settings for Shell`",
+                )?;
+                self.expect_kw("for")?;
+                let root = self.ident(
+                    "the root the app's window opens over, such as `Shell` or a named root like \
+                     `layout`, in `window: shell_settings for Shell`",
+                )?;
+                out.window = Some(AppWindow { view, root });
             } else if key.name == "document" {
                 if out.document.is_some() {
                     return self.fail(key.span, "`document:` is given twice".to_owned());
@@ -752,9 +768,9 @@ impl<'a> Parser<'a> {
                         key.span,
                         format!(
                             "an app has an `icon:`, a `category:`, a `tagline:`, `keywords:`, \
-                             `previously:`, `splash_budget:`, `resources:`, `windows:`, \
-                             `document:`, `web:`, `connections:`, `schemes:`, `engine:`, \
-                             `rust:` and `native:`, not `{}:`",
+                             `previously:`, `splash_budget:`, `window:`, `resources:`, \
+                             `windows:`, `document:`, `web:`, `connections:`, `schemes:`, \
+                             `engine:`, `rust:` and `native:`, not `{}:`",
                             key.name
                         ),
                     );
@@ -812,8 +828,8 @@ impl<'a> Parser<'a> {
                             key.span,
                             format!(
                                 "an app has an `icon:`, a `category:`, a `tagline:`, `keywords:`, \
-                                 `previously:`, `splash_budget:`, `resources:`, `windows:` and \
-                                 `web:`, not `{other}:`"
+                                 `previously:`, `splash_budget:`, `window:`, `resources:`, `windows:` \
+                                 and `web:`, not `{other}:`"
                             ),
                         );
                     }
@@ -1117,6 +1133,7 @@ impl<'a> Parser<'a> {
                 keywords: options.keywords,
                 previously: options.previously,
                 splash_budget: options.splash_budget,
+                window: options.window,
                 own_resources: options.own_resources,
                 personal_windows: options.personal_windows,
                 document: options.document,
@@ -1174,6 +1191,7 @@ impl<'a> Parser<'a> {
                         keywords: options.keywords,
                         previously: options.previously,
                         splash_budget: options.splash_budget,
+                        window: options.window,
                         own_resources: options.own_resources,
                         personal_windows: options.personal_windows,
                         document: options.document,

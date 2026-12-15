@@ -1134,6 +1134,7 @@ impl TilolangProcess {
             language: request.language,
             content,
             shows: request.shows,
+            page: request.page,
             link_home: request.link_home.as_deref().and_then(|home| {
                 match serde_json::from_str(home) {
                     Ok(home) => Some(home),

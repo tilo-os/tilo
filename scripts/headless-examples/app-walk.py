@@ -1696,7 +1696,8 @@ UNOPENED = (
 
 def tl_apps() -> list[tuple[str, str]]:
     """Every tilolang app under apps/tl a person can open, as its directory and its id: each
-    directory with an `app.tl`, the shell aside (it is the desktop, never one of its windows)."""
+    directory with an `app.tl`, the shell aside (its window shows the shell's settings, which
+    `app-walks/shell.json` walks, and the session installs the shell itself)."""
     found = []
     for directory in sorted((REPO / "apps/tl").iterdir()):
         source = directory / "app.tl"

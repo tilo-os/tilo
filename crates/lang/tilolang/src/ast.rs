@@ -52,6 +52,10 @@ pub struct AppHeader {
     /// window and its first frame. It becomes the manifest's `[entrypoint] splash-budget`, which
     /// the session holds the app's open to.
     pub splash_budget: Option<u32>,
+    /// `(window: shell_settings for Shell)`: the view and root the app's window opens, where its
+    /// first root's default view is not what a person's window is of (the shell's desktop view,
+    /// which draws the whole screen).
+    pub window: Option<AppWindow>,
     /// Each member keeps the app's records in their own workspace (`resources: .own`).
     pub own_resources: bool,
     /// Each window is the person's own who opened it, and never stands on a workspace's shared
@@ -104,6 +108,22 @@ impl std::fmt::Display for WindowDocument {
             Some(items) => write!(f, "{}.{}", self.root.name, items.name),
             None => f.write_str(&self.root.name),
         }
+    }
+}
+
+/// `window: shell_settings for Shell` in an app's header: the view a person's window of the app
+/// opens, and the root it opens it over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppWindow {
+    /// The view the app's window opens.
+    pub view: Ident,
+    /// The root it opens over: a named root (`layout`), or a root type's name.
+    pub root: Ident,
+}
+
+impl std::fmt::Display for AppWindow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} for {}", self.view.name, self.root.name)
     }
 }
 

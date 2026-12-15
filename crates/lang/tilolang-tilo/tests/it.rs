@@ -36,6 +36,7 @@ mod fixtures;
 mod foreign;
 mod history_values;
 mod launcher_search;
+mod launcher_view;
 mod layers;
 mod library_hits;
 mod listing_waits;

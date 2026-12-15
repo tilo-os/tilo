@@ -188,6 +188,17 @@ pub trait MetaExt {
     /// The kind a package-level action (one with no document parameter) is published under.
     fn package_kind(&self) -> String;
 
+    /// The root and view the app's window opens: what its header declares (`window:
+    /// shell_settings for Shell`), else its first root and that root's default view. `None` when
+    /// the package declares neither.
+    fn window_opening(&self) -> Option<(String, String)>;
+
+    /// The root and view a page of the app shows: the package's whole-screen view (`screen
+    /// "Desktop shell"`) over the root it draws, when it declares one, else its window
+    /// ([`Self::window_opening`]). A page fills a whole browser tab, as a screen fills a display,
+    /// where a window of the app shows its window view.
+    fn page_opening(&self) -> Option<(String, String)>;
+
     /// The kind of the document a package keeps its resources in: its first root type's, which its
     /// surface publishes (`tl.<app>.<Root>`), else the package's own.
     fn resource_type(&self) -> String;
@@ -272,7 +283,50 @@ fn field_schema(meta: &Meta, field: &FieldMeta) -> FieldSchema {
     schema
 }
 
+/// The id of the root type `ty` names in `meta`: the type's id, or its name as the package
+/// writes it (`Layout`), and `None` for a type that is no root.
+fn root_type(meta: &Meta, ty: &str) -> Option<String> {
+    meta.types
+        .iter()
+        .find(|declared| {
+            meta.roots.contains(&declared.id) && (declared.id == ty || declared.name == ty)
+        })
+        .map(|declared| declared.id.clone())
+}
+
 impl MetaExt for Meta {
+    fn window_opening(&self) -> Option<(String, String)> {
+        if let Some(window) = &self.window {
+            return Some((window.view.clone(), window.root.clone()));
+        }
+        // The app's window opens over the root people share: a root each device keeps its own
+        // (`device root readings: Readings`) is the app's own state, never what its window is of.
+        // A package that roots only what a device keeps (Backups) opens over that device's own.
+        let shared = self.roots.iter().filter(|ty| !self.is_device_root(ty));
+        let root = shared
+            .into_iter()
+            .find(|ty| self.default_view(ty).is_some())
+            .or_else(|| {
+                self.roots
+                    .iter()
+                    .find(|ty| self.is_device_root(ty) && self.default_view(ty).is_some())
+            })?;
+        let view = self.default_view(root)?;
+        Some((view.to_owned(), root.clone()))
+    }
+
+    fn page_opening(&self) -> Option<(String, String)> {
+        let screen = self.views.iter().find(|view| {
+            view.is_screen()
+                && matches!(view.params.as_slice(), [param] if root_type(self, &param.ty).is_some())
+        });
+        if let Some(view) = screen {
+            let root = root_type(self, &view.params.first()?.ty)?;
+            return Some((view.id.clone(), root));
+        }
+        self.window_opening()
+    }
+
     fn schemas(&self) -> Vec<TypeSchema> {
         self.types
             .iter()

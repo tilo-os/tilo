@@ -893,6 +893,12 @@ fn build_meta(
             .collect()
     };
     meta.default_views = views_meta(&env.default_views);
+    meta.window = env.window.as_ref().and_then(|(key, view)| {
+        Some(crate::meta::WindowOpeningMeta {
+            root: type_id(key),
+            view: env.own_callable(view)?.id.clone(),
+        })
+    });
     meta.row_views = views_meta(&env.row_views);
     meta.place_views = views_meta(&env.place_views);
     meta.triggers = env

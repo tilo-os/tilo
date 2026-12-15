@@ -164,9 +164,20 @@ pub struct Spec {
     /// What the person's device said of the actions the app declares, handed with the launch
     /// (`InstanceRequest::verdicts`): what the window shows and acts on before it asked anything.
     pub verdicts: Vec<tilo_actions::shown::ActionDecision>,
+    /// The instance is a view a web page of the workspace shows, not a window the person's
+    /// desktop holds (`InstanceRequest::page`): a page fills a whole browser tab, and the shell
+    /// it shows reads the device's dispatch where a window's reads the session.
+    pub page: bool,
 }
 
 impl Spec {
+    /// The reader of the shell shown on a web page of the workspace's desktop, which reads its
+    /// layout, apps and windows from the device's dispatch; no other instance has one.
+    fn shell_page(&self, instance: &mut Instance) -> Option<ShellPage> {
+        (self.page && self.app == crate::shell_page::SHELL_APP && self.shows == Shows::View)
+            .then(|| ShellPage::new(&self.workspace, &self.person, instance))
+    }
+
     /// The instance `instance` of `app`, of the workspace `workspace`, with `person` at its
     /// window: no other app is installed for it to read, so what it uses is its own.
     #[must_use]
@@ -188,6 +199,7 @@ impl Spec {
             link_home: None,
             provided: Vec::new(),
             verdicts: Vec::new(),
+            page: false,
         }
     }
 
@@ -2664,7 +2676,21 @@ fn open_instance(
         #[cfg(feature = "app-launch")]
         step_jobs: RefCell::default(),
     };
+    // A page of the workspace's desktop is the shell's whole screen over the layout; a window
+    // of the Shell app is what its header declares (`window: shell_settings for Shell`), as
+    // the launcher opens it.
     let opening = std::time::Instant::now();
+    let opening_root = if spec.page {
+        tilolang_tilo::meta::MetaExt::page_opening(&bundle.meta)
+    } else {
+        tilolang_tilo::meta::MetaExt::window_opening(&bundle.meta)
+    };
+    let root = opening_root.map_or_else(tilolang_tilo::host::RootView::default, |(view, root)| {
+        tilolang_tilo::host::RootView {
+            root: Some(root),
+            view: Some(view),
+        }
+    });
     let mut instance = Instance::new(
         Config {
             app: spec.app.clone(),
@@ -2672,7 +2698,7 @@ fn open_instance(
             mode: Mode::Live,
             device: None,
             store: store.clone(),
-            root: tilolang_tilo::host::RootView::default(),
+            root,
             sink: None,
             link_home: None,
         },
@@ -2860,9 +2886,10 @@ impl Hosted {
         );
         let (opening, page_epoch) = Self::page_opening(&spec, &bundle, &mut instance, &connection);
         // The shell, shown where no session runs it (a web page of the workspace's desktop),
-        // reads its layout, apps and windows from the device's dispatch.
-        let shell = (spec.app == crate::shell_page::SHELL_APP && spec.shows == Shows::View)
-            .then(|| ShellPage::new(&spec.workspace, &spec.person, &mut instance));
+        // reads its layout, apps and windows from the device's dispatch. A window of the Shell
+        // app is the person's own desktop's: its views read the session, and the dispatch the
+        // page reads answers it nothing.
+        let shell = spec.shell_page(&mut instance);
         // Each press of the person's at the window is a call of its own, recorded with the
         // dispatch and run here at once.
         let presses: Rc<RefCell<Presses>> = Rc::default();

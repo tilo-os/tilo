@@ -352,7 +352,9 @@ pub struct Instance {
     /// devices hold: its collaboration connection is the page's line, and it runs on its
     /// process's memory alone (`InstanceRequest::carried`).
     pub carried: bool,
-    /// The instance is a page's view: its call is the browser's that shows the page.
+    /// The instance is a view a web page of a workspace shows, not a window a person's desktop
+    /// holds: a page fills a whole browser tab, and reads what the shell shows from the device's
+    /// dispatch (`InstanceRequest::page`).
     pub page: bool,
 }
 
@@ -1371,6 +1373,7 @@ impl Processes {
             provided_len: sealed.provided_len,
             verdicts_len: sealed.verdicts_len,
             carried: instance.carried,
+            page: instance.page,
         };
         let fds = InstanceFds {
             broker: instance.collaboration,

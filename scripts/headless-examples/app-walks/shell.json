@@ -1,0 +1,72 @@
+{
+  "app": "shell",
+  "said": "The Shell app opened from the launcher shows the shell's settings",
+  "family": "shell",
+  "live": "tl",
+  "apps": "",
+  "packages": [
+    "shell"
+  ],
+  "tl": {
+    "session_args": []
+  },
+  "steps": [
+    {
+      "id": "signed-in",
+      "said": "Sign in: the desktop is there, nothing open, nothing over it",
+      "ops": [
+        {
+          "theme": false
+        },
+        {
+          "state": {
+            "chrome.session_locked": false,
+            "chrome.overlays.search": false,
+            "chrome.overlays.overview": false,
+            "chrome.overlays.strips": false,
+            "chrome.overlays.quick-settings": false,
+            "chrome.overlays.centre": false
+          }
+        },
+        {
+          "windows": 0
+        }
+      ],
+      "dark": true
+    },
+    {
+      "id": "open-shell",
+      "said": "Open the Shell app from the launcher",
+      "ops": [
+        {
+          "open": "shell"
+        },
+        {
+          "window_of": "shell"
+        }
+      ],
+      "budget_ms": 30000
+    },
+    {
+      "id": "shell-settings",
+      "said": "The Shell app's window shows the shell's settings, not the desktop drawn in it",
+      "ops": [
+        {
+          "must": [
+            "Window buttons",
+            "Layouts"
+          ]
+        },
+        {
+          "count": {
+            "see": "Notifications",
+            "is": 1,
+            "include": "chrome",
+            "within": 20
+          }
+        }
+      ],
+      "dark": true
+    }
+  ]
+}

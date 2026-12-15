@@ -275,6 +275,38 @@ tilo_test_env::scenario! {
         assert_eq!(plain.meta.splash_budget, None);
     }
 
+    phase the_app_header_declares_the_view_its_window_opens_and_it_reaches_the_metadata;
+    {
+        let src = "app t.pane \"Pane\" (window: compact for Panel)\n\ntype Panel {\n    title: Text\n}\n\nroot panel: Panel\n\nview whole(p: Panel) {\n    ui.Text(\"{p.title}\", role: .title)\n}\n\nview compact(p: Panel) {\n    ui.Text(\"{p.title}\", role: .title)\n}\n\ndefault view whole for Panel\n";
+        let module = parse(src).expect("parses");
+        let window = module.app.window.as_ref().expect("the window's view");
+        assert_eq!(window.view.name, "compact");
+        assert_eq!(window.root.name, "Panel");
+        assert_eq!(print_module(&module), src, "the canonical form keeps the option");
+        let compiled = crate::common::compile_with(src, &[]).expect("compiles");
+        let opening = compiled.meta.window.as_ref().expect("the window's opening");
+        assert_eq!(
+            opening.root,
+            compiled
+                .meta
+                .types
+                .iter()
+                .find(|ty| ty.name == "Panel")
+                .expect("the type")
+                .id
+        );
+        assert_eq!(
+            Some(&opening.view),
+            compiled
+                .meta
+                .views
+                .iter()
+                .find(|view| view.name == "compact")
+                .map(|view| &view.id),
+            "the window opens the view it declares, not the root's default view"
+        );
+    }
+
     phase the_app_header_names_its_icon_and_category_and_they_reach_the_metadata;
     {
         let src = "app so.tilo.notes \"Notes\" (icon: .file_text, category: .office)\n\ntype N {\n    a: Int\n}\n";

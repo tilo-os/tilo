@@ -118,6 +118,9 @@ pub struct Env {
     /// `type Name = T` naming a type that is not a container, as its written form.
     pub aliases: Vec<(TypeKey, Ty)>,
     pub default_views: Vec<(TypeKey, String)>,
+    /// `window: v for R` in the app's header: the root the app's window opens and the view it
+    /// opens it with, where that is not its first root's default view.
+    pub window: Option<(TypeKey, String)>,
     /// The view state every view declares.
     pub states: Vec<StateInfo>,
     pub row_views: Vec<(TypeKey, String)>,
@@ -3672,6 +3675,7 @@ impl Resolver<'_> {
                     .to_owned(),
             );
         }
+        self.window_opening(app);
         let Some(ast::WindowDocument {
             root: document,
             items,
@@ -3755,6 +3759,82 @@ impl Resolver<'_> {
             )
         };
         self.err("E147", document.span, what);
+    }
+
+    /// `window: v for R` in the app's header: the view the app's window opens and the root it
+    /// opens over. Both are this package's, and the view takes exactly that root, as a default
+    /// view does.
+    fn window_opening(&mut self, app: &ast::AppHeader) {
+        let Some(opening) = &app.window else {
+            return;
+        };
+        let key = self
+            .env
+            .named_roots
+            .iter()
+            .find(|(name, _)| *name == opening.root.name)
+            .map(|(_, key)| key.clone())
+            .or_else(|| {
+                self.env
+                    .types
+                    .iter()
+                    .find(|info| info.key.app == self.env.app && info.key.name == opening.root.name)
+                    .map(|info| info.key.clone())
+            });
+        let Some(key) = key else {
+            self.err(
+                "E018",
+                opening.root.span,
+                format!(
+                    "`{}` is no record type of this package, so the app's window cannot open over \
+                     it: `window: {} for <root>` names one of the app's roots",
+                    opening.root.name, opening.view.name
+                ),
+            );
+            return;
+        };
+        if !self.env.roots.contains(&key) {
+            self.err(
+                "E018",
+                opening.root.span,
+                format!(
+                    "`{}` is no root, so the app's window cannot open over it; declare \
+                     `root {0}` or name a named root (`root notes: {0}`)",
+                    opening.root.name
+                ),
+            );
+            return;
+        }
+        let fits = self
+            .env
+            .own_callable(&opening.view.name)
+            .filter(|callable| callable.kind == CKind::View)
+            .map(|callable| {
+                matches!(callable.params.as_slice(), [p] if p.ty == Ty::Record(key.clone()))
+            });
+        match fits {
+            Some(true) => {
+                let view = opening.view.name.clone();
+                self.env.to_mut().window = Some((key, view));
+            }
+            Some(false) => self.err(
+                "E018",
+                opening.view.span,
+                format!(
+                    "the window's view of `{}` takes the resource and nothing else: \
+                     `view {}(x: {})`",
+                    key.name, opening.view.name, key.name
+                ),
+            ),
+            None => self.err(
+                "E018",
+                opening.view.span,
+                format!(
+                    "`{}` is not a view of this package, so it cannot be the app's window",
+                    opening.view.name
+                ),
+            ),
+        }
     }
 
     /// A type that says when it is live names the view that shows it then: `view live(x: T)`, the

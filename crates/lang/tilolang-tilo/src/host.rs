@@ -92,29 +92,21 @@ pub struct Package {
 }
 
 impl Package {
-    /// The view the launcher opens and the type of the resource it opens it over: the package's
+    /// The view the launcher opens and the type of the resource it opens it over: the root and
+    /// view the app's header declares (`window: shell_settings for Shell`), else the package's
     /// first root type (`root T`) and the default view declared for it.
     #[must_use]
     pub fn main(&self) -> Option<(String, String)> {
-        // The app's window opens over the root people share: a root each device keeps its own
-        // (`device root readings: Readings`) is the app's own state, never what its window is of.
-        // A package that roots only what a device keeps (Backups) opens over that device's own.
-        let shared = self
-            .meta
-            .roots
-            .iter()
-            .filter(|ty| !self.meta.is_device_root(ty));
-        let root = shared
-            .into_iter()
-            .find(|ty| self.meta.default_view(ty).is_some())
-            .or_else(|| {
-                self.meta
-                    .roots
-                    .iter()
-                    .find(|ty| self.meta.is_device_root(ty) && self.meta.default_view(ty).is_some())
-            })?;
-        let view = self.meta.default_view(root)?;
-        Some((view.to_owned(), root.clone()))
+        self.meta.window_opening()
+    }
+
+    /// The view a page of the app shows and the type of the resource it opens it over: the
+    /// package's whole-screen view (`screen "Desktop shell"`) over the root it draws, else
+    /// [`Self::main`]. A page fills a whole browser tab, as a screen fills a display; a window of
+    /// the app shows what [`Self::main`] names.
+    #[must_use]
+    pub fn page(&self) -> Option<(String, String)> {
+        self.meta.page_opening()
     }
 
     /// The type id of the root `name` names: a named root (`root notes: Notes`), or a root by

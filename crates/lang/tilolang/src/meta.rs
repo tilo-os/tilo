@@ -158,6 +158,11 @@ pub struct PackageMeta {
     /// manifest's own default rather than a promise the app never made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub splash_budget: Option<u32>,
+    /// The view and root the app's window opens (`window: shell_settings for Shell`): what a
+    /// person's window of the app shows, over the root it opens. Absent when its window shows
+    /// the first root's default view, which is what the launcher opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowOpeningMeta>,
     /// Each member keeps the app's records in their own workspace (`resources: .own`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_resources: bool,
@@ -271,6 +276,15 @@ pub struct PackageMeta {
     /// JSON; the module hash leaves this section out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<TemplateMeta>,
+}
+
+/// The view and root an app's window opens (`window: <view> for <root>` in its header).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowOpeningMeta {
+    /// The root's type id.
+    pub root: String,
+    /// The view's id.
+    pub view: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

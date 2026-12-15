@@ -656,6 +656,10 @@ pub struct InstanceRequest {
     /// (`tilo_server_protocol::page::carried`): it joins no workspace, and what it reads and writes
     /// of its person's own goes to their devices as calls they sign.
     pub carried: bool,
+    /// The instance is a view a web page of a workspace shows, not a window a person's desktop
+    /// holds: a page fills a whole browser tab, so the shell it shows reads the device's dispatch
+    /// where a window's reads the session.
+    pub page: bool,
 }
 
 /// Declares the connections a packet of one shape carries, once: its fields, which the packet
@@ -1280,6 +1284,7 @@ mod tests {
             content_len: 0,
             verdicts_len: 0,
             carried: false,
+            page: false,
         }
     }
 

@@ -75,6 +75,9 @@ pub fn print_file(header: Option<&AppHeader>, items: &[Item], comments: &[Commen
         if let Some(ms) = app.splash_budget {
             options.push(format!("splash_budget: {ms}"));
         }
+        if let Some(window) = &app.window {
+            options.push(format!("window: {window}"));
+        }
         if app.own_resources {
             options.push("resources: .own".to_owned());
         }

@@ -1,4 +1,9 @@
-app so.tilo.shell "Shell" (icon: .monitor, category: .system, resources: .own)
+app so.tilo.shell "Shell" (
+    icon: .monitor,
+    category: .system,
+    window: shell_settings for Shell,
+    resources: .own,
+)
 
 use so.tilo.session as session
 use desktop as desktop
