@@ -398,6 +398,71 @@ async fn an_independent_key_requires_a_registered_workspace_agent() {
     key.close();
 }
 
+/// An agent's key that enters a workspace acts there from the call it makes next, before
+/// anything has listed it: entering is what names it in the workspace's agents.
+#[tokio::test(flavor = "current_thread")]
+async fn an_agent_key_acts_at_its_first_call_after_it_enters() {
+    use tilo_broker_core::services::AgentRoster as _;
+
+    let root = SigningKey::from_bytes(&[0x1d; 32]);
+    let device = device_host(&root).await;
+    // The device follows its workspaces' agents from its start, as every device that runs
+    // agents does.
+    let roster = FollowedAgents::new(device.host.workspaces());
+    let following = tokio::spawn(Arc::clone(&roster).follow());
+    let agent = certified(
+        &root,
+        24,
+        "First call",
+        DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces),
+    );
+    let key = session(&device, &agent).await;
+    // It enters as every key of its person's does, and nothing lists its agent.
+    let workspace = key
+        .enter_workspace(&device.workspace, "First call")
+        .await
+        .unwrap();
+    // What the follower answers once it has read the workspace's list: a list that names no
+    // agent, which is not the same as one not read yet.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut said = roster.refusal(&device.workspace, "nobody");
+    while !said.contains("keeps no active agent") {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the follower reads the workspace's list: {said}"
+        );
+        tokio::task::yield_now().await;
+        said = roster.refusal(&device.workspace, "nobody");
+    }
+    // Its first call is one of the host's own operations, with no listing before it.
+    key.ask_host(
+        workspace,
+        tilo_actions::remote::RemoteActionTarget {
+            provider: "1".into(),
+            address: tilo_actions::ActionAddress::new("notes.notebook", "pin"),
+        },
+        serde_json::Map::new(),
+    )
+    .await
+    .expect("the agent that just entered acts on its first call");
+    assert_eq!(
+        device.runs.broker.invoked.lock().unwrap().len(),
+        1,
+        "it ran on the device"
+    );
+    // And the workspace names it from that entry: what its Agents tab shows.
+    let id = tilo_member_types::key_agent_id(&agent.1.device_public_key);
+    assert!(
+        roster.listed(&device.workspace).iter().any(|listed| {
+            listed.id == id && listed.acts_for == hex::encode(agent.1.user_public_key)
+        }),
+        "the workspace lists the agent it let in: {:?}",
+        roster.listed(&device.workspace)
+    );
+    following.abort();
+    key.close();
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_key_reaching_another_workspace_enters_nothing_and_runs_nothing_here() {
     let root = SigningKey::from_bytes(&[0x12; 32]);
