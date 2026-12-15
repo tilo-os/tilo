@@ -20906,6 +20906,7 @@ dependencies = [
  "tilo-session-search",
  "tilo-settings-model",
  "tilo-settings-store",
+ "tilo-shm",
  "tilo-socket",
  "tilo-speaker-service",
  "tilo-startup-metrics",

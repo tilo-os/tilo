@@ -189,6 +189,8 @@ mod document_format;
 mod record_authority;
 pub(crate) mod record_workers;
 mod resources;
+#[cfg(all(feature = "apps", target_os = "linux"))]
+pub use resources::{PAGE_MEMORY_BYTES, PageWindow, RetainedPage};
 mod shared_store;
 pub use resources::RecordFailure;
 pub use resources::person_reading;

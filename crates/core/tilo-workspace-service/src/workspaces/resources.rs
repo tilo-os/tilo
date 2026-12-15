@@ -389,6 +389,9 @@ pub(super) struct Resources {
     readers: Option<std::sync::Arc<PolicyReaders>>,
     /// The queries apps hold open, by the store's watch of their kind.
     opened: BTreeMap<u64, Opened>,
+    /// The shell keeps a page only as long as it holds its window open.
+    #[cfg(all(feature = "apps", target_os = "linux"))]
+    pages: retained_page::Pages,
     /// The workspace, by its id spelled out.
     workspace: String,
     /// Where its live resources are shown, as the person who reads them here (their key in hex)
@@ -625,6 +628,8 @@ impl Resources {
             looked: (u64::MAX, [0; 32]),
             readers: None,
             opened: BTreeMap::new(),
+            #[cfg(all(feature = "apps", target_os = "linux"))]
+            pages: retained_page::Pages::default(),
             workspace: id.to_string(),
             live: None,
             live_shown: None,
@@ -835,9 +840,19 @@ impl Resources {
         writes: &[tilo_resource_store::Written],
         author: [u8; 32],
     ) -> Result<(), String> {
-        self.store_mut()
+        let mut store = self.store.lock();
+        // A daemon killed during a change must never leave an earlier address
+        // (or a page just closed) available to its replacement.
+        #[cfg(all(feature = "apps", target_os = "linux"))]
+        let changed = self.pages.invalidate(&store, writes)?;
+        store
             .keep_here(writes, author)
             .map_err(|error| error.to_string())?;
+        #[cfg(all(feature = "apps", target_os = "linux"))]
+        for page in changed {
+            page.refresh(&store, &self.declared);
+        }
+        drop(store);
         self.tell_opened();
         self.publish_live();
         Ok(())
@@ -6596,11 +6611,15 @@ fn says_none(answer: &collab_types::store::wire::Reply) -> bool {
 mod app_records;
 mod offering;
 mod record_changes;
+#[cfg(all(feature = "apps", target_os = "linux"))]
+mod retained_page;
 pub(super) use record_changes::NOT_HELD_YET;
 #[cfg(test)]
 pub(super) use record_changes::kept_on;
 #[cfg(test)]
 pub(super) use record_changes::write_work;
+#[cfg(all(feature = "apps", target_os = "linux"))]
+pub use retained_page::{PAGE_MEMORY_BYTES, PageWindow, RetainedPage};
 mod verb_grants;
 
 /// What a write held for its app's surface waits for: the surface it names, the one the

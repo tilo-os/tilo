@@ -1876,6 +1876,9 @@ mod tests {
     use crate::workspaces::{OwnWorkspaceOffer, Workspaces, resources::DeviceReader};
     use tilo_broker_core::services::ResourceRequestContext;
 
+    #[cfg(target_os = "linux")]
+    mod retained_page;
+
     const NOTES: &str = "tilo.notes";
     const NOTE: &str = "tilo.notes.note";
     const TAG: &str = "tilo.notes.tag";

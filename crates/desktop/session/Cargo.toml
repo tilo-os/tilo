@@ -475,6 +475,8 @@ tilo-session-logging = { path = "../session-logging" }
 tilo-liveness = { path = "../../platform/liveness" }
 # The room left on the person's filesystems, for the storage notice.
 rustix = { workspace = true, features = ["fs", "net", "process"] }
+# A window's device-only page stays in anonymous memory across daemon restarts.
+tilo-shm = { path = "../../platform/tilo-shm" }
 # Planning and starting the apps the person opens.
 tilo-app-launch = { path = "../app-launch" }
 # The Windows compatibility service the Windows Apps manager reaches.
@@ -621,7 +623,7 @@ tilo-app-launch = { path = "../app-launch", features = ["test-support"] }
 compat-service = { path = "../../compat/compat-service", features = ["test-support"] }
 compat-catalogue = { path = "../../compat/compat-catalogue" }
 # The stand-in logind and UPower a power test serves over a socket pair.
-tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros", "test-util"] }
 # A packet relay on this machine's loopback, for two of the person's devices
 # enrolling a machine in one process.
 iroh-relay = { version = "1.0.3", features = ["server"] }

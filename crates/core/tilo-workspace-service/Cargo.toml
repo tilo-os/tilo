@@ -202,7 +202,7 @@ tilo-contact-directory = { path = "../tilo-contact-directory" }
 tilo-formats = { path = "../../ui/tilo-formats" }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { workspace = true, features = ["process"], optional = true }
+rustix = { workspace = true, features = ["fs", "process"], optional = true }
 
 [dev-dependencies]
 # The service's tests ask its store as the device itself, with a `DeviceSelf` of their own.
