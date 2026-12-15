@@ -25,6 +25,7 @@ pub const CHOICES: &[&str] = &[
     "install-codecs",
     "migrate",
     "accounts",
+    "assistant",
     "store",
 ];
 

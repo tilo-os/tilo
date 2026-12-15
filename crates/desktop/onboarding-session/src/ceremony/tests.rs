@@ -1815,13 +1815,13 @@ fn first_login_footer_semantics_enter_the_desktop_and_complete_first_use() {
     assert!(!first_use(&ceremony));
 }
 
-/// The hand-off offers to bring things over from the Windows found on the disk, to connect the
-/// accounts the person uses and to choose apps: each leaves setup and opens there, once.
+/// Each destination leaves setup and opens once. A choice during backup has no effect.
 #[test]
-fn the_hand_off_brings_things_over_connects_accounts_and_opens_the_store() {
+fn the_hand_off_opens_only_the_chosen_destination_once() {
     for (option, link) in [
         ("migrate", "tilo://open#/me/so.tilo.migrate"),
         ("accounts", "settings://accounts"),
+        ("assistant", "tilo://open#/me/so.tilo.assistant"),
         ("store", "tilo://open#/me/so.tilo.store"),
     ] {
         let root = TempDir::new().unwrap();

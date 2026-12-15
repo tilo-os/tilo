@@ -427,8 +427,7 @@ pub struct Ceremony {
     /// The old system found on this computer's disks (`Windows`), which the hand-off offers to
     /// bring the person's things over from.
     old_system: Option<String>,
-    /// What the person chose to open as they left setup: the migration app, Settings' accounts
-    /// or the Store, which the session opens once setup is down.
+    /// What the person chose to open as they left setup: the session opens it once setup is down.
     then_open: Option<String>,
 }
 

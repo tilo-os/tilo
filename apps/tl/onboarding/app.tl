@@ -172,8 +172,7 @@ fn codecs_progress_shows(s: session.Setup) -> Bool {
 }
 
 // ---------------------------------------------------------------- the view
-/// Setup as the person goes through it: the trusted ground with the step's card on it, or the
-/// tour's card over the desktop it teaches.
+/// Setup holds the form values while its page adapts to the available space.
 view setup(s: session.Setup) screen "Setup" {
     // What is typed into setup's fields, each sent to the ceremony as it changes.
     state backup_passphrase: Text = ""
@@ -187,36 +186,76 @@ view setup(s: session.Setup) screen "Setup" {
     state first: Text = ""
     state second: Text = ""
     state third: Text = ""
-    // Large text needs the room a dense page would otherwise scroll for.
-    let large = space.rem > 16.0
-    let room_width = space.width * space.rem - 2.0 * gutter()
-    let room_height = space.height * space.rem - 2.0 * gutter()
-    let width = room_width.min(panel_width()).max(0.0)
-    let height = room_height.min(panel_height(s, large)).max(0.0)
-    layers(fill) {
-        if s.step == "tour" {
-            // The tour is modal over the real desktop, which stays legible under the scrim.
-            ui.Backdrop(ground: .scrim)
-        } else {
-            // Setup's own ground, which no app can draw.
-            ui.Backdrop(ground: .trusted)
-        }
-        row(fill, align: .center, distribute: .center) {
-            stack(height: height * 1dp, align: .center) {
-                setup_card(
-                    s,
-                    width,
-                    backup_passphrase,
-                    path,
-                    picked,
-                    code,
-                    new_passphrase,
-                    confirmation,
-                    words,
-                    first,
-                    second,
-                    third,
-                )
+    let stage = if s.step == "tour" { "Desktop tour" } else { eyebrow(s) }
+    let short = space.height < 30.0
+    // Several stacked choices can consume a landscape screen at large text sizes.
+    let scroll_choices = short and (s.step == "intro" or s.step == "existing")
+    setup_card(s, space.compact or short, stage) {
+        // The guided page draws where the person is, the page under it that scrolls, and the
+        // ways forward that stay in view.
+        ui.GuidedPage(
+            stage: stage,
+            position: if s.step == "tour" {
+                "Step {s.tour} of 4"
+            } else {
+                "Step {step_number(s)} of {s.total_steps}"
+            },
+            progress: if s.step == "tour" {
+                s.tour.to_float() / 4.0
+            } else {
+                step_number(s).to_float() / s.total_steps.max(1).to_float()
+            },
+            progress_name: stage_described(s),
+            scroll_label: if s.step == "tour" { tour_stage(s) } else { stage_name(s) },
+            shows_bar: s.step != "backup",
+            reveals_focus: s.step == "backup",
+            fills_height: true,
+        ) {
+            // A form keeps the field Tab reaches in view; a page of explanation keeps its bar
+            // showing while there is more below.
+            body: {
+                ui.PageSlide(level: page_level(s)) {
+                    stack(gap: .section) {
+                        if s.progress_error != "" {
+                            ui.Banner(
+                                "Setup progress needs attention",
+                                message: s.progress_error,
+                                kind: .error,
+                            )
+                        }
+                        if s.step == "tour" {
+                            tour_page(s)
+                        } else if s.step == "intro" {
+                            intro_page(s)
+                        } else if s.step == "existing" {
+                            existing_page(s)
+                        } else if s.step == "nearby" {
+                            nearby_page(s, code)
+                        } else if s.step == "restore" {
+                            restore_page(s, backup_passphrase, path, picked)
+                        } else if s.step == "recovery-key" {
+                            recovery_key_page(s, words)
+                        } else if s.step == "protect" {
+                            protect_page(s)
+                        } else if s.step == "recovery-key-copy" {
+                            key_copy_page(s, first, second, third)
+                        } else if s.step == "backup" {
+                            backup_page(s, short, new_passphrase, confirmation)
+                        } else if s.step == "codecs" {
+                            codecs_page(s)
+                        } else {
+                            done_page(s, short)
+                        }
+                        if scroll_choices {
+                            footer(s)
+                        }
+                    }
+                }
+            }
+            actions: {
+                if not scroll_choices {
+                    footer(s)
+                }
             }
         }
     }
@@ -231,90 +270,37 @@ fn stage_described(s: session.Setup) -> Text {
     }
 }
 
-/// The card: the progress header, the step's page, which scrolls when it is taller than the card,
-/// and the footer of its ways forward, which stays in view. The card takes the height its view
-/// gives it, so the page scrolls inside a card the display holds whole.
-view setup_card(
-    s: session.Setup,
-    width: Float,
-    backup_passphrase: State<Text>,
-    path: State<Text>,
-    picked: State<Int>,
-    code: State<Text>,
-    new_passphrase: State<Text>,
-    confirmation: State<Text>,
-    words: State<Text>,
-    first: State<Text>,
-    second: State<Text>,
-    third: State<Text>,
-) {
-    ui.FloatingPanel(
-        width: width,
-        fill_height: true,
-        label: if s.step == "tour" { "Desktop tour" } else { eyebrow(s) },
-        description: stage_described(s),
-    ) {
-        body: {
-            // The guided page draws where the person is, the page under it that scrolls, and the
-            // ways forward that stay in view.
-            ui.GuidedPage(
-                stage: if s.step == "tour" { "Desktop tour" } else { eyebrow(s) },
-                position: if s.step == "tour" {
-                    "Step {s.tour} of 4"
-                } else {
-                    "Step {step_number(s)} of {s.total_steps}"
-                },
-                progress: if s.step == "tour" {
-                    s.tour.to_float() / 4.0
-                } else {
-                    step_number(s).to_float() / s.total_steps.max(1).to_float()
-                },
-                progress_name: stage_described(s),
-                scroll_label: if s.step == "tour" { tour_stage(s) } else { stage_name(s) },
-                shows_bar: s.step != "backup",
-                reveals_focus: s.step == "backup",
-                fills_height: true,
-            ) {
-                // A form keeps the field Tab reaches in view; a page of explanation keeps its bar
-                // showing while there is more below.
-                body: {
-                    ui.PageSlide(level: page_level(s)) {
-                        stack(gap: .section) {
-                            if s.progress_error != "" {
-                                ui.Banner(
-                                    "Setup progress needs attention",
-                                    message: s.progress_error,
-                                    kind: .error,
-                                )
-                            }
-                            if s.step == "tour" {
-                                tour_page(s)
-                            } else if s.step == "intro" {
-                                intro_page(s)
-                            } else if s.step == "existing" {
-                                existing_page(s)
-                            } else if s.step == "nearby" {
-                                nearby_page(s, code)
-                            } else if s.step == "restore" {
-                                restore_page(s, backup_passphrase, path, picked)
-                            } else if s.step == "recovery-key" {
-                                recovery_key_page(s, words)
-                            } else if s.step == "protect" {
-                                protect_page(s)
-                            } else if s.step == "recovery-key-copy" {
-                                key_copy_page(s, first, second, third)
-                            } else if s.step == "backup" {
-                                backup_page(s, new_passphrase, confirmation)
-                            } else if s.step == "codecs" {
-                                codecs_page(s)
-                            } else {
-                                done_page(s)
-                            }
+/// Keep one guided page and its input state across rotation and text size changes.
+/// Compact setup owns the whole screen, including the tour's backdrop.
+view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) {
+    layers(fill) {
+        if fullscreen {
+            ui.Backdrop(ground: .trusted)
+            stack(fill, padding: .group) {
+                content
+            }
+        } else {
+            let width = (space.width * space.rem - 2.0 * gutter()).min(panel_width()).max(0.0)
+            let height = (space.height * space.rem - 2.0 * gutter())
+                .min(panel_height(s, space.rem > 16.0))
+                .max(0.0)
+            if s.step == "tour" {
+                ui.Backdrop(ground: .scrim)
+            } else {
+                ui.Backdrop(ground: .trusted)
+            }
+            row(fill, align: .center, distribute: .center) {
+                stack(height: height * 1dp, align: .center) {
+                    ui.FloatingPanel(
+                        width: width,
+                        fill_height: true,
+                        label: stage,
+                        description: stage_described(s),
+                    ) {
+                        body: {
+                            content
                         }
                     }
-                }
-                actions: {
-                    footer(s)
                 }
             }
         }
@@ -351,33 +337,26 @@ view back_button(s: session.Setup) {
 /// What an identity is and what it enables.
 view intro_page(s: session.Setup) {
     stack(gap: .section) {
-        if s.host_desktop {
-            page_title("Set up your Tilo identity")
-            paragraph(
-                "You are already signed in to this computer. Before the Tilo Desktop opens, it needs a local identity for collaboration and for invitations between devices. This does not replace your Linux login or create an online account. Individual app edits are not all cryptographically signed yet.",
-            )
-        } else {
-            page_title("Set up your Tilo identity")
-            paragraph(
-                "You get an identity that belongs to you, and this device gets its own key. Collaboration and invitations rely on it. Not every edit in apps is signed yet.",
-            )
-        }
+        page_title("Set up your Tilo identity")
+        paragraph(
+            if s.host_desktop {
+                "Your Linux login stays the same. Use your Tilo identity to open your workspaces on this computer."
+            } else {
+                "Already use Tilo? Bring your identity here to open the same workspaces. Create one if this is your first device."
+            },
+        )
         stack(gap: .sibling) {
             row(gap: .sibling, align: .start) {
                 ui.Icon(.users, secondary: true)
-                ui.Text(
-                    "Members see one stable identity for you, and it vouches for each of your devices.",
-                )
+                ui.Text("People recognize you across devices, even when you switch computers.")
             }
             row(gap: .sibling, align: .start) {
                 ui.Icon(.hard_drive, secondary: true)
-                ui.Text(
-                    "It is created on this computer. Nothing is uploaded and no server keeps a copy.",
-                )
+                ui.Text("Each device has its own key. Keep a recovery copy.")
             }
             row(gap: .sibling, align: .start) {
                 ui.Icon(.lock, secondary: true)
-                ui.Text("It is not an account and has no password. There is nothing to sign in to.")
+                ui.Text("Your identity also works on tilo.sh. No separate account is needed.")
             }
         }
     }
@@ -599,6 +578,7 @@ view protect_page(s: session.Setup) {
 /// The identity exists: keep a way to bring it back, a recovery key on paper or an encrypted file.
 template view backup_page(
     s: session.Setup,
+    short: Bool,
     new_passphrase: State<Text>,
     confirmation: State<Text>,
 ) {
@@ -613,7 +593,7 @@ template view backup_page(
             }
         }
     } else if not s.backup_available {
-        done_page(s)
+        done_page(s, short)
     } else {
         stack(gap: .section) {
             page_title("Back up your Tilo identity")
@@ -863,7 +843,7 @@ view codecs_page(s: session.Setup) {
 }
 
 /// The hand-off: the identity is ready, or this device joined someone's.
-view done_page(s: session.Setup) {
+view done_page(s: session.Setup, short: Bool) {
     stack(gap: .section) {
         if s.joined {
             page_title(
@@ -871,39 +851,45 @@ view done_page(s: session.Setup) {
                     "{s.joined_label} is now one of {s.joined_person}’s devices."
                 } else { "Device added" },
             )
-        } else {
+        } else if not short {
             page_title("Welcome to Tilo")
-            paragraph(
-                "The desktop is ready. Start with anything: open an app, search for what you need, or invite someone to a workspace.",
-            )
+            paragraph("Use one identity to open your workspaces on every Tilo device.")
         }
-        // The ways to make Tilo the person's own: what the system they ran before kept, the
-        // accounts they already use, and the apps they want. Each leaves setup and opens there.
+        // The migration engine can offer browsers and accounts even when no old disk was found.
         ui.Section(title: "Make Tilo yours") {
-            if s.old_system != "" {
-                ui.ListRow(
-                    "Bring your things from {s.old_system}",
-                    icon: .hard_drive,
-                    secondary: "Folders, browsers and mail come over. Nothing on that disk changes.",
-                    description: "Folders, browsers and mail come over. Nothing on that disk changes.",
-                    disclosure: true,
-                ) {
-                    on activate: session.choose(s, option: "migrate")
-                }
+            ui.ListRow(
+                if s.old_system != "" {
+                    "Bring your things from {s.old_system}"
+                } else { "Bring your things over" },
+                icon: .hard_drive,
+                secondary: "Choose what to copy",
+                description: "Review sources and choose what to copy into your workspace",
+                disclosure: true,
+            ) {
+                on activate: session.choose(s, option: "migrate")
             }
             ui.ListRow(
                 "Connect your accounts",
                 icon: .user,
-                secondary: "Mail, calendars and cloud storage you already use",
+                secondary: "Mail, calendars and storage",
                 description: "Mail, calendars and cloud storage you already use",
                 disclosure: true,
             ) {
                 on activate: session.choose(s, option: "accounts")
             }
             ui.ListRow(
+                "Get help from Assistant",
+                icon: .sparkles,
+                secondary: "Plan your setup",
+                description: "Choose a model or ask for a setup checklist",
+                disclosure: true,
+            ) {
+                on activate: session.choose(s, option: "assistant")
+            }
+            ui.ListRow(
                 "Choose apps in the Store",
                 icon: .store,
-                secondary: "Add what you need beside the apps Tilo comes with",
+                secondary: "Find more apps",
                 description: "Add what you need beside the apps Tilo comes with",
                 disclosure: true,
             ) {
@@ -1073,7 +1059,7 @@ view footer(s: session.Setup) {
             ui.ListRow(
                 "Use my existing Tilo identity",
                 icon: .user,
-                secondary: "Bring it over from another device or a backup",
+                secondary: "From a device or backup",
                 description: "Bring it over from another device or a backup",
                 disclosure: true,
             ) {
@@ -1095,7 +1081,7 @@ view footer(s: session.Setup) {
                 ui.ListRow(
                     "Use a code from another device",
                     icon: .monitor,
-                    secondary: "Run tilo device add on a device that already has your identity",
+                    secondary: "Run tilo device add there",
                     description: "Run tilo device add on a device that already has your identity",
                     disclosure: true,
                 ) {
@@ -1113,7 +1099,7 @@ view footer(s: session.Setup) {
                 ui.ListRow(
                     "Restore from a backup",
                     icon: .archive,
-                    secondary: "Open an encrypted identity backup file",
+                    secondary: "Open an encrypted file",
                     description: "Open an encrypted identity backup file",
                     disclosure: true,
                 ) {

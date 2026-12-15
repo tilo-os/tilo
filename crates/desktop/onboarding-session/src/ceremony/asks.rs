@@ -250,11 +250,12 @@ impl Ceremony {
     }
 }
 
-/// Where the hand-off's choice `option` leads: the migration app, Settings' accounts, or the Store.
+/// A hand-off opens an app without sending a request on the person’s behalf.
 fn then_opens(option: &str) -> Option<&'static str> {
     Some(match option {
         "migrate" => "tilo://open#/me/so.tilo.migrate",
         "accounts" => "settings://accounts",
+        "assistant" => "tilo://open#/me/so.tilo.assistant",
         "store" => "tilo://open#/me/so.tilo.store",
         _ => return None,
     })
