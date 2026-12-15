@@ -1556,7 +1556,7 @@ mod tests {
                 nearby,
             }) as SharedLink
         };
-        shared.fabric = configure(BTreeSet::from([phone.clone()]));
+        shared.fabric = configure(BTreeSet::from([phone]));
         {
             let mut state = shared.state.lock_recover();
             state.leases.clear();
