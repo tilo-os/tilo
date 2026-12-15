@@ -733,6 +733,17 @@ impl Reading {
         (f64::from(laid.layout.total_height) - self.content_rect().height()).max(0.0)
     }
 
+    /// In a scrolling column the top and bottom padding travel with the text.
+    /// Clip at the page edges, keeping the reading anchor at the inset line.
+    fn viewport_offset(&self, laid: &Laid) -> f32 {
+        if self.mode == ReadingMode::Continuous {
+            self.offset(laid)
+                - tilo_ui_base::num::f32_of_f64(self.text_rect(laid).y0 - self.rect.y0)
+        } else {
+            0.0
+        }
+    }
+
     fn offset(&self, laid: &Laid) -> f32 {
         if self.mode == ReadingMode::Continuous {
             tilo_ui_base::num::f32_of_f64(self.scroll_extent(laid) * self.place.clamp(0.0, 1.0))
@@ -878,6 +889,51 @@ impl Reading {
                 laid,
             );
         }
+        if self.mode == ReadingMode::Continuous
+            && let Some(paper) = self.paper
+        {
+            self.draw_scroll_edges(scene, transform, laid, paper);
+        }
+    }
+
+    /// Soften only the line entering or leaving the sheet. The first and last
+    /// words stay fully inked when the column reaches either end.
+    fn draw_scroll_edges(
+        &self,
+        scene: &mut vello::Scene,
+        transform: Affine,
+        laid: &Laid,
+        paper: Color,
+    ) {
+        use vello::peniko::{Brush, Fill, Gradient};
+        let column = self.content_rect();
+        let depth = (column.y0 - self.rect.y0).min(18.0);
+        let extent = self.scroll_extent(laid);
+        if depth <= 0.0 || extent <= 0.0 {
+            return;
+        }
+        let scrolled = f64::from(self.offset(laid));
+        for (edge, inward, distance) in [
+            (self.rect.y0, depth, scrolled),
+            (self.rect.y1, -depth, extent - scrolled),
+        ] {
+            if distance <= 0.0 {
+                continue;
+            }
+            let opacity = tilo_ui_base::num::f32_of_f64((distance / depth).min(1.0));
+            let wash = Gradient::new_linear((column.x0, edge), (column.x0, edge + inward))
+                .with_stops([
+                    (0.0_f32, paper.with_alpha(opacity)),
+                    (1.0, paper.with_alpha(0.0)),
+                ]);
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                &Brush::Gradient(wash),
+                None,
+                &Rect::new(column.x0, edge, column.x1, edge + inward).abs(),
+            );
+        }
     }
 
     /// The passages marked, as bands: the reader's marks and the live selection.
@@ -885,6 +941,7 @@ impl Reading {
         self.highlights
             .iter()
             .filter_map(|mark| mark_range(mark))
+            .map(|(block, from, to, ink)| (block, from, to, ink.with_alpha(0.45)))
             .chain(self.drawn.iter().map(|band| {
                 (
                     band.block,
@@ -969,7 +1026,7 @@ impl Reading {
                     base_family: paint.face,
                     marks: paint.bands,
                     active_match: self.active_match,
-                    offset: self.offset(laid),
+                    offset: self.viewport_offset(laid),
                 },
             );
         }
@@ -1481,6 +1538,27 @@ mod tests {
             tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
         ));
         Ok(())
+    }
+
+    #[test]
+    fn scrolling_moves_the_leading_margin_away_with_the_first_line() {
+        let (mut reading, _) = reader(&long_text(), None);
+        reading.mode = ReadingMode::Continuous;
+        reading.paper = Some(Color::WHITE);
+        lay_out(&mut reading, 360.0, 500.0).unwrap();
+        let laid = reading.laid.as_ref().unwrap();
+        let window = reading.windows(laid).next().unwrap();
+        let (_, bounds) = window.runs(&laid.layout.blocks[0]).next().unwrap();
+        let word = bounds.center();
+        let edge = vello::kurbo::Point::new(word.x, reading.rect.y0 + 10.0);
+        assert!(edge.y < reading.content_rect().y0);
+        assert!(reading.word_at(edge).is_none());
+        let extent = reading.scroll_extent(laid);
+        reading.scroll_to((word.y - edge.y) / extent);
+        let hit = reading
+            .word_at(edge)
+            .expect("the top word scrolls into the margin");
+        assert_eq!((hit.block, hit.start), (0, 0));
     }
 
     #[test]

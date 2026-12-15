@@ -79,7 +79,14 @@ impl Reading {
                     )),
                 )
             }
-            ReadingMode::Continuous => ((usize::MAX, content), None),
+            ReadingMode::Continuous => {
+                let viewport = Rect {
+                    y0: self.rect.y0,
+                    y1: self.rect.y1,
+                    ..content
+                };
+                ((usize::MAX, viewport), None)
+            }
             ReadingMode::Paged => ((start, content), None),
         };
         std::iter::once(first).chain(second)
@@ -88,7 +95,7 @@ impl Reading {
     pub(super) fn windows(&self, laid: &Laid) -> impl Iterator<Item = PageWindow> {
         self.columns(laid, self.first_page())
             .filter_map(move |(page, rect)| {
-                PageWindow::new(&laid.layout, page, rect, self.offset(laid))
+                PageWindow::new(&laid.layout, page, rect, self.viewport_offset(laid))
             })
     }
 

@@ -26,6 +26,8 @@ use super::model::{Block, ReadingStyle, Span};
 /// canonical text so text selection can map a point to a character offset.
 #[derive(Clone, Debug)]
 pub struct LineRun {
+    /// Direction of this run in visual order, including mixed-direction lines.
+    pub rtl: bool,
     pub x: f32,
     pub width: f32,
     /// Vertical offset within the line box (used to baseline inline math).
@@ -928,6 +930,11 @@ fn line_runs(ctx: &mut LineComposition<'_, '_>, line: &ComposedLine) -> (Vec<Lin
             continue;
         }
         runs.push(LineRun {
+            rtl: ctx
+                .bidi
+                .levels
+                .get(word.source_byte_start)
+                .is_some_and(Level::is_rtl),
             x,
             width: word.w * line.glyph_scale,
             y: word
@@ -1538,6 +1545,43 @@ mod tests {
                 font_signature: 0,
             },
         )
+    }
+
+    #[test]
+    fn passage_bands_span_spaces_and_follow_the_direction_of_the_word() {
+        let mut text = TextRenderer::new();
+        let face = FontChoice::Serif;
+        let layout = test_layout(
+            &mut text,
+            &[para("The tide came in"), para("hello שלום")],
+            500.0,
+            500.0,
+            &book_settings(),
+            "en",
+            &face,
+        );
+        let mut band = |block: &LaidBlock, range| {
+            let mut bands = Vec::new();
+            crate::reading::page::line_bands(
+                &mut text,
+                block,
+                &block.lines[0],
+                &face,
+                range,
+                |r| bands.push(r),
+            );
+            assert_eq!(bands.len(), 1);
+            bands[0]
+        };
+        let english = &layout.blocks[0];
+        let phrase = band(english, 1..11);
+        assert!(phrase.x0 > band(english, 0..3).x0);
+        assert!(phrase.x1 < band(english, 9..13).x1);
+        assert!(phrase.x1 > band(english, 4..8).x1);
+        let mixed = &layout.blocks[1];
+        let word = band(mixed, 6..10);
+        let first = band(mixed, 6..7);
+        assert!(first.x0 > word.x0 && (first.x1 - word.x1).abs() < 0.01);
     }
 
     /// A run of `text` that starts a new line indented `indent` ems.

@@ -218,60 +218,20 @@ fn draw_lines(
 ) {
     for line in window.lines(block) {
         let line_y = window.y(line.y);
-        // The marks first, under the words they cover.
-        for run in &line.runs {
-            if run.char_len == 0 {
-                continue;
-            }
-            let active = paint.active_match.map(|(index, start, end)| {
-                (index, start, end, Color::from_rgb8(255, 175, 35), true)
-            });
-            let marks = paint
-                .marks
-                .iter()
-                .map(|&(index, start, end, ink)| (index, start, end, ink, false));
-            for (mark_block, from, to, colour, current) in marks.chain(active) {
-                if mark_block != block.index {
-                    continue;
+        let origin = (paint.rect.x0 + f64::from(block.indent), line_y);
+        let mut highlight = |from, to, colour, current| {
+            line_bands(text, block, line, paint.base_family, from..to, |rect| {
+                let mut band = (rect + vello::kurbo::Vec2::from(origin)).inflate(1.0, 0.0);
+                if current {
+                    // Keep the underline below descenders, even at small text sizes.
+                    band.y1 += 2.5;
                 }
-                let run_from = run.char_start;
-                let run_to = run.char_start + run.char_len;
-                let lo = from.max(run_from);
-                let hi = to.min(run_to);
-                if lo >= hi {
-                    continue;
-                }
-                let x = paint.rect.x0 + f64::from(block.indent) + f64::from(run.x);
-                let y = line_y + f64::from(run.y);
-                let mut edge = |at: usize| {
-                    x + run_advance(
-                        text,
-                        block,
-                        run,
-                        line.glyph_scale,
-                        paint.base_family,
-                        at.saturating_sub(run_from),
-                    )
-                };
-                let x0 = edge(lo);
-                let x1 = edge(hi);
-                let band = Rect::new(
-                    x0,
-                    y - 1.0,
-                    x1.max(x0 + 1.0),
-                    y + f64::from(block.size) + 2.0,
-                );
-                let band = if current {
-                    Rect::new(band.x0 - 1.5, band.y0 + 3.0, band.x1 + 1.5, band.y1 + 3.0)
-                } else {
-                    band
-                };
                 scene.fill(
                     Fill::NonZero,
                     transform,
-                    colour.with_alpha(0.45),
+                    colour,
                     None,
-                    &band.to_rounded_rect(if current { 3.0 } else { 0.0 }),
+                    &band.to_rounded_rect(3.0),
                 );
                 if current {
                     scene.fill(
@@ -282,7 +242,22 @@ fn draw_lines(
                         &Rect::new(band.x0, band.y1 - 2.0, band.x1, band.y1),
                     );
                 }
+            });
+        };
+        for &(index, from, to, colour) in paint.marks {
+            if index == block.index {
+                highlight(from, to, colour, false);
             }
+        }
+        if let Some((index, from, to)) = paint.active_match
+            && index == block.index
+        {
+            highlight(
+                from,
+                to,
+                Color::from_rgb8(255, 175, 35).with_alpha(0.45),
+                true,
+            );
         }
         for run in &line.runs {
             let weight = if run.bold {
@@ -341,6 +316,55 @@ fn draw_lines(
                     .with_family(family),
             );
         }
+    }
+}
+
+/// Join the spaces inside a marked phrase. A visual neighbour can be outside
+/// the source range on a bidirectional line, so stop at each unmarked gap.
+pub(super) fn line_bands(
+    text: &mut TextRenderer,
+    block: &LaidBlock,
+    line: &LaidLine,
+    base: &FontChoice,
+    range: std::ops::Range<usize>,
+    mut paint: impl FnMut(Rect),
+) {
+    let mut pending: Option<Rect> = None;
+    for run in &line.runs {
+        let start = range.start.saturating_sub(run.char_start);
+        let end = range.end.saturating_sub(run.char_start).min(run.char_len);
+        let (left, right) = if run.rtl { (end, start) } else { (start, end) };
+        let begins_inside = left != 0 && left != run.char_len;
+        if (start >= end || begins_inside)
+            && let Some(previous) = pending.take()
+        {
+            paint(previous);
+        }
+        if start >= end {
+            continue;
+        }
+        let mut edge = |at| {
+            let advance = run_advance(text, block, run, line.glyph_scale, base, at);
+            f64::from(run.x)
+                + if run.rtl {
+                    f64::from(run.width) - advance
+                } else {
+                    advance
+                }
+        };
+        let x = edge(left);
+        let size = f64::from(block.size);
+        let y = f64::from(run.y) + size * 0.08;
+        let band = Rect::new(x, y, edge(right).max(x + 1.0), y + size * 1.12);
+        let joined = pending.take().map_or(band, |prior| prior.union(band));
+        if right != 0 && right != run.char_len {
+            paint(joined);
+        } else {
+            pending = Some(joined);
+        }
+    }
+    if let Some(last) = pending {
+        paint(last);
     }
 }
 
