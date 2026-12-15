@@ -132,6 +132,14 @@ public protocol AssistantSource: Sendable {
     func snapshotContext(route: String, query: String, limit: Int,
                          validating: @escaping SnapshotValidation) async throws -> [SnapshotObservation]
 
+    /// Explicit reads of recent work or the exact originals of reviewed observations.
+    func inspectSnapshot(_ review: SnapshotReview,
+                         validating: @escaping SnapshotValidation) async throws -> SnapshotReview.Result
+
+    /// A separate, deliberate Tasks operation. Return the task's own reading.
+    func snapshotTask(_ action: SnapshotTask.Action, route: String,
+                      validating: @escaping SnapshotValidation) async throws -> SnapshotTask
+
     /// Ask once about exactly the approved input, while the original sources are still available.
     /// The result authorizes no action.
     func assessSnapshot(_ snapshot: SnapshotRequest,

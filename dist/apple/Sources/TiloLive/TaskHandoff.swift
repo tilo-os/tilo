@@ -57,9 +57,10 @@ public struct TaskHandoff: Sendable, Hashable, Codable {
         public let submission: UUID
         public let agent, source, revision, anchor, snapshot: String
         public let goal: String?
+        public let seconds: UInt32
 
         public init(scope: Scope, submission: UUID, agent: String, source: String, revision: String,
-                    anchor: String = "", snapshot: String, goal: String? = nil) {
+                    anchor: String = "", snapshot: String, goal: String? = nil, seconds: UInt32 = 0) {
             self.scope = scope
             self.submission = submission
             self.agent = agent
@@ -68,6 +69,7 @@ public struct TaskHandoff: Sendable, Hashable, Codable {
             self.anchor = anchor
             self.snapshot = snapshot
             self.goal = goal
+            self.seconds = seconds
         }
     }
 
@@ -81,6 +83,8 @@ public struct TaskHandoff: Sendable, Hashable, Codable {
         public let source, revision, anchor: String
         public let phase: Phase
         public let generation, run, workerID, question, finding, stopped: String?
+        public let workerPerson: String?
+        public let independent: Bool
         public let workedMilliseconds, limitMilliseconds: UInt64?
         public let needsTime: Bool
 
@@ -90,7 +94,7 @@ public struct TaskHandoff: Sendable, Hashable, Codable {
             let worker: JSON?
             let generation, run, question, finding, stopped: String?
             let worked_ms, limit_ms: UInt64?
-            let needs_time: Bool?
+            let needs_time, independent: Bool?
         }
 
         /// Tasks answers this read as JSON encoded in a Text value.
@@ -107,7 +111,10 @@ public struct TaskHandoff: Sendable, Hashable, Codable {
             phase = read.state
             generation = read.generation
             run = read.run
-            workerID = read.worker?["actor"]?["member"]?["agent"]?["id"]?.string
+            let agent = read.worker?["actor"]?["member"]?["agent"]
+            workerID = agent?["id"]?.string
+            workerPerson = agent?["person"]?.string
+            independent = read.independent ?? false
             question = read.question
             finding = read.finding
             stopped = read.stopped
@@ -160,6 +167,9 @@ struct HandoffCall: Sendable {
     }
 
     static func submit(_ input: TaskHandoff.Submission) throws -> Self {
+        guard input.seconds <= 86_400 else {
+            throw TiloEngine.Problem.refused(code: "invalid_argument", reason: "Use a time limit of at most one day.")
+        }
         var args: [String: JSON] = [
             "submission": .string(input.submission.uuidString.lowercased()),
             "who": try worker(input.agent, in: input.scope), "independent": true,
@@ -167,6 +177,7 @@ struct HandoffCall: Sendable {
             "anchor": .string(input.anchor), "snapshot": .string(input.snapshot)
         ]
         if let goal = input.goal { args["goal"] = .string(goal) }
+        if input.seconds > 0 { args["seconds"] = .number(Double(input.seconds)) }
         return try Self(scope: input.scope, id: nil, action: "submit_assignment", arguments: args, invocation: input.submission)
     }
 
@@ -233,12 +244,13 @@ struct HandoffCall: Sendable {
 }
 
 extension TiloEngine {
-    private func callHandoff(_ call: HandoffCall) async throws -> JSON {
+    private func callHandoff(_ call: HandoffCall,
+                             beforeDispatch: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> JSON {
         let route = state
         guard case .open = route else { throw Problem.notOpen }
         try Task.checkCancellation()
         let result = try await ask("return globalThis.__tiloLive.handoff(given, request)", patience: .seconds(105),
-                                   ["given": pass, "request": call.wire.any])
+                                   ["given": pass, "request": call.wire.any], beforeDispatch: beforeDispatch)
         try Task.checkCancellation()
         guard state == route else { throw Problem.notOpen }
         return try unwrapEnvelope(result, as: JSON.self)
@@ -246,9 +258,10 @@ extension TiloEngine {
 
     /// A submission returns its task reference. Only a later status can say
     /// that a worker actually took the assignment.
-    public func submitHandoff(_ input: TaskHandoff.Submission) async throws -> TaskHandoff {
+    public func submitHandoff(_ input: TaskHandoff.Submission,
+                              beforeDispatch: (@MainActor @Sendable () throws -> Void)? = nil) async throws -> TaskHandoff {
         let call = try HandoffCall.submit(input)
-        return try call.returnedTask(await callHandoff(call))
+        return try call.returnedTask(await callHandoff(call, beforeDispatch: beforeDispatch))
     }
 
     public func handoffStatus(_ task: TaskHandoff) async throws -> TaskHandoff.Status {
@@ -265,13 +278,15 @@ extension TiloEngine {
         return try call.returnedTask(await callHandoff(call))
     }
 
-    public func answerHandoff(_ status: TaskHandoff.Status, with answer: String) async throws {
-        _ = try await callHandoff(.answer(status, answer: answer))
+    public func answerHandoff(_ status: TaskHandoff.Status, with answer: String,
+                              beforeDispatch: (@MainActor @Sendable () throws -> Void)? = nil) async throws {
+        _ = try await callHandoff(.answer(status, answer: answer), beforeDispatch: beforeDispatch)
     }
 
     /// Continue from the result the person reviewed. The next attempt belongs to the same task.
-    public func continueHandoff(_ status: TaskHandoff.Status, instruction: String) async throws {
-        _ = try await callHandoff(.continueHandoff(status, instruction: instruction))
+    public func continueHandoff(_ status: TaskHandoff.Status, instruction: String,
+                                beforeDispatch: (@MainActor @Sendable () throws -> Void)? = nil) async throws {
+        _ = try await callHandoff(.continueHandoff(status, instruction: instruction), beforeDispatch: beforeDispatch)
     }
 
     /// Only call for an explicit restart by the person. A lost network reply

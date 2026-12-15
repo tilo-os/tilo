@@ -15,7 +15,7 @@ final class SnapshotBridgeTests: XCTestCase {
     private var source: TiloSource!
     private var approved = false
     private let route = String(repeating: "a", count: 64)
-    private let note = SnapshotObservation(id: "selection", kind: "pasted", label: "Receipt",
+    private let note = SnapshotObservation(id: "selection", kind: "window", label: "Receipt",
                                            text: "Delivery to Åland\nOne crate", partial: true)
     private var request: SnapshotRequest {
         SnapshotRequest(route: route, observedAtMs: 1_798_000_000_000, request: "", observations: [note])
@@ -52,7 +52,9 @@ final class SnapshotBridgeTests: XCTestCase {
         });
         if (window.move === action) device.workspace = 'other';
         if (window.refuse === action) return {state: 'failed', error: {code: window.code, message: 'private-sentinel'}};
-        const value = action === 'snapshot-options' ? window.options : action === 'snapshot-context' ? {observations: rows} : review;
+        const operation = argument.lookup && JSON.parse(argument.lookup).operation;
+        const checked = operation && operation !== 'recent' ? (window.checked ?? {state:'current'}) : {observations: rows};
+        const value = action === 'snapshot-options' ? window.options : action === 'snapshot-context' ? checked : review;
         return {state: 'succeeded', output: {value}};
       }
     };
@@ -154,9 +156,28 @@ final class SnapshotBridgeTests: XCTestCase {
         XCTAssertEqual(recorded[4]["argument"], ["snapshot": .string(protected)])
         XCTAssertEqual(JSON(text: protected), [
             "route": .string(route), "request": "", "observedAtMs": 1_798_000_000_000,
-            "observations": [["id": "selection", "kind": "pasted", "label": "Receipt",
+            "observations": [["id": "selection", "kind": "window", "label": "Receipt",
                                "text": "Delivery to Åland\nOne crate", "partial": true]]
         ])
+    }
+
+    func testOnlyReopenableSourcesCanBeOfferedForARead() async throws {
+        var input = request
+        for kind in ["pasted", "resource"] {
+            input.observations[0].kind = kind
+            await rejected(.invalidResponse) { _ = try await self.source.assessSnapshot(input) }
+        }
+        input.observations[0].id = "r_receipt"
+        try await run("review.evidence = review.goals[0].evidence = [review.next.target = 'r_receipt']")
+        input.observations[0].reference = "record:so.example.ledger:@tilo:package-primary"
+        await rejected(.invalidResponse) { _ = try await self.source.assessSnapshot(input) }
+        input.observations[0].reference = "record:so.example.ledger:root-b7/entry"
+        let suggested = try await source.assessSnapshot(input)
+        XCTAssertEqual(suggested.next.target, "r_receipt")
+        input.observations[0].kind = "window"
+        input.observations[0].id = "image_text"
+        try await run("review.evidence = review.goals[0].evidence = [review.next.target = 'image_text']")
+        await rejected(.invalidResponse) { _ = try await self.source.assessSnapshot(input) }
     }
 
     func testPreflightRejectsChangedRouteUnsupportedHostAndUnknownPerson() async throws {
@@ -177,6 +198,144 @@ final class SnapshotBridgeTests: XCTestCase {
         let recorded = try await calls()
         XCTAssertEqual(recorded.count, 5)
         XCTAssertTrue(recorded.allSatisfy { $0["argument"] == .object([:]) })
+    }
+
+    func testRecentWorkHasNoWindowAndReviewNeverAcceptsAnUnrequestedAuthority() async throws {
+        let recent = SnapshotReview(route: route, operation: .recent)
+        let result = try await source.inspectSnapshot(recent, validating: { true })
+        guard case .recent(let items) = result else { return XCTFail("No recent items") }
+        let read = SnapshotReview(route: route, operation: .verify, observations: items)
+        let checked = try await source.inspectSnapshot(read, validating: { true })
+        XCTAssertEqual(checked, .current)
+        let recorded = try await calls()
+        let requests = recorded.compactMap { $0["argument"]?["lookup"]?.string.flatMap { JSON(text: $0) } }
+        XCTAssertEqual(requests, [try JSON.encode(recent), try JSON.encode(read)])
+        XCTAssertEqual(requests.first, ["route":.string(route), "operation":"recent", "observations":[]])
+        try await run("window.checked = {state:'current',agent:'unrequested'}")
+        await rejected(.invalidResponse) { _ = try await self.source.inspectSnapshot(read, validating: { true }) }
+        try await run("window.checked = {state:'current',invoke:'private-sentinel'}")
+        await rejected(.invalidResponse) { _ = try await self.source.inspectSnapshot(read, validating: { true }) }
+        await rejected(.sourcesChanged) { _ = try await self.source.inspectSnapshot(read, validating: { false }) }
+        await rejected(.invalidRequest) {
+            _ = try await self.source.inspectSnapshot(.init(route: self.route, operation: .watch, observations: items),
+                                                       validating: { true })
+        }
+        let all = try await calls()
+        XCTAssertEqual(all.filter { $0["argument"]?["lookup"] != nil }.count, 4)
+        XCTAssertFalse(all.contains { $0["target"]?["address"]?["action"] == "assess" })
+    }
+
+    /// An independent device-side ledger. Responses may be lost, stale or
+    /// misdirected. The test checks the writes and the final record itself.
+    private func startTasks() async throws {
+        try await run(#"""
+        window.checked = {state:'current', agent:'scout'};
+        window.writes = [];
+        window.task = null;
+        const invoke = device.invoke.bind(device);
+        device.invoke = async (target, args, options) => {
+          if (target.provider !== 'so.tilo.tasks') return invoke(target, args, options);
+          const {action, resource} = target.address;
+          const ok = value => ({invocation:options.invocation, state:'succeeded', output:{value}});
+          if (action === 'recent_assignments') {
+            return ok(JSON.stringify(task ? [{task:task.task, source:task.source, revision:task.revision,
+                                               anchor:task.anchor, state:task.state}] : []));
+          }
+          if (action === 'submit_assignment' && resource === 'tl:so.tilo.tasks') {
+            writes.push({action, args, invocation:options.invocation});
+            window.task = {task:'root-tasks/i6',source:args.source,revision:args.revision,anchor:args.anchor,
+                           limit_ms:args.seconds * 1000,
+                           worker:{actor:{member:args.who}}, generation:'g1', state:'offered', independent:args.independent};
+            if (window.loseReceipt) return {state:'unknown', invocation:options.invocation};
+            return ok({app:target.provider, kind:'tl.so.tilo.tasks.Task', id:task.task});
+          }
+          if (!task || resource !== 'tl:so.tilo.tasks:' + task.task) throw Error('wrong task');
+          if (action === 'assignment_status') return ok(JSON.stringify(task));
+          if (!['answer_assignment', 'continue_assignment'].includes(action)) throw Error('unexpected write');
+          writes.push({action, args, invocation:options.invocation});
+          if (args.generation !== task.generation || args.run !== task.run) throw Error('stale attempt');
+          task.generation += '1'; task.state = 'offered'; task.question = task.finding = task.run = null;
+          return ok(null);
+        };
+        """#)
+    }
+
+    func testTaskWriteIsBoundedAndAnUncertainReceiptIsFoundWithoutSubmittingTwice() async throws {
+        try await startTasks()
+        try await run("window.loseReceipt = true")
+        let submission = SnapshotAssignment(agent: "scout", goal: "Check the count", brief: "Two dimensions remain.")
+        let item = SnapshotObservation(id: "h_a", kind: "resource", label: "Private", text: "private-sentinel",
+                                       reference: "tl:example.solver:root-eq/i2")
+        let action = SnapshotTask.Action.submit(submission, history: [item])
+        await rejected(.unconfirmedTask) {
+            _ = try await self.source.snapshotTask(action, route: self.route, validating: { true })
+        }
+        let result = try await source.snapshotTask(action, route: route, validating: { true })
+        XCTAssertEqual(result.id, "root-tasks/i6")
+        XCTAssertNil(result.reply)
+        let raw = try await run("return JSON.stringify(writes)")
+        XCTAssertFalse(raw.contains("private-sentinel"))
+        XCTAssertFalse(raw.contains("root-eq"))
+        let writes = try XCTUnwrap(JSON(text: raw)?.array)
+        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(writes.first?["invocation"], .string(submission.id.uuidString.lowercased()))
+        XCTAssertEqual(writes.first?["args"]?["seconds"], 90)
+        XCTAssertEqual(writes.first?["args"]?["independent"], true)
+        XCTAssertEqual(writes.first?["args"]?["snapshot"], .string(submission.brief))
+        try await run("task.limit_ms = null")
+        await rejected(.unconfirmedTask) {
+            _ = try await self.source.snapshotTask(action, route: self.route, validating: { true })
+        }
+        try await run("task.limit_ms = 90000; task.worker.actor.member.agent.person = 'different-person'")
+        await rejected(.unconfirmedTask) {
+            _ = try await self.source.snapshotTask(action, route: self.route, validating: { true })
+        }
+    }
+
+    func testReplyCanResumeOnlyTheQuestionAndWorkerAttemptActuallyReviewed() async throws {
+        try await startTasks()
+        let submission = SnapshotAssignment(agent: "scout", goal: "Compare", brief: "Check both results.")
+        let task = try await source.snapshotTask(.submit(submission, history: []), route: route, validating: { true })
+        try await run("Object.assign(task, {state:'needs_answer', run:'one', question:'Which version?'})")
+        let question = try await source.snapshotTask(.status(id: task.id), route: route, validating: { true })
+        XCTAssertEqual(question.reply, .answer)
+        try await run("task.run = 'two'")
+        await rejected(.sourcesChanged) {
+            _ = try await self.source.snapshotTask(.reply(question, text: "Latest"), route: self.route, validating: { true })
+        }
+        try await run("task.independent = false")
+        let changed = try await source.snapshotTask(.status(id: task.id), route: route, validating: { true })
+        XCTAssertNil(changed.reply)
+        try await run("task.independent = true")
+        let fresh = try await source.snapshotTask(.status(id: task.id), route: route, validating: { true })
+        let offered = try await source.snapshotTask(.reply(fresh, text: "Latest"), route: route, validating: { true })
+        XCTAssertEqual(offered.id, task.id)
+        XCTAssertNil(offered.reply)
+        try await run("Object.assign(task, {state:'in_review',run:'three',finding:'Version 3 has two results.'})")
+        let finding = try await source.snapshotTask(.status(id: task.id), route: route, validating: { true })
+        XCTAssertEqual(finding.reply, .revise)
+        _ = try await source.snapshotTask(.reply(finding, text: "Include the difference."), route: route, validating: { true })
+        let ledger = try await run("return JSON.stringify(writes)")
+        let writes = try XCTUnwrap(JSON(text: ledger)?.array)
+        XCTAssertEqual(writes.compactMap { $0["action"]?.string }, ["submit_assignment","answer_assignment","continue_assignment"])
+        XCTAssertEqual(writes[1]["args"], ["run":"two","generation":"g1","answer":"Latest"])
+        XCTAssertEqual(writes[2]["args"], ["run":"three","generation":"g11","instruction":"Include the difference."])
+    }
+
+    func testTaskDenialAndStaleHistoryNeverReachAWrite() async throws {
+        try await startTasks()
+        let item = SnapshotAssignment(agent: "scout", goal: "Check", brief: "Only this.")
+        for (result, refusal) in [("changed", SnapshotError.sourcesChanged), ("unavailable", .denied)] {
+            try await run("window.checked = {state:'\(result)'}")
+            await rejected(refusal) {
+                _ = try await self.source.snapshotTask(.submit(item, history: []), route: self.route, validating: { true })
+            }
+        }
+        await rejected(.sourcesChanged) {
+            _ = try await self.source.snapshotTask(.submit(item, history: []), route: self.route, validating: { false })
+        }
+        let ledger = try await run("return JSON.stringify(writes)")
+        XCTAssertEqual(ledger, "[]")
     }
 
     func testRevokingConsentDuringPreflightPreventsBothPrivateDispatches() async throws {
@@ -203,6 +362,25 @@ final class SnapshotBridgeTests: XCTestCase {
         XCTAssertEqual(recorded.compactMap { $0["target"]?["address"]?["action"]?.string },
                        ["snapshot-options", "snapshot-options"])
         XCTAssertTrue(recorded.allSatisfy { $0["argument"] == .object([:]) })
+    }
+
+    func testTheReviewedQuestionIsSeparateFromTheAnswerAndCannotStartAQuestionLoop() async throws {
+        var input = request
+        input.question = "Which quantity do you mean?"
+        await rejected(.invalidRequest) { _ = try await self.source.assessSnapshot(input) }
+        input.request = "The second one"
+        _ = try await source.assessSnapshot(input)
+        let asked = try await calls()
+        let body = try XCTUnwrap(asked.last?["argument"]?["snapshot"]?.string)
+        let fields = try XCTUnwrap(JSON(text: body))
+        XCTAssertEqual(fields["question"], "Which quantity do you mean?")
+        XCTAssertEqual(fields["request"], "The second one")
+        XCTAssertEqual(fields["observations"]?.array?.count, 1)
+        try await run("""
+            review.missing = 'Which quantity do you mean?';
+            review.next = {kind:'ask', target:'', summary:'Ask again.', check:'Check the reply.'};
+            """)
+        await rejected(.invalidResponse) { _ = try await self.source.assessSnapshot(input) }
     }
 
     func testADescriptionCanStandAloneAndOnlyReviewedHistoryCanBeCited() async throws {

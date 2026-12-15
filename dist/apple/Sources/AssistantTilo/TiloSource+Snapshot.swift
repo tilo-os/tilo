@@ -2,7 +2,7 @@ import AssistantCore
 import Foundation
 import TiloLive
 
-private struct SnapshotSession: Equatable, Sendable {
+struct SnapshotSession: Equatable, Sendable {
     let person, workspace, page: String
     let generation: Int
 }
@@ -14,6 +14,11 @@ private struct Lookup: SnapshotValue {
 
 private struct History: SnapshotValue {
     let observations: [SnapshotObservation]
+}
+
+private struct Checked: SnapshotValue {
+    let state: String
+    let agent: String?
 }
 
 extension TiloSource {
@@ -49,7 +54,44 @@ extension TiloSource {
         return result
     }
 
-    private func snapshotSession() throws -> SnapshotSession {
+    public func inspectSnapshot(_ review: SnapshotReview,
+                                validating: @escaping SnapshotValidation) async throws -> SnapshotReview.Result {
+        let session = try snapshotSession()
+        let items = review.observations
+        try SnapshotChecks.history(items, limit: 6)
+        switch review.operation {
+        case .recent where !items.isEmpty, .verify where items.isEmpty:
+            throw SnapshotError.invalidRequest
+        case .watch:
+            guard items.count == 1, let first = items.first, ["assignment", "resource"].contains(first.kind),
+                  first.reference?.hasPrefix("tl:") == true else { throw SnapshotError.invalidRequest }
+        default: break
+        }
+        guard try await options(in: session).route == review.route else { throw SnapshotError.routeChanged }
+        let action = SnapshotAction.context(try protectedInput(review))
+        if review.operation == .recent {
+            let result: History = try await snapshotCall(action, in: session, validating: validating)
+            try SnapshotChecks.history(result.observations, limit: 6)
+            guard validating() else { throw SnapshotError.sourcesChanged }
+            return .recent(result.observations)
+        }
+        let result: Checked = try await snapshotCall(action, in: session, validating: validating)
+        guard validating() else { throw SnapshotError.sourcesChanged }
+        if let agent = result.agent {
+            guard review.operation == .assignment, result.state == "current",
+                  SnapshotChecks.safe(agent, bytes: 256, multiline: false),
+                  assistant == nil || assistant == agent else { throw SnapshotError.invalidResponse }
+            return .assignment(agent: agent)
+        }
+        switch result.state {
+        case "current" where review.operation != .assignment: return .current
+        case "changed": return .changed
+        case "unavailable": return .unavailable
+        default: throw SnapshotError.invalidResponse
+        }
+    }
+
+    func snapshotSession() throws -> SnapshotSession {
         try Task.checkCancellation()
         guard case .open(let page) = engine.state else { throw SnapshotError.unavailable }
         guard let person, SnapshotChecks.isDigest(person.id.value) else { throw SnapshotError.denied }
@@ -57,7 +99,7 @@ extension TiloSource {
         return SnapshotSession(person: person.id.value, workspace: workspace, page: page, generation: sessionGen)
     }
 
-    private func options(in session: SnapshotSession) async throws -> SnapshotOptions {
+    func options(in session: SnapshotSession) async throws -> SnapshotOptions {
         let options: SnapshotOptions = try await snapshotCall(.options, in: session, validating: { true })
         try SnapshotChecks.options(options)
         return options

@@ -17,7 +17,7 @@ enum SnapshotChecks {
 
     /// A returned label or proposal cannot use control codes or direction
     /// overrides to disguise the destination or the text under review.
-    private static func safe(_ text: String, bytes: Int, required: Bool = true, multiline: Bool = true) -> Bool {
+    static func safe(_ text: String, bytes: Int, required: Bool = true, multiline: Bool = true) -> Bool {
         guard text.utf8.count <= bytes, !required || hasText(text) else { return false }
         return text.unicodeScalars.allSatisfy { scalar in
             switch scalar.value {
@@ -72,6 +72,9 @@ enum SnapshotChecks {
     }
 
     static func input(_ snapshot: SnapshotRequest) throws {
+        if let question = snapshot.question, !hasText(snapshot.request) || !safe(question, bytes: 1_024) {
+            throw SnapshotError.invalidRequest
+        }
         guard snapshot.observedAtMs >= 0, snapshot.request.utf8.count <= 4096,
               validObservations(snapshot.observations),
               snapshot.image != nil || !snapshot.observations.isEmpty || hasText(snapshot.request) else {
@@ -122,12 +125,24 @@ enum SnapshotChecks {
               next.target.isEmpty || validID(next.target),
               safe(next.draft, bytes: 4096, required: next.kind == "prepare"), next.draft.isEmpty || next.kind == "prepare",
               safe(next.summary, bytes: 1024), safe(next.check, bytes: 1024) else { throw SnapshotError.invalidResponse }
+        let cited = answer.evidence.contains(next.target) || answer.goals.contains { $0.evidence.contains(next.target) }
         switch next.kind {
-        case "read" where observations.contains(next.target): return
-        case "prepare" where !answer.goals.isEmpty && (next.target.isEmpty || offered.contains(next.target)): return
-        case "done" where !answer.evidence.isEmpty && next.target.isEmpty: return
+        case "read" where cited:
+            guard request.observations.contains(where: { $0.id == next.target && $0.canRecheck }) else {
+                throw SnapshotError.invalidResponse
+            }
+        case "prepare" where !answer.goals.isEmpty && (next.target.isEmpty || cited): return
+        case "done" where next.target.isEmpty:
+            guard answer.evidence.contains(where: { id in
+                request.image?.id == id || request.observations.contains { item in
+                    item.id == id && item.kind != "activity" &&
+                        !(item.kind == "resource" && item.partial && !item.id.hasPrefix("h_"))
+                }
+            }) else { throw SnapshotError.invalidResponse }
         case "ask", "wait":
-            guard next.target.isEmpty else { throw SnapshotError.invalidResponse }
+            guard next.target.isEmpty, next.kind != "ask" || request.question == nil else {
+                throw SnapshotError.invalidResponse
+            }
         default: throw SnapshotError.invalidResponse
         }
     }

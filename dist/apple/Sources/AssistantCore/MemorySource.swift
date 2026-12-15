@@ -15,6 +15,8 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
         public var snapshotRoute: SnapshotOptions?
         public var relatedActivity: (@Sendable (String, Int) async throws -> [SnapshotObservation])?
         public var reviewSnapshot: (@Sendable (SnapshotRequest) async throws -> SnapshotAssessment)?
+        public var inspectSnapshot: (@Sendable (SnapshotReview) async throws -> SnapshotReview.Result)?
+        public var snapshotTask: (@Sendable (SnapshotTask.Action) async throws -> SnapshotTask)?
         public var subAgents: [SubAgent] = []
         public var subAgentChats: [SubAgent.ID: [Item]] = [:]
         /// The replies a task's line counts and the conversation does not show.
@@ -65,6 +67,8 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
     private let snapshotRoute: SnapshotOptions?
     private let relatedActivity: (@Sendable (String, Int) async throws -> [SnapshotObservation])?
     private let reviewSnapshot: (@Sendable (SnapshotRequest) async throws -> SnapshotAssessment)?
+    private let inspectReview: (@Sendable (SnapshotReview) async throws -> SnapshotReview.Result)?
+    private let reviewedTask: (@Sendable (SnapshotTask.Action) async throws -> SnapshotTask)?
     private let lock = NSLock()
     private let now: @Sendable () -> Date
     /// How long after it is asked a conversation's pieces arrive, as a site's do a moment after
@@ -113,6 +117,8 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
         self.snapshotRoute = content.snapshotRoute
         self.relatedActivity = content.relatedActivity
         self.reviewSnapshot = content.reviewSnapshot
+        self.inspectReview = content.inspectSnapshot
+        self.reviewedTask = content.snapshotTask
         self.now = now
         self.arrives = arrives
         sessionNow = Broadcast(content.session)
@@ -276,6 +282,24 @@ public final class MemorySource: AssistantSource, @unchecked Sendable {
         try Task.checkCancellation()
         guard validating() else { throw SnapshotError.sourcesChanged }
         return try await relatedActivity(query, limit)
+    }
+
+    @MainActor public func inspectSnapshot(_ review: SnapshotReview,
+                                          validating: @escaping SnapshotValidation) async throws -> SnapshotReview.Result {
+        try signedIn()
+        guard review.route == snapshotRoute?.route, let inspectReview else { throw SnapshotError.unsupported }
+        try Task.checkCancellation()
+        guard validating() else { throw SnapshotError.sourcesChanged }
+        return try await inspectReview(review)
+    }
+
+    @MainActor public func snapshotTask(_ action: SnapshotTask.Action, route: String,
+                                       validating: @escaping SnapshotValidation) async throws -> SnapshotTask {
+        try signedIn()
+        guard route == snapshotRoute?.route, let reviewedTask else { throw SnapshotError.unsupported }
+        try Task.checkCancellation()
+        guard validating() else { throw SnapshotError.sourcesChanged }
+        return try await reviewedTask(action)
     }
 
     @MainActor public func assessSnapshot(_ snapshot: SnapshotRequest,

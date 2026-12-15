@@ -32,6 +32,25 @@ public struct SnapshotObservation: SnapshotValue, Identifiable {
     /// A citation only. Actions must use the source the person actually offered.
     public var reference: String?
 
+    /// Only a live editor can offer a record for lookup. A title, a link
+    /// in an excerpt or a saved package's primary screen is insufficient.
+    package var savedRecord: String? {
+        guard kind == "resource", id.hasPrefix("r_"), let reference,
+              reference.utf8.count <= 512, OpenLink.accepts(reference: reference),
+              reference.wholeMatch(of: /record:[a-z0-9][a-z0-9.-]+:root-[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+/) != nil else { return nil }
+        return "tl:" + reference.dropFirst("record:".count)
+    }
+
+    package var canRecheck: Bool {
+        if id.hasPrefix("h_") { return true }
+        switch kind {
+        case "window", "nearby": return id != "image_text"
+        case "resource": return savedRecord != nil
+        case "conversation": return true
+        default: return false
+        }
+    }
+
     public init(id: String, kind: String, label: String, text: String, partial: Bool = false,
                 atMs: Int64? = nil, reference: String? = nil) {
         self.id = id
@@ -70,14 +89,16 @@ public struct SnapshotRequest: SnapshotValue {
     public var route: String
     public var observedAtMs: Int64
     public var request: String
+    public var question: String?
     public var observations: [SnapshotObservation]
     public var image: SnapshotImage?
 
     public init(route: String, observedAtMs: Int64, request: String, observations: [SnapshotObservation],
-                image: SnapshotImage? = nil) {
+                image: SnapshotImage? = nil, question: String? = nil) {
         self.route = route
         self.observedAtMs = observedAtMs
         self.request = request
+        self.question = question
         self.observations = observations
         self.image = image
     }
@@ -142,7 +163,7 @@ public struct SnapshotNextStep: SnapshotValue {
 /// Never show the host's raw refusal or a decoder error for a private request.
 public enum SnapshotError: Error, LocalizedError, Equatable, Sendable {
     case unsupported, denied, unavailable, invalidRequest, invalidResponse
-    case routeChanged, sourcesChanged, visionUnavailable, invalidImage, budget
+    case routeChanged, sourcesChanged, visionUnavailable, invalidImage, budget, unconfirmedTask
 
     public var errorDescription: String? {
         switch self {
@@ -156,6 +177,7 @@ public enum SnapshotError: Error, LocalizedError, Equatable, Sendable {
         case .visionUnavailable: String(localized: "Remove the image or choose a model that can read images.")
         case .invalidImage: String(localized: "Choose a smaller image or crop the area you want to share.")
         case .budget: String(localized: "The assistant has too little budget left to check your work.")
+        case .unconfirmedTask: String(localized: "Tasks hasn’t confirmed this change. Check the task before trying again.")
         }
     }
 }
