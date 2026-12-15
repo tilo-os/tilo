@@ -75,7 +75,7 @@ impl Apps {
         else {
             return Ok(());
         };
-        let waiting = || tilo_session_core::desktop::i18n::t("window-awaiting-readmission");
+        let waiting = || crate::i18n::t("window-awaiting-readmission");
         let generation = launches.linked_generation().ok_or_else(waiting)?;
         if launches.has_current_launch(pid) {
             return Ok(());
