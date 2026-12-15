@@ -25,6 +25,10 @@ const ARROW_FRACTION: f64 = 0.01;
 /// Formats a slider's value for assistive technology ("40 %", "1.5 s").
 type ValueText = Box<dyn Fn(f64) -> String>;
 
+fn percent_text(value: f64) -> String {
+    format!("{:.0}%", (value * 100.0).round())
+}
+
 /// A value as plain digits: at most two decimals, no trailing zeros.
 fn plain_number(value: f64) -> String {
     let text = format!("{value:.2}");
@@ -483,16 +487,12 @@ impl Slider {
     }
 
     /// What assistive technology says for `value`.
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "the rounded percentage is bounded to the inclusive range 0..=100"
-    )]
     fn spoken_value_of(&self, value: f64) -> String {
         if let Some(format) = &self.value_text {
             return format(value);
         }
         if self.range == (0.0, 1.0) {
-            format!("{}%", (value.clamp(0.0, 1.0) * 100.0).round() as i64)
+            percent_text(value.clamp(0.0, 1.0))
         } else {
             plain_number(value)
         }

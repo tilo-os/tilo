@@ -4076,6 +4076,11 @@
           "type": "bool"
         },
         {
+          "name": "percentage",
+          "doc": "Read and display the value as a percentage even outside the unit range, for example a scale of 1.5 as 150%. The binding keeps the original units.",
+          "type": "bool"
+        },
+        {
           "name": "enabled",
           "doc": "Whether it can be moved now.",
           "type": "bool"

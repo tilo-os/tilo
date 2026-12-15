@@ -321,6 +321,28 @@ tilo_test_env::scenario! {
         assert!(!scene.encoding().is_empty(), "the stops are drawn");
     }
 
+    phase a_scale_is_spoken_in_the_units_the_reader_sees;
+    {
+        use tilo_ui_base::component::Described;
+        let props = |percentage, n| {
+            let props = crate::widget::SliderProps {
+                percentage,
+                shows_value: true,
+                min: Some(0.8),
+                max: Some(2.0),
+                ..Default::default()
+            };
+            props.value.state.set(n);
+            props
+        };
+        let mut slider = Slider::from_props("size", props(true, 1.5));
+        assert_eq!(slider.accessibility().unwrap().value.as_deref(), Some("150%"));
+        assert!(slider.set_props(props(true, 0.899999999)));
+        assert_eq!(slider.accessibility().unwrap().value.as_deref(), Some("90%"));
+        assert!(slider.set_props(props(false, 1.5)));
+        assert_eq!(slider.accessibility().unwrap().value.as_deref(), Some("1.5"));
+    }
+
     phase a_change_of_props_keeps_the_hand_on_the_knob;
     {
         let mut s = slider_at(0.0, 0.0, 200.0, 30.0);

@@ -27,6 +27,9 @@ pub struct SliderProps {
     pub stops: Vec<f64>,
     /// Show the value in words beside the track: "72%".
     pub shows_value: bool,
+    /// Read and display the value as a percentage even outside the unit range,
+    /// for example a scale of 1.5 as 150%. The binding keeps the original units.
+    pub percentage: bool,
     /// Whether it can be moved now.
     pub enabled: bool,
     /// The person moved it: the value it is at now is the value.
@@ -44,6 +47,7 @@ impl Default for SliderProps {
             step: None,
             stops: Vec::new(),
             shows_value: false,
+            percentage: false,
             enabled: true,
             change: Event::None,
         }
@@ -62,6 +66,7 @@ impl Described for Slider {
             step,
             stops,
             shows_value,
+            percentage,
             enabled,
             change,
         } = props;
@@ -89,6 +94,9 @@ impl Described for Slider {
         if !stops.is_empty() {
             slider = slider.stops(stops);
         }
+        if percentage {
+            slider = slider.value_text(super::percent_text);
+        }
         if shows_value {
             slider = slider.shows_value();
         }
@@ -105,6 +113,13 @@ impl Described for Slider {
         {
             return false;
         }
+        self.shows_value = props.shows_value;
+        if props.percentage != self.value_text.is_some() {
+            self.value_text = props
+                .percentage
+                .then(|| Box::new(super::percent_text) as super::ValueText);
+        }
+        self.accessible_name = props.label;
         self.set_enabled(props.enabled);
         self.set_value(props.value.state.get());
         true
