@@ -1327,6 +1327,46 @@ fn a_key_after_a_pressed_control_waits_for_the_frame_the_press_changed() {
     );
 }
 
+#[test]
+fn a_dialog_answer_is_readable_while_disabled_and_pressable_after_validation() {
+    let saves = Rc::new(Cell::new(0));
+    let sheet = |enabled| {
+        let saved = Rc::clone(&saves);
+        Box::new(
+            crate::widget::ModalDialog::new("Collections", crate::widget::Text::new("Name"))
+                .open(true)
+                .with_test_id("collections")
+                .primary_action("Save", move || saved.set(saved.get() + 1))
+                .with_primary_enabled(enabled),
+        )
+    };
+    let mut driver = shown(sheet(false));
+    let save = |app: &mut App| {
+        app.window_controls()
+            .into_iter()
+            .find(|control| control.name == "Save")
+            .expect("Save remains visible")
+    };
+    let disabled = save(driver.app_mut());
+    assert!(!disabled.pressable);
+    let id = disabled.identity.expect("the answer has a stable key");
+    assert!(
+        !driver
+            .app_mut()
+            .press_window_control(&id, TargetAction::Activate)
+    );
+    assert_eq!(saves.get(), 0);
+    goes_on_showing(&mut driver, sheet(true));
+    assert!(save(driver.app_mut()).pressable);
+    assert!(
+        driver
+            .app_mut()
+            .press_window_control(&id, TargetAction::Activate)
+    );
+    driver.poll_frame().unwrap();
+    assert_eq!(saves.get(), 1);
+}
+
 /// A window's own Close and an open dialog's answer go by the same words: the dialog is the
 /// window the person works in, so a press by name reaches its Close, never the chrome behind it.
 #[test]

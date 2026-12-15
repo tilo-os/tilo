@@ -207,7 +207,7 @@ impl App {
             let actions: Vec<TargetAction> =
                 [TargetAction::Activate, TargetAction::ShowContextMenu]
                     .into_iter()
-                    .filter(|action| described.supports_action(action.accesskit()))
+                    .filter(|action| takes_action(&described, *action))
                     .collect();
             // What a field holds, or the hint it shows while it is empty, stands inside it where
             // a person reads it: a caller finds those words too, as it does the words a region
@@ -276,7 +276,7 @@ impl App {
                     name: shown.to_owned(),
                     identity: None,
                     rect: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
-                    actions: vec![TargetAction::Activate],
+                    actions: actions.clone(),
                     level: described.level(),
                     selected: false,
                 });
@@ -442,7 +442,7 @@ impl App {
             let shows_words = shows_words_in(described, name);
             matches_role
                 && (described.label().map(str::trim) == Some(name) || shows_words)
-                && takes_action(described, action)
+                && (described.is_disabled() || takes_action(described, action))
         };
         let tree = self.build_a11y_tree_update(1.0);
         let in_dialog = under_open_dialogs(&tree.nodes);
@@ -475,7 +475,12 @@ impl App {
                 .cloned()
                 .collect();
             if !in_dialog_by_name.is_empty() {
-                return in_dialog_by_name;
+                // A disabled answer still owns its name. Never redirect it
+                // to an enabled namesake behind the dialog.
+                return in_dialog_by_name
+                    .into_iter()
+                    .filter(|(_, node)| !node.is_disabled())
+                    .collect();
             }
         }
         shown
@@ -1095,6 +1100,9 @@ fn shows_words_in(described: &tilo_ui_base::accesskit::Node, name: &str) -> bool
 /// takes the keyboard through its own focus.
 #[cfg(feature = "native")]
 fn takes_action(described: &tilo_ui_base::accesskit::Node, action: TargetAction) -> bool {
+    if described.is_disabled() {
+        return false;
+    }
     described.supports_action(action.accesskit())
         || (matches!(action, TargetAction::Activate)
             && written_in(described)

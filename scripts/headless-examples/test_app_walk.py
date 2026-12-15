@@ -1231,6 +1231,25 @@ class PressingTheControlASelectorNames(unittest.TestCase):
         walk.press(session, {"prefix": "Allow"})
         self.assertEqual(session.pressed, [("named", "Allow")])
 
+    def test_press_uses_the_enabled_buttons_current_bounds_after_an_edit(self):
+        class Form:
+            def __init__(self):
+                self.ready = False
+                self.clicks = []
+
+            def targets(self, **kwargs):
+                enabled = self.ready
+                self.ready = True
+                return [{"name": "Save", "pressable": enabled,
+                         "rect": [10, 90 if enabled else 40, 80, 30]}]
+
+            def click_at(self, x, y):
+                self.clicks.append((x, y))
+
+        form = Form()
+        walk.press(form, "Save")
+        self.assertEqual(form.clicks, [(50, 105)])
+
     def test_a_control_with_no_words_is_pressed_by_what_it_does(self):
         session = self.Session(self.TARGETS)
         walk.press(session, {"doing": "open"})

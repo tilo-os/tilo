@@ -1983,14 +1983,13 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
     words of its own (a row the app names by its id), and `{"key": ..}` presses a
     control by the stable key its view gave it, which its words may share with
     another."""
-    target = control(session, selector)
-    if target is None:
-        # A control the window has not drawn yet: a person waits for it, a moment before the
-        # step's own waits give up.
-        target = until_shown(f"the control {selector!r} to be offered",
-                             lambda: control(session, selector), PRESS_WITHIN)
-    if target is None:
-        raise Failed(f"no control named {selector!r} is offered")
+    def available():
+        # A form can already show Save while validating the last edit.
+        # Read the bounds again when the button accepts a press.
+        found = control(session, selector)
+        return found if found and found.get("pressable", True) else None
+
+    target = until_shown(f"the control {selector!r} to accept a press", available, PRESS_WITHIN)
     identity = target.get("identity") or ""
     # A pointer press where the control is drawn, as the person's own: an assistive activation
     # (a press by name) names no press of theirs, so a call it makes runs as the app's own and
