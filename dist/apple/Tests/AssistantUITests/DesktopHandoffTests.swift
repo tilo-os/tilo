@@ -180,8 +180,12 @@ final class DesktopHandoffTests: XCTestCase {
                                              bounds: window.frame, title: "", sharingState: 0)
             let editor = row.target(application: "T3 Code", bundle: "com.t3tools.t3code",
                                     browser: true, screenAccess: false)
-            var front: WindowTarget? = editor
-            layer.frontWindow = { front }
+            // Same application, same redacted title and same position.
+            // Only the window number distinguishes the replacement.
+            let other = WindowTarget.Candidate(owner: row.owner, number: 45, layer: 0, alpha: 1,
+                                               bounds: row.bounds, title: "", sharingState: 0)
+                .target(application: "T3 Code", bundle: "com.t3tools.t3code", browser: true, screenAccess: false)
+            layer.frontWindow = { other }
             layer.takeWindow = { try WindowSnapshot.prepare($0, accessibility: true, screen: false) }
             layer.windowContext.captureFrame = { _ in XCTFail("No image grant"); throw CancellationError() }
             let frame = CGRect(x: 0, y: 0, width: 640, height: 640)
@@ -199,11 +203,10 @@ final class DesktopHandoffTests: XCTestCase {
             layer.submit()
             XCTAssertNil(layer.snapshot)
             XCTAssertNil(layer.handoff)
-            front = nil
             drive.press("Review non-private window")
             try await until { layer.captureFailure == .unavailable }
             XCTAssertNil(layer.snapshot)
-            front = editor
+            layer.frontWindow = { editor }
             layer.perform(.capture)
             await drive.until("the original window choice") { drive.has("Review non-private window") }
             drive.press("Review non-private window")
