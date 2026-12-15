@@ -391,6 +391,7 @@ d-km4hezzj-ranges = Bereiche
 d-km4hezzj-color = Farbe
 
 d-l2my2cwb = Notiz hinzufügen
+    .w-write-a-note-first = Schreib zuerst eine Notiz
     .doc = Schreibt eine Notiz zu der Stelle im offenen Kapitel von `b`.
     .did = schrieb eine Notiz
 
@@ -411,6 +412,7 @@ d-nvonvbnv-chapter = Kapitel
 d-nvonvbnv-block = Block
 
 d-y7xiu6cu = Kommentieren
+    .w-write-a-comment-first = Schreib zuerst einen Kommentar
     .doc = Kommentiert die Markierung `m` im Buch `b`.
     .did = kommentierte eine Markierung
 
@@ -581,6 +583,7 @@ d-jnthvtdd = Gefundene Bücher
     .w-search-project-gutenberg-for-a-free = Suche bei Project Gutenberg nach einem freien Buch; es steht hier, bis du es herunterlädst.
 
 d-tntic6tx = Buchseite
+    .w-custom-colour = Eigene Farbe
     .w-hide-controls-while-reading = Bedienelemente beim Lesen ausblenden
     .w-animate-page-turns = Umblättern animieren
     .w-ch = Kap. { $value }
@@ -662,6 +665,7 @@ d-qzus6seo = Markierungsseite
 d-hjpohooo = Buchzeile
 
 d-4dzykgkv = Markierungszeile
+    .w-chapter = Kapitel { $value }
 
 d-so-tilo-ebook-keywords = buch, bücher, ebook, ebooks, epub, lesen, leser, roman, bibliothek, markierungen, anmerkungen
 
@@ -674,16 +678,20 @@ d-rmk5y2dl = Sortieren nach
 d-iw7jv3y3 = Beendete ausblenden
     .doc = Ob das Regal die Bücher auslässt, die eine Person beendet hat.
 
-d-jya2xpym = Markieren
-    .doc = Eine Markierungsfarbe, nach dem Namen, mit dem sie gewählt wird, und der Farbe, die sie malt.
-    .noun = { $count ->
-        [one] Markierung
-       *[other] Markierungen
-    }
+d-qj5mcwoj = Markierungsfarbe wählen
+    .doc = Wendet die gewählte Farbe auf die Textstelle und ihre Kommentare an.
+    .did = änderte eine Markierungsfarbe
+    .w-choose-a-highlighter = Wähle eine Markierungsfarbe
 
-d-2mud3bws = Name
+d-qj5mcwoj-m = Markierung
 
-d-ztqdbzwg = Wert
+d-qj5mcwoj-index = Index
+
+d-nvitdnuw = Notiz hinzufügen~present
+
+d-w3g36vsb = Kommentieren~present
+
+d-5cgwwjpd = Markierungsfarbe wählen~present
 
 d-qazz5dbn = Regalreihenfolge setzen
     .doc = Ordnet das Regal nach Titel, nach Autor oder nach den zuletzt hinzugefügten Büchern.

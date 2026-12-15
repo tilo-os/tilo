@@ -944,6 +944,7 @@ action highlight(b: Book, chapter: Int, ranges: List<Int>, color: Text) uses tim
 action add_note(b: Book, chapter: Int, ranges: List<Int>, color: Text, text: RichText) uses time (
     did: "wrote a note on a passage",
 ) {
+    require text.text.trim() != "" "Write a note first"
     let pieces = pieces_of(ranges)
     b.marks.insert(
         Mark(
@@ -992,6 +993,7 @@ action toggle_bookmark(b: Book, chapter: Int, block: Int) uses time (
 
 /// Comments on the highlight `m`, in the book `b`.
 action comment(b: Book, m: Mark, text: RichText) uses time (did: "commented on a highlight") {
+    require text.text.trim() != "" "Write a comment first"
     b.marks.insert(
         Mark(
             kind: "comment",
@@ -1018,10 +1020,16 @@ action change_color(b: Book, m: Mark, color: Text) (did: "recoloured a highlight
     }
 }
 
+/// Applies the highlighter chosen from the palette to this passage and its comments.
+action choose_highlighter(b: Book, m: Mark, index: Int) (did: "recoloured a highlight") {
+    require index >= 0 and index < highlight_colours().len() "Choose a highlighter"
+    change_color(b, m, highlighter_at(index))
+}
+
 /// Rewrites what a note or a comment says. Only its author may.
 action edit_mark_text(b: Book, m: Mark, text: RichText) (icon: .pencil, label: "Edit a note") {
     require created(m)?.owner == invoker "Only its author can edit a note"
-    require not text.is_empty() "Write a note first"
+    require text.text.trim() != "" "Write a note first"
     m.text = text
 }
 
@@ -1286,21 +1294,18 @@ fn face_of(lib: Library) -> Text {
     lib.face
 }
 
-/// A highlight colour, by the name it is chosen by and the colour it paints.
-type Highlight {
-    name: Text
-    value: Text
+/// The highlighters in reading order. The shared picker speaks their colour names.
+fn highlight_colours() -> List<Text> {
+    ["#f5d76e", "#b7e1a1", "#f5b7d0", "#a9cdf5", "#d4b7f5"]
 }
 
-/// The colours a passage is highlighted in.
-fn highlight_colours() -> List<Highlight> {
-    [
-        Highlight(name: "Yellow", value: "#f5d76e"),
-        Highlight(name: "Green", value: "#b7e1a1"),
-        Highlight(name: "Pink", value: "#f5b7d0"),
-        Highlight(name: "Blue", value: "#a9cdf5"),
-        Highlight(name: "Purple", value: "#d4b7f5"),
-    ]
+fn highlighter_at(i: Int) -> Text {
+    highlight_colours().at(i) ?? "#f5d76e"
+}
+
+/// Keep the selection actions close even when the passage spans several pages.
+fn passage_preview(words: Text) -> Text {
+    if words.len() > 160 { "{words.slice(0, 160)}…" } else { words }
 }
 
 /// The same commands are offered for a cover and for a compact library row.
@@ -2106,6 +2111,7 @@ view book_page(b: Book) {
     state picked: List<Int> = []
     state pick_color: Text = "#f5d76e"
     state noting: Bool = false
+    state custom_colour: Bool = false
     state note_text: RichText = RichText("")
     state commenting: Option<Mark> = .none
     state comment_text: RichText = RichText("")
@@ -2318,7 +2324,10 @@ view book_page(b: Book) {
                             .then(set(place, p))
                             .then(set(reveal, -1))
                         on showing(seeing: List<Int>): saw_blocks(b, seeing)
-                        on selected(at: List<Int>): set(picked, at).then(set(noting, false))
+                        on selected(at: List<Int>): set(picked, at)
+                            .then(set(noting, false))
+                            .then(set(note_text, RichText("")))
+                            .then(set(custom_colour, false))
                     }
                     row(gap: .related, align: .center, padding: .related) {
                         ui.Button(
@@ -2403,50 +2412,60 @@ view book_page(b: Book) {
     ui.ModalDialog(
         title: if noting { "Note" } else { "Selected passage" },
         open: not picked.is_empty(),
+        primary: if noting { "Save note" } else { "Highlight" },
+        primary_enabled: not noting or note_text.text.trim() != "",
         secondary: "Dismiss",
     ) {
         on dismiss: set(picked, []).then(set(noting, false))
         on act_secondary: set(picked, []).then(set(noting, false))
+        on act_primary: if noting {
+            add_note(b, chapter, picked, pick_color, note_text)
+                .then(set(noting, false))
+                .then(set(note_text, RichText("")))
+                .then(set(picked, []))
+        } else {
+            highlight(b, chapter, picked, pick_color).then(set(picked, []))
+        }
         stack(gap: .group) {
             if not picked.is_empty() {
-                text(passage_words(b, chapter, picked), role: .reading)
+                text(passage_preview(passage_words(b, chapter, picked)), role: .reading)
             }
-            if not picked.is_empty() and not noting {
+            if noting {
+                rich_input(bind: note_text, placeholder: "Write a note on the passage")
+            } else {
                 row(gap: .related, align: .center, wrap: true) {
-                    for colour in highlight_colours() {
-                        ui.Button(colour.name, size: .small) {
-                            on press: highlight(b, chapter, picked, colour.value)
-                                .then(set(pick_color, colour.value))
-                                .then(set(picked, []))
-                        }
-                    }
-                    ui.ColorPicker(bind: pick_color, label: "Highlight colour")
-                    ui.Button("Highlight", icon: .highlighter, size: .small) {
-                        on press: highlight(b, chapter, picked, pick_color).then(set(picked, []))
-                    }
-                    ui.Button("Copy", icon: .copy, size: .small) {
-                        on press: copy_passage(passage_words(b, chapter, picked))
-                    }
-                    ui.Button("Note", icon: .pencil, size: .small) {
+                    ui.Button("Note", icon: .pencil) {
                         on press: set(noting, true)
                     }
-                    ui.Button("Bookmark", icon: .bookmark, size: .small) {
+                    ui.Button("Copy", icon: .copy) {
+                        on press: copy_passage(passage_words(b, chapter, picked))
+                            .then(set(picked, []))
+                    }
+                    ui.Button("Bookmark", icon: .bookmark) {
                         on press: toggle_bookmark(b, chapter, picked.at(0) ?? 0)
                             .then(set(picked, []))
                     }
                 }
             }
-            if noting {
-                row(gap: .related, align: .center, wrap: true) {
-                    rich_input(bind: note_text, placeholder: "Write a note on the passage")
-                    ui.ColorPicker(bind: pick_color, label: "Note colour")
-                    ui.Button("Save note", icon: .check, role: .primary) {
-                        on press: add_note(b, chapter, picked, pick_color, note_text)
-                            .then(set(noting, false))
-                            .then(set(note_text, RichText("")))
-                            .then(set(picked, []))
-                    }
-                }
+            ui.ColorSwatchPicker(
+                swatches: highlight_colours(),
+                columns: 5,
+                selected: highlight_colours().index_of(pick_color) ?? -1,
+                label: if noting { "Note colour" } else { "Highlight colour" },
+            ) {
+                on change(i): set(pick_color, highlighter_at(i))
+            }
+            ui.DisclosureRow(
+                title: "Custom colour",
+                icon: .palette,
+                expanded: custom_colour,
+                dense: true,
+            ) {
+                on toggle: set(custom_colour, not custom_colour)
+                ui.ColorPicker(
+                    bind: pick_color,
+                    label: if noting { "Note colour" } else { "Highlight colour" },
+                )
             }
         }
     }
@@ -2518,7 +2537,7 @@ view mark_line(
         ui.ListRow(
             item: m,
             title: m.excerpt,
-            secondary: if m.text.text == "" { m.kind } else { m.text.text },
+            secondary: if m.text.text == "" { "Chapter {m.chapter + 1}" } else { m.text.text },
             icon: if m.kind == "note" { .pencil } else { .highlighter },
         ) {
             on activate: set(show_marks, false)
@@ -2527,31 +2546,37 @@ view mark_line(
                 .then(show_passage(b, m.chapter, m.block))
         }
         row(gap: .related, align: .center, wrap: true) {
-            ui.Button("Comment", icon: .message_square) {
-                on press: set(commenting, m)
+            ui.ColorSwatchPicker(
+                swatches: highlight_colours(),
+                columns: 5,
+                selected: highlight_colours().index_of(m.color) ?? -1,
+                label: if m.kind == "note" { "Note colour" } else { "Highlight colour" },
+            ) {
+                on change(i): choose_highlighter(b, m, i)
             }
-            if m.kind == "note" or m.kind == "comment" {
-                ui.Button("Edit", icon: .pencil) {
+            spacer()
+            ui.Button("Comment", icon: .message_square, icon_only: true, role: .plain) {
+                on press: set(commenting, m).then(set(comment_text, RichText("")))
+            }
+            if m.kind == "note" and created(m)?.owner == invoker {
+                ui.Button("Edit", icon: .pencil, icon_only: true, role: .plain) {
                     on press: set(draft, m.text).then(set(editing, true))
                 }
             }
-            for colour in highlight_colours() {
-                ui.Button(colour.name, size: .small) {
-                    on press: change_color(b, m, colour.value)
-                }
-            }
-            ui.Button("Delete", icon: .trash_2, role: .destructive) {
+            ui.Button("Delete", icon: .trash_2, icon_only: true, role: .destructive) {
                 on press: delete_mark(b, m)
             }
         }
         if editing {
-            row(gap: .related, align: .center) {
+            stack(gap: .related) {
                 rich_input(bind: draft, placeholder: "Edit the note")
-                ui.Button("Save", icon: .check) {
-                    on press: edit_mark_text(b, m, draft).then(set(editing, false))
-                }
-                ui.Button("Cancel", icon: .x) {
-                    on press: set(editing, false)
+                row(gap: .related, wrap: true) {
+                    ui.Button("Save", icon: .check) {
+                        on press: edit_mark_text(b, m, draft).then(set(editing, false))
+                    }
+                    ui.Button("Cancel", icon: .x) {
+                        on press: set(editing, false)
+                    }
                 }
             }
         }
@@ -2560,12 +2585,19 @@ view mark_line(
         }
         if let on = commenting {
             if on == m {
-                row(gap: .related, align: .center) {
+                stack(gap: .related) {
                     rich_input(bind: comment_text, placeholder: "Comment on the highlight")
-                    ui.Button("Send comment", icon: .send) {
-                        on press: comment(b, m, comment_text)
-                            .then(set(commenting, .none))
-                            .then(set(comment_text, RichText("")))
+                    row(gap: .related, wrap: true) {
+                        ui.Button("Send comment", icon: .send) {
+                            on press: comment(b, m, comment_text)
+                                .then(set(commenting, .none))
+                                .then(
+                                    set(comment_text, RichText("")),
+                                )
+                        }
+                        ui.Button("Cancel", icon: .x) {
+                            on press: set(commenting, .none).then(set(comment_text, RichText("")))
+                        }
                     }
                 }
             }
@@ -2645,7 +2677,7 @@ view mark_row(m: Mark) {
     ui.ListRow(
         item: m,
         title: m.excerpt,
-        secondary: if m.text.text == "" { m.kind } else { m.text.text },
+        secondary: if m.text.text == "" { "Chapter {m.chapter + 1}" } else { m.text.text },
         icon: if m.kind == "bookmark" {
             .bookmark
         } else if m.kind == "highlight" { .highlighter } else { .pencil },

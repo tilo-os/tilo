@@ -179,6 +179,18 @@
           "wait_for": "Highlight"
         },
         {
+          "wait_for": "Blue"
+        },
+        {
+          "click_any": ["Blue"]
+        }
+      ]
+    },
+    {
+      "id": "apply-highlight",
+      "said": "Apply the blue highlighter",
+      "ops": [
+        {
           "press_any": [
             "Highlight"
           ]
@@ -213,9 +225,27 @@
           "type": "Keep this"
         },
         {
+          "theme": true
+        },
+        {
+          "wait_for": "Save note"
+        }
+      ]
+    },
+    {
+      "id": "save-note",
+      "said": "Save the note and return to the book",
+      "ops": [
+        {
           "press_any": [
             "Save note"
           ]
+        },
+        {
+          "must_not": ["Save note"]
+        },
+        {
+          "theme": false
         }
       ]
     },
