@@ -24,6 +24,11 @@
           "wait_for": "actions"
         },
         {
+          "wait_for": {
+            "shown": "Add a book"
+          }
+        },
+        {
           "targets": true
         }
       ]
