@@ -169,6 +169,9 @@ impl AppWindow {
             self.page_binding.drawn = None;
             return;
         };
+        if !page.showed_frame(&frame) {
+            return;
+        }
         let frames = page.engine().frames();
         if !frames.lock().ok().is_some_and(|slot| {
             slot.as_ref()
@@ -202,9 +205,10 @@ impl AppWindow {
             return false;
         };
         if self.ordinary_address() != Some(drawn.address.as_str())
-            || !self.page.borrow().as_ref().is_some_and(|page| {
+            || !self.page.borrow_mut().as_mut().is_some_and(|page| {
                 page.can_resume(&drawn.address)
                     && drawn.engine.ptr_eq(&Arc::downgrade(page.engine()))
+                    && page.pause_picture(&drawn.frame)
             })
         {
             return false;

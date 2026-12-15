@@ -9421,6 +9421,7 @@ mod recovering_pages {
         let mut web = UiNode::empty("ui.WebView", "page");
         web.props.insert("uri".into(), Value::text(url));
         web.props.insert("continuable".into(), Value::Bool(true));
+        web.props.insert("fill".into(), Value::Float(1.0));
         tree.children = vec![address, web];
         vec![
             ToUi::PageItem {
@@ -9509,6 +9510,20 @@ mod recovering_pages {
         (app, next)
     }
 
+    fn article_pixels(window: &ui::headless::Driver) -> usize {
+        let colour = TestEngine::page_color(URL);
+        window
+            .render_rgba()
+            .chunks_exact(4)
+            .filter(|pixel| {
+                pixel
+                    .iter()
+                    .zip(colour)
+                    .all(|(&actual, expected)| actual.abs_diff(expected) <= 2)
+            })
+            .count()
+    }
+
     #[test]
     fn page_recovery_keeps_the_drawn_article_local_and_inert_during_an_outage() {
         use tilo_ui_webview::paint;
@@ -9519,20 +9534,10 @@ mod recovering_pages {
         let mut window = ui::headless::Driver::new(ui::State::new(), Box::new(shown), (640, 480));
         window.relayout();
         window.relayout();
-        let pixels = |window: &ui::headless::Driver| {
-            let colour = TestEngine::page_color(URL);
-            window
-                .render_rgba()
-                .chunks_exact(4)
-                .filter(|pixel| {
-                    pixel
-                        .iter()
-                        .zip(colour)
-                        .all(|(&actual, expected)| actual.abs_diff(expected) <= 2)
-                })
-                .count()
-        };
-        assert!(pixels(&window) > 16_000, "the article was on screen");
+        assert!(
+            article_pixels(&window) > 16_000,
+            "the article was on screen"
+        );
         let shown = drawn_window(&mut window);
         shown.act(UiEvent::Edit("address".into(), "next address".into()));
         shown.flush();
@@ -9546,7 +9551,7 @@ mod recovering_pages {
         assert!(paint::take_share_frames().is_empty());
         window.relayout();
         assert!(
-            pixels(&window) > 16_000,
+            article_pixels(&window) > 16_000,
             "the article survived the disconnect"
         );
         let before = engine.commands().len();
@@ -9555,7 +9560,7 @@ mod recovering_pages {
         drawn_window(&mut window).page_recovery_refused();
         window.relayout();
         assert!(
-            pixels(&window) > 16_000,
+            article_pixels(&window) > 16_000,
             "a refused replacement kept the same article"
         );
         assert_eq!(engine.commands().len(), before, "no input reached the site");
@@ -9578,6 +9583,75 @@ mod recovering_pages {
             &crate::page_runner::engine_of(&next.page),
             &kept
         ));
+    }
+
+    #[test]
+    fn page_recovery_keeps_the_article_visible_and_inert_until_the_taller_frame_arrives() {
+        let (first, mut shown, engine) = connected();
+        let closed = Rc::new(std::cell::Cell::new(false));
+        let peer = Rc::clone(&closed);
+        shown.watch_page_peer(move || peer.get());
+        let mut window = ui::headless::Driver::new(ui::State::new(), Box::new(shown), (640, 480));
+        window.relayout();
+        let old = laid_rect(&window, "WebView").expect("the original page");
+        let original = article_pixels(&window);
+        assert!(original > 16_000);
+        let shown = drawn_window(&mut window);
+        drop(first);
+        closed.set(true);
+        assert!(shown.receive());
+        assert!(shown.paused_page());
+
+        // The address suggestions have closed. The engine still holds the frame
+        // it painted while those rows took up part of the article's height.
+        engine.hold_frames(true);
+        let (mut app, mut next) = replacement(shown);
+        send(&mut app, &[resume(ITEM, page_owner())]);
+        send(&mut app, &page(ITEM, URL));
+        next.receive();
+        assert_eq!(next.resume_page(shown), PageRecovery::Resumed);
+        let mut restored = ui::headless::Driver::new(ui::State::new(), Box::new(next), (640, 584));
+        let taller = laid_rect(&restored, "WebView").expect("the resumed page");
+        assert!(taller.height() > old.height());
+        assert_eq!(
+            article_pixels(&restored),
+            original,
+            "the first draw keeps the article at its original scale"
+        );
+
+        let input = || {
+            engine
+                .commands()
+                .into_iter()
+                .filter_map(|command| match command {
+                    WebViewCommand::MouseButton { down, .. } => {
+                        Some(if down { "down" } else { "up" })
+                    }
+                    WebViewCommand::Key { .. }
+                    | WebViewCommand::ImeCommit(_)
+                    | WebViewCommand::ImeComposition { .. } => Some("text"),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let point = taller.center();
+        restored.click_at(point.x, point.y);
+        restored.key("x");
+        restored.press_and_hold_at(point.x, point.y);
+        assert!(input().is_empty(), "the old picture received site input");
+
+        engine.hold_frames(false);
+        restored.relayout();
+        assert!(
+            article_pixels(&restored) > original,
+            "the page filled the extra space"
+        );
+        restored.release_here();
+        assert!(input().is_empty(), "the repaint replayed input");
+        restored.click_at(point.x, point.y);
+        assert_eq!(input(), ["down", "up"]);
+        restored.key("x");
+        assert!(input().contains(&"text"), "typing reached the live page");
     }
 
     #[test]

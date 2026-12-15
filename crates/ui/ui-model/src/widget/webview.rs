@@ -98,6 +98,11 @@ pub struct WebView {
     /// A matching frame clears it, so a stalled backend cannot cause a
     /// redraw-command loop on every UI frame.
     stale_resize_retry: Option<((u32, u32), (u32, u32))>,
+    /// A picture carried across a handover is display-only until the engine
+    /// has painted for this layout. Its old hit targets can have moved.
+    awaiting_paint: bool,
+    /// A press discarded while resizing must not release on a new target.
+    skipped_presses: Vec<winit::event::MouseButton>,
     native_mounted: bool,
     cached_image: Option<PenikoImage>,
     cached_trace_id: Option<u64>,
@@ -230,6 +235,8 @@ impl WebView {
             last_sent_size: (0, 0),
             last_sent_scale: 0.0,
             stale_resize_retry: None,
+            awaiting_paint: false,
+            skipped_presses: Vec::new(),
             native_mounted: false,
             cached_image: None,
             cached_trace_id: None,
@@ -419,6 +426,8 @@ impl WebView {
         self.page = tilo_ui_webview::paint::PageRenderer::new();
         self.last_sent_size = (0, 0);
         self.stale_resize_retry = None;
+        self.awaiting_paint = false;
+        self.skipped_presses.clear();
         self.send_resize_if_needed();
         self.set_focus(focused);
     }
@@ -440,6 +449,17 @@ impl WebView {
     /// engine's one reader, and the app's page calls read their answers from it too.
     #[must_use]
     pub fn with_page(mut self, session: Option<tilo_ui_webview::PageHandle>) -> Self {
+        self.awaiting_paint = session.as_ref().is_some_and(|held| {
+            held.borrow().as_ref().is_some_and(|page| {
+                Arc::ptr_eq(page.engine(), &self.engine) && page.awaiting_paint()
+            })
+        });
+        if self.awaiting_paint {
+            // A press may have begun on the disconnected window. The new
+            // page may only finish gestures that began after it was drawn.
+            use winit::event::MouseButton::{Left, Middle, Right};
+            self.skipped_presses = vec![Left, Middle, Right];
+        }
         self.session = session;
         self
     }
@@ -659,28 +679,71 @@ impl WebView {
     }
 
     pub fn refresh_frame(&mut self) -> bool {
-        self.adopt_frame();
+        self.adopt_frame(false);
         self.cached_image.is_some()
     }
 
-    fn adopt_frame(&mut self) -> Option<(u32, u32)> {
+    /// A resumed window can have a taller viewport after its address
+    /// suggestions close. Draw only its previous picture, at the old scale,
+    /// while the renderer paints the new area.
+    fn paused_picture(&self) -> Option<tilo_webview::Frame> {
+        if !self.awaiting_paint
+            || !self.continuable
+            || self.surface != tilo_ui_webview::Surface::Page
+            || self.accepts.is_some()
+        {
+            return None;
+        }
+        let held = self.session.as_ref()?.borrow();
+        let page = held
+            .as_ref()
+            .filter(|page| Arc::ptr_eq(page.engine(), &self.engine))?;
+        page.paused_picture().cloned()
+    }
+
+    fn painted(&mut self, frame: &tilo_webview::Frame) {
+        self.awaiting_paint = false;
+        if self.continuable
+            && self.surface == tilo_ui_webview::Surface::Page
+            && let Some(held) = &self.session
+            && let Some(page) = held.borrow_mut().as_mut()
+            && Arc::ptr_eq(page.engine(), &self.engine)
+        {
+            page.painted(frame);
+        }
+    }
+
+    fn forget_picture(&mut self) {
+        self.cached_image = None;
+        self.cached_trace_id = None;
+        self.cached_key = (0, 0, 0);
+        self.cached_damage = None;
+    }
+
+    fn adopt_frame(&mut self, drawing: bool) -> Option<(u32, u32)> {
         let latest = {
             let slot = self.engine.frames();
             let guard = slot.lock();
             guard.ok().and_then(|g| g.clone())
         };
-        let frame = latest?;
-        // The page shows: whatever it failed at before has a picture now.
-        self.failed = None;
-        if !self.retry_resize_for_stale_frame((frame.width, frame.height)) {
+        let fits = latest
+            .as_ref()
+            .is_some_and(|frame| self.retry_resize_for_stale_frame((frame.width, frame.height)));
+        let mut frame = if fits {
+            latest?
+        } else if let Some(paused) = self.paused_picture() {
+            paused
+        } else {
             if self.accepts.is_some() {
                 return None;
             }
-            self.cached_image = None;
-            self.cached_trace_id = None;
-            self.cached_key = (0, 0, 0);
-            return Some((frame.width, frame.height));
-        }
+            if self.awaiting_paint || latest.is_some() {
+                self.forget_picture();
+            }
+            return latest.map(|frame| (frame.width, frame.height));
+        };
+        // The page shows: whatever it failed at before has a picture now.
+        self.failed = None;
         if self.accepts.is_some_and(|accepts| !accepts(&frame)) {
             return None;
         }
@@ -699,8 +762,16 @@ impl WebView {
                 self.cached_image = Some(image);
                 self.cached_key = key;
                 self.cached_trace_id = frame.trace_id;
-                self.cached_damage = frame.damage;
+                self.cached_damage = frame.damage.take();
             }
+        }
+        if drawing
+            && fits
+            && self.cached_key == key
+            && self.rect.width() > 0.0
+            && self.rect.height() > 0.0
+        {
+            self.painted(&frame);
         }
         None
     }
@@ -745,6 +816,7 @@ impl WebView {
         // A display list replaces pixels: draw it like any other widget
         // content, in this toolkit's own text and Vello.
         if let Some(page) = self.engine.paint_frame() {
+            self.awaiting_paint = false;
             self.failed = None;
             let engine = Arc::clone(&self.engine);
             let blobs = move |hash: &[u8; 32]| engine.paint_blob(hash);
@@ -760,7 +832,7 @@ impl WebView {
             return None;
         }
 
-        if let Some(stale) = self.adopt_frame() {
+        if let Some(stale) = self.adopt_frame(true) {
             tilo_webview::profile::record_draw(self.rect.width(), self.rect.height(), Some(stale));
             return None;
         }
@@ -940,6 +1012,39 @@ impl WebView {
             });
         }
         false
+    }
+
+    fn hold_until_painted(
+        &mut self,
+        event: &WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+    ) -> bool {
+        if let WindowEvent::MouseInput { state, button, .. } = event {
+            if let Some(at) = self
+                .skipped_presses
+                .iter()
+                .position(|skipped| skipped == button)
+            {
+                self.skipped_presses.swap_remove(at);
+                if *state == ElementState::Released {
+                    *ctx.handled = true;
+                    return true;
+                }
+            }
+            if self.awaiting_paint
+                && *state == ElementState::Pressed
+                && self.rect.contains(self.last_mouse)
+            {
+                self.skipped_presses.push(*button);
+                *ctx.handled = true;
+            }
+        }
+        if self.awaiting_paint
+            && let WindowEvent::CursorMoved { position, .. } = event
+        {
+            self.last_mouse = ctx.logical(position);
+        }
+        self.awaiting_paint
     }
 
     fn deferred_ready(&self) -> bool {
@@ -1383,6 +1488,9 @@ impl Widget for WebView {
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        if self.hold_until_painted(event, ctx) {
+            return;
+        }
         if let WindowEvent::Ime(ime) = event {
             if self.focused && self.engine.supports_composition() {
                 self.input_method(ime);
@@ -1601,7 +1709,7 @@ impl Widget for WebView {
                 .with_name(self.accessible_name.clone())
                 .with_state(
                     tilo_ui_base::a11y::AccessState::new()
-                        .focusable(true)
+                        .focusable(!self.awaiting_paint)
                         .focused(self.focused),
                 ),
         )
@@ -1624,6 +1732,9 @@ impl Widget for WebView {
     }
 
     fn on_nav_gesture(&mut self, dir: NavDirection, _state: &AppModel, _path: &ModelPath) -> bool {
+        if self.awaiting_paint {
+            return false;
+        }
         self.engine.send(match dir {
             NavDirection::Back => WebViewCommand::GoBack,
             NavDirection::Forward => WebViewCommand::GoForward,
@@ -1632,10 +1743,14 @@ impl Widget for WebView {
     }
 
     fn is_focusable(&self) -> bool {
+        // Focus order is built at layout, before the first draw.
         true
     }
 
     fn set_focus(&mut self, focused: bool) {
+        if focused && self.awaiting_paint {
+            return;
+        }
         if self.focused != focused {
             self.settle_composition();
             self.composing = false;

@@ -25,7 +25,7 @@ pub use prompts::{Prompt, PromptChange, PromptKey, PromptKind, Prompts};
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, Weak, mpsc};
 
 use logins::VaultAnswer;
 
@@ -70,10 +70,20 @@ enum PrivateProfile {
     Unavailable,
 }
 
+/// The identity of a picture the main view painted. Only a verified pause
+/// holds the renderer's allocation across the replacement's first resize.
+struct Drawing {
+    pixels: Weak<Vec<u8>>,
+    paused: Option<tilo_webview::Frame>,
+}
+
 /// One app window's page: its engine, the actions waiting for an answer, and the events its
 /// view shows.
 pub struct PageSession {
     engine: SharedEngine,
+    drawn: Option<Drawing>,
+    /// The replacement view has yet to paint the document at its own size.
+    awaiting_paint: bool,
     /// Commands answered immediately can produce a note much later. The
     /// engine echoes the binding that asked, even after the app reconnects.
     binding: u32,
@@ -164,6 +174,8 @@ impl PageSession {
     pub fn new(engine: SharedEngine) -> Self {
         Self {
             engine,
+            drawn: None,
+            awaiting_paint: false,
             binding: 1,
             history_snapshot: 1,
             next: 0,
@@ -298,6 +310,7 @@ impl PageSession {
             && !self.shows_address(&address)
             && !self.navigating.values().any(|target| target == &address)
         {
+            self.drawn = None;
             self.reset_logins();
             self.available = false;
             self.engine.send(WebViewCommand::Navigate(address.clone()));
@@ -359,6 +372,7 @@ impl PageSession {
             return false;
         }
         self.binding = next;
+        self.awaiting_paint = true;
         self.events.clear();
         // The same document still shows its forms, login choices and any
         // capture. Keep its identity and reset guard until it really changes,
@@ -369,6 +383,52 @@ impl PageSession {
         tilo_engine_loader::kept::forget(self.keeper);
         self.keeper = tilo_engine_loader::kept::owner();
         true
+    }
+
+    /// The main view calls this for a fitting picture drawn into its scene,
+    /// never for a proposed frame or a measurement.
+    pub fn painted(&mut self, frame: &tilo_webview::Frame) {
+        self.awaiting_paint = false;
+        self.drawn =
+            (self.continuable_address().is_some() && !self.asks.loading).then(|| Drawing {
+                pixels: Arc::downgrade(&frame.rgba),
+                paused: None,
+            });
+    }
+
+    /// Whether this is the exact frame the person saw in the ordinary view.
+    #[must_use]
+    pub fn showed_frame(&self, frame: &tilo_webview::Frame) -> bool {
+        self.drawn.as_ref().is_some_and(|seen| {
+            std::ptr::eq(seen.pixels.as_ptr(), Arc::as_ptr(&frame.rgba))
+                && self.continuable_address().is_some()
+                && !self.asks.loading
+        })
+    }
+
+    /// The window has checked the document, its owner and its profile and
+    /// wants to keep exactly the picture it is showing through an outage.
+    pub fn pause_picture(&mut self, frame: &tilo_webview::Frame) -> bool {
+        if self.showed_frame(frame)
+            && let Some(drawing) = &mut self.drawn
+        {
+            drawing.paused = Some(frame.clone());
+            return true;
+        }
+        false
+    }
+
+    /// Never substitute an intermediate or unseen frame at the old size.
+    #[must_use]
+    pub fn paused_picture(&self) -> Option<&tilo_webview::Frame> {
+        let frame = self.drawn.as_ref()?.paused.as_ref()?;
+        (self.awaiting_paint && self.showed_frame(frame)).then_some(frame)
+    }
+
+    /// Input must wait for the first live paint after the window returns.
+    #[must_use]
+    pub fn awaiting_paint(&self) -> bool {
+        self.awaiting_paint
     }
 
     /// Send a command admitted by the window that answers the app immediately.
@@ -388,10 +448,12 @@ impl PageSession {
                 *request_id = self.binding;
             }
             WebViewCommand::NavigateToHistoryEntry { request_id, .. } => {
+                self.drawn = None;
                 *request_id = self.history_snapshot;
                 self.reset_logins();
             }
             WebViewCommand::Reload | WebViewCommand::GoBack | WebViewCommand::GoForward => {
+                self.drawn = None;
                 self.reset_logins();
             }
             _ => {}
@@ -461,6 +523,7 @@ impl PageSession {
             return self.next;
         }
         let request_id = self.next;
+        self.drawn = None;
         // A navigation to another place in the document the page is on commits nothing: there
         // is no load to wait for, and a read after it reads that same document.
         if self.shown != url && without_fragment(&self.shown) == without_fragment(&url) {
@@ -530,6 +593,7 @@ impl PageSession {
                 // A document finished loading: what video it shows is asked for once it is
                 // there, so the app can offer to float it and the window has it to hand.
                 WebViewEvent::LoadFinished | WebViewEvent::LoadFinishedAt { .. } => {
+                    self.drawn = None;
                     if matches!(&event, WebViewEvent::LoadFinishedAt { uri } if uri == &self.shown)
                     {
                         self.available = true;
@@ -765,6 +829,7 @@ impl PageSession {
                 // A load the engine could not start names its address, never the action that
                 // asked for it: the one navigation waiting on that address ends as it did.
                 WebViewEvent::LoadFailed { uri, error } => {
+                    self.drawn = None;
                     self.available = false;
                     let failed = self
                         .navigating
@@ -778,12 +843,14 @@ impl PageSession {
                 // The address the page shows: a navigation to another place in this document
                 // has nothing to commit, and is answered without waiting for a load.
                 WebViewEvent::UriChanged(uri) => {
+                    self.drawn = None;
                     self.shown.clone_from(uri);
                     self.available = true;
                 }
                 WebViewEvent::RendererTerminated
                 | WebViewEvent::TabClosed
                 | WebViewEvent::TabDetached => {
+                    self.drawn = None;
                     self.available = false;
                     self.asks.loading = false;
                 }
@@ -2491,6 +2558,52 @@ mod tests {
     #[test]
     fn an_ordinary_page_is_not_private() {
         assert!(!PageSession::new(TestEngine::new()).is_private());
+    }
+
+    #[test]
+    fn page_recovery_keeps_only_the_exact_drawing_until_repaint_or_navigation() {
+        let engine = TestEngine::new();
+        let mut page = PageSession::new(engine.clone());
+        let url = "https://page.test/article";
+        page.open_at(url.into());
+        page.poll();
+        page.poll();
+        let _ = page.notes();
+        let original = page.engine().frames().lock().unwrap().clone().unwrap();
+        assert!(!page.showed_frame(&original));
+        assert!(!page.pause_picture(&original));
+        page.painted(&original);
+        assert!(page.pause_picture(&original));
+        assert!(!page.resume(url, || false));
+        assert!(!page.awaiting_paint());
+        assert!(page.paused_picture().is_none());
+        assert!(page.resume(url, || true));
+        assert!(page.awaiting_paint());
+        assert!(page.showed_frame(&original));
+
+        // The same article painted again at the same size has identical
+        // pixels. It is still a different drawing.
+        engine.hold_frames(false);
+        let next = page.engine().frames().lock().unwrap().clone().unwrap();
+        assert_eq!(next.rgba, original.rgba);
+        assert!(!page.showed_frame(&next));
+        assert!(!page.pause_picture(&next));
+        assert!(Arc::ptr_eq(
+            &page.paused_picture().unwrap().rgba,
+            &original.rgba
+        ));
+        page.painted(&next);
+        assert!(!page.awaiting_paint());
+        assert!(page.paused_picture().is_none());
+        assert!(!page.showed_frame(&original));
+
+        assert!(page.pause_picture(&next));
+        assert!(page.resume(url, || true));
+        engine.push_event(WebViewEvent::UriChanged(url.into()));
+        page.poll();
+        assert!(!page.showed_frame(&next));
+        assert!(!page.pause_picture(&next));
+        assert!(page.paused_picture().is_none());
     }
 
     #[test]
