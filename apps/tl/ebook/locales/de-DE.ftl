@@ -200,7 +200,11 @@ d-l4rfzd5q = Marke
 d-vs5vpxpc = Gegeben
     .doc = Die Pfade, für die sie schon Bücher gab, sodass eine Suche nur das Neue liest.
 
+d-jeq7hhui = Lesen fehlgeschlagen
+
 d-dafaqxgm = Hinzugefügt
+
+d-in25mwb6-filter-scan_failed = Lesen fehlgeschlagen
 
 d-in25mwb6-filter-added = Hinzugefügt
 
@@ -267,7 +271,24 @@ d-umxlbp4p = Bücher ablegen
 
 d-umxlbp4p-files = Dateien
 
+d-ado2y6om = Bücher hinzufügen
+    .doc = Eine einzelne ausgewählte Datei öffnet sich zum Lesen. Bei mehreren Dateien oder beim Ablegen bleibt das Regal sichtbar.
+    .did = fügte Bücher hinzu
+    .w-this-collection-no-longer-exists = Diese Sammlung existiert nicht mehr
+    .w-choose-epub-files-to-add-books = Wähle EPUB-Dateien, um Bücher hinzuzufügen.
+    .w-books-are-in = Bücher sind in „{ $name }“
+    .w-already-in-your-library = Bereits in deiner Bibliothek
+    .w-added-one-book = Ein Buch hinzugefügt
+    .w-added-books = { $added } Bücher hinzugefügt
+
+d-ado2y6om-collection = Sammlung
+
+d-ado2y6om-open_single = Einzelnes Buch öffnen
+
+d-ado2y6om-files = Dateien
+
 d-vmft5yuq = Ordner überwachen
+    .w-can-t-watch-this-folder-check = Ordner kann nicht überwacht werden. Prüfe den Zugriff und versuche es erneut.
     .doc = Überwacht den Ordner `path` nach Büchern: jedes EPUB darin, und jedes, das ankommt, wird ein Buch, und die Stelle der Person bleibt, wie bei einem selbst geöffneten.
     .did = überwachte einen Ordner für Bücher
     .w-a-folder-is-watched-through-the = Ein Ordner wird über den Ordnerdialog des Systems überwacht
@@ -517,6 +538,8 @@ d-shnvpmub = Fortschritt von
 d-cokuvuy5 = Autor anzeigen
     .w-unknown-author = Unbekannter Autor
 
+d-d2wjakmu = Bücher importieren~present
+
 d-oxd7kaud = Ordner überwachen~present
 
 d-w4cgekcm = Stelle zeigen~present
@@ -550,7 +573,8 @@ d-yseykhty = Bibliothek
     .w-continue-reading = Weiterlesen
     .w-book-options = Buchoptionen
     .w-books = Bücher
-    .w-add-a-book = Buch hinzufügen
+    .w-import-into-collection = In Sammlung importieren
+    .w-add-books = Bücher hinzufügen
     .w-settings = Einstellungen
     .w-no-books-yet = Noch keine Bücher
     .w-added-last = Zuletzt hinzugefügt
@@ -637,7 +661,11 @@ d-cmr5ibgv = Leseeinstellungen
     .w-paper = Papier
     .w-ink = Schrift
     .w-use-these-colours = Diese Farben verwenden
-    .w-new-epubs-here-become-books = Neue EPUBs hier werden Bücher
+    .w-scan-incomplete = Unvollständig
+    .w-retry = Erneut versuchen
+    .w-scan-folder = Ordner durchsuchen
+    .w-auto-import-on = Auto-Import aktiv
+    .w-check-access-to-this-folder-and = Prüfe den Zugriff auf diesen Ordner und seine EPUB-Dateien und versuche es erneut.
     .w-paper-ink = Papier { $page }, Tinte { $ink }
     .w-delete = { $name } löschen
 

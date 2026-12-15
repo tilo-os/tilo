@@ -23,7 +23,7 @@
         },
         {
           "wait_for": {
-            "shown": "Add a book"
+            "shown": "Add books"
           }
         },
         {
@@ -131,7 +131,7 @@
         },
         {
           "press_any": [
-            "Add a book"
+            "Add books"
           ]
         },
         {

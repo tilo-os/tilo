@@ -158,6 +158,7 @@ type Watched (title: name) {
     token: Text = ""
     /// The paths it already gave books for, so a scan reads only what is new.
     given: List<Text>
+    scan_failed: Bool = false
     added: Date
 }
 
@@ -416,10 +417,42 @@ primary action open_book(lib: Library, file: File) -> Book uses time (
 
 /// Adds the EPUB files a person dropped on the shelf, each as `open_book` adds it.
 action drop_books(lib: Library, files: List<File>) uses time {
-    for file in files {
-        let is_book = file.media == "application/epub+zip" or file.name.ends_with(".epub")
-        if is_book { open_book(lib, file) }
+    import_books(lib, "", false, files)
+}
+
+/// One file chosen in the picker opens for reading. A batch or a drop stays on the shelf.
+action import_books(
+    lib: Library,
+    collection: Text,
+    open_single: Bool,
+    files: List<File>,
+) -> Option<Book> uses time (label: "Add books", did: "added books") {
+    require collection == "" or lib.collections.any(g -> g.id == collection) "This collection no longer exists"
+    let group = lib.collections.find(g -> g.id == collection)
+    let before = lib.books.len()
+    let epubs = files.filter(
+        f -> f.media == "application/epub+zip" or f.name.lower().ends_with(".epub"),
+    )
+    for file in epubs {
+        let b = open_book(lib, file)
+        if let g = group { set_membership(b, g, true) }
+        if open_single and files.len() == 1 {
+            return .some(b)
+        }
     }
+    let added = lib.books.len() - before
+    if epubs.is_empty() {
+        notice("Choose EPUB files to add books.", kind: .warning)
+    } else if let g = group {
+        notice("Books are in “{g.name}”", kind: .success)
+    } else if added == 0 {
+        notice("Already in your library")
+    } else if added == 1 {
+        notice("Added one book", kind: .success)
+    } else {
+        notice("Added {added} books", kind: .success)
+    }
+    return .none
 }
 
 /// Watches the folder the person chose for books: each EPUB it holds, and each that arrives,
@@ -449,31 +482,38 @@ action watch_folder(lib: Library, path: Text) uses files, time (
             lib.folders.insert(Watched(path: folder, name: name, token: token, added: today))
             scan_folder(lib, folder)
         }
-        .err(_) => {}
+        .err(_) => {
+            notice("Can’t watch this folder. Check access and try again.", kind: .error)
+        }
     }
 }
 
 /// Reads the folder `path`'s EPUBs, giving a book to each file the library does not hold yet.
 action scan_folder(lib: Library, path: Text) uses files, time {
-    match File.list(path) {
-        .ok(entries) => {
-            for entry in entries {
-                if not entry.folder and entry.name.lower().ends_with(".epub") {
-                    if let watched = lib.folders.find(f -> f.path == path) {
-                        if not watched.given.contains(entry.path) {
-                            watched.given = [[entry.path], watched.given].flat_map(x -> x)
-                            match File.read(entry.path) {
-                                .ok(bytes) => {
-                                    open_book(lib, File.of_bytes(entry.name, bytes))
-                                }
-                                .err(why) => {}
+    if let watched = lib.folders.find(f -> f.path == path) {
+        match File.list(path) {
+            .ok(entries) => {
+                watched.scan_failed = false
+                for entry in entries {
+                    if not entry.folder
+                        and entry.name.lower().ends_with(".epub")
+                        and not watched.given.contains(entry.path) {
+                        match File.read(entry.path) {
+                            .ok(bytes) => {
+                                open_book(lib, File.of_bytes(entry.name, bytes))
+                                watched.given = [[entry.path], watched.given].flat_map(x -> x)
+                            }
+                            .err(_) => {
+                                watched.scan_failed = true
                             }
                         }
                     }
                 }
             }
+            .err(_) => {
+                watched.scan_failed = true
+            }
         }
-        .err(why) => {}
     }
 }
 
@@ -1856,6 +1896,7 @@ view library(lib: Library) {
     } else { .none }
     let places = not lib.books.is_empty() or not lib.collections.is_empty()
     let destination = if active_scope == "" { "all" } else { active_scope }
+    let target = group?.id ?? ""
     let choosing = showing == 3 and group != .none
     let selecting = showing == 4 and not books.is_empty() and scope == active_scope
     let chosen = if selecting { books.filter(b -> picked.contains(b.id)) } else { [] }
@@ -1874,7 +1915,7 @@ view library(lib: Library) {
         can_go_back: not on_shelf,
     ) {
         on back: set(showing, 0).then(set(picked, [])).then(set(filing, []))
-        on drop(files: List<File>): drop_books(lib, files)
+        on drop(files: List<File>): import_books(lib, target, false, files)
         sidebar: {
             if places and (on_shelf or selecting and space.width >= 42.0) {
                 ui.NavList(selected: destination) {
@@ -1916,8 +1957,16 @@ view library(lib: Library) {
             }
             if on_shelf {
                 ui.SearchButton()
-                ui.Button("Add a book", icon: .file_plus, role: .plain, icon_only: true) {
-                    on press: file.choose(open_book(lib), accept: ["application/epub+zip"])
+                ui.Button(
+                    if group != .none { "Import into collection" } else { "Add books" },
+                    icon: .file_plus,
+                    role: .plain,
+                    icon_only: true,
+                ) {
+                    on press: file.choose(
+                        import_books(lib, target, true),
+                        accept: ["application/epub+zip", ".epub"],
+                    )
                 }
                 if not lib.books.is_empty() {
                     ui.MenuButton(
@@ -1990,14 +2039,17 @@ view library(lib: Library) {
                 if let g = group {
                     choose_books(lib, g)
                 }
-            } else if lib.books.is_empty() {
+            } else if lib.books.is_empty() and group == .none {
                 ui.EmptyState(
                     "No books yet",
                     icon: .book_open,
                     message: "Add an EPUB to start reading. Books remembers your place.",
-                    action: "Add a book",
+                    action: "Add books",
                 ) {
-                    on act: file.choose(open_book(lib), accept: ["application/epub+zip"])
+                    on act: file.choose(
+                        import_books(lib, target, true),
+                        accept: ["application/epub+zip", ".epub"],
+                    )
                 }
             } else {
                 stack(fill, gap: .group, padding: .group) {
@@ -2012,10 +2064,12 @@ view library(lib: Library) {
                                 icon_only: true,
                                 role: .plain,
                             ) {
-                                ui.MenuItem("Choose books", icon: .book_open) {
-                                    on choose: set(showing, 3)
+                                if not lib.books.is_empty() {
+                                    ui.MenuItem("Choose books", icon: .book_open) {
+                                        on choose: set(showing, 3)
+                                    }
+                                    ui.MenuSeparator()
                                 }
-                                ui.MenuSeparator()
                                 collection_commands(g, renaming, draft)
                             }
                         }
@@ -2086,10 +2140,17 @@ view library(lib: Library) {
                         ui.EmptyState(
                             "This collection is empty",
                             icon: .folder,
-                            action: "Choose books",
+                            action: if lib.books.is_empty() {
+                                "Import into collection"
+                            } else { "Choose books" },
                             inline: true,
                         ) {
-                            on act: set(showing, 3)
+                            on act: if lib.books.is_empty() {
+                                file.choose(
+                                    import_books(lib, target, true),
+                                    accept: ["application/epub+zip", ".epub"],
+                                )
+                            } else { set(showing, 3) }
                         }
                     } else if books.is_empty() {
                         ui.EmptyState(
@@ -2259,9 +2320,30 @@ view library_settings(lib: Library) {
                         for folder in lib.folders.sort_by(.path) {
                             ui.ListRow(
                                 title: if folder.name == "" { folder.path } else { folder.name },
-                                secondary: "New EPUBs here become books",
+                                secondary: if folder.scan_failed {
+                                    "Scan incomplete"
+                                } else { "Auto-import on" },
                                 icon: .folder,
-                            )
+                            ) {
+                                trailing: {
+                                    ui.Button(
+                                        if folder.scan_failed { "Retry" } else { "Scan folder" },
+                                        icon: .refresh,
+                                        icon_only: not folder.scan_failed,
+                                        role: .plain,
+                                    ) {
+                                        on press: scan_folder(lib, folder.path)
+                                    }
+                                }
+                                below: {
+                                    if folder.scan_failed {
+                                        text(
+                                            "Check access to this folder and its EPUB files, then retry.",
+                                            role: .caption,
+                                        )
+                                    }
+                                }
+                            }
                         }
                         ui.Button("Watch a folder…", icon: .folder_open) {
                             on press: file.choose_folder(watch_folder(lib))

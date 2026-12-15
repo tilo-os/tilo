@@ -90,6 +90,7 @@ action open_window(resource: host.Resource) {
         next_reply: Rc<RefCell<Option<WebReply>>>,
         /// The device's disk: each path it holds, and whether it is a folder.
         disk: Rc<RefCell<std::collections::BTreeMap<String, DiskEntry>>>,
+        unreadable: Rc<RefCell<Option<String>>>,
         /// The folders the app asked to watch, by path, with the action each runs.
         watches: Rc<RefCell<Vec<(String, String)>>>,
         clip: Clipboard,
@@ -165,6 +166,9 @@ action open_window(resource: host.Resource) {
 
         fn read(&self, path: &str) -> Result<Vec<u8>, String> {
             let disk = self.disk.borrow();
+            if self.unreadable.borrow().as_deref() == Some(path) {
+                return Err("File is unavailable".into());
+            }
             match disk.get(path) {
                 Some((false, bytes)) => Ok(bytes.clone()),
                 Some((true, _)) => Err(format!("`{path}` is a folder")),
@@ -569,6 +573,78 @@ action open_window(resource: host.Resource) {
                 serde_json::json!(2),
                 "what arrived is a book too, and the one already read is not read again"
             );
+        }
+
+        phase a_failed_read_is_retried_from_settings_without_reimporting_the_other_books;
+        {
+            let books = Books::new();
+            let device = &books.device;
+            device.put("books", "salt.epub", &saltroad());
+            device.put("books", "tide.EPUB", &tideglass());
+            *device.unreadable.borrow_mut() = Some("books/tide.EPUB".into());
+            let mut window = books.window("library", vec![Value::resource(&books.lib)]);
+            let press = |window: &mut ViewInstance, label: &str| {
+                let key = of_kind(window.tree(), "ui.Button").into_iter()
+                    .find(|node| text_prop(node, "label") == label).unwrap().key.clone();
+                window.press(&key).unwrap();
+                window.poll_patches().unwrap();
+            };
+            press(&mut window, "Settings");
+            device.files.pick_folder("books");
+            press(&mut window, "Watch a folder…");
+            let count = || books.rt.project(&books.rt.read(&books.lib, "books").unwrap())["count"].clone();
+            assert_eq!(count(), 1);
+            *device.unreadable.borrow_mut() = Some("books/salt.epub".into());
+            press(&mut window, "Retry");
+            assert_eq!(count(), 2);
+            device.disk.borrow_mut().remove("books");
+            press(&mut window, "Scan folder");
+            device.put("books", "notes.txt", b"");
+            press(&mut window, "Retry");
+            assert_eq!(count(), 2);
+            assert!(of_kind(window.tree(), "ui.Button").iter()
+                .any(|node| text_prop(node, "label") == "Scan folder"));
+        }
+
+        phase the_picker_adds_a_batch_to_the_current_collection_including_an_existing_book;
+        {
+            let books = Books::new();
+            let book = books.open();
+            books.call("show_passage", books.args("show_passage", &[
+                ("b", Value::resource(&book)), ("chapter", Value::Int(1)), ("block", Value::Int(2)),
+            ]));
+            books.call("new_collection", books.args("new_collection", &[
+                ("lib", Value::resource(&books.lib)), ("name", Value::text("Island stories")),
+            ]));
+            let mut window = books.window("library", vec![Value::resource(&books.lib)]);
+            let group = of_kind(window.tree(), "ui.NavItem").into_iter()
+                .find(|node| text_prop(node, "label") == "Island stories").unwrap();
+            let id = text_prop(group, "key");
+            let list = of_kind(window.tree(), "ui.NavList")[0].key.clone();
+            window.fire_with(&list, "select", Some(&Value::text(id))).unwrap();
+            window.poll_patches().unwrap();
+            let add = of_kind(window.tree(), "ui.Button").into_iter()
+                .find(|node| text_prop(node, "label") == "Import into collection").unwrap().key.clone();
+            let files = &books.device.files;
+            files.pick(vec![]);
+            window.press(&add).unwrap();
+            assert!(files.asked().last().unwrap().multiple);
+            files.refusing_chooser(Some("No access"));
+            assert!(window.press(&add).unwrap_err().to_string().contains("No access"));
+            files.refusing_chooser(None);
+            window.poll_patches().unwrap();
+            assert!(of_kind(window.tree(), "ui.MediaCard").is_empty());
+            files.pick(vec![
+                files.keeping("The Tide Glass.epub", "application/epub+zip", &tideglass()),
+                files.keeping("Salt.EPUB", "application/octet-stream", &saltroad()),
+            ]);
+            for _ in 0..2 {
+                window.press(&add).unwrap();
+                window.poll_patches().unwrap();
+                assert_eq!(of_kind(window.tree(), "ui.MediaCard").len(), 2);
+                assert_eq!(books.rt.project(&books.rt.read(&books.lib, "books").unwrap())["count"], 2);
+                assert_eq!(books.progress(&book, "block"), 2);
+            }
         }
 
         phase a_chapter_is_opened_from_the_contents;
