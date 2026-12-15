@@ -169,3 +169,46 @@ fn an_open_overflow_menu_at_rest_draws_no_frame() {
         "an open overflow menu at rest drew {idle} frames in a second"
     );
 }
+
+/// A picture viewer whose source has not answered asks for no frame while it waits, and draws
+/// the picture once the answer comes: the answer wakes the window.
+#[test]
+fn a_picture_viewer_waiting_on_its_source_draws_no_frame() {
+    let mut clock = Clock::new();
+    let (store, mut source) = tilo_ui_base::ImageStore::host_driven();
+    let viewer = tilo_ui_media_widgets::ZoomableImage::of(
+        tilo_ui_app::pictures::Pictures::new(store),
+        tilo_ui_app::widget::PictureSource {
+            src: "https://pictures.example/tile.png".into(),
+        },
+    );
+    let mut window = clock
+        .run(|| Driver::for_root(tilo_ui_app::State::new(), viewer, (480, 360), Theme::dark()));
+    clock.second(&mut window);
+    let idle = clock.second(&mut window);
+    assert_eq!(
+        idle, 0,
+        "a viewer waiting on its source drew {idle} frames in a second"
+    );
+    assert!(
+        window
+            .root::<tilo_ui_media_widgets::ZoomableImage>()
+            .viewer()
+            .is_none()
+    );
+
+    // The source answers: the window wakes and shows the picture, then rests again.
+    let png = tilo_ui_app::png::encode_rgba8(4, 4, &[255; 4].repeat(16)).expect("a picture");
+    for url in source.take_requests() {
+        source.complete(&url, Some(&png));
+    }
+    assert!(clock.second(&mut window) > 0, "the answer is drawn");
+    assert!(
+        window
+            .root::<tilo_ui_media_widgets::ZoomableImage>()
+            .viewer()
+            .is_some(),
+        "the picture shows"
+    );
+    assert_eq!(clock.second(&mut window), 0, "and then it rests");
+}

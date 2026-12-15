@@ -41,6 +41,20 @@ struct SlotEntry {
 struct CacheState {
     slots: HashMap<String, SlotEntry>,
     clock: u64,
+    /// The windows that asked for a picture still loading, by its address: its answer wakes each,
+    /// so none has to ask for frames until it comes.
+    waiting: HashMap<String, Vec<WakeHandle>>,
+}
+
+impl CacheState {
+    /// The window asking now waits for `url`'s answer.
+    fn wait_for(&mut self, url: &str) {
+        let asking = WakeHandle::new();
+        let waiting = self.waiting.entry(url.to_owned()).or_default();
+        if !asking.is_detached() && !waiting.iter().any(|kept| kept.same_open_scope(&asking)) {
+            waiting.push(asking);
+        }
+    }
 }
 
 impl CacheState {
@@ -187,9 +201,11 @@ impl Shared {
             cache.slots.remove(url);
         }
         self.pending.sub(1);
+        let waiting = cache.waiting.remove(url).unwrap_or_default();
         drop(cache);
         if authorized {
             self.wake.wake();
+            waiting.iter().for_each(WakeHandle::wake);
         }
         authorized
     }
@@ -623,10 +639,15 @@ impl ImageStore {
         let last_used = slots.next_tick();
         if let Some(entry) = slots.slots.get_mut(url) {
             entry.last_used = last_used;
-            match &entry.slot {
+            let loading = match &entry.slot {
                 Slot::Ready(img) => return Some(img.clone()),
-                _ => return None,
+                Slot::Loading(_) => true,
+                Slot::Failed => false,
+            };
+            if loading {
+                slots.wait_for(url);
             }
+            return None;
         }
         if slots.slots.len() >= IMAGE_CACHE_ENTRY_LIMIT && !evict_one_settled(&mut slots) {
             // Every slot is still loading. Avoid an unbounded work queue; a
@@ -641,6 +662,7 @@ impl ImageStore {
                 last_used,
             },
         );
+        slots.wait_for(url);
         self.shared.pending.add(1);
         drop(slots);
         // Never block the UI thread behind image I/O. A full queue removes the

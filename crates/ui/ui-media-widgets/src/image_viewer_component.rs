@@ -141,14 +141,15 @@ impl Widget for ZoomableImage {
             .viewer
             .as_mut()
             .is_some_and(|viewer| viewer.update(state, path));
-        arrived || forwarded || self.shown.waiting()
+        arrived || forwarded
     }
 
     fn needs_redraw(&self) -> bool {
-        self.shown.waiting() || self.viewer.as_ref().is_some_and(Widget::needs_redraw)
+        self.shown.owes_frame() || self.viewer.as_ref().is_some_and(Widget::needs_redraw)
     }
 
     fn mark_drawn(&mut self) {
+        self.shown.mark_drawn();
         if let Some(viewer) = &mut self.viewer {
             viewer.mark_drawn();
         }

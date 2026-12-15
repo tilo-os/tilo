@@ -412,6 +412,8 @@ pub struct Shown {
     pictures: Option<Pictures>,
     picture: Option<PictureSource>,
     image: Option<PenikoImage>,
+    /// What the last drawn frame showed ([`Self::showing`]).
+    drawn: Option<(bool, bool)>,
 }
 
 impl std::fmt::Debug for Shown {
@@ -472,10 +474,27 @@ impl Shown {
         }
     }
 
-    /// Whether it waits for its picture: it asks for a frame until the bytes are here or fail.
+    /// Whether it waits for its picture: the bytes are neither here nor failed.
     #[must_use]
     pub fn waiting(&self) -> bool {
         self.picture.is_some() && self.image.is_none() && !self.failed()
+    }
+
+    /// Whether the picture is here, and whether it failed.
+    fn showing(&self) -> (bool, bool) {
+        (self.image.is_some(), self.failed())
+    }
+
+    /// Whether what it shows changed since the last drawn frame: the picture or its failure came,
+    /// or another picture replaced it. Waiting asks for no frame; the answer wakes the window.
+    #[must_use]
+    pub fn owes_frame(&self) -> bool {
+        self.drawn != Some(self.showing())
+    }
+
+    /// The frame showing it was drawn.
+    pub fn mark_drawn(&mut self) {
+        self.drawn = Some(self.showing());
     }
 }
 

@@ -87,12 +87,12 @@ impl CropEditor {
     }
 
     /// Take the picture's bytes once they are here, and build the editor around it.
-    fn take_picture(&mut self) {
+    fn take_picture(&mut self) -> bool {
         if !self.shown.resolve() {
-            return;
+            return false;
         }
         let Some(image) = self.shown.image() else {
-            return;
+            return false;
         };
         let rgba: std::sync::Arc<[u8]> = std::sync::Arc::from(image.data.data().to_vec());
         let selection = tilo_ui_base::LocalState::new(self.selection);
@@ -102,6 +102,7 @@ impl CropEditor {
             image.height,
             selection,
         ));
+        true
     }
 
     /// Report the crop the editor shows now, when it changed since the last frame.
@@ -149,8 +150,7 @@ impl Widget for CropEditor {
         state: &tilo_ui_base::widget::AppModel,
         path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
-        let arrived = self.shown.waiting();
-        self.take_picture();
+        let arrived = self.take_picture();
         if let Some(editor) = &mut self.editor {
             editor.update(state, path);
         }
@@ -159,7 +159,14 @@ impl Widget for CropEditor {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.shown.waiting()
+        self.shown.owes_frame() || self.editor.as_ref().is_some_and(Widget::needs_redraw)
+    }
+
+    fn mark_drawn(&mut self) {
+        self.shown.mark_drawn();
+        if let Some(editor) = &mut self.editor {
+            editor.mark_drawn();
+        }
     }
 
     /// One box at the aspect it was built at: placed once, it asks for no layout.
