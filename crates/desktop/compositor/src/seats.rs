@@ -84,6 +84,10 @@ pub(crate) struct Seats {
 }
 
 impl Seats {
+    pub(crate) fn desktop_keys(&self) -> &BTreeSet<u32> {
+        &self.shown_keys
+    }
+
     pub(crate) fn open(&mut self) -> Seat {
         self.next = self.next.wrapping_add(1);
         self.held.insert(self.next, Held::default());

@@ -53,6 +53,9 @@ use tilo_session_surface::surface::{
     KeyClaim, KeyModifiers, Scroll, ShellSurface, SurfaceKey, SurfaceOutput,
 };
 
+#[path = "shared_input.rs"]
+mod shared_input;
+
 /// Per-client data every Wayland client carries.
 pub struct ClientState {
     compositor: CompositorClientState,
@@ -368,6 +371,12 @@ pub struct State {
     pub(crate) capture: crate::capture::Capture,
     /// What input from another device crosses before it reaches the seat.
     pub(crate) remote_input: crate::remote_input::Firewall,
+    /// Holds admitted on the person's shared desktop, apart from the
+    /// machine's own input and the seats that aim at one window.
+    shared: shared_input::Holds,
+    /// Keys no longer physically down whose client bookkeeping must
+    /// be cleared once a keyboard grab lets go.
+    cancelled_keys: std::collections::BTreeSet<u32>,
     /// Outputs turned off by a display configuration: known, not shown.
     pub(crate) disabled_outputs: Vec<Output>,
     pub(crate) idle: crate::power::Idle,
@@ -570,6 +579,8 @@ impl State {
             share_streams: std::collections::HashMap::new(),
             capture: crate::capture::Capture::new(display),
             remote_input: crate::remote_input::Firewall::default(),
+            shared: shared_input::Holds::default(),
+            cancelled_keys: std::collections::BTreeSet::new(),
             disabled_outputs: Vec::new(),
             idle: crate::power::Idle::new(),
             surface_keys: SurfaceKeys::default(),
@@ -1069,6 +1080,7 @@ impl State {
     /// appeared, which the loop routes after it, carries that earlier instant to the surface.
     pub(crate) fn handle_input_at(&mut self, event: InputEvent, at: Instant) {
         let now = Instant::now();
+        self.cancel_shared_input();
         self.remote_input.note_local(now);
         // The person's own Ctrl+Alt+Escape gives back whatever holds their keyboard and pointer —
         // another of their devices this machine's input drives, a locked pointer, the desktop's
@@ -1091,7 +1103,7 @@ impl State {
             }
             return;
         }
-        self.route_input(event, at, true);
+        self.route_desktop_input(event, at, true, false);
     }
 
     /// Route one event from another device, if the person allows it now.
@@ -1118,6 +1130,17 @@ impl State {
 
     /// Route `event` by what the surfaces show.
     pub(crate) fn route_input(&mut self, event: InputEvent, at: Instant, person: bool) {
+        self.cancel_shared_input();
+        self.route_desktop_input(event, at, person, false);
+    }
+
+    fn route_desktop_input(
+        &mut self,
+        event: InputEvent,
+        at: Instant,
+        person: bool,
+        shared: bool,
+    ) -> bool {
         match event {
             // The pointer that stayed still is routed by what is under it once those draws are in.
             InputEvent::PointerButton { pressed: true, .. } => {
@@ -1143,7 +1166,7 @@ impl State {
                 .as_ref()
                 .is_some_and(|observer| observer(observed))
         {
-            return;
+            return false;
         }
         // Super alone, before the keys are routed: a key or a button between Super's press and its
         // release makes it a chord's modifier, so the desktop must hear the press that did before
@@ -1195,12 +1218,12 @@ impl State {
                 // The person's own keyboard, kept so a seat's next event puts their held keys aside
                 // and gives them back.
                 self.seats.hold_person_key(keycode, pressed);
-                if !self.await_window_with_key(keycode, pressed, at, person) {
+                if shared || !self.await_window_with_key(keycode, pressed, at, person) {
                     // What the person's key press makes the compositor's own surfaces do (a
                     // shortcut, the palette's Enter) is that press's.
                     let press = (pressed && person).then(|| u32::from(serial));
-                    tilo_session_surface::surface::handling_press(press, || {
-                        self.key(keycode, pressed, serial, time, at, person);
+                    return tilo_session_surface::surface::handling_press(press, || {
+                        self.key(keycode, pressed, serial, time, at, person)
                     });
                 }
             }
@@ -1220,6 +1243,7 @@ impl State {
             InputEvent::Gesture(gesture) => self.gesture(gesture, serial, time),
             InputEvent::Switch { switch, on } => self.policy.switch(switch, on),
         }
+        true
     }
 
     /// Route a key: a press to the surface that claims it, else to
@@ -1238,11 +1262,11 @@ impl State {
         time: u32,
         at: Instant,
         person: bool,
-    ) {
+    ) -> bool {
         self.sync_keyboard_owner();
         self.keyboard_grab_follows_lock();
         let Some(keyboard) = self.seat.get_keyboard() else {
-            return;
+            return false;
         };
         let key_state = if pressed {
             KeyState::Pressed
@@ -1346,7 +1370,7 @@ impl State {
         );
         if let Some(delivery) = routed {
             let Some((index, key)) = delivery else {
-                return;
+                return false;
             };
             if pressed {
                 self.note_shell_press(serial.into(), person);
@@ -1375,6 +1399,7 @@ impl State {
                 }
             }
         }
+        true
     }
 
     /// A released modifier reaches the surfaces that answer it besides the one that had its

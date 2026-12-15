@@ -50,6 +50,12 @@ impl AwaitedKeys {
 }
 
 impl State {
+    /// A shared keyboard can lose its lease before an opening window
+    /// arrives. Never put that input behind a launch or a local key.
+    pub(crate) fn shared_key_would_wait(&mut self) -> bool {
+        !self.awaited_keys.queue.is_empty() || self.keyboard_waits()
+    }
+
     /// Whether the keyboard waits for a window that has not shown: the policy says so, the keys
     /// haven't given up on that window, and nothing else takes keys now.
     fn keyboard_waits(&mut self) -> bool {

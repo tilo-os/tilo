@@ -2759,6 +2759,54 @@ impl Compositor {
         Ok(())
     }
 
+    /// Whether a shared gesture may continue on this desktop right now.
+    /// Delivery checks again when the next event arrives.
+    #[must_use]
+    pub fn accepts_shared_input(&self) -> bool {
+        self.data.state.can_share_input(Instant::now())
+    }
+
+    /// One event from the current shared desktop driver. Only a currently
+    /// admitted edge can establish a hold or finish one. A refusal is final.
+    ///
+    /// # Errors
+    /// The clients could not be told.
+    pub fn shared_input(&mut self, event: InputEvent) -> Result<bool, Error> {
+        let accepted = self.data.state.shared_input(event);
+        if accepted {
+            self.start_asked_drags();
+            self.sync_power();
+        }
+        self.display.flush_clients()?;
+        Ok(accepted)
+    }
+
+    /// The current desktop driver has gone. Forget its holds without
+    /// completing a gesture. The next driver begins with nothing held.
+    ///
+    /// # Errors
+    /// The clients could not be told.
+    pub fn cancel_shared_input(&mut self) -> Result<(), Error> {
+        self.data.state.cancel_shared_input();
+        self.display.flush_clients()?;
+        Ok(())
+    }
+
+    /// Continue the current desktop driver's content drag. Only the
+    /// button that brought the offer over can complete it.
+    ///
+    /// # Errors
+    /// The clients could not be told.
+    pub fn carry_shared_drag(
+        &mut self,
+        offer: Vec<(String, Vec<u8>)>,
+        button: u32,
+    ) -> Result<bool, Error> {
+        let started = self.data.state.carry_shared_drag(offer, button);
+        self.display.flush_clients()?;
+        Ok(started)
+    }
+
     /// Why input from another device is refused now — the person cut it, they are using this
     /// machine's own keyboard or pointer, or the session is locked. `None` when it would be let in.
     /// What a share checks before it acts for a remote viewer at the viewer's own seat.
@@ -2910,6 +2958,7 @@ impl Compositor {
     /// too.
     pub fn cut_remote_input(&mut self) {
         self.data.state.remote_input.cut();
+        self.data.state.cancel_shared_input();
     }
 
     /// Let remote input in again, after a cut.

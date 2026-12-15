@@ -77,6 +77,7 @@ impl State {
                 SessionTransition::Blanked => self.output_power.set_blanked(true),
                 SessionTransition::Woke => self.output_power.set_blanked(false),
                 SessionTransition::Locked => {
+                    self.cancel_shared_input();
                     self.idle.lock_of = locked_by;
                     self.idle.events.push(transition);
                 }
@@ -95,6 +96,7 @@ impl State {
     /// A lock client locked the session: idle locking has nothing left to do, and the lock surface
     /// shows at full brightness.
     pub(crate) fn lock_shown(&mut self) {
+        self.cancel_shared_input();
         let transitions = self.idle.session.request_lock(Instant::now());
         let display: Vec<SessionTransition> = transitions
             .into_iter()

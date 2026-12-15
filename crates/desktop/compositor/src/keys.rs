@@ -187,6 +187,7 @@ impl State {
     /// Keep one owner of the keyboard: while a surface holds it no client has focus, and the
     /// client that had it has it back with the keys.
     pub(crate) fn sync_keyboard_owner(&mut self) {
+        self.clear_cancelled_keys();
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };

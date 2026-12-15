@@ -52,6 +52,15 @@ pub(crate) struct Firewall {
 }
 
 impl Firewall {
+    pub(crate) fn physically_holding_keys(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// No release follows a rejected shared press.
+    pub(crate) fn forget_withheld(&mut self, keycode: u32) -> bool {
+        self.withheld.remove(&keycode)
+    }
+
     /// Withhold clipboard chords in a window that only accepts local ones.
     /// Match the same Latin key as the toolkit on another keyboard layout.
     pub(crate) fn withhold(&mut self, key: &SurfaceKey, local_clipboard: bool) -> bool {

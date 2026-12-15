@@ -61,6 +61,134 @@ fn ctrl_n(compositor: &mut Compositor) {
 }
 
 #[test]
+fn shared_keys_do_not_wait_for_a_future_window_or_open_the_local_clipboard() {
+    let waits = Rc::new(Cell::new(None));
+    let mut compositor = headless(Box::new(Launching {
+        waits: Rc::clone(&waits),
+    }));
+    let mut client = mapped_client(&mut compositor, "local", (200, 100), [0, 255, 0, 255]);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+    waits.set(Some(1));
+    for pressed in [true, false] {
+        assert!(
+            !compositor
+                .shared_input(InputEvent::Key {
+                    keycode: KEY_A,
+                    pressed
+                })
+                .unwrap()
+        );
+    }
+    compositor.cancel_shared_input().unwrap();
+    waits.set(None);
+    assert!(
+        compositor
+            .shared_input(InputEvent::Key {
+                keycode: KEY_LEFTCTRL,
+                pressed: true
+            })
+            .unwrap()
+    );
+    for pressed in [true, false] {
+        assert!(
+            !compositor
+                .shared_input(InputEvent::Key {
+                    keycode: KEY_X,
+                    pressed
+                })
+                .unwrap()
+        );
+    }
+    compositor.cancel_shared_input().unwrap();
+    key(&mut compositor, KEY_N, true);
+    key(&mut compositor, KEY_N, false);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keys.contains(&(KEY_N, false))
+    });
+    assert_eq!(
+        client.seen.keys,
+        [(KEY_LEFTCTRL, true), (KEY_N, true), (KEY_N, false)]
+    );
+    assert_eq!(client.seen.presses.last(), Some(&(KEY_N, 0)));
+}
+
+#[test]
+fn shared_input_cancellation_preserves_the_persons_own_modifier() {
+    let mut compositor = headless(Box::new(StackPolicy));
+    let mut client = mapped_client(&mut compositor, "notes", (200, 100), [0, 255, 0, 255]);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+    let ctrl = |pressed| InputEvent::Key {
+        keycode: KEY_LEFTCTRL,
+        pressed,
+    };
+    assert!(compositor.shared_input(ctrl(true)).unwrap());
+    assert!(!compositor.shared_input(ctrl(true)).unwrap());
+    key(&mut compositor, KEY_LEFTCTRL, true);
+    compositor.cancel_shared_input().unwrap();
+    assert!(!compositor.shared_input(ctrl(false)).unwrap());
+    key(&mut compositor, KEY_N, true);
+    key(&mut compositor, KEY_N, false);
+    key(&mut compositor, KEY_LEFTCTRL, false);
+    pump(&mut compositor, &mut [&mut client], |_, clients| {
+        clients[0].seen.keys.contains(&(KEY_LEFTCTRL, false))
+    });
+    let chord = client
+        .seen
+        .presses
+        .iter()
+        .find(|(key, _)| *key == KEY_N)
+        .expect("N arrives");
+    assert_ne!(chord.1 & CONTROL_MASK, 0);
+}
+
+#[test]
+fn shared_input_releases_super_silently_on_lock() {
+    let mut compositor = headless(Box::new(StackPolicy));
+    let tap = Rc::new(RefCell::new(
+        tilo_session_surface::super_tap::SuperTap::default(),
+    ));
+    compositor.set_super_tap(Rc::clone(&tap));
+    let logo = |pressed| InputEvent::Key {
+        keycode: KEY_LEFTMETA,
+        pressed,
+    };
+    assert!(compositor.shared_input(logo(true)).unwrap());
+    assert!(tap.borrow().deadline().is_some());
+    compositor.lock_now().unwrap();
+    assert!(tap.borrow().deadline().is_none());
+    assert!(!compositor.accepts_shared_input());
+    assert!(!compositor.shared_input(logo(false)).unwrap());
+    assert!(tap.borrow_mut().take(Instant::now()).is_empty());
+}
+
+#[test]
+fn shared_input_cancellation_never_finishes_a_super_tap() {
+    use tilo_session_surface::super_tap::{Ask, SuperTap};
+    let mut compositor = headless(Box::new(StackPolicy));
+    let tap = Rc::new(RefCell::new(SuperTap::default()));
+    compositor.set_super_tap(Rc::clone(&tap));
+    let logo = |pressed| InputEvent::Key {
+        keycode: KEY_LEFTMETA,
+        pressed,
+    };
+    assert!(compositor.shared_input(logo(true)).unwrap());
+    assert!(tap.borrow().deadline().is_some());
+    compositor.cut_remote_input();
+    assert!(!compositor.shared_input(logo(false)).unwrap());
+    assert!(tap.borrow_mut().take(Instant::now()).is_empty());
+    assert!(tap.borrow().deadline().is_none());
+    compositor.allow_remote_input();
+    assert!(!compositor.shared_input(logo(false)).unwrap());
+    assert!(compositor.shared_input(logo(true)).unwrap());
+    assert!(compositor.shared_input(logo(false)).unwrap());
+    assert_eq!(tap.borrow_mut().take(Instant::now()), [Ask::Search]);
+}
+
+#[test]
 fn a_chord_typed_before_the_window_shows_reaches_it_once_it_does() {
     let waits = Rc::new(Cell::new(Some(1)));
     let mut compositor = headless(Box::new(Launching {

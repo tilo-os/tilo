@@ -47,6 +47,108 @@ fn setup(log: &Rc<RefCell<DropLog>>) -> (Compositor, TestClient) {
 }
 
 #[test]
+fn shared_input_cancellation_never_completes_a_click() {
+    let log = Rc::new(RefCell::new(DropLog::default()));
+    let (mut compositor, mut client) = setup(&log);
+    let left = |pressed| InputEvent::PointerButton {
+        button: BTN_LEFT,
+        pressed,
+    };
+    assert!(
+        compositor
+            .shared_input(InputEvent::PointerMotion { x: 300.0, y: 240.0 })
+            .unwrap()
+    );
+    assert!(compositor.shared_input(left(true)).unwrap());
+    pump(&mut compositor, &mut client, |_, client| {
+        !client.seen.buttons.is_empty()
+    });
+    compositor.cancel_shared_input().unwrap();
+    assert!(!compositor.shared_input(left(false)).unwrap());
+    settle(&mut compositor, &mut client);
+    assert_eq!(client.seen.buttons, [(BTN_LEFT, true)]);
+
+    assert!(
+        compositor
+            .shared_input(InputEvent::PointerMotion { x: 550.0, y: 70.0 })
+            .unwrap()
+    );
+    assert!(compositor.shared_input(left(true)).unwrap());
+    compositor.cancel_shared_input().unwrap();
+    assert!(!compositor.shared_input(left(false)).unwrap());
+    assert_eq!(log.borrow().buttons, [(BTN_LEFT, true)]);
+    // A new local click still has both its own edges.
+    input(&mut compositor, left(true));
+    input(&mut compositor, left(false));
+    assert_eq!(
+        log.borrow().buttons,
+        [(BTN_LEFT, true), (BTN_LEFT, true), (BTN_LEFT, false)]
+    );
+}
+
+#[test]
+fn shared_input_never_takes_over_a_local_click() {
+    let log = Rc::new(RefCell::new(DropLog::default()));
+    let (mut compositor, _client) = setup(&log);
+    let left = |pressed| InputEvent::PointerButton {
+        button: BTN_LEFT,
+        pressed,
+    };
+    input(
+        &mut compositor,
+        InputEvent::PointerMotion { x: 550.0, y: 70.0 },
+    );
+    input(&mut compositor, left(true));
+    assert!(!compositor.accepts_shared_input());
+    assert!(!compositor.shared_input(left(false)).unwrap());
+    compositor.cancel_shared_input().unwrap();
+    assert_eq!(log.borrow().buttons, [(BTN_LEFT, true)]);
+    input(&mut compositor, left(false));
+    assert_eq!(log.borrow().buttons, [(BTN_LEFT, true), (BTN_LEFT, false)]);
+}
+
+#[test]
+fn shared_input_cancels_a_carried_offer_without_a_drop() {
+    let log = Rc::new(RefCell::new(DropLog::default()));
+    let (mut compositor, mut client) = setup(&log);
+    let offer = || vec![(URI_LIST.to_owned(), FILES.to_vec())];
+    let up = |button| InputEvent::PointerButton {
+        button,
+        pressed: false,
+    };
+    assert!(
+        compositor
+            .shared_input(InputEvent::PointerMotion { x: 300.0, y: 240.0 })
+            .unwrap()
+    );
+    assert!(compositor.carry_shared_drag(offer(), BTN_LEFT).unwrap());
+    assert!(compositor.accepts_shared_input());
+    pump(&mut compositor, &mut client, |_, client| {
+        client.seen.entered.is_some()
+    });
+    assert!(!compositor.shared_input(up(BTN_LEFT + 1)).unwrap());
+    assert!(compositor.dragged_formats().is_some());
+    compositor.cancel_shared_input().unwrap();
+    compositor.cancel_shared_input().unwrap();
+    assert!(!compositor.shared_input(up(BTN_LEFT)).unwrap());
+    settle(&mut compositor, &mut client);
+    assert!(compositor.dragged_formats().is_none());
+    assert!(!client.seen.dropped);
+    assert!(compositor.carry_shared_drag(offer(), BTN_LEFT).unwrap());
+    pump(&mut compositor, &mut client, |_, client| {
+        client.seen.entered.is_some()
+    });
+    assert!(compositor.shared_input(up(BTN_LEFT)).unwrap());
+    pump(&mut compositor, &mut client, |_, client| {
+        client.seen.dropped
+    });
+    assert!(log.borrow().buttons.is_empty());
+    compositor.cut_remote_input();
+    assert!(!compositor.accepts_shared_input());
+    assert!(!compositor.carry_shared_drag(offer(), BTN_LEFT).unwrap());
+}
+
+#[test]
 fn files_dragged_out_of_a_window_drop_on_a_surface() {
     let log = Rc::new(RefCell::new(DropLog::default()));
     let (mut compositor, mut client) = setup(&log);
