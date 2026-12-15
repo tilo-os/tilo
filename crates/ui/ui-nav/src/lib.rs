@@ -336,6 +336,8 @@ pub struct Header {
     title: HeaderTitle,
     pub binding: Option<LocalBinding<String>>,
     pub actions: Vec<Element>,
+    /// Controls presented by the window, at their indices in the app's action list.
+    window_actions: Vec<(usize, Element)>,
     pub more: OverflowButton,
     pub leading: Option<Element>,
 }
@@ -346,9 +348,35 @@ impl Header {
             title: HeaderTitle::new(),
             binding: None,
             actions: Vec::new(),
+            window_actions: Vec::new(),
             more: OverflowButton::new(&format!("nav-shell-more-{}", column.key())),
             leading: None,
         }
+    }
+
+    /// Part edits address the complete list the app supplied, including search
+    /// when the window has taken over presenting it.
+    fn take_actions(&mut self) -> Vec<Element> {
+        let mut actions = std::mem::take(&mut self.actions);
+        for (index, action) in self.window_actions.drain(..).rev() {
+            actions.insert(index, action);
+        }
+        actions
+    }
+
+    fn show_actions(&mut self, mut actions: Vec<Element>, window_search: bool) {
+        self.window_actions.clear();
+        if window_search {
+            for index in (0..actions.len()).rev() {
+                if actions
+                    .get(index)
+                    .is_some_and(|action| is_app_search(action.as_ref()))
+                {
+                    self.window_actions.push((index, actions.remove(index)));
+                }
+            }
+        }
+        self.actions = actions;
     }
 }
 
@@ -1504,10 +1532,7 @@ impl NavShell {
         self.stage_header(Column::Inspector, title.into(), actions);
     }
 
-    fn stage_header(&mut self, column: Column, title: String, mut actions: Vec<Element>) {
-        if self.window_search {
-            actions.retain(|action| !is_app_search(action.as_ref()));
-        }
+    fn stage_header(&mut self, column: Column, title: String, actions: Vec<Element>) {
         self.set_title(column, title);
         if let Some(part) = self.pending.actions.get_mut(column.index()) {
             *part = Some(actions);
@@ -1601,48 +1626,29 @@ impl NavShell {
         }
     }
 
-    /// A part or header waits for the next build; before the first one there is no tree to wait
-    /// for.
-    fn drop_app_search(&mut self) {
+    /// Rebuild the affected rows from their declared controls when search
+    /// moves into or out of the window bar. Pending edits already use that order.
+    fn refresh_search_headers(&mut self) {
         let mut changed = false;
-        for column in Column::ALL {
-            let index = column.index();
-            if let Some(Some(staged)) = self.pending.actions.get_mut(index) {
-                let before = staged.len();
-                staged.retain(|action| !is_app_search(action.as_ref()));
-                changed |= staged.len() != before;
-                continue;
-            }
-            let Some(header) = self.headers.get_mut(index) else {
-                continue;
-            };
-            if !header
-                .actions
-                .iter()
-                .any(|action| is_app_search(action.as_ref()))
+        for (header, pending) in self.headers.iter_mut().zip(&mut self.pending.actions) {
+            if pending.is_some() {
+                changed = true;
+            } else if !header.window_actions.is_empty()
+                || header
+                    .actions
+                    .iter()
+                    .any(|action| is_app_search(action.as_ref()))
             {
-                continue;
+                *pending = Some(header.take_actions());
+                changed = true;
             }
-            let (keep, gone): (Vec<Element>, Vec<Element>) = std::mem::take(&mut header.actions)
-                .into_iter()
-                .partition(|action| !is_app_search(action.as_ref()));
-            if self.built {
-                // The host may still hold the row's nodes: the row is staged
-                // anew, and what it drops lives until the build replaces it.
-                self.retired_actions.extend(gone);
-                if let Some(part) = self.pending.actions.get_mut(index) {
-                    *part = Some(keep);
-                }
-            } else {
-                header.actions = keep;
-            }
-            changed = true;
         }
         if changed {
             self.pending_changed();
         }
     }
 
+    /// A part or header waits for the next build; before the first one there is no tree to wait for.
     fn pending_changed(&mut self) {
         if !self.built {
             self.apply_pending();
@@ -1683,7 +1689,7 @@ impl NavShell {
         for (header, actions) in self.headers.iter_mut().zip(actions) {
             if let Some(actions) = actions {
                 header.more.close();
-                header.actions = actions;
+                header.show_actions(actions, self.window_search);
             }
         }
         self.retired_actions.clear();
@@ -1750,9 +1756,18 @@ impl NavShell {
                 let header = at(&self.headers, column);
                 let control = column == Column::Content && inputs.content_control;
                 *at_mut(&mut inputs.titled, column) = !control && header.title.is_shown();
-                *at_mut(&mut inputs.actions, column) = at(&self.pending.actions, column)
-                    .as_ref()
-                    .map_or(header.actions.len(), Vec::len);
+                *at_mut(&mut inputs.actions, column) =
+                    at(&self.pending.actions, column).as_ref().map_or_else(
+                        || header.actions.len(),
+                        |actions| {
+                            actions
+                                .iter()
+                                .filter(|action| {
+                                    !self.window_search || !is_app_search(action.as_ref())
+                                })
+                                .count()
+                        },
+                    );
                 *at_mut(&mut inputs.leading, column) = has(
                     header.leading.is_some(),
                     at(&self.pending.leading, column).as_ref(),

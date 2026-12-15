@@ -437,7 +437,7 @@ impl NavShell {
         }
         self.headers
             .get_mut(column.index())
-            .map(|header| std::mem::take(&mut header.actions))
+            .map(super::Header::take_actions)
             .unwrap_or_default()
     }
 
@@ -448,7 +448,7 @@ impl NavShell {
         };
         if !edit.changed && !edit.staged {
             if let Some(header) = self.headers.get_mut(column.index()) {
-                header.actions = actions;
+                header.show_actions(actions, self.window_search);
             }
             return;
         }

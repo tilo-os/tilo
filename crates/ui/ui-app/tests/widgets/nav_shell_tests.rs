@@ -1998,6 +1998,36 @@ fn an_app_s_menu_rows_keep_the_window_its_one_more() {
     );
 }
 
+#[test]
+fn window_search_keeps_the_declared_order_for_live_header_edits() {
+    let search = tilo_ui_app::widget::search_request::APP_SEARCH_BUTTON_ID;
+    let mut shell = notes_shell_with_search();
+    WindowHeader::set_window_presents_search(&mut shell, true);
+    let mut h = harness(shell, 1280, 800, Theme::dark());
+    settle(&mut h, 1280, 800);
+    {
+        let mut shell = h.root_mut::<NavShell>();
+        let views = tilo_ui_base::component::Described::part_views(&mut *shell, "actions").unwrap();
+        views.move_view(1, 0);
+        views.insert(1, Box::new(Button::new("sort", "Sort")));
+    }
+    settle(&mut h, 1280, 800);
+    assert!(!has_child(&h, search));
+    assert!(has_child(&h, "sort") && has_child(&h, "note-menu"));
+    {
+        let mut shell = h.root_mut::<NavShell>();
+        let views = tilo_ui_base::component::Described::part_views(&mut *shell, "actions").unwrap();
+        views.replace(2, Box::new(Button::new("list", "Show list")));
+        views.remove(1);
+    }
+    settle(&mut h, 1280, 800);
+    assert!(has_child(&h, "list"));
+    assert!(!has_child(&h, "sort") && !has_child(&h, search));
+    WindowHeader::set_window_presents_search(&mut *h.root_mut::<NavShell>(), false);
+    settle(&mut h, 1280, 800);
+    assert!(has_child(&h, search) && has_child(&h, "list"));
+}
+
 /// The host rebuilds a view's actions whenever the view changes, and a rebuilt action is a fresh
 /// button with its label back. The row still has no room for the label, so the fresh action must be
 /// folded to its icon again: the row compares the button's presentation with what it wants on every

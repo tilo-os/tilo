@@ -9,10 +9,9 @@ use tilo_ui_chrome::widget::WindowHeader;
 impl WindowHeader for NavShell {
     fn set_window_presents_search(&mut self, presents: bool) -> bool {
         if self.window_search != presents {
+            self.finish_part_edit();
             self.window_search = presents;
-            if presents {
-                self.drop_app_search();
-            }
+            self.refresh_search_headers();
             if self.inputs.borrow().toolbar_in_bar {
                 self.parts_changed();
                 self.structure_dirty = true;
