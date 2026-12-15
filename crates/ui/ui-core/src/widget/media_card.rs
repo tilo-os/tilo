@@ -276,6 +276,44 @@ impl<'a> MediaCardFace<'a> {
         self
     }
 
+    /// On a narrow book the menu would take a third of every line. Use
+    /// the corner of the cover when no badge or other control needs it.
+    fn corner_menu(&self, m: &MediaMetrics, width: f64) -> bool {
+        self.more
+            && self.aspect == MediaAspect::Portrait
+            && width - m.compact < 6.0 * f64::from(m.title.line_height_px())
+            && self.hover_action.is_none()
+            && self.badges.iter().all(|badge| {
+                matches!(
+                    badge,
+                    MediaBadge::Progress(_) | MediaBadge::Loading(_) | MediaBadge::Duration(_)
+                )
+            })
+    }
+
+    fn caption_width(&self, m: &MediaMetrics, width: f64) -> f32 {
+        let inset = if self.more && !self.corner_menu(m, width) {
+            m.compact
+        } else {
+            0.0
+        };
+        tilo_ui_base::num::f32_of_f64((width - inset).max(1.0))
+    }
+
+    fn menu_target(&self, rect: Rect, m: &MediaMetrics) -> Option<Rect> {
+        if !self.more || self.compact || self.title.is_none() {
+            return None;
+        }
+        let (y, size) = if self.corner_menu(m, rect.width()) {
+            // Keep a full inset around the disc even with small desktop controls.
+            (rect.y0, m.compact.max(m.icon + 3.0 * m.inset))
+        } else {
+            (self.art_rect(rect).y1 + m.text_gap * 0.5, m.compact)
+        };
+        let side = size.min(rect.width());
+        Some(Rect::from_origin_size((rect.x1 - side, y), (side, side)))
+    }
+
     /// The height of the text block under the art at `width` (0 for an
     /// art-only card). A grid passes the tallest of a row to every card in
     /// it, so their titles line up.
@@ -294,8 +332,7 @@ impl<'a> MediaCardFace<'a> {
             return (0.0, 0.0);
         };
         let lines = width.map_or(2, |width| {
-            let width = if self.more { width - m.compact } else { width };
-            let wrap = tilo_ui_base::num::f32_of_f64(width.max(1.0));
+            let wrap = self.caption_width(m, width);
             text.clamp_to_lines(title, &m.title, wrap, 2).len().max(1)
         });
         let title = tilo_ui_base::num::f64_of_usize(lines) * MediaMetrics::line(text, &m.title);
@@ -379,7 +416,8 @@ impl<'a> MediaCardFace<'a> {
             );
         }
 
-        let art = self.art_rect(rect) - vello::kurbo::Vec2::new(0.0, m.lift * lift);
+        let slot = self.art_rect(rect);
+        let art = slot - vello::kurbo::Vec2::new(0.0, m.lift * lift);
         let radius = self.art_radius(&m, art);
         let name = self.title.or(self.seed).unwrap_or_default();
         let book = self.aspect == MediaAspect::Portrait && !self.compact;
@@ -471,10 +509,28 @@ impl<'a> MediaCardFace<'a> {
         }
 
         if let Some(title) = self.title {
-            let width = tilo_ui_base::num::f32_of_f64(
-                (rect.width() - if self.more { m.compact } else { 0.0 }).max(1.0),
-            );
-            let mut y = art.y1 + m.text_gap;
+            let width = self.caption_width(&m, rect.width());
+            // Only the cover lifts. Keep the menu target and type anchored to the grid.
+            let mut y = slot.y1 + m.text_gap;
+            let menu = self.menu_target(rect, &m);
+            if let Some(target) = menu {
+                let ink = if self.corner_menu(&m, rect.width()) {
+                    let side = (m.icon + m.inset).min(target.width());
+                    let disc = Rect::from_center_size(target.center(), (side, side));
+                    tilo_ui_base::part_paint::material::paint_material(
+                        ctx.scene,
+                        ctx.transform,
+                        &RoundedRect::from_rect(disc, side / 2.0),
+                        tilo_ui_base::part_paint::material::Material::Floating,
+                        theme,
+                    );
+                    theme.text_primary
+                } else {
+                    theme.text_dim
+                };
+                let glyph = Rect::from_center_size(target.center(), (m.icon, m.icon));
+                Icon::MoreHorizontal.draw(ctx.scene, ctx.transform, glyph, ink);
+            }
             let centred = self.aspect == MediaAspect::Circle;
             let start = |ctx: &mut PaintCtx<'_>, line: &str, style: &TextStyle, extra: f64| {
                 if centred {
@@ -485,7 +541,17 @@ impl<'a> MediaCardFace<'a> {
                 }
             };
             let title_line = MediaMetrics::line(ctx.text, &m.title);
-            for line in ctx.text.clamp_to_lines(title, &m.title, width, 2) {
+            let mut lines = ctx.text.clamp_to_lines(title, &m.title, width, 2);
+            if book
+                && let [_, last] = lines.as_slice()
+                && !last.ends_with('…')
+                && last.split_whitespace().count() == 1
+                && let Some(balanced) = ctx.text.balanced_lines(title, &m.title, width)
+                && balanced.len() == 2
+            {
+                lines = balanced;
+            }
+            for line in lines {
                 let x = start(ctx, &line, &m.title, 0.0);
                 ctx.text(&line, &m.title, theme.text_primary, Point::new(x, y), None);
                 y += title_line;
@@ -501,11 +567,14 @@ impl<'a> MediaCardFace<'a> {
             for (index, meta) in self.meta.iter().flatten().enumerate() {
                 let mark = if index == 0 { self.meta_mark } else { None };
                 let mark_w = mark.map_or(0.0, |_| m.mark + m.mark_gap);
+                let room = if menu.is_some_and(|target| y < target.y1) {
+                    f64::from(width)
+                } else {
+                    rect.width()
+                };
                 let line = ctx.text.elide_to_width_style(
                     meta,
-                    tilo_ui_base::num::f32_of_f64(
-                        (f64::from(width) - mark_w - creator_inset).max(1.0),
-                    ),
+                    tilo_ui_base::num::f32_of_f64((room - mark_w - creator_inset).max(1.0)),
                     &m.meta,
                 );
                 let x = start(ctx, &line, &m.meta, mark_w) + creator_inset;
@@ -1144,24 +1213,15 @@ impl MediaCard {
         changed
     }
 
-    fn menu_target(&self) -> Option<Rect> {
-        let m = self.metrics.as_ref()?;
-        if !self.has_menu || self.compact || self.title.is_none() {
-            return None;
-        }
-        let art = self.with_face(|face| face.art_rect(self.rect));
-        let side = m.compact;
-        Some(Rect::from_origin_size(
-            (art.x1 - side, art.y1 + m.text_gap * 0.5),
-            (side, side),
-        ))
-    }
-
     pub(crate) fn hits_menu(widget: &dyn Widget, at: Point) -> bool {
         widget
             .as_any()
             .and_then(|any| any.downcast_ref::<Self>())
-            .and_then(Self::menu_target)
+            .filter(|card| card.has_menu && card.rect.contains(at))
+            .and_then(|card| {
+                let metrics = card.metrics.as_ref()?;
+                card.with_face(|face| face.menu_target(card.rect, metrics))
+            })
             .is_some_and(|target| target.contains(at))
     }
 
@@ -1637,11 +1697,6 @@ impl Widget for MediaCard {
                 self.lift.progress(),
             );
         });
-        if let Some(target) = self.menu_target() {
-            let side = f64::from(theme.tokens.metrics.icon_md);
-            let glyph = Rect::from_center_size(target.center(), (side, side));
-            Icon::MoreHorizontal.draw(scene, transform, glyph, theme.text_dim);
-        }
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
@@ -2810,5 +2865,63 @@ impl Widget for MediaGrid {
         self.inner
             .as_mut()
             .is_some_and(|inner| inner.perform_semantic_action(target, action, state, path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::widget::{ContextMenuArea, MenuEntry};
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+    use tilo_ui_controls::testing::{bound_press, dispatch, lay_out};
+
+    #[test]
+    fn narrow_cover_commands_leave_the_title_and_progress_available_to_open() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        for (x, y, menu) in [
+            (92.0, 20.0, true),
+            (55.0, 90.0, false),
+            (91.0, 184.0, false),
+        ] {
+            let opened = Rc::new(Cell::new(false));
+            let mut card = MediaCard::new("sea", MediaSource::Placeholder)
+                .aspect(MediaAspect::Portrait)
+                .title("The Winter Sea")
+                .meta("Sofia Ahn")
+                .meta("Chapter 1 of 2")
+                .badge(OwnedBadge::Progress(0.5))
+                .on_activate({
+                    let opened = Rc::clone(&opened);
+                    move || opened.set(true)
+                });
+            card.has_menu = true;
+            let mut area = ContextMenuArea::new(Box::new(card), |_| {
+                vec![MenuEntry::bound(
+                    "Favorite",
+                    bound_press("test:menu", "favorite"),
+                )]
+            })
+            .with_trigger(MediaCard::hits_menu);
+            lay_out(&mut area, 112.0, 320.0).unwrap();
+            dispatch(&mut area, &cursor_moved(x, y));
+            dispatch(&mut area, &mouse_press());
+            dispatch(&mut area, &mouse_release());
+            assert_eq!(area.is_open(), menu, "at {x}, {y}");
+            assert_eq!(opened.get(), !menu, "at {x}, {y}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_card_with_commands_fits_the_same_caption_as_a_plain_one() {
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let theme = Theme::dark();
+        let mut face = MediaCardFace::new(MediaArt::Placeholder)
+            .aspect(MediaAspect::Portrait)
+            .title("Winter Sea")
+            .meta("Sofia Ahn")
+            .meta("Chapter 1 of 2");
+        let plain = face.height(&mut text, &theme, 112.0);
+        face.more = true;
+        assert!((face.height(&mut text, &theme, 112.0) - plain).abs() < 0.5);
     }
 }
