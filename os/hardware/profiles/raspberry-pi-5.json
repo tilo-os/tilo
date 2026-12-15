@@ -33,7 +33,7 @@
     "nvme",
     "nvme-core",
     "pcie-brcmstb",
-    "rp1",
+    "rp1_pci",
     "pinctrl-rp1",
     "clk-rp1",
     "brcmfmac",

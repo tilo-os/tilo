@@ -607,19 +607,19 @@ BCM2711 and BCM2712 respectively. They embed `broadcom/bcm2711-rpi-4-b.dtb` and
 `-ovl-rp1` variants, because the RP1 nodes are already resolved in the image
 rather than loaded as an overlay at runtime.
 
-What is built in rather than modular is what a root cannot wait for. The SD
-card and eMMC sit on the Arasan SDHCI-compatible host the iProc driver binds,
-and on a Pi 5 they sit on the RP1 south bridge — a PCIe multifunction device
-carrying the Ethernet, USB, GPIO and clock generators the rest of the board
-needs. So `MMC_SDHCI_IPROC`, `BLK_DEV_NVME`, `PCIE_BRCMSTB`, `MISC_RP1`,
-`PINCTRL_RP1` and `COMMON_CLK_RP1` are pinned `=y` in
-`os/kernel/config-fragments/aarch64.config`: a board whose storage controller
-arrives as a module would have to load it from an initramfs generated on a
-machine that had the module, and the ARM64 UKI is shared. The display and
-network drivers stay modular, because the VideoCore firmware keeps the monitor
-lit until `vc4` binds and nothing at boot reads a network. The profile still
-names `vc4`, `v3d`, `brcmfmac` and `cfg80211` in `boot_modules` so the radio on
-the SDIO host is enumerated before the root is open.
+The hardware profile names kernel objects. For example, the Pi 5 RP1
+controller is `rp1_pci` in the kernel's module inventory. The corresponding
+kernel configuration symbol is `CONFIG_MISC_RP1`. Check the files in the
+pinned kernel under `/usr/lib/modules/<version>/` when changing a profile.
+The config fragment in the source tree describes the next kernel build.
+
+The pinned ARM64 7.2.10 image has PCIe and NVMe built in. It ships
+`sdhci-iproc`, `rp1_pci`, `pinctrl-rp1` and `clk-rp1` as modules. The
+board image builder checks each requested driver against `modules.builtin`
+and the installed module files, then includes the modular ones in the
+board's initramfs. A missing driver stops the build. This also checks
+the display and wireless drivers, including `vc4`, `v3d`, `brcmfmac` and
+`cfg80211`.
 
 `v3d` is the render node Mesa's V3DV Vulkan driver talks to. The profile
 declares it, but whether its compute shaders run against this board's
