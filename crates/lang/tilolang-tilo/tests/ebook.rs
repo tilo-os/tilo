@@ -76,7 +76,7 @@ action open_window(resource: host.Resource) {
     }
 
     /// The answer Project Gutenberg's search gives for one book, as gutendex answers it.
-    const SEARCH: &str = r#"{"count":1,"results":[{"title":"The Tide Glass","authors":[{"name":"Ada Ferrer"}],"languages":["en"],"formats":{"application/epub+zip":"https://www.gutenberg.org/ebooks/1.epub"}}]}"#;
+    const SEARCH: &str = r#"{"count":1,"results":[{"title":"The Tide Glass","authors":[{"name":"Ada Ferrer"}],"languages":["en"],"summaries":["A glass holds the sea."],"subjects":["Sea stories"],"formats":{"application/epub+zip":"https://www.gutenberg.org/ebooks/1.epub"}}]}"#;
 
     /// What a device's content store and network said: the files it keeps, and the requests it
     /// What a path on the device's disk holds: whether it is a folder, and its bytes.
@@ -87,6 +87,7 @@ action open_window(resource: host.Resource) {
     struct Device {
         files: Files,
         requests: Rc<RefCell<Vec<WebRequest>>>,
+        next_reply: Rc<RefCell<Option<WebReply>>>,
         /// The device's disk: each path it holds, and whether it is a folder.
         disk: Rc<RefCell<std::collections::BTreeMap<String, DiskEntry>>>,
         /// The folders the app asked to watch, by path, with the action each runs.
@@ -104,6 +105,15 @@ action open_window(resource: host.Resource) {
 
         fn watches(&self) -> Vec<(String, String)> {
             self.watches.borrow().clone()
+        }
+
+        fn reply_once(&self, status: u16, body: &str) {
+            *self.next_reply.borrow_mut() = Some(WebReply {
+                status,
+                status_text: String::new(),
+                headers: Vec::new(),
+                body: body.as_bytes().to_vec(),
+            });
         }
 
         fn requests(&self) -> Vec<String> {
@@ -179,6 +189,9 @@ action open_window(resource: host.Resource) {
     impl WebTransport for Device {
         fn fetch(&self, request: &WebRequest) -> WebReply {
             self.requests.borrow_mut().push(request.clone());
+            if let Some(reply) = self.next_reply.borrow_mut().take() {
+                return reply;
+            }
             if request.url.contains("gutendex.com") {
                 return WebReply {
                     status: 200,
@@ -1083,11 +1096,46 @@ action open_window(resource: host.Resource) {
                 "the search's answer stands on the shelf's found list: {asked:?}"
             );
             assert!(
-                asked.iter().any(|url| url.contains("gutendex.com") && url.contains("tide+glass")),
+                asked.iter().any(|url| url.contains("gutendex.com") && url.contains("tide%20glass")),
                 "the search is the one the query names: {asked:?}"
             );
-            let window = books.window("library", vec![Value::resource(&books.lib)]);
-            let _ = window;
+            let result = books.found_online();
+            let preview = books.window("found_page", vec![Value::resource(&result)]);
+            assert_eq!(books.said(&result, "summary"), "A glass holds the sea.");
+            assert_eq!(books.said(&result, "subjects"), "Sea stories");
+            assert!(of_kind(preview.tree(), "ui.Button")
+                .iter().any(|button| text_prop(button, "label") == "Download and read"));
+            assert_eq!(books.device.requests(), asked, "a preview downloads nothing");
+        }
+
+        phase a_failed_catalogue_lookup_keeps_the_last_results_until_a_valid_reply;
+        {
+            let books = Books::new();
+            let search = |words| {
+                books.call("find_books", books.args("find_books", &[
+                    ("lib", Value::resource(&books.lib)), ("query", Value::text(words)),
+                ]));
+            };
+            search("  Brontë & Co+  ");
+            assert!(books.device.requests().iter().any(|url|
+                url.ends_with("?search=Bront%C3%AB%20%26%20Co%2B")));
+            let held = books.found_online();
+            for (status, body) in [(503, ""), (200, "bad JSON"), (200, r#"{"results":null}"#)] {
+                books.device.reply_once(status, body);
+                search("lost");
+                assert_eq!(books.found_online(), held);
+                assert_eq!(books.said(&books.lib, "failed_query"), "lost");
+            }
+            books.device.reply_once(200, r#"{"results":[]}"#);
+            search("lost");
+            assert_eq!(books.said(&books.lib, "failed_query"), "");
+            assert_eq!(books.said(&books.lib, "online_query"), "lost");
+            let found = books.rt.read(&books.lib, "found").unwrap();
+            assert_eq!(books.rt.project(&found)["count"], 0);
+            let page = books.window("found_books", vec![Value::resource(&books.lib), found]);
+            assert_eq!(of_kind(page.tree(), "ui.SearchButton").len(), 1);
+            assert!(of_kind(page.tree(), "ui.TextInput").is_empty());
+            assert_eq!(of_kind(page.tree(), "ui.EmptyState").len(), 1);
         }
 
         phase a_book_found_online_downloads_and_opens;
@@ -1101,6 +1149,13 @@ action open_window(resource: host.Resource) {
                 ),
             );
             let found = books.found_online();
+            books.device.reply_once(503, "");
+            books.call("download_found", books.args("download_found", &[
+                ("lib", Value::resource(&books.lib)), ("f", Value::resource(&found)),
+            ]));
+            assert_eq!(found, books.found_online(), "a failed download can be retried");
+            let preview = books.window("found_page", vec![Value::resource(&found)]);
+            assert_eq!(of_kind(preview.tree(), "ui.Banner").len(), 1);
             let made = match books.call(
                 "download_found",
                 books.args(

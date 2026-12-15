@@ -135,6 +135,9 @@ type Found (title: title) {
     language: Text
     /// The words it was found for, so a new search takes the old answers away.
     query: Text
+    summary: Text = ""
+    subjects: Text = ""
+    download_failed: Bool = false
 }
 
 /// A folder the person chose for the library to watch: every EPUB in it, now or later, becomes
@@ -158,6 +161,8 @@ type Library {
     collections: Collection<BookCollection>
     books: Collection<Book>
     found: Collection<Found>
+    online_query: Text = ""
+    failed_query: Text = ""
     schemes: Collection<Scheme>
     /// The text's size as a multiple of the reading base, between 0.8 and 2.
     text_size: Float = 1.0
@@ -242,6 +247,8 @@ root library: Library
 default view library for Library
 
 default view book_page for Book
+
+default view found_page for Found
 
 default view chapter_page for Chapter
 
@@ -1169,8 +1176,32 @@ fn epub_in(fields: Map<json.Value>) -> Text {
     }
 }
 
-/// Searches Project Gutenberg for books matching `query`, taking the answers an earlier search
-/// left behind. The books stand under the shelf until a person downloads one.
+// A valid empty result and an unreadable reply have different consequences for the shelf.
+fn catalogue_results(body: Text) -> Option<List<json.Value>> {
+    match json.parse(body) {
+        .err(why) => .none,
+        .ok(document) => match document {
+            .object(fields) => match fields.get("results") {
+                .some(value) => match value {
+                    .array(items) => .some(items),
+                    .object(object) => .none,
+                    .string(text) => .none,
+                    .number(number) => .none,
+                    .bool(flag) => .none,
+                    .null => .none,
+                },
+                .none => .none,
+            },
+            .array(items) => .none,
+            .string(text) => .none,
+            .number(number) => .none,
+            .bool(flag) => .none,
+            .null => .none,
+        },
+    }
+}
+
+/// Searches Project Gutenberg for downloadable EPUBs.
 action find_books(lib: Library, query: Text) uses web (
     icon: .search,
     did: "searched for books",
@@ -1180,63 +1211,40 @@ action find_books(lib: Library, query: Text) uses web (
     if words == "" {
         return
     }
-    for old in lib.found {
-        if old.query != words { lib.found.remove(old) }
-    }
-    let encoded = words.replace(" ", "+")
-    let address = "https://gutendex.com/books/?search={encoded}"
-    let answer = web.get(address)
-    if not answer.ok {
-        return
-    }
-    match json.parse(answer.text()) {
-        .ok(document) => match document {
-            .object(answer_fields) => match answer_fields.get("results") {
-                .some(results) => match results {
-                    .array(books) => {
-                        for book in books {
-                            match book {
-                                .object(fields) => {
-                                    let url = epub_in(fields)
-                                    if url != "" {
-                                        lib.found.insert(
-                                            Found(
-                                                title: text_in(fields, "title"),
-                                                author: names_in(fields, "authors", "name")
-                                                    .first(
-                                                    )
-                                                    ?? "",
-                                                url: url,
-                                                language: strings_in(fields, "languages").first()
-                                                    ?? "en",
-                                                query: words,
-                                            ),
-                                        )
-                                    }
-                                }
-                                .string(text) => {}
-                                .array(items) => {}
-                                .number(number) => {}
-                                .bool(flag) => {}
-                                .null => {}
-                            }
-                        }
+    let answer = web.get("https://gutendex.com/books/?search={words.url_encode()}")
+    let results = if answer.ok { catalogue_results(answer.text()) } else { .none }
+    if let books = results {
+        // The system search reads this answer from the newly published resources.
+        clear_found(lib)
+        lib.online_query = words
+        for book in books {
+            match book {
+                .object(fields) => {
+                    let url = epub_in(fields)
+                    let title = text_in(fields, "title").trim()
+                    if url != "" and title != "" and not lib.found.any(f -> f.url == url) {
+                        lib.found.insert(
+                            Found(
+                                title: title,
+                                author: names_in(fields, "authors", "name").join(", "),
+                                url: url,
+                                language: strings_in(fields, "languages").first() ?? "",
+                                query: words,
+                                summary: strings_in(fields, "summaries").first() ?? "",
+                                subjects: strings_in(fields, "subjects").join(" · "),
+                            ),
+                        )
                     }
-                    .object(fields) => {}
-                    .string(text) => {}
-                    .number(number) => {}
-                    .bool(flag) => {}
-                    .null => {}
-                },
-                .none => {}
-            },
-            .array(items) => {}
-            .string(text) => {}
-            .number(number) => {}
-            .bool(flag) => {}
-            .null => {}
-        },
-        .err(why) => {}
+                }
+                .string(text) => {}
+                .array(items) => {}
+                .number(number) => {}
+                .bool(flag) => {}
+                .null => {}
+            }
+        }
+    } else {
+        lib.failed_query = words
     }
 }
 
@@ -1249,16 +1257,22 @@ action download_found(lib: Library, f: Found) -> Option<Book> uses web (
 ) {
     let answer = web.get(f.url)
     if not answer.ok {
+        f.download_failed = true
         return .none
     }
     let file = File.of_bytes("{f.title}.epub", answer.body)
     let book = open_book(lib, file)
     lib.found.remove(f)
+    if lib.found.is_empty() {
+        lib.online_query = ""
+    }
     return .some(book)
 }
 
 /// Takes an online search's answers away.
 action clear_found(lib: Library) (did: "cleared the books found online") {
+    lib.online_query = ""
+    lib.failed_query = ""
     for old in lib.found {
         lib.found.remove(old)
     }
@@ -1428,14 +1442,11 @@ view library(lib: Library) {
             .sort_by(b -> when_read(b, invoker), desc)
             .first()
     } else { .none }
-    ui.NavShell(content_kind: .grid, title: "Books") {
+    ui.NavShell(content_kind: .grid, title: "Books", can_go_back: showing != 0) {
+        on back: set(showing, 0)
         on drop(files: List<File>): drop_books(lib, files)
         actions: {
-            if showing != 0 {
-                ui.Button("Library", icon: .book_open) {
-                    on press: set(showing, 0)
-                }
-            } else {
+            if showing == 0 {
                 ui.SearchButton()
                 ui.Button("Add a book", icon: .file_plus, role: .plain, icon_only: true) {
                     on press: file.choose(open_book(lib), accept: ["application/epub+zip"])
@@ -1915,41 +1926,139 @@ view face_row(lib: Library, f: Font, renaming: State<Text>, draft: State<Text>) 
     }
 }
 
-/// The books an online search found, each with the way to download it.
+/// Discover free EPUBs through the same provider the window searches.
 view found_books(lib: Library, found: Collection<Found>) {
-    state query: Text = ""
-    // The book a download made opens as its own page: the window's answer to what the press
-    // made.
-    on show(b: Book): open(b)
+    let query = found.first()?.query ?? lib.online_query
     ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
-                text("Find a book online", role: .title)
-                row(gap: .related, align: .center) {
-                    ui.TextInput(bind: query, placeholder: "Title, author or subject", fill)
-                    ui.Button("Search", icon: .search) {
-                        on press: find_books(lib, query)
+                stack(gap: .related) {
+                    row(align: .center, gap: .related) {
+                        text("Project Gutenberg", role: .title)
+                        spacer()
+                        ui.SearchButton()
                     }
-                    ui.Button("Clear", icon: .trash_2) {
-                        on press: clear_found(lib)
+                    text(
+                        "Search by title or author, or explore a collection of free EPUBs.",
+                        secondary: true,
+                    )
+                    if lib.failed_query != "" {
+                        ui.Banner(
+                            "Couldn’t load books for “{lib.failed_query}”",
+                            kind: .error,
+                        )
+                        ui.Button("Try again", icon: .search) {
+                            on press: find_books(lib, lib.failed_query)
+                        }
+                    }
+                    if query != "" {
+                        row(align: .center, gap: .related, wrap: true) {
+                            text("Results for “{query}”", secondary: true)
+                            spacer()
+                            ui.Button("Clear results", icon: .x, role: .plain, icon_only: true) {
+                                on press: clear_found(lib)
+                            }
+                        }
+                        if found.is_empty() {
+                            ui.EmptyState(
+                                "No EPUBs found",
+                                icon: .book_open,
+                                message: "Try a different title or author.",
+                                inline: true,
+                            )
+                        } else {
+                            stack(gap: .none) {
+                                for f in found.sort_by(.title) {
+                                    ui.ListRow(
+                                        item: f,
+                                        title: f.title,
+                                        secondary: f.author,
+                                        value: f.language,
+                                        icon: .book_open,
+                                        disclosure: true,
+                                    ) {
+                                        on activate: open(f)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                if found.is_empty() {
-                    ui.EmptyState(
-                        "Nothing found yet",
+                ui.Section("Explore") {
+                    ui.ListRow(
+                        title: "Mystery",
+                        secondary: "Arthur Conan Doyle",
                         icon: .search,
-                        message: "Search Project Gutenberg for a free book; it stands here until you download it.",
-                        inline: true,
-                    )
-                } else {
-                    for f in found.sort_by(.title) {
-                        ui.ListRow(
-                            item: f,
-                            title: f.title,
-                            secondary: f.author,
-                            icon: .cloud_download,
-                        ) {
-                            on activate: download_found(lib, f)
+                        disclosure: true,
+                    ) {
+                        on activate: find_books(lib, "Arthur Conan Doyle")
+                    }
+                    ui.ListRow(
+                        title: "Love and society",
+                        secondary: "Jane Austen",
+                        icon: .book_open,
+                        disclosure: true,
+                    ) {
+                        on activate: find_books(lib, "Jane Austen")
+                    }
+                    ui.ListRow(
+                        title: "Adventure",
+                        secondary: "Jules Verne",
+                        icon: .compass,
+                        disclosure: true,
+                    ) {
+                        on activate: find_books(lib, "Jules Verne")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A result opened from system search or the catalogue. Download only on request.
+view found_page(f: Found) {
+    let lib = root Library
+    on show(b: Book): open(b)
+    ui.NavShell(title: "Project Gutenberg", content_kind: .reading) {
+        actions: {
+            ui.Button("Library", icon: .book_open) {
+                on press: open(lib)
+            }
+        }
+        content: {
+            ui.Scroll(fill_height: true) {
+                page {
+                    stack(gap: .group) {
+                        stack(gap: .related) {
+                            stack(gap: .related) {
+                                text(f.title, role: .title)
+                                if f.author != "" {
+                                    text(f.author, secondary: true)
+                                }
+                                text(
+                                    if f.language == "" { "EPUB" } else { "EPUB · {f.language}" },
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                            }
+                            if f.download_failed {
+                                ui.Banner(
+                                    "Couldn’t download this book",
+                                    message: "Check your connection and try again.",
+                                    kind: .error,
+                                )
+                            }
+                            ui.Button("Download and read", role: .primary, icon: .cloud_download) {
+                                on press: download_found(lib, f)
+                            }
+                            if f.summary != "" {
+                                text(f.summary, role: .reading)
+                            }
+                        }
+                        if f.subjects != "" {
+                            ui.Section("Subjects") {
+                                text(f.subjects, secondary: true)
+                            }
                         }
                     }
                 }

@@ -267,6 +267,12 @@ file = "apps/tl/ebook/0002-returning-to-a-book.scenario.tl"
 title = "returning to a book"
 
 [[scenario]]
+name = "ebook/previewing-a-book"
+app = "ebook"
+file = "apps/tl/ebook/0003-previewing-a-book.scenario.tl"
+title = "previewing a book"
+
+[[scenario]]
 name = "feeds/a-library-of-feeds"
 app = "feeds"
 file = ""

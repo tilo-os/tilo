@@ -50,6 +50,12 @@
         },
         {
           "wait_for": "Search"
+        },
+        {
+          "says": "Project Gutenberg"
+        },
+        {
+          "wait_for": "Adventure"
         }
       ]
     },
@@ -59,7 +65,7 @@
       "ops": [
         {
           "press_any": [
-            "Library"
+            "Back"
           ]
         }
       ]
@@ -97,7 +103,7 @@
       "ops": [
         {
           "press_any": [
-            "Library"
+            "Back"
           ]
         }
       ]

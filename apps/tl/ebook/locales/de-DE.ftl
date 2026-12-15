@@ -169,6 +169,14 @@ d-rgyfsse6 = Sprache
 d-fhfwqqv3 = Suchbegriff
     .doc = Die Wörter, für die es gefunden wurde, sodass eine neue Suche die alten Antworten wegnimmt.
 
+d-23x7amyr = Zusammenfassung
+
+d-a4wvirdf = Themen
+
+d-ddqwiftt = Download fehlgeschlagen
+
+d-5zqlbdnq-filter-download_failed = Download fehlgeschlagen
+
 d-in25mwb6 = Überwacht
     .doc = Ein Ordner auf einem Gerät, den die Bibliothek überwacht: jedes EPUB darin, jetzt oder später, wird ein Buch.
     .noun = { $count ->
@@ -202,6 +210,10 @@ d-srrcatfl = Bibliothek
 d-rjqqjeka = Bücher
 
 d-gark455v = Gefunden
+
+d-gljnv4ps = Online-Suche
+
+d-jjzs3lii = Fehlgeschlagene Suche
 
 d-b2rhddat = Farbschemata
 
@@ -439,7 +451,7 @@ d-3c4owmt6 = Markierung löschen
 d-3c4owmt6-m = M
 
 d-enyvtx2q = Bücher suchen
-    .doc = Sucht bei Project Gutenberg nach Büchern zu `query`, und nimmt die Antworten einer früheren Suche weg.
+    .doc = Sucht bei Project Gutenberg nach EPUBs zum Herunterladen.
     .did = suchte nach Büchern
 
 d-enyvtx2q-query = Suchbegriff
@@ -508,7 +520,6 @@ d-yseykhty = Bibliothek
     .w-reading = In Arbeit
     .w-finished = Gelesen
     .w-all-books = Alle Bücher
-    .w-library = Bibliothek
     .w-find-books-online = Bücher online suchen
     .w-add-an-epub-to-start-reading = Füge ein EPUB hinzu und lies los. Bücher merkt sich deine Leseposition.
     .w-rename-collection = Sammlung umbenennen…
@@ -588,12 +599,31 @@ d-cmr5ibgv = Leseeinstellungen
     .w-delete = { $name } löschen
 
 d-jnthvtdd = Gefundene Bücher
-    .w-find-a-book-online = Ein Buch online finden
-    .w-title-author-or-subject = Titel, Autor oder Thema
-    .w-search = Suchen
-    .w-clear = Leeren
-    .w-nothing-found-yet = Noch nichts gefunden
-    .w-search-project-gutenberg-for-a-free = Suche bei Project Gutenberg nach einem freien Buch; es steht hier, bis du es herunterlädst.
+    .w-project-gutenberg = Project Gutenberg
+    .w-search-by-title-or-author-or = Suche nach Titel oder Autor oder entdecke kostenlose EPUBs.
+    .w-couldn-t-load-books-for = Bücher für „{ $failed_query }“ konnten nicht geladen werden
+    .w-try-again = Erneut versuchen
+    .w-results-for = Ergebnisse für „{ $query }“
+    .w-clear-results = Ergebnisse löschen
+    .w-no-epubs-found = Keine EPUBs gefunden
+    .w-try-a-different-title-or-author = Versuche es mit einem anderen Titel oder Autor.
+    .w-explore = Entdecken
+    .w-mystery = Krimis
+    .w-arthur-conan-doyle = Arthur Conan Doyle
+    .w-love-and-society = Liebe und Gesellschaft
+    .w-jane-austen = Jane Austen
+    .w-adventure = Abenteuer
+    .w-jules-verne = Jules Verne
+
+d-5ogtyowa = Buchvorschau
+    .w-project-gutenberg = Project Gutenberg
+    .w-library = Bibliothek
+    .w-epub = EPUB
+    .w-epub-2 = EPUB · { $language }
+    .w-couldn-t-download-this-book = Dieses Buch konnte nicht heruntergeladen werden
+    .w-check-your-connection-and-try-again = Prüfe deine Verbindung und versuche es erneut.
+    .w-download-and-read = Herunterladen und lesen
+    .w-subjects = Themen
 
 d-tntic6tx = Buchseite
     .w-custom-colour = Eigene Farbe
