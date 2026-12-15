@@ -81,6 +81,10 @@ mod tests {
     )]
 
     use super::*;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tilo_live::presence::{Call, Own, Point};
+    use tilo_lock::MutexRecover as _;
     use tilo_server_protocol::live::LiveResource;
 
     const WORKSPACE: &str = "6b3f9a10-0000-4000-8000-00000000000c";
@@ -93,11 +97,10 @@ mod tests {
             .to_owned()
     }
 
-    /// A presence saying nothing on any transport, so what it would have said is read off it.
-    fn presence(seed: u8) -> Presence {
+    fn presence(seed: u8, saying: Option<crate::Saying>) -> Presence {
         let publisher = EndpointId::from_bytes(&publisher(seed)).expect("a publisher");
         Presence::over(
-            None,
+            saying,
             &Device {
                 publisher,
                 endpoint: EndpointAddr::new(publisher),
@@ -116,7 +119,7 @@ mod tests {
     /// speak, from a device that says it is an agent.
     #[test]
     fn an_agents_word_is_heard_as_an_agents_view_of_itself() {
-        let agent = presence(7);
+        let agent = presence(7, None);
         let topic = topic_of(WorkspaceId::parse(WORKSPACE).expect("a workspace"));
         agent.taking_part(&[(topic, WORKSPACE.to_owned())], Some(topic));
         let focus = LiveResource {
@@ -136,7 +139,7 @@ mod tests {
         let said = agent.take_said();
         assert!(!said.is_empty(), "the board said nothing");
 
-        let person = presence(9);
+        let person = presence(9, None);
         person.taking_part(&[(topic, WORKSPACE.to_owned())], Some(topic));
         let from = EndpointId::from_bytes(&publisher(7)).expect("a publisher");
         for frame in &said {
@@ -154,5 +157,109 @@ mod tests {
             heard.focus.as_ref().map(|focus| focus.document.clone()),
             Some(hex::encode(focus.short_digest()))
         );
+    }
+
+    #[derive(Debug, Default)]
+    struct Daemon {
+        generation: AtomicU64,
+        words: Mutex<Vec<(WorkspaceId, Option<Own>)>>,
+        calls: Mutex<Vec<(WorkspaceId, Option<Call>)>>,
+    }
+
+    impl crate::TellWord for Daemon {
+        fn generation(&self) -> u64 {
+            self.generation.load(Ordering::Relaxed)
+        }
+
+        fn tell(
+            &self,
+            workspace: WorkspaceId,
+            word: Option<Own>,
+            _: Vec<(String, String, collab_types::presence::ShellPresence)>,
+        ) {
+            self.words.lock_recover().push((workspace, word));
+        }
+
+        fn join(&self, workspace: WorkspaceId, call: Option<Call>) {
+            self.calls.lock_recover().push((workspace, call));
+        }
+    }
+
+    impl Daemon {
+        fn take_words(&self) -> Vec<(WorkspaceId, Option<Own>)> {
+            let mut words = std::mem::take(&mut *self.words.lock_recover());
+            words.sort_by_key(|(workspace, _)| *workspace);
+            words
+        }
+    }
+
+    #[test]
+    fn an_idle_desktop_restores_presence_once_per_workspace_when_its_daemon_restarts() {
+        let daemon = Arc::new(Daemon::default());
+        let desktop = presence(7, Some(crate::Saying::Word(daemon.clone())));
+        let [home, studio] = [1, 2].map(WorkspaceId::from_u128);
+        let both = [home, studio].map(|id| (topic_of(id), id.to_string()));
+        let point = |workspace, tab| {
+            desktop.taking_part(&both, Some(topic_of(workspace)));
+            daemon.words.lock_recover().clear();
+            let pointer = Point {
+                tab,
+                x: 8.0,
+                y: 32.0,
+            };
+            desktop.set_where(Some(pointer), None);
+            let words = daemon.take_words();
+            let [(id, Some(word))] = words.as_slice() else {
+                panic!("one pointer move should reach its workspace: {words:?}");
+            };
+            assert_eq!((*id, word.pointer), (workspace, Some(pointer)));
+            word.clone()
+        };
+        let at_home = point(home, 11);
+        let at_studio = point(studio, 42);
+        let call = Call::decode("review", false, false).expect("a voice channel");
+        assert!(desktop.in_call(Some(call.clone())));
+        desktop.wave(&hex::encode(publisher(9)));
+        assert!(daemon.take_words().iter().any(|(id, word)| {
+            *id == studio
+                && word
+                    .as_ref()
+                    .is_some_and(|w| w.call.is_some() && w.wave.is_some())
+        }));
+
+        // No input follows the restart. Each workspace gets its own last view
+        // without a second wave or a claim that the new daemon joined the call.
+        daemon.generation.store(1, Ordering::Relaxed);
+        desktop.taking_part(&both, Some(topic_of(studio)));
+        assert_eq!(
+            daemon.take_words(),
+            [(home, Some(at_home)), (studio, Some(at_studio.clone()))]
+        );
+        desktop.taking_part(&both, Some(topic_of(studio)));
+        assert!(daemon.take_words().is_empty());
+
+        // The person left Home while disconnected. Its departure goes through
+        // without first telling the replacement daemon that the person is there.
+        daemon.generation.store(2, Ordering::Relaxed);
+        let remaining = [(topic_of(studio), studio.to_string())];
+        let mut left = Vec::new();
+        desktop.hold(
+            &remaining,
+            Some(topic_of(studio)),
+            |_, _| panic!("the desktop already holds Studio"),
+            |topic| left.push(topic),
+        );
+        assert_eq!(left, [topic_of(home)]);
+        assert_eq!(
+            daemon.take_words(),
+            [(home, None), (studio, Some(at_studio))]
+        );
+        desktop.taking_part(&remaining, Some(topic_of(studio)));
+        assert!(daemon.take_words().is_empty());
+        assert!(desktop.set_where(None, None));
+        let next = daemon.take_words();
+        assert!(matches!(next.as_slice(), [(id, Some(word))]
+            if *id == studio && word.wave.is_none() && word.call.is_none()));
+        assert_eq!(*daemon.calls.lock_recover(), [(studio, Some(call))]);
     }
 }

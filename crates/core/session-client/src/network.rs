@@ -34,6 +34,12 @@ pub enum Saying {
 /// What a desktop tells its device's daemon of the person, for the daemon to say as the
 /// device's word. Presence is ephemeral: what does not arrive is said again with the next word.
 pub trait TellWord: std::fmt::Debug + collab_types::signer::MaybeSendSync {
+    /// The link receiving the desktop's presence. A replacement daemon
+    /// starts without the previous daemon's view of this person.
+    fn generation(&self) -> u64 {
+        0
+    }
+
     /// The person says `word` in `workspace` now, or nothing any more (`None`), and the device
     /// executes `agents` there, each `(session, member, face)`.
     fn tell(

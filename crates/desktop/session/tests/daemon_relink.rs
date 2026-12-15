@@ -125,6 +125,33 @@ fn a_session_relinks_to_its_daemon_after_it_restarts() {
     );
 }
 
+/// The laptop has not moved its pointer or changed workspaces. Its new
+/// daemon must nevertheless announce it again to the tablet.
+#[test]
+fn an_idle_desktop_reappears_on_the_other_device_after_a_daemon_restart() {
+    use crate::common::people::{show, two_devices_of_one_person, waited};
+    let (site, _ada, mut laptop, tablet) = two_devices_of_one_person();
+    show(&tablet, &site);
+    tablet.wait_showing(&site.workspace);
+    let publisher = laptop.publisher().expect("the laptop is signed in");
+    tablet.wait_present(&site.workspace, &publisher);
+    laptop.stop_daemon();
+    waited(
+        "the tablet notices the laptop has gone quiet",
+        &site,
+        &[&tablet],
+        || {
+            !tablet
+                .present(&site.workspace)
+                .iter()
+                .any(|(id, _)| id == &publisher)
+        },
+    );
+    laptop.restart_daemon();
+    tablet.wait_present(&site.workspace, &publisher);
+    assert_eq!(laptop.publisher(), Some(publisher));
+}
+
 /// What the person changes on their other device while this one's daemon is away is on this
 /// desktop once the daemon is back: the new daemon's writes are read again from the start, never
 /// taken for nothing new.

@@ -60,6 +60,8 @@ pub struct Presence {
     /// transport it says on carries them, or the whole word to the device's daemon, which says
     /// it. `None` on a host that says presence nowhere.
     saying: Option<Saying>,
+    /// Which daemon link last heard about the workspaces we still hold.
+    told_generation: Cell<u64>,
     /// The runs this device executes, by workspace, each `(session, member, face)`: told to the
     /// daemon with the word where the daemon says it.
     agents: RefCell<Vec<(String, String, String, ShellPresence)>>,
@@ -94,6 +96,7 @@ impl Presence {
             said: RefCell::new(Vec::new()),
             sent_wave: RefCell::new(None),
             saying,
+            told_generation: Cell::new(0),
             agents: RefCell::default(),
             unsaid: RefCell::new(None),
             device: device.name.clone(),
@@ -245,6 +248,43 @@ impl Presence {
             .any(|call| call.channel == channel && call.joined_by(user.as_deref()))
     }
 
+    /// A daemon can restart while the desktop is idle. Reintroduce the
+    /// person once in the workspaces we still hold, using each board's
+    /// own snapshot. Copying the foreground view to every workspace would
+    /// disclose what the person was doing elsewhere.
+    fn tell_after_relink(&self, live: &[(Topic, String)]) {
+        let Some(Saying::Word(tell)) = &self.saying else {
+            return;
+        };
+        let generation = tell.generation();
+        if self.told_generation.replace(generation) == generation {
+            return;
+        }
+        // Future pointer changes must not resend a one-time gesture or
+        // a previous call. The session will report any current call.
+        self.sent_wave.take();
+        self.own.borrow_mut().call = None;
+        let continuing: Vec<_> = self
+            .present
+            .borrow()
+            .workspaces
+            .iter()
+            .filter(|held| live.iter().any(|(ws, id)| *ws == held.ws && id == &held.id))
+            .filter_map(|held| Some((WorkspaceId::parse(&held.id)?, held.board.own().clone())))
+            .collect();
+        for (workspace, mut word) in continuing {
+            // A wave is an event. Only a current call on the new daemon
+            // can establish that this device has actually joined it.
+            word.wave = None;
+            word.call = None;
+            tell.tell(
+                workspace,
+                Some(word),
+                self.agents_in(&workspace.to_string()),
+            );
+        }
+    }
+
     /// Take part in each of `live`, leave the ones gone, and remember `active` as the one in front.
     /// Each workspace joined is handed to `joined` — its transport subscribes, and its host opens
     /// what it carries — and each one left to `left`, in the order the boards take them. Answers
@@ -256,6 +296,7 @@ impl Presence {
         mut joined: impl FnMut(&str, Topic),
         mut left: impl FnMut(Topic),
     ) -> bool {
+        self.tell_after_relink(live);
         let mut joining = Vec::new();
         let mut leaving: Vec<(Topic, String)> = Vec::new();
         let mut changed = false;

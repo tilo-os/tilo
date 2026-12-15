@@ -513,6 +513,13 @@ impl std::fmt::Debug for Telling {
 }
 
 impl tilo_session_client::TellWord for Telling {
+    fn generation(&self) -> u64 {
+        self.0
+            .shell
+            .get()
+            .map_or(0, runtime_collab::ShellClient::generation)
+    }
+
     fn tell(
         &self,
         workspace: WorkspaceId,
