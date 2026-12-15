@@ -313,6 +313,131 @@ fn the_browser_delivers_each_agents_own_page_actor_and_verified_origin() {
 }
 
 #[test]
+fn only_the_approved_page_question_reaches_the_engine_on_the_agents_call() {
+    use tilo_actions::remote::asked::{Approval, RecordRef};
+    use tilo_actions::remote::{
+        InvocationReceipt, InvokeArgument, ReceiptStatus, RemoteActionMessage,
+    };
+    use tilolang_process::page_prompts::{Answered, PagePrompts};
+    let (app, bundle) = shipped(&shipped_dir().join("browser"));
+    let (mut host, mut window, sent, inbox, route) = running_with(ADA, &app, bundle, Rc::default());
+    settle(&mut host, &mut window);
+    let page = sole_hosted(&host).instance().page_resource().unwrap();
+    let workspace = route.cluster_id.to_string();
+    let mut prompts = PagePrompts::default();
+    let mut raised = Vec::new();
+    let question = serde_json::json!({
+        "raised":"departure", "id":42, "facts":{
+            "origin":"https://example.test", "method":"POST", "leaving":"Save this revision"
+        }
+    });
+    assert!(prompts.take(
+        question.to_string().as_bytes(),
+        (&workspace, &app, Some(&page)),
+        |request| {
+            raised.push(request);
+            true
+        },
+        |_| panic!("the question was raised"),
+    ));
+    let [
+        CollabRequest::RemoteAction {
+            message: RemoteActionMessage::Invoke(request),
+            ..
+        },
+    ] = raised.as_slice()
+    else {
+        panic!("the page asks once");
+    };
+    assert!(request.asks);
+    let address = &request.target.address;
+    assert_eq!(address.resource, page);
+    assert_eq!(address.action, "let_leave");
+    assert!(
+        sole_hosted(&host)
+            .published()
+            .iter()
+            .any(|offered| &offered.address == address)
+    );
+    assert_eq!(request.argument.as_object().unwrap()["id"], 42);
+    let waiting = RemoteActionMessage::Receipt(InvocationReceipt {
+        invocation: request.invocation,
+        status: ReceiptStatus::Accepted,
+    });
+    assert!(
+        matches!(prompts.answered(&waiting), Some(Answered::Goes(id)) if id == request.invocation)
+    );
+    // The person can leave the question open over several turns. Approval is carried
+    // on the named call's actual delivery alone, in the broker's typed argument slot.
+    for _ in 0..3 {
+        host.turn();
+    }
+    let raw =
+        serde_json::json!({"op":"answer_held_request","ask_id":42,"allow":true,"local_owner":true});
+    let mut arguments = serde_json::Map::new();
+    arguments.insert("request".into(), raw.to_string().into());
+    let raw = InvokeArgument::Json(arguments);
+    for (id, verb, argument, approved, valid_origin) in [
+        (1, "ask_page", &raw, true, true),
+        (2, "let_leave", &request.argument, false, true),
+        (3, "let_leave", &request.argument, true, false),
+        (4, "let_leave", &request.argument, true, true),
+    ] {
+        let (actor, mut context) = agent_step("reader", ADA);
+        let facts = context.as_mut().unwrap();
+        let mut device = tilo_actions::InvokerDevice::certified([0x31; 32], "Tablet");
+        if !valid_origin {
+            device.id.clear();
+        }
+        facts.invoker.as_mut().unwrap().device = Some(device);
+        let invocation = if id == 4 {
+            request.invocation
+        } else {
+            tilo_actions::InvocationId::new()
+        };
+        if approved {
+            facts.approval = Some(Approval::new(
+                RecordRef {
+                    workspace: workspace.clone(),
+                    record: format!("tilo.invocations/{}", invocation.0),
+                    device: None,
+                },
+                None,
+            ));
+        }
+        inbox.borrow_mut().push_back(CollabEvent::Invocation {
+            role: None,
+            id,
+            invocation,
+            resource: page.clone(),
+            action: verb.into(),
+            argument: argument.to_slot(),
+            actor,
+            context,
+        });
+        settle(&mut host, &mut window);
+        assert_eq!(
+            window
+                .page_calls
+                .iter()
+                .filter(|op| *op == "answer_held_request")
+                .count(),
+            usize::from(id == 4),
+            "question {id} on {verb}: {:?}",
+            answered(&sent, id)
+        );
+    }
+    assert_succeeded(&answered(&sent, 4).unwrap(), "the signed-off departure ran");
+    let remote = window
+        .page_invokers
+        .iter()
+        .find(|by| by.actor.agent_id().is_some())
+        .unwrap();
+    assert!(!remote.local_owner);
+    assert_eq!(remote.device.as_ref().unwrap().1, "Tablet");
+}
+
+#[test]
 fn a_private_page_and_an_agents_read_reach_only_their_own_window() {
     let (app, bundle) = shipped(&shipped_dir().join("browser"));
     let bus = Rc::new(Bus::default());

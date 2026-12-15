@@ -3034,11 +3034,13 @@ impl Hosted {
         });
         let approval = ambient.and_then(|context| context.approval.clone());
         let pressed = ambient.is_some_and(|context| context.pressed);
+        let prompt = self.page_action(invocation, address, argument, invoker, ambient);
         let outcome = tilolang_tilo::page::answering_for(
             invocation,
             invoker,
             self.window_owner(invoker, ambient),
             (approval, pressed),
+            prompt,
             || self.invoke(address, argument, invoker, ambient),
         );
         SERVING.with(|slot| *slot.borrow_mut() = None);
@@ -4761,12 +4763,20 @@ impl Hosted {
         if let Some((role, host)) = &carried {
             host.authority().carry_role(&invoker.acting.by, *role);
         }
-        let local_owner = self.window_owner(&invoker, attributed.as_ref());
+        let local_owner = self.window_owner(&invoker, context.as_deref());
+        let prompt = self.page_action(
+            invocation,
+            &address,
+            argument.as_deref(),
+            &invoker,
+            context.as_deref(),
+        );
         let outcome = tilolang_tilo::page::answering_for(
             invocation,
             &invoker,
             local_owner,
             (approval, pressed),
+            prompt,
             || self.invoke(&address, argument.as_deref(), &invoker, attributed.as_ref()),
         );
         if let Some((_, host)) = &carried {
@@ -5365,6 +5375,7 @@ impl Hosted {
                 &waiting.invoker,
                 waiting.local_owner,
                 (None, false),
+                None,
                 || step(host.runtime(), run),
             ),
             _ => step(host.runtime(), run),
@@ -5722,12 +5733,54 @@ impl Hosted {
         (address.clone(), encoded)
     }
 
+    /// Only the approved action on this window's own page can answer a system question.
+    /// Use the broker's address and arguments, never the command the package builds.
+    fn page_action<'a>(
+        &self,
+        invocation: tilo_actions::InvocationId,
+        address: &'a ActionAddress,
+        argument: Option<&'a str>,
+        invoker: &ActionInvoker,
+        context: Option<&ActionContext>,
+    ) -> Option<(&'a str, &'a str)> {
+        let context = context?;
+        let approval = context.approval.as_ref()?;
+        if approval.record.workspace != self.spec.workspace
+            || approval.record.record.trim().is_empty()
+            || context
+                .invoker
+                .as_ref()
+                .is_some_and(|named| named != invoker)
+            || (context.invoker.is_none() && !invoker.acting.direct())
+        {
+            return None;
+        }
+        if let Some(device) = &invoker.device {
+            let key = hex::decode(&device.id).ok()?.try_into().ok()?;
+            if *device != tilo_actions::InvokerDevice::certified(key, &device.name) {
+                return None;
+            }
+        }
+        if let Some(signed) = &context.signed {
+            let statement = signed.signed.statement();
+            if statement.invocation != invocation || statement.workspace != self.spec.workspace {
+                return None;
+            }
+        }
+        let page = self.instance.page_resource()?;
+        let argument = argument?.strip_prefix(tilo_actions::ARGUMENTS_JSON_PREFIX)?;
+        (address.resource == page).then_some((address.action.as_str(), argument))
+    }
+
     /// A private window is for its person on this device. The broker supplies
     /// the actor, any remote origin and the local device that executes a call.
     /// A grant to an agent of that person cannot stand in for the person.
     fn window_owner(&self, invoker: &ActionInvoker, context: Option<&ActionContext>) -> bool {
         if self.spec.person.is_empty()
             || tilolang_tilo::page::is_unadmitted()
+            || context
+                .and_then(|context| context.invoker.as_ref())
+                .is_some_and(|named| named != invoker)
             || invoker.acting.direct_person() != Some(self.spec.person.as_str())
             || invoker.acting.agent_session.is_some()
             || invoker.device.is_some()

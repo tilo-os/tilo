@@ -49,27 +49,18 @@ pub struct PagePrompts {
 /// What a prompt asks the app to do: its action, the arguments it shows, and the page request
 /// that tells the page no.
 fn call_of(kind: &str, id: u32, facts: &serde_json::Value) -> Option<(&'static str, String)> {
-    let fact = |name: &str| {
-        facts
-            .get(name)
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let no = |op: &str| serde_json::json!({"op": op, "ask_id": id, "allow": false}).to_string();
-    Some(match kind {
-        "permission" => ("allow_permission", no("answer_permission")),
-        "download" => ("save_download", no("answer_download")),
-        "extension" => ("allow_extension_access", no("answer_extension")),
+    let (action, op) = tilolang_tilo::page::prompt_action(kind)?;
+    let no = if kind == "sign_in" {
         // A sign-in turned down names no credentials: the server shows its own page.
-        "sign_in" => (
-            "sign_in",
-            serde_json::json!({"op": "answer_sign_in", "ask_id": id, "asker": fact("asker")})
-                .to_string(),
-        ),
-        "departure" => ("let_leave", no("answer_held_request")),
-        _ => return None,
-    })
+        let asker = facts
+            .get("asker")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        serde_json::json!({"op": op, "ask_id": id, "asker": asker})
+    } else {
+        serde_json::json!({"op": op, "ask_id": id, "allow": false})
+    };
+    Some((action, no.to_string()))
 }
 
 /// What the page said of itself (a download the person saved, the pages it can go to), raised as the
@@ -197,10 +188,10 @@ impl PagePrompts {
             return true;
         }
         let mut arguments = serde_json::Map::new();
-        arguments.insert("id".to_owned(), id.into());
         if let serde_json::Value::Object(facts) = facts {
             arguments.extend(facts);
         }
+        arguments.insert("id".to_owned(), id.into());
         let invocation = InvocationId::new();
         let request = InvokeRequest {
             // The press can place a card by the control that opened it. Clicking the website

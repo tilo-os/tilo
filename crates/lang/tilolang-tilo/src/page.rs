@@ -33,7 +33,7 @@ thread_local! {
     static APPROVED: RefCell<Option<tilo_actions::remote::asked::Approval>> =
         const { RefCell::new(None) };
     /// Only the delivery that supplied the certificate may say where an actor ran.
-    static DELIVERY: RefCell<Option<(InvocationId, PageInvoker)>> =
+    static DELIVERY: RefCell<Option<Delivery>> =
         const { RefCell::new(None) };
     /// Whether the call being run on this thread is one the person made with a press the host
     /// attested, while it runs.
@@ -279,6 +279,78 @@ pub fn answering<R>(
     ran
 }
 
+/// A system question, the action the host raises for it, and the page command
+/// that answers it. A website's own alert or dialog is an ordinary page operation.
+const QUESTIONS: &[(&str, &str, &str)] = &[
+    ("permission", "allow_permission", "answer_permission"),
+    ("download", "save_download", "answer_download"),
+    ("extension", "allow_extension_access", "answer_extension"),
+    ("sign_in", "sign_in", "answer_sign_in"),
+    ("departure", "let_leave", "answer_held_request"),
+];
+
+/// The action and the reply operation of the system question `kind`.
+#[must_use]
+pub fn prompt_action(kind: &str) -> Option<(&'static str, &'static str)> {
+    QUESTIONS
+        .iter()
+        .find_map(|&(name, action, op)| (name == kind).then_some((action, op)))
+}
+
+/// Kept in the host for just the invocation the broker delivered. The app's JSON
+/// cannot provide this authority, and nothing claiming approval crosses to the UI.
+struct Delivery {
+    invocation: InvocationId,
+    by: PageInvoker,
+    prompt: Option<Prompt>,
+}
+
+struct Prompt {
+    operation: &'static str,
+    id: u32,
+    asker: Option<String>,
+}
+
+impl Prompt {
+    /// The broker drops approvals a caller supplied. It sets the delivery's approval
+    /// only when the dispatch readmits the action from the person's own asked record.
+    fn of(action: &str, argument: &str) -> Option<Self> {
+        let (_, _, operation) = *QUESTIONS.iter().find(|(_, named, _)| *named == action)?;
+        let arguments = serde_json::from_str::<serde_json::Value>(argument).ok()?;
+        let id = u32::try_from(arguments.get("id")?.as_u64()?).ok()?;
+        let asker = if operation == "answer_sign_in" {
+            Some(arguments.get("asker")?.as_str()?.to_owned())
+        } else {
+            None
+        };
+        Some(Self {
+            operation,
+            id,
+            asker,
+        })
+    }
+
+    fn matches(
+        &self,
+        op: &str,
+        fields: &serde_json::Map<String, serde_json::Value>,
+        typed: bool,
+    ) -> bool {
+        self.operation == op
+            && fields.get("ask_id").and_then(serde_json::Value::as_u64) == Some(self.id.into())
+            && match &self.asker {
+                Some(asker) => {
+                    typed
+                        && fields.get("asker").and_then(serde_json::Value::as_str)
+                            == Some(asker.as_str())
+                        && !fields.contains_key("username")
+                        && !fields.contains_key("password")
+                }
+                None => fields.get("allow") == Some(&serde_json::Value::Bool(true)),
+            }
+    }
+}
+
 /// Run one broker delivery. A device is provenance, never the actor whose grants
 /// or vault are used. Bind it to both the delivery and its authenticated actor.
 pub fn answering_for<R>(
@@ -286,9 +358,10 @@ pub fn answering_for<R>(
     invoker: &ActionInvoker,
     local_owner: bool,
     answer: (Option<tilo_actions::remote::asked::Approval>, bool),
+    page_action: Option<(&str, &str)>,
     run: impl FnOnce() -> R,
 ) -> R {
-    struct Restore(Option<(InvocationId, PageInvoker)>);
+    struct Restore(Option<Delivery>);
     impl Drop for Restore {
         fn drop(&mut self) {
             DELIVERY.set(self.0.take());
@@ -302,7 +375,16 @@ pub fn answering_for<R>(
             .as_ref()
             .map(|device| (device.id.clone(), device.name.clone())),
     };
-    let _restore = Restore(DELIVERY.replace(Some((invocation, by))));
+    let prompt = answer
+        .0
+        .as_ref()
+        .and(page_action)
+        .and_then(|(verb, args)| Prompt::of(verb, args));
+    let _restore = Restore(DELIVERY.replace(Some(Delivery {
+        invocation,
+        by,
+        prompt,
+    })));
     answering(answer, run)
 }
 
@@ -311,8 +393,8 @@ pub fn answering_for<R>(
 fn delivery(actor: &Actor, serving: Option<&str>) -> Option<PageInvoker> {
     let invocation = serving?.parse::<InvocationId>().ok()?;
     DELIVERY.with_borrow(|current| {
-        let (id, by) = current.as_ref()?;
-        (*id == invocation && by.actor == *actor).then(|| by.clone())
+        let held = current.as_ref()?;
+        (held.invocation == invocation && held.by.actor == *actor).then(|| held.by.clone())
     })
 }
 
@@ -400,9 +482,13 @@ pub(crate) fn declines_prompt(request: &str) -> bool {
 /// - A login request names `serving`, the invocation this thread serves, as the call that asked
 ///   for it, in place of anything the app's code wrote there: the vault decides a fill as
 ///   whoever made that call, so an app's code never names who asked.
-fn stamped(request: &str, serving: Option<String>) -> (std::borrow::Cow<'_, str>, bool) {
+fn stamped(
+    request: &str,
+    serving: Option<String>,
+    local_owner: bool,
+) -> Result<(std::borrow::Cow<'_, str>, bool), String> {
     let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(request) else {
-        return (request.into(), false);
+        return Ok((request.into(), false));
     };
     // A request can contain arbitrary JSON, but no attribution. The window
     // takes that solely from the typed delivery alongside the request.
@@ -412,13 +498,42 @@ fn stamped(request: &str, serving: Option<String>) -> (std::borrow::Cow<'_, str>
     }
     let changed = fields.len() != before;
     let typed = fields.remove("typed") == Some(serde_json::Value::Bool(true));
-    let op = fields.get("op").and_then(serde_json::Value::as_str);
-    let private = op == Some("private");
-    let login = op == Some("credential");
-    if !typed && !login && !changed {
-        return (request.into(), private);
+    let op = fields
+        .get("op")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    // Check the actual operation, including calls nested inside an action. An
+    // agent may neither grant nor dismiss a decision waiting for the person.
+    // Only an approved named action on this page can answer its exact prompt,
+    // once. An approval of a raw page call cannot stand in for that action.
+    let decision =
+        op == "dismiss_permission" || QUESTIONS.iter().any(|(_, _, command)| *command == op);
+    let authorized = decision
+        && !is_unadmitted()
+        && approved()
+        && DELIVERY.with_borrow_mut(|current| {
+            let Some(delivery) = current.as_mut() else {
+                return false;
+            };
+            if !delivery
+                .prompt
+                .as_ref()
+                .is_some_and(|prompt| prompt.matches(op, &fields, typed))
+            {
+                return false;
+            }
+            delivery.prompt = None;
+            true
+        });
+    if decision && !local_owner && !authorized {
+        return Err("This question needs the person's answer".to_owned());
     }
-    if typed {
+    let private = op == "private";
+    let login = op == "credential";
+    if !typed && !login && !changed {
+        return Ok((request.into(), private));
+    }
+    if typed && authorized && op == "answer_sign_in" {
         APPROVED.with(|slot| {
             if let Some(approval) = slot.borrow().as_ref()
                 && let [user, password, ..] = approval.typed.as_slice()
@@ -434,10 +549,10 @@ fn stamped(request: &str, serving: Option<String>) -> (std::borrow::Cow<'_, str>
             fields.insert(ASKED_BY.to_owned(), serving.into());
         }
     }
-    (
+    Ok((
         serde_json::Value::Object(fields).to_string().into(),
         private,
-    )
+    ))
 }
 
 /// One app window's page: the connection to the window, and what arrived while a call waited.
@@ -549,12 +664,13 @@ impl SharedPage {
                 device: None,
             }
         });
-        if self.0.private.get() && !invoker.as_ref().is_some_and(|by| by.local_owner) {
+        let local_owner = invoker.as_ref().is_some_and(|by| by.local_owner);
+        if self.0.private.get() && !local_owner {
             return Err("This page is private".to_owned());
         }
-        let (request, private) = stamped(request, serving);
+        let (request, private) = stamped(request, serving, local_owner)?;
         if private {
-            if !invoker.as_ref().is_some_and(|by| by.local_owner) {
+            if !local_owner {
                 return Err("This page is private".to_owned());
             }
             self.0.private.set(true);
@@ -749,7 +865,7 @@ mod tests {
         approval
     }
 
-    const SIGN_IN: &str = r#"{"op":"answer_sign_in","id":4,"asker":"a1","typed":true}"#;
+    const SIGN_IN: &str = r#"{"op":"answer_sign_in","ask_id":4,"asker":"a1","typed":true}"#;
 
     #[test]
     fn a_page_never_carries_a_stale_delivery_or_another_actors_device() {
@@ -767,7 +883,7 @@ mod tests {
         let owner = ActionInvoker::agent("writer", "ada").from_device(Some(device.clone()));
         let other = ActionInvoker::agent("reviewer", "ada");
         let ask = r#"{"op":"changes","actor":"fake","device":"lie","local_owner":true}"#;
-        answering_for(invocation, &owner, false, (None, false), || {
+        answering_for(invocation, &owner, false, (None, false), None, || {
             page.call_for(ask, &owner.acting.by).unwrap();
             assert!(page.call_for(ask, &other.acting.by).is_err());
             serving.replace(Some(InvocationId::new().0.to_string()));
@@ -811,9 +927,14 @@ mod tests {
             .from_device(Some(tilo_actions::InvokerDevice::certified(
                 [17; 32], "Away",
             )));
-        let refused = answering_for(InvocationId::new(), &remote, false, (None, false), || {
-            page.call_for(read, &remote.acting.by)
-        });
+        let refused = answering_for(
+            InvocationId::new(),
+            &remote,
+            false,
+            (None, false),
+            None,
+            || page.call_for(read, &remote.acting.by),
+        );
         assert!(refused.is_err());
         assert_eq!(asked.borrow().len(), 1);
         page.call_for(read, &owner.acting.by).unwrap();
@@ -837,6 +958,120 @@ mod tests {
         assert!(!declines_prompt(
             r#"{"op":"outline","ask_id":7,"allow":false}"#
         ));
+    }
+
+    #[test]
+    fn a_raw_call_cannot_answer_or_dismiss_the_persons_system_questions() {
+        let (anonymous, unowned) = page();
+        let invocation = InvocationId::new();
+        let (page, asked) = serving_page(Rc::new(RefCell::new(Some(invocation.0.to_string()))));
+        let agent = ActionInvoker::agent("reader", "ada");
+        for op in [
+            "answer_permission",
+            "answer_held_request",
+            "answer_extension",
+            "answer_download",
+            "answer_sign_in",
+            "dismiss_permission",
+        ] {
+            for allow in [true, false] {
+                let command = serde_json::json!({
+                    "op":op, "ask_id":7, "allow":allow, "local_owner":true,
+                    "actor":"ada", "approved":true, "confirmation":"asked"
+                })
+                .to_string();
+                assert!(anonymous.call(&command).is_err());
+                for approval in [None, Some(approve(&[]))] {
+                    let result = answering_for(
+                        invocation,
+                        &agent,
+                        false,
+                        (approval, false),
+                        Some(("ask_page", r#"{"id":7}"#)),
+                        || page.call_for(&command, &agent.acting.by),
+                    );
+                    assert!(result.is_err(), "{op}");
+                }
+            }
+        }
+        assert!(asked.borrow().is_empty() && unowned.borrow().is_empty());
+        page.call_for(
+            r#"{"op":"answer_dialog","ask_id":7,"accept":true}"#,
+            &agent.acting.by,
+        )
+        .unwrap();
+        assert_eq!(
+            asked.borrow().len(),
+            1,
+            "a site's own dialog remains an ordinary operation"
+        );
+    }
+
+    #[test]
+    fn an_approved_remote_page_answer_is_bound_to_one_delivery_and_one_question() {
+        let invocation = InvocationId::new();
+        let serving = Rc::new(RefCell::new(Some(invocation.0.to_string())));
+        let (page, asked) = serving_page(Rc::clone(&serving));
+        let agent = ActionInvoker::agent("reader", "ada").from_device(Some(
+            tilo_actions::InvokerDevice::certified([17; 32], "Studio"),
+        ));
+        let send = |command| page.call_for(command, &agent.acting.by);
+        let yes = r#"{"op":"answer_held_request","ask_id":7,"allow":true}"#;
+        let target = Some(("let_leave", r#"{"id":7}"#));
+        answering_for(invocation, &agent, false, (None, false), target, || {
+            assert!(send(yes).is_err());
+        });
+        answering_for(
+            invocation,
+            &agent,
+            false,
+            (Some(approve(&[])), false),
+            target,
+            || {
+                assert!(send(r#"{"op":"answer_held_request","ask_id":8,"allow":true}"#).is_err());
+                assert!(send(r#"{"op":"answer_permission","ask_id":7,"allow":true}"#).is_err());
+                assert!(send(r#"{"op":"answer_held_request","ask_id":7,"allow":false}"#).is_err());
+                serving.replace(Some(InvocationId::new().0.to_string()));
+                assert!(send(yes).is_err());
+                serving.replace(Some(invocation.0.to_string()));
+                send(yes).unwrap();
+                assert!(send(yes).is_err());
+            },
+        );
+        assert!(send(yes).is_err());
+        assert_eq!(asked.borrow().len(), 1);
+    }
+
+    #[test]
+    fn a_remote_sign_in_uses_only_the_credentials_and_site_the_person_approved() {
+        let invocation = InvocationId::new();
+        let (page, asked) = serving_page(Rc::new(RefCell::new(Some(invocation.0.to_string()))));
+        let agent = ActionInvoker::agent("reader", "ada");
+        answering_for(
+            invocation,
+            &agent,
+            false,
+            (Some(approve(&["ada", PASSWORD])), false),
+            Some(("sign_in", r#"{"id":4,"asker":"a1"}"#)),
+            || {
+                let send = |command: &str| page.call_for(command, &agent.acting.by);
+                assert!(send(&SIGN_IN.replace("a1", "b2")).is_err());
+                assert!(send(r#"{"op":"answer_sign_in","ask_id":4,"asker":"a1","typed":true,"username":"other"}"#).is_err());
+                send(r#"{"op":"fields","typed":true}"#).unwrap();
+                send(SIGN_IN).unwrap();
+            },
+        );
+        let asked = asked.borrow();
+        let [fields, approved] = asked.as_slice() else {
+            panic!("only two commands should reach the window")
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(fields).unwrap(),
+            serde_json::json!({"op":"fields"})
+        );
+        let approved: serde_json::Value = serde_json::from_slice(approved).unwrap();
+        assert_eq!(approved["username"], "ada");
+        assert_eq!(approved["password"], PASSWORD);
     }
 
     /// A call names what the person typed and what the host holds by where they are: each is
@@ -964,13 +1199,27 @@ mod tests {
     /// the action made names none of it; outside that approved call nothing is filled in.
     #[test]
     fn a_sign_in_carries_what_the_person_typed_only_to_the_window() {
-        let (page, asked) = page();
-        page.call(SIGN_IN).unwrap();
-        answering((Some(approve(&["ada", PASSWORD])), false), || {
-            page.call(SIGN_IN)
-        })
+        let invocation = InvocationId::new();
+        let owner = ActionInvoker::person("ada");
+        let window = Window::default();
+        let asked = Rc::clone(&window.asked);
+        let mut station = PageStation::new(Rc::new(RefCell::new(Box::new(window))), move || {
+            Some(invocation.0.to_string())
+        });
+        station.owner = Some(owner.acting.by.clone());
+        let page = SharedPage(Rc::new(station));
+        let sign_in = || page.call_for(SIGN_IN, &owner.acting.by);
+        sign_in().unwrap();
+        answering_for(
+            invocation,
+            &owner,
+            true,
+            (Some(approve(&["ada", PASSWORD])), false),
+            Some(("sign_in", r#"{"id":4,"asker":"a1"}"#)),
+            sign_in,
+        )
         .unwrap();
-        page.call(SIGN_IN).unwrap();
+        sign_in().unwrap();
         let asked: Vec<serde_json::Value> = asked
             .borrow()
             .iter()

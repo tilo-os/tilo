@@ -1563,9 +1563,9 @@ impl Instance {
             .as_ref()
             .ok_or_else(|| "this window shows no page yet".to_owned())?;
         let station = crate::page::SharedPage(Rc::clone(page));
-        // This entry point has no invoker. The only private-window work
-        // outside an action is declining the window's own unanswered prompt.
-        if self.private_page() && crate::page::declines_prompt(request) {
+        // The window releases its own unanswered system question after withdrawal
+        // or a refusal. This host entry point cannot approve it.
+        if crate::page::declines_prompt(request) {
             return station.call_for(request, &self.me_actor());
         }
         station.call(request)
