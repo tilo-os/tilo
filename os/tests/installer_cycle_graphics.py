@@ -137,6 +137,33 @@ if wait_screen result ready 1 0; then exit 91; fi
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_shell_failure_stops_before_typing_even_when_terminal_is_visible(self):
+        library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
+        check = SCRIPT[SCRIPT.index('wait_app_screen()'):SCRIPT.index('check_hostname 16-desktop-config')]
+        script = r'''
+set -euo pipefail
+source "$1"
+run="$2"; out="$2"; vm=fixture; frame="$3"
+fixture() {
+  echo "$*" >> "$out/events"
+  if [ "$1" = shot ]; then printf 'frame' > "$run/$2.png"; fi
+}
+tesseract() { printf '%s\n' "$frame"; }
+session_failure() { echo "failure $1" >> "$out/events"; }
+die() { exit 42; }
+''' + check + 'check_hostname desktop\n'
+        for message in ("The shell couldn't start", "The shell couldn’t\nstart"):
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as temporary:
+                frame = f"Terminal\n{message}\ndevices has no action openTerminal"
+                result = subprocess.run(['bash', '-c', script, 'test', str(library), temporary, frame],
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 42, result.stderr)
+                self.assertEqual((Path(temporary) / 'events').read_text().splitlines(),
+                                 ['keys ctrl-alt-t', 'shot observe', 'failure desktop-terminal-problem'])
+                evidence = Path(temporary) / 'desktop-terminal-view-error'
+                self.assertEqual(evidence.with_suffix('.txt').read_text(), frame)
+                self.assertEqual(evidence.with_suffix('.png').read_text(), 'frame')
+
     def test_graphics_selection_and_encoder_pin(self):
         with self.subTest(phase="selected_graphics_reaches_every_boot_with_either_tpm_mode"):
             parser = SCRIPT[SCRIPT.index('medium="${1:?'):SCRIPT.index('[ -f "$medium" ]')]
