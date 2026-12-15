@@ -52,16 +52,25 @@ impl VirtualRows {
     pub(super) fn mounted_near(&self) -> Range<usize> {
         let reach = tilo_ui_base::scroll_copy::EFFECT_REACH + self.give().abs();
         let height = self.rect.height();
+        // The viewport stores a fraction of a grid line's height per cell.
+        // Every cell starts at the first one's top and ends at the last one's
+        // bottom, including when a scroll reveals just a sliver of the line.
+        let columns = self.grid_columns();
+        let count = self.model.len();
         let start = self.mounted.partition_point(|row| {
-            let Some(top) = self.viewport.item_view_top(row.index) else {
+            let last = (row.index - row.index % columns)
+                .saturating_add(columns)
+                .min(count)
+                .saturating_sub(1);
+            let Some(top) = self.viewport.item_view_top(last) else {
                 return true;
             };
-            let bottom = top + self.viewport.item_height(row.index).unwrap_or_default();
+            let bottom = top + self.viewport.item_height(last).unwrap_or_default();
             bottom + reach <= 0.0
         });
         let end = self.mounted.partition_point(|row| {
             self.viewport
-                .item_view_top(row.index)
+                .item_view_top(row.index - row.index % columns)
                 .is_none_or(|top| top - reach < height)
         });
         start..end.max(start)

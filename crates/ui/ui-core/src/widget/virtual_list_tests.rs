@@ -1677,6 +1677,27 @@ tilo_test_env::scenario! {
 }
 
 #[test]
+fn grid_paints_every_visible_cover_in_a_partially_shown_line() {
+    let columns = Rc::new(GridColumns::new());
+    columns.set_count(5);
+    let mut list = probe_list((0..13).collect(), 240.0, 300.0).in_grid(columns);
+    for (offset, visible) in [(0.0, 0..10), (180.0, 0..10), (420.0, 5..13)] {
+        list.set_scroll_offset(offset);
+        lay_out(&mut list, 900.0);
+        let painted: Vec<_> = list.mounted[list.placed_near()]
+            .iter()
+            .map(|row| row.index)
+            .collect();
+        for index in visible {
+            assert!(
+                painted.contains(&index),
+                "missing cover {index} at {offset}: {painted:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn grid_menu_targets_the_named_cell_and_leaves_empty_space_alone() {
     let columns = Rc::new(GridColumns::new());
     columns.set_count(2);

@@ -1442,7 +1442,7 @@ impl VirtualRows {
 
     #[must_use]
     pub fn visible_range(&self) -> std::ops::Range<usize> {
-        self.viewport.visible_range()
+        self.whole_lines(self.viewport.visible_range())
     }
 
     fn rows_to_hold(&self) -> std::ops::Range<usize> {
