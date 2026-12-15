@@ -203,12 +203,16 @@ impl Order {
     }
 
     /// The order `levels` are read in, the first before the next: each settles the items the
-    /// one before it holds equal. `None` for no level at all.
+    /// one before it holds equal. Keep any tie breakers each level already carries.
     #[must_use]
     pub fn chained(levels: Vec<Self>) -> Option<Self> {
         let mut out: Option<Self> = None;
         for mut level in levels.into_iter().rev() {
-            level.then = out.map(Box::new);
+            let mut tail = &mut level.then;
+            while let Some(next) = tail {
+                tail = &mut next.then;
+            }
+            *tail = out.map(Box::new);
             out = Some(level);
         }
         out

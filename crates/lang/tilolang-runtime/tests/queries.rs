@@ -93,6 +93,17 @@ view typed_mail(b: Board, q: Text) {
     }
 }
 
+action simultaneous(b: Board) {
+    b.messages.insert(Message(subject: "z"))
+    b.messages.insert(Message(subject: "a"))
+}
+
+view by_arrival(b: Board) {
+    for m in b.messages.sort_by(.subject).sort_by(.received).sort_by(.unread, desc) {
+        text(m.subject)
+    }
+}
+
 view by_subject(b: Board, q: Text) {
     for m in b.messages.sort_by(m -> m.subject).matching(q) {
         text(m.subject)
@@ -306,6 +317,16 @@ view sorted(b: Board, q: Text) {
             assert_eq!(
                 t.shows("sorted", Some("sort:-effort")),
                 ["b", "c", "a", "d"]
+            );
+        }
+
+        phase a_third_sort_keeps_the_first_to_break_ties;
+        {
+            let t = Tasks::new();
+            t.call("simultaneous", vec![Value::resource(&t.board)]);
+            assert_eq!(
+                t.shows("by_arrival", None),
+                ["a", "z", "old from yc", "fresh from yc", "fresh from acme", "read from yc"]
             );
         }
 
