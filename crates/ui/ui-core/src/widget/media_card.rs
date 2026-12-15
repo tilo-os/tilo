@@ -2289,6 +2289,23 @@ impl MediaGrid {
 impl Widget for MediaGrid {
     tilo_ui_base::described!();
 
+    // A hosted grid replaces its list in the widget tree. Forward the
+    // list's capabilities too, including the menu's action queues.
+    fn provide<'a>(&'a self, request: &mut tilo_ui_base::widget::capability::Request<'a, '_>) {
+        if let Some(inner) = &self.inner {
+            inner.provide(request);
+        }
+    }
+
+    fn provide_mut<'a>(
+        &'a mut self,
+        request: &mut tilo_ui_base::widget::capability::RequestMut<'a, '_>,
+    ) {
+        if let Some(inner) = &mut self.inner {
+            inner.provide_mut(request);
+        }
+    }
+
     /// A grid whose cards a host renders draws the rows its list holds in place of the list, so
     /// what that list scrolls stands in the grid's box: a row past the grid's edge is a row of a
     /// scroller, not content over its container.

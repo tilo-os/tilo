@@ -1473,6 +1473,22 @@ mod tests {
     }
 
     #[test]
+    fn a_hosted_grid_routes_its_menu_to_the_window() {
+        let domain = tilo_ui_base::ControlDomain::outer();
+        let (area, _) = opening_menu();
+        let mut grid = crate::widget::media_card::MediaGrid::hosting(Box::new(area));
+        tilo_ui_base::widget::controls::attach_controls(
+            &mut grid,
+            &domain,
+            tilo_ui_base::control_domain::DomainAttachment::Initial,
+        );
+        tilo_ui_controls::testing::dispatch(&mut grid, &named_key(NamedKey::Enter));
+        let sent = domain.drain_live();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].invocation.address.action, "action-1");
+    }
+
+    #[test]
     fn a_menu_over_its_content_is_asked_with_the_content() {
         let mut area = ContextMenuArea::over_content(
             Box::new(Spacer::fixed(10.0).with_id("rows")),
