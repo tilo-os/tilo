@@ -3222,19 +3222,12 @@ impl Core {
             } else {
                 meta.verb.clone()
             },
-            // A flag travels as the integer the guest boxed it as; the invocation carries it
-            // as the flag its parameter declares, so the app it goes to reads a flag.
+            // Give the receiving app the value its published parameter accepts.
             args: meta
                 .params
                 .iter()
                 .zip(aref.args.iter())
-                .map(|(p, arg)| {
-                    let arg = match (p.ty.as_str(), arg) {
-                        ("Bool", Value::Int(flag)) => Value::Bool(*flag != 0),
-                        _ => arg.clone(),
-                    };
-                    (p.name.clone(), arg)
-                })
+                .map(|(p, arg)| (p.name.clone(), invocation_argument(&pkg, &p.ty, arg)))
                 .collect(),
             class: meta.class,
             contract: crate::authority::Contract::of(meta),
@@ -4323,6 +4316,32 @@ impl Core {
             _ => trap("not an effect import"),
         }
     }
+}
+
+/// A flag travels as the integer the guest boxed it as. A native
+/// service takes a plain enum by its published case name. Never use
+/// the storage id as that name or discard the fields of a case.
+fn invocation_argument(package: &Package, ty: &str, value: &Value) -> Value {
+    if let ("Bool", Value::Int(flag)) = (ty, value) {
+        return Value::Bool(*flag != 0);
+    }
+    if !package.code
+        && package.meta.module_hash.is_empty()
+        && let Value::Enum(chosen) = value
+        && chosen.fields.is_empty()
+        && let Ok(Ty::Enum(key)) = parse_ty(ty, &package.meta.app)
+        && key.app == package.meta.app
+        && let Some(declared) = package.meta.enums.iter().find(|item| item.name == key.name)
+        && declared.id == chosen.ty
+        && declared.variants.iter().all(|case| case.fields.is_empty())
+        && let Some(case) = declared
+            .variants
+            .iter()
+            .find(|case| case.id == chosen.variant)
+    {
+        return Value::Text(case.name.clone());
+    }
+    value.clone()
 }
 
 /// A payload as the outside world reads it: plain JSON, with lists and tuples as arrays and

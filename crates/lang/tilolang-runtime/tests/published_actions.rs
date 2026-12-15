@@ -44,6 +44,51 @@ mod cases {
         }
     }
 
+    #[test]
+    fn a_native_action_gets_the_declared_case_name_and_keeps_data_cases_intact() {
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+        let sent = Rc::new(RefCell::new(Vec::new()));
+        let service = meta(json!({
+            "app": "player",
+            "enums": [
+                {"id": "e1", "name": "Playback", "doc": "", "variants": [
+                    {"id": "v15", "name": "repeat", "doc": "", "fields": []}
+                ]},
+                {"id": "e2", "name": "Queue", "doc": "", "variants": [
+                    {"id": "v23", "name": "playlist", "doc": "", "fields": [
+                        {"id": "f0", "name": "title", "type": "Text", "doc": "", "merge": "text"}
+                    ]}
+                ]}
+            ],
+            "actions": [{"id": "play", "name": "play", "class": "undoable", "params": [
+                {"name": "mode", "type": "enum Playback"},
+                {"name": "queue", "type": "enum Queue"}
+            ]}]
+        }));
+        rt.load_foreign(service).unwrap();
+        rt.set_invoker(Sent(Rc::clone(&sent)));
+        let mode = Value::Enum(tilolang_runtime::EnumValue {
+            ty: "e1".into(),
+            variant: "v15".into(),
+            fields: std::collections::BTreeMap::new(),
+        });
+        let queue = Value::Enum(tilolang_runtime::EnumValue {
+            ty: "e2".into(),
+            variant: "v23".into(),
+            fields: [("f0".into(), Value::text("Morning"))].into(),
+        });
+        rt.invoke_action(&person("ada"), ("play", vec![mode, queue]))
+            .expect("invoke the player's native action");
+        let sent = sent.borrow();
+        let [call] = sent.as_slice() else {
+            panic!("expected one play call, got {sent:?}");
+        };
+        let args = call.api_arguments();
+        assert_eq!(args["mode"], "repeat");
+        assert_eq!(args["queue"]["variant"], "v23");
+        assert_eq!(args["queue"]["fields"]["f0"], "Morning");
+    }
+
     /// A runtime over a channel whose app publishes `post` from `published` (the host's table),
     /// with `sent` taking what it sends on.
     fn opened(
