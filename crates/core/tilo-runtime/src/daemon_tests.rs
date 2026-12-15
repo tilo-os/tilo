@@ -5533,13 +5533,18 @@ fn shell_callback_serves_only_the_requested_workspace_and_open() {
     let workspace = daemon.workspace().unwrap();
     let keys = tilo_api::calls::device_keys();
     let person = tilo_device_identity::persist::read_public_key(&keys.user_pubkey).unwrap();
+    let cert = tilo_device_identity::persist::read_device_cert(&keys.device_cert_for_user(&person))
+        .unwrap();
     let key = tilo_device_identity::persist::read_device_key(&keys.device_privkey).unwrap();
     let place = tilo_device_identity::login::Place::here(keys).unwrap();
     let device = crate::device::unclaimed::DeviceOnly::at(key, place, root.clone(), 990);
     device.serving(&daemon);
     let admission: &'static Admission = Box::leak(Box::new(Admission::new(990, true)));
     admission.founded_by(UID, person).unwrap();
-    admission.signed_in(ROOT, UID, person).unwrap();
+    admission
+        .signed_in_founding(ROOT, UID, cert.device_public_key)
+        .unwrap();
+    admission.founded(UID, person).unwrap();
     let native = Arc::new(super::Native::new(device, test_peer, admission));
     let socket = root.join("return.sock");
     let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
@@ -5557,6 +5562,9 @@ fn shell_callback_serves_only_the_requested_workspace_and_open() {
         actions.ask(TERMINAL_RECORDS,
         json!({"workspace":id, "command":collab_types::store::wire::Command::Records, "callback":proof}))
     };
+    // A ticket alone cannot use a key still waiting for its certificate.
+    assert!(read(&workspace, &ticket).is_err());
+    admission.certified(UID, cert).unwrap();
     assert!(read(&workspace, "unknown").is_err());
     assert!(read("another", &ticket).is_err());
     assert!(read(&workspace, &ticket).unwrap().get("reply").is_some());
@@ -5567,7 +5575,17 @@ fn shell_callback_serves_only_the_requested_workspace_and_open() {
     assert!(open("second").is_err());
     assert_eq!(open("first").unwrap()["hosted"], false);
     assert!(open("first").is_err());
+    assert!(read(&workspace, &ticket).unwrap().get("reply").is_some());
     drop(grant.lease);
     assert!(read(&workspace, &ticket).is_err());
+    // A later login acts as the device person, without the founding key.
+    admission.left(ROOT, UID).unwrap();
+    admission.signed_in(ROOT, UID, person).unwrap();
+    let later =
+        crate::device::ush_line::register(UID, &workspace, &json!({"op":"list-environments"}))
+            .unwrap();
+    assert!(read(&workspace, &later.ticket).is_ok());
+    PEER.store(UID + 1, Ordering::SeqCst);
+    assert!(read(&workspace, &later.ticket).is_err());
     running.stop().unwrap();
 }

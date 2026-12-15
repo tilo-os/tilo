@@ -271,9 +271,10 @@ fn descends_from(pid: u32, ancestor: u32) -> bool {
 /// computer's daemon: what the device answers anyone. The device's own accounts and the session
 /// a founding link admitted keep theirs, and so does another person's key: their sign-in hands
 /// their session no link to come by.
-const fn withheld(admitted: Admitted) -> Admitted {
+const fn withheld(admitted: Admitted, device_account: bool) -> Admitted {
     match admitted {
         Admitted::Person(_) => Admitted::Stranger,
+        Admitted::Key { .. } if device_account => Admitted::Stranger,
         kept @ (Admitted::Device
         | Admitted::Key { .. }
         | Admitted::Founding { .. }
@@ -894,7 +895,12 @@ impl Seats {
         // the device answers anyone. A daemon that runs as the person judges its processes by
         // their ancestry instead.
         if self.admission.system() && app.is_none() && !linked {
-            admitted = withheld(admitted);
+            // During setup the founding login already has a shell link, but
+            // until the next sign-in its account is still a certified key.
+            // An unrelated process must not inherit that key's workspace.
+            let device_account = matches!(admitted, Admitted::Key { .. })
+                && self.admission.device_person_uid() == Some(peer.uid);
+            admitted = withheld(admitted, device_account);
         }
         Seat {
             uid: peer.uid,
@@ -1039,7 +1045,12 @@ impl Seats {
         let persons = match seat.account {
             Admitted::Device => !self.admission.system(),
             Admitted::Person(person) => self.device.person() == Some(person),
-            Admitted::Key { .. } | Admitted::Founding { .. } | Admitted::Stranger => false,
+            Admitted::Key { person, .. } => {
+                self.admission.device_person_uid() == Some(seat.uid)
+                    && self.device.person() == Some(person)
+                    && self.admission.admit(seat.uid) == seat.account
+            }
+            Admitted::Founding { .. } | Admitted::Stranger => false,
         };
         if persons {
             Ok(())
