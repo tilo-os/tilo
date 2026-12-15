@@ -1075,12 +1075,14 @@ impl<C: Widget + 'static> ModalDialog<C> {
             return;
         }
         if !self.up() {
+            // A live update can reapply open between motion and button down.
+            // Only a new presentation invalidates the last pointer position.
+            self.pointer_inside = false;
             self.scroll = 0.0;
             self.stale = true;
             self.remeasure = true;
         }
         self.appear.show(true);
-        self.pointer_inside = false;
     }
 
     /// The main action, the inverted button. Enter fires it unless it is

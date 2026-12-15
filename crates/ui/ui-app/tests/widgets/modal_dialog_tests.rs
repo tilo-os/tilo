@@ -670,6 +670,10 @@ tilo_test_env::scenario! {
             lay_out(&mut d, WINDOW, &Theme::dark());
             let p = d.primary_rect().center();
             dispatch(&mut d, &cursor_at(p));
+            // A bound sheet can receive a new title while the pointer rests on Save.
+            d.set_title("Edited");
+            d.set_open(true);
+            lay_out(&mut d, WINDOW, &Theme::dark());
             dispatch(&mut d, &mouse_press());
             assert_eq!(fired.get(), 1, "a click on the primary action fires it");
             dispatch(&mut d, &named_key(NamedKey::Enter));
