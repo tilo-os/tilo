@@ -978,7 +978,7 @@ d-zry53cq3 = Dorthin senden
     .w-there-is-no-such-channel-in = Im Server gibt es keinen solchen Kanal
     .w-that-is-not-one-of-the = Das ist keiner der Webhooks der Bridge
     .w-a-discord-message-is-1-to = Eine Discord-Nachricht fasst 1 bis 2000 Zeichen
-    .w-discord-takes-at-most-ten-files = Discord nimmt über einen Webhook höchstens zehn Dateien von 10 MiB an
+    .w-discord-takes-at-most-ten-files = Discord nimmt über einen Webhook höchstens zehn Dateien von { $size } an
     .w-a-discord-message-does-not-read = Eine Discord-Nachricht ist nicht lesbar
     .w-this-bridge-reaches-only-its-one = Diese Bridge erreicht nur ihren einen Discord-Kanal
 
@@ -1152,7 +1152,7 @@ d-a66erer2-op = Op
 d-yxtsvom4 = Asset holen
     .doc = Kopiert eine Datei von Discords CDN in den Inhaltsspeicher des Arbeitsbereichs.
     .w-the-bridge-copies-discord-s-files = Die Bridge kopiert Discords Dateien
-    .w-chat-holds-files-of-at-most = Chat hält Dateien von höchstens 32 MiB
+    .w-chat-holds-files-of-at-most = Chat hält Dateien von höchstens { $size }
     .w-a-discord-file-does-not-read = Eine Discord-Datei ist nicht lesbar
 
 d-yxtsvom4-op = Op

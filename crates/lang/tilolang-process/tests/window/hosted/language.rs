@@ -141,6 +141,10 @@ fn a_size_reads_in_the_persons_number_style() {
         shown.iter().any(|text| text == "36,6 MiB von 87,9 MiB"),
         "and reads memory in the units it is kept in: {shown:?}"
     );
+    assert!(
+        shown.iter().any(|text| text == "6,7 MB/s"),
+        "and a rate with the comma its sizes use: {shown:?}"
+    );
 
     // A window open in English follows the person's language when they pick German, without
     // opening again: the size is read in the view's own frame, past the standard library's call.
@@ -177,6 +181,10 @@ fn a_size_reads_in_the_persons_number_style() {
         shown.iter().any(|text| text == "36,6 MiB von 87,9 MiB"),
         "and the memory readings, where they stand: {shown:?}"
     );
+    assert!(
+        shown.iter().any(|text| text == "6,7 MB/s"),
+        "and the rate, where it stands: {shown:?}"
+    );
 
     // A number style chosen on its own moves the size back, whatever the language says.
     assert!(
@@ -200,25 +208,33 @@ fn a_size_reads_in_the_persons_number_style() {
         shown.iter().any(|text| text == "36.6 MiB von 87.9 MiB"),
         "and the memory readings with them: {shown:?}"
     );
+    assert!(
+        shown.iter().any(|text| text == "6.7 MB/s"),
+        "and the rate with them: {shown:?}"
+    );
 }
 
-/// Two sizes of one thing read joined in the reader's words: a German window reads `38,4 MB von
-/// 92,2 MB` where an English one reads `38.4 MB of 92.2 MB`. The joining words are the toolkit's
-/// own (`size-of`), so every language says the relation its way.
+/// A rate reads in the same language and number style as the size beside it. The window's
+/// language is the one its words read in, the package's source where it ships none for the
+/// person; a rate formatted on the person's own language instead would put a comma in `6,7 MB/s`
+/// beside the dot in `38.4 MB`.
 #[test]
-fn two_sizes_of_one_thing_read_in_the_persons_language() {
-    let mut german = Session::in_language(SIZES, "ada", "de-DE");
-    let shown = german.shown();
+fn a_rate_reads_with_the_same_separator_as_the_size_beside_it() {
+    // The person's desktop speaks French; Sizes ships English and German, so its window reads
+    // English and its sizes read with a dot.
+    let mut french = Session::in_language(SIZES, "ada", "fr-FR");
+    let shown = french.shown();
     assert!(
-        shown.iter().any(|text| text == "38,4 MB von 92,2 MB"),
-        "a German window joins the sizes in German: {shown:?}"
+        shown.iter().any(|text| text == "38.4 MB / 92.2 MB"),
+        "the window reads its sizes in its own language: {shown:?}"
     );
-
-    let mut english = Session::in_language(SIZES, "ada", "en-US");
-    let shown = english.shown();
     assert!(
-        shown.iter().any(|text| text == "38.4 MB of 92.2 MB"),
-        "an English window joins the sizes in English: {shown:?}"
+        shown.iter().any(|text| text == "6.7 MB/s"),
+        "and the rate beside them with the same separator: {shown:?}"
+    );
+    assert!(
+        !shown.iter().any(|text| text == "6,7 MB/s"),
+        "never a rate in a number style the size beside it does not use: {shown:?}"
     );
 }
 

@@ -193,6 +193,24 @@ struct Installed {
     pulls: Pulls,
 }
 
+/// A German host with no window: the size formatters a task host hands the runtime, in German.
+struct German;
+
+impl tilolang_tilo::runtime::ShownHost for German {
+    fn shown(&self, _kind: &str, value: &str) -> String {
+        value.to_owned()
+    }
+
+    fn quantity(&self, quantity: tilolang_tilo::runtime::Quantity) -> String {
+        tilo_formats::quantity(
+            quantity,
+            tilo_formats::RegionFormats::default(),
+            "de-DE",
+            tilo_ui_base::format::words(),
+        )
+    }
+}
+
 impl Installed {
     /// The app as a German window reads it: its catalogue installed in German and resolved by the
     /// toolkit's words.
@@ -209,25 +227,8 @@ impl Installed {
         let app = Self::new(reading_json);
         app.host.set_words(Toolkit);
         // The host's sizes read in German too: a host that runs no window keeps no person's
-        // formats, so the test hands it the same formatter a task host sets.
-        app.host.runtime().set_size_by(|bytes, units| {
-            tilo_formats::sized(
-                bytes,
-                units,
-                tilo_formats::RegionFormats::default(),
-                "de-DE",
-            )
-        });
-        app.host.runtime().set_size_of_by(|part, whole, units| {
-            tilo_formats::sized_of(
-                part,
-                whole,
-                units,
-                tilo_formats::RegionFormats::default(),
-                "de-DE",
-                tilo_ui_base::format::words(),
-            )
-        });
+        // formats, so the test hands it the same host a task sets.
+        app.host.runtime().set_shown_host(German);
         app
     }
 
@@ -762,7 +763,7 @@ fn a_pull_runs_in_the_apps_engine_and_its_output_shows() {
         shown(&window)
     );
     assert!(
-        has(&window, "Downloading layers: 2.2 MB of 3.6 MB"),
+        has(&window, "Downloading layers: 2.2 MB of 3.5 MB"),
         "the pull says how much of its layers it has: {:?}",
         shown(&window)
     );
@@ -827,7 +828,7 @@ fn a_pull_reads_in_german() {
     );
     let words = shown(&app.window());
     assert!(
-        words.iter().any(|text| text.contains("2,2 MB von 3,6 MB")),
+        words.iter().any(|text| text.contains("2,2 MB von 3,5 MB")),
         "a German window reads the pull's sizes joined in German: {words:?}"
     );
 }

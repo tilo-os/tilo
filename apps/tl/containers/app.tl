@@ -107,7 +107,7 @@ fn used_by(count: Int) -> Text {
 
 /// What the images take together, as one sentence.
 fn images_summary(count: Int, bytes: Int) -> Text {
-    let size = std.size(bytes, false)
+    let size = std.size(bytes, .si)
     if count == 1 {
         std.say("One image uses {size} of disk space.")
     } else {
@@ -615,12 +615,12 @@ view stats_pane(item: device.Container) {
             ui.ProgressBar(value: mem_fraction(item.stats), label: "Memory")
             if item.stats.mem_limit_bytes > 0 {
                 ui.Text(
-                    "{std.size_of(item.stats.mem_bytes, item.stats.mem_limit_bytes, true)}",
+                    "{std.size_of(item.stats.mem_bytes, item.stats.mem_limit_bytes, .bin)}",
                     role: .caption,
                     secondary: true,
                 )
             } else {
-                ui.Text("{std.size(item.stats.mem_bytes, true)}", role: .caption, secondary: true)
+                ui.Text("{std.size(item.stats.mem_bytes, .bin)}", role: .caption, secondary: true)
             }
             ui.PropertyList {
                 ui.Property("Processes", "{item.stats.pids}")
@@ -628,10 +628,10 @@ view stats_pane(item: device.Container) {
         }
         ui.Section("Activity") {
             row(gap: .related, wrap: true) {
-                ui.StatTile("Received", std.size(item.stats.net_rx_bytes, false))
-                ui.StatTile("Sent", std.size(item.stats.net_tx_bytes, false))
-                ui.StatTile("Read from disk", std.size(item.stats.block_read_bytes, false))
-                ui.StatTile("Written to disk", std.size(item.stats.block_write_bytes, false))
+                ui.StatTile("Received", std.size(item.stats.net_rx_bytes, .si))
+                ui.StatTile("Sent", std.size(item.stats.net_tx_bytes, .si))
+                ui.StatTile("Read from disk", std.size(item.stats.block_read_bytes, .si))
+                ui.StatTile("Written to disk", std.size(item.stats.block_write_bytes, .si))
             }
         }
     }
@@ -712,9 +712,9 @@ view terminal_pane(item: device.Container) {
 /// What a pull has fetched of its layers, in the words a person reads while it runs.
 fn downloaded(p: Pull) -> Text {
     if p.total_bytes > 0 {
-        std.say("Downloading layers: {std.size_of(p.done_bytes, p.total_bytes, false)}")
+        std.say("Downloading layers: {std.size_of(p.done_bytes, p.total_bytes, .si)}")
     } else if p.done_bytes > 0 {
-        std.say("Downloading layers: {std.size(p.done_bytes, false)} so far")
+        std.say("Downloading layers: {std.size(p.done_bytes, .si)} so far")
     } else {
         std.say("The engine is fetching the image.")
     }
@@ -781,7 +781,7 @@ view images_page(c: Containers, engine_now: device.Containers, prompt: State<Tex
                             ui.ListRow(
                                 reference_of(image),
                                 secondary: used_by(image.in_use_by),
-                                meta: std.size(image.size_bytes, false),
+                                meta: std.size(image.size_bytes, .si),
                                 icon: .layers,
                             ) {
                                 trailing: {

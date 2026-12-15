@@ -128,7 +128,10 @@ pub(super) fn hidden_files(home: &Path, source: &str) -> Result<Review> {
                 kind: "folder".to_owned(),
                 title: name,
                 count,
-                counts: format!("files, {}", super::size(bytes)),
+                counts: format!(
+                    "files, {}",
+                    tilo_formats::sized_source(bytes, tilo_formats::Units::Decimal)
+                ),
                 within: None,
                 chosen: false,
             }

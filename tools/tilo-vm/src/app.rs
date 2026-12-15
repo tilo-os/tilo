@@ -7292,11 +7292,6 @@ mod tests {
                 );
                 assert!(text.contains("--min-age 0"), "{text}");
             }
-
-            {
-                assert_eq!(tilo_formats::sized_source(5 << 30, tilo_formats::Units::Binary), "5 GiB");
-                assert_eq!(tilo_formats::sized_source(300 << 20, tilo_formats::Units::Binary), "300 MiB");
-            }
         }
     }
 

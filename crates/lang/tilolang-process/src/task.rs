@@ -63,20 +63,26 @@ fn shown_for_a_person(kind: &str, value: &str) -> String {
     )
 }
 
-/// A byte count as the person reads a size (`999 B`, `38.4 MB`, or the binary `1.2 GiB`), in the
-/// units chosen: routes through the toolkit's one size formatter (`tilo_ui_base::format`), on
-/// the region formats and language this process reads by, as [`shown_for_a_person`] does for
-/// dates.
-fn size_for_a_person(bytes: u64, units: tilo_formats::Units) -> String {
-    tilo_ui_base::format::sized(bytes, units)
+/// A size, a size of a whole or a rate as the person reads it (`38.4 MB`, `2.2 MB of 3.6 MB`,
+/// `6.7 MB/s`), in the units chosen: routes through the toolkit's one formatter
+/// (`tilo_ui_base::format`), on the region formats and language this process reads by, as
+/// [`shown_for_a_person`] does for dates.
+fn quantity_for_a_person(quantity: tilo_formats::Quantity) -> String {
+    tilo_ui_base::format::quantity(quantity)
 }
 
-/// Two byte counts of one thing as the person reads them (`2.2 MB of 3.6 MB`, `1.2 GiB von
-/// 16 GiB`): routes through the toolkit's one size formatter and words
-/// (`tilo_ui_base::format::sized_of`), on the region formats and language this process reads by,
-/// as [`size_for_a_person`] does for one size.
-fn size_of_for_a_person(part: u64, whole: u64, units: tilo_formats::Units) -> String {
-    tilo_ui_base::format::sized_of(part, whole, units)
+/// The person's formats for a program's reply, which no window draws: the one host the runtime
+/// asks for dates, sizes and rates.
+struct PersonShown;
+
+impl tilolang_tilo::runtime::ShownHost for PersonShown {
+    fn shown(&self, kind: &str, value: &str) -> String {
+        shown_for_a_person(kind, value)
+    }
+
+    fn quantity(&self, quantity: tilolang_tilo::runtime::Quantity) -> String {
+        quantity_for_a_person(quantity)
+    }
 }
 
 /// How a day or a time of day named in a sentence a person reads (`"{d}"`) reads: routes through
@@ -405,10 +411,8 @@ impl Task {
         )?;
         // A reply the person reads takes the words they read: a day or a moment in their
         // formats, not the stored ISO text.
-        session.set_shown_by(shown_for_a_person);
+        session.set_shown_host(PersonShown);
         session.set_sentence_by(sentence_for_a_person);
-        session.set_size_by(size_for_a_person);
-        session.set_size_of_by(size_of_for_a_person);
         // An app whose payload did not read is reported as one whose package does not load: a
         // program naming it reads that it can't be reached, and the task runs every other app.
         for gone in &apps.unreachable {

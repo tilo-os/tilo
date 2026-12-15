@@ -1711,7 +1711,7 @@ pub(crate) mod cases {
         b.job_stands("browser-1", json!({"done": 2048,"total":4096}));
         assert_eq!(b.read(&b.root, "downloads"), Value::List(vec![]));
         let view = b.view("private_downloads", vec![p]);
-        assert_eq!(row_secondary(&view, "secret.pdf"), "2 kB of 4.1 kB");
+        assert_eq!(row_secondary(&view, "secret.pdf"), "2 kB of 4 kB");
         let cancel = button_key(&view, "Cancel");
         view.fire(&cancel, "press").unwrap();
         assert_eq!(b.device.cancelled.borrow().as_slice(), ["browser-1"]);
@@ -1806,7 +1806,7 @@ pub(crate) mod cases {
 
             b.job_stands("browser-1", json!({"done": 2048, "total": 8192}));
             let view = b.page_view();
-            assert_eq!(row_secondary(&view, "report.pdf"), "2 kB of 8.2 kB");
+            assert_eq!(row_secondary(&view, "report.pdf"), "2 kB of 8.1 kB");
             let bar = of_kind(view.tree(), "ui.ProgressBar");
             assert_eq!(
                 bar.len(),
@@ -1902,7 +1902,7 @@ pub(crate) mod cases {
             };
             b.page("note_extension_download", &seen("progress", 2048, ""));
             let view = b.page_view();
-            assert_eq!(row_secondary(&view, "kept.bin"), "2 kB of 8.2 kB");
+            assert_eq!(row_secondary(&view, "kept.bin"), "2 kB of 8.1 kB");
             assert_eq!(of_kind(view.tree(), "ui.ProgressBar").len(), 1);
             assert!(
                 plain_button(&view, "Cancel").is_none(),

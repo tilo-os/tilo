@@ -117,7 +117,9 @@ impl Formats {
         )
     }
 
-    /// A byte count in the units chosen, the one formatter behind every size.
+    /// A byte count in the units chosen, the one formatter behind every size. It rounds **down**
+    /// to the tenth it shows, so what a person has never reads as more than it is: 999,999 B
+    /// reads `999.9 kB`, not `1 MB`.
     #[must_use]
     pub fn sized(&self, n: u64, units: tilo_formats::Units) -> String {
         tilo_formats::sized(
@@ -128,8 +130,24 @@ impl Formats {
         )
     }
 
-    /// Two sizes of one thing: what has been done of what is to do (`2.2 MB of 3.6 MB`,
-    /// `1,2 GiB von 16 GiB`).
+    /// A byte count in the units chosen, rounded **up** to the tenth it shows, so a requirement
+    /// never reads as less than it is: a plan that takes 2.42 MB reads `2.5 MB`.
+    #[must_use]
+    pub fn sized_up(&self, n: u64, units: tilo_formats::Units) -> String {
+        let locale = crate::i18n::I18nManager::window_locale();
+        tilo_formats::sized_up(n, units, self.region, &locale)
+    }
+
+    /// A byte count in the units chosen, rounded **down** as every size is, named at the places
+    /// that show free space, where overstating it is the danger: 2.48 MB left reads `2.4 MB`.
+    #[must_use]
+    pub fn sized_down(&self, n: u64, units: tilo_formats::Units) -> String {
+        let locale = crate::i18n::I18nManager::window_locale();
+        tilo_formats::sized_down(n, units, self.region, &locale)
+    }
+
+    /// Two sizes of one thing: what has been done of what is to do (`2.2 MB of 3.5 MB`,
+    /// `1,1 GiB von 16 GiB`), each size rounded down like every other.
     #[must_use]
     pub fn sized_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
         tilo_formats::sized_of(
@@ -154,14 +172,26 @@ impl Formats {
         )
     }
 
-    /// A transfer rate from bytes per second, in SI decimal units like every
-    /// transferred size (`512 B/s`, `6.7 MB/s`). Negative rates read as zero.
+    /// A transfer rate from bytes per second, in the units chosen (`512 B/s`, `6.7 MB/s`).
+    /// Negative rates read as zero.
     #[must_use]
-    pub fn rate(&self, bytes_per_sec: f64) -> String {
+    pub fn rate(&self, bytes_per_sec: f64, units: tilo_formats::Units) -> String {
         tilo_formats::rate(
             bytes_per_sec,
+            units,
             self.region,
             &crate::i18n::I18nManager::window_locale(),
+        )
+    }
+
+    /// A size, a size of a whole or a rate as the person reads it, in the units chosen.
+    #[must_use]
+    pub fn quantity(&self, quantity: tilo_formats::Quantity) -> String {
+        tilo_formats::quantity(
+            quantity,
+            self.region,
+            &crate::i18n::I18nManager::window_locale(),
+            words(),
         )
     }
 
@@ -634,13 +664,20 @@ pub fn sized(n: u64, units: tilo_formats::Units) -> String {
     Formats::current().sized(n, units)
 }
 
-/// Two sizes of one thing: `2.2 MB of 3.6 MB`. See [`Formats::sized_of`].
+/// A byte count rounded **up**, so a requirement never reads as less than it is. See
+/// [`Formats::sized_up`].
+#[must_use]
+pub fn sized_up(n: u64, units: tilo_formats::Units) -> String {
+    Formats::current().sized_up(n, units)
+}
+
+/// Two sizes of one thing: `2.2 MB of 3.5 MB`. See [`Formats::sized_of`].
 ///
 /// ```
 /// use tilo_ui_base::format::{sized_of, Units};
 /// assert_eq!(
 ///     sized_of(2_202_009, 3_565_158, Units::Decimal),
-///     "2.2 MB of 3.6 MB"
+///     "2.2 MB of 3.5 MB"
 /// );
 /// ```
 #[must_use]
@@ -651,13 +688,19 @@ pub fn sized_of(part: u64, whole: u64, units: tilo_formats::Units) -> String {
 /// A transfer rate: `6.7 MB/s`. See [`Formats::rate`].
 ///
 /// ```
-/// use tilo_ui_base::format::rate;
-/// assert_eq!(rate(0.0), "0 B/s");
-/// assert_eq!(rate(6_710_886.0), "6.7 MB/s");
+/// use tilo_ui_base::format::{Units, rate};
+/// assert_eq!(rate(0.0, Units::Decimal), "0 B/s");
+/// assert_eq!(rate(6_710_886.0, Units::Decimal), "6.7 MB/s");
 /// ```
 #[must_use]
-pub fn rate(bytes_per_sec: f64) -> String {
-    Formats::current().rate(bytes_per_sec)
+pub fn rate(bytes_per_sec: f64, units: tilo_formats::Units) -> String {
+    Formats::current().rate(bytes_per_sec, units)
+}
+
+/// A size, a size of a whole or a rate as the person reads it. See [`Formats::quantity`].
+#[must_use]
+pub fn quantity(quantity: tilo_formats::Quantity) -> String {
+    Formats::current().quantity(quantity)
 }
 
 /// The **count** style: `12,345`. See [`Formats::count`].

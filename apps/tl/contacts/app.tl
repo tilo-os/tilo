@@ -1787,7 +1787,7 @@ view book_window(book: Book) {
                                 stack(padding: .related) {
                                     ui.ListRow(
                                         title: "Importing {running.filename}",
-                                        secondary: "{std.size_of(job.done, job.total, false)}",
+                                        secondary: "{std.size_of(job.done, job.total, .si)}",
                                         icon: .file_plus,
                                     )
                                     ui.ProgressBar(

@@ -1572,3 +1572,38 @@ fn write_completion_failure_and_cancel_return_to_a_truthful_state() {
         assert_eq!(app.step, Step::Done);
     }
 }
+
+/// A drive and what the image needs never round towards fitting: the room a drive holds reads
+/// down, the room the image needs reads up, so a drive that is short reads short.
+#[test]
+fn a_drive_and_its_requirement_never_round_towards_fitting() {
+    tilo_ui_base::format::region::install_here(
+        Some(tilo_ui_base::format::RegionFormats::default()),
+        None,
+    );
+    let (mut app, doc) = seeded_app();
+    // 32.04 GB needed on a drive that holds 31.999 GB: neither reads as the tenth that fits.
+    app.source.as_mut().unwrap().size = 32_040_000_000;
+    app.targets[0].size = 31_999_000_000;
+    let message = app.capacity_message(&app.targets[0]);
+    assert!(message.contains("32.1 GB"), "{message}");
+    assert!(message.contains("31.9 GB"), "{message}");
+    let row = tilo_ui_base::widget::find_test_id(&app.drive_body(), "imager.drive.sdb")
+        .expect("the drive row")
+        .accessibility()
+        .expect("the drive row's semantics");
+    assert_eq!(row.value.as_deref(), Some("31.9 GB"));
+    assert!(row.description.unwrap_or_default().contains("32.1 GB"));
+    app.step = Step::Drive;
+    let estimate = crate::setup::strings::t_args(
+        "installer-media-capacity-estimate",
+        &[("required", "32.1 GB".into())],
+    );
+    let nodes = harness(app, doc, (960, 720)).a11y_nodes();
+    assert!(
+        nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some(estimate.as_str())),
+        "the estimate says {estimate:?}"
+    );
+}

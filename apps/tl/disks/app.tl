@@ -159,7 +159,7 @@ fn filled(part: device.Partition) -> Float {
 /// What is left on a partition, where the drive says.
 fn room_left(part: device.Partition) -> Text {
     if let used = part.used_bytes {
-        "{std.size(part.size_bytes - used, false)} free"
+        "{std.size(part.size_bytes - used, .si)} free"
     } else { "" }
 }
 
@@ -183,9 +183,9 @@ fn format_loses(drive: device.Drive, target: Text) -> Text {
         let used = part.used_bytes ?? 0
         let label = part.label ?? ""
         if used > 0 and label != "" {
-            std.say("The {std.size(used, false)} of files on “{label}” are erased for good.")
+            std.say("The {std.size(used, .si)} of files on “{label}” are erased for good.")
         } else if used > 0 {
-            std.say("The {std.size(used, false)} of files on it are erased for good.")
+            std.say("The {std.size(used, .si)} of files on it are erased for good.")
         } else if label != "" {
             std.say("Every file on “{label}” is erased for good.")
         } else {
@@ -279,7 +279,7 @@ view drive_row(d: Disks, drive: device.Drive, chosen: State<Text>, shown: Text) 
         if health.failing {
             ui.ListRow(
                 drive_name(d, drive),
-                secondary: "{std.size(drive.size_bytes, false)} - {drive.name}",
+                secondary: "{std.size(drive.size_bytes, .si)} - {drive.name}",
                 value: health_words(health),
                 meta_tone: .danger,
                 icon: .hard_drive,
@@ -290,7 +290,7 @@ view drive_row(d: Disks, drive: device.Drive, chosen: State<Text>, shown: Text) 
         } else if health.supported {
             ui.ListRow(
                 drive_name(d, drive),
-                secondary: "{std.size(drive.size_bytes, false)} - {drive.name}",
+                secondary: "{std.size(drive.size_bytes, .si)} - {drive.name}",
                 value: health_words(health),
                 meta_tone: .success,
                 icon: .hard_drive,
@@ -310,7 +310,7 @@ view drive_row(d: Disks, drive: device.Drive, chosen: State<Text>, shown: Text) 
 view drive_row_of(d: Disks, drive: device.Drive, chosen: State<Text>, shown: Text, reading: Text) {
     ui.ListRow(
         drive_name(d, drive),
-        secondary: "{std.size(drive.size_bytes, false)} - {drive.name}",
+        secondary: "{std.size(drive.size_bytes, .si)} - {drive.name}",
         value: reading,
         meta_tone: .neutral,
         icon: .hard_drive,
@@ -334,7 +334,7 @@ view drive_detail(
             stack(gap: .group) {
                 ui.ObjectHeader(
                     drive_name(d, drive),
-                    caption: "{drive.name}, {std.size(drive.size_bytes, false)}",
+                    caption: "{drive.name}, {std.size(drive.size_bytes, .si)}",
                     icon: .hard_drive,
                 )
                 ui.ViewTabs(selected: tab_index(tab), label: "Drive") {
@@ -394,7 +394,7 @@ view overview_pane(
                 }
                 for partition in drive.partitions {
                     ui.Chip(
-                        "{partition.name} · {std.size(partition.size_bytes, false)}",
+                        "{partition.name} · {std.size(partition.size_bytes, .si)}",
                         selected: chosen_part == partition.name,
                     ) {
                         on press: set(chosen_part, partition.name)
@@ -410,13 +410,13 @@ view overview_pane(
             for partition in drive.partitions {
                 ui.Property("{partition.name} {label_of(partition)}", partition_words(partition))
             }
-            ui.Property("Unallocated", std.size(free, false))
+            ui.Property("Unallocated", std.size(free, .si))
         }
     }
     if let benchmark = disks.benchmark {
         if benchmark.device == drive.name {
             ui.Banner(
-                "The drive read {std.size(benchmark.read_per_sec.to_int(), false)}/s",
+                "The drive read {std.rate(benchmark.read_per_sec, .si)}",
                 message: "{benchmark.reads_per_sec.to_int()} random reads a second",
                 kind: .info,
                 icon: .gauge,
@@ -487,7 +487,7 @@ view drive_details(drive: device.Drive) {
         ui.PropertyList {
             ui.Property("Device", "/dev/{drive.name}", copyable: true)
             ui.Property("Type", kind_words(drive))
-            ui.Property("Capacity", std.size(drive.size_bytes, false))
+            ui.Property("Capacity", std.size(drive.size_bytes, .si))
             ui.Property("Interface", interface_words(drive))
             if let serial = drive.serial {
                 ui.Property("Serial number", serial, copyable: true)
@@ -507,7 +507,7 @@ view partition_details(part: device.Partition) {
     ui.Section("Details") {
         ui.PropertyList {
             ui.Property("Device", "/dev/{part.name}", copyable: true)
-            ui.Property("Size", std.size(part.size_bytes, false))
+            ui.Property("Size", std.size(part.size_bytes, .si))
             if let kind = part.part_type_name {
                 ui.Property("Type", kind)
             }
@@ -523,8 +523,8 @@ view partition_details(part: device.Partition) {
             }
             ui.Property("Mounted at", mounted_words(part))
             if let used = part.used_bytes {
-                ui.Property("Used", std.size(used, false))
-                ui.Property("Free", std.size(part.size_bytes - used, false))
+                ui.Property("Used", std.size(used, .si))
+                ui.Property("Free", std.size(part.size_bytes - used, .si))
             }
             if let purpose = purpose(part) {
                 ui.Property("Used for", purpose)
@@ -651,10 +651,10 @@ view health_pane(drive: device.Drive) {
                     ui.Property("Spare capacity", "{spare}%")
                 }
                 if let written = health.bytes_written {
-                    ui.Property("Written", std.size(written, false))
+                    ui.Property("Written", std.size(written, .si))
                 }
                 if let read = health.bytes_read {
-                    ui.Property("Read", std.size(read, false))
+                    ui.Property("Read", std.size(read, .si))
                 }
                 if let errors = health.media_errors {
                     ui.Property("Media errors", "{errors}")
@@ -779,7 +779,7 @@ view partitions_pane(d: Disks, drive: device.Drive, formatting: State<Text>) {
             if let used = partition.used_bytes {
                 ui.ProgressBar(
                     value: used.to_float() / partition.size_bytes.to_float(),
-                    label: "{std.size_of(used, partition.size_bytes, false)}",
+                    label: "{std.size_of(used, partition.size_bytes, .si)}",
                     warning: 0.85,
                     danger: 0.95,
                 )
@@ -804,7 +804,7 @@ fn partition_words(partition: device.Partition) -> Text {
     let held = if label != "" {
         "{kind}, {label}"
     } else if type_name != "" { "{kind}, {type_name}" } else { kind }
-    "{std.size(partition.size_bytes, false)}, {held}{scheme}"
+    "{std.size(partition.size_bytes, .si)}, {held}{scheme}"
 }
 
 /// How a partition is encrypted: its scheme, and whether it is open.

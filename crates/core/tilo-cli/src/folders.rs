@@ -592,8 +592,6 @@ fn say_answered_late(peer: &Value) {
     );
 }
 
-use tilo_migrate::engine::size;
-
 /// What `tilo status` prints of the peer's answer to its status request.
 pub(crate) fn describe(status: &serde_json::Value) -> String {
     use std::fmt::Write as _;
@@ -787,12 +785,12 @@ pub(crate) fn describe_folder(workspace: &serde_json::Value) -> String {
     } else if field("counting") {
         "counting".to_owned()
     } else {
-        size(number("local_bytes"))
+        tilo_formats::sized_source(number("local_bytes"), tilo_formats::Units::Decimal)
     };
     format!(
         "{name}: {at} ({state}{read_only}; {} files, {held} of {} on this computer)",
         number("files"),
-        size(number("bytes")),
+        tilo_formats::sized_source(number("bytes"), tilo_formats::Units::Decimal),
     )
 }
 
@@ -870,10 +868,7 @@ mod tests {
             "state": "in-sync",
         });
         let said = describe_folder(&counting);
-        assert!(
-            said.contains("counting of 4.0 KB on this computer"),
-            "{said}"
-        );
+        assert!(said.contains("counting of 4 kB on this computer"), "{said}");
         let done = serde_json::json!({
             "workspace": "w",
             "name": "studio",
@@ -888,7 +883,7 @@ mod tests {
             "state": "in-sync",
         });
         assert!(
-            describe_folder(&done).contains("4.0 KB of 4.0 KB on this computer"),
+            describe_folder(&done).contains("4 kB of 4 kB on this computer"),
             "{}",
             describe_folder(&done)
         );
@@ -913,7 +908,7 @@ mod tests {
         });
         let said = describe_folder(&failed);
         assert!(
-            said.contains("couldn't count of 4.0 KB on this computer"),
+            said.contains("couldn't count of 4 kB on this computer"),
             "{said}"
         );
         assert!(!said.contains("0 B of"), "{said}");

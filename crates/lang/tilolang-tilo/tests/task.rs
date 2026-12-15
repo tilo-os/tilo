@@ -501,13 +501,19 @@ fn a_reminder_past_the_tasks_day_moves_the_task() {
 /// its next program.
 #[test]
 fn a_programs_answer_reads_for_a_person_without_its_references() {
-    let task = task(Vec::new());
-    task.session.set_shown_by(|kind, value| {
-        if kind == "date" && value == "2026-11-18" {
-            return "18th November 2026".to_owned();
+    struct PersonWords;
+
+    impl tilolang_tilo::runtime::ShownHost for PersonWords {
+        fn shown(&self, kind: &str, value: &str) -> String {
+            if kind == "date" && value == "2026-11-18" {
+                return "18th November 2026".to_owned();
+            }
+            value.to_owned()
         }
-        value.to_owned()
-    });
+    }
+
+    let task = task(Vec::new());
+    task.session.set_shown_host(PersonWords);
     let answer = task.step(
         "tasks.new_task(tasks.tasks, title: \"Call mum\", due: Date(\"2026-11-18\"))\nprint(find(tasks.Task), fields: [.title, .due, .priority])",
         true,

@@ -417,30 +417,16 @@ impl TaskSession {
         self.runtime.set_clock(clock);
     }
 
-    /// How a day or a time of day reads in a sentence: the person's formats, which a reply the
-    /// person reads takes (`person_output`). `read` answers `(kind, value)` in their words;
-    /// until it is set, a day or a moment stays its stored text.
-    pub fn set_shown_by(&self, read: impl Fn(&str, &str) -> String + 'static) {
-        self.runtime.set_shown_by(read);
-    }
-
     /// How a day or a time of day named in a sentence reads (`"{d}"`), from a plain function a
     /// caller already has: `read` answers it in the person's formats.
     pub fn set_sentence_by(&self, read: impl Fn(&str, &str) -> String + 'static) {
         self.runtime.set_sentence_by(read);
     }
 
-    /// How a byte count reads as a size (`std.size`): the person's formats, which a reply the
-    /// person reads takes. `read` answers `(bytes, units)`; until it is set, the source formats.
-    pub fn set_size_by(&self, read: impl Fn(u64, tilo_formats::Units) -> String + 'static) {
-        self.runtime.set_size_by(read);
-    }
-
-    /// How two byte counts of one thing read as sizes (`std.size_of`): the person's formats and
-    /// words, which a reply the person reads takes. `read` answers `(part, whole, units)`; until
-    /// it is set, the source formats and words.
-    pub fn set_size_of_by(&self, read: impl Fn(u64, u64, tilo_formats::Units) -> String + 'static) {
-        self.runtime.set_size_of_by(read);
+    /// How dates, sizes and rates read for the person a reply is written to: one host, as a
+    /// window hands the runtime one. Until it is set, the source formats.
+    pub fn set_shown_host(&self, host: impl tilolang_runtime::ShownHost + 'static) {
+        self.runtime.set_shown_host(host);
     }
 
     /// Run `source`, written by `author`, provisionally: its invocations are listed, not sent.

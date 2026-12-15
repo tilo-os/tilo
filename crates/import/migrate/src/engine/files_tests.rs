@@ -174,8 +174,6 @@ fn a_chosen_folder_is_copied_once_resumes_and_its_undo_takes_back_only_what_it_w
         "a folder the undo emptied goes"
     );
     assert_eq!(files::undo_written(&place, "home", "first").unwrap(), None);
-    assert_eq!(super::size(0), "0 B");
-    assert_eq!(super::size(1_500_000), "1.5 MB");
 }
 
 #[test]
@@ -217,6 +215,78 @@ fn without_a_folder_here_the_files_go_up_and_into_the_tree_in_one_step() {
             blake3::hash(workspace.puts.last().unwrap()).to_hex()
         )
     );
+}
+
+/// The line a folder migration ends with: its files, the size through the toolkit's one size
+/// formatter (decimal units, rounded down) and the rate through the same toolkit.
+#[test]
+fn the_transfer_line_reads_its_size_and_rate_through_the_shared_formatter() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = home_with(dir.path(), 3);
+    // 999,978 B of file beside the three 7 B notes: 999,999 B together, a fraction under a
+    // megabyte, which reads `999.9 kB`: a size never reads as more than it is.
+    std::fs::write(home.join("Documents/big.bin"), vec![0_u8; 999_978]).unwrap();
+    let place = Place::at(&dir.path().join("state"));
+    let local = files::Local { home };
+    let review = chosen("home", &["Documents"], 4);
+    let mut workspace = Recorded::default();
+    let mut told = Told {
+        yes: true,
+        ..Told::default()
+    };
+    land_as(
+        &place,
+        "home",
+        &Invocation {
+            id: "first".into(),
+            title: "Bring files".into(),
+        },
+        &mut workspace,
+        &mut told,
+        |lander| {
+            files::land(
+                &local,
+                &review,
+                &Sink::Upload(String::new()),
+                &place,
+                lander,
+            )
+        },
+    )
+    .unwrap();
+    let line = told
+        .lines
+        .iter()
+        .find(|line| line.contains(" files, "))
+        .expect("the transfer line");
+    assert!(line.starts_with("4 files, 999.9 kB in "), "{line}");
+    assert!(
+        line.ends_with("B/s)"),
+        "the rate reads through the one formatter: {line}"
+    );
+}
+
+/// A folder's counted line reads its size through the toolkit's one formatter, rounded down so
+/// what a person has never reads as more than it is (`999,999 B` and `999,940 B` read `999.9 kB`,
+/// never `1 MB`), and whole bytes and megabytes read as before.
+#[test]
+fn a_counted_folder_reads_its_size_through_the_one_formatter() {
+    for (bytes, want) in [
+        (0_usize, "files, 0 B"),
+        (1_500_000, "files, 1.5 MB"),
+        (999_940, "files, 999.9 kB"),
+        (999_999, "files, 999.9 kB"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join("Documents")).unwrap();
+        if bytes > 0 {
+            std::fs::write(home.join("Documents/big.bin"), vec![0_u8; bytes]).unwrap();
+        }
+        let documents = files::item(&home, "Documents", "Documents", true);
+        assert_eq!(documents.count, usize::from(bytes > 0), "bytes={bytes}");
+        assert_eq!(documents.counts, want, "bytes={bytes}");
+    }
 }
 
 #[test]

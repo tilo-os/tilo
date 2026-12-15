@@ -1928,7 +1928,7 @@ impl SystemService {
                 {
                     return Err(ApiError::InvalidArguments(crate::i18n::message(
                         "cache-size-minimum",
-                        "Fetched files may take at least { $minimum } of this disk.",
+                        "Fetched files need at least { $minimum }.",
                         vec![(
                             "minimum",
                             tilo_formats::sized_source(

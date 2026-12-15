@@ -728,13 +728,11 @@ imports! {
 
     Abort = "abort" ([H] -> []);
 
-    // A byte count as the person reads a size, through the toolkit's one formatter, in the units
-    // chosen (`999 B`, `38.4 MB`, `1,024 MiB`): the standard library's own, which `std.size` and
-    // `std.mib` call.
-    SizeText = "size_text" ([I64, I64] -> [H]);
-
-    // Two byte counts of one thing as the person reads them, joined in their language's words
-    // (`2.2 MB of 3.6 MB`, `2,2 MB von 3,6 MB`), in the units chosen: the standard library's own,
-    // which `std.size_of` calls.
-    SizeOf = "size_of" ([I64, I64, I64] -> [H]);
+    // A size, a size of a whole or a rate as the person reads it, through the toolkit's one
+    // formatter, in the units chosen: the standard library's own, which `std.size`, `std.size_of`
+    // and `std.rate` call. `kind` names which (`0` a size, `1` a size of a whole, `2` a rate);
+    // `first` and `second` are its byte counts, `units` the choice, and `rate` its bytes per
+    // second. It replaces `size_text` and `size_of`, which the runtime still offers so a package
+    // built before it links.
+    QuantityText = "quantity_text" ([I64, I64, I64, I64, F64] -> [H]);
 }

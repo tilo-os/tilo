@@ -23,7 +23,7 @@ use crate::setup::destination::effects::{
     disk_row, reference, region_row, reviewed_digest,
 };
 use crate::setup::strings::{t, t_args};
-use tilo_ui_base::format::{Units, sized};
+use tilo_ui_base::format::{Units, sized, sized_up};
 
 /// How long a copied recovery key stays on the clipboard: time to paste it
 /// into a password manager. Rebooting or powering off clears it sooner.
@@ -985,7 +985,7 @@ impl InstallerApp {
                 full.with_capacity_bytes(bytes).ok_or_else(|| {
                     format!(
                         "Choose at least {} within the selected unallocated region",
-                        sized(crate::backend::MIN_TARGET_BYTES, Units::Binary)
+                        sized_up(crate::backend::MIN_TARGET_BYTES, Units::Binary)
                     )
                 })?;
                 self.alongside_capacity = Some((disk.clone(), full, bytes));

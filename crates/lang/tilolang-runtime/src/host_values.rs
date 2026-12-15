@@ -9,6 +9,7 @@ use crate::core::{
 use crate::engine::Wasm;
 use crate::num::{len_to_i64, to_usize};
 use crate::value::{EnumValue, Value, same_value};
+use tilo_formats::Quantity;
 
 fn index(v: i64, what: &str) -> HResult<usize> {
     match to_usize(v) {
@@ -155,26 +156,38 @@ impl Core {
         self.ret_h(Value::Text(format!("{open}{text}{close}")))
     }
 
-    /// A byte count as the person reads a size (`Imp::SizeText`), in the units the caller chose
-    /// (decimal, binary or mebibytes): the toolkit's one size formatter, on the person's formats
-    /// and language. A view reads it, so it runs again when the person picks another number
-    /// style or language.
-    pub(crate) fn size_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
+    /// A size, a size of a whole or a rate as the person reads it: the toolkit's one formatter,
+    /// on the person's formats and language, in the units the caller chose. `Imp::QuantityText`
+    /// names the kind (`0` a size, `1` a size of a whole, `2` a rate) and its counts; the
+    /// imports it replaces (`Imp::SizeText`, `SizeOf`) keep their own shapes, so a package built
+    /// before them still links. A view reads it, so it runs again when the person picks another
+    /// number style or language.
+    pub(crate) fn quantity_import(&self, imp: Imp, a: &Args<'_>) -> HResult<Option<Wasm>> {
         self.read_person();
-        let bytes = u64::try_from(a.long(0)?).unwrap_or(0);
-        let units = size_units(a.long(1)?)?;
-        self.ret_text(self.size_text(bytes, units))
-    }
-
-    /// Two byte counts of one thing as the person reads them (`Imp::SizeOf`): what has been done
-    /// of what is to do, through the toolkit's one size formatter and the reader's words. A view
-    /// reads it, so it runs again when the person picks another number style or language.
-    pub(crate) fn size_of_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {
-        self.read_person();
-        let part = u64::try_from(a.long(0)?).unwrap_or(0);
-        let whole = u64::try_from(a.long(1)?).unwrap_or(0);
-        let units = size_units(a.long(2)?)?;
-        self.ret_text(self.size_of_text(part, whole, units))
+        let (kind, first, second, units, rate) = match imp {
+            Imp::SizeText => (0, a.long(0)?, 0, a.long(1)?, 0.0),
+            Imp::SizeOf => (1, a.long(0)?, a.long(1)?, a.long(2)?, 0.0),
+            _ => (a.long(0)?, a.long(1)?, a.long(2)?, a.long(3)?, a.float(4)?),
+        };
+        let units = size_units(units)?;
+        let count = |held: i64| u64::try_from(held).unwrap_or(0);
+        let quantity = match kind {
+            0 => Quantity::Size {
+                bytes: count(first),
+                units,
+            },
+            1 => Quantity::SizeOf {
+                part: count(first),
+                whole: count(second),
+                units,
+            },
+            2 => Quantity::Rate {
+                bytes_per_sec: rate,
+                units,
+            },
+            kind => return trap(format!("unknown quantity {kind}")),
+        };
+        self.ret_text(self.quantity_text(quantity))
     }
 
     fn ago_import(&self, a: &Args<'_>) -> HResult<Option<Wasm>> {

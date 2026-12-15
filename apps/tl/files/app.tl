@@ -3228,7 +3228,7 @@ view selection_preview(f: Files) {
                         row(gap: .related, align: .center) {
                             ui.Text(kind_of(e), role: .caption, secondary: true, lines: 1, truncate)
                             if not e.folder {
-                                ui.Text(std.size(e.size, false), role: .caption, secondary: true)
+                                ui.Text(std.size(e.size, .si), role: .caption, secondary: true)
                             }
                         }
                     }
@@ -4148,9 +4148,9 @@ view keeping(f: Files, s: Session, e: Entry) {
                         ui.Property(
                             "On this device",
                             if k.local {
-                                std.size(k.local_bytes, false)
+                                std.size(k.local_bytes, .si)
                             } else if k.local_bytes > 0 {
-                                "Partly, {std.size_of(k.local_bytes, k.bytes, false)}"
+                                "Partly, {std.size_of(k.local_bytes, k.bytes, .si)}"
                             } else { "Not yet" },
                         )
                         ui.Property("Keeping", if k.pinned { "Kept offline" } else { "Automatic" })
@@ -4170,7 +4170,7 @@ view keeping(f: Files, s: Session, e: Entry) {
                             )
                         }
                         if k.reclaimable_bytes > 0 {
-                            ui.Property("Can be freed", std.size(k.reclaimable_bytes, false))
+                            ui.Property("Can be freed", std.size(k.reclaimable_bytes, .si))
                         }
                     }
                     row(gap: .related, align: .center, wrap: true) {
@@ -4185,7 +4185,7 @@ view keeping(f: Files, s: Session, e: Entry) {
                         }
                         if k.reclaimable_bytes > 0 {
                             ui.Button(
-                                "Free {std.size(k.reclaimable_bytes, false)} here",
+                                "Free {std.size(k.reclaimable_bytes, .si)} here",
                                 icon: .trash,
                                 role: .destructive,
                                 size: .small,
@@ -4544,7 +4544,7 @@ view transfer_row(f: Files, t: Transfer) {
             title: t.label,
             secondary: if t.failed != "" {
                 t.failed
-            } else if t.total > 0 { "{std.size_of(t.done, t.total, false)}" } else { t.current },
+            } else if t.total > 0 { "{std.size_of(t.done, t.total, .si)}" } else { t.current },
             mark: if t.failed != "" { .triangle_alert } else { .copy },
         )
         if t.failed == "" {
@@ -4655,7 +4655,7 @@ view entry_card(s: Session, e: Entry) {
                 fill,
             )
             if not e.folder {
-                ui.Text(std.size(e.size, false), role: .caption, secondary: true, numeric: true)
+                ui.Text(std.size(e.size, .si), role: .caption, secondary: true, numeric: true)
             }
         }
     }
@@ -4695,7 +4695,7 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
                     title: item.name,
                     icon: if item.folder { .folder },
                     file_icon: not item.folder,
-                    secondary: if item.folder { "Folder" } else { std.size(item.size, false) },
+                    secondary: if item.folder { "Folder" } else { std.size(item.size, .si) },
                     mark: .check,
                 ) {
                     on activate: if item.folder {
@@ -4707,7 +4707,7 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
                     title: item.name,
                     icon: if item.folder { .folder },
                     file_icon: not item.folder,
-                    secondary: if item.folder { "Folder" } else { std.size(item.size, false) },
+                    secondary: if item.folder { "Folder" } else { std.size(item.size, .si) },
                 ) {
                     on activate: if item.folder {
                         enter_cloud(f, item.key, item.name)
@@ -4743,7 +4743,7 @@ view entry_row(f: Files, s: Session, e: Entry, smaller: Bool) {
         meta: if not space.compact and not s.columns { e.modified },
         value_digits: if not space.compact and not s.columns { 9 } else { 0 },
         wrap_title: space.compact or s.columns,
-        value: if e.folder { "" } else { std.size(e.size, false) },
+        value: if e.folder { "" } else { std.size(e.size, .si) },
         dense: smaller,
     ) {
         // A preview of what it is, where the device made one from the entry as it stands: the row
@@ -4856,7 +4856,7 @@ view selection_bar(
                     )
                     if selected_entries.len() > 1 and roomy {
                         let total_bytes = selected_entries.map(e -> e.size).sum()
-                        text(std.size(total_bytes, false), role: .caption, secondary: true)
+                        text(std.size(total_bytes, .si), role: .caption, secondary: true)
                     }
                 }
                 ui.Toolbar(fill) {
@@ -5043,7 +5043,7 @@ view entry_columns(
                                         file_icon: not ce.folder,
                                         value: if ce.folder {
                                             ""
-                                        } else { std.size(ce.size, false) },
+                                        } else { std.size(ce.size, .si) },
                                         dense: true,
                                     ) {
                                         on activate: if ce.folder {
@@ -5059,7 +5059,7 @@ view entry_columns(
                         text(e.name, role: .label)
                         row(gap: .tight, align: .center) {
                             text(kind_of(e), role: .caption, secondary: true)
-                            text(std.size(e.size, false), role: .caption, secondary: true)
+                            text(std.size(e.size, .si), role: .caption, secondary: true)
                         }
                         ui.Swapped(shown: e.path) {
                             file_excerpt(s, e)
@@ -5137,7 +5137,7 @@ view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List
         stack(gap: .group) {
             text("{chosen_entries.len()} items selected", role: .title)
             ui.PropertyList {
-                ui.Property("Total size", std.size(total_size, false))
+                ui.Property("Total size", std.size(total_size, .si))
                 if folder_count > 0 {
                     ui.Property("Folders", "{folder_count}")
                 }
@@ -5214,7 +5214,7 @@ view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List
             ui.PropertyList {
                 ui.Property("Type", kind_of(e))
                 if not e.folder {
-                    ui.Property("Size", std.size(e.size, false))
+                    ui.Property("Size", std.size(e.size, .si))
                 }
                 if let x = s.facts {
                     if x.width > 0 {

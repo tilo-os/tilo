@@ -2201,11 +2201,11 @@ view folders_page(s: Session) {
 
 fn folder_secondary(e: FolderEntry) -> Text {
     if e.kind == "added" {
-        "only here, {std.size(e.left_len, false)}"
+        "only here, {std.size(e.left_len, .si)}"
     } else if e.kind == "removed" {
-        "only there, {std.size(e.right_len, false)}"
+        "only there, {std.size(e.right_len, .si)}"
     } else if e.by_length {
-        "{std.size(e.left_len, false)} became {std.size(e.right_len, false)}"
+        "{std.size(e.left_len, .si)} became {std.size(e.right_len, .si)}"
     } else { "different contents" }
 }
 

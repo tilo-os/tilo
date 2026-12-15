@@ -1921,9 +1921,9 @@ fn a_move_says_how_far_it_got_and_stops_when_asked() {
         "a bar shows how far it got"
     );
     // The row says how much of how much, as the standard library joins two sizes: a transfer
-    // this host formats in the source words, `1 MB of 4.2 MB`.
+    // this host formats in the source words, each size rounded down, `1 MB of 4.1 MB`.
     assert!(
-        has(&mut window, "1 MB of 4.2 MB"),
+        has(&mut window, "1 MB of 4.1 MB"),
         "it says how much of how much: {:?}",
         shown(&mut window)
     );

@@ -353,14 +353,15 @@ tilo_test_env::scenario! {
             (1000.0, "1 kB/s"),
             (6_710_886.0, "6.7 MB/s"),
         ] {
-            assert_eq!(H24.rate(rate), want, "rate({rate})");
+            assert_eq!(H24.rate(rate, Units::Decimal), want, "rate({rate})");
         }
 
+        assert_eq!(H24.sized_up(32 * 1_073_741_824 + 1, Units::Binary), "32.1 GiB");
         speak("de-DE");
         assert_eq!(H24.sized(1_500_000, Units::Decimal), "1,5 MB");
         assert_eq!(H24.sized(5 * 1024 * 1024, Units::Binary), "5 MiB");
         assert_eq!(H24.sized(1536, Units::Binary), "1,5 KiB");
-        assert_eq!(H24.rate(6_710_886.0), "6,7 MB/s");
+        assert_eq!(H24.rate(6_710_886.0, Units::Decimal), "6,7 MB/s");
         assert_eq!(H24.sized(999, Units::Decimal), "999 B");
     }
 

@@ -26,8 +26,6 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use super::size;
-
 use super::Lander;
 use super::state::{Item, Place, Problem, Review};
 
@@ -242,7 +240,10 @@ pub(crate) fn item(home: &Path, key: &str, title: &str, chosen: bool) -> Item {
         kind: "folder".to_owned(),
         title: title.to_owned(),
         count: files,
-        counts: format!("files, {}", size(bytes)),
+        counts: format!(
+            "files, {}",
+            tilo_formats::sized_source(bytes, tilo_formats::Units::Decimal)
+        ),
         within: None,
         chosen,
         note: None,
@@ -491,18 +492,18 @@ pub fn land(
         bail!("{count} did not come over (start again to retry only them):\n  {said}");
     }
     let elapsed = started.elapsed();
-    // The rate in whole bytes a second: a size to read, not a float's rounding of one.
-    let millis = elapsed.as_millis().max(1);
-    let per_second = u128::from(total_bytes)
-        .saturating_mul(1000)
-        .checked_div(millis)
-        .and_then(|rate| u64::try_from(rate).ok())
-        .unwrap_or(u64::MAX);
+    let seconds = elapsed.as_secs_f64();
+    // The transfer rate, read by the toolkit's one rate formatter: the bytes over the seconds
+    // they took.
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a transfer rate shown to a person keeps a fraction of a byte per second"
+    )]
+    let per_second = total_bytes as f64 / seconds.max(0.001);
     lander.say(&format!(
-        "{total_files} files, {} in {:.1} s ({}/s)",
-        size(total_bytes),
-        elapsed.as_secs_f64(),
-        size(per_second)
+        "{total_files} files, {} in {seconds:.1} s ({})",
+        tilo_formats::sized_source(total_bytes, tilo_formats::Units::Decimal),
+        tilo_formats::rate_source(per_second, tilo_formats::Units::Decimal)
     ));
     Ok(())
 }

@@ -5,7 +5,7 @@ use ui::widget::ListRow;
 
 use crate::backend::destination::disks::Disk;
 use crate::setup::destination::control::{Bound, Control};
-use tilo_ui_base::format::{Units, sized};
+use tilo_ui_base::format::{Units, sized, sized_up};
 
 pub fn capacity(disk: &Disk) -> String {
     if disk.size_bytes > 0 {
@@ -21,7 +21,7 @@ pub fn too_small() -> String {
         "installer-blocked-disk-too-small",
         &[(
             "minimum",
-            tilo_ui_base::i18n::ArgValue::Text(sized(
+            tilo_ui_base::i18n::ArgValue::Text(sized_up(
                 crate::backend::MIN_TARGET_BYTES,
                 Units::Binary,
             )),
@@ -152,6 +152,34 @@ mod tests {
                 })
         );
         assert_eq!(doc.length(ROOT), 0);
+    }
+
+    #[test]
+    fn a_disk_row_never_reads_as_more_room_than_it_holds() {
+        tilo_ui_base::format::region::install_here(
+            Some(tilo_ui_base::format::RegionFormats::default()),
+            None,
+        );
+        let mut disk = disk();
+        // 29.87 GiB of room: it reads `29.8 GiB`, the room it holds, never `29.9 GiB`.
+        disk.size_bytes = 32_070_000_000;
+        assert_eq!(capacity(&disk), "29.8 GiB");
+    }
+
+    #[test]
+    fn the_least_room_tilo_takes_reads_as_at_least_that_much() {
+        tilo_ui_base::format::region::install_here(
+            Some(tilo_ui_base::format::RegionFormats::default()),
+            None,
+        );
+        // The minimum is a requirement, read through the upward rounding. The constant is a whole
+        // 35 GiB today, so the string alone cannot separate it from rounding down; the assertion
+        // pins the wording and fails if the message stops reading through the formatter.
+        assert!(
+            too_small().contains("35 GiB"),
+            "a disk row says the least room: {}",
+            too_small()
+        );
     }
 
     #[test]

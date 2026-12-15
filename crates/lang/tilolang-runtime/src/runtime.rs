@@ -1873,36 +1873,12 @@ impl Runtime {
         *self.core.shown.borrow_mut() = Some(Box::new(host));
     }
 
-    /// How a day or a time of day reads in a sentence, from a plain function a caller already
-    /// has: `read` answers a day or a time of day (`kind` is `date` or `time`, `value` its stored
-    /// text) in the person's formats, so a caller with the toolkit's formats says them without
-    /// naming a trait here.
-    pub fn set_shown_by(&self, read: impl Fn(&str, &str) -> String + 'static) {
-        *self.core.shown_by.borrow_mut() = Some(Box::new(read));
-    }
-
     /// How a day or a time of day named in a sentence reads (`"{d}"`): a day as `Jun 29`, or
     /// `Jun 29, 2025` another year, a moment as `Jun 29, 6:00 PM`, in the person's formats.
     /// `read` answers a day or a time of day (`kind` is `date` or `time`, `value` its stored
     /// text). Until it is set, the stored text.
     pub fn set_sentence_by(&self, read: impl Fn(&str, &str) -> String + 'static) {
         *self.core.sentence_by.borrow_mut() = Some(Box::new(read));
-    }
-
-    /// How a byte count reads as a size (`std.size`), from a plain function a caller already has:
-    /// `read` answers `(bytes, units)` in the person's formats. A host that knows the person's
-    /// formats but runs no [`crate::core::ShownHost`] says a size by it. Until it is set, the
-    /// host's [`crate::core::ShownHost`], then the source formats.
-    pub fn set_size_by(&self, read: impl Fn(u64, tilo_formats::Units) -> String + 'static) {
-        *self.core.size_by.borrow_mut() = Some(Box::new(read));
-    }
-
-    /// How two byte counts of one thing read as sizes (`std.size_of`), from a plain function a
-    /// caller already has: `read` answers `(part, whole, units)` in the person's formats and
-    /// words. A host that knows the person's formats but runs no [`crate::core::ShownHost`] says
-    /// it by this. Until it is set, the host's [`crate::core::ShownHost`], then the source words.
-    pub fn set_size_of_by(&self, read: impl Fn(u64, u64, tilo_formats::Units) -> String + 'static) {
-        *self.core.size_of_by.borrow_mut() = Some(Box::new(read));
     }
 
     /// What `now` reads: the current time as ISO-8601 UTC text, `YYYY-MM-DDTHH:MM:SSZ`. The

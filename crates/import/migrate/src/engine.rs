@@ -770,24 +770,6 @@ fn status_of(source: &str, review: &Review, journal: &Journal, landed: usize) ->
     })
 }
 
-/// `n` bytes as a person reads them: one decimal in the largest unit that holds a whole one.
-#[must_use]
-pub fn size(n: u64) -> String {
-    let units = [
-        ("TB", 1_000_000_000_000_u64),
-        ("GB", 1_000_000_000),
-        ("MB", 1_000_000),
-        ("KB", 1_000),
-    ];
-    units.iter().find(|(_, scale)| n >= *scale).map_or_else(
-        || format!("{n} B"),
-        |(unit, scale)| {
-            let tenths = n.saturating_mul(10).checked_div(*scale).unwrap_or(0);
-            format!("{}.{} {unit}", tenths / 10, tenths % 10)
-        },
-    )
-}
-
 /// `count` of `plural` as a person reads it (`1 document`, `3 documents`).
 #[must_use]
 pub fn counted(count: usize, plural: &str) -> String {

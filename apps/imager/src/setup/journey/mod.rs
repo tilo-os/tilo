@@ -70,7 +70,7 @@ use super::strings::{t, t_args};
 use crate::layout;
 use crate::resource::Imager;
 use model::{Destination, Journey, Page};
-use tilo_ui_base::format::{Units, sized};
+use tilo_ui_base::format::{Formats, Units, sized};
 
 #[derive(Clone, Debug, PartialEq, Eq, Effect)]
 #[effect(operation = "imager.installer-preview")]
@@ -599,12 +599,12 @@ impl InstallerPreview {
             available_bytes,
         })) = &self.storage.plan
         {
+            let format = Formats::current();
+            let needed = format.sized_up(*needed_bytes, Units::Binary);
+            let available = format.sized_down(*available_bytes, Units::Binary);
             content = content.push(Box::new(Text::new(&t_args(
                 "installer-preview-storage-shortfall",
-                &[
-                    ("needed", sized(*needed_bytes, Units::Binary).into()),
-                    ("available", sized(*available_bytes, Units::Binary).into()),
-                ],
+                &[("needed", needed.into()), ("available", available.into())],
             ))));
         } else {
             content = content.push(Box::new(Text::new(&t(

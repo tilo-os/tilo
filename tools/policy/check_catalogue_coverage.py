@@ -15,6 +15,14 @@ one window reads in two languages at once, and a translation that adds a word
 its source has no original for, which reads in a translation inside a window
 speaking the source language.
 
+A message that shows a size or a rate names its variables exactly as its source
+text does: `{ $size }` is a value the code passes, and a translation that words
+the same sentence around `{ $mib }` reads a variable nothing fills, so the person
+sees no size where the sentence promised one. Dropping the variable loses it the
+same way. A crate commits its source text beside each translation, so only the
+messages a change rewrites are judged there; a package's source catalogue is the
+compiler's, so a change judges them all.
+
 A tilolang package that still commits `locales/en-US.ftl` is drift too: its
 words are its sources', and a second copy is one that can go stale.
 
@@ -91,6 +99,15 @@ TAGLINE = re.compile(r"^d-[A-Za-z0-9_-]+-tagline$")
 # A selector's variant line (`[one] …`, `*[other] …`), indented under the message.
 VARIANT = re.compile(r"\s*\*?\[")
 
+# A message's variable that reads a size or a rate: `{ $size }`, `{ $size_of }`, `{ $rate }`, the
+# numbered second one (`{ $size2 }`), and the units a limit is set in (`{ $mib }`).
+QUANTITY_VARIABLE = re.compile(r"^(?:size|size_of|rate|mib)\d*$")
+
+
+def quantity_message(said: set[str], names: set[str]) -> bool:
+    """Whether a message interpolates a size or a rate, on either side of the translation."""
+    return any(QUANTITY_VARIABLE.match(name) for name in said | names)
+
 
 def locale_native(key: str) -> bool:
     """Whether `key` is one a language words for itself: a package's tagline."""
@@ -120,6 +137,20 @@ def keys_in(text: str) -> dict[str, int]:
 def keys_of(catalogue: Path) -> dict[str, int]:
     """The message and attribute keys `catalogue` defines, each by its line."""
     return keys_in(catalogue.read_text())
+
+
+def values_in(text: str) -> dict[str, tuple[int, str]]:
+    """The message and attribute keys `text` defines, each by its line and its whole value."""
+    return {message.key: (message.line, message.value) for message in messages(text)}
+
+
+# A variable a message interpolates (`{ $size }`, `{ $count ->`).
+VARIABLE = re.compile(r"\$([A-Za-z][A-Za-z0-9_-]*)")
+
+
+def placeholders(value: str) -> set[str]:
+    """The variables a message interpolates, as its placeables name them."""
+    return set(VARIABLE.findall(value))
 
 
 def faults(text: str) -> list[tuple[int, str]]:
@@ -187,17 +218,20 @@ def unparseable(root: Path) -> list[tuple[Path, int, str]]:
             for line, what in faults(catalogue.read_text())]
 
 
-def source_of(root: Path, unit: str, locales: dict[str, Path]) -> tuple[Path, dict[str, int]]:
-    """The unit's source catalogue and its keys: the file a crate commits, or the words the compiler
-    writes from a package's sources."""
+def source_of(
+    root: Path, unit: str, locales: dict[str, Path]
+) -> tuple[Path, dict[str, int], dict[str, tuple[int, str]]]:
+    """The unit's source catalogue, its keys and its values: the file a crate commits, or the words
+    the compiler writes from a package's sources."""
     directory = root / unit
     if is_package(directory):
-        return directory / PACKAGE_SOURCE, keys_in(
-            derived_catalogue.catalogue(directory, TILOLANG, root=ROOT))
+        text = derived_catalogue.catalogue(directory, TILOLANG, root=ROOT)
+        return directory / PACKAGE_SOURCE, keys_in(text), values_in(text)
     path = locales.get(SOURCE_LOCALE)
     if path is None:
-        return root / unit, {}
-    return path, keys_of(path)
+        return root / unit, {}, {}
+    text = path.read_text()
+    return path, keys_in(text), values_in(text)
 
 
 def duplicated(root: Path) -> list[tuple[Path, str, int, int]]:
@@ -232,11 +266,11 @@ def committed_source(root: Path) -> list[Path]:
 
 def _sources_for_units(
     root: Path, units: dict[str, dict[str, Path]]
-) -> dict[str, tuple[Path, dict[str, int]]]:
+) -> dict[str, tuple[Path, dict[str, int], dict[str, tuple[int, str]]]]:
     """Resolve every unit's source catalogue, running `tilolang catalogue` in parallel for packages."""
     from concurrent.futures import ThreadPoolExecutor
 
-    resolved: dict[str, tuple[Path, dict[str, int]]] = {}
+    resolved: dict[str, tuple[Path, dict[str, int], dict[str, tuple[int, str]]]] = {}
     packages: list[str] = []
     for unit, locales in sorted(units.items()):
         directory = root / unit
@@ -244,18 +278,21 @@ def _sources_for_units(
             packages.append(unit)
         else:
             path = locales.get(SOURCE_LOCALE)
-            resolved[unit] = (root / unit, {}) if path is None else (path, keys_of(path))
+            resolved[unit] = (
+                (root / unit, {}, {}) if path is None
+                else (path, keys_of(path), values_in(path.read_text()))
+            )
     if packages:
         tilolang = derived_catalogue.binary(TILOLANG, root=ROOT)
 
-        def read_pkg(unit: str) -> tuple[str, tuple[Path, dict[str, int]]]:
+        def read_pkg(unit: str) -> tuple[
+            str, tuple[Path, dict[str, int], dict[str, tuple[int, str]]]
+        ]:
             directory = root / unit
+            text = derived_catalogue.catalogue(directory, tilolang, root=ROOT)
             return (
                 unit,
-                (
-                    directory / PACKAGE_SOURCE,
-                    keys_in(derived_catalogue.catalogue(directory, tilolang, root=ROOT)),
-                ),
+                (directory / PACKAGE_SOURCE, keys_in(text), values_in(text)),
             )
 
         workers = min(len(packages), max(1, os.cpu_count() or 4))
@@ -269,7 +306,7 @@ def untranslated(
     root: Path,
     *,
     _units: dict[str, dict[str, Path]] | None = None,
-    _sources: dict[str, tuple[Path, dict[str, int]]] | None = None,
+    _sources: dict[str, tuple[Path, dict[str, int], dict[str, tuple[int, str]]]] | None = None,
 ) -> list[tuple[str, str, Path, str, int]]:
     """Per (unit, locale, catalogue, key, source line), the keys a translation lacks."""
     if _units is None:
@@ -279,7 +316,7 @@ def untranslated(
     sources = _sources if _sources is not None else _sources_for_units(root, _units)
     missing = []
     for unit, locales in sorted(_units.items()):
-        where, source = sources[unit]
+        where, source, _values = sources[unit]
         if not source:
             continue
         translated = sorted(
@@ -296,7 +333,7 @@ def unnamed(
     root: Path,
     *,
     _units: dict[str, dict[str, Path]] | None = None,
-    _sources: dict[str, tuple[Path, dict[str, int]]] | None = None,
+    _sources: dict[str, tuple[Path, dict[str, int], dict[str, tuple[int, str]]]] | None = None,
 ) -> list[tuple[str, str, Path, str, int]]:
     """Per (unit, locale, catalogue, key, line), the keys a translation adds."""
     if _units is None:
@@ -306,7 +343,7 @@ def unnamed(
     sources = _sources if _sources is not None else _sources_for_units(root, _units)
     extra = []
     for unit, locales in sorted(_units.items()):
-        _, source = sources[unit]
+        _, source, _values = sources[unit]
         if not source:
             continue
         for locale, path in sorted(locales.items()):
@@ -317,6 +354,51 @@ def unnamed(
                 if key not in source and key not in allowed and not locale_native(key):
                     extra.append((unit, locale, path, key, line))
     return extra
+
+
+def mismatched(
+    root: Path,
+    *,
+    _units: dict[str, dict[str, Path]] | None = None,
+    _sources: dict[str, tuple[Path, dict[str, int], dict[str, tuple[int, str]]]] | None = None,
+) -> list[tuple[str, str, Path, str, int, set[str], set[str]]]:
+    """Per (unit, locale, catalogue, key, line, source variables, its variables), the keys whose
+    translation interpolates other variables than its source text does.
+
+    A message that interpolates a size or a rate names exactly the variables its source message
+    names: a package's source catalogue writes them from its sources, and a crate's `en-US.ftl` is
+    the text the code fills. A translation that words the sentence around another name
+    (`{ $mib }` where the source names `{ $size }`) is read as a variable nothing fills, so the
+    person sees no size where the sentence promised one; one that drops the variable loses it the
+    same way. Other messages may word a sentence without a variable (`Nichts ausgewählt` for
+    `No { $kind } selected`)."""
+    if _units is None:
+        _units = {}
+        for catalogue in catalogues(root):
+            _units.setdefault(unit_of(root, catalogue), {})[catalogue.stem] = catalogue
+    sources = _sources if _sources is not None else _sources_for_units(root, _units)
+    found = []
+    for unit, locales in sorted(_units.items()):
+        _, source, source_values = sources[unit]
+        if not source:
+            continue
+        for locale, path in sorted(locales.items()):
+            if locale == SOURCE_LOCALE:
+                continue
+            translated = sorted(values_in(path.read_text()).items(), key=lambda item: item[1][0])
+            for key, (line, value) in translated:
+                named = source_values.get(key)
+                if named is None:
+                    continue
+                said, names = placeholders(named[1]), placeholders(value)
+                if quantity_message(said, names) and names != said:
+                    found.append((unit, locale, path, key, line, said, names))
+    return found
+
+
+def variables(names: set[str]) -> str:
+    """The variables a message names, as the person's message prints them (`{ $size }`)."""
+    return ", ".join("{" + f" ${name} " + "}" for name in sorted(names)) or "none"
 
 
 def stale_registries(root: Path) -> list[tuple[str, Path, str, str]]:
@@ -400,8 +482,8 @@ def tree_catalogues(root: Path, revision: str, units: list[Path]) -> list[Path]:
     )
 
 
-def package_at(root: Path, unit: Path, revision: str) -> dict[str, int]:
-    """The keys of the source catalogue `unit`'s sources write at `revision`, through the compiler."""
+def package_at(root: Path, unit: Path, revision: str) -> dict[str, tuple[int, str]]:
+    """The keys and values of the source catalogue `unit`'s sources write at `revision`."""
     listing = git(root, "ls-tree", "-r", "--name-only", "-z", revision, "--",
                   unit.as_posix()).split(b"\0")
     relatives = [Path(os.fsdecode(name)) for name in listing if name]
@@ -416,7 +498,7 @@ def package_at(root: Path, unit: Path, revision: str) -> dict[str, int]:
             path = held / relative.name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(texts.get(relative, ""))
-        return keys_in(
+        return values_in(
             derived_catalogue.catalogue(root / unit, TILOLANG, sources=held, root=ROOT))
 
 
@@ -457,6 +539,8 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
         files = [catalogue for catalogue in catalogues if catalogue.parents[1] == unit]
         now = {catalogue.stem: keys_in(after.get(catalogue, "")) for catalogue in files}
         was = {catalogue.stem: keys_in(before.get(catalogue, "")) for catalogue in files}
+        now_values = {catalogue.stem: values_in(after.get(catalogue, "")) for catalogue in files}
+        was_values = {catalogue.stem: values_in(before.get(catalogue, "")) for catalogue in files}
         if is_package(root / unit):
             if leave_packages or (head is None and TILOLANG is None):
                 # A package's source catalogue is not a file: it is the compiler's, and the
@@ -468,10 +552,14 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
                       "are judged by `t test policy/catalogue-coverage`", file=sys.stderr)
                 continue
             if head is None:
-                now[SOURCE_LOCALE] = keys_in(
-                    derived_catalogue.catalogue(root / unit, TILOLANG, root=ROOT))
+                written = derived_catalogue.catalogue(root / unit, TILOLANG, root=ROOT)
+                now[SOURCE_LOCALE] = keys_in(written)
+                now_values[SOURCE_LOCALE] = values_in(written)
             else:
-                now[SOURCE_LOCALE] = package_at(root, unit, head)
+                now_values[SOURCE_LOCALE] = package_at(root, unit, head)
+                now[SOURCE_LOCALE] = {
+                    key: line for key, (line, _value) in now_values[SOURCE_LOCALE].items()
+                }
             # The change's before-side is not compiled: there is only this tree's compiler, and
             # a base whose source reads a name this tree's schema has since changed (a wire field
             # another kind took, say) would be read as an error that never was. The side the
@@ -500,6 +588,30 @@ def drift_in(root: Path, touched: list[Path], units: list[Path], catalogues: lis
                     continue
                 if key not in source and key not in allowed and not locale_native(key):
                     problems.append(f"{name}:{line}: {key} has no {SOURCE_LOCALE} text")
+        source_values = now_values.get(SOURCE_LOCALE, {})
+        if not source_values:
+            continue
+        package = is_package(root / unit)
+        for locale, values in sorted(now_values.items()):
+            if locale == SOURCE_LOCALE:
+                continue
+            name = f"{unit.as_posix()}/locales/{locale}.ftl"
+            was_locale = was_values.get(locale, {})
+            for key, (line, value) in sorted(values.items(), key=lambda item: item[1][0]):
+                named = source_values.get(key)
+                if named is None:
+                    continue
+                # A crate's catalogue commits its source text beside it, so only the messages the
+                # change rewrites are judged (an older drift is CI's); a package's words are the
+                # compiler's, and the change judges them whole.
+                if not package and was_locale.get(key, (0, ""))[1] == value:
+                    continue
+                said, names = placeholders(named[1]), placeholders(value)
+                if quantity_message(said, names) and names != said:
+                    problems.append(
+                        f"{name}:{line}: {key} names {variables(names)}, its {SOURCE_LOCALE} "
+                        f"text names {variables(said)} (a size or a rate names its variables "
+                        "exactly)")
     return problems
 
 
@@ -644,6 +756,7 @@ def main(argv: list[str]) -> int:
         sources = _sources_for_units(ROOT, units)
         missing = untranslated(ROOT, _units=units, _sources=sources)
         extra = unnamed(ROOT, _units=units, _sources=sources)
+        misplaced = mismatched(ROOT, _units=units, _sources=sources)
     except Unread as error:
         print(refused(error), file=sys.stderr)
         return 1
@@ -664,6 +777,13 @@ def main(argv: list[str]) -> int:
             print(unit, locale, key)
         else:
             print(f"{named(ROOT, where)}:{line}: {key} has no {SOURCE_LOCALE} text")
+    for unit, locale, where, key, line, said, names in misplaced:
+        if listing:
+            print(unit, locale, key)
+        else:
+            print(f"{named(ROOT, where)}:{line}: {key} names {variables(names)}, its "
+                  f"{SOURCE_LOCALE} text names {variables(said)} (a size or a rate names its "
+                  "variables exactly)")
     for catalogue, line, what in broken:
         print(f"{named(ROOT, catalogue)}:{line}: {what}", file=sys.stderr)
     for catalogue, key, first, line in twice:
@@ -697,8 +817,13 @@ def main(argv: list[str]) -> int:
         print(f"{len(missing) + len(extra)} keys are untranslated or unnamed; a catalogue is "
               "translated whole or it reads in two languages at once", file=sys.stderr)
         return 1
-    print("catalogue coverage OK (every translation says every word of its source, no more, "
-          "and every generated registry registers its catalogs)", file=sys.stderr)
+    if misplaced:
+        print(f"{len(misplaced)} size or rate message(s) name other variables than their source "
+              "text; a variable nothing fills reads as no size at all", file=sys.stderr)
+        return 1
+    print("catalogue coverage OK (every translation says every word of its source, names the "
+          "same variables, and every generated registry registers its catalogs)",
+          file=sys.stderr)
     return 0
 
 

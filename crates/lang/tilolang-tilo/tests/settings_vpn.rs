@@ -276,20 +276,26 @@ fn the_activity_view_shows_traffic_and_the_last_handshake() {
     view.fire_answering(&host, &me(), &activity, "press")
         .expect("Activity is shown");
     view.poll_patches().expect("the view draws");
-    let shown = texts(&view);
-    for words in [
-        "Received",
-        "6.7 MB/s · 6.7 MB",
-        "Sent",
-        "1.2 kB/s · 2.5 MB",
-        "Last handshake",
-        "just now",
-    ] {
-        assert!(
-            shown.iter().any(|text| text == words),
-            "{words} shows in Activity: {shown:?}"
-        );
-    }
+    let rows: Vec<(String, String)> = crate::common::of_kind(view.tree(), "ui.Property")
+        .into_iter()
+        .map(|node| {
+            (
+                crate::common::text_prop(node, "label"),
+                crate::common::text_prop(node, "value"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Received".to_owned(), "6.7 MB".to_owned()),
+            ("Received speed".to_owned(), "6.7 MB/s".to_owned()),
+            ("Sent".to_owned(), "2.5 MB".to_owned()),
+            ("Sent speed".to_owned(), "1.2 kB/s".to_owned()),
+            ("Last handshake".to_owned(), "just now".to_owned()),
+        ],
+        "each connected tunnel states its total and its speed once, in order"
+    );
 }
 
 /// Tor routing is this device's own action, and the profile's preference is its own edit.

@@ -2162,7 +2162,7 @@ fn how_fetched_files_are_kept_is_tuned_and_one_file_freed() {
     assert_eq!(
         service.invoke(STORAGE, "set-cache-size", &below),
         Err(ApiError::InvalidArguments(
-            "Fetched files may take at least 1 GiB of this disk.".into()
+            "Fetched files need at least 1 GiB.".into()
         ))
     );
 

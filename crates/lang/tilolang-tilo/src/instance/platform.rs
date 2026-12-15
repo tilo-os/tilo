@@ -309,27 +309,16 @@ pub trait Platform {
             .format_hm(hour, minute, locale.format_words())
     }
 
-    /// A byte count as the person reads a size, in the units chosen: `999 B`, `38.4 MB`, or the
-    /// binary `1.2 GiB`. Written in the person's region formats and language, through the
-    /// toolkit's one size formatter. The source formats unless the platform knows the person's.
-    fn size(&self, bytes: u64, units: tilo_formats::Units) -> String {
+    /// A size, a size of a whole or a rate as the person reads it, in the units chosen: `999 B`,
+    /// `38.4 MB`, `2.2 MB of 3.6 MB`, `6.7 MB/s`. Written in the person's region formats and
+    /// language, through the toolkit's one formatter, so a rate and the size beside it read
+    /// alike. The source formats unless the platform knows the person's.
+    fn quantity(&self, quantity: tilo_formats::Quantity) -> String {
         let Some(locale) = self.locale() else {
-            return tilo_formats::sized_source(bytes, units);
+            return tilo_formats::quantity_source(quantity);
         };
-        tilo_formats::sized(bytes, units, locale.formats(), &locale.language())
-    }
-
-    /// Two byte counts of one thing as the person reads them: what has been done of what is to
-    /// do (`2.2 MB of 3.6 MB`, `1,2 GiB von 16 GiB`), joined in their language's words, in the
-    /// units chosen. The source formats and words unless the platform knows the person's.
-    fn size_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
-        let Some(locale) = self.locale() else {
-            return tilo_formats::sized_of_source(part, whole, units);
-        };
-        tilo_formats::sized_of(
-            part,
-            whole,
-            units,
+        tilo_formats::quantity(
+            quantity,
             locale.formats(),
             &locale.language(),
             locale.format_words(),

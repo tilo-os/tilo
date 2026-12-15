@@ -264,9 +264,9 @@ fn support_progress(support: device.WindowsPrograms) -> Text {
     if let step = support.step {
         if let done = step.bytes_done {
             if let total = step.bytes_total {
-                std.say("{step.label}: {std.size_of(done, total, false)}")
+                std.say("{step.label}: {std.size_of(done, total, .si)}")
             } else {
-                std.say("{step.label}: {std.size(done, false)}")
+                std.say("{step.label}: {std.size(done, .si)}")
             }
         } else {
             std.say("{step.label} (step {step.number} of {step.count})")
@@ -277,7 +277,7 @@ fn support_progress(support: device.WindowsPrograms) -> Text {
 /// What installing Windows support asks of the person: what it is and how large the download is.
 fn support_offer(support: device.WindowsPrograms) -> Text {
     if let size = support.size {
-        std.say("{support.summary} It is a download of about {std.size(size, false)}.")
+        std.say("{support.summary} It is a download of about {std.size(size, .si)}.")
     } else { support.summary }
 }
 

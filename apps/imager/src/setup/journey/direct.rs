@@ -1,7 +1,7 @@
 //! The direct route: Full Tilo installed beside the system the person is using.
 use super::native::NativeSetup;
 use super::{Destination, InstallerPreview, Page};
-use tilo_ui_base::format::{Units, sized};
+use tilo_ui_base::format::{Formats, Units, sized};
 
 /// The size picker and final review describe the same planned disk change.
 pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
@@ -104,12 +104,12 @@ impl InstallerPreview {
                     available_bytes,
                 } = error
                 {
+                    let format = Formats::current();
+                    let needed = format.sized_up(needed_bytes, Units::Binary);
+                    let available = format.sized_down(available_bytes, Units::Binary);
                     return Some(crate::setup::strings::t_args(
                         "installer-review-storage-shortfall",
-                        &[
-                            ("needed", sized(needed_bytes, Units::Binary).into()),
-                            ("available", sized(available_bytes, Units::Binary).into()),
-                        ],
+                        &[("needed", needed.into()), ("available", available.into())],
                     ));
                 }
                 "installer-review-storage-pending"

@@ -653,7 +653,7 @@ action save(d: Document) uses files (
                 .ok(saved) => {
                     rebased(d, saved.address, saved.length)
                     if let desk = d.desks.first() {
-                        say(desk, "Saved {std.size(saved.length, false)}", "success")
+                        say(desk, "Saved {std.size(saved.length, .si)}", "success")
                     }
                 }
                 .err(why) => {
@@ -1360,7 +1360,7 @@ view library(lib: Library) {
                                     title: doc.name,
                                     secondary: if doc.edited > 0 {
                                         "{doc.edited} changed"
-                                    } else { std.size(doc.length, false) },
+                                    } else { std.size(doc.length, .si) },
                                     icon: .file_code,
                                     value: if doc.path == "" { "Not on disk" } else { "On disk" },
                                 ) {

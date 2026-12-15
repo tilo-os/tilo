@@ -18733,6 +18733,7 @@ dependencies = [
  "tilo-cloud-source-gdrive",
  "tilo-collab-types",
  "tilo-files",
+ "tilo-formats",
  "tilo-fs",
  "tilo-lock",
  "tilo-net",

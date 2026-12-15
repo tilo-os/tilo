@@ -278,10 +278,6 @@ impl ProgressView {
         }
     }
 
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "a transfer rate shown to a person keeps a fraction of a byte per second"
-    )]
     pub fn line(&mut self, json: &str, now: Instant) -> Option<String> {
         let event: Value = serde_json::from_str(json.trim()).ok()?;
         let number = |key: &str| event.get(key).and_then(Value::as_u64).unwrap_or(0);
@@ -370,7 +366,12 @@ impl ProgressView {
             let _ = write!(
                 line,
                 ", {}",
-                tilo_formats::rate(speed as f64, tilo_formats::RegionFormats::default(), "en")
+                tilo_formats::rate(
+                    speed as f64,
+                    tilo_formats::Units::Decimal,
+                    tilo_formats::RegionFormats::default(),
+                    "en"
+                )
             );
         }
         line

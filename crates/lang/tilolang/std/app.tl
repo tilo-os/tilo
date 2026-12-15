@@ -2178,7 +2178,7 @@ template view file_picker(
                                 ui.ListRow(
                                     title: e.name,
                                     icon: if e.folder { .folder } else { .file },
-                                    meta: if e.folder { "Folder" } else { size(e.size, false) },
+                                    meta: if e.folder { "Folder" } else { size(e.size, .si) },
                                 ) {
                                     on activate: if e.folder {
                                         set(at_recent, false).then(set(chosen, [])).then(go(e.path))
@@ -2360,25 +2360,37 @@ fn picker_place_icon(path: Text, home: Text) -> Text {
     } else if name == "Videos" { "video" } else if name == "Desktop" { "monitor" } else { "folder" }
 }
 
-/// A byte count as the person reads a size: `999 B`, `38.4 MB`, or in the binary units
-/// `binary` asks for (`1.2 GiB`); the SI units disks are sold by otherwise.
-fn size(bytes: Int, binary: Bool) -> Text {
-    std.size_text(bytes, if binary { 1 } else { 0 })
+enum ByteUnits {
+    si
+    bin
+    /// A limit set and spoken in mebibytes, never rescaled upward (`25 MiB`, `1.5 MiB`).
+    mib
 }
 
-/// A size in bytes as a limit set in mebibytes reads it: `25 MiB`, `1.5 MiB`, and `1.024 MiB`
-/// where the person groups thousands. What a host keeps is set and spoken in mebibytes, so a
-/// limit, the field that edits it and a refusal past it read in the same unit, and a tenth reads
-/// the person's way (`1,5 MiB`).
-fn mib(bytes: Int) -> Text {
-    std.size_text(bytes, 2)
+/// The units an import reads a byte count in: 0 the SI units disks are sold by, 1 the binary
+/// units memory is kept in, 2 mebibytes never rescaled.
+fn byte_units(units: ByteUnits) -> Int {
+    if units == .si { 0 } else if units == .bin { 1 } else { 2 }
 }
 
-/// Two sizes of one thing as the person reads them: what has been done of what is to do, a
-/// container's memory of its limit (`2.2 MB of 3.6 MB`, `1,2 GiB von 16 GiB`), in the binary
-/// units `binary` asks for. The joining words follow the reader's language.
-fn size_of(part: Int, whole: Int, binary: Bool) -> Text {
-    std.size_of_text(part, whole, if binary { 1 } else { 0 })
+/// A byte count as the person reads it, rounded down so what a person has never reads as more
+/// than it is: `999 B`, `999.9 kB`, `38.4 MB`, `1.2 GiB` in binary units, or a limit in
+/// mebibytes never rescaled (`25 MiB`).
+fn size(bytes: Int, units: ByteUnits) -> Text {
+    std.quantity_text(0, bytes, 0, byte_units(units), 0.0)
+}
+
+/// A transfer rate as the person reads it: `512 B/s`, `6.7 MB/s`, in the units and number style
+/// a size reads.
+fn rate(bytes_per_sec: Float, units: ByteUnits) -> Text {
+    std.quantity_text(2, 0, 0, byte_units(units), bytes_per_sec)
+}
+
+/// Two sizes of one thing as the person reads them, each rounded down: what has been done of what
+/// is to do, a container's memory of its limit (`2.2 MB of 3.6 MB`), in the units `units` asks
+/// for.
+fn size_of(part: Int, whole: Int, units: ByteUnits) -> Text {
+    std.quantity_text(1, part, whole, byte_units(units), 0.0)
 }
 
 /// Reads a JSON document's own shape.

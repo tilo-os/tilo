@@ -21,6 +21,9 @@ SOURCE = """a = Title
 
 b = Settings
 """
+SIZED = """backup = { $size } kept
+"""
+
 SELECTED = """frames = { $count ->
     [one] 1 frame
    *[other] { $count } frames
@@ -52,6 +55,12 @@ def missing(files: dict[str, str]) -> list[tuple[str, str, str]]:
     with tree(files) as root:
         return [(unit, locale, key)
                 for unit, locale, _, key, _ in coverage.untranslated(Path(root))]
+
+
+def misplaced(files: dict[str, str]) -> list[tuple[str, str, str]]:
+    with tree(files) as root:
+        return [(unit, locale, key)
+                for unit, locale, _, key, _, _, _ in coverage.mismatched(Path(root))]
 
 
 def twice(files: dict[str, str]) -> list[tuple[str, str, int, int]]:
@@ -115,6 +124,42 @@ class CatalogueCoverageTests(unittest.TestCase):
             "app/locales/en-US.ftl": SOURCE,
             "app/locales/de-DE.ftl": "a = Titel\n    .doc = Was es ist.\n\nb = Einstellungen\n",
         }), [])
+
+    def test_a_translation_that_renames_a_variable_is_reported(self):
+        found = misplaced({
+            "app/locales/en-US.ftl": SIZED,
+            "app/locales/de-DE.ftl": "backup = { $mib } behalten\n",
+        })
+        self.assertEqual(found, [("app", "de-DE", "backup")])
+
+    def test_a_translation_naming_the_same_variable_passes(self):
+        self.assertEqual(misplaced({
+            "app/locales/en-US.ftl": SIZED,
+            "app/locales/de-DE.ftl": "backup = { $size } behalten\n",
+        }), [])
+
+    def test_a_size_message_that_drops_its_size_is_reported(self):
+        found = misplaced({
+            "app/locales/en-US.ftl": SIZED,
+            "app/locales/de-DE.ftl": "backup = behalten\n",
+        })
+        self.assertEqual(found, [("app", "de-DE", "backup")])
+
+    def test_a_message_that_shows_no_size_may_word_its_own_variables(self):
+        self.assertEqual(misplaced({
+            "app/locales/en-US.ftl": "wins = { $value } wins\n",
+            "app/locales/de-DE.ftl": "wins = { $name } gewinnt\n",
+        }), [])
+
+    def test_the_whole_tree_fails_and_names_the_variable(self):
+        code, out, err = run({
+            "app/locales/en-US.ftl": SIZED,
+            "app/locales/de-DE.ftl": "backup = { $mib } behalten\n",
+        })
+        self.assertEqual(code, 1, err)
+        self.assertIn(
+            "backup names { $mib }, its en-US text names { $size }", out)
+        self.assertIn("size or rate message(s) name other variables", err)
 
     def test_a_tagline_a_language_words_for_itself_is_not_drift(self):
         code, out, err = run({
@@ -402,6 +447,23 @@ class StagedCatalogueCoverageTests(unittest.TestCase):
         self.commit({"app/locales/en-US.ftl": SOURCE,
                      "app/locales/de-DE.ftl": SOURCE})
         self.stage({"app/locales/de-DE.ftl": SOURCE + "\nd-test-app-tagline = Ein Satz\n"})
+        self.assertEqual(coverage.staged_drift(self.root), [])
+
+    def test_a_staged_translation_that_renames_a_variable_is_refused(self):
+        self.commit({"app/locales/en-US.ftl": SIZED,
+                     "app/locales/de-DE.ftl": "backup = { $size } behalten\n"})
+        self.stage({"app/locales/de-DE.ftl": "backup = { $mib } behalten\n"})
+        self.assertEqual(coverage.staged_drift(self.root), [
+            "app/locales/de-DE.ftl:1: backup names { $mib }, its en-US text names { $size } "
+            "(a size or a rate names its variables exactly)",
+        ])
+
+    def test_a_staged_crate_change_judges_only_the_messages_it_rewrites(self):
+        # `stale` already renamed the variable before this commit; rewriting another message
+        # leaves it to the whole-tree check rather than refusing an unrelated edit.
+        self.commit({"app/locales/en-US.ftl": SIZED + "\nkept = Kept\n",
+                     "app/locales/de-DE.ftl": "backup = { $mib } behalten\n\nkept = Behalten\n"})
+        self.stage({"app/locales/de-DE.ftl": "backup = { $mib } behalten\n\nkept = Aufbewahrt\n"})
         self.assertEqual(coverage.staged_drift(self.root), [])
 
     def test_a_key_a_staged_catalogue_defines_twice_is_refused(self):

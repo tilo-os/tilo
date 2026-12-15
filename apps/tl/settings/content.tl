@@ -97,7 +97,7 @@ view content_pane() {
 
 /// The limit `bytes` names as a person reads it: a size, or none at all.
 fn limit_text(bytes: Int) -> Text {
-    if bytes == 0 { "No limit" } else { std.mib(bytes) }
+    if bytes == 0 { "No limit" } else { std.size(bytes, .mib) }
 }
 
 /// `mib` whole mebibytes as bytes, which is what the workspace's limits are set in.

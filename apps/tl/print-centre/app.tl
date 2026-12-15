@@ -1070,7 +1070,7 @@ view job_row(job: device.PrintJob, printers: device.Printers, cancel: State<Text
             "{job.destination} - {reason}"
         } else { "{job.destination} - {job.owner}" },
         value: job_words(job.state),
-        meta: std.size(job.size_bytes, false),
+        meta: std.size(job.size_bytes, .si),
         meta_tone: if job.state == .failed {
             .danger
         } else if job.state == .printing { .info } else { .neutral },

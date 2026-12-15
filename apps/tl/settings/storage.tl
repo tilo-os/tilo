@@ -9,13 +9,13 @@ view storage_pane() {
                 disk_shapes(disk),
                 meaning: .progress,
                 value: .some(used.to_float() / disk.total_bytes.max(1).to_float()),
-                label: .some("{std.size_of(used, disk.total_bytes, false)} used"),
+                label: .some("{std.size_of(used, disk.total_bytes, .si)} used"),
                 height: .some(28.0),
             )
             ui.PropertyList {
-                ui.Property("Used", std.size(used, false))
-                ui.Property("Free", std.size(disk.free_bytes, false))
-                ui.Property("Total", std.size(disk.total_bytes, false))
+                ui.Property("Used", std.size(used, .si))
+                ui.Property("Free", std.size(disk.free_bytes, .si))
+                ui.Property("Total", std.size(disk.total_bytes, .si))
             }
         } else {
             ui.Text(
@@ -46,7 +46,7 @@ view storage_pane() {
                     row(gap: .tight, align: .center, wrap: true) {
                         if held.only_here_bytes > 0 {
                             ui.Badge(
-                                "{std.size(held.only_here_bytes, false)} only here",
+                                "{std.size(held.only_here_bytes, .si)} only here",
                                 tone: .warning,
                             )
                         }
@@ -60,7 +60,7 @@ view storage_pane() {
                         ) {
                             if held.cache_bytes > 0 {
                                 ui.MenuItem(
-                                    "Free {std.size(held.cache_bytes, false)}",
+                                    "Free {std.size(held.cache_bytes, .si)}",
                                     icon: .trash,
                                     destructive: true,
                                 ) {
@@ -107,7 +107,7 @@ view storage_pane() {
                     }
                     for bytes in cache_bytes() {
                         ui.MenuItem(
-                            std.size(bytes, false),
+                            std.size(bytes, .si),
                             checked: policy.budget_bytes == .some(bytes),
                         ) {
                             on choose: device.set_cache_size(device.storage, bytes: .some(bytes))
@@ -126,12 +126,12 @@ view storage_pane() {
         if not storage.reclaimable.is_empty() {
             ui.ListRow(
                 "Free fetched files",
-                secondary: "{std.size(storage.reclaimable_bytes, false)} in {storage.reclaimable.len()} files can be freed; they download again when opened",
+                secondary: "{std.size(storage.reclaimable_bytes, .si)} in {storage.reclaimable.len()} files can be freed; they download again when opened",
                 icon: .trash,
             ) {
                 trailing: {
                     ui.Button(
-                        "Free {std.size(storage.reclaimable_bytes, false)}",
+                        "Free {std.size(storage.reclaimable_bytes, .si)}",
                         role: .destructive,
                         size: .small,
                     ) {
@@ -142,7 +142,7 @@ view storage_pane() {
             for file in storage.reclaimable {
                 ui.ListRow(
                     file.path,
-                    secondary: "{file.workspace} - {std.size(file.bytes, false)}",
+                    secondary: "{file.workspace} - {std.size(file.bytes, .si)}",
                     icon: .file,
                 ) {
                     trailing: {
@@ -185,7 +185,7 @@ view storage_pane() {
         for kind in storage.categories {
             ui.ListRow(
                 kind.category,
-                secondary: "{std.size(kind.bytes, false)} in {kind.files} files",
+                secondary: "{std.size(kind.bytes, .si)} in {kind.files} files",
                 icon: .database,
             )
         }
@@ -194,7 +194,7 @@ view storage_pane() {
         ui.ListRow(
             "Apps' cache",
             secondary: if storage.cache_bytes > 0 {
-                "{std.size(storage.cache_bytes, false)} can be freed; apps download it again when needed"
+                "{std.size(storage.cache_bytes, .si)} can be freed; apps download it again when needed"
             } else { "Nothing to free" },
             icon: .trash,
         ) {
@@ -208,7 +208,7 @@ view storage_pane() {
         if let cache = storage.app_cache {
             if not cache.items.is_empty() {
                 ui.Text(
-                    "Clearing gives back {std.size(cache.total_bytes, false)} from {cache.items.len()} apps.",
+                    "Clearing gives back {std.size(cache.total_bytes, .si)} from {cache.items.len()} apps.",
                     role: .caption,
                     secondary: true,
                 )
@@ -216,7 +216,7 @@ view storage_pane() {
             for item in cache.items.take(8) {
                 ui.ListRow(
                     item.app,
-                    secondary: "{std.size(item.bytes, false)} in {item.files} files",
+                    secondary: "{std.size(item.bytes, .si)} in {item.files} files",
                     icon: .database,
                 )
             }
@@ -229,7 +229,7 @@ view storage_pane() {
         for item in storage.largest {
             ui.ListRow(
                 item.owner,
-                secondary: "{item.category} - {std.size(item.bytes, false)}",
+                secondary: "{item.category} - {std.size(item.bytes, .si)}",
                 icon: .file,
             )
         }
@@ -277,23 +277,21 @@ fn held_words(held: device.WorkspaceHold) -> Text {
     let parts: List<Text> = []
     if held.pinned_bytes > 0 {
         parts = parts
-            + [std.say("Kept here, also on another device: {std.size(held.pinned_bytes, false)}")]
+            + [std.say("Kept here, also on another device: {std.size(held.pinned_bytes, .si)}")]
     }
     if held.replicated_bytes > 0 {
-        parts = parts
-            + [std.say("Also on another device: {std.size(held.replicated_bytes, false)}")]
+        parts = parts + [std.say("Also on another device: {std.size(held.replicated_bytes, .si)}")]
     }
     if held.only_here_bytes > 0 {
         parts = parts
             + [
                 std.say(
-                    "On no other device: {std.size(held.only_here_bytes, false)} in {held.only_here_files} files",
+                    "On no other device: {std.size(held.only_here_bytes, .si)} in {held.only_here_files} files",
                 ),
             ]
     }
     if held.cache_bytes > 0 {
-        parts = parts
-            + [std.say("Fetched files, safe to free: {std.size(held.cache_bytes, false)}")]
+        parts = parts + [std.say("Fetched files, safe to free: {std.size(held.cache_bytes, .si)}")]
     }
     if parts.is_empty() {
         std.say("Kept on {keepers(held)} - nothing of it is stored here.")
@@ -332,7 +330,7 @@ fn other_holds(other: device.PersonalDeviceView) -> Text {
             + held.only_here_bytes
             + held.cache_bytes
         if bytes > 0 {
-            parts = parts + [std.say("{held.workspace}: {std.size(bytes, false)}")]
+            parts = parts + [std.say("{held.workspace}: {std.size(bytes, .si)}")]
         }
     }
     if parts.is_empty() {
@@ -358,7 +356,7 @@ fn cache_bytes() -> List<Int> {
 /// The space fetched files may take, as the dropdown shows it: `10 GB` for a space it offers,
 /// "Automatic" for the daemon's own share of the disk, or the size in words for another budget.
 fn cache_size_label(budget: Option<Int>) -> Text {
-    if let bytes = budget { std.size(bytes, false) } else { "Automatic" }
+    if let bytes = budget { std.size(bytes, .si) } else { "Automatic" }
 }
 
 /// The disk as one bar: what it holds filled, what is free left open.
@@ -417,7 +415,7 @@ fn kind_shapes(categories: List<device.CategoryUsage>) -> List<ui.Shape> {
         (c, i) -> ui.Shape.text(
             x: 0.96,
             y: (ys.at(i) ?? 0.0) + 0.03,
-            text: std.size(c.bytes, false),
+            text: std.size(c.bytes, .si),
             role: .caption,
             ink: .muted,
             anchor: .end,
@@ -428,5 +426,5 @@ fn kind_shapes(categories: List<device.CategoryUsage>) -> List<ui.Shape> {
 
 /// What the bars show, as assistive technology hears it.
 fn kinds_label(categories: List<device.CategoryUsage>) -> Text {
-    categories.take(6).map(c -> "{c.category}: {std.size(c.bytes, false)}").join("; ")
+    categories.take(6).map(c -> "{c.category}: {std.size(c.bytes, .si)}").join("; ")
 }

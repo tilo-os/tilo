@@ -642,7 +642,9 @@ action import_markdown(nb: Notebook, file: File) -> Note (
         if let held = nb.notes.find(n -> n.source == file.url) {
             return held
         }
-        return nb.notes.insert(failed_note(file, "The Markdown is larger than {std.mib(1048576)}"))
+        return nb.notes.insert(
+            failed_note(file, "The Markdown is larger than {std.size(1048576, .mib)}"),
+        )
     }
     import_page(nb, file, "", "", "", "", "")
 }
@@ -1983,7 +1985,7 @@ fn refused_pictures(n: Note) -> List<Text> {
             said = [
                 said,
                 [
-                    "The host didn't keep {name}: it is more than the {std.mib(refusal.allowed)} this host keeps of one file.",
+                    "The host didn't keep {name}: it is more than the {std.size(refusal.allowed, .mib)} this host keeps of one file.",
                 ],
             ]
                 .flat_map(x -> x)

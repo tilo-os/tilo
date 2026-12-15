@@ -5609,9 +5609,9 @@ view download_gone(p: Page, d: Download) {
 fn download_secondary(now: DownloadJob, picked: Bool) -> Text {
     if now.state == "running" {
         if now.total > 0 {
-            std.say("{std.size_of(now.done, now.total, false)}")
+            std.say("{std.size_of(now.done, now.total, .si)}")
         } else {
-            std.say("{std.size(now.done, false)} downloaded")
+            std.say("{std.size(now.done, .si)} downloaded")
         }
     } else if now.state == "choosing" {
         std.say("Choose where to save the file")

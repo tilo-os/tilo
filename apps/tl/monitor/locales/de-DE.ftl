@@ -87,7 +87,6 @@ d-byhoiade = Fenster
     .w-end-process = Prozess beenden
     .w-kill-process = Prozess abbrechen
     .w-no-process-selected = Kein Prozess ausgewählt
-    .w-s = { $size }/s
     .w-options = Optionen
 
 d-prvlvs67 = Engine fehlt
@@ -127,8 +126,7 @@ d-fvsvp5iz = Ressourcenbereich
     .w-network-throughput = Netzwerkdurchsatz
     .w-received = Empfangen
     .w-sent = Gesendet
-    .w-s = { $size }/s
-    .w-s-in-s-out = { $size }/s ein, { $size2 }/s aus
+    .w-in-out = { $rate } ein, { $rate2 } aus
     .w-at = { $size_of } unter { $mount }
     .w-disk = Platte
     .w-disk-throughput = Plattendurchsatz

@@ -239,9 +239,12 @@ mod tests {
         assert_eq!(module.app.id, APP);
         for item in &module.items {
             assert!(
-                matches!(item, crate::ast::Item::View(_) | crate::ast::Item::Fn(_)),
-                "the library declares the window frames and the functions over them, and nothing \
-                 else: {item:?}"
+                matches!(
+                    item,
+                    crate::ast::Item::View(_) | crate::ast::Item::Fn(_) | crate::ast::Item::Enum(_)
+                ),
+                "the library declares the window frames, the functions over them, and the units \
+                 a size reads by: {item:?}"
             );
         }
         assert!(!super::templates().is_empty());

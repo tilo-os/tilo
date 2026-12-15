@@ -1643,11 +1643,11 @@ d-rvphsei2 = Quelltext kopieren
 
 d-al76i7if = Anhänge
     .w-replay = { $name } erneut abspielen
-    .w-the-host-didn-t-keep-it = Der Host behält { $name } nicht: Die Datei ist größer als die { $mib }, die er je Datei behält.
-    .w-the-host-didn-t-keep-this = Der Host behält { $name } nicht: Die Dateien dieser Person nehmen mehr als ihre { $mib } ein.
-    .w-the-host-didn-t-keep-this-2 = Der Host behält { $name } nicht: Diese Person hat in dieser Stunde mehr als { $mib } gepostet.
-    .w-the-host-didn-t-keep-the = Der Host behält { $name } nicht: Der Arbeitsbereich hält mehr als { $mib } auf ihm.
-    .w-the-host-didn-t-keep-it-2 = Der Host behält { $name } nicht: Sie ist mehr, als dieser Host behält ({ $mib }).
+    .w-the-host-didn-t-keep-it = Der Host behält { $name } nicht: Die Datei ist größer als die { $size }, die er je Datei behält.
+    .w-the-host-didn-t-keep-this = Der Host behält { $name } nicht: Die Dateien dieser Person nehmen mehr als ihre { $size } ein.
+    .w-the-host-didn-t-keep-this-2 = Der Host behält { $name } nicht: Diese Person hat in dieser Stunde mehr als { $size } gepostet.
+    .w-the-host-didn-t-keep-the = Der Host behält { $name } nicht: Der Arbeitsbereich hält mehr als { $size } auf ihm.
+    .w-the-host-didn-t-keep-it-2 = Der Host behält { $name } nicht: Sie ist mehr, als dieser Host behält ({ $size }).
     .w-the-host-s-person-can-raise = Die Person des Hosts kann sie in den Einstellungen des Servers erhöhen.
     .w-the-workspace-s-owners-can-raise = Die Eigentümer des Arbeitsbereichs können sie in den Einstellungen unter Inhaltsgrenzen erhöhen.
 

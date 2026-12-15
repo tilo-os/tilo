@@ -12,7 +12,7 @@ use crate::setup::desktop_flow::{DesktopFailureKind, DesktopFlowState};
 use crate::setup::internal_install_flow::{self as install_flow, HostCommand, RunState};
 use crate::setup::staging::helper::Action as HelperAction;
 use crate::setup::support_report_view::{self, Placement};
-use tilo_ui_base::format::{Units, sized};
+use tilo_ui_base::format::{Formats, Units, sized};
 use tilo_ui_base::i18n::ArgValue;
 
 /// A button of a setup page that presses `effect`, as every caller invokes it.
@@ -367,13 +367,15 @@ impl NativeSetup {
             Some(Err(crate::backend::plan::PlanError::InsufficientSpace {
                 needed_bytes,
                 available_bytes,
-            })) => t_args(
-                "imager-setup-internal-plan-error-space",
-                &[
-                    ("needed", bytes_text(needed_bytes)),
-                    ("available", bytes_text(available_bytes)),
-                ],
-            ),
+            })) => {
+                let format = Formats::current();
+                let needed = format.sized_up(needed_bytes, Units::Binary);
+                let available = format.sized_down(available_bytes, Units::Binary);
+                t_args(
+                    "imager-setup-internal-plan-error-space",
+                    &[("needed", needed.into()), ("available", available.into())],
+                )
+            }
             Some(Err(crate::backend::plan::PlanError::Unsupported(detail))) => t_args(
                 "imager-setup-internal-plan-error-other",
                 &[("detail", detail.into())],

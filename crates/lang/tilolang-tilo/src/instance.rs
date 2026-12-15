@@ -337,12 +337,8 @@ impl crate::runtime::ShownHost for PlatformShown {
         self.0.clock(hour, minute)
     }
 
-    fn size(&self, bytes: u64, units: tilo_formats::Units) -> String {
-        self.0.size(bytes, units)
-    }
-
-    fn size_of(&self, part: u64, whole: u64, units: tilo_formats::Units) -> String {
-        self.0.size_of(part, whole, units)
+    fn quantity(&self, quantity: tilolang_runtime::Quantity) -> String {
+        self.0.quantity(quantity)
     }
 }
 
@@ -3459,7 +3455,8 @@ impl Instance {
                 Err(Words::phrase("tilolang-ask-nobody"))
             }
             Err(error) => Err(Self::refusal(&error, &|bytes, units| {
-                self.platform.size(bytes, units)
+                self.platform
+                    .quantity(crate::runtime::Quantity::Size { bytes, units })
             })),
         }
     }
@@ -4148,7 +4145,7 @@ impl Instance {
             Ok(EditOutcome::NeedsApproval) => Err(Words::phrase("tilolang-ask-needs-approval")),
             Ok(EditOutcome::Denied) => Err(Words::phrase("tilolang-ask-denied")),
             Err(error) => Err(Self::refusal(&error, &|bytes, units| {
-                platform.size(bytes, units)
+                platform.quantity(crate::runtime::Quantity::Size { bytes, units })
             })),
         }
     }

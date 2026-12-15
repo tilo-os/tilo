@@ -13,6 +13,7 @@ use linux_vm::hosted::guest;
 use linux_vm::hosted::jail;
 use linux_vm::hosted::service::{Service, ServiceConfig};
 use linux_vm::hosted::vm::{Settings, system_clock};
+use tilo_formats::{Units, sized_source};
 
 pub const USAGE: &str = "\
 usage: tilo-linux-vm hosted <command>
@@ -565,7 +566,7 @@ fn ask(flags: &Flags, request: &Request) -> Result<ExitCode, String> {
                     ),
                     vm.snapshot_bytes.map_or_else(
                         || "-".to_string(),
-                        |bytes| format!("{} MB", bytes / 1_000_000)
+                        |bytes| sized_source(bytes, Units::Decimal)
                     ),
                 );
             }

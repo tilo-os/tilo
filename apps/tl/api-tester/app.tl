@@ -1121,22 +1121,22 @@ fn two_digits(n: Int) -> Text {
 /// The body's size; a lower bound when the service declared none and only its start arrived.
 fn size_caption(a: Answer) -> Text {
     if a.size_exact {
-        return std.size(a.size_bytes, false)
+        return std.size(a.size_bytes, .si)
     }
-    "More than {std.size(a.size_bytes, false)}"
+    "More than {std.size(a.size_bytes, .si)}"
 }
 
 /// How the response pane shows the body when it is not the whole of it, and nothing when it is.
 fn shown_caption(a: Answer) -> Text {
     let partial = not a.size_exact or a.shown_bytes < a.size_bytes
     if a.binary and partial {
-        return "First {std.size(a.shown_bytes, false)} shown as hex"
+        return "First {std.size(a.shown_bytes, .si)} shown as hex"
     }
     if a.binary {
         return "Shown as hex"
     }
     if partial {
-        return "First {std.size(a.shown_bytes, false)} shown"
+        return "First {std.size(a.shown_bytes, .si)} shown"
     }
     ""
 }

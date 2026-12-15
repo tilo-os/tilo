@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use crate::api::{Calls, Reach};
 mod lines;
+use tilo_formats::{Units, sized_of_source};
 use tilo_server_client::https::{HttpClient as _, Origin};
 
 #[derive(Subcommand)]
@@ -1235,7 +1236,7 @@ impl Progress {
     }
 
     fn told(&mut self, done: u64, size: u64) {
-        let Some(name) = &self.line else {
+        let Some(name) = self.line.as_deref() else {
             return;
         };
         // Throttled: a 300 MB file would otherwise repaint thousands of times.
@@ -1249,12 +1250,7 @@ impl Progress {
             return;
         }
         self.said_at = Some(now);
-        let percent = if size == 0 {
-            100
-        } else {
-            done.saturating_mul(100).checked_div(size).unwrap_or(0)
-        };
-        eprint!("\r{name}  {} of {}  ({percent}%)", bytes(done), bytes(size));
+        eprint!("{}", transfer_line(name, done, size));
         if finished {
             eprintln!();
         }
@@ -1265,27 +1261,20 @@ impl Progress {
     }
 }
 
-/// `bytes` as a person reads a size: "512 B", "3.4 MB".
-fn bytes(count: u64) -> String {
-    let units = ["B", "KB", "MB", "GB", "TB"];
-    let mut size = count;
-    let mut unit: usize = 0;
-    while size.checked_div(1024).is_some_and(|smaller| smaller > 0)
-        && unit.saturating_add(1) < units.len()
-    {
-        size = size.checked_div(1024).unwrap_or(0);
-        unit = unit.saturating_add(1);
-    }
-    if unit == 0 {
-        return format!("{count} B");
-    }
-    let tenths = count
-        .saturating_mul(10)
-        .checked_div(1024_u64.pow(u32::try_from(unit).unwrap_or(0)));
-    let tenths = tenths.unwrap_or(0);
-    let whole = tenths.checked_div(10).unwrap_or(0);
-    let part = tenths.checked_rem(10).unwrap_or(0);
-    format!("{whole}.{part} {}", units.get(unit).copied().unwrap_or("B"))
+/// The line a transfer repaints: the file's name, how much of it is there of the whole, and how
+/// far along that is. The size reads through the toolkit's one formatter, rounded down, so a
+/// transfer never reads as further along than it is (`999.9 MB of 1 GB`, not `1 GB of 1 GB`); the
+/// clear to the end of the line drops what a shorter repaint left behind.
+fn transfer_line(name: &str, done: u64, size: u64) -> String {
+    let percent = if size == 0 {
+        100
+    } else {
+        done.saturating_mul(100).checked_div(size).unwrap_or(0)
+    };
+    format!(
+        "\r{name}  {}  ({percent}%)\x1b[K",
+        sized_of_source(done, size, Units::Decimal)
+    )
 }
 
 /// `tilo files get`: the bytes written where they were asked for, as they
@@ -1364,6 +1353,21 @@ fn write_secret(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `tilo files get` and an upload repaint one line: the size it shows a person never reads
+    /// as more than what arrived, and the whole beside it reads the same way.
+    #[test]
+    fn a_transfers_progress_line_never_reads_as_further_along_than_it_is() {
+        assert_eq!(
+            transfer_line("downloading", 999_940, 1_000_000),
+            "\rdownloading  999.9 kB of 1 MB  (99%)\x1b[K"
+        );
+        // A repaint a fraction under a unit stays under it: `999.9 MB`, never `1 GB` of `1 GB`.
+        assert_eq!(
+            transfer_line("downloading", 999_960_000, 1_000_000_000),
+            "\rdownloading  999.9 MB of 1 GB  (99%)\x1b[K"
+        );
+    }
 
     /// `tilo do`'s wait is taken out of its options: at most MS, none, or until it ends; a time
     /// that is no number is refused in words.

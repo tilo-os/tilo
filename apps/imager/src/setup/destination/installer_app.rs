@@ -48,7 +48,7 @@ use crate::setup::destination::effects::DestinationEffect;
 use crate::setup::destination::keyboard_view::KeyboardView;
 use crate::setup::destination::seg_choice::seg_choice;
 use crate::setup::destination::status_log::status_log;
-use tilo_ui_base::format::{Units, sized};
+use tilo_ui_base::format::{Units, sized, sized_up};
 
 pub(crate) mod console;
 #[cfg(test)]
@@ -82,7 +82,7 @@ fn storage_text(key: &str) -> String {
         key,
         &[(
             "minimum",
-            tilo_ui_base::i18n::ArgValue::Text(sized(
+            tilo_ui_base::i18n::ArgValue::Text(sized_up(
                 crate::backend::MIN_TARGET_BYTES,
                 Units::Binary,
             )),
@@ -2425,9 +2425,9 @@ impl InstallerApp {
         }
         format!(
             "No safe alongside space was found. Back up your files and use the existing OS's supported partitioning tools to leave at least {} contiguous unallocated, or prepare an empty Linux root and {} boot plus {} EFI partition, then refresh disks. Tilo will not resize existing partitions or switch to Erase automatically.",
-            sized(crate::backend::MIN_TARGET_BYTES, Units::Binary),
-            sized(crate::backend::BOOT_BYTES, Units::Binary),
-            sized(crate::backend::MIN_ALONGSIDE_ESP_BYTES, Units::Binary),
+            sized_up(crate::backend::MIN_TARGET_BYTES, Units::Binary),
+            sized_up(crate::backend::BOOT_BYTES, Units::Binary),
+            sized_up(crate::backend::MIN_ALONGSIDE_ESP_BYTES, Units::Binary),
         )
     }
 

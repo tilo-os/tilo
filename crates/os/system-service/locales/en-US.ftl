@@ -20,4 +20,4 @@ so-tilo-system-windows-apps = Windows apps
 
 ## Why a cache size was refused.
 
-cache-size-minimum = Fetched files may take at least { $minimum } of this disk.
+cache-size-minimum = Fetched files need at least { $minimum }.

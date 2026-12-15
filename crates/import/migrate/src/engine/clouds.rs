@@ -627,7 +627,9 @@ impl Drive {
             counts: item
                 .size
                 .filter(|_| item.is_file())
-                .map_or_else(String::new, super::size),
+                .map_or_else(String::new, |bytes| {
+                    tilo_formats::sized_source(bytes, tilo_formats::Units::Decimal)
+                }),
             within: None,
             chosen: true,
             note: None,

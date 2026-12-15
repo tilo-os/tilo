@@ -4470,15 +4470,15 @@ view attachments(m: Message) {
                 if let r = refusal_of(f) {
                     ui.StatusLine(
                         if r.limit == "file" {
-                            "The host didn't keep {f.name}: it is larger than the {std.mib(r.allowed)} it keeps of one file."
+                            "The host didn't keep {f.name}: it is larger than the {std.size(r.allowed, .mib)} it keeps of one file."
                         } else if r.limit == "member" {
-                            "The host didn't keep {f.name}: this person's files take more than their {std.mib(r.allowed)}."
+                            "The host didn't keep {f.name}: this person's files take more than their {std.size(r.allowed, .mib)}."
                         } else if r.limit == "hourly" {
-                            "The host didn't keep {f.name}: this person posted more than {std.mib(r.allowed)} this hour."
+                            "The host didn't keep {f.name}: this person posted more than {std.size(r.allowed, .mib)} this hour."
                         } else if r.limit == "workspace" {
-                            "The host didn't keep {f.name}: the workspace keeps more than {std.mib(r.allowed)} on it."
+                            "The host didn't keep {f.name}: the workspace keeps more than {std.size(r.allowed, .mib)} on it."
                         } else {
-                            "The host didn't keep {f.name}: it is more than the {std.mib(r.allowed)} this host keeps."
+                            "The host didn't keep {f.name}: it is more than the {std.size(r.allowed, .mib)} this host keeps."
                         },
                         status: .warning,
                     )

@@ -527,7 +527,7 @@ view widget_load(unfolded: Bool) {
             )
             let used = machine.memory.total - machine.memory.available
             ui.Text(
-                std.say("{std.size_of(used, machine.memory.total, true)} memory"),
+                std.say("{std.size_of(used, machine.memory.total, .bin)} memory"),
                 role: .caption,
                 secondary: true,
                 numeric: true,

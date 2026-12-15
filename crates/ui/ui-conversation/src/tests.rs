@@ -205,7 +205,7 @@ tilo_test_env::scenario! {
             total: Some(1_024),
         };
         assert_eq!(known.fraction(), Some(0.5));
-        assert!(known.text().contains('%') || known.text().contains("of"));
+        assert_eq!(known.text(), "Uploading 512 B of 1 kB");
         let unknown = UploadProgress {
             sent: 512,
             total: None,

@@ -20,4 +20,4 @@ so-tilo-system-windows-apps = Windows-Apps
 
 ## Why a cache size was refused.
 
-cache-size-minimum = Geholte Dateien dürfen mindestens { $minimum } auf dieser Platte belegen.
+cache-size-minimum = Geholte Dateien brauchen mindestens { $minimum }.

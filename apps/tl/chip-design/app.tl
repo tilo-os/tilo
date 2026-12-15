@@ -526,7 +526,7 @@ action import_file(p: Project, file: File) -> host.Resource (
     label: "Import report",
     opens: ["application/json", .json],
 ) {
-    require file.size <= 1048576 "The report exceeds the {std.mib(1048576)} import limit"
+    require file.size <= 1048576 "The report exceeds the {std.size(1048576, .mib)} import limit"
     let document = match file.text() {
         .ok(text) => text,
         .err(why) => {
@@ -561,7 +561,7 @@ action take_in(p: Project, document: Text) -> host.Resource {
     p.failure = ""
     p.notice = ""
     if document.len() > 1048576 {
-        p.failure = "The report exceeds the {std.mib(1048576)} import limit"
+        p.failure = "The report exceeds the {std.size(1048576, .mib)} import limit"
         return p
     }
     let asked = json.encode(ImportAsk(json: document))

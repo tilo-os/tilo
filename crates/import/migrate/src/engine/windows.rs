@@ -133,7 +133,10 @@ fn items(folders: Vec<Named>, local: &Local) -> Vec<Item> {
             kind: "folder".to_owned(),
             title: folder.label,
             count,
-            counts: format!("files, {}", super::size(bytes)),
+            counts: format!(
+                "files, {}",
+                tilo_formats::sized_source(bytes, tilo_formats::Units::Decimal)
+            ),
             within: None,
             chosen: false,
             note: (folder.role == Role::OneDrive).then(|| {

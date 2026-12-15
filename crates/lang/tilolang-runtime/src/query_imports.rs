@@ -864,9 +864,6 @@ impl Core {
         if shown.is_empty() {
             return shown;
         }
-        if let Some(read) = self.shown_by.borrow().as_ref() {
-            return read(kind, &shown);
-        }
         let by_region = self
             .shown
             .borrow()

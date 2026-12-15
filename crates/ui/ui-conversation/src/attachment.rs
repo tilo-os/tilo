@@ -108,9 +108,8 @@ impl UploadProgress {
         match self.total {
             Some(total) if total > 0 => {
                 format!(
-                    "{word} {} of {}",
-                    format::sized(self.sent, format::Units::Decimal),
-                    format::sized(total, format::Units::Decimal)
+                    "{word} {}",
+                    format::sized_of(self.sent, total, format::Units::Decimal)
                 )
             }
             _ => word,

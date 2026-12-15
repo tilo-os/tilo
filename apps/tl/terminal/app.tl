@@ -780,7 +780,7 @@ destructive action paste(s: Session, text: Text) (
     label: "Paste",
     keywords: ["insert", "clipboard"],
 ) {
-    require text.len() <= max_send_bytes() * 8 "at most {std.size(max_send_bytes() * 8, true)} at once"
+    require text.len() <= max_send_bytes() * 8 "at most {std.size(max_send_bytes() * 8, .bin)} at once"
     require s.shell != "" and s.state == .open "this window's shell is not running"
     require turned_away(s, invoker) == "" turned_away(s, invoker)
     let _ = engine.call("paste", shell_ask(s, text))

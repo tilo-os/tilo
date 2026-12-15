@@ -831,7 +831,8 @@ pub fn sample_recent_sources() -> Vec<Source> {
 // Formatting helpers.
 
 /// Format a byte count with SI decimal units, the way drive and image
-/// vendors label capacities (`931.5 GB`, `1 kB`). Zero means "unknown" and reads `—`.
+/// vendors label capacities (`931.5 GB`, `1 kB`). Zero means "unknown" and reads `—`. It rounds
+/// down: what a drive or an image holds never reads as more than it is.
 pub fn fmt_size(bytes: u64) -> String {
     if bytes == 0 {
         "—".to_string()
@@ -840,12 +841,19 @@ pub fn fmt_size(bytes: u64) -> String {
     }
 }
 
+/// Format the room a choice needs, rounded up so a requirement never reads as less than it is
+/// (`32.04 GB` reads `32.1 GB`).
+pub fn needed_size(bytes: u64) -> String {
+    tilo_ui_base::format::Formats::current().sized_up(bytes, Units::Decimal)
+}
+
 /// Format a transfer rate as `X MB/s`.
 pub fn fmt_rate(bps: u64) -> String {
     if bps == 0 {
         return "—".into();
     }
-    format!("{}/s", fmt_size(bps))
+    let per_second = tilo_ui_base::num::f64_of_u64(bps);
+    tilo_ui_base::format::rate(per_second, Units::Decimal)
 }
 
 /// Icon presentation is deliberately not part of the native data contract.
@@ -867,6 +875,12 @@ impl TargetDriveIcon for TargetDrive {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_transfer_rate_reads_in_the_sizes_units() {
+        // A rate a fraction under a megabyte reads in it: `1 MB/s`, never `999.9 KB/s`.
+        assert_eq!(super::fmt_rate(999_999), "1 MB/s");
+    }
+
     /// Source identity across handles, renames and equal bytes.
     #[test]
     fn source_identity_follows_the_file_across_handles_and_renames() {

@@ -27,7 +27,7 @@ view data_usage_pane() {
             if let counted = usage.counters.get(key) {
                 ui.ListRow(
                     connection_name(usage, key),
-                    secondary: "{std.size(counted.received, false)} received, {std.size(counted.sent, false)} sent",
+                    secondary: "{std.size(counted.received, .si)} received, {std.size(counted.sent, .si)} sent",
                     icon: .bar_chart,
                 ) {
                     trailing: {

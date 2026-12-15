@@ -492,21 +492,21 @@ view processes_pane(
         }
         ui.StatTile(
             "Memory in use",
-            std.size(machine.memory.total - machine.memory.available, true),
+            std.size(machine.memory.total - machine.memory.available, .bin),
             samples: machine.memory.history,
         ) {
             on activate: set(tab, "resources")
         }
         ui.StatTile(
             "Network",
-            "{std.size((machine.network.rx_per_sec + machine.network.tx_per_sec).to_int(), false)}/s",
+            "{std.rate(machine.network.rx_per_sec + machine.network.tx_per_sec, .si)}",
             samples: machine.network.rx_history,
         ) {
             on activate: set(tab, "resources")
         }
         ui.StatTile(
             "Disk",
-            "{std.size(((machine.disk_read_history.last() ?? 0.0) + (machine.disk_write_history.last() ?? 0.0)).to_int(), false)}/s",
+            "{std.rate((machine.disk_read_history.last() ?? 0.0) + (machine.disk_write_history.last() ?? 0.0), .si)}",
             samples: machine.disk_read_history,
         ) {
             on activate: set(tab, "resources")
@@ -574,7 +574,7 @@ view process_row(line: Row, chosen: State<Text>, active_key: Text, closed: State
     ui.ListRow(
         indent(line.depth) + branch + process.name,
         secondary: process.user,
-        value: std.size(line.memory_bytes, true),
+        value: std.size(line.memory_bytes, .bin),
         meta: percent_words(line.cpu),
         dense: true,
         selected: active_key == lifetime(process),
@@ -629,7 +629,7 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
                     unit: "%",
                     samples: process.cpu_history,
                 )
-                ui.StatTile("Memory (RSS)", std.size(process.memory_bytes, true))
+                ui.StatTile("Memory (RSS)", std.size(process.memory_bytes, .bin))
             }
             ui.PropertyList {
                 if with_children and has_descendants(now.processes, process) {
@@ -641,7 +641,7 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
                         "Memory with children",
                         std.size(
                             process.memory_bytes + subtree_memory(now.processes, process.pid, 0),
-                            true,
+                            .bin,
                         ),
                     )
                 }
@@ -655,7 +655,7 @@ view process_detail(process: device.Process, now: device.Processes, with_childre
                     ui.Property("Parent", parent.name)
                 }
                 ui.Property("Threads", "{process.threads}")
-                ui.Property("Virtual memory", std.size(process.virtual_bytes, true))
+                ui.Property("Virtual memory", std.size(process.virtual_bytes, .bin))
                 ui.Property("Running for", uptime_words(process.run_secs))
                 if let cmd = process.cmd {
                     ui.Property("Command line", cmd, copyable: true)
@@ -710,7 +710,7 @@ view resources_pane(now: device.Processes) {
                 (machine.memory.total - machine.memory.available).to_float() / machine.memory.total.to_float()
             } else { 0.0 },
             label: "RAM",
-            readout: "{std.size_of(machine.memory.total - machine.memory.available, machine.memory.total, true)}",
+            readout: "{std.size_of(machine.memory.total - machine.memory.available, machine.memory.total, .bin)}",
             warning: 0.75,
             danger: 0.9,
         )
@@ -719,7 +719,7 @@ view resources_pane(now: device.Processes) {
                 (machine.memory.swap_total - machine.memory.swap_free).to_float() / machine.memory.swap_total.to_float()
             } else { 0.0 },
             label: "Swap",
-            readout: "{std.size_of(machine.memory.swap_total - machine.memory.swap_free, machine.memory.swap_total, true)}",
+            readout: "{std.size_of(machine.memory.swap_total - machine.memory.swap_free, machine.memory.swap_total, .bin)}",
             warning: 0.75,
             danger: 0.9,
         )
@@ -740,12 +740,12 @@ view resources_pane(now: device.Processes) {
             title: .some("Network throughput"),
         )
         ui.PropertyList {
-            ui.Property("Received", "{std.size(machine.network.rx_per_sec.to_int(), false)}/s")
-            ui.Property("Sent", "{std.size(machine.network.tx_per_sec.to_int(), false)}/s")
+            ui.Property("Received", "{std.rate(machine.network.rx_per_sec, .si)}")
+            ui.Property("Sent", "{std.rate(machine.network.tx_per_sec, .si)}")
             for interface in machine.network.interfaces {
                 ui.Property(
                     interface.name,
-                    "{std.size(interface.rx_per_sec.to_int(), false)}/s in, {std.size(interface.tx_per_sec.to_int(), false)}/s out",
+                    "{std.rate(interface.rx_per_sec, .si)} in, {std.rate(interface.tx_per_sec, .si)} out",
                 )
             }
         }
@@ -763,12 +763,12 @@ view resources_pane(now: device.Processes) {
                 if let mount = disk.mount {
                     ui.Property(
                         disk.device,
-                        "{std.size_of(disk.used_bytes, disk.total_bytes, false)} at {mount}",
+                        "{std.size_of(disk.used_bytes, disk.total_bytes, .si)} at {mount}",
                     )
                 } else {
                     ui.Property(
                         disk.device,
-                        "{std.size_of(disk.used_bytes, disk.total_bytes, false)}",
+                        "{std.size_of(disk.used_bytes, disk.total_bytes, .si)}",
                     )
                 }
             }

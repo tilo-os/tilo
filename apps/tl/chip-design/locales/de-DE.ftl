@@ -965,7 +965,7 @@ d-cywro6el = MYR90
 
 d-lz7sfooc = Bericht importieren
     .doc = Importiert den technischen Nachweis einer JSON-Datei: einen analytischen Speicherbericht oder einen Hardware-Prüfbeleg.
-    .w-the-report-exceeds-the-import-limit = Der Bericht überschreitet die Importgrenze von { $mib }
+    .w-the-report-exceeds-the-import-limit = Der Bericht überschreitet die Importgrenze von { $size }
 
 d-lz7sfooc-file = Datei
 

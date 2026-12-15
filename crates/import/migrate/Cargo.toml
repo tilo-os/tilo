@@ -32,6 +32,8 @@ browser-continuity = { workspace = true, features = ["native"] }
 collab-types = { package = "tilo-collab-types", path = "../../core/collab-types" }
 tilo-actions = { path = "../../core/actions", features = ["answer-reads"] }
 tilo-action-calls = { version = "0.1.0", path = "../../core/action-calls" }
+# The transfer line a migration prints reads through the toolkit's one rate formatter.
+tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats" }
 # A step waits for the device's answer within its deadline.
 tilo-rt.workspace = true
 tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }

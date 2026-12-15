@@ -793,7 +793,7 @@ view about_pane() {
                     ui.Property("Processor", host.cpu)
                 }
                 if host.memory_bytes != 0 {
-                    ui.Property("Memory", std.size(host.memory_bytes, true))
+                    ui.Property("Memory", std.size(host.memory_bytes, .bin))
                 }
                 if firmware != "" {
                     ui.Property("Firmware", firmware)

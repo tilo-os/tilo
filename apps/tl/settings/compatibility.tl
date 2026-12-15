@@ -103,7 +103,7 @@ view windows_support_section() {
         if let size = windows.size {
             if windows.state == .needs-install or windows.state == .failed {
                 ui.Text(
-                    "Installing it downloads {std.size(size, false)}.",
+                    "Installing it downloads {std.size(size, .si)}.",
                     role: .caption,
                     secondary: true,
                 )
@@ -140,7 +140,7 @@ fn windows_step_words(step: device.WindowsStep) -> Text {
     if let done = step.bytes_done {
         if let total = step.bytes_total {
             std.say(
-                "{step.label} {std.size_of(done, total, false)} (step {step.number} of {step.count})…",
+                "{step.label} {std.size_of(done, total, .si)} (step {step.number} of {step.count})…",
             )
         } else {
             std.say("{step.label} (step {step.number} of {step.count})…")

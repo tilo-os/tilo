@@ -70,10 +70,57 @@ enum Rounding {
     Down,
 }
 
-/// A byte count in the units chosen: one formatter for every size a person reads.
+/// A size, a size of a whole or a rate as a person reads it: the one question a host answers, with
+/// the units the caller chose at the call site.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Quantity {
+    /// A byte count: `999 B`, `38.4 MB`, or the IEC `1.2 GiB`.
+    Size { bytes: u64, units: Units },
+    /// Two byte counts of one thing: what has been done of what is to do (`2.2 MB of 3.6 MB`).
+    SizeOf { part: u64, whole: u64, units: Units },
+    /// A transfer rate: `512 B/s`, `6.7 MB/s`.
+    Rate { bytes_per_sec: f64, units: Units },
+}
+
+/// `quantity` as the person reads it, in their formats and language, joining a size of a whole in
+/// their words.
+#[must_use]
+pub fn quantity(
+    quantity: Quantity,
+    formats: RegionFormats,
+    language: &str,
+    words: &dyn Words,
+) -> String {
+    match quantity {
+        Quantity::Size { bytes, units } => sized(bytes, units, formats, language),
+        Quantity::SizeOf { part, whole, units } => {
+            sized_of(part, whole, units, formats, language, words)
+        }
+        Quantity::Rate {
+            bytes_per_sec,
+            units,
+        } => rate(bytes_per_sec, units, formats, language),
+    }
+}
+
+/// `quantity` in the catalogues' source language and formats, for a runtime that runs no host.
+#[must_use]
+pub fn quantity_source(quantity: Quantity) -> String {
+    match quantity {
+        Quantity::Size { bytes, units } => sized_source(bytes, units),
+        Quantity::SizeOf { part, whole, units } => sized_of_source(part, whole, units),
+        Quantity::Rate {
+            bytes_per_sec,
+            units,
+        } => rate_source(bytes_per_sec, units),
+    }
+}
+
+/// A byte count in the units chosen: one formatter for every size a person reads, rounded down
+/// so what a person has never reads as more than it is (`999,999 B` reads `999.9 kB`, not `1 MB`).
 #[must_use]
 pub fn sized(bytes: u64, units: Units, formats: RegionFormats, language: &str) -> String {
-    sized_rounded(bytes, units, formats, language, Rounding::Nearest)
+    sized_rounded(bytes, units, formats, language, Rounding::Down)
 }
 
 /// A byte count rounded up, so a requirement never reads as less than it is.
@@ -82,7 +129,8 @@ pub fn sized_up(bytes: u64, units: Units, formats: RegionFormats, language: &str
     sized_rounded(bytes, units, formats, language, Rounding::Up)
 }
 
-/// A byte count rounded down, so free space never reads as more than it is.
+/// A byte count rounded down, so free space never reads as more than it is: the same rounding
+/// every size a person reads takes, named at the figures where overstating is the danger.
 #[must_use]
 pub fn sized_down(bytes: u64, units: Units, formats: RegionFormats, language: &str) -> String {
     sized_rounded(bytes, units, formats, language, Rounding::Down)
@@ -145,7 +193,7 @@ fn mebibytes_rounded(
 /// How many fractional digits a scaled number shows: one, unless it reads as a whole number at
 /// that precision (`1.5 MB`, but `2 MB`, never `2.0 MB`).
 #[must_use]
-pub fn fractional_digits(value: f64) -> usize {
+fn fractional_digits(value: f64) -> usize {
     usize::from(!format!("{value:.1}").ends_with(".0"))
 }
 
@@ -262,13 +310,26 @@ pub fn sized_source_down(bytes: u64, units: Units) -> String {
     sized_down(bytes, units, RegionFormats::default(), "en")
 }
 
-/// A transfer rate from bytes per second, in the size style's SI steps (`512 B/s`, `6.7 MB/s`).
-/// Negative rates read as zero.
+/// A transfer rate from bytes per second, in the units chosen (`512 B/s`, `6.7 MB/s`, or the
+/// binary `6.4 MiB/s`). Mebibytes are never rescaled upward, as a size in them is not: a limit in
+/// mebibytes reads a rate in mebibytes too (`4768.4 MiB/s`). Negative rates read as zero, and a
+/// rate with no bound reads `∞`.
 #[must_use]
-pub fn rate(bytes_per_sec: f64, formats: RegionFormats, language: &str) -> String {
-    const UNITS: [&str; 5] = ["B/s", "kB/s", "MB/s", "GB/s", "TB/s"];
-    let at = tier(bytes_per_sec.max(0.0), 1000.0, UNITS.len());
-    let (value, unit) = settled(at.0, at.1, 1000.0, UNITS.len(), None, Rounding::Nearest);
+pub fn rate(bytes_per_sec: f64, units: Units, formats: RegionFormats, language: &str) -> String {
+    const DECIMAL: [&str; 7] = ["B/s", "kB/s", "MB/s", "GB/s", "TB/s", "PB/s", "EB/s"];
+    const BINARY: [&str; 7] = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s", "PiB/s", "EiB/s"];
+    const MEBIBYTES: [&str; 3] = ["B/s", "KiB/s", "MiB/s"];
+    let bounded = bytes_per_sec.max(0.0);
+    if bounded.is_infinite() {
+        return "\u{221e}".to_owned();
+    }
+    let (base, names): (f64, &[&str]) = match units {
+        Units::Decimal => (1000.0, &DECIMAL),
+        Units::Binary => (1024.0, &BINARY),
+        Units::Mebibytes => (1024.0, &MEBIBYTES),
+    };
+    let at = tier(bounded, base, names.len());
+    let (value, unit) = settled(at.0, at.1, base, names.len(), None, Rounding::Nearest);
     let digits = if unit == 0 {
         0
     } else {
@@ -277,8 +338,14 @@ pub fn rate(bytes_per_sec: f64, formats: RegionFormats, language: &str) -> Strin
     format!(
         "{} {}",
         decimal(value, digits, formats, language),
-        UNITS.get(unit).copied().unwrap_or_default()
+        names.get(unit).copied().unwrap_or_default()
     )
+}
+
+/// [`rate`] in the catalogues' source language and formats, for text a machine reads.
+#[must_use]
+pub fn rate_source(bytes_per_sec: f64, units: Units) -> String {
+    rate(bytes_per_sec, units, RegionFormats::default(), "en")
 }
 
 /// A signed amount of memory with `digits` fractional digits, for chart axes whose ticks need a
@@ -395,23 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn one_formatter_reads_both_units() {
-        assert_eq!(
-            sized(38_400_000, Units::Decimal, english(), "de-DE"),
-            "38,4 MB"
-        );
-        assert_eq!(
-            sized(1_288_490_188, Units::Binary, english(), "en-US"),
-            "1.2 GiB"
-        );
-        assert_eq!(
-            sized(1_288_490_188, Units::Binary, english(), "de-DE"),
-            "1,2 GiB"
-        );
-        assert_eq!(
-            sized(1_073_741_824, Units::Mebibytes, english(), "de-DE"),
-            "1.024 MiB"
-        );
+    fn units_read_from_an_import_code() {
         assert_eq!(Units::from_code(0), Some(Units::Decimal));
         assert_eq!(Units::from_code(1), Some(Units::Binary));
         assert_eq!(Units::from_code(2), Some(Units::Mebibytes));
@@ -430,11 +481,11 @@ mod tests {
             (1_023, "1 kB"),
             (1_024, "1 kB"),
             (1_500, "1.5 kB"),
-            (999_999, "1 MB"),
+            (999_999, "999.9 kB"),
             (1_000_000, "1 MB"),
             (1_048_576, "1 MB"),
             (1_500_000, "1.5 MB"),
-            (1_073_741_824, "1.1 GB"),
+            (1_073_741_824, "1 GB"),
             (5_000_000_000, "5 GB"),
             (u64::MAX, "18.4 EB"),
         ] {
@@ -454,11 +505,11 @@ mod tests {
             (1, "1 B"),
             (999, "999 B"),
             (1_000, "1,000 B"),
-            (1_500, "1.5 KiB"),
-            (999_999, "976.6 KiB"),
-            (1_000_000, "976.6 KiB"),
+            (1_500, "1.4 KiB"),
+            (999_999, "976.5 KiB"),
+            (1_000_000, "976.5 KiB"),
             (1_500_000, "1.4 MiB"),
-            (5_000_000_000, "4.7 GiB"),
+            (5_000_000_000, "4.6 GiB"),
             (u64::MAX, "16 EiB"),
         ] {
             assert_eq!(
@@ -470,13 +521,38 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_reads_in_si_steps() {
+    fn a_rate_reads_in_the_units_chosen() {
         let english = RegionFormats::default();
-        assert_eq!(rate(0.0, english, "en"), "0 B/s");
-        assert_eq!(rate(512.0, english, "en"), "512 B/s");
-        assert_eq!(rate(6_710_886.0, english, "en"), "6.7 MB/s");
-        assert_eq!(rate(999.7, english, "en"), "1 kB/s");
-        assert_eq!(rate(-1.0, english, "en"), "0 B/s");
+        assert_eq!(rate(0.0, Units::Decimal, english, "en"), "0 B/s");
+        assert_eq!(rate(512.0, Units::Decimal, english, "en"), "512 B/s");
+        assert_eq!(rate(6_710_886.0, Units::Decimal, english, "en"), "6.7 MB/s");
+        assert_eq!(rate(999.7, Units::Decimal, english, "en"), "1 kB/s");
+        assert_eq!(rate(1e16, Units::Decimal, english, "en"), "10 PB/s");
+        assert_eq!(
+            rate(f64::INFINITY, Units::Decimal, english, "en"),
+            "\u{221e}"
+        );
+        assert_eq!(
+            rate(f64::NEG_INFINITY, Units::Decimal, english, "en"),
+            "0 B/s"
+        );
+        assert_eq!(rate(-1.0, Units::Decimal, english, "en"), "0 B/s");
+        assert_eq!(rate(1024.0, Units::Binary, english, "en"), "1 KiB/s");
+        assert_eq!(rate(6_710_886.0, Units::Binary, english, "en"), "6.4 MiB/s");
+        // A mebibyte rate never rescales upward, as a size in mebibytes does not.
+        assert_eq!(rate(512.0, Units::Mebibytes, english, "en"), "512 B/s");
+        assert_eq!(
+            rate(524_288.0, Units::Mebibytes, english, "en"),
+            "512 KiB/s"
+        );
+        assert_eq!(
+            rate(6_710_886.0, Units::Mebibytes, english, "en"),
+            "6.4 MiB/s"
+        );
+        assert_eq!(
+            rate(5_000_000_000.0, Units::Mebibytes, english, "en"),
+            "4,768.4 MiB/s"
+        );
     }
 
     #[test]
@@ -548,7 +624,7 @@ mod tests {
                 "en-US",
                 &Joining("of")
             ),
-            "2.2 MB of 3.6 MB"
+            "2.2 MB of 3.5 MB"
         );
         assert_eq!(
             sized_of(
@@ -559,7 +635,7 @@ mod tests {
                 "de-DE",
                 &Joining("von")
             ),
-            "2,2 MB von 3,6 MB"
+            "2,2 MB von 3,5 MB"
         );
         assert_eq!(
             sized_of(
@@ -570,7 +646,7 @@ mod tests {
                 "en-US",
                 &Joining("of")
             ),
-            "1.2 GiB of 16 GiB"
+            "1.1 GiB of 16 GiB"
         );
         assert_eq!(
             sized_of(
@@ -581,7 +657,7 @@ mod tests {
                 "de-DE",
                 &Joining("von")
             ),
-            "1,2 GiB von 16 GiB"
+            "1,1 GiB von 16 GiB"
         );
         assert_eq!(
             sized_of_source(38_400_000, 92_200_000, Units::Decimal),
@@ -589,7 +665,7 @@ mod tests {
         );
         assert_eq!(
             sized_of_source(1_288_490_188, 17_179_869_184, Units::Binary),
-            "1.2 GiB of 16 GiB"
+            "1.1 GiB of 16 GiB"
         );
     }
 
@@ -631,7 +707,7 @@ mod tests {
         );
         assert_eq!(
             sized(40_000, Units::Mebibytes, english(), "en-US"),
-            "39.1 KiB"
+            "39 KiB"
         );
         assert_eq!(
             sized(256 * 1024, Units::Mebibytes, english(), "en-US"),

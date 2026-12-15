@@ -33,7 +33,7 @@ use crate::hosting::{EffectAnswer, EffectCx, Effected, JobProgress, Opened, Port
 use crate::layout;
 use crate::model::{
     Action, InstallProfile, JobPhase, Progress, Source, SourceKind, Step, TargetDrive,
-    TargetDriveIcon, TargetName, TiloRelease, fmt_eta, fmt_rate, fmt_size,
+    TargetDriveIcon, TargetName, TiloRelease, fmt_eta, fmt_rate, fmt_size, needed_size,
 };
 use crate::resource::CATALOG;
 use crate::resource::{ImageWrite, Imager, ImagerEffect, InstallerDownload};
@@ -533,7 +533,7 @@ impl ImagerApp {
                 t_args(
                     "installer-media-capacity-required",
                     &[
-                        ("required", fmt_size(required).into()),
+                        ("required", needed_size(required).into()),
                         ("available", fmt_size(drive.size).into()),
                     ],
                 )
@@ -1010,7 +1010,7 @@ impl ImagerApp {
                 |required| {
                     crate::setup::strings::t_args(
                         "installer-media-capacity-estimate",
-                        &[("required", fmt_size(required).into())],
+                        &[("required", needed_size(required).into())],
                     )
                 },
             ))),
@@ -1036,7 +1036,7 @@ impl ImagerApp {
                         "installer-media-drive-too-small",
                         &[
                             ("contents", contents.into()),
-                            ("required", fmt_size(required).into()),
+                            ("required", needed_size(required).into()),
                         ],
                     ),
                     None => tilo_ui_base::format::list(&[drive.dev_path(), contents]),
