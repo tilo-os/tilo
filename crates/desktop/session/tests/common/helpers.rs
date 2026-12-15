@@ -898,3 +898,41 @@ pub fn test_package_manifest(app: &str, name: &str, extra: &str) -> String {
         key = "11".repeat(32),
     )
 }
+
+/// Install a signed GUI package with a real integrity record for the daemon to verify.
+#[cfg(target_os = "linux")]
+pub fn install_signed_probe(store: &std::path::Path, app: &str, name: &str, site: Option<&str>) {
+    let network = match site {
+        None => r#"mode = "off""#.to_owned(),
+        Some(host) => format!(r#"mode = "allowlist", hosts = ["{host}"]"#),
+    };
+    let payload = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(payload.path().join("bin")).unwrap();
+    std::fs::write(payload.path().join("bin").join("app"), "#!/bin/sh\n").unwrap();
+    let publisher = tilo_app_package::pack::SigningIdentity::generate();
+    let manifest = tilo_app_package::manifest::Manifest::from_toml_str(&format!(
+        "package = {{ id = \"{app}\", version = \"1.0.0\", kind = \"app\", name = \"{name}\" }}\n\
+         publisher = {{ identity = \"ed25519:{key}\", signature = \"\" }}\n\
+         entrypoint = {{ bin = \"bin/app\", type = \"gui\" }}\n\
+         [sandbox]\nnamespaces = [\"user\"]\nseccomp = \"tilo-default\"\nlandlock = \"strict\"\n\
+         net = {{ {network} }}\n",
+        key = hex::encode(publisher.public_key_bytes()),
+    ))
+    .unwrap();
+    let packed = tilo_app_package::pack::pack(payload.path(), &manifest, &publisher).unwrap();
+    let tapp = tilo_app_package::tapp::write(Vec::new(), &packed.meta, Some(&packed)).unwrap();
+    package_store::PackageStore::at(store)
+        .install(
+            std::io::Cursor::new(tapp),
+            |_| {
+                Ok(package_store::Admission {
+                    pinned: false,
+                    attested_by: String::new(),
+                    source: "a test's own package".to_owned(),
+                    held: false,
+                })
+            },
+            None,
+        )
+        .unwrap();
+}

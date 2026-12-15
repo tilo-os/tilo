@@ -815,39 +815,6 @@ fn an_answer_pressed_by_what_it_does_is_never_another_of_its_name() {
 /// The app the network test installs: a package that declares a site it reaches.
 const REACHING: &str = "so.tilo.reaching";
 
-/// Install [`REACHING`] in `store`, the store the device's apps are installed in: a package whose
-/// manifest declares the one site it reaches, and whose entrypoint the launcher starts.
-fn install_reaching(store: &Path) {
-    let payload = store.join("payload").join(REACHING);
-    std::fs::create_dir_all(payload.join("bin")).unwrap();
-    let manifest = payload.join("manifest.toml");
-    std::fs::write(
-        &manifest,
-        format!(
-            "[package]\nid = \"{REACHING}\"\nversion = \"1.0.0\"\nkind = \"app\"\nname = \"Reaching\"\n\n\
-             [publisher]\nidentity = \"ed25519:{key}\"\nsignature = \"\"\n\n\
-             [sandbox]\nnamespaces = [\"user\"]\nseccomp = \"tilo-default\"\nlandlock = \"strict\"\n\n\
-             [sandbox.net]\nmode = \"allowlist\"\nhosts = [\"reaching.example\"]\n\n\
-             [entrypoint]\nbin = \"bin/app\"\ntype = \"gui\"\n",
-            key = "11".repeat(32),
-        ),
-    )
-    .unwrap();
-    // The store's index is read-only once its daemon saved it, and replaced whole as a save
-    // replaces it: what it lists already, with this package after.
-    let registry = store.join("registry.toml");
-    let listed = format!(
-        "{listed}\n[[entry]]\nid = \"{REACHING}\"\nversion = \"1.0.0\"\n\
-         payload_root = \"{payload}\"\nmanifest_path = \"{manifest}\"\n",
-        listed = std::fs::read_to_string(&registry).unwrap_or_default(),
-        payload = payload.display(),
-        manifest = manifest.display(),
-    );
-    let staged = store.join("registry.toml.staged");
-    std::fs::write(&staged, listed).unwrap();
-    std::fs::rename(&staged, &registry).unwrap();
-}
-
 /// An app the person installed, which declares the internet it reaches, waits at its first start in
 /// the workspace for them to answer what it may reach: its program asks first, and the window they
 /// open meanwhile waits on that same question, which stands on screen for them with its yes. Their
@@ -860,13 +827,14 @@ fn a_window_opened_while_its_apps_network_question_waits_starts_on_the_answer() 
     // What the launcher was asked to start, one line each: the session starts other apps through
     // it too, so the app's own start is the line naming it.
     let started = runs.path().join("starts");
-    let (mut session, apps, _questions) = reaching_session(&started);
+    let (mut session, apps, _questions, _launcher) = reaching_session(&started);
     crate::common::wait_for(&mut session, "the shell", |session| {
         session.settle_services();
         session.step(REFRESH).expect("step");
         crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
     });
-    let at = apps.workspace_named(&workspace_in_front(&session));
+    let workspace = workspace_in_front(&session);
+    let at = apps.workspace_named(&workspace);
     let launch = reaching();
     apps.start(&launch, &at).expect("its program is asked for");
     apps.start_beside(&launch, &at, None, None)
@@ -881,6 +849,11 @@ fn a_window_opened_while_its_apps_network_question_waits_starts_on_the_answer() 
     crate::common::wait_for(&mut session, "the app to start on the answer", |session| {
         session.settle_services();
         session.step(REFRESH).expect("step");
+        if let Some(tilo_session::apps::LaunchState::CouldNotOpen { why }) =
+            apps.launch_state(REACHING, &workspace)
+        {
+            panic!("the approved window could not start: {why}");
+        }
         reaching_started(&started).then_some(())
     });
 }
@@ -891,7 +864,12 @@ fn a_window_opened_while_its_apps_network_question_waits_starts_on_the_answer() 
 #[track_caller]
 fn reaching_session(
     starts: &Path,
-) -> (Session, std::rc::Rc<tilo_session::apps::Apps>, AskReceiver) {
+) -> (
+    Session,
+    std::rc::Rc<tilo_session::apps::Apps>,
+    AskReceiver,
+    tilo_test_env::StandIn,
+) {
     use std::rc::Rc;
     use tilo_session::apps::Apps;
 
@@ -913,7 +891,12 @@ fn reaching_session(
     let session = crate::common::on_its_daemon_with(
         &[OutputConfig::new("HEADLESS-1", width, height)],
         |device| {
-            install_reaching(&device.store());
+            crate::common::helpers::install_signed_probe(
+                &device.store(),
+                REACHING,
+                "Reaching",
+                Some("reaching.example"),
+            );
             Options {
                 // The person's yes is the workspace's grant: the answer is written where the
                 // workspace keeps it, which a session with no workspace view has nowhere to do.
@@ -931,7 +914,8 @@ fn reaching_session(
             }
         },
     );
-    (session, apps, questions)
+    // Keep the launcher's FIFO open for as long as the test can start a window.
+    (session, apps, questions, launcher)
 }
 
 /// The launch of [`REACHING`] a person or a program asks for.
@@ -971,7 +955,7 @@ fn an_app_launched_before_the_shell_is_up_starts_on_the_persons_answer_alone() {
     let (width, height) = display();
     let runs = tempfile::tempdir().expect("a directory for the app's starts");
     let started = runs.path().join("starts");
-    let (mut session, apps, _questions) = reaching_session(&started);
+    let (mut session, apps, _questions, _launcher) = reaching_session(&started);
     // No frame has run yet: the shell has drawn nothing, as when a program of the login asks for
     // its app at once.
     let at = apps.workspace_named(&workspace_in_front(&session));
@@ -999,7 +983,7 @@ fn a_declined_network_question_refuses_the_launch_in_words() {
     let (width, height) = display();
     let runs = tempfile::tempdir().expect("a directory for the app's starts");
     let started = runs.path().join("starts");
-    let (mut session, apps, questions) = reaching_session(&started);
+    let (mut session, apps, questions, _launcher) = reaching_session(&started);
     crate::common::wait_for(&mut session, "the shell", |session| {
         session.settle_services();
         session.step(REFRESH).expect("step");

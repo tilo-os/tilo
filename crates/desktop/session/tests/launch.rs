@@ -1628,7 +1628,7 @@ fn the_shell_keeps_drawing_and_taking_input_while_the_daemon_decides_a_launch() 
     let _settled = tilo_ui_base::motion::testing::settled();
     let device = crate::common::device_daemon(crate::common::device_home(), None);
     let started = device.home.home().join("started");
-    signed_probe(&device.home);
+    crate::common::helpers::install_signed_probe(&device.store(), PROBE, PROBE_NAME, None);
     let probe = tilo_test_env::stand_in(
         device.home.home().join("tilo-launcher"),
         &format!(
@@ -1709,39 +1709,6 @@ fn the_shell_keeps_drawing_and_taking_input_while_the_daemon_decides_a_launch() 
         "the app starts once the daemon decided",
         |_| probe_starts() > 0,
     );
-}
-
-/// Install [`PROBE`] under `home` as a signed package, which the device's daemon launches.
-fn signed_probe(home: &tilo_test_env::TestHome) {
-    let payload = tempfile::tempdir().unwrap();
-    fs::create_dir_all(payload.path().join("bin")).unwrap();
-    fs::write(payload.path().join("bin").join("app"), "#!/bin/sh\n").unwrap();
-    let publisher = tilo_app_package::pack::SigningIdentity::generate();
-    let manifest = tilo_app_package::manifest::Manifest::from_toml_str(&format!(
-        "package = {{ id = \"{PROBE}\", version = \"1.0.0\", kind = \"app\", name = \"{PROBE_NAME}\" }}\n\
-         publisher = {{ identity = \"ed25519:{key}\", signature = \"\" }}\n\
-         entrypoint = {{ bin = \"bin/app\", type = \"gui\" }}\n\
-         [sandbox]\nnamespaces = [\"user\"]\nseccomp = \"tilo-default\"\nlandlock = \"strict\"\n\
-         net = {{ mode = \"off\" }}\n",
-        key = hex::encode(publisher.public_key_bytes()),
-    ))
-    .unwrap();
-    let packed = tilo_app_package::pack::pack(payload.path(), &manifest, &publisher).unwrap();
-    let tapp = tilo_app_package::tapp::write(Vec::new(), &packed.meta, Some(&packed)).unwrap();
-    package_store::PackageStore::at(home.data().join("tilo-apps"))
-        .install(
-            std::io::Cursor::new(tapp),
-            |_| {
-                Ok(package_store::Admission {
-                    pinned: false,
-                    attested_by: String::new(),
-                    source: "a test's own package".to_owned(),
-                    held: false,
-                })
-            },
-            None,
-        )
-        .unwrap();
 }
 
 /// Go to the workspace `workspace` , by its id, as a person switching to it does.
