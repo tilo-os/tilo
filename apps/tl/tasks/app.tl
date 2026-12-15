@@ -809,6 +809,7 @@ agents action finish_assignment(
     spent_micros: Int = 0,
     worked_ms: Int = 0,
     reported_tokens: Option<Int> = .none,
+    missing_fact: Bool = false,
 ) -> Text uses time, random {
     require invoker.kind() == .agent and t.assignee == invoker "This assignment belongs to a different worker"
     require t.assignment_generation == generation "This assignment has changed"
@@ -820,8 +821,10 @@ agents action finish_assignment(
     require spent_micros >= 0 and worked_ms >= 0 "Usage must be nonnegative"
     require not (reported_tokens ?? 0) < 0 "Usage must be nonnegative"
     require not finding.trim().is_empty() "Include the result or why the work stopped"
-    require not clarification
-        or t.handoff?.independent == true
+    require not clarification and not missing_fact
+        or clarification
+            and (not missing_fact or private_context_draft(t, invoker))
+            and t.handoff?.independent == true
             and stopped == .none
             and t.waiting_for == ""
             and work_of(t).waits.is_empty()
@@ -844,6 +847,14 @@ agents action finish_assignment(
         }
         if clarification {
             receipt.question = .some(finding)
+            if missing_fact {
+                // Only a factual question freezes its original selection.
+                // Other questions have no archived revision, including older
+                // questions that predate this distinction.
+                receipt.archived_revision = t.handoff?.revision
+                receipt.archived_goal = t.handoff?.goal
+                receipt.archived_snapshot = t.handoff?.snapshot
+            }
         } else if stopped == .none {
             receipt.finding = .some(finding)
         }
@@ -1067,6 +1078,11 @@ fn owns_context_draft(t: Task, who: Actor) -> Bool {
         and t.handoff?.source == "assistant.context"
 }
 
+fn private_context_draft(t: Task, who: Actor) -> Bool {
+    let people = workspace.members.people.filter(p -> p.kind() == .person)
+    owns_context_draft(t, who) and people.len() == 1 and t.handoff?.prepared_for == people.first()
+}
+
 /// A person can change a draft through the same assistant, even putting it
 /// back as it was. Only an uninterrupted history of automatic work permits
 /// another observation to revise or withdraw it.
@@ -1150,6 +1166,8 @@ agents action refresh_assignment(
     revision: Text,
     snapshot: Text,
     goal: Text,
+    question_generation: Text = "",
+    question_run: Text = "",
 ) -> Text uses time, random {
     require owns_context_draft(t, invoker) "Only the assistant that started this draft can update it"
     require not anchor.trim().is_empty() and t.handoff?.anchor == anchor "This draft belongs to another source"
@@ -1173,22 +1191,65 @@ agents action refresh_assignment(
         return "closed"
     }
     let phase = context_draft_phase(t, invoker)
+    let current = t.handoff?.revision == revision
+    let guarded = question_generation != "" or question_run != ""
+    if guarded {
+        // On a lost reply the worker may already be asking its next question.
+        // Scope a retry to the receipt that the committed revision superseded.
+        let receipt = if current {
+            t.attempts
+                .filter(
+                    a -> a.archived_revision != .none and a.generation != t.assignment_generation,
+                )
+                .last()
+        } else { current_attempt(t) }
+        if not private_context_draft(t, invoker)
+            or question_generation.trim().is_empty()
+            or question_run.trim().is_empty()
+            or receipt?.generation != question_generation
+            or receipt?.run != question_run
+            or receipt?.question == .none
+            or receipt?.answer != .none
+            or receipt?.answered_by != .none
+            or receipt?.archived_snapshot == .none
+            or receipt?.archived_goal == .none
+            or receipt?.worked_ms == .none
+            or receipt?.archived_revision != previous_revision {
+            return "waiting"
+        }
+    }
     if phase == "busy" {
         return phase
     }
-    if phase != "in_review" {
+    if phase != "in_review" and phase != "needs_answer" {
         return "waiting"
     }
-    if t.handoff?.revision == revision {
+    if current {
         return "current"
+    }
+    if phase == "needs_answer" {
+        let w = work_of(t)
+        if not guarded
+            or current_attempt(t)?.question != t.waiting_for
+            or current_attempt(t)?.archived_snapshot != t.handoff?.snapshot
+            or current_attempt(t)?.archived_goal != t.handoff?.goal
+            or w.session_since != .none
+            or w.sessions != t.attempts.len()
+            or t.handoff?.snapshot == snapshot {
+            return "waiting"
+        }
+    } else if guarded {
+        return "waiting"
     }
     if time_used(t) or money_used(t) or assignment_full(t) {
         return "waiting"
     }
     if let prior = current_attempt(t) {
-        prior.archived_revision = t.handoff?.revision
-        prior.archived_goal = t.handoff?.goal
-        prior.archived_snapshot = t.handoff?.snapshot
+        if prior.archived_revision == .none {
+            prior.archived_revision = t.handoff?.revision
+            prior.archived_goal = t.handoff?.goal
+            prior.archived_snapshot = t.handoff?.snapshot
+        }
         t.handoff = .some(
             Handoff(
                 requester: invoker,
@@ -1206,6 +1267,7 @@ agents action refresh_assignment(
         )
         t.title = t.handoff?.goal ?? t.title
         t.work = resumed_work(work_of(t), "Source revised", now, 0)
+        t.waiting_for = ""
         t.status = .todo
         t.assigned_at = .some(now)
         t.assignment_generation = .some(random.id())

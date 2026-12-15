@@ -1,5 +1,7 @@
 //! The assistant revisits an observation through the same task, including
 //! when a person has already corrected a draft or stopped the work.
+mod facts;
+
 use std::time::Duration;
 
 use serde_json::{Value, json};

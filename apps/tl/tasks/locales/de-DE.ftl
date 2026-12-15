@@ -758,6 +758,8 @@ d-gziwyibi-worked_ms = Arbeitszeit in ms
 
 d-gziwyibi-reported_tokens = Gemeldete Token
 
+d-gziwyibi-missing_fact = Fehlende Angabe
+
 d-npcauk7c = Letzte Aufträge
     .w-only-a-person-can-ask-for = Nur eine Person kann ihre letzten Aufträge abrufen
     .w-ask-for-one-to-fifty-references = Fordere 1 bis 50 Verweise an
@@ -824,6 +826,10 @@ d-dolcwp3x-revision = Quellversion
 d-dolcwp3x-snapshot = Gespeicherte Auswahl
 
 d-dolcwp3x-goal = Ziel
+
+d-dolcwp3x-question_generation = Kennung der Zuweisung mit Rückfrage
+
+d-dolcwp3x-question_run = Durchlauf mit Rückfrage
 
 d-rs3ubifz = Neue Aufgabe
     .doc = Legt eine Aufgabe im Eingang oder in `p` an, in der Liste `s` seines Boards: der Eintrag am Ende einer Liste füllt `title` mit den Worten, die sonst niemand dort aufnimmt, dazu den Tag, den Zeitpunkt und die Person, die er nennt, sodass „Vermieter fr 10 Uhr anrufen @Bo“ eine Aufgabe ist, fällig Freitag um zehn, für Bo.

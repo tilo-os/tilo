@@ -328,6 +328,17 @@ pub(super) struct ActiveAssignment {
     waiting: AtomicBool,
 }
 
+/// Look up one generation, keeping a second match so callers can reject ambiguity.
+pub(super) fn assignment_receipts(task: &str, generation: &str) -> collab_types::store::Query {
+    use collab_types::store::{Filter, PARENT, Query, Value as Scalar};
+    Query::of(ATTEMPT, 2)
+        .filter(Filter::Is(PARENT.to_owned(), Scalar::Text(task.to_owned())))
+        .filter(Filter::Is(
+            "generation".to_owned(),
+            Scalar::Text(generation.to_owned()),
+        ))
+}
+
 impl ActiveAssignment {
     pub(super) fn for_turn(
         workspaces: &Workspaces,
@@ -355,7 +366,6 @@ impl ActiveAssignment {
         &self,
         check: impl FnOnce(&collab_types::store::Indexed, &collab_types::store::Indexed) -> bool,
     ) -> bool {
-        use collab_types::store::{Filter, PARENT, Query, Value as Scalar};
         let (Some(ws), Some((agent, owner)), Some(generation)) = (
             self.workspaces.upgrade(),
             self.worker.as_agent(),
@@ -372,15 +382,7 @@ impl ActiveAssignment {
         if !triggered::belongs_to_worker(task, &self.place, agent, owner.as_str()) {
             return false;
         }
-        let attempts = Query::of(ATTEMPT, 2)
-            .filter(Filter::Is(
-                PARENT.to_owned(),
-                Scalar::Text(self.place.item.clone()),
-            ))
-            .filter(Filter::Is(
-                "generation".to_owned(),
-                Scalar::Text(generation.clone()),
-            ));
+        let attempts = assignment_receipts(&self.place.item, generation);
         let receipts = index.query(&attempts, &|_| true);
         let [(_, receipt)] = receipts.resources.as_slice() else {
             return false;
@@ -782,33 +784,59 @@ impl Correction {
 /// Keep the finished text separate from the model's surrounding commentary.
 /// A question pauses the same task. Older models may return plain text.
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "camelCase")]
 enum DraftReply {
     Draft(String),
     Question(String),
+    MissingFact(String),
 }
 
-fn draft_answer(words: String) -> (Outcome, bool) {
+#[derive(PartialEq, Eq)]
+enum DraftKind {
+    Text,
+    Question,
+    MissingFact,
+}
+
+fn draft_answer(words: String) -> (Outcome, DraftKind) {
     let envelope = words.trim_start().starts_with('{') || words.contains("```json");
-    let structured = envelope || words.contains("\"draft\"") || words.contains("\"question\"");
+    let structured = envelope
+        || words.contains('{')
+            && (words.contains("\"draft\"")
+                || words.contains("\"question\"")
+                || words.contains("\"missingFact\""));
     let answer = if structured {
         super::device_context::parse_json_lenient::<DraftReply>(&words)
     } else {
         None
     };
-    let question = match answer {
+    let (question, kind) = match answer {
         Some(DraftReply::Draft(text)) if !text.trim().is_empty() => {
-            return (Outcome::Answered(text), false);
+            return (Outcome::Answered(text), DraftKind::Text);
         }
-        Some(DraftReply::Question(text)) => text,
-        None if words.lines().next() == Some("QUESTION") => words
-            .split_once('\n')
-            .map_or_else(String::new, |(_, text)| text.to_owned()),
-        None if !envelope && !words.trim().is_empty() => return (Outcome::Answered(words), false),
+        // A partial JSON example inside commentary is never sufficient
+        // to mark a question as answerable from a later observation.
+        Some(DraftReply::MissingFact(text))
+            if serde_json::from_str::<DraftReply>(&words).is_ok() =>
+        {
+            (text, DraftKind::MissingFact)
+        }
+        Some(DraftReply::Question(text) | DraftReply::MissingFact(text)) => {
+            (text, DraftKind::Question)
+        }
+        None if words.lines().next() == Some("QUESTION") => (
+            words
+                .split_once('\n')
+                .map_or_else(String::new, |(_, text)| text.to_owned()),
+            DraftKind::Question,
+        ),
+        None if !structured && !words.trim().is_empty() => {
+            return (Outcome::Answered(words), DraftKind::Text);
+        }
         Some(DraftReply::Draft(_)) | None => {
             return (
                 Outcome::Failed("The assistant returned an incomplete draft.".to_owned()),
-                false,
+                DraftKind::Text,
             );
         }
     };
@@ -816,10 +844,10 @@ fn draft_answer(words: String) -> (Outcome, bool) {
     if text.is_empty() || text.lines().count() != 1 || text.chars().count() > 1024 {
         return (
             Outcome::Failed("The worker did not return a usable question.".to_owned()),
-            false,
+            DraftKind::Text,
         );
     }
-    (Outcome::Answered(text.to_owned()), true)
+    (Outcome::Answered(text.to_owned()), kind)
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -831,6 +859,8 @@ struct Selection {
     anchor: String,
     #[serde(skip_serializing)]
     independent: bool,
+    #[serde(skip_serializing)]
+    prepared_for: Option<Value>,
 }
 
 impl AssignmentInput {
@@ -954,10 +984,11 @@ impl Session {
                 Settlement::Recorded,
             ));
         };
-        let (outcome, clarification) = match outcome {
+        let (outcome, kind) = match outcome {
             Outcome::Answered(words) if self.independent => draft_answer(words),
-            other => (other, false),
+            other => (other, DraftKind::Text),
         };
+        let clarification = kind != DraftKind::Text;
         let outcome = match outcome {
             Outcome::Answered(ref words) if !clarification
                 && self.correction.as_ref().is_some_and(|edit| !edit.consistent(words)) =>
@@ -987,6 +1018,9 @@ impl Session {
         arguments.insert("finding".into(), json!(words_of(&outcome)));
         if clarification {
             arguments.insert("clarification".into(), json!(true));
+            if self.context_draft && self.personal && kind == DraftKind::MissingFact {
+                arguments.insert("missing_fact".into(), json!(true));
+            }
         }
         if tokens > 0 {
             arguments.insert("reported_tokens".into(), json!(tokens));
@@ -1136,7 +1170,8 @@ impl TaskWork {
                 Ok(input) => {
                     personal = input.personal && input.handoff.is_some();
                     if let Some(handoff) = input.handoff.as_ref().filter(|h| h.independent) {
-                        context_draft = handoff.source == "assistant.context";
+                        context_draft =
+                            handoff.source == "assistant.context" && handoff.prepared_for.is_some();
                         correction = input
                             .previous
                             .as_ref()
@@ -1640,11 +1675,27 @@ mod tests {
         let input =
             "Here is the answer.\n```json\n{\"draft\":\"Can we meet at 3?\"}\n```\nExplanation";
         assert!(matches!(draft_answer(input.to_owned()),
-            (Outcome::Answered(body), false) if body == "Can we meet at 3?"));
+            (Outcome::Answered(body), DraftKind::Text) if body == "Can we meet at 3?"));
         assert!(
             matches!(draft_answer(r#"{"question":"Which week?"}"#.to_owned()),
-            (Outcome::Answered(body), true) if body == "Which week?")
+            (Outcome::Answered(body), DraftKind::Question) if body == "Which week?")
         );
+        assert!(matches!(
+            draft_answer("QUESTION\nWhich week?".into()),
+            (Outcome::Answered(_), DraftKind::Question)
+        ));
+        assert!(
+            matches!(draft_answer(r#"{"missingFact":"Which week is booked?"}"#.into()),
+            (Outcome::Answered(body), DraftKind::MissingFact) if body == "Which week is booked?")
+        );
+        assert!(matches!(
+            draft_answer(r#"Please decide. {"missingFact":"Which week?"}"#.into()),
+            (Outcome::Answered(_), DraftKind::Question)
+        ));
+        assert!(matches!(
+            draft_answer(r#"Mark the example "draft" in pencil."#.into()),
+            (Outcome::Answered(_), DraftKind::Text)
+        ));
         for bad in [
             "",
             r#"{"draft":"  "}"#,
@@ -1655,10 +1706,12 @@ mod tests {
             r#"{"question":"Are you sure?", "draft":"already sent"}"#,
             r#"{"question":"One?\nTwo?"}"#,
             r#"{"question":null}"#,
+            r#"{"missingFact":"  "}"#,
+            r#"{"missingFact":"Where?", "question":"Should we pay?"}"#,
         ] {
             assert!(matches!(
                 draft_answer(bad.to_owned()),
-                (Outcome::Failed(_), false)
+                (Outcome::Failed(_), DraftKind::Text)
             ));
         }
     }
