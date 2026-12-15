@@ -105,13 +105,17 @@ fn reading() -> Value {
 
 /// A headless session drawing the shell, with `devices` publishing the remote audio rows.
 fn session(calls: &Rc<RefCell<Vec<Press>>>) -> Session {
+    session_showing(calls, reading())
+}
+
+fn session_showing(calls: &Rc<RefCell<Vec<Press>>>, devices: Value) -> Session {
     let mut session = Session::headless(
         Options {
             person: "Pat".to_owned(),
             services: vec![
                 Box::new(settings_sections::service::SettingsService::new()),
                 Box::new(Devices {
-                    reading: reading(),
+                    reading: devices,
                     calls: Rc::clone(calls),
                 }),
             ],
@@ -259,6 +263,26 @@ fn a_device_offers_the_row_that_drives_it_with_this_pointer() {
     let mut session = session(&calls);
     open_quick_settings(&mut session);
 
+    press(&mut session, "Drive Ada's laptop with this pointer");
+    until_pressed(&mut session, &calls, "laptop", "control");
+}
+
+#[test]
+fn a_nearby_screen_can_be_arranged_before_its_first_connection() {
+    let _home = tilo_test_env::TestHome::new().expect("a home of the test's own");
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let mut devices = reading();
+    devices["devices"][0]["online"] = json!(false);
+    let mut session = session_showing(&calls, devices);
+    open_quick_settings(&mut session);
+    assert!(
+        says(&session, "In reach"),
+        "{:?}",
+        session.accessible_labels()
+    );
+    assert!(!says(&session, "Takes the sound you send"));
+    assert!(!says(&session, "Use Ada's laptop's connection"));
     press(&mut session, "Drive Ada's laptop with this pointer");
     until_pressed(&mut session, &calls, "laptop", "control");
 }

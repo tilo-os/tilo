@@ -2256,6 +2256,7 @@ d-rdw57vib = Akkustatus
 d-5bw77ouj = Gerätezeile
     .w-takes-the-sound-you-send = Nimmt den Ton an, den du sendest
     .w-here-now = Jetzt hier
+    .w-in-reach = In Reichweite
     .w-away = Abwesend
 
 d-fmkn7v3q = Verbindungstitel

@@ -830,6 +830,8 @@ view accessory_page(address: Text, page: State<Text>) {
                                 device: d.id,
                             )
                         }
+                    } else if d.nearby {
+                        ui.ListRow(d.label, secondary: "In reach", icon: .laptop)
                     } else {
                         ui.ListRow(d.label, secondary: "Away", icon: .laptop)
                     }
@@ -1103,7 +1105,7 @@ view devices_section() {
                                         }
                                     }
                                 }
-                                if d.online {
+                                if d.display and (d.online or d.nearby) {
                                     ui.Button(
                                         "Drive {d.label} with this pointer",
                                         icon: .mouse,
@@ -1246,7 +1248,7 @@ fn sound_chosen(chosen: Option<Int>) -> Bool {
 fn device_line(d: device.PersonalDeviceView, chosen: Option<Int>) -> Text {
     return if sound_chosen(chosen) and d.online and d.audio_output {
         "Takes the sound you send"
-    } else if d.online { "Here now" } else { "Away" }
+    } else if d.online { "Here now" } else if d.nearby { "In reach" } else { "Away" }
 }
 
 /// What the connection shared between this device and another of the person's is, in a row.
