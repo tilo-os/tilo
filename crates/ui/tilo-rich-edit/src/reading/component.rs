@@ -16,6 +16,9 @@ use tilo_ui_base::{text_render::FontChoice, text_render::TextRenderer};
 use tilo_ui_base::{widget::TaffyTreeExt as _, widget::Widget};
 use ui::ColorCompat as _;
 
+mod swipe;
+use swipe::Gesture;
+
 use super::from_rich;
 use super::layout::{ChapterLayout, ChapterLayoutRequest, LaidBlock, LayoutKind, layout_chapter};
 use super::model::{CompositionStyle, ReadingStyle};
@@ -142,8 +145,7 @@ pub struct Reading {
     ribbon: tilo_ui_base::motion::Appearing,
     immersive: bool,
     animate_turns: bool,
-    wheel_travel: f64,
-    wheel_consumed: bool,
+    gesture: Gesture,
     boundary: Event,
     page: usize,
     place: f64,
@@ -163,7 +165,7 @@ pub struct Reading {
     focused: Option<(usize, usize)>,
     anchor: Option<(usize, usize)>,
     reflow: bool,
-    pressed: Option<Band>,
+    pressed: Option<Press>,
     /// The passage selected now, a band for each block it crosses.
     drawn: Vec<Band>,
     /// The direction a page turn waits to start at, `0` for none: a motion starts where the theme
@@ -172,6 +174,12 @@ pub struct Reading {
     turn: Option<Turn>,
     cursor: vello::kurbo::Point,
     dirty: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Press {
+    Page,
+    Word(Band),
 }
 
 /// A laid-out text, keyed by what it was set from.
@@ -199,6 +207,8 @@ struct Turn {
     /// The first page of the spread that left.
     from_page: usize,
     previous: Option<Laid>,
+    /// Signed distance in spreads remaining after a swipe.
+    slide: Option<f64>,
 }
 
 const PAGE_TURN_KEYS: [NamedKey; 8] = [
@@ -301,9 +311,13 @@ impl Reading {
 
     /// The first page the spread shows.
     fn first_page(&self) -> usize {
+        self.spread_start(self.page)
+    }
+
+    fn spread_start(&self, page: usize) -> usize {
         match self.mode {
-            ReadingMode::TwoUp => self.page.saturating_mul(2),
-            _ => self.page,
+            ReadingMode::TwoUp => page.saturating_mul(2),
+            _ => page,
         }
     }
 
@@ -322,6 +336,9 @@ impl Reading {
         {
             return;
         }
+        self.end_preview();
+        self.pressed = None;
+        self.drawn.clear();
         let blocks = self
             .text
             .as_ref()
@@ -536,44 +553,6 @@ impl Reading {
         true
     }
 
-    fn wheel(
-        &mut self,
-        delta: &winit::event::MouseScrollDelta,
-        phase: winit::event::TouchPhase,
-        scale: f64,
-    ) -> bool {
-        use winit::event::{MouseScrollDelta, TouchPhase};
-        let line = tilo_ui_base::widget::line_of_wheel();
-        match delta {
-            MouseScrollDelta::LineDelta(_, y) => *y != 0.0 && self.advance(-f64::from(*y) * line),
-            MouseScrollDelta::PixelDelta(position) => {
-                if phase != TouchPhase::Moved {
-                    self.wheel_travel = 0.0;
-                    self.wheel_consumed = false;
-                }
-                if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) || position.y == 0.0 {
-                    return false;
-                }
-                if self.wheel_consumed {
-                    return true;
-                }
-                let travel = -position.y / scale.max(f64::EPSILON);
-                if self.mode == ReadingMode::Continuous {
-                    let before = self.place;
-                    let handled = self.advance(travel);
-                    self.wheel_consumed = handled && self.place.to_bits() == before.to_bits();
-                    return handled;
-                }
-                self.wheel_travel += travel;
-                if self.wheel_travel.abs() < line {
-                    return true;
-                }
-                self.wheel_consumed = true;
-                self.advance(self.wheel_travel)
-            }
-        }
-    }
-
     fn begin_turn(&mut self, from_page: usize, forward: bool, previous: Option<Laid>) {
         if !self.animate_turns {
             return;
@@ -584,6 +563,7 @@ impl Reading {
             dir: self.pending_turn,
             from_page,
             previous,
+            slide: None,
         });
     }
 
@@ -640,6 +620,34 @@ impl Reading {
                 .fire(Some(Value::Int(i64::try_from(count).unwrap_or(i64::MAX))));
         }
         true
+    }
+
+    fn release_press(&mut self) -> bool {
+        match self.pressed.take() {
+            None => false,
+            Some(Press::Page) => {
+                if self.mode == ReadingMode::Continuous || !self.rect.contains(self.cursor) {
+                    return false;
+                }
+                let third = self.rect.x0 + self.rect.width() / 3.0;
+                self.advance(if self.cursor.x < third { -1.0 } else { 1.0 })
+            }
+            Some(Press::Word(_)) => {
+                let passage = std::mem::take(&mut self.drawn);
+                self.dirty = true;
+                if !self.selected.is_none() {
+                    let ranges = passage
+                        .into_iter()
+                        .flat_map(|band| {
+                            [band.block, band.start, band.end]
+                                .map(|n| Value::Int(i64::try_from(n).unwrap_or(0)))
+                        })
+                        .collect();
+                    self.selected.fire(Some(Value::List(ranges)));
+                }
+                true
+            }
+        }
     }
 
     /// The word under `point`, as a band: presses and drags select whole words.
@@ -820,8 +828,13 @@ impl Reading {
         let motion = theme.motion();
         if self.pending_turn != 0.0 {
             if let Some(turn) = &mut self.turn {
+                let spec = if turn.slide.is_some() {
+                    tilo_ui_base::motion::PanelSlide::SPEC
+                } else {
+                    Drill::SPEC
+                };
                 turn.anim
-                    .show(true, Drill::SPEC, motion, MotionSource::Pointer, now);
+                    .show(true, spec, motion, MotionSource::Pointer, now);
             }
             self.pending_turn = 0.0;
             self.dirty = true;
@@ -888,15 +901,29 @@ impl Reading {
         let Some(laid) = &self.laid else {
             return;
         };
-        if let Some((progress, _moving, dir, from)) = turning {
+        let spread = Spread {
+            face: &face,
+            ink,
+            ink_dim,
+            bands: &bands,
+        };
+        if let Some(offset) = self.slide_offset(turning.map_or(0.0, |t| t.0)) {
+            if !motion.reduced() && offset.abs() > f64::EPSILON {
+                self.draw_slide(scene, transform, text, &spread, laid, offset);
+            } else {
+                self.draw_spread(
+                    scene,
+                    transform,
+                    text,
+                    &spread,
+                    self.first_page(),
+                    Pose::REST,
+                    laid,
+                );
+            }
+        } else if let Some((progress, _moving, dir, from)) = turning {
             let leaving = Drill::pose(-dir * progress, width, motion);
             let arriving = Drill::pose(dir * (1.0 - progress), width, motion);
-            let spread = Spread {
-                face: &face,
-                ink,
-                ink_dim,
-                bands: &bands,
-            };
             let previous = self.turn.as_ref().and_then(|turn| turn.previous.as_ref());
             self.draw_spread(
                 scene,
@@ -917,12 +944,6 @@ impl Reading {
                 laid,
             );
         } else {
-            let spread = Spread {
-                face: &face,
-                ink,
-                ink_dim,
-                bands: &bands,
-            };
             self.draw_spread(
                 scene,
                 transform,
@@ -1004,7 +1025,7 @@ impl Reading {
                 let x = content.center().x;
                 scene.stroke(
                     &vello::kurbo::Stroke::new(1.0),
-                    transform,
+                    posed,
                     paint.ink.with_alpha(0.13),
                     None,
                     &vello::kurbo::Line::new((x, content.y0), (x, content.y1)),
@@ -1102,8 +1123,7 @@ impl Described for Reading {
             ribbon: tilo_ui_base::motion::Appearing::closed(),
             immersive: false,
             animate_turns: true,
-            wheel_travel: 0.0,
-            wheel_consumed: false,
+            gesture: Gesture::Idle,
             boundary: Event::None,
             turned: Event::None,
             moved: Event::None,
@@ -1196,6 +1216,7 @@ impl Described for Reading {
         if let Some(mode) = mode {
             let mode = ReadingMode::from_name(&mode);
             if self.mode != mode {
+                self.cancel_gesture();
                 self.reported = None;
                 self.mode = mode;
             }
@@ -1251,6 +1272,7 @@ impl Described for Reading {
             self.anchor = None;
         }
         if self.text.is_some() && (page != self.page || changed.is_some()) {
+            self.end_preview();
             let leaving = self.first_page();
             let forward = changed.map_or(page >= self.page, |(old, new)| new > old);
             let previous = if changed.is_some() {
@@ -1404,6 +1426,15 @@ impl Widget for Reading {
         self.rect
     }
 
+    fn touch_claim(&self, point: vello::kurbo::Point) -> tilo_ui_base::interaction::TouchClaim {
+        use tilo_ui_base::interaction::TouchClaim;
+        if !self.selected.is_none() && self.word_at(point).is_some() {
+            TouchClaim::HoldDrag
+        } else {
+            TouchClaim::Pointer
+        }
+    }
+
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         match event {
             WindowEvent::KeyboardInput {
@@ -1419,6 +1450,7 @@ impl Widget for Reading {
                 if !PAGE_TURN_KEYS.contains(key) {
                     return;
                 }
+                self.cancel_gesture();
                 let back = matches!(
                     key,
                     NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::PageUp
@@ -1428,7 +1460,7 @@ impl Widget for Reading {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = ctx.logical(position);
-                if let Some(anchor) = self.pressed
+                if let Some(Press::Word(anchor)) = self.pressed
                     && let Some(to) = self.word_at(self.cursor)
                 {
                     let passage = self.passage(anchor, to);
@@ -1447,8 +1479,10 @@ impl Widget for Reading {
                 if !self.rect.contains(point) {
                     return;
                 }
-                self.pressed = self.word_at(point);
-                self.drawn = self.pressed.into_iter().collect();
+                self.cancel_gesture();
+                let word = self.word_at(point);
+                self.pressed = Some(word.map_or(Press::Page, Press::Word));
+                self.drawn = word.into_iter().collect();
                 self.dirty = true;
             }
             WindowEvent::MouseInput {
@@ -1456,40 +1490,17 @@ impl Widget for Reading {
                 button: MouseButton::Left,
                 ..
             } => {
-                if let Some(anchor) = self.pressed.take() {
-                    let mut passage = self.drawn.clone();
-                    if passage.is_empty() {
-                        passage.push(anchor);
-                    }
-                    if !self.selected.is_none() {
-                        let flat: Vec<Value> = passage
-                            .iter()
-                            .flat_map(|band| {
-                                [
-                                    Value::Int(i64::try_from(band.block).unwrap_or(0)),
-                                    Value::Int(i64::try_from(band.start).unwrap_or(0)),
-                                    Value::Int(i64::try_from(band.end).unwrap_or(0)),
-                                ]
-                            })
-                            .collect();
-                        self.selected.fire(Some(Value::List(flat)));
-                    }
-                    *ctx.handled = true;
-                    return;
-                }
-                // A press that marked nothing turns the page: its left third goes back, its
-                // right two thirds on.
-                let point = self.cursor;
-                if !self.rect.contains(point) {
-                    return;
-                }
-                let third = self.rect.x0 + self.rect.width() / 3.0;
-                if self.mode == ReadingMode::Continuous {
-                    return;
-                }
-                *ctx.handled = self.advance(if point.x < third { -1.0 } else { 1.0 });
+                *ctx.handled |= self.release_press();
             }
-            WindowEvent::MouseWheel { delta, phase, .. } if self.rect.contains(self.cursor) => {
+            WindowEvent::Focused(false) => {
+                self.cancel_gesture();
+                self.pressed = None;
+                self.drawn.clear();
+                self.dirty = true;
+            }
+            WindowEvent::MouseWheel { delta, phase, .. }
+                if self.rect.contains(self.cursor) || !matches!(self.gesture, Gesture::Idle) =>
+            {
                 *ctx.handled = self.wheel(delta, *phase, ctx.scale_factor);
             }
             _ => {}
@@ -1557,6 +1568,7 @@ fn mark_range(entry: &str) -> Option<(usize, usize, usize, Color)> {
 
 #[cfg(test)]
 mod tests {
+    mod gestures;
     use tilo_ui_base::{component::Fired, component::Intent};
     use tilo_ui_controls::testing::dispatch;
     use tilo_ui_graph::rich::{Block as WireBlock, RichText};

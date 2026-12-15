@@ -1,0 +1,151 @@
+use super::*;
+use tilo_ui_base::interaction::TouchPointerEmulator;
+use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+use vello::kurbo::Point;
+use winit::event::{DeviceId, Touch, TouchPhase};
+
+fn finger(reader: &mut Reading, emulator: &mut TouchPointerEmulator, phase: TouchPhase, at: Point) {
+    let touch = Touch {
+        device_id: DeviceId::dummy(),
+        phase,
+        location: winit::dpi::PhysicalPosition::new(at.x, at.y),
+        force: None,
+        id: 1,
+    };
+    for event in emulator.events_claimed(&touch, |p| reader.touch_claim(Point::new(p.x, p.y))) {
+        dispatch(reader, &event.window_event(touch.device_id));
+    }
+}
+
+#[test]
+fn a_swipe_follows_the_finger_and_only_lifting_commits_a_spread() {
+    use TouchPhase::{Ended, Moved, Started};
+    for mode in [ReadingMode::Paged, ReadingMode::TwoUp] {
+        let (mut book, queue) = reader(&long_text(), None);
+        book.mode = mode;
+        lay_out(&mut book, 800.0, 360.0).unwrap();
+        let _ = queue.take();
+        let mut hand = TouchPointerEmulator::default();
+        finger(&mut book, &mut hand, Started, Point::new(610.0, 140.0));
+        finger(&mut book, &mut hand, Moved, Point::new(410.0, 144.0));
+        assert_eq!(book.slide_offset(0.0), Some(0.25));
+        lay_out(&mut book, 800.0, 360.0).unwrap();
+        assert_eq!(book.page, 0);
+        assert!(queue.take().is_empty());
+        finger(&mut book, &mut hand, Ended, Point::new(410.0, 144.0));
+        assert_eq!(book.page, 1);
+        assert_eq!(book.slide_offset(0.0), Some(-0.75));
+        assert_eq!(queue.take().len(), 1);
+        finger(&mut book, &mut hand, Started, Point::new(80.0, 150.0));
+        finger(&mut book, &mut hand, Moved, Point::new(380.0, 152.0));
+        finger(&mut book, &mut hand, Ended, Point::new(380.0, 152.0));
+        assert_eq!(book.page, 0);
+        assert_eq!(queue.take().len(), 1);
+    }
+}
+
+#[test]
+fn reversing_or_cancelling_a_swipe_keeps_the_same_passage() {
+    use TouchPhase::{Cancelled, Ended, Moved, Started};
+    let (mut book, queue) = reader(&long_text(), None);
+    lay_out(&mut book, 480.0, 360.0).unwrap();
+    let _ = queue.take();
+    let mut hand = TouchPointerEmulator::default();
+    for phase in [Cancelled, Ended] {
+        finger(&mut book, &mut hand, Started, Point::new(320.0, 120.0));
+        finger(&mut book, &mut hand, Moved, Point::new(110.0, 130.0));
+        // Even a large vertical drift after the turn begins cannot switch axes.
+        let x = if phase == Ended { 311.0 } else { 110.0 };
+        finger(&mut book, &mut hand, Moved, Point::new(x, 290.0));
+        finger(&mut book, &mut hand, phase, Point::new(x, 290.0));
+        assert_eq!(book.page, 0);
+        assert!(queue.take().is_empty());
+    }
+}
+
+#[test]
+fn a_swipe_at_the_edge_asks_once_for_the_next_chapter_even_without_animation() {
+    use TouchPhase::{Ended, Moved, Started};
+    let (mut book, queue) = reader("Title", None);
+    book.animate_turns = false;
+    book.boundary = Event::View(Intent::new(&queue, "r", "boundary"));
+    lay_out(&mut book, 390.0, 480.0).unwrap();
+    let _ = queue.take();
+    let mut hand = TouchPointerEmulator::default();
+    finger(&mut book, &mut hand, Started, Point::new(300.0, 120.0));
+    finger(&mut book, &mut hand, Moved, Point::new(100.0, 120.0));
+    assert!(book.slide_offset(0.0).is_none());
+    assert!(queue.take().is_empty());
+    finger(&mut book, &mut hand, Ended, Point::new(100.0, 120.0));
+    let events = queue.take();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event, "boundary");
+    assert_eq!(events[0].value, Some(Value::Int(1)));
+    assert!(!book.needs_animation_frame());
+}
+
+#[test]
+fn a_reduced_motion_swipe_lands_without_sliding() {
+    use TouchPhase::{Ended, Moved, Started};
+    let (mut book, _) = reader(&long_text(), None);
+    lay_out(&mut book, 480.0, 320.0).unwrap();
+    let mut hand = TouchPointerEmulator::default();
+    finger(&mut book, &mut hand, Started, Point::new(350.0, 120.0));
+    finger(&mut book, &mut hand, Moved, Point::new(100.0, 120.0));
+    finger(&mut book, &mut hand, Ended, Point::new(100.0, 120.0));
+    book.paint(
+        &mut vello::Scene::new(),
+        Affine::IDENTITY,
+        &mut TextRenderer::new(),
+        &tilo_ui_base::theme::Theme::dark().with_reduce_motion(true),
+    );
+    assert_eq!(book.page, 1);
+    assert!(!book.needs_animation_frame());
+}
+
+#[test]
+fn holding_a_word_and_dragging_selects_without_turning() {
+    let (mut book, queue) = reader(&long_text(), None);
+    book.selected = Event::View(Intent::new(&queue, "r", "selected"));
+    lay_out(&mut book, 480.0, 320.0).unwrap();
+    let _ = queue.take();
+    let mut hand = TouchPointerEmulator::default();
+    let rect = book.content_rect();
+    let start = (0..100)
+        .map(|y| Point::new(rect.x0 + 5.0, rect.y0 + f64::from(y)))
+        .find(|at| book.word_at(*at).is_some())
+        .unwrap();
+    finger(&mut book, &mut hand, TouchPhase::Started, start);
+    let deadline = hand.long_press_deadline().unwrap();
+    let (device, events) = hand.poll(deadline).unwrap();
+    for event in events {
+        dispatch(&mut book, &event.window_event(device));
+    }
+    let end = Point::new(start.x + 180.0, start.y);
+    finger(&mut book, &mut hand, TouchPhase::Moved, end);
+    finger(&mut book, &mut hand, TouchPhase::Ended, end);
+    let events = queue.take();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event, "selected");
+    assert!(matches!(&events[0].value, Some(Value::List(range))
+        if matches!(range.get(2), Some(Value::Int(end)) if *end > 1)));
+    assert_eq!(book.page, 0);
+    assert!(book.drawn.is_empty());
+}
+
+#[test]
+fn a_release_from_outside_and_a_lost_press_do_not_turn_pages() {
+    let (mut book, queue) = reader(&long_text(), None);
+    book.paper = Some(Color::WHITE);
+    lay_out(&mut book, 480.0, 320.0).unwrap();
+    let _ = queue.take();
+    dispatch(&mut book, &cursor_moved(478.0, 5.0));
+    dispatch(&mut book, &mouse_release());
+    dispatch(&mut book, &mouse_press());
+    dispatch(&mut book, &WindowEvent::Focused(false));
+    dispatch(&mut book, &mouse_release());
+    assert!(queue.take().is_empty());
+    dispatch(&mut book, &mouse_press());
+    dispatch(&mut book, &mouse_release());
+    assert_eq!(book.page, 1);
+}
