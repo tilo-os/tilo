@@ -282,7 +282,19 @@ view assigned_work(ag: workspace.Agent, who: Actor) {
                     }
                 }
             }
-            if assigned.is_empty() {
+            if ag.state != .paused and not tasks.tasks.items.any(t -> t.assignee == .some(who)) {
+                let plan = std.say(
+                    "Draft a Tilo setup checklist for backup, migration, accounts and a second device. Leave files and settings unchanged.",
+                )
+                ui.EmptyState(
+                    "Give {ag.name} a first task",
+                    icon: .list_checks,
+                    message: plan,
+                    action: "Assign checklist in this workspace",
+                ) {
+                    on act: tasks.new_task(tasks.tasks, assignee: .some(who), title: plan)
+                }
+            } else if assigned.is_empty() {
                 ui.EmptyState("No open tasks", icon: .list_checks)
             } else {
                 ui.VirtualList {

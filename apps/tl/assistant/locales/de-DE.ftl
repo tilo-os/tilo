@@ -140,6 +140,9 @@ d-krslqnkk = Zugewiesene Aufgaben
     .w-assigned-tasks-could-not-be-read = Zugewiesene Aufgaben konnten nicht gelesen werden
     .w-is-paused = { $name } ist pausiert
     .w-give-a-task = Aufgabe für { $name }
+    .w-draft-a-tilo-setup-checklist-for = Entwirf eine Checkliste für die Einrichtung von Tilo mit Sicherung, Datenübernahme, Konten und einem zweiten Gerät. Lass Dateien und Einstellungen unverändert.
+    .w-give-a-first-task = Gib { $name } eine erste Aufgabe
+    .w-assign-checklist-in-this-workspace = Checkliste in diesem Arbeitsbereich zuweisen
     .w-no-open-tasks = Keine offenen Aufgaben
 
 d-qwsxr3mv = Zugewiesene Aufgaben

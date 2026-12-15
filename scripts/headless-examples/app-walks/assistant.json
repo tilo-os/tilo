@@ -61,7 +61,7 @@
         {"click_any": [{"prefix": "Use this key"}]},
         {"must": {"see": ["Your assistant is almost ready", "Set up the assistant"], "within": 20}},
         {"click_any": [{"prefix": "Set up the assistant"}]},
-        {"must": {"see": ["No open tasks", "Give Assistant a task", "Ask a question"], "within": 40}},
+        {"must": {"see": ["Assign checklist in this workspace", "Give Assistant a task", "Ask a question"], "within": 40}},
         {"click_any": [{"prefix": "Ask a question"}]},
         {
           "must": {
@@ -130,6 +130,19 @@
         {"must": {"see": ["Switched to fake-model-pro", "[OpenAI fake-model-pro] Done: ok"], "within": 90}}
       ],
       "budget_ms": 120000
+    },
+    {
+      "id": "setup_checklist",
+      "said": "Review the setup request, assign it once and find the task in the live Tasks view",
+      "ops": [
+        {"click_any": [{"prefix": "Assigned work"}]},
+        {"must": {"see": ["Assign checklist in this workspace", {"prefix": "Draft a Tilo setup checklist"}], "within": 20}},
+        {"click_any": [{"prefix": "Assign checklist in this workspace"}]},
+        {"must_not": {"see": ["Assign checklist in this workspace"], "within": 30}},
+        {"click_any": [{"prefix": "Ask a question"}]},
+        {"must": {"see": ["Live Task Board", {"prefix": "Draft a Tilo setup checklist"}], "within": 30}}
+      ],
+      "budget_ms": 90000
     },
     {
       "id": "dark",
