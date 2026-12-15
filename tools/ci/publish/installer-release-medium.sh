@@ -2,7 +2,7 @@
 # The live installer medium a release publishes, from an OS release image this
 # tree composed, with its internal bundle and the release payload beside it.
 #
-#   installer-release-medium.sh ARCH IMAGE_DIR OUT
+#   installer-release-medium.sh ARCH IMAGE_DIR OUT [SELECTION_DIR]
 #
 # IMAGE_DIR is an OS image build left: the OCI layout `oci/` and the digest that names it
 # (os/image/build-layer.sh compose). The medium itself is tools/ci/publish/installer-medium.sh's,
@@ -33,7 +33,7 @@ set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
 cd "$repo_root"
 
-arch=${1:?usage: installer-release-medium.sh ARCH IMAGE_DIR OUT}
+arch=${1:?usage: installer-release-medium.sh ARCH IMAGE_DIR OUT [SELECTION_DIR]}
 in=${2:?}
 out=${3:?}
 case $arch in x86_64|aarch64) ;; *) die "unknown architecture: $arch" ;; esac
@@ -53,6 +53,12 @@ release_tag=${TILO_INSTALLER_RELEASE_TAG:-$default_tag}
 version=${TILO_INSTALLER_VERSION:-$default_version}
 channel=${TILO_INSTALLER_CHANNEL:-stable}
 [[ $release_tag =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || die "release tag is not a release identity: $release_tag"
+
+unset TILO_INSTALLER_RELEASE_TARGET_DIR
+if [[ -n ${4:-} ]]; then
+  TILO_INSTALLER_RELEASE_TARGET_DIR=$(python3 -I tools/ci/publish/installer_target.py select "$4" --arch "$arch")
+  export TILO_INSTALLER_RELEASE_TARGET_DIR
+fi
 
 rm -rf "$out"
 mkdir -p "$out"

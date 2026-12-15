@@ -117,7 +117,14 @@ rm -rf "$medium" "$medium.sha256" "$medium.hardware.json" "$out/source.json" "$o
 # admits, with its repository, digest, architecture and update origin written
 # out explicitly rather than inferred from a hardware profile.
 target_json=""
-if [ -n "${TILO_INSTALLER_TARGET_OCI:-}" ]; then
+unset TILO_INSTALLER_OFFLINE_TARGET_DIR
+if [[ -n ${TILO_INSTALLER_RELEASE_TARGET_DIR:-} ]]; then
+  [[ -z ${TILO_INSTALLER_TARGET_OCI:-} && -z ${TILO_INSTALLER_TARGET_SIGNATURE:-} ]] ||
+    die "a release target cannot be mixed with a development transport"
+  export TILO_INSTALLER_OFFLINE_TARGET_DIR="$TILO_INSTALLER_RELEASE_TARGET_DIR"
+  export TILO_INSTALLER_DEV_TARGET=0 TILO_INSTALLER_DEV_KEY=0
+  target_json="$TILO_INSTALLER_RELEASE_TARGET_DIR/target.json"
+elif [ -n "${TILO_INSTALLER_TARGET_OCI:-}" ]; then
   : "${TILO_INSTALLER_TARGET_REPOSITORY:?TILO_INSTALLER_TARGET_REPOSITORY is required with a target}"
   : "${TILO_INSTALLER_TARGET_DIGEST:?TILO_INSTALLER_TARGET_DIGEST is required with a target}"
   : "${TILO_INSTALLER_TARGET_ARCHITECTURE:?TILO_INSTALLER_TARGET_ARCHITECTURE is required with a target}"
@@ -198,7 +205,11 @@ export TILO_REQUIRE_PCR_PREDICTION=0 TILO_ALLOW_LOCAL_PCR_SIGNING=0
 # org.tilo.vm-install-proof port (`vm.sh boot-installer --install-proof`, or
 # `tilo-vm scenario install` with TILO_UNVERIFIED_VM_INSTALL=1); on hardware the
 # preflight still runs and refuses.
-export TILO_UNVERIFIED_VM_INSTALL=1
+if [[ -n ${TILO_INSTALLER_RELEASE_TARGET_DIR:-} ]]; then
+  export TILO_UNVERIFIED_VM_INSTALL=0
+else
+  export TILO_UNVERIFIED_VM_INSTALL=1
+fi
 export TMPDIR="$work/tmp"
 mkdir -p "$TMPDIR"
 podman tag "$id" "$TILO_IMAGE"
@@ -231,6 +242,7 @@ sha256sum "$medium" | awk '{print $1 "  disk.qcow2"}' > "$medium.sha256"
 python3 - "$medium" "$medium.hardware.json" "$out/source.json" "$arch" "$actual_digest" "$rootfs" "$target_json" <<'PY'
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -259,6 +271,9 @@ source = {
     "trust": "development-unsigned",
     "release": False,
 }
+if directory := os.environ.get("TILO_INSTALLER_RELEASE_TARGET_DIR"):
+    source["trust"] = "unsigned-live-signed-target"
+    source["os_release"] = json.loads((Path(directory).parent / "selection.json").read_text())
 Path(destination).write_text(json.dumps(source, indent=2, sort_keys=True) + "\n")
 PY
 printf 'built %s from %s\n' "$medium" "$actual_digest"

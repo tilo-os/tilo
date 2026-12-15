@@ -21,6 +21,32 @@ and checks it is complete, with every checksum
 the files and publishes nothing. A break shows on the day it happens and t
 bisects it.
 
+## Select the OS before tagging the installer
+
+The live installer and the OS it puts on disk have separate release identities.
+With `tools/ci/publish/installer-target.json` set to `null`, only disposable VM
+testing is possible. The release catalogue refuses these builds before signing.
+
+1. Retrieve the `publish-os-release` outputs from the protected OS release
+   run. In the directory containing `index/`, `aarch64/` and `x86_64/`
+   each subdirectory should contain a signed publication receipt. From the
+   repository root run
+   `python3 -I tools/ci/publish/installer_target.py from-receipts /path/to/os-release`.
+   Review the printed generation, source revision and three digests against
+   the release, then commit the object in `installer-target.json`. If a tag
+   already existed, use the original publication receipts. Keep private
+   firmware and board-specific images out of this file.
+2. Run `t test medium/target-aarch64 medium/target-x86_64`. Each job verifies
+   the index and child signatures, build provenance, generation and revision
+   before saving the offline transport. A missing signature or a failed fetch
+   stops assembly. Both the raw image and USB-free bundle come from the same
+   disk with that transport and a sealed copy of its expected identity.
+3. Run `t test medium/cycle-aarch64 medium/cycle-x86_64`. Check encrypted
+   erase, prepared partitions and guided installation beside another OS.
+   Publication of either internal bundle requires both cycles and the x86-64
+   internal install test. These VM tests do not qualify any physical model.
+   Verify boot, recovery and device support on each model before listing it.
+
 ## Publishing a release
 
 Pushing a protected `imager-vMAJOR.MINOR.PATCH` tag runs the same checks on the

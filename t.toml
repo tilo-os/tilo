@@ -6208,7 +6208,7 @@ name = "publish-internal-bundle-{arch}"
 # Publishes with a stored token, to the forge's package registry.
 egress = { to = ["code.tilo.so:443"] }
 run = "GITHUB_REF_NAME=${T_REF#tag:} FORGEJO_TOKEN=$TILO_PACKAGES_TOKEN bash apps/imager/packaging/publish-internal-bundle.sh /target/imager-medium/{arch}/bundle"
-needs = ["medium/imager-{arch}", "release/internal-cycle-x86_64"]
+needs = ["medium/imager-{arch}", "medium/cycle-x86_64", "medium/cycle-aarch64", "release/internal-cycle-x86_64"]
 requires = ["arch={arch}"]
 cache = false
 timeout_secs = 3600
@@ -6222,7 +6222,7 @@ arch = ["x86_64", "aarch64"]
 # apps/imager/release-catalog.json.
 [[check]]
 name = "release-catalog/imager"
-run = "TILO_REQUIRE_INTERNAL_BUNDLE=1 GITHUB_REF_NAME=${T_REF#tag:} bash apps/imager/packaging/build-release-catalog.sh /target/imager-medium /target/imager-release/catalog"
+run = "python3 -I tools/ci/publish/installer_target.py check /target/imager-medium && TILO_REQUIRE_INTERNAL_BUNDLE=1 GITHUB_REF_NAME=${T_REF#tag:} bash apps/imager/packaging/build-release-catalog.sh /target/imager-medium /target/imager-release/catalog"
 # The catalogue names what the release ships, each artifact given by its own need: nothing here is
 # built for the node's architecture.
 requires = ["arch=any"]
@@ -6910,6 +6910,23 @@ heavy = true
 default = false
 on = ["dispatch"]
 
+# Fetch and verify only the reviewed OS release. Keep registry redirects and
+# transparency log access out of the disk builder. No credentials are needed.
+[[check]]
+name = "medium/target-{arch}"
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "python3 -I tools/ci/publish/installer_target.py prepare /target/imager-target/{arch} --arch {arch}"
+needs = ["signing-tools"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+requires = ["arch={arch}"]
+isolation = "vm"
+outputs = ["/target/imager-target/{arch}/**"]
+timeout_secs = 3600
+default = false
+on = ["dispatch"]
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 # The live installer medium a release publishes, from the release image this tree composes:
 # the bootable qcow2, the raw payload the Imager downloads and writes with the catalog entry
 # that names its bytes, and the internal bundle the Imager stages onto a machine's own disk
@@ -6923,10 +6940,10 @@ name = "medium/imager-{arch}"
 # Pinned: it runs in the OS assembler image, which carries the install's tools, and the disk
 # step installs from container storage, so it pulls no image.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash tools/ci/publish/installer-release-medium.sh {arch} /target/os/{arch}/release-image /target/imager-medium/{arch}"
-needs = ["os-release-image-{arch}", "bootc-alongside-{arch}"]
+run = "bash tools/ci/publish/installer-release-medium.sh {arch} /target/os/{arch}/release-image /target/imager-medium/{arch} /target/imager-target/{arch}"
+needs = ["medium/target-{arch}", "signing-tools", "os-release-image-{arch}", "bootc-alongside-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
-env = { TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/{arch}/bootc" }
+env = { TILO_GITHUB_ASSET_CACHE = "/target/signing-tools", TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/{arch}/bootc" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/imager-medium/{arch}/**"]
