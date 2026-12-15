@@ -46,7 +46,8 @@ FROM scratch AS cfs-source
 FROM scratch AS board-inputs
 ARG TILO_HARDWARE_PROFILE
 COPY os/dev/prepare-hardware-profile.py os/dev/hardware_profile.py /tilo/os/dev/
-COPY os/scripts/build-initramfs.sh os/scripts/verify-board-initramfs.py /tilo/os/scripts/
+COPY os/scripts/build-initramfs.sh os/scripts/verify-board-initramfs.py \
+     os/scripts/clean-bootc-transient-state.py /tilo/os/scripts/
 COPY os/hardware/profiles /tilo/os/hardware/profiles
 COPY os/dev/install-board-layer.sh /tilo/os/dev/
 COPY os/usr/lib/systemd/system/sshd.service.d/20-tilo-board.conf /tilo/os/usr/lib/systemd/system/sshd.service.d/
@@ -63,12 +64,15 @@ ARG TILO_HARDWARE_PROFILE
 ARG TILO_TARGET_IMGREF
 # Buildah leaves the rpms mount out of the layer cache key; this ARG keys it on RPMS_REF.
 ARG RPMS_REF
+# The base hands us an empty /var. Give dracut its scratch directory for
+# package scriptlets and the board initramfs, then clean it before sealing.
 # tilo-rpm-snapshot-package[aarch64]: qcom-firmware
 RUN --mount=type=bind,from=rpms,source=/repo,target=/repo \
     --mount=type=bind,from=board-inputs,source=/tilo,target=/run/tilo-board \
     case "${TILO_HARDWARE_PROFILE:-}" in ''|generic) echo 'a board profile is required' >&2; exit 1 ;; esac \
     && set -- /usr/lib/modules/*/ \
     && { [ "$#" = 1 ] || { echo "expected one kernel in the dev image, found $#" >&2; exit 1; }; } \
+    && install -d -m 1777 /var/tmp \
     && kver="$(basename "$1")" \
     && { [ "$TILO_HARDWARE_PROFILE" != lenovo-83ed ] || dnf install -y --setopt=reposdir=/repo qcom-firmware; } \
     && python3 -B /run/tilo-board/os/dev/prepare-hardware-profile.py \
@@ -80,7 +84,7 @@ RUN --mount=type=bind,from=rpms,source=/repo,target=/repo \
     && bash /run/tilo-board/os/scripts/build-initramfs.sh "$kver" \
     && rm -f /boot/vmlinuz-* /boot/initramfs-* /boot/System.map-* /boot/config-* \
     && dnf clean all \
-    && rm -rf /var/log/dnf5.log* /var/cache/libdnf5 /var/lib/dnf/system-repo.lock /run/dnf \
+    && python3 -I /run/tilo-board/os/scripts/clean-bootc-transient-state.py \
     && bootc container lint
 
 # The kernel the UKI embeds, split out of the same root (os/Containerfile's
