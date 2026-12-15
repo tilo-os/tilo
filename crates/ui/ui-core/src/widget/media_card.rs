@@ -2372,6 +2372,7 @@ impl Widget for MediaGrid {
             // for it are enough at whatever width the solve gives it.
             if let Some(columns) = &self.columns {
                 columns.set_gap(self.column_gap);
+                columns.set_row_gap(self.row_gap);
                 if self.rect.width() <= 0.0
                     && let Some(room) = tilo_ui_base::widget::layout::layout_room()
                 {

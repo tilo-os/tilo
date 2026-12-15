@@ -7189,6 +7189,13 @@
           }
         },
         {
+          "name": "resume",
+          "doc": "A saved block and character from `showing`, used on first presentation. The page number alone cannot locate a passage laid out at a different width.",
+          "type": {
+            "list": "int"
+          }
+        },
+        {
           "name": "paper",
           "doc": "The paper behind the words, as a colour (`#rrggbb`); the theme's content colour unless said.",
           "type": {

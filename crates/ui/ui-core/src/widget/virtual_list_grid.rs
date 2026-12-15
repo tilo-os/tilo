@@ -21,6 +21,7 @@ use tilo_ui_base::widget::layout::Styles;
 pub struct GridColumns {
     count: Cell<usize>,
     gap: Cell<f64>,
+    row_gap: Cell<f64>,
 }
 
 impl GridColumns {
@@ -29,6 +30,7 @@ impl GridColumns {
         Self {
             count: Cell::new(1),
             gap: Cell::new(0.0),
+            row_gap: Cell::new(0.0),
         }
     }
 
@@ -44,6 +46,10 @@ impl GridColumns {
 
     pub fn set_gap(&self, gap: f64) {
         self.gap.set(gap.max(0.0));
+    }
+
+    pub fn set_row_gap(&self, gap: f64) {
+        self.row_gap.set(gap.max(0.0));
     }
 
     fn gap(&self) -> f64 {
@@ -175,6 +181,10 @@ impl VirtualRows {
     pub(super) fn measure_lines(&mut self, measured: Vec<(usize, ListKey, f64)>) {
         let columns = self.grid_columns();
         let len = self.model.len();
+        let gap = self
+            .grid
+            .as_ref()
+            .map_or(0.0, |grid| grid.columns.row_gap.get());
         let mut at = 0;
         while at < measured.len() {
             let line = measured[at].0 / columns;
@@ -193,7 +203,10 @@ impl VirtualRows {
             } else {
                 columns
             };
-            let share = height / f64_of(cards.max(1));
+            // The viewport owns the pitch, including space between mounted
+            // bands. Keep it outside the cards and off the final line.
+            let after = if first + cards < len { gap } else { 0.0 };
+            let share = (height + after) / f64_of(cards.max(1));
             for (index, key, _) in measured[at..end].iter().cloned() {
                 self.viewport.measure(index, key, share.max(1.0));
             }

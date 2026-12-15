@@ -88,6 +88,9 @@ pub struct ReadingProps {
     /// the same block again after another moved the page shows it again, so a link to a passage
     /// lands on it every time.
     pub reveal: Option<i64>,
+    /// A saved block and character from `showing`, used on first presentation.
+    /// The page number alone cannot locate a passage laid out at a different width.
+    pub resume: Vec<i64>,
     /// The paper behind the words, as a colour (`#rrggbb`); the theme's content colour unless
     /// said.
     pub paper: Option<String>,
@@ -158,6 +161,8 @@ pub struct Reading {
     reveal: Option<i64>,
     shown_reveal: Option<i64>,
     focused: Option<(usize, usize)>,
+    anchor: Option<(usize, usize)>,
+    reflow: bool,
     pressed: Option<Band>,
     /// The passage selected now, a band for each block it crosses.
     drawn: Vec<Band>,
@@ -361,6 +366,7 @@ impl Reading {
                 }
             }
         }
+        self.reflow = true;
         self.laid = Some(Laid {
             frontispiece,
             key,
@@ -377,87 +383,102 @@ impl Reading {
         if self.laid.is_none() {
             return;
         }
+        let reflow = std::mem::take(&mut self.reflow);
+        let target = self
+            .reveal
+            .filter(|v| Some(*v) != self.shown_reveal)
+            .and_then(|block| usize::try_from(block).ok());
+        if let Some(block) = target {
+            self.shown_reveal = self.reveal;
+            self.anchor = None;
+            self.locate(block, 0, true);
+        } else if reflow && let Some((block, character)) = self.anchor {
+            self.locate(block, character, false);
+        }
         if self.page >= self.page_count() {
             self.page = self.bound();
             self.report_turn();
         }
-        self.reveal_page();
         self.note_page_start();
     }
 
-    /// Show the page the block `reveal` names stands on, where the view asked for one it has
-    /// not shown since.
-    fn reveal_page(&mut self) {
-        let Some(block) = self.reveal.and_then(|b| usize::try_from(b).ok()) else {
+    /// Keep a source location through repeated reflows. Choosing the first word of
+    /// the new page on each resize would slowly walk back through the chapter.
+    fn locate(&mut self, block: usize, character: usize, navigate: bool) {
+        let Some(laid) = &self.laid else { return };
+        let Some(b) = laid.layout.blocks.iter().find(|b| b.index == block) else {
+            self.anchor = None;
             return;
         };
-        if self.shown_reveal == self.reveal {
-            return;
-        }
-        let Some(laid) = &self.laid else {
-            return;
-        };
-        let Some(laid_block) = laid.layout.blocks.iter().find(|b| b.index == block) else {
-            return;
-        };
-        self.shown_reveal = self.reveal;
+        let y = b
+            .lines
+            .iter()
+            .rev()
+            .find(|line| line.runs.iter().any(|run| run.char_start <= character))
+            .map_or(b.top, |line| line.y);
         if self.mode == ReadingMode::Continuous {
             let extent = self.scroll_extent(laid);
             let place = if extent > 0.0 {
-                f64::from(laid_block.top) / extent
+                f64::from(y) / extent
             } else {
                 0.0
             };
+            let anchor = self.anchor;
             self.scroll_to(place);
+            self.anchor = anchor;
             return;
         }
         let page = laid
             .layout
             .pages
-            .iter()
-            .rposition(|start| *start <= laid_block.top)
-            .unwrap_or(0);
-        let page = match self.mode {
-            ReadingMode::TwoUp => page / 2,
-            _ => page,
+            .partition_point(|start| *start <= y)
+            .saturating_sub(1);
+        let page = if self.mode == ReadingMode::TwoUp {
+            page / 2
+        } else {
+            page
         };
         let leaving = self.first_page();
-        self.page = page.min(self.page_count().saturating_sub(1));
-        if self.first_page() != leaving {
+        self.page = page.min(self.bound());
+        if navigate && self.first_page() != leaving {
             self.begin_turn(leaving, self.first_page() > leaving, None);
         }
-        self.report_turn();
+        if navigate || self.first_page() != leaving {
+            self.report_turn();
+        }
     }
 
-    /// The block the page beginning at `page` starts at.
-    fn block_of(&self, page: usize) -> usize {
-        let Some(laid) = &self.laid else {
-            return 0;
-        };
+    fn location_of(&self, page: usize) -> Option<(usize, usize)> {
+        let laid = self.laid.as_ref()?;
         let start = laid.layout.pages.get(page).copied().unwrap_or(0.0) + self.offset(laid);
-        laid.layout
-            .blocks
+        let b = laid.layout.blocks.iter().find(|b| b.bottom > start)?;
+        let character = b
+            .lines
             .iter()
-            .find(|block| block.top + (block.bottom - block.top) > start)
-            .map_or(0, |block| block.index)
+            .find(|line| line.y + b.line_height > start)
+            .and_then(|line| line.runs.iter().map(|run| run.char_start).min())
+            .unwrap_or(0);
+        Some((b.index, character))
     }
 
-    /// Tell the app which block the page starts at, when the page changed.
+    fn block_of(&self, page: usize) -> usize {
+        self.location_of(page).map_or(0, |(block, _)| block)
+    }
+
     fn note_page_start(&mut self) {
-        if self.laid.is_none() {
+        let Some((block, character)) = self.anchor.or_else(|| self.location_of(self.first_page()))
+        else {
+            return;
+        };
+        self.anchor = Some((block, character));
+        if self.focused == self.anchor {
             return;
         }
-        let page = self.first_page();
-        let block = self.block_of(page);
-        let here = Some((page, block));
-        if self.focused == here {
-            return;
-        }
-        self.focused = here;
+        self.focused = self.anchor;
         if !self.showing.is_none() {
             self.showing.fire(Some(Value::List(vec![
                 Value::Int(i64::try_from(block).unwrap_or(0)),
-                Value::Int(0),
+                Value::Int(i64::try_from(character).unwrap_or(0)),
             ])));
         }
     }
@@ -573,6 +594,7 @@ impl Reading {
         }
         let leaving = self.first_page();
         self.page = page;
+        self.anchor = None;
         self.begin_turn(leaving, self.first_page() > leaving, None);
         self.dirty = true;
         self.note_page_start();
@@ -581,7 +603,9 @@ impl Reading {
 
     fn report_turn(&self) {
         if !self.turned.is_none() {
-            let block = self.block_of(self.first_page());
+            let block = self
+                .anchor
+                .map_or_else(|| self.block_of(self.first_page()), |(block, _)| block);
             self.turned.fire(Some(Value::List(vec![
                 Value::Int(i64::try_from(self.page).unwrap_or(i64::MAX)),
                 Value::Int(i64::try_from(block).unwrap_or(i64::MAX)),
@@ -595,6 +619,7 @@ impl Reading {
             return;
         }
         self.place = place;
+        self.anchor = None;
         self.dirty = true;
         if !self.moved.is_none() {
             self.moved.fire(Some(Value::Float(place)));
@@ -1090,6 +1115,8 @@ impl Described for Reading {
             reveal: None,
             shown_reveal: None,
             focused: None,
+            anchor: None,
+            reflow: false,
             pressed: None,
             drawn: Vec::new(),
             pending_turn: 0.0,
@@ -1113,6 +1140,7 @@ impl Described for Reading {
             page,
             place,
             reveal,
+            resume,
             paper,
             ink,
             highlights,
@@ -1213,7 +1241,16 @@ impl Described for Reading {
         let place = place.unwrap_or(0.0).clamp(0.0, 1.0);
         let changed = self.section.zip(section).filter(|(old, new)| old != new);
         self.section = section;
-        if page != self.page || changed.is_some() {
+        if self.text.is_none() {
+            if let [block, character] = resume.as_slice() {
+                self.anchor = usize::try_from(*block)
+                    .ok()
+                    .zip(usize::try_from(*character).ok());
+            }
+        } else if page != self.page || changed.is_some() || (place - self.place).abs() > 1e-6 {
+            self.anchor = None;
+        }
+        if self.text.is_some() && (page != self.page || changed.is_some()) {
             let leaving = self.first_page();
             let forward = changed.map_or(page >= self.page, |(old, new)| new > old);
             let previous = if changed.is_some() {
@@ -1302,6 +1339,7 @@ impl Widget for Reading {
         {
             self.dirty = true;
         }
+        self.reflow |= (self.rect.height() - rect.height()).abs() > 0.5;
         self.rect = rect;
     }
 
@@ -1732,6 +1770,52 @@ mod tests {
             other => panic!("a turn says its page and block, not {other:?}"),
         }
         assert_eq!(reading.page, 1);
+    }
+
+    #[test]
+    fn a_passage_inside_a_long_paragraph_survives_reflow_and_reopening() {
+        let (mut phone, queue) = reader(&long_text(), None);
+        phone.showing = Event::View(Intent::new(&queue, "r", "showing"));
+        lay_out(&mut phone, 320.0, 480.0).unwrap();
+        let _ = queue.take();
+        let next = tilo_ui_base::synthetic_input::named_key(NamedKey::PageDown);
+        for _ in 0..3 {
+            assert!(dispatch(&mut phone, &next));
+        }
+        let events = queue.take();
+        let here = events.iter().rev().find(|e| e.event == "showing").unwrap();
+        let Some(Value::List(position)) = &here.value else {
+            panic!("no reading position")
+        };
+        let [Value::Int(0), Value::Int(character)] = position.as_slice() else {
+            panic!("expected a character within the first paragraph")
+        };
+        assert!(*character > 0);
+        let mut desk = Reading::from_props(
+            "r",
+            ReadingProps {
+                value: phone.text.clone(),
+                resume: vec![0, *character],
+                page: Some(3),
+                ..ReadingProps::default()
+            },
+        );
+        lay_out(&mut desk, 1080.0, 720.0).unwrap();
+        assert!(desk.page < 3);
+        assert!(desk.location_of(desk.page).unwrap().1 <= usize::try_from(*character).unwrap());
+        assert!(
+            desk.page == desk.bound()
+                || desk.location_of(desk.page + 1).unwrap().1
+                    > usize::try_from(*character).unwrap()
+        );
+        lay_out(&mut desk, 360.0, 660.0).unwrap();
+        lay_out(&mut desk, 320.0, 480.0).unwrap();
+        assert_eq!(
+            desk.page, 3,
+            "the same passage, without rounding back a page"
+        );
+        assert!(dispatch(&mut desk, &next));
+        assert_eq!(desk.page, 4);
     }
 
     #[test]

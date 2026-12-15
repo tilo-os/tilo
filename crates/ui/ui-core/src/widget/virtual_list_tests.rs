@@ -1681,6 +1681,7 @@ fn grid_menu_targets_the_named_cell_and_leaves_empty_space_alone() {
     let columns = Rc::new(GridColumns::new());
     columns.set_count(2);
     columns.set_gap(16.0);
+    columns.set_row_gap(12.0);
     let chosen = Rc::new(Cell::new(None));
     let heard = Rc::clone(&chosen);
     let mut list = probe_list(vec![1, 2, 3], 70.0, 240.0)
@@ -1691,6 +1692,12 @@ fn grid_menu_targets_the_named_cell_and_leaves_empty_space_alone() {
     let left = list.row_box(0).expect("first cover");
     let right = list.row_box(1).expect("second cover");
     assert!(left.x1 < right.x0);
+    let below = list.row_box(2).expect("next line");
+    assert!(below.y0 - left.y1 >= 12.0);
+    assert_eq!(
+        list.key_at_point(Point::new(left.center().x, left.y1 + 6.0)),
+        None
+    );
     let point = right.center();
     assert_eq!(list.key_at_point(point), Some(2));
     assert_eq!(

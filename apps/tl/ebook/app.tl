@@ -24,6 +24,7 @@ type Book (untitled: "Untitled book") {
     favorites: Set<Actor>
     groups: Set<Text>
     added: Date
+    imported_at: Option<Time> = .none
     chapters: Collection<Chapter>
     marks: Collection<Mark>
     /// Where each member is in the book: one record per reader, changed as they read and kept
@@ -84,6 +85,9 @@ type Progress {
     place: Float
     /// Number of pages in the last measured chapter, zero for continuous reading.
     pages: Int = 0
+    /// First visible character within the block. Older positions have only a page.
+    character: Int = -1
+    last_read: Option<Time> = .none
     /// Whether they finished the book: what the shelf leaves out when it hides finished books.
     finished: Bool = false
     /// When they last read on.
@@ -291,6 +295,7 @@ primary action open_book(lib: Library, file: File) -> Book uses time (
             source: file.url,
             cover: cover,
             added: today,
+            imported_at: .some(now),
         ),
     )
     for part in file.book() {
@@ -423,15 +428,27 @@ action record_at(b: Book, chapter: Int, block: Int, page: Int, place: Float) use
         if held.chapter != chapter {
             held.pages = 0
         }
+        if held.chapter != chapter or held.block != block {
+            held.character = -1
+        }
         held.chapter = chapter
         held.block = block
         held.page = page
         held.place = place
         held.at = today
+        held.last_read = .some(now)
         return
     }
     b.progress.insert(
-        Progress(who: invoker, chapter: chapter, block: block, page: page, place: place, at: today),
+        Progress(
+            who: invoker,
+            chapter: chapter,
+            block: block,
+            page: page,
+            place: place,
+            at: today,
+            last_read: .some(now),
+        ),
     )
 }
 
@@ -509,6 +526,7 @@ action measured_chapter(b: Book, chapter: Int, paged: Bool, count: Int) uses tim
                 page: 0,
                 place: 0.0,
                 pages: pages,
+                last_read: .some(now),
                 at: today,
             ),
         )
@@ -520,7 +538,9 @@ action measured_chapter(b: Book, chapter: Int, paged: Bool, count: Int) uses tim
 action saw_blocks(b: Book, blocks: List<Int>) uses time {
     if let held = b.progress.find(p -> p.who == invoker) {
         held.block = blocks.at(0) ?? 0
+        held.character = blocks.at(1) ?? -1
         held.at = today
+        held.last_read = .some(now)
     }
 }
 
@@ -662,6 +682,31 @@ action set_hide_finished(lib: Library, hidden: Bool) (did: "changed whether fini
     lib.hide_finished = hidden
 }
 
+/// Use the date for positions saved before the library tracked the time of day.
+fn when_read(b: Book, who: Actor) -> Text {
+    match my_progress(b, who) {
+        .some(p) => match p.last_read {
+            .some(t) => t.iso(),
+            .none => p.at.iso(),
+        },
+        .none => "",
+    }
+}
+
+fn when_added(b: Book) -> Text {
+    match b.imported_at {
+        .some(t) => t.iso(),
+        .none => b.added.iso(),
+    }
+}
+
+fn resume_location(b: Book, who: Actor) -> List<Int> {
+    match my_progress(b, who) {
+        .some(p) => if p.character >= 0 { [p.block, p.character] } else { [] },
+        .none => [],
+    }
+}
+
 /// The books the shelf shows `who`: the order it is sorted in, without the books they finished
 /// when it hides those.
 fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
@@ -679,9 +724,9 @@ fn shelf(lib: Library, who: Actor, scope: Text) -> List<Book> {
     if lib.sort_by == "author" {
         shown.sort_by(.author)
     } else if lib.sort_by == "added" {
-        shown.sort_by(.added, desc)
+        shown.sort_by(b -> when_added(b), desc)
     } else if lib.sort_by == "recent" {
-        shown.sort_by(b -> my_progress(b, who)?.at ?? b.added, desc)
+        shown.sort_by(b -> when_read(b, who), desc)
     } else { shown.sort_by(.title) }
 }
 
@@ -714,6 +759,11 @@ action set_finished(b: Book, finished: Bool = true) uses time (
             ),
         )
     }
+}
+
+/// Clear only this reader’s place. Bookmarks, notes and highlights stay in the book.
+action mark_unread(b: Book) (did: "marked a book unread") {
+    if let held = my_progress(b, invoker) { b.progress.remove(held) }
 }
 
 /// Steps to the next palette the reader ships with: its bar's quick switch.
@@ -1281,6 +1331,11 @@ template view shelf_commands(
     ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
         on choose: set_finished(b, not finished_by(b, invoker))
     }
+    if my_progress(b, invoker) != .none {
+        ui.MenuItem("Mark unread", icon: .book_open) {
+            on choose: mark_unread(b)
+        }
+    }
     ui.MenuItem("Collections…", icon: .folder_open) {
         on choose: set(filing, b)
     }
@@ -1311,6 +1366,14 @@ view library(lib: Library) {
         "Reading"
     } else if scope == "finished" { "Finished" } else { group?.name ?? "All books" }
     let books = shelf(lib, invoker, scope)
+    let resume = if scope == "" and books.len() > 1 {
+        books
+            .filter(
+                b -> my_progress(b, invoker) != .none and not finished_by(b, invoker),
+            )
+            .sort_by(b -> when_read(b, invoker), desc)
+            .first()
+    } else { .none }
     ui.NavShell(content_kind: .grid, title: "Books") {
         on drop(files: List<File>): drop_books(lib, files)
         actions: {
@@ -1349,6 +1412,29 @@ view library(lib: Library) {
                 ui.Scroll(fill_height: true) {
                     page(full) {
                         stack(gap: .related) {
+                            if let current = resume {
+                                let share = shelf_progress(current, invoker) ?? 0.0
+                                let pct = (share * 100.0).to_int()
+                                stack(max: 36rem, gap: .none) {
+                                    ui.Section("Continue reading") {
+                                        ui.ListRow(
+                                            item: current,
+                                            title: current.title,
+                                            secondary: author_of(current),
+                                            picture: current.cover,
+                                            icon: .book_open,
+                                            value: "{pct}%",
+                                            disclosure: true,
+                                        ) {
+                                            on activate: open(current)
+                                        }
+                                        ui.ProgressBar(
+                                            value: share,
+                                            accessible_name: "Reading progress",
+                                        )
+                                    }
+                                }
+                            }
                             row(align: .center, gap: .related, wrap: true) {
                                 ui.MenuButton(heading, role: .plain) {
                                     ui.MenuItem(
@@ -2174,6 +2260,7 @@ view book_page(b: Book) {
                         language: b.language,
                         mode: layout_mode,
                         section: chapter,
+                        resume: resume_location(b, invoker),
                         flush: true,
                         margin: lib.margin,
                         bookmarked: marked,
