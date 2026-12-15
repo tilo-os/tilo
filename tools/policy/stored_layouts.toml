@@ -890,3 +890,17 @@ types = [
   "tilo-runtime-portal/src/origin_connector.rs:Ready",
   "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
+
+[[layout]]
+format = "process link"
+version = 12
+digest = "52652d3ab82d81f5"
+what = """Window processes can resume an ordinary page on a verified link. ToProcess carries a replacement patch connection, a fresh press signer, a one-use acknowledgment and a renewed page service. An opening request can name the retained item. Earlier peers refuse the new version before reading the packet."""
+types = [
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
+]
