@@ -524,13 +524,20 @@ impl Described for WindowFrame {
             return false;
         }
         let glyph = props.glyph.as_deref().and_then(Icon::from_name);
-        if self.name != props.name || self.glyph != glyph {
-            self.title = None;
-        }
+        let bar_changed =
+            self.name != props.name || self.glyph != glyph || self.focused != props.focused;
         self.key = props.key;
         self.name = props.name;
         self.glyph = glyph;
         self.focused = props.focused;
+        // A new title can arrive without a layout change. Replace the name in the mounted
+        // bar so its row requests a remount, keeping the frame, its controls and body in place.
+        if bar_changed
+            && !self.tabbed
+            && let Some(metrics) = self.metrics
+        {
+            self.build_bar(self.shape(), &metrics);
+        }
         self.lists_actions = props.lists_actions;
         self.carries = props.carries;
         self.keep = props.keep;
@@ -1890,6 +1897,103 @@ mod tests {
         );
     }
 
+    /// Navigation changes just the name of a running window. Read the text of the mounted
+    /// bar itself: the frame's accessible group can already have the new name while its label
+    /// still shows the previous one.
+    #[test]
+    fn a_mounted_window_updates_its_title_without_replacing_the_body() {
+        use tilo_ui_base::widget::{Remount, StructureChange};
+        use tilo_ui_controls::widget::TextInput;
+
+        fn label(frame: &WindowFrame) -> Option<String> {
+            let column = frame.layers.children()[CONTENT].children();
+            let bar = column[OWN_BAR].children();
+            bar[NAME].children().into_iter().find_map(|child| {
+                let node = child.accessibility()?;
+                (node.role == tilo_ui_base::a11y::Role::StaticText).then_some(node.name?)
+            })
+        }
+
+        let props = |name: &str, focused: bool, glyph: Option<&str>| WindowFrameProps {
+            key: "w".into(),
+            carries: Some("shell:place:1".into()),
+            name: Some(name.to_owned()),
+            glyph: glyph.map(str::to_owned),
+            focused,
+            ..WindowFrameProps::default()
+        };
+        let mut field = TextInput::new(Vec::new()).with_spellcheck(false);
+        field.set_text("An unfinished edit");
+        field.set_focus(true);
+        let mut frame = WindowFrame::from_props(
+            "w",
+            WindowFrameProps {
+                body: Some(Box::new(field)),
+                ..props("The lake", true, None)
+            },
+        );
+        let theme = Theme::dark();
+        let mut tree = TaffyTree::new();
+        let mut nodes = std::collections::HashMap::new();
+        let root = Widget::build_layout(&mut frame, &mut tree, &theme, &mut nodes);
+        let mut style = tree.style(root).expect("the mounted frame").clone();
+        style.size = taffy::Size::from_lengths(480.0_f32, 360.0_f32);
+        tree.set_style(root, style)
+            .expect("the frame keeps its size");
+        let layout = |frame: &mut WindowFrame, tree: &mut TaffyTree<()>| {
+            tilo_ui_base::widget::solve_test_layout(tree, root, None).expect("the frame lays out");
+            Widget::apply_layout(frame, tree, root, Point::ZERO);
+        };
+        layout(&mut frame, &mut tree);
+        assert_eq!(label(&frame).as_deref(), Some("The lake"));
+        assert_eq!(
+            Widget::take_structure_change(&mut frame),
+            StructureChange::None
+        );
+        let bar = frame.bar.center();
+        for event in [
+            tilo_ui_base::synthetic_input::cursor_moved(bar.x, bar.y),
+            tilo_ui_base::synthetic_input::mouse_press(),
+        ] {
+            tilo_ui_controls::testing::Dispatch::new()
+                .layout(&tree, root)
+                .send(&mut frame, &event);
+        }
+        assert!(Widget::wants_pointer_capture(&frame));
+        let icon = Some("app-window");
+        for (name, focused, glyph, expected) in [
+            ("The ridge", true, None, StructureChange::Children),
+            ("The ridge", true, None, StructureChange::None),
+            ("The ridge", true, icon, StructureChange::Children),
+            ("The ridge", false, icon, StructureChange::Children),
+            ("The summit", false, icon, StructureChange::None),
+            ("The summit", true, icon, StructureChange::Children),
+        ] {
+            assert!(frame.set_props(props(name, focused, glyph)));
+            assert_eq!(Widget::take_structure_change(&mut frame), expected);
+            if expected == StructureChange::Children {
+                let mut remount = Remount::for_test(&mut tree, &theme, &mut nodes);
+                assert!(Widget::remount_children(&mut frame, &mut remount));
+                layout(&mut frame, &mut tree);
+            }
+            assert_eq!(label(&frame).as_deref(), focused.then_some(name));
+            assert!(Widget::wants_pointer_capture(&frame));
+        }
+        let field = frame
+            .body_mut()
+            .and_then(|body| body.as_any())
+            .and_then(|body| body.downcast_ref::<TextInput>())
+            .expect("the window still holds the field");
+        assert_eq!(field.value(), "An unfinished edit");
+        assert!(field.is_focused());
+        let column = frame.layers.children()[CONTENT].children();
+        let glyph = column[OWN_BAR].children()[NAME]
+            .children()
+            .into_iter()
+            .find_map(|child| child.as_any()?.downcast_ref::<IconWidget>());
+        assert_eq!(glyph.expect("the new glyph").icon().name(), "app-window");
+    }
+
     /// The frame's own bar and its content, laid out.
     fn parts(frame: &WindowFrame) -> (Rect, Rect) {
         let content = frame.layers.children()[CONTENT].children();
@@ -2685,9 +2789,12 @@ mod tests {
             },
         );
         assert!(frame.tabbed, "fixture: the window shows its tabs");
+        laid_out(&mut frame, Rect::new(0.0, 0.0, 480.0, 360.0));
+        let _ = Widget::take_structure_change(&mut frame);
         let kept = frame.set_props(WindowFrameProps {
             key: "w".to_owned(),
-            name: Some("Groceries — Notes".to_owned()),
+            name: Some("Packing list — Notes".to_owned()),
+            glyph: Some("app-window".to_owned()),
             carries: Some("shell:place:1".to_owned()),
             focused: true,
             ..WindowFrameProps::default()
@@ -2697,6 +2804,11 @@ mod tests {
             "an update in place keeps the frame the person is holding"
         );
         assert!(frame.tabbed, "the bar keeps its tabs");
+        assert_eq!(
+            Widget::take_structure_change(&mut frame),
+            tilo_ui_base::widget::StructureChange::None,
+            "the frame's name and glyph are hidden behind its tabs"
+        );
     }
 
     /// A window of several tabs keeps its pills for its tabs even while its frame carries what the
