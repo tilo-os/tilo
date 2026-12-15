@@ -1226,6 +1226,8 @@ impl ModelAnswerer {
                     .fresh_access((keys, &self.root), &resolved.profile, true)
                     .await?,
             );
+            // The source may have been withdrawn while access was refreshed.
+            self.begin_scheduled_review(deadline).await?;
             answered = self
                 .ask_provider(&*provider, &resolved, request, deadline, events)
                 .await;

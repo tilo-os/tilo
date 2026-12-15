@@ -26,6 +26,7 @@ use super::{
 const DECISION: &str = "Do you approve paying a fee for the Linden spectrometer calibration?";
 const REFS: &[&str] = &["src:note-001", "src:note-002"];
 const HOUR_MS: i64 = 3_600_000;
+const NOTEBOOK: &str = "Notebook";
 
 #[derive(Clone, Copy)]
 enum WaitingFor {
@@ -87,17 +88,18 @@ impl ModelProvider for Review {
     }
 }
 
-async fn upload(owner: &Member, notes: &[Value]) {
+async fn upload(owner: &Member, name: &str, notes: &[Value]) {
     let receipt = call(
         owner,
         context::target(context::SYNC),
         json!({
-            "deviceId":"laboratory","deviceName":"Notebook","enabledSources":["notes"],
+            "deviceId":"laboratory","deviceName":name,"enabledSources":["notes"],
             "sections":{"notes":notes}
         }),
     )
     .await;
     assert_eq!(receipt["hasContext"], true);
+    assert_eq!(receipt["devices"][0]["deviceName"], name);
 }
 
 async fn during_work(
@@ -106,7 +108,7 @@ async fn during_work(
     model: &WhileAway,
     process: OwnProcess,
     need: WaitingFor,
-) -> (Value, WallHold) {
+) -> (Value, WallHold, [Value; 2]) {
     let worker = Arc::new(FirstWorker {
         script: model.script.clone(),
         hold: AtomicBool::new(true),
@@ -123,7 +125,7 @@ async fn during_work(
         _ => (QUESTION, json!({"missingFact":QUESTION})),
     };
     worker.script.then(Reply::text(&reply.to_string()));
-    upload(&owner, std::slice::from_ref(&brief)).await;
+    upload(&owner, NOTEBOOK, std::slice::from_ref(&brief)).await;
     tilo_test_env::within(
         "the first worker to take the job",
         worker.drafting.notified(),
@@ -159,7 +161,8 @@ async fn during_work(
     worker
         .script
         .then(discovery(Some(&original.id), report, REFS, None));
-    upload(&owner, &[brief, note("Service notice", report)]).await;
+    let notes = [brief, note("Service notice", report)];
+    upload(&owner, NOTEBOOK, &notes).await;
     owner.endpoint().close().await;
     drop(owner);
     let (_, latest) = settled_scan(host, Some(&hash)).await;
@@ -178,7 +181,7 @@ async fn during_work(
     assert_eq!(status["run"].as_str(), run.as_text());
     assert_eq!(status["generation"].as_str(), generation.as_text());
     assert_eq!(worker.script.asked().len(), 3);
-    (status, changed)
+    (status, changed, notes)
 }
 
 async fn restarted(host: &Host, provider: Arc<dyn ModelProvider>) {
@@ -192,7 +195,7 @@ async fn check_review(host: &Host, process: OwnProcess, need: WaitingFor) {
     let model = enable_drafts(host, &owner).await;
     let now = tilo_clock::unix_now_ms_i64();
     let _initial = pin(process, now);
-    let (mut first, _changed) = Box::pin(during_work(host, owner, &model, process, need)).await;
+    let (mut first, _changed, _) = Box::pin(during_work(host, owner, &model, process, need)).await;
     let changed = tilo_clock::unix_now_ms_i64();
     if matches!(need, WaitingFor::RestoredTitle) {
         super::facts::restore_title(host, &first).await;
@@ -384,7 +387,7 @@ async fn failed_review(host: &Host, client: &Member) -> Value {
     .await
 }
 
-async fn still_waiting(host: &Host, client: &Member, first: &Value) {
+async fn still_waiting(host: &Host, client: &Member, first: &Value) -> Value {
     let path = format!("tl:{TASKS}:{}", first["task"].as_str().unwrap());
     let raw = call(client, task_action(&path, "assignment_status"), json!({})).await;
     let current: Value = serde_json::from_str(raw.as_str().unwrap()).unwrap();
@@ -403,9 +406,45 @@ async fn still_waiting(host: &Host, client: &Member, first: &Value) {
     assert_eq!(active[0]["linkedTask"]["taskId"], first["task"]);
     assert_eq!(active[0]["linkedTask"]["evidenceHash"], first["revision"]);
     assert_eq!(attempts(host).await.len(), 1);
+    active[0].clone()
+}
+
+async fn check_quiet_review(
+    host: &Host,
+    reader: &Member,
+    replay: &WhileAway,
+    name: &str,
+    hash: &str,
+    expected_spend: u64,
+) {
+    let wake = call(reader, context::target(context::DISTILL), json!({})).await;
+    assert_eq!(wake["devices"][0]["contentHash"], hash);
+    assert_eq!(wake["devices"][0]["deviceName"], name);
+    let repeated = tokio::time::timeout(Duration::from_secs(4), replay.started.notified())
+        .await
+        .is_ok();
+    let after = if repeated {
+        failed_review(host, reader).await
+    } else {
+        call(reader, context::target(context::STATUS), json!({})).await
+    };
+    assert_eq!(after["devices"][0]["contentHash"], hash);
+    assert_eq!(after["devices"][0]["deviceName"], name);
+    assert_eq!(after["distillationPending"], false);
+    assert_eq!(
+        review_spend(host),
+        expected_spend,
+        "the failed review was charged twice"
+    );
+    assert!(!repeated && replay.script.asked().is_empty(), "{after}");
+    assert!(
+        matches!(after["distillationStage"].as_str(), None | Some("ready")),
+        "{after}"
+    );
 }
 
 async fn malformed_review(host: &Host, process: OwnProcess) {
+    const RENAMED: &str = "Lab notebook";
     const COST: u64 = 731;
     const REPORT: &str =
         "The Linden spectrometer calibration uses a reference wavelength of 488 nanometres.";
@@ -414,7 +453,7 @@ async fn malformed_review(host: &Host, process: OwnProcess) {
     let owner = host.member("Laboratory", host.workspace()).await;
     let model = enable_drafts(host, &owner).await;
     let _initial = pin(process, tilo_clock::unix_now_ms_i64());
-    let (first, _changed) =
+    let (first, _changed, mut notes) =
         Box::pin(during_work(host, owner, &model, process, WaitingFor::Fact)).await;
     let due = tilo_clock::unix_now_ms_i64().saturating_add(HOUR_MS);
     let malformed = Reply::text("{}").costing(COST);
@@ -445,7 +484,7 @@ async fn malformed_review(host: &Host, process: OwnProcess) {
             .any(|p| matches!(p, Content::Text { text } if text.contains(ANSWER)))
     );
     assert_eq!(review_spend(host), before + COST);
-    still_waiting(host, &reader, &first).await;
+    let observation = still_waiting(host, &reader, &first).await;
     reader.endpoint().close().await;
     drop(reader);
 
@@ -459,29 +498,21 @@ async fn malformed_review(host: &Host, process: OwnProcess) {
     restarted(host, replay.clone()).await;
     assert_eq!(tilo_clock::unix_now_ms_i64(), due);
     let reader = host.member("Returning owner", host.workspace()).await;
-    let wake = call(&reader, context::target(context::DISTILL), json!({})).await;
-    assert_eq!(wake["devices"][0]["contentHash"], hash);
-    let repeated = tokio::time::timeout(Duration::from_secs(4), replay.started.notified())
-        .await
-        .is_ok();
-    let after = if repeated {
-        failed_review(host, &reader).await
-    } else {
-        call(&reader, context::target(context::STATUS), json!({})).await
-    };
-    assert_eq!(after["devices"][0]["contentHash"], hash);
-    assert_eq!(after["distillationPending"], false);
-    assert_eq!(
-        review_spend(host),
-        before + COST,
-        "the failed review was charged twice"
-    );
-    assert!(!repeated && replay.script.asked().is_empty(), "{after}");
-    assert!(
-        matches!(after["distillationStage"].as_str(), None | Some("ready")),
-        "{after}"
-    );
-    still_waiting(host, &reader, &first).await;
+    check_quiet_review(host, &reader, &replay, NOTEBOOK, hash, before + COST).await;
+    assert_eq!(still_waiting(host, &reader, &first).await, observation);
+
+    // Only the display name changes. Reuse the exact signed upload's notes,
+    // including both original modification times, while the clock stays put.
+    upload(&reader, RENAMED, &notes).await;
+    check_quiet_review(host, &reader, &replay, RENAMED, hash, before + COST).await;
+    assert_eq!(still_waiting(host, &reader, &first).await, observation);
+    reader.endpoint().close().await;
+    drop(reader);
+    restarted(host, replay.clone()).await;
+    assert_eq!(tilo_clock::unix_now_ms_i64(), due);
+    let reader = host.member("Returning owner", host.workspace()).await;
+    check_quiet_review(host, &reader, &replay, RENAMED, hash, before + COST).await;
+    assert_eq!(still_waiting(host, &reader, &first).await, observation);
 
     // A changed source can still answer the same question on this task.
     let _corrected = pin(process, due.saturating_add(2_000));
@@ -495,14 +526,8 @@ async fn malformed_review(host: &Host, process: OwnProcess) {
     model
         .script
         .then(Reply::text(&json!({"draft":INSTRUCTIONS}).to_string()));
-    upload(
-        &reader,
-        &[
-            note("Calibration instructions", REQUEST),
-            note("Service notice", REPORT),
-        ],
-    )
-    .await;
+    notes[1] = note("Service notice", REPORT);
+    upload(&reader, RENAMED, &notes).await;
     reader.endpoint().close().await;
     drop(reader);
     let (_, updated) = settled_scan(host, Some(hash)).await;

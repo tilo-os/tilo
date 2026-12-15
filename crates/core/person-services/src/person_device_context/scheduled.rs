@@ -2,9 +2,9 @@
 //! provider accepting the request says nothing about completing the work.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::json;
-use tokio::sync::OnceCell;
 
 use super::{
     DeviceContextRuntime, DeviceContextStore, DeviceSummary, ERR_META_TOO_LARGE,
@@ -67,7 +67,7 @@ impl DeviceContextStore {
                 false,
                 &json!([
                     "promise",
-                    workspace,
+                    item.linked_task.as_ref().map(|link| &link.workspace),
                     revision,
                     item.id,
                     item.opened_at_ms,
@@ -113,7 +113,7 @@ struct Dispatch {
     device: String,
     revision: String,
     key: String,
-    started: OnceCell<bool>,
+    started: AtomicBool,
 }
 
 impl std::fmt::Debug for ReviewDispatch {
@@ -136,7 +136,7 @@ impl ReviewDispatch {
             device: device.to_owned(),
             revision: revision.to_owned(),
             key: wake.key.clone(),
-            started: OnceCell::new(),
+            started: AtomicBool::new(false),
         }))
     }
 
@@ -149,33 +149,35 @@ impl ReviewDispatch {
         if dispatch.workspace.as_deref() != workspace {
             return Ok(false);
         }
-        dispatch
-            .started
-            .get_or_try_init(|| async {
-                let person = &dispatch.person;
-                let lock = person_sections_lock(person);
-                let _guard = lock.lock().await;
-                let (first, _, _) = services.inner.device_context.mutate_strict(
-                    person,
-                    &services.device_context_meta_path(person),
-                    MAX_META_STORE_BYTES,
-                    ERR_META_TOO_LARGE,
-                    |state| {
-                        state.validate()?;
-                        if !state.has_version(&dispatch.device, &dispatch.revision)
-                            || state.review_attempts.contains_key(&dispatch.key)
-                        {
-                            return Ok((false, false));
-                        }
-                        state
-                            .review_attempts
-                            .insert(dispatch.key.clone(), DeviceContextRuntime::now_ms());
-                        Ok((true, true))
-                    },
-                )?;
-                Ok(first)
-            })
-            .await
-            .copied()
+        let person = &dispatch.person;
+        let lock = person_sections_lock(person);
+        let _guard = lock.lock().await;
+        // Serialize all stages with sync and withdrawal. Only the claim is
+        // shared. Permission to use an earlier source is never cached.
+        if dispatch.started.load(Ordering::Relaxed) {
+            let state = services.load_device_context_store(person)?;
+            return Ok(state.has_version(&dispatch.device, &dispatch.revision)
+                && state.review_attempts.contains_key(&dispatch.key));
+        }
+        let (first, _, _) = services.inner.device_context.mutate_strict(
+            person,
+            &services.device_context_meta_path(person),
+            MAX_META_STORE_BYTES,
+            ERR_META_TOO_LARGE,
+            |state| {
+                state.validate()?;
+                if !state.has_version(&dispatch.device, &dispatch.revision)
+                    || state.review_attempts.contains_key(&dispatch.key)
+                {
+                    return Ok((false, false));
+                }
+                state
+                    .review_attempts
+                    .insert(dispatch.key.clone(), DeviceContextRuntime::now_ms());
+                Ok((true, true))
+            },
+        )?;
+        dispatch.started.store(first, Ordering::Relaxed);
+        Ok(first)
     }
 }

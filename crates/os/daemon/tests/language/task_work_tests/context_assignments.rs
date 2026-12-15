@@ -4,6 +4,7 @@
 mod early_fact;
 mod facts;
 mod late_changes;
+mod paired_reviews;
 mod promise_clock;
 mod sharing;
 

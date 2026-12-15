@@ -2014,6 +2014,16 @@ mod tests {
         let other =
             format!("Yesterday's van left at 07:00. {sentence} This evening we leave at 20:00.");
         assert!(accepted(&other, sentence, "tomorrow at 09:00", due));
+        for punctuation in [":", "—", "–", "-"] {
+            let when = format!("tomorrow{punctuation} 09:00");
+            let full = format!("I'll report {when}.");
+            assert!(!accepted(&full, &full, "09:00", today));
+            assert!(accepted(&full, &full, &when, due));
+        }
+        for subject in ["12 boxes", "PDF", "project update"] {
+            let full = format!("I'll send the {subject} tomorrow at 09:00.");
+            assert!(accepted(&full, &full, "tomorrow at 09:00", due));
+        }
         let conflict = "I'll report by 2027-04-06T09:00:00Z PST.";
         assert!(!accepted(conflict, conflict, "2027-04-06T09:00:00Z", due));
         let unknown = "I'll report tomorrow at 09:00 CST.";

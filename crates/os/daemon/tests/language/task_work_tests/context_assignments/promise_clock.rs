@@ -30,7 +30,7 @@ pub(super) fn pin(process: OwnProcess, ms: i64) -> WallHold {
     hold_wall_everywhere(process, at)
 }
 
-fn iso(ms: i64) -> String {
+pub(super) fn iso(ms: i64) -> String {
     jiff::Timestamp::from_millisecond(ms).unwrap().to_string()
 }
 
@@ -81,7 +81,7 @@ fn assessment(due: i64, status: &str, immediate: bool) -> Reply {
     Reply::text(&json!({"callsToAction":items,"resolvedLoopIds":[]}).to_string())
 }
 
-async fn reviewed(host: &Host) -> Vec<OpenLoopItem> {
+pub(super) async fn reviewed(host: &Host) -> Vec<OpenLoopItem> {
     let daemon = host.daemon();
     let services = PersonServices::of(daemon.workspaces());
     let person = daemon.workspaces().device_cert().user_public_key;
@@ -116,7 +116,7 @@ async fn waiting_only(host: &Host, due: i64) {
     );
 }
 
-async fn check_result(host: &Host, owner: &Member, item: &OpenLoopItem, expected: &str) {
+pub(super) async fn check_result(host: &Host, owner: &Member, item: &OpenLoopItem, expected: &str) {
     assert_eq!(item.review_at_ms, None);
     let task = &item.linked_task.as_ref().unwrap().task_id;
     let mut writes = host.daemon().workspaces().document_writes();
@@ -211,7 +211,11 @@ fn a_future_update_is_quiet_with_suggestions_only() {
     });
 }
 
-fn sent_mail(now: i64, letters: &[(&str, &str, i64)], when: Option<&str>) -> (Value, Reply) {
+pub(super) fn sent_mail(
+    now: i64,
+    letters: &[(&str, &str, i64)],
+    when: Option<&str>,
+) -> (Value, Reply) {
     let mut mail = Vec::new();
     let mut items = Vec::new();
     for &(subject, body, due) in letters {
@@ -358,7 +362,7 @@ fn two_promises_due_together_get_distinct_drafts_in_one_review() {
     );
 }
 
-async fn failed_review(host: &Host) {
+pub(super) async fn failed_review(host: &Host) {
     let daemon = host.daemon();
     let services = PersonServices::of(daemon.workspaces());
     let person = daemon.workspaces().device_person();
@@ -376,7 +380,7 @@ async fn failed_review(host: &Host) {
     .await;
 }
 
-async fn check_failed_review(host: &Host, waiting: &[OpenLoopItem]) {
+pub(super) async fn check_failed_review(host: &Host, waiting: &[OpenLoopItem]) {
     let daemon = host.daemon();
     let workspaces = daemon.workspaces();
     let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
@@ -406,7 +410,7 @@ async fn check_failed_review(host: &Host, waiting: &[OpenLoopItem]) {
     );
 }
 
-async fn next_wake(host: &Host, later: i64, script: &ScriptedProvider) {
+pub(super) async fn next_wake(host: &Host, later: i64, script: &ScriptedProvider) {
     let daemon = host.daemon();
     let services = PersonServices::of(daemon.workspaces());
     let person = daemon.workspaces().device_person();

@@ -238,3 +238,61 @@ pub(super) async fn on_device(services: &crate::PersonServices, script: &Scripte
     assert_eq!(script.asked().len(), before.saturating_add(1));
     assert_eq!(model.reserved_by(&day), 0);
 }
+
+#[tokio::test]
+async fn withdrawal_after_the_first_classifier_stops_the_queued_provider_calls() {
+    use tilo_actions::remote::person_device_context::ClearDeviceContext;
+    let dir = tempfile::tempdir().unwrap();
+    let (server, model, script) = spend_model(
+        dir.path(),
+        &GOOGLE,
+        [Reply::text("Must not run").costing(5)],
+    )
+    .await;
+    let services = crate::PersonServices::of(server.workspaces());
+    let first = [source(&services, "The original observation.").await];
+    let day = scout("2027-04-06", Some(1_000_000));
+    let pass = model
+        .spending_as(day.clone())
+        .for_scheduled_review(Some(due(&services, &first).await.unwrap()));
+    let queued = pass.clone();
+    let questions = [("current", "Is there work to do?")];
+    let response = pass
+        .decisions_using("Work", &questions, soon(), |_, _| async {
+            // The classifier was already dispatched. Its response has not
+            // returned, and the queued answer still holds the same handle.
+            services
+                .clear_device_context(
+                    (
+                        &services.device_cert().user_public_key,
+                        Some(&ADA.to_string()),
+                    ),
+                    ClearDeviceContext {
+                        device_id: Some("fieldbook".into()),
+                        source: None,
+                    },
+                )
+                .await
+                .unwrap();
+            Err(crate::connections::wire::Problem::NoAnswer)
+        })
+        .await
+        .unwrap();
+    assert!(response.is_none());
+    let stopped = queued
+        .answer(&asking("Work"), soon(), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(stopped.model_error().kind, ErrorKind::Cancelled);
+    let stopped = pass
+        .decisions_using("Queued item", &questions, soon(), |_, _| {
+            std::future::ready(Err(crate::connections::wire::Problem::NoAnswer))
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(stopped.model_error().kind, ErrorKind::Cancelled);
+    assert_eq!(pass.reserved_by(&day), 0);
+    assert_eq!(pass.spent_by(&day), 0);
+    assert!(script.asked().is_empty());
+    server.shutdown().await;
+}

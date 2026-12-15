@@ -143,8 +143,9 @@ struct PersonDeviceRuntime {
     detail: Option<String>,
     briefing_ready: bool,
     last_live_reconcile_ms: i64,
-    /// Wake-up hint only. The sealed observations are checked again before use.
-    next_review_ms: Option<i64>,
+    /// Each eligible workspace can contribute a wake. A later scan of a
+    /// different workspace cannot erase or postpone it.
+    next_reviews: BTreeMap<String, i64>,
 }
 
 impl PersonDeviceRuntime {
@@ -178,6 +179,7 @@ impl DeviceContextRuntime {
     fn claim_live_reconcile_slot(
         &self,
         person: &[u8; 32],
+        workspace: Option<&str>,
         min_interval_ms: i64,
         scheduled: bool,
     ) -> Option<i64> {
@@ -187,7 +189,10 @@ impl DeviceContextRuntime {
             {
                 if scheduled {
                     let retry = e.last_live_reconcile_ms.saturating_add(min_interval_ms);
-                    e.next_review_ms = Some(e.next_review_ms.map_or(retry, |at| at.min(retry)));
+                    e.next_reviews
+                        .entry(workspace.unwrap_or_default().to_owned())
+                        .and_modify(|at| *at = (*at).min(retry))
+                        .or_insert(retry);
                 }
                 return None;
             }
@@ -688,10 +693,10 @@ impl PersonServices {
             .lock_recover()
             .values_mut()
         {
-            if runtime.next_review_ms.is_some_and(|when| when <= now) {
-                runtime.next_review_ms = None;
-                due = true;
-            }
+            runtime.next_reviews.retain(|_, when| {
+                due |= *when <= now;
+                *when > now
+            });
         }
         due
     }
@@ -702,7 +707,7 @@ impl PersonServices {
         self.inner
             .device_context_runtime
             .with(person, |runtime, now| {
-                runtime.next_review_ms = Some(now);
+                runtime.next_reviews.insert(String::new(), now);
             });
     }
 
@@ -1225,7 +1230,12 @@ impl PersonServices {
         // Keep a separate wake even for a second obligation due at the same
         // instant. A failed first review must not acknowledge the second one.
         runtime.with(person, |entry, _| {
-            entry.next_review_ms = pending.get(usize::from(due.is_some())).map(|wake| wake.at);
+            let scope = workspace.unwrap_or_default();
+            if let Some(wake) = pending.get(usize::from(due.is_some())) {
+                entry.next_reviews.insert(scope.to_owned(), wake.at);
+            } else {
+                entry.next_reviews.remove(scope);
+            }
         });
         if due.is_none()
             && live.mail_accounts.is_empty()
@@ -1255,7 +1265,8 @@ impl PersonServices {
                 return None;
             }
         }
-        let claimed_ms = runtime.claim_live_reconcile_slot(person, gap, due.is_some())?;
+        let claimed_ms =
+            runtime.claim_live_reconcile_slot(person, workspace, gap, due.is_some())?;
         let sections = self.merged_sections_for_distillation(person, &state, &chosen.device_id)?;
         if sections.present_sources().is_empty() {
             return None;
@@ -1649,7 +1660,17 @@ impl PersonServices {
         if *current == next {
             return Ok(false);
         }
-        let changed = current.devices != next.devices;
+        // Persist presentation changes without losing dispatch history.
+        // A new source, a removal or a consent change still invalidates all
+        // outstanding work, even when the same bytes remain on disk.
+        let changed = current.devices.len() != next.devices.len()
+            || current.devices.iter().any(|(id, old)| {
+                next.devices.get(id).is_none_or(|new| {
+                    old.content_hash != new.content_hash
+                        || old.present_sources != new.present_sources
+                        || old.enabled_sources != new.enabled_sources
+                })
+            });
         if changed {
             next.generation = current.generation.saturating_add(1);
             next.review_attempts.clear();
@@ -2073,6 +2094,159 @@ mod tests {
                 ..DeviceContextSections::default()
             },
         }
+    }
+
+    #[tokio::test]
+    async fn a_rename_keeps_the_paid_attempt_but_a_consent_change_revokes_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let services = PersonServices::of(host.workspaces());
+        let person = &owner.user_public_key;
+        let mut upload = a_synced_device("terminal");
+        services
+            .sync_device_context((person, None), upload.clone())
+            .await
+            .unwrap();
+        let pending = services
+            .person_pending_device_distillation(person, None)
+            .await
+            .unwrap();
+        services
+            .record_device_context_distillation(
+                person,
+                None,
+                &pending.device_id,
+                &pending.record_hash,
+                "Ready",
+                0,
+            )
+            .await
+            .unwrap();
+        let jobs = [ScheduledQuestion {
+            key: "report".into(),
+            source: pending.record_hash.clone(),
+            since_ms: 0,
+        }];
+        let check = || services.person_live_reconciliation_with_questions(person, None, 0, &jobs);
+        let review = check().await.unwrap().dispatch.unwrap();
+        assert!(review.start(&services, None).await.unwrap());
+        let before = services.load_device_context_store(person).unwrap();
+        assert_eq!(before.review_attempts.len(), 1);
+
+        "Desk computer".clone_into(&mut upload.device_name);
+        let renamed = services
+            .sync_device_context((person, None), upload.clone())
+            .await
+            .unwrap();
+        assert_eq!(renamed.devices[0].device_name, "Desk computer");
+        assert!(!renamed.distillation_pending);
+        assert!(services.is_current_device_distillation(person, &pending));
+        assert!(check().await.is_none());
+        let saved = services.load_device_context_store(person).unwrap();
+        assert_eq!(saved.review_attempts, before.review_attempts);
+        assert_eq!(saved.generation, before.generation);
+        assert!(review.start(&services, None).await.unwrap());
+
+        upload.enabled_sources.push(ContextSource::Calendar);
+        services
+            .sync_device_context((person, None), upload)
+            .await
+            .unwrap();
+        assert!(!services.is_current_device_distillation(person, &pending));
+        assert!(!review.start(&services, None).await.unwrap());
+        assert!(check().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_later_workspace_cannot_erase_a_linked_tasks_earlier_wake() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = crate::fixtures::hosting_device();
+        let host = crate::fixtures::test_host(dir.path(), &key, &owner).await;
+        let ws = host.workspaces();
+        let first = ws.create_workspace("Home", None).await.unwrap().workspace;
+        let other = ws
+            .create_workspace("Reports", None)
+            .await
+            .unwrap()
+            .workspace;
+        let services = PersonServices::of(ws);
+        let person = &owner.user_public_key;
+        assert!(services.owns_for_person(person, &first));
+        assert!(services.owns_for_person(person, &other));
+        services
+            .sync_device_context((person, Some(&first)), a_synced_device("laptop"))
+            .await
+            .unwrap();
+        let input = services
+            .person_pending_device_distillation(person, Some(&first))
+            .await
+            .unwrap();
+        let now = tilo_clock::unix_now_ms_i64();
+        let early = now.saturating_add(600_000);
+        let mut work = DistilledOpenLoop {
+            title: "Send the field report".into(),
+            state: person_device_context::OpenLoopState::Open,
+            source_refs: vec!["src:note-001".into()],
+            opened_evidence: "Prepare the field report".into(),
+            provenance: "source-verified".into(),
+            ..Default::default()
+        };
+        let first_pass = services
+            .reconcile_device_open_loops(
+                person,
+                &input,
+                Some(&first),
+                std::slice::from_ref(&work),
+                &[],
+            )
+            .await
+            .unwrap();
+        assert!(
+            services
+                .bind_device_open_loop_task(
+                    person,
+                    &input,
+                    &first,
+                    &first_pass.active[0],
+                    "field-report",
+                )
+                .await
+                .unwrap()
+        );
+        work.prior_loop_id = Some(first_pass.active[0].id.clone());
+        work.review_at_ms = Some(early);
+        work.state = person_device_context::OpenLoopState::WaitingOnOther;
+        services
+            .reconcile_device_open_loops(person, &input, Some(&first), &[work], &[])
+            .await
+            .unwrap();
+        services
+            .record_device_context_distillation(
+                person,
+                Some(&first),
+                &input.device_id,
+                &input.record_hash,
+                "Waiting",
+                0,
+            )
+            .await
+            .unwrap();
+        let check = |scope| services.person_live_reconciliation_due(person, Some(scope), 3_600_000);
+        let tick = |at: i64| {
+            tilo_clock::with_wall_ms(at.try_into().unwrap(), || {
+                services.take_due_device_reviews()
+            })
+        };
+        assert!(check(&first).await.is_none());
+        assert!(check(&other).await.is_none());
+        assert!(!tick(early - 1));
+        assert!(tick(early));
+        assert!(!tick(early));
+        assert!(check(&other).await.is_none());
+        assert!(!tick(early));
+        assert!(check(&first).await.is_none());
+        assert!(tick(early));
     }
 
     #[tokio::test]

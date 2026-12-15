@@ -43,11 +43,20 @@ fn complete_local_phrase(promise: &str, phrase: &str) -> bool {
 
 fn has_other_time(text: &str) -> bool {
     text.split_whitespace().any(|word| {
+        // A quantity is not a clock, and an arbitrary acronym is not a
+        // zone. Check recognizable date and time forms before trimming
+        // punctuation from named qualifiers such as “tomorrow:”.
         let word = word.trim_matches(['(', ')', ',', ';', '.', '!', '?']);
-        let lower = word.to_lowercase();
-        word.chars().any(char::is_numeric)
-            || word.contains('/')
-            || ((2..=5).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_uppercase()))
+        let lower = word
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        let numbered = word.chars().any(char::is_numeric);
+        (numbered
+            && (word.contains([':', '/', '-'])
+                || word.starts_with('+')
+                || lower.ends_with("am")
+                || lower.ends_with("pm")))
+            || word.contains('/') && jiff::tz::TimeZone::get(word).is_ok()
             || matches!(
                 lower.as_str(),
                 "today"
@@ -82,6 +91,23 @@ fn has_other_time(text: &str) -> bool {
                     | "sonntag"
                     | "utc"
                     | "gmt"
+                    | "cet"
+                    | "cest"
+                    | "eet"
+                    | "eest"
+                    | "est"
+                    | "edt"
+                    | "pst"
+                    | "pdt"
+                    | "mst"
+                    | "mdt"
+                    | "cst"
+                    | "cdt"
+                    | "ist"
+                    | "bst"
+                    | "aest"
+                    | "aedt"
+                    | "jst"
                     | "time"
                     | "zone"
             )
@@ -148,9 +174,14 @@ pub(super) fn supported(
         return false;
     }
     let day = sent.to_zoned(zone.clone()).date();
-    let lower = when.trim_matches(['.', ',', ';', '!']).to_lowercase();
+    let lower = when
+        .trim_matches(['.', ',', ';', '!'])
+        .to_lowercase()
+        .replace(['—', '–'], " ");
     let words: Vec<_> = lower
         .split_whitespace()
+        .map(|token| token.trim_matches([':', ',', '-']))
+        .filter(|word| !word.is_empty())
         .filter(|word| !matches!(*word, "by" | "at" | "on" | "um" | "bis" | "this"))
         .collect();
     let Some((first, rest)) = words.split_first() else {
