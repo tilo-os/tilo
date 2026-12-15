@@ -468,6 +468,18 @@ fn extract_iso_dates(text: &str) -> Vec<String> {
     out
 }
 
+// An offset-free wall time (including a date on its own) cannot establish
+// that one message was sent after another.
+fn instant(raw: &str) -> Option<jiff::Timestamp> {
+    if raw.is_empty() {
+        return None;
+    }
+    tilo_failure::ignored!(
+        "an absent or invalid timestamp cannot put a message in chronological order",
+        raw.trim().parse::<jiff::Timestamp>().ok()
+    )
+}
+
 #[derive(Default)]
 struct MailThreadAcc {
     subject: String,
@@ -476,17 +488,17 @@ struct MailThreadAcc {
     last_in_ref: String,
     last_out_iso: String,
     last_out_ref: String,
-    any_replied: bool,
-    any_unread_or_flagged: bool,
+    inbound_replied: bool,
+    undated_inbound: bool,
     refs: Vec<String>,
     tokens: HashSet<String>,
-    combined_lower: String,
 }
 
 struct MsgOutbound {
     counterparty_tokens: HashSet<String>,
     topic_tokens: HashSet<String>,
     date_iso: String,
+    at: jiff::Timestamp,
     ref_id: String,
 }
 
@@ -702,7 +714,7 @@ impl DeterministicAudit {
                     date_iso: m.date_iso.clone(),
                     ref_id: ref_id.clone(),
                     tokens: toks.clone(),
-                    lower: low.clone(),
+                    lower: low,
                     is_calendar: false,
                     is_wallet: false,
                     is_completed_reminder: false,
@@ -721,20 +733,12 @@ impl DeterministicAudit {
                 } else {
                     m.sender.trim_start_matches("To:").trim()
                 };
-                if !raw_who.is_empty()
-                    && (acc.counterparty.is_empty()
-                        || (!own_emails.contains(&m.sender_address.trim().to_ascii_lowercase())
-                            && dir == MailDirection::Inbound))
-                {
+                if !raw_who.is_empty() && acc.counterparty.is_empty() {
                     acc.counterparty = clean_single_line(raw_who, 80);
                 }
                 acc.refs.push(ref_id.clone());
                 acc.tokens.extend(toks);
-                if !acc.combined_lower.is_empty() {
-                    acc.combined_lower.push(' ');
-                }
-                acc.combined_lower.push_str(&low);
-
+                let at = instant(&m.date_iso);
                 match dir {
                     MailDirection::Outbound => {
                         let body = if m.body.trim().is_empty() {
@@ -745,23 +749,28 @@ impl DeterministicAudit {
                         audit
                             .outgoing
                             .insert(ref_id.clone(), clean_single_line(body, 1_200));
-                        if m.date_iso >= acc.last_out_iso {
+                        if acc.last_out_ref.is_empty() || at > instant(&acc.last_out_iso) {
                             acc.last_out_iso.clone_from(&m.date_iso);
                             acc.last_out_ref = ref_id;
                         }
                     }
                     MailDirection::Inbound => {
-                        if m.mailbox.to_ascii_lowercase().contains("replied") {
-                            acc.any_replied = true;
-                        }
-                        if m.mailbox.to_ascii_lowercase().contains("unread")
-                            || m.mailbox.to_ascii_lowercase().contains("flagged")
-                        {
-                            acc.any_unread_or_flagged = true;
-                        }
-                        if m.date_iso >= acc.last_in_iso {
+                        acc.undated_inbound |= at.is_none();
+                        let replied = m.mailbox.to_ascii_lowercase().contains("replied");
+                        let previous = instant(&acc.last_in_iso);
+                        if acc.last_in_ref.is_empty() || at > previous {
                             acc.last_in_iso.clone_from(&m.date_iso);
                             acc.last_in_ref = ref_id;
+                            acc.inbound_replied = replied;
+                            if !raw_who.is_empty()
+                                && !own_emails
+                                    .contains(&m.sender_address.trim().to_ascii_lowercase())
+                            {
+                                acc.counterparty = clean_single_line(raw_who, 80);
+                            }
+                        } else if at == previous {
+                            // A flag on one of two simultaneous messages covers only that one.
+                            acc.inbound_replied &= replied;
                         }
                     }
                     MailDirection::Draft => {}
@@ -786,8 +795,11 @@ impl DeterministicAudit {
                 };
                 let joined = t.recent_snippets.join(" || ");
                 let combined = format!("{who} {joined}");
+                // Only an individually dated message can establish that an
+                // earlier request was answered. Mixed snippets remain context.
+                let dated = (t.recent_snippets.len() == 1).then_some(t.last_message_iso.as_str());
                 events.push(ChronoEvent {
-                    date_iso: t.last_message_iso.clone(),
+                    date_iso: dated.unwrap_or_default().to_owned(),
                     ref_id: ref_id.clone(),
                     tokens: topic_tokens(&combined),
                     lower: combined.to_ascii_lowercase(),
@@ -812,12 +824,15 @@ impl DeterministicAudit {
                     audit
                         .outgoing
                         .insert(ref_id.clone(), clean_single_line(newest, 1_500));
-                    msg_outbounds.push(MsgOutbound {
-                        counterparty_tokens: topic_tokens(who),
-                        topic_tokens: topic_tokens(&combined),
-                        date_iso: t.last_message_iso.clone(),
-                        ref_id: ref_id.clone(),
-                    });
+                    if let Some(at) = dated.and_then(instant) {
+                        msg_outbounds.push(MsgOutbound {
+                            counterparty_tokens: topic_tokens(who),
+                            topic_tokens: topic_tokens(&combined),
+                            date_iso: t.last_message_iso.clone(),
+                            at,
+                            ref_id: ref_id.clone(),
+                        });
+                    }
                 }
                 let whose_move = if me_last {
                     "counterparty-owes-reply"
@@ -855,13 +870,19 @@ impl DeterministicAudit {
         }
 
         // 9. Deterministic chronological closure detection across ALL raw signals
-        events.sort_by(|a, b| {
-            a.date_iso
-                .cmp(&b.date_iso)
-                .then_with(|| a.ref_id.cmp(&b.ref_id))
-        });
+        // Keep undated observations for conflicts. A closure, even within
+        // one mail thread, needs two known instants in strict order.
+        events.sort_by_cached_key(|event| instant(&event.date_iso));
+        let dated: Vec<_> = events
+            .iter()
+            .filter_map(|event| instant(&event.date_iso).map(|at| (at, event)))
+            .collect();
+        let threads: HashMap<_, _> = mail_groups
+            .iter()
+            .flat_map(|(key, acc)| acc.refs.iter().map(move |id| (id.as_str(), key.as_str())))
+            .collect();
         let mut closure_by_ref: HashMap<String, (String, String)> = HashMap::new();
-        for (i, earlier) in events.iter().enumerate() {
+        for (i, &(start, earlier)) in dated.iter().enumerate() {
             let sign_open =
                 is_signing_open_text(&earlier.lower) && !is_signing_closed_text(&earlier.lower);
             let sec_open =
@@ -872,14 +893,15 @@ impl DeterministicAudit {
             if !(sign_open || sec_open || bill_open || cal_open) {
                 continue;
             }
-            for later in events.iter().skip(i.saturating_add(1)) {
-                if !earlier.date_iso.is_empty()
-                    && !later.date_iso.is_empty()
-                    && later.date_iso < earlier.date_iso
-                {
+            let thread = threads.get(earlier.ref_id.as_str()).copied();
+            let mail = thread.and_then(|key| mail_groups.get(key));
+            for &(end, later) in dated.iter().skip(i.saturating_add(1)) {
+                if end <= start {
                     continue;
                 }
-                if !shares_entity_topic(&earlier.tokens, &later.tokens) {
+                let same_thread =
+                    thread.is_some() && thread == threads.get(later.ref_id.as_str()).copied();
+                if !same_thread && !shares_entity_topic(&earlier.tokens, &later.tokens) {
                     continue;
                 }
                 let reason = if sign_open && is_signing_closed_text(&later.lower) {
@@ -899,11 +921,20 @@ impl DeterministicAudit {
                     None
                 };
                 if let Some(why) = reason {
+                    audit.closed_refs.insert(earlier.ref_id.clone());
+                    // The receipt answers this request, but a newer inbound
+                    // message in the same thread can start a new one.
+                    if mail.is_some_and(|acc| {
+                        acc.undated_inbound
+                            || (acc.last_in_ref != later.ref_id
+                                && instant(&acc.last_in_iso).is_some_and(|at| at >= end))
+                    }) {
+                        continue;
+                    }
                     closure_by_ref.insert(
                         earlier.ref_id.clone(),
                         (later.ref_id.clone(), why.to_owned()),
                     );
-                    audit.closed_refs.insert(earlier.ref_id.clone());
                     audit.closed_topics.push((
                         earlier.tokens.clone(),
                         later.ref_id.clone(),
@@ -914,7 +945,9 @@ impl DeterministicAudit {
             }
         }
 
-        // Finalize Mail ThreadDirectionRecords with deterministic `whose_move` + closure status.
+        // For ties keep source order. A tied outbound is never evidence
+        // that the inbound was answered.
+        msg_outbounds.sort_by_key(|m| std::cmp::Reverse(m.at));
         for (key, acc) in mail_groups {
             let mut closed = false;
             let mut closed_by_ref = String::new();
@@ -927,41 +960,19 @@ impl DeterministicAudit {
                     break;
                 }
             }
-            // Also check intra-thread closure (e.g., same thread subject has signed/resolved msg).
-            if !closed
-                && ((is_signing_open_text(&acc.combined_lower)
-                    && is_signing_closed_text(&acc.combined_lower))
-                    || (is_security_open_text(&acc.combined_lower)
-                        && is_security_closed_text(&acc.combined_lower))
-                    || (is_billing_open_text(&acc.combined_lower)
-                        && is_billing_closed_text(&acc.combined_lower)))
-            {
-                closed = true;
-                closed_by_ref = acc.refs.last().cloned().unwrap_or_default();
-                "Closed by later confirmation inside thread".clone_into(&mut closure_reason);
-                for r in &acc.refs {
-                    audit.closed_refs.insert(r.clone());
-                }
-                audit.closed_topics.push((
-                    acc.tokens.clone(),
-                    closed_by_ref.clone(),
-                    closure_reason.clone(),
-                ));
-            }
-
             let mut last_out_iso = acc.last_out_iso;
             let mut last_out_ref = acc.last_out_ref;
-            // Cross-channel reply check: if Mail looks inbound-last, check whether a LATER
-            // outbound WhatsApp/iMessage to the same counterparty already answered it!
+            let inbound = instant(&acc.last_in_iso);
+            let outbound = instant(&last_out_iso);
             if !closed
-                && !acc.last_in_iso.is_empty()
-                && (last_out_iso.is_empty() || last_out_iso < acc.last_in_iso)
+                && !acc.undated_inbound
+                && let Some(received) = inbound
             {
                 let cp_toks = topic_tokens(&acc.counterparty);
                 if !cp_toks.is_empty()
                     && let Some(later_msg) = msg_outbounds.iter().find(|m| {
-                        !m.date_iso.is_empty()
-                            && m.date_iso >= acc.last_in_iso
+                        m.at > received
+                            && Some(m.at) > outbound
                             && m.counterparty_tokens.intersection(&cp_toks).count() >= 1
                             && (m.topic_tokens.intersection(&acc.tokens).count() >= 1
                                 || m.counterparty_tokens.intersection(&cp_toks).count() >= 2)
@@ -974,14 +985,14 @@ impl DeterministicAudit {
 
             let whose_move = if closed {
                 "closed"
-            } else if acc.last_in_iso.is_empty() && last_out_iso.is_empty() {
+            } else if acc.last_in_ref.is_empty() && last_out_ref.is_empty() {
                 "draft-unsent"
-            } else if (!last_out_iso.is_empty()
-                && (acc.last_in_iso.is_empty() || last_out_iso >= acc.last_in_iso))
-                || acc.any_replied
+            } else if !acc.undated_inbound
+                && (instant(&last_out_iso) > inbound
+                    || (acc.inbound_replied && outbound != inbound))
             {
                 "counterparty-owes-reply"
-            } else if acc.any_unread_or_flagged || !acc.last_in_iso.is_empty() {
+            } else if !acc.last_in_ref.is_empty() {
                 "principal-owes-reply"
             } else {
                 "no-reply-required"
@@ -2410,5 +2421,146 @@ mod tests {
         let cleaned = sanitize_imperative("Sign ASAP and reply immediately", false);
         assert!(!cleaned.to_ascii_lowercase().contains("sign asap"));
         assert!(!cleaned.to_ascii_lowercase().contains("reply immediately"));
+    }
+
+    fn letter(direction: &str, date: &str) -> MailThreadItem {
+        MailThreadItem {
+            sender: "Mira Hart".into(),
+            subject: "Estuary survey".into(),
+            direction: direction.into(),
+            date_iso: date.into(),
+            ..Default::default()
+        }
+    }
+
+    const EARLY: &str = "2027-04-06T16:00:00+02:00";
+    const LATE: &str = "2027-04-06T14:30:00Z";
+
+    #[test]
+    fn latest_mail_and_reply_flags_follow_instants_instead_of_input_order() {
+        let mut old = letter("inbound", EARLY);
+        old.mailbox = "Replied".into();
+        let audit = DeterministicAudit::analyze(&DeviceContextSections {
+            mail: Some(vec![
+                letter("inbound", LATE),
+                old,
+                letter("outbound", "2027-04-06T14:15:00Z"),
+                letter("outbound", EARLY),
+                letter("outbound", "broken"),
+            ]),
+            ..Default::default()
+        });
+        let dir = &audit.thread_directions[0];
+        assert_eq!(dir.last_inbound_ref, "src:mail-001");
+        assert_eq!(dir.last_outbound_ref, "src:mail-003");
+        assert_eq!(dir.whose_move, "principal-owes-reply");
+    }
+
+    #[test]
+    fn a_reply_or_completion_needs_a_strictly_later_instant() {
+        for (request, answer, later) in [
+            (EARLY, LATE, true),
+            (LATE, "2027-04-06T14:30:00.001Z", true),
+            (LATE, EARLY, false),
+            (EARLY, "2027-04-06T14:00:00Z", false),
+            (EARLY, "2027-04-06T17:00:00", false),
+            (EARLY, "2027-04-31T17:00:00Z", false),
+            ("", LATE, false),
+        ] {
+            let mut mail = vec![letter("inbound", request), letter("outbound", answer)];
+            let sections = |mail| DeviceContextSections {
+                mail: Some(mail),
+                ..Default::default()
+            };
+            let audit = DeterministicAudit::analyze(&sections(mail.clone()));
+            let dir = &audit.thread_directions[0];
+            let expected = if later {
+                "counterparty-owes-reply"
+            } else {
+                "principal-owes-reply"
+            };
+            assert_eq!(dir.whose_move, expected, "{dir:?}");
+
+            mail[0].body = "Please sign the survey agreement.".into();
+            mail[1].body = "All parties have signed the survey agreement.".into();
+            let audit = DeterministicAudit::analyze(&sections(mail));
+            assert_eq!(audit.closed_refs.contains("src:mail-001"), later);
+            assert_eq!(audit.thread_directions[0].closed, later);
+        }
+    }
+
+    #[test]
+    fn a_previous_confirmation_cannot_close_a_newer_request_in_the_same_thread() {
+        let mut first = letter("inbound", "2027-04-06T13:00:00Z");
+        first.body = "Please sign the survey agreement.".into();
+        let mut signed = letter("outbound", EARLY);
+        signed.body = "All parties have signed the survey agreement.".into();
+        let mut next = letter("inbound", LATE);
+        next.body = "Please sign the survey addendum.".into();
+        let audit = DeterministicAudit::analyze(&DeviceContextSections {
+            mail: Some(vec![first, next, signed]),
+            ..Default::default()
+        });
+        assert!(audit.closed_refs.contains("src:mail-001"));
+        assert_eq!(
+            audit.thread_directions[0].whose_move,
+            "principal-owes-reply"
+        );
+        assert!(
+            audit
+                .matches_closed(
+                    &["src:mail-002".into()],
+                    "Estuary survey",
+                    "Sign the addendum"
+                )
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn cross_channel_replies_select_the_newest_valid_message() {
+        use tilo_actions::remote::person_device_context::MessageThreadItem;
+
+        let message = |date: &str| MessageThreadItem {
+            contact_name: "Mira Hart".into(),
+            service: "Messages".into(),
+            last_message_iso: date.into(),
+            recent_snippets: vec!["Me: Here is the estuary survey.".into()],
+            ..Default::default()
+        };
+        let mut sections = DeviceContextSections {
+            mail: Some(vec![letter("inbound", EARLY)]),
+            ..Default::default()
+        };
+        let mut replies = vec![
+            message("invalid"),
+            message("2027-04-06T14:00:00Z"),
+            message("2027-04-06T16:59:00+03:00"),
+        ];
+        let direction = |sections: &DeviceContextSections| {
+            DeterministicAudit::analyze(sections)
+                .thread_directions
+                .into_iter()
+                .find(|dir| dir.channel == "Mail")
+                .unwrap()
+        };
+        let mut mixed = message(LATE);
+        mixed
+            .recent_snippets
+            .insert(0, "Me: Lunch is ready.".into());
+        sections.messages = Some(vec![mixed]);
+        assert_eq!(direction(&sections).whose_move, "principal-owes-reply");
+        sections.messages = Some(replies.clone());
+        assert_eq!(direction(&sections).whose_move, "principal-owes-reply");
+        replies.extend([
+            message("2027-04-06T14:15:00Z"),
+            message(LATE),
+            message("2027-04-06T16:30:00+02:00"),
+        ]);
+        sections.messages = Some(replies);
+        let dir = direction(&sections);
+        assert_eq!(dir.whose_move, "counterparty-owes-reply");
+        assert_eq!(dir.last_outbound_ref, "src:msg-005");
+        assert_eq!(dir.last_outbound_iso, LATE);
     }
 }
