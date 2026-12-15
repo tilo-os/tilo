@@ -207,10 +207,17 @@ pub trait WorkspaceAnswers: Send + Sync {
         None
     }
 
+    /// The published action contract for dispatch. A cancellable, at-most-once
+    /// action with a secret answer hands it over only on the original session.
+    fn contract(&self, _target: &RemoteActionTarget) -> Option<tilo_actions::ActionContract> {
+        None
+    }
+
     /// Whether the action `target` names answers a secret, where it answers it
     /// ([`tilo_actions::SECRET_ANSWER_TAG`]).
-    fn answers_a_secret(&self, _target: &RemoteActionTarget) -> bool {
-        false
+    fn answers_a_secret(&self, target: &RemoteActionTarget) -> bool {
+        self.contract(target)
+            .is_some_and(|contract| contract.answers_a_secret())
     }
 
     /// Whether an agent's turn asks the action `target` names of it directly, decided by it for

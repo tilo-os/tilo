@@ -699,21 +699,25 @@ impl ActionService {
 
     /// What owns invocation `id` for `caller`: the dispatcher where it keeps the invocation,
     /// else the first provider beside it that does. A provider that observes an invocation is the
-    /// one that ran it, so what follows or cancels it is asked there.
+    /// one that ran it, so what follows or cancels it is asked there. Keep
+    /// that first observation. A single-delivery answer is handed over once.
     fn owner(
         &self,
         caller: &Caller,
         id: &tilo_actions::InvocationId,
-    ) -> Arc<dyn ActionProvider + Send + Sync> {
-        if self.0.dispatcher.observe(caller, id).is_some() {
-            return Arc::clone(&self.0.dispatcher);
+    ) -> (
+        Arc<dyn ActionProvider + Send + Sync>,
+        Option<InvocationState>,
+    ) {
+        if let Some(state) = self.0.dispatcher.observe(caller, id) {
+            return (Arc::clone(&self.0.dispatcher), Some(state));
         }
-        self.0
-            .providers
-            .lock_recover()
-            .iter()
-            .find(|served| served.observe(caller, id).is_some())
-            .map_or_else(|| Arc::clone(&self.0.dispatcher), Arc::clone)
+        for served in self.0.providers.lock_recover().iter() {
+            if let Some(state) = served.observe(caller, id) {
+                return (Arc::clone(served), Some(state));
+            }
+        }
+        (Arc::clone(&self.0.dispatcher), None)
     }
 
     /// Read one workspace's state, from wherever this device holds it: a
@@ -1544,15 +1548,7 @@ impl ActionService {
                 seen,
             } => {
                 let state = self
-                    .observe(
-                        &self
-                            .alone(dispatcher)
-                            .unwrap_or_else(|| self.owner(caller, invocation)),
-                        caller,
-                        invocation,
-                        *wait_ms,
-                        *seen,
-                    )
+                    .observe(dispatcher, caller, invocation, *wait_ms, *seen)
                     .await;
                 Some(RemoteActionMessage::Update {
                     invocation: *invocation,
@@ -1563,7 +1559,7 @@ impl ActionService {
             RemoteActionMessage::Cancel { invocation } => {
                 let result = await_answer(
                     self.alone(dispatcher)
-                        .unwrap_or_else(|| self.owner(caller, invocation))
+                        .unwrap_or_else(|| self.owner(caller, invocation).0)
                         .cancel(caller, invocation),
                 )
                 .await;
@@ -1615,7 +1611,13 @@ impl ActionService {
         wait_ms: Option<u32>,
         seen: Option<UpdateMark>,
     ) -> Option<InvocationState> {
-        let mut state = dispatcher.observe(caller, invocation);
+        let (dispatcher, mut state) = match self.alone(dispatcher) {
+            Some(only) => {
+                let state = only.observe(caller, invocation);
+                (only, state)
+            }
+            None => self.owner(caller, invocation),
+        };
         let Some(wait_ms) = wait_ms else {
             return state;
         };

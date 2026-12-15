@@ -1710,6 +1710,15 @@ impl ActionProvider for Answers {
         if let Some(cancelled) = self.work.providers.cancel(caller, id) {
             return cancelled;
         }
+        // The same connection that invoked a private workspace operation
+        // may cancel it. Observing first would consume its single reply.
+        if let Some(result) = self
+            .work
+            .governance()
+            .and_then(|governance| governance.cancel_private(caller, id))
+        {
+            return Pending::ready(result);
+        }
         if self.work.linux_running.lock_recover().contains(id) {
             return match self.work.linux() {
                 Some(linux) => linux.runs().cancel(caller, id),

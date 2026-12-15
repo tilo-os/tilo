@@ -85,6 +85,7 @@ mod server_params;
 use server_params::{add_server_params, copies_params, move_server_params, remove_server_params};
 pub(super) mod host;
 mod invocation_states;
+mod private;
 mod server;
 use invocation_states::{answered_within, ended, still_running};
 
@@ -3621,6 +3622,8 @@ pub(crate) struct Shared {
     runtime: tokio::runtime::Handle,
     /// What each admitted invocation came to.
     log: Mutex<InvocationLog<InvocationState>>,
+    /// Cancellable, single-delivery replies waiting for their original connection.
+    private: Mutex<private::Deliveries>,
     /// The admitted invocations that follow the MCP server: live reads,
     /// moved on whenever the MCP server does.
     mcp_follows: Mutex<std::collections::HashSet<InvocationId>>,
@@ -3675,6 +3678,7 @@ impl ServiceWorkspaceActions {
                 workspaces: OnceLock::new(),
                 runtime: tokio::runtime::Handle::current(),
                 log: Mutex::new(InvocationLog::default()),
+                private: Mutex::default(),
                 mcp_follows: Mutex::default(),
                 live: Mutex::default(),
                 asked_calls: Mutex::default(),
@@ -4181,14 +4185,7 @@ impl ActionProvider for InWorkspace {
         // ([`Self::next_change`]): reading the record waits on it. A call whose start has not
         // answered yet (a server taking in the whole workspace runs as it starts) is under way,
         // not unknown: whoever asked it follows it until it ends.
-        match self.server.log().admitted(caller, id) {
-            Some(Some(state)) => Some(state.clone()),
-            Some(None) => Some(InvocationState::new(
-                *id,
-                InvocationUpdate::Accepted { invocation: *id },
-            )),
-            None => None,
-        }
+        self.server.deliver(caller, id)
     }
 
     fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
@@ -4242,6 +4239,9 @@ impl ActionProvider for InWorkspace {
         caller: &Caller,
         id: &InvocationId,
     ) -> tilo_actions::remote::Pending<Result<(), ActionCallError>> {
+        if let Some(result) = self.server.cancel_private(caller, id) {
+            return Pending::ready(result);
+        }
         if self.server.follows_mcp(caller, id) {
             self.server.shared.mcp_follows.lock_recover().remove(id);
             self.server.log().complete(
@@ -4386,6 +4386,19 @@ impl InWorkspace {
                         ..receipt
                     })
                 });
+        }
+        if workspaces
+            .providers()
+            .in_workspace(&request.target)
+            .and_then(|provider| provider.contract(&request.target))
+            .is_some_and(|contract| {
+                contract.answers_a_secret()
+                    && contract.retry == tilo_actions::RetryPolicy::AtMostOnce
+                    && contract.execution
+                        == tilo_actions::ExecutionMode::Background { cancellable: true }
+            })
+        {
+            return self.private_answer(workspaces, caller, request);
         }
         let reservation = self
             .server

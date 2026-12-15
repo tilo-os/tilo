@@ -4661,20 +4661,16 @@ impl Task {
                     signed_workspace_message(message, &scope, &cert, signer.as_ref()).await;
                 (scope, message)
             };
-            let mut asked = ask_signing(
-                &link,
-                (&cert, Arc::clone(&signer)),
-                &scope,
-                to,
-                message.clone(),
-            )
+            let asked = Box::pin(ask_with_redial(
+                link,
+                message,
+                dialed_again(&commands),
+                |link, message| {
+                    let (cert, signer, scope) = (&cert, Arc::clone(&signer), scope.as_str());
+                    async move { ask_signing(&link, (cert, signer), scope, to, message).await }
+                },
+            ))
             .await;
-            // The link the host closed under the ask: dial another and ask it there.
-            if asked.as_ref().err().is_some_and(link_failed)
-                && let Some(fresh) = dialed_again(&commands).await
-            {
-                asked = ask_signing(&fresh, (&cert, signer), &scope, to, message).await;
-            }
             match asked {
                 Ok(frame) => reports.emit(&Event::Remote(Heard::Action {
                     workspace_id,
@@ -4847,6 +4843,34 @@ async fn dialed_again(
     receipt.await.ok().flatten()
 }
 
+fn private_review(message: &tilo_actions::remote::RemoteActionMessage) -> bool {
+    matches!(message, tilo_actions::remote::RemoteActionMessage::Invoke(request)
+        if tilo_actions::remote::person_initiative::is_snapshot(&request.target))
+}
+
+/// A closed actions link gets one fresh dial. Private reviews belong to the connection
+/// that took them, so send them once without making a retry copy.
+async fn ask_with_redial<L, Reply>(
+    link: L,
+    message: tilo_actions::remote::RemoteActionMessage,
+    redial: impl Future<Output = Option<L>>,
+    ask: impl Fn(L, tilo_actions::remote::RemoteActionMessage) -> Reply,
+) -> Result<Vec<u8>, tilo_server_protocol::refusal::Refusal>
+where
+    Reply: Future<Output = Result<Vec<u8>, tilo_server_protocol::refusal::Refusal>>,
+{
+    if private_review(&message) {
+        return ask(link, message).await;
+    }
+    let answer = ask(link, message.clone()).await;
+    if answer.as_ref().err().is_some_and(link_failed)
+        && let Some(fresh) = redial.await
+    {
+        return ask(fresh, message).await;
+    }
+    answer
+}
+
 /// [`ask_action`] as this device, `cert`'s: a governance change the host answers is this
 /// device's to sign it signs, when it is the change it asked for, and asks again with it
 /// ([`tilo_peer_state::asked_signing::signed_again`]). The answer is then the one to the first
@@ -4865,8 +4889,21 @@ async fn ask_signing(
     to: [u8; 32],
     message: tilo_actions::remote::RemoteActionMessage,
 ) -> Result<Vec<u8>, tilo_server_protocol::refusal::Refusal> {
-    let (device, asked) = (cert.device_public_key, message.clone());
-    let frame = ask_action(link, Arc::clone(&signer), device, workspace, to, asked).await?;
+    let device = cert.device_public_key;
+    // The workspace invocation is already signed. A private review can never be a
+    // governance change to sign again, even if the answering host asks it to be.
+    if private_review(&message) {
+        return ask_action(link, signer, device, workspace, to, message).await;
+    }
+    let frame = ask_action(
+        link,
+        Arc::clone(&signer),
+        device,
+        workspace,
+        to,
+        message.clone(),
+    )
+    .await?;
     let tilo_actions::remote::RemoteActionMessage::Invoke(request) = message else {
         return Ok(frame);
     };
@@ -5038,6 +5075,7 @@ pub async fn ask_action(
                 "{LINK_FAILED} did not carry the request: {error}"
             ))
         })?;
+    drop(bytes);
     send.finish();
     let answer = tilo_server_client::frame::read_frame(&mut recv, MAX_ACTION_FRAME)
         .await
@@ -5718,6 +5756,58 @@ async fn ask_join(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_lost_actions_link_never_redials_with_private_review_evidence() {
+        use std::sync::Mutex;
+        use tilo_actions::remote::{InvokeRequest, RemoteActionMessage, person_initiative as pi};
+        use tilo_server_protocol::refusal::Refusal;
+        for (action, retry) in [
+            (pi::SNAPSHOT_OPTIONS, false),
+            (pi::SNAPSHOT_CONTEXT, false),
+            (pi::ASSESS, false),
+            (pi::LIST, true),
+        ] {
+            let fields = match action {
+                pi::ASSESS => [("snapshot".into(), "private-fixture".into())]
+                    .into_iter()
+                    .collect(),
+                pi::SNAPSHOT_CONTEXT => [("lookup".into(), "private-query".into())]
+                    .into_iter()
+                    .collect(),
+                _ => serde_json::Map::new(),
+            };
+            let request = InvokeRequest::plain(pi::target(pi::PROPOSALS, action), fields);
+            let id = request.invocation;
+            let attempts = Mutex::new(Vec::new());
+            let result = ask_with_redial(
+                1,
+                RemoteActionMessage::Invoke(request),
+                async {
+                    assert!(retry, "a private review must never dial again");
+                    Some(2)
+                },
+                |link, message| {
+                    if let RemoteActionMessage::Invoke(asked) = message {
+                        attempts.lock_recover().push((link, asked.invocation));
+                    }
+                    std::future::ready(if link == 1 {
+                        Err(Refusal::Other(format!("{LINK_FAILED} carried no answer")))
+                    } else {
+                        Ok(vec![])
+                    })
+                },
+            )
+            .await;
+            if retry {
+                assert!(result.is_ok());
+                assert_eq!(*attempts.lock_recover(), [(1, id), (2, id)]);
+            } else {
+                assert!(result.is_err());
+                assert_eq!(*attempts.lock_recover(), [(1, id)]);
+            }
+        }
+    }
 
     /// A visitor's page joins a workspace of another person's host without asking that host to
     /// place it, which the host refuses to anyone but its own person.

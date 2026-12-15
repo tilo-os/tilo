@@ -170,14 +170,14 @@ struct RefusedOn {
 }
 
 /// A request waiting for its answer, and when it gives up.
-struct Asked<T> {
+struct Asked<T, Retry = RemoteActionMessage> {
     answer: Completer<T>,
     until: Instant,
-    /// The message it asks, for one the session could not carry and asks again.
-    again: RemoteActionMessage,
+    /// A request the session may send again. A private invocation keeps only its waiter.
+    again: Retry,
 }
 
-impl<T> Asked<T> {
+impl<T, Retry> Asked<T, Retry> {
     /// Whether it is done waiting: past its deadline, or its caller stopped waiting for the
     /// answer (a call that gave up on its own wait). One its caller left is let go at once, so
     /// it is neither kept nor asked again on a later connection.
@@ -185,7 +185,7 @@ impl<T> Asked<T> {
         self.until <= now || self.answer.is_abandoned()
     }
 
-    fn new(answer: Completer<T>, again: RemoteActionMessage) -> Self {
+    fn new(answer: Completer<T>, again: Retry) -> Self {
         Self {
             answer,
             again,
@@ -197,11 +197,12 @@ impl<T> Asked<T> {
 }
 
 type Answered<T> = Result<T, ActionCallError>;
+type ReceiptWait = Asked<Answered<InvocationReceipt>, Option<RemoteActionMessage>>;
 
 #[derive(Default)]
 struct Waiting {
     catalogues: HashMap<u64, Asked<Answered<CataloguePage>>>,
-    receipts: HashMap<InvocationId, Vec<Asked<Answered<InvocationReceipt>>>>,
+    receipts: HashMap<InvocationId, Vec<ReceiptWait>>,
     /// What the device said of an invocation (`None`: nothing this caller may see), or why it
     /// said nothing.
     updates: HashMap<InvocationId, Vec<Asked<Answered<Option<InvocationState>>>>>,
@@ -243,7 +244,7 @@ struct Followed {
 type Give = Box<dyn FnOnce() + Send>;
 
 /// `asked` answered with `answer`, once the lock on [`Waiting`] is released.
-fn giving<P: Send + 'static>(asked: Asked<P>, answer: P) -> Give {
+fn giving<P: Send + 'static, Retry>(asked: Asked<P, Retry>, answer: P) -> Give {
     Box::new(move || asked.answer.complete(answer))
 }
 
@@ -405,7 +406,7 @@ impl Waiting {
             self.receipts
                 .values()
                 .flatten()
-                .map(|asked| asked.again.clone()),
+                .filter_map(|asked| asked.again.clone()),
         );
         again.extend(
             self.cancels
@@ -601,7 +602,10 @@ fn expired<K: std::hash::Hash + Eq + Clone, T>(
 }
 
 /// The requests of `all` past their deadline or left by their callers, taken out of it.
-fn split<T>(all: &mut HashMap<InvocationId, Vec<Asked<T>>>, now: Instant) -> Vec<Asked<T>> {
+fn split<T, Retry>(
+    all: &mut HashMap<InvocationId, Vec<Asked<T, Retry>>>,
+    now: Instant,
+) -> Vec<Asked<T, Retry>> {
     let mut late = Vec::new();
     for waiting in all.values_mut() {
         let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(waiting)
@@ -626,6 +630,18 @@ pub async fn ask<H: ActionProvider + Clone + Send + Sync + 'static>(
 ) -> Result<String, String> {
     let message: RemoteActionMessage =
         serde_json::from_str(message).map_err(|error| error.to_string())?;
+    ask_decoded(provider, caller, message).await
+}
+
+/// As [`ask`] for a caller that already decoded its message and released its input buffer.
+///
+/// # Errors
+/// The message is not a request, the host abandoned the answer, or the answer cannot encode.
+pub async fn ask_decoded<H: ActionProvider + Clone + Send + Sync + 'static>(
+    provider: &H,
+    caller: &Caller,
+    message: RemoteActionMessage,
+) -> Result<String, String> {
     let answer = serve(provider, caller, message)
         .ok_or_else(|| "that is not a request".to_owned())?
         .await
@@ -643,6 +659,24 @@ impl SessionActions {
         request: InvokeRequest,
     ) -> Pending<Answered<InvocationReceipt>> {
         ActionProvider::invoke(self, caller, request)
+    }
+
+    /// End this session's observation of a private, single-consumer invocation. Its answer must
+    /// not remain available from the session's normal status cache after delivery or dismissal.
+    /// Returns whether the device accepted it and has not yet reported a terminal state. Only in
+    /// that case can the abandoning caller still have work to cancel on the device.
+    #[must_use]
+    pub fn release_invocation(&self, invocation: InvocationId) -> bool {
+        let mut waiting = self.0.waiting.lock_recover();
+        let Some(followed) = waiting.follows.remove(&invocation) else {
+            return false;
+        };
+        waiting.followed_order.retain(|id| *id != invocation);
+        let held = waiting.updates.remove(&invocation);
+        // Dropping a held request or a waiter's completer can call back into this session.
+        drop(waiting);
+        drop(held);
+        !followed.state.is_terminal()
     }
 
     /// Wait on the device for the next change of what a watch of its workspace follows
@@ -1231,6 +1265,7 @@ impl ActionProvider for SessionActions {
         request: InvokeRequest,
     ) -> Pending<Answered<InvocationReceipt>> {
         let invocation = request.invocation;
+        let private = tilo_actions::remote::person_initiative::is_snapshot(&request.target);
         let (answer, answered) = pending();
         let message = RemoteActionMessage::Invoke(request);
         self.0
@@ -1239,13 +1274,22 @@ impl ActionProvider for SessionActions {
             .receipts
             .entry(invocation)
             .or_default()
-            .push(Asked::new(answer, message.clone()));
-        self.0.ask(message, |error| {
+            .push(Asked::new(answer, (!private).then(|| message.clone())));
+        let failed = |error: ActionCallError| {
             let asked = self.0.waiting.lock_recover().receipts.remove(&invocation);
             for asked in asked.unwrap_or_default() {
                 asked.answer.complete(Err(error.clone()));
             }
-        });
+        };
+        if private {
+            // Until the receipt arrives a dismissal still needs to know if the host accepted
+            // the work. Never keep or resend its input, even if another call triggers a retry.
+            if let Err(error) = self.0.send(message) {
+                failed(error);
+            }
+        } else {
+            self.0.ask(message, failed);
+        }
         // What the device accepted and still runs is followed from here.
         let inner = Arc::downgrade(&self.0);
         answered.map(move |receipt| {
@@ -1489,6 +1533,8 @@ mod tests {
         heard: Mutex<Vec<Heard>>,
         wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
         observed: Mutex<usize>,
+        connection: AtomicU64,
+        invocations: Mutex<Vec<(InvocationId, bool)>>,
         /// How many files each many-files step carried.
         many: Mutex<Vec<usize>>,
         /// The uploads this device keeps open: the bytes each began with, and the bytes it holds.
@@ -1515,6 +1561,8 @@ mod tests {
                 heard: Mutex::default(),
                 wake: Mutex::default(),
                 observed: Mutex::default(),
+                connection: AtomicU64::new(1),
+                invocations: Mutex::default(),
                 many: Mutex::default(),
                 uploads: Mutex::default(),
                 next_upload: Mutex::default(),
@@ -1654,6 +1702,16 @@ mod tests {
                 .message;
             match message {
                 RemoteActionMessage::Invoke(request) => {
+                    let has_evidence = matches!(
+                        &request.argument,
+                        tilo_actions::remote::InvokeArgument::Json(fields) if fields.contains_key("snapshot")
+                    );
+                    self.invocations
+                        .lock_recover()
+                        .push((request.invocation, has_evidence));
+                    if self.connection.load(Ordering::Relaxed) == 0 {
+                        return Ok(());
+                    }
                     let state = self.state.lock_recover().clone();
                     self.say(RemoteActionMessage::Receipt(
                         InvocationState::new(request.invocation, state).receipt(),
@@ -1716,6 +1774,10 @@ mod tests {
 
         fn take_heard(&self) -> Vec<Heard> {
             std::mem::take(&mut *self.heard.lock_recover())
+        }
+
+        fn connections(&self) -> u64 {
+            self.connection.load(Ordering::Relaxed)
         }
 
         fn on_change(&self, wake: Arc<dyn Fn() + Send + Sync>) {
@@ -1936,6 +1998,136 @@ mod tests {
             .expect("the device answers")
             .expect("the device takes it");
         assert_eq!(receipt.status, ReceiptStatus::Accepted, "{receipt:?}");
+    }
+
+    #[test]
+    fn reconnect_retries_an_ordinary_call_but_only_waits_for_a_private_calls_late_receipt() {
+        use tilo_actions::remote::person_initiative as pi;
+        let private = InvokeRequest::plain(
+            pi::target(pi::PROPOSALS, pi::ASSESS),
+            [("snapshot".into(), "private-fixture".into())]
+                .into_iter()
+                .collect(),
+        );
+        let id = private.invocation;
+        let ordinary = InvocationId::new();
+        let device = Device::new(ordinary, false);
+        device.connection.store(0, Ordering::Relaxed);
+        let workspace_id = WorkspaceId::from_u128(1);
+        let actions = SessionActions::new(
+            Arc::clone(&device) as Arc<dyn RemoteSession>,
+            workspace_id,
+            DEVICE,
+        );
+        let review = actions.invoke(&caller(), private);
+        let note = actions.invoke(&caller(), write(ordinary));
+        // The user dismissed the review before either receipt arrived. The browser still
+        // waits for its initial receipt to learn whether there is work to cancel.
+        assert!(!actions.release_invocation(id));
+        let wake = device.wake.lock_recover().clone().expect("subscribed");
+        device.heard.lock_recover().push(Heard::Undeliverable {
+            workspace_id,
+            to: DEVICE,
+            refusal: Refusal::NotReady,
+        });
+        wake();
+        device.connection.store(1, Ordering::Relaxed);
+        wake();
+        assert!(matches!(
+            note.wait_timeout(Duration::from_secs(5)),
+            Ok(Some(Ok(InvocationReceipt {
+                status: ReceiptStatus::Accepted,
+                ..
+            })))
+        ));
+        assert_eq!(
+            *device.invocations.lock_recover(),
+            [(id, true), (ordinary, false), (ordinary, false)]
+        );
+        device.say(RemoteActionMessage::Receipt(InvocationReceipt {
+            invocation: id,
+            status: ReceiptStatus::Accepted,
+        }));
+        assert!(matches!(
+            review.wait_timeout(Duration::from_secs(5)),
+            Ok(Some(Ok(InvocationReceipt {
+                status: ReceiptStatus::Accepted,
+                ..
+            })))
+        ));
+        assert!(actions.release_invocation(id));
+        assert!(!actions.release_invocation(id));
+    }
+
+    #[test]
+    fn releasing_a_delivered_answer_does_not_forget_another_receipt() {
+        let private = InvocationId::new();
+        let ordinary = InvocationId::new();
+        let device = Device::new(private, false);
+        let actions = SessionActions::new(
+            Arc::clone(&device) as Arc<dyn RemoteSession>,
+            WorkspaceId::from_u128(1),
+            DEVICE,
+        );
+        for invocation in [private, ordinary] {
+            *device.state.lock_recover() = InvocationUpdate::Accepted { invocation };
+            accepted(&actions, invocation);
+            *device.state.lock_recover() = InvocationUpdate::Succeeded {
+                invocation,
+                output: tilo_actions::ActionOutput {
+                    value: Some(serde_json::json!({"result": invocation})),
+                    ..Default::default()
+                },
+            };
+            assert!(actions.observe(&caller(), &invocation).is_some());
+        }
+        assert!(!actions.release_invocation(private), "already finished");
+        // The device has discarded its copy. Only the ordinary status should still read from
+        // this session's cache. A native caller asks again on a cache miss, unlike a page.
+        *device.state.lock_recover() = InvocationUpdate::Cancelled {
+            invocation: private,
+            message: None,
+        };
+        let status = |id| actions.observe(&caller(), &id).expect("answered").update;
+        assert!(matches!(
+            status(ordinary),
+            InvocationUpdate::Succeeded { .. }
+        ));
+        assert!(matches!(
+            status(private),
+            InvocationUpdate::Cancelled { .. }
+        ));
+    }
+
+    #[test]
+    fn dismissing_an_accepted_invocation_retires_its_wait_and_can_cancel_only_once() {
+        let invocation = InvocationId::new();
+        let device = Device::new(invocation, true);
+        let actions = SessionActions::new(
+            Arc::clone(&device) as Arc<dyn RemoteSession>,
+            WorkspaceId::from_u128(1),
+            DEVICE,
+        );
+        assert!(!actions.release_invocation(invocation), "never accepted");
+        accepted(&actions, invocation);
+        let mut wait = actions
+            .next_change(&caller(), &invocation)
+            .expect("watch the accepted work");
+        assert!(actions.release_invocation(invocation));
+        assert!(matches!(
+            wait.poll_ready(),
+            tilo_actions::remote::PendingPoll::Abandoned
+        ));
+        device.say(RemoteActionMessage::Update {
+            invocation,
+            state: Some(InvocationState::new(
+                invocation,
+                InvocationUpdate::Accepted { invocation },
+            )),
+            correlation: None,
+        });
+        assert!(!actions.release_invocation(invocation), "no second cancel");
+        assert!(actions.next_change(&caller(), &invocation).is_none());
     }
 
     /// A write the device answered accepted (still being saved) after its caller stopped
