@@ -65,6 +65,11 @@ pub(super) fn wheel(
     if result.is_ok() {
         result = compositor.input(InputEvent::PointerAxis(scroll));
     }
+    // One control request is a complete scroll. A pixel movement without
+    // its lift would leave the view held past the edge of its content.
+    if result.is_ok() && matches!(scroll, Scroll::Pixels(..)) {
+        result = compositor.input(InputEvent::PointerAxis(Scroll::Lifted));
+    }
     // What the turn pressed is let go whatever came of it, so no key stays down after a refusal.
     for &keycode in pressed.iter().rev() {
         let released = compositor.input(InputEvent::Key {

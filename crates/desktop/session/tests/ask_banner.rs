@@ -601,6 +601,70 @@ fn the_notification_centre_offers_each_waiting_answer_once() {
     assert!(raised.pending().is_empty());
 }
 
+/// A single pixel scroll can pull the list past its beginning. Its release must
+/// return the waiting answer to the same spot without dismissing the centre.
+#[test]
+fn scrolling_past_the_top_returns_the_pending_question_to_reach() {
+    use tilo_notifications_service::centre::Notification;
+
+    let (width, height) = display();
+    let root = crate::common::private_home();
+    let socket = root.path().join("test-control.sock");
+    let (mut session, asks, raised) = session_with_control(&socket);
+    until_control(&mut session, "Open an app");
+    let handle = "app.network:scroll:so.tilo.tube";
+    let mut program = asks
+        .in_workspace(workspace_in_front(&session))
+        .ask(network_question(handle));
+    until_raised(&mut session, &raised, handle);
+    for number in 1..=10 {
+        session.notices().post_quiet(
+            Notification::new(format!("Reminder {number}"), "Read the field notes")
+                .with_app_name("Clocks"),
+        );
+    }
+    crate::common::until(&mut session, "a full list", |session| {
+        session.settle_services();
+        session.step(REFRESH).unwrap();
+        crate::common::helpers::notification_centre(session)
+            .notices
+            .len()
+            == 10
+    });
+    crate::common::helpers::chord(&mut session, &[125, 30]);
+    until_control(&mut session, "Clear all");
+    until_control(&mut session, NO);
+    let declined = identity_of(&mut session, NO);
+    let (x, y, w, h) = session.shell_control(NO).unwrap();
+    let answer = crate::common::control(
+        &mut session,
+        &socket,
+        &json!({
+            "op": "scroll", "x": x + w / 2.0, "y": y + h / 2.0,
+            "unit": "pixel", "dy": 1175.0,
+        }),
+    );
+    assert_eq!(answer, json!({"ok": {}}));
+    crate::common::until(&mut session, "the list to spring back", |session| {
+        session.step(REFRESH).unwrap();
+        crate::common::on_screen_at(session, NO, width, height)
+            .is_some_and(|(_, top, _, _)| (top - y).abs() < 1.0)
+    });
+    assert_eq!(identity_of(&mut session, NO), declined);
+    assert!(raised.question(handle).is_some());
+    crate::common::press_at(&mut session, "Clear all", width, height);
+    until_control(&mut session, "Undo");
+    assert_eq!(identity_of(&mut session, NO), declined);
+    crate::common::press_at(&mut session, NO, width, height);
+    until_gone(&mut session, NO);
+    assert!(
+        program
+            .until(Some(tilo_clock::now() + Duration::from_secs(30)))
+            .expect("the original program receives the decline")
+            .is_none()
+    );
+}
+
 /// A tilolang view's control says what it presses, and a test or an agent presses it by that:
 /// the question's answers are listed by the action they run (`<record>#resolve`), each answer
 /// carrying which one it is, so activating Allow's identity approves the call and activating
