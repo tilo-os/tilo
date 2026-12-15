@@ -359,6 +359,7 @@ impl Described for MediaGrid {
                 )
                 .filling()
                 .in_grid(Rc::clone(&columns))
+                .overlay_scrollbar()
                 .with_semantic_key(Clone::clone)
                 .with_id(key)
                 .with_menu_around(|cards, key| !cards.menu(key).is_empty());
