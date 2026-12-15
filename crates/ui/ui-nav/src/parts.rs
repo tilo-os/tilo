@@ -128,7 +128,8 @@ impl NavShell {
             for i in 0..header.actions.len() {
                 parts.push(Part::Action(column, i));
             }
-            if !header.actions.is_empty() {
+            // A window can offer its own commands even with no buttons in the row.
+            if self.menu.is_some() || !header.actions.is_empty() {
                 parts.push(Part::More(column));
             }
         }

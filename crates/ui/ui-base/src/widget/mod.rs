@@ -210,11 +210,10 @@ pub fn widget_path(
 /// beside one that takes typing — a field, an editor, a terminal (`Some(1)`) — never a button merely
 /// for being first (`None`): Enter would press it.
 pub fn keyboard_entry_rank(widget: &dyn Widget) -> Option<u8> {
-    // A field a person types a list's next item into is not where the window starts: opening it
-    // leaves the keyboard free for the window's shortcuts, and the field takes it only when the
-    // app asks (a primary action, an autofocus).
+    // A field for a list's next item or a loaded page's address waits for the person to
+    // pick it. The app can still request focus, and Tab still reaches the field.
     let marks = widget.marks();
-    if marks.contains(Marks::LIST_ENTRY) {
+    if marks.contains(Marks::LIST_ENTRY) || marks.contains(Marks::EXPLICIT_FOCUS) {
         return None;
     }
     if widget.is_default_keyboard_focus() {

@@ -5,7 +5,7 @@ use tilo_ui_base::text_render::TextStyle;
 use vello::kurbo::Affine;
 
 pub(super) struct WebAddress {
-    loaded: String,
+    pub(super) loaded: String,
     site: Option<String>,
 }
 
@@ -124,6 +124,8 @@ mod tests {
         );
         field.set_text(url);
         assert_eq!(field.resting_site(), Some("islands.example"));
+        assert!(tilo_ui_base::widget::keyboard_entry_rank(&field).is_none());
+        assert!(Widget::is_focusable(&field));
         assert_eq!(field.kind(), TextInputKind::Url);
         assert!(!field.spellcheck_enabled());
         let mut target = None;
@@ -142,8 +144,15 @@ mod tests {
         field.set_text("https://islands.example/unsubmitted");
         Widget::set_focus(&mut field, false);
         assert_eq!(field.resting_site(), None);
+        assert!(tilo_ui_base::widget::keyboard_entry_rank(&field).is_none());
         field.set_text(url);
         assert_eq!(field.resting_site(), Some("islands.example"));
+        assert!(field.set_props(TextInputProps {
+            web_address: Some(String::new()),
+            ..TextInputProps::default()
+        }));
+        field.set_text("");
+        assert!(tilo_ui_base::widget::keyboard_entry_rank(&field).is_some());
         assert!(field.set_props(TextInputProps::default()));
         assert_eq!(field.kind(), TextInputKind::Prose);
         assert_eq!(field.resting_site(), None);

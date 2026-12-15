@@ -5976,11 +5976,16 @@ impl Widget for TextInput {
     fn is_focusable(&self) -> bool {
         !self.disabled
     }
-    /// A list's entry (`entry`) is not the window's starting field: a person opens the window to
-    /// see what it holds, and the keyboard stays free for its shortcuts until they choose to type
-    /// an item.
+    /// Start a blank page ready to type. Returning to a loaded page should leave the page
+    /// in view, without selecting its address or opening the suggestions again.
     fn marks(&self) -> tilo_ui_base::widget::Marks {
-        tilo_ui_base::widget::Marks::NONE.with(tilo_ui_base::widget::Marks::LIST_ENTRY, self.entry)
+        use tilo_ui_base::widget::Marks;
+        Marks::NONE.with(Marks::LIST_ENTRY, self.entry).with(
+            Marks::EXPLICIT_FOCUS,
+            self.web_address
+                .as_ref()
+                .is_some_and(|a| !a.loaded.is_empty()),
+        )
     }
     /// A field that turns invalid shakes once, so the person sees which answer was refused; one
     /// that stays invalid stays still.

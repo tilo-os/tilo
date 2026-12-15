@@ -470,6 +470,9 @@ impl Marks {
     /// where it takes a share of the row's room beside other parts that do: squeezed, its items
     /// would stand over each other.
     pub const KEEPS_ITS_ITEMS: Self = Self(1 << 8);
+    /// Takes focus by Tab, a shortcut or a press. Simply bringing a window forward keeps
+    /// the keyboard available to its content (see [`super::keyboard_entry_rank`]).
+    pub const EXPLICIT_FOCUS: Self = Self(1 << 9);
 
     /// Whether every mark of `other` is among these.
     #[must_use]

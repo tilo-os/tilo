@@ -11,8 +11,10 @@ use winit::event::WindowEvent;
 
 use tilo_ui_base::icons::Icon;
 
+use tilo_ui_base::control_domain::{DomainAttachment, WeakControlDomain};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
+use tilo_ui_base::widget::controls::{self, ActionControls};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath, widget::TaffyTreeExt, widget::Widget};
 use tilo_ui_controls::widget::Button;
 use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
@@ -100,6 +102,8 @@ pub fn plan(width: f64, widths: impl IntoIterator<Item = f64>, gap: f64, button:
 pub struct OverflowButton {
     button: Button,
     menu: ContextMenu,
+    /// The window owns the commands, including the ones built only when More opens.
+    domain: WeakControlDomain,
     requested: Rc<Cell<bool>>,
     chosen: Option<usize>,
     /// What each row of the open menu stands for: a command, or the run of commands a group
@@ -139,6 +143,7 @@ impl OverflowButton {
         Self {
             button,
             menu: ContextMenu::new(),
+            domain: WeakControlDomain::default(),
             requested,
             chosen: None,
             picks: Vec::new(),
@@ -217,6 +222,10 @@ impl OverflowButton {
         for item in items {
             self.menu.push(item);
         }
+        if let Some(domain) = self.domain.upgrade() {
+            self.menu
+                .attach_controls(&domain, DomainAttachment::Dynamic);
+        }
         self.viewport = viewport;
         self.menu.open_anchored(self.rect, viewport);
     }
@@ -292,7 +301,7 @@ impl OverflowButton {
                     Some(tilo_ui_controls::widget::MenuPick::One(_))
                 )
             });
-            if folded_menu {
+            if row < self.app_rows || folded_menu {
                 self.app_chosen = true;
                 return None;
             }
@@ -309,7 +318,58 @@ impl OverflowButton {
     }
 }
 
+/// The button only opens the menu. A command in it belongs to its own row,
+/// even where that row floats outside the button's layout rectangle.
+impl ActionControls for OverflowButton {
+    fn attach_controls(
+        &mut self,
+        domain: &tilo_ui_base::ControlDomain,
+        attachment: DomainAttachment,
+    ) {
+        self.domain = domain.downgrade();
+        self.menu.attach_controls(domain, attachment);
+    }
+
+    fn action_addresses_at(&self, point: Point) -> Option<Vec<tilo_actions::ActionAddress>> {
+        self.menu.action_addresses_at(point)
+    }
+
+    fn focused_action_addresses(
+        &self,
+        key: controls::ActivationKey,
+    ) -> Option<Vec<tilo_actions::ActionAddress>> {
+        if self.menu.is_open() {
+            self.menu.focused_action_addresses(key)
+        } else {
+            Some(Vec::new())
+        }
+    }
+
+    fn held_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        self.menu.action_control_bindings()
+    }
+
+    fn control_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
+        let mut bindings = controls::default_bindings(self);
+        bindings.extend(self.menu.action_control_bindings());
+        bindings
+    }
+
+    fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
+        self.menu.take_control_invocation()
+    }
+
+    fn refresh_control_action_availability(
+        &mut self,
+        allowed: &std::collections::HashSet<tilo_actions::ActionAddress>,
+    ) {
+        self.menu.refresh_control_action_availability(allowed);
+    }
+}
+
 impl Widget for OverflowButton {
+    tilo_ui_base::provides!(dyn ActionControls);
+
     fn build_layout(
         &mut self,
         taffy: &mut TaffyTree<()>,
@@ -626,6 +686,30 @@ mod tests {
             );
             button.choose(0);
             assert!(button.take_app_choice());
+        }
+
+        phase a_command_built_on_open_reaches_the_window_once_after_the_menu_closes;
+        {
+            let domain = tilo_ui_base::ControlDomain::outer();
+            let mut button = OverflowButton::new("more");
+            button.set_shown(true);
+            controls::attach_controls(&mut button, &domain, DomainAttachment::Initial);
+            for name in ["new_page", "new_private_page"] {
+                let press = tilo_ui_controls::testing::bound_press("test:menu", name);
+                button.open_with(
+                    vec![MenuItem::selection("Another page").for_press(press)],
+                    Vec::new(),
+                    Rect::new(0.0, 0.0, 800.0, 600.0),
+                );
+                assert_eq!(controls::action_control_bindings(&button).len(), 1);
+                button.choose(0);
+                assert!(!button.is_open());
+                assert!(controls::action_control_bindings(&button).is_empty());
+                let sent = domain.drain_live();
+                assert_eq!(sent.len(), 1);
+                assert_eq!(sent[0].invocation.address.action, name);
+                assert!(controls::take_control_invocation(&mut button).is_none());
+            }
         }
 
         phase the_commands_behind_the_button_are_named_to_assistive_technology;
