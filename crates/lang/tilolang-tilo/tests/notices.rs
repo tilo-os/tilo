@@ -13,6 +13,163 @@ use tilolang_runtime::Value;
 
 use crate::shell_staged::StagedWindow;
 
+fn surface(shell: &StagedWindow, here: &str, x: Option<f64>) {
+    use serde_json::json;
+
+    let host = shell.instance.host().expect("the shell's host");
+    let place = x.map(|x| json!({"x": x, "y": 24.0, "w": 360.0, "h": 580.0}));
+    crate::fixtures::set_reading(
+        &host,
+        "desktop:overlays",
+        &json!({
+            "here": here, "place": place,
+            "overview_flight": 1.0, "switcher_revealed": false, "switcher_scope": "workspace",
+            "spotlight": "", "history_app": "", "history_kind": "", "ask": "",
+            "ask_detail": "", "ask_answer": "", "ask_open": false, "about": false,
+            "emoji": false, "peek": null, "about_sheet": null, "strips_open": false
+        }),
+    );
+}
+
+/// A question has one place on the current display. Opening a notice
+/// replaces the list, so the question needs its corner again.
+#[test]
+fn only_a_visible_notification_list_takes_over_the_question_banner() {
+    use crate::fixtures::set_reading;
+    use crate::shell_staged::{desktop, staged as scene};
+    use serde_json::json;
+
+    for (primary, place_x, reading, expected, detail) in [
+        (true, 100.0, None, 1, false),
+        (true, 100.0, Some(1), 1, true),
+        (true, 100.0, Some(99), 1, false),
+        // The centre is on the other output. This display keeps its
+        // normal presentation, with banners on the primary display only.
+        (true, 1400.0, None, 1, false),
+        (false, 1400.0, None, 0, false),
+        (false, 100.0, None, 1, false),
+    ] {
+        let mut shell = staged(
+            "a call to change before approving",
+            Theme::light(),
+            (1280, 800),
+        );
+        let host = shell.instance.host().expect("the shell's host");
+        set_reading(
+            &host,
+            "session:screen",
+            &json!({
+                "output": 0, "connector": "HEADLESS-1", "name": "Desk",
+                "x": 0, "y": 0, "width": 1280, "height": 800, "scale": 1.0, "primary": primary
+            }),
+        );
+        surface(&shell, "centre", Some(place_x));
+        set_reading(
+            &host,
+            "session:notifications",
+            &json!({
+                "count": 1, "reading": reading, "quiet": null, "banners": [], "banner": null,
+                "undo": false, "focused": null, "notices": [{
+                    "number": 1, "title": "A saved copy", "body": "Backup complete.",
+                    "from": "Files", "kind": "info", "seen": false, "preview": true,
+                    "actions": [], "age_seconds": 0
+                }]
+            }),
+        );
+        shell.exchange();
+        let failed = host.runtime().take_view_failures();
+        assert!(failed.is_empty(), "a view failed: {failed:?}");
+        let tree = shell.instance.root_tree().expect("the window's tree");
+        let buttons = |property: &str, label: &str| {
+            tree.of_kind("ui.Button")
+                .into_iter()
+                .filter(|button| {
+                    crate::fixtures::given(button.props.get(property)) == Some(&Value::text(label))
+                })
+                .count()
+        };
+        assert_eq!(
+            buttons("label", "Set alarm"),
+            expected,
+            "primary={primary} x={place_x} reading={reading:?}: {:?}",
+            shell.said()
+        );
+        assert_eq!(
+            buttons("accessible_name", "Back to notifications"),
+            usize::from(detail),
+            "primary={primary} x={place_x} reading={reading:?}: {:?}",
+            shell.said()
+        );
+    }
+
+    let (host, _) = scene("a press on the shell's own surfaces");
+    set_reading(&host, "desktop:overlays", &json!({"here": "centre"}));
+    let window = desktop(&host);
+    assert_eq!(
+        window.tree().of_kind("ui.Popover").len(),
+        1,
+        "the original press keeps its anchor"
+    );
+}
+
+/// Even a long list under a pending decision keeps its header in reach.
+/// Wheel the body to the last notice, then use the same Clear all button.
+#[test]
+fn a_full_centre_keeps_its_header_in_reach_while_the_notices_scroll() {
+    use serde_json::json;
+
+    let bounds = |shell: &StagedWindow, label: &str| {
+        shell
+            .accessible()
+            .into_iter()
+            .filter(|node| node.name.as_deref() == Some(label))
+            .find_map(|node| node.bounds)
+            .unwrap_or_else(|| panic!("no {label} in {:?}", shell.said()))
+    };
+    for (theme, width, height) in [(Theme::dark(), 1400, 920), (Theme::light(), 390, 844)] {
+        let mut shell = staged("a call to change before approving", theme, (width, height));
+        let host = shell.instance.host().expect("the shell's host");
+        let rows: Vec<_> = (1..=10)
+            .map(|number| {
+                json!({
+                    "number": number, "title": format!("Backup {number}"), "body": "Complete",
+                    "from": "Files", "kind": "info", "seen": true, "preview": true,
+                    "actions": [], "age_seconds": 0
+                })
+            })
+            .collect();
+        crate::fixtures::set_reading(
+            &host,
+            "session:notifications",
+            &json!({
+                "count": 0, "reading": null, "quiet": null, "banners": [], "banner": null,
+                "undo": false, "focused": null, "notices": rows
+            }),
+        );
+        shell.exchange();
+        let header = bounds(&shell, "Clear all");
+        let height = f64::from(height);
+        assert!(
+            header.y0 >= 0.0 && header.y1 < height,
+            "clipped header {header:?}"
+        );
+        assert!(shell.shows("Set alarm"));
+        shell
+            .harness
+            .hover_at(f64::from(width) - 150.0, height / 2.0);
+        shell.harness.scroll(0.0, -80.0);
+        shell.exchange();
+        let last = bounds(&shell, "Backup 10");
+        assert!(
+            last.y0 >= header.y1 && last.y1 <= height,
+            "last row {last:?}, header {header:?}"
+        );
+        assert_eq!(bounds(&shell, "Clear all"), header);
+        shell.press("Clear all");
+        assert!(shell.ran("clear"));
+    }
+}
+
 /// The centre staged as its scenario in `theme` and `viewport`, with no view failed to draw.
 fn staged(scenario: &str, theme: Theme, viewport: (u32, u32)) -> StagedWindow {
     let mut theme = theme;
@@ -240,4 +397,55 @@ fn tab_walks_the_controls_of_the_open_centre() {
         held.len(),
         "each Tab moves to the next control: {held:?}"
     );
+    for expected in held.iter().rev().skip(1) {
+        shell.harness.key("Shift+Tab");
+        shell.exchange();
+        assert_eq!(
+            &shell.holds_keyboard(),
+            expected,
+            "Shift+Tab retraces the list"
+        );
+    }
+    assert_eq!(
+        shell.holds_keyboard().as_deref(),
+        Some("Search notifications")
+    );
+    shell.harness.type_text("backup");
+    shell.exchange();
+    assert!(shell.shows("Backup finished"), "{:?}", shell.said());
+    assert!(!shell.shows("Three threads filed"), "{:?}", shell.said());
+}
+
+#[test]
+fn closing_the_centre_returns_the_keyboard_to_the_shell() {
+    let mut shell = staged("the notification centre", Theme::light(), (1280, 800));
+    surface(&shell, "", None);
+    shell.exchange();
+    shell.harness.clear_focus();
+    let mut visited = std::collections::BTreeSet::new();
+    for _ in 0..2 {
+        press_key(&mut shell, tilo_ui_base::winit::keyboard::NamedKey::Tab);
+        let before = shell.holds_keyboard().expect("a control on the desktop");
+        assert!(
+            visited.insert(before.clone()),
+            "Tab went on to another control"
+        );
+        surface(&shell, "centre", None);
+        shell.exchange();
+        assert_eq!(
+            shell.holds_keyboard().as_deref(),
+            Some("Search notifications")
+        );
+        assert!(
+            shell
+                .harness
+                .focus_access_nodes()
+                .iter()
+                .all(|node| node.name.as_ref() != Some(&before)),
+            "the centre keeps Tab inside it"
+        );
+        surface(&shell, "", None);
+        shell.exchange();
+        assert_eq!(shell.holds_keyboard(), Some(before));
+    }
 }

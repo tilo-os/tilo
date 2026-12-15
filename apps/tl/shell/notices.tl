@@ -12,6 +12,15 @@
 /// The banner stack rises in the corner of the display in use (`shell.tl`, `banners_over`), each
 /// card a panel's width; a narrow display takes the card across it instead.
 ///
+/// A missing notice takes the centre back to its list, even while the
+/// session still names the notice the person was reading.
+fn reading_notice() -> Option<device.Notice> {
+    if let id = device.notifications.reading {
+        return device.notifications.notices.find(n -> n.number == id)
+    }
+    return .none
+}
+
 /// The notification centre is a floating panel at the screen's trailing edge, over what it covers,
 /// on the theme's material as every notification centre is: its header says how many are waiting
 /// and holds the way to clear them all, an Undo band brings them back after a Clear all, and each
@@ -19,13 +28,8 @@
 view notices() {
     // A notice the person asked to read whole takes the panel: the page says its sender, its
     // title and everything it says, and the way back names the list it returns to.
-    let all = device.notifications.notices
-    if let id = device.notifications.reading {
-        if let n = all.find(x -> x.number == id) {
-            reading_page(n)
-        } else {
-            notice_list()
-        }
+    if let n = reading_notice() {
+        reading_page(n)
     } else {
         notice_list()
     }
@@ -38,7 +42,7 @@ view notice_list() {
     let all = device.notifications.notices
     let shown = all.matching(query)
     let compact = space.compact
-    row(fill, distribute: .end, padding: .related) {
+    row(fill, align: .start, distribute: .end, padding: .related) {
         // A phone's band is shorter than the centre's list: there the panel takes the room it is
         // given and its body scrolls inside it.
         ui.FloatingPanel(width: if not compact { 360.0 }, fill: compact, fill_height: compact) {
@@ -229,9 +233,11 @@ view notice_row(n: device.Notice) {
 /// Each stands as the floating card a notice rises as: a banner's width in the corner, or across a
 /// display too narrow to keep it there: `roomy` says the display keeps the corner
 /// (`banners_over`), never the banner's own width.
-view banner(roomy: Bool) {
+view banner(roomy: Bool, questions: Bool) {
     let centre = device.notifications
-    asked_banners(roomy: roomy)
+    if questions {
+        asked_banners(roomy: roomy)
+    }
     if (centre.quiet ?? "") == "" {
         let ids = standing_banners(centre)
         if not ids.is_empty() {

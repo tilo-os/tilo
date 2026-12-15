@@ -635,16 +635,19 @@ template view over_band(body: View) {
 /// it, a phone's gutter in from either edge: `roomy` says the display keeps the corner, read
 /// from the room the caller has, never this view's own.
 view banners_over(roomy: Bool) {
-    // A question that waits rises as its card whether or not a notice stands beside it.
-    let rising = (device.notifications.banner ?? -1) != -1 or not asked_elsewhere().is_empty()
+    // The centre's list already offers every waiting question. A notice
+    // open in full or a list on another screen leaves this corner available.
+    let listed = device.overlays.here == "centre" and sheet_here() and reading_notice() == .none
+    let questions = not listed and not asked_elsewhere().is_empty()
+    let rising = (device.notifications.banner ?? -1) != -1 or questions
     if rising and on_primary() {
         if not roomy {
             stack(at: .top, fill, padding: .sibling, motion: .standard) {
-                banner(roomy: false)
+                banner(roomy: false, questions: questions)
             }
         } else {
             stack(at: .top_trailing, padding: .related, motion: .standard) {
-                banner(roomy: true)
+                banner(roomy: true, questions: questions)
             }
         }
     }

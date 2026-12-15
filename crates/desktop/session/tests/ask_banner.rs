@@ -528,6 +528,79 @@ fn an_app_networks_question_is_allowed_through_the_banner_and_the_action_goes_th
     );
 }
 
+/// The bell moves a pending choice between the corner and the centre.
+/// A second request can arrive and leave without losing the original.
+#[test]
+fn the_notification_centre_offers_each_waiting_answer_once() {
+    const BELL: &str = "Notifications, 1 question waiting";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (width, height) = display();
+    let (mut session, asks, raised) = session();
+    until_control(&mut session, "Open an app");
+    let asks = asks.in_workspace(workspace_in_front(&session));
+    let handle = "app.network:centre:so.tilo.tube";
+    let mut original = asks.ask(network_question(handle));
+    until_raised(&mut session, &raised, handle);
+    until_control(&mut session, BELL);
+    let yes = identity_of(&mut session, YES);
+    let no = identity_of(&mut session, NO);
+    assert_ne!(yes, no);
+    let at_rest = session.shell_control(YES).unwrap().1;
+
+    for (open, shot) in [
+        (true, "ask-centre-open"),
+        (false, "ask-centre-closed"),
+        (true, "ask-centre-reopened"),
+    ] {
+        crate::common::press_at(&mut session, BELL, width, height);
+        crate::common::until(
+            &mut session,
+            "the question to move with the bell",
+            |session| {
+                session.settle_services();
+                session.step(REFRESH).unwrap();
+                // The centre has its own header above the question. Wait for
+                // its layout, not just the command that opens the surface.
+                (crate::common::shell_here(session) == "centre") == open
+                    && session
+                        .shell_controls(YES)
+                        .iter()
+                        .any(|&(_, y, _, _)| ((y - at_rest).abs() > 1.0) == open)
+            },
+        );
+        crate::common::shot(&mut session, shot);
+        for (label, action) in [(YES, &yes), (NO, &no)] {
+            let buttons = session.shell_controls(label);
+            assert_eq!(
+                buttons.len(),
+                1,
+                "{shot} has duplicate {label} controls at {buttons:?}"
+            );
+            assert_eq!(&identity_of(&mut session, label), action);
+        }
+        assert!(raised.question(handle).is_some());
+    }
+
+    let another = "app.network:centre:so.tilo.tube:2";
+    let pending = asks.ask(network_question(another));
+    until_raised(&mut session, &raised, another);
+    until_control(&mut session, "Notifications, 2 questions waiting");
+    assert_eq!(session.shell_controls(YES).len(), 2);
+    assert_eq!(session.shell_controls(NO).len(), 2);
+    drop(pending);
+    until_control(&mut session, BELL);
+    assert_eq!(identity_of(&mut session, YES), yes);
+    crate::common::press_at(&mut session, YES, width, height);
+    until_gone(&mut session, YES);
+    assert!(
+        original
+            .until(Some(tilo_clock::now() + Duration::from_secs(30)))
+            .expect("the original program receives the answer")
+            .is_some()
+    );
+    assert!(raised.pending().is_empty());
+}
+
 /// A tilolang view's control says what it presses, and a test or an agent presses it by that:
 /// the question's answers are listed by the action they run (`<record>#resolve`), each answer
 /// carrying which one it is, so activating Allow's identity approves the call and activating
