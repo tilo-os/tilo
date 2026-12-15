@@ -8,6 +8,7 @@ use tilo_actions::remote::person_device_context::{
     CompanyBlueprintRecord, DeviceContextSections, DistilledRelationItem, MailThreadItem,
     SourceConflictRecord, Stage2SortSummaryRecord, ThreadDirectionRecord, truncate_utf8,
 };
+use tilo_person_services::person_device_context::open_loops::scan_src_tokens;
 
 use super::{DistillOutput, clean_single_line, mcp_sweep, normalize_mail_subject_key};
 
@@ -221,7 +222,11 @@ fn completion_passage(text: &str, quote: &str) -> bool {
     };
     let boundary = ['.', '!', '?', '\n', '—', '|'];
     let before = prefix.rsplit(boundary).next().unwrap_or_default();
-    let after = suffix.split_inclusive(boundary).next().unwrap_or_default();
+    let after = if quote.ends_with(boundary) {
+        ""
+    } else {
+        suffix.split_inclusive(boundary).next().unwrap_or_default()
+    };
     let sentence = format!("{before}{quote}{after}")
         .replace('’', "'")
         .to_lowercase();
@@ -232,6 +237,13 @@ fn completion_passage(text: &str, quote: &str) -> bool {
         matches!(
             word,
             "pending"
+                | "unknown"
+                | "unconfirmed"
+                | "uncertain"
+                | "undecided"
+                | "unsure"
+                | "unbekannt"
+                | "unklar"
                 | "awaiting"
                 | "not"
                 | "never"
@@ -1453,7 +1465,11 @@ impl DeterministicAudit {
         });
         // Audit Calls To Action (strip closed, enforce mathematical whoseMove, sanitize imperatives)
         out.calls_to_action.retain_mut(|item| {
-            let refs = self.extract_valid_refs(&item.source_refs, &item.evidence);
+            // A copied passage can itself contain text that looks like a
+            // citation. Respect the explicit selection. Older answers use
+            // only inline references.
+            let inline = if item.source_refs.is_empty() { item.evidence.as_str() } else { "" };
+            let refs = self.extract_valid_refs(&item.source_refs, inline);
             // A title can describe many commitments. Suppress the stale suggestion here
             // without using its words to close a persisted loop.
             if self.matches_closed(&refs, &item.title, &item.evidence).is_some() {
@@ -1687,26 +1703,6 @@ fn normalize_ref_token(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn scan_src_tokens(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let text = text.to_ascii_lowercase();
-    let mut rest = text.as_str();
-    while let Some(pos) = rest.find("src:") {
-        let after = rest.get(pos..).unwrap_or("");
-        let end = after
-            .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, ':' | '-' | '_'))
-            .unwrap_or(after.len());
-        if let Some(tok) = after.get(..end)
-            && tok.len() > 4
-            && !out.iter().any(|existing| existing == tok)
-        {
-            out.push(tok.to_owned());
-        }
-        rest = after.get(end.max(4)..).unwrap_or("");
-    }
-    out
-}
-
 fn provenance_label(refs: &[String]) -> String {
     if refs.is_empty() {
         "inferred".to_owned()
@@ -1796,6 +1792,45 @@ mod tests {
     use crate::agents::device_context::{CallToAction, DistilledBlockerInput};
 
     #[test]
+    fn a_marker_copied_from_a_note_cannot_expand_an_explicit_selection() {
+        let note = |excerpt: &str| NoteItem {
+            excerpt: excerpt.into(),
+            ..Default::default()
+        };
+        let sections = DeviceContextSections {
+            notes: Some(vec![
+                note("The sample contains [src:note-002] as plain text."),
+                note("Private information from a different project."),
+            ]),
+            ..Default::default()
+        };
+        let action = |source_refs: Vec<String>, evidence: &str| CallToAction {
+            title: "Review sample".into(),
+            status: "open".into(),
+            source_refs,
+            evidence: evidence.into(),
+            ..Default::default()
+        };
+        let mut report = DistillOutput {
+            calls_to_action: vec![
+                action(vec!["src:note-001".into()], "Sample [src:note-002]"),
+                action(vec![], "Check this sample [src:note-001]"),
+                action(vec!["src:note-900".into()], "Sample [src:note-002]"),
+            ],
+            ..Default::default()
+        };
+        DeterministicAudit::analyze(&sections).audit_distill_output(&mut report);
+        assert_eq!(report.calls_to_action.len(), 3);
+        for item in &report.calls_to_action[..2] {
+            assert_eq!(item.source_refs, ["src:note-001"]);
+            let shared = super::super::cited_sources(&sections, &item.source_refs).unwrap();
+            assert_eq!(shared.len(), 1);
+            assert!(!shared[0].text.contains("Private information"));
+        }
+        assert!(report.calls_to_action[2].source_refs.is_empty());
+    }
+
+    #[test]
     fn a_partial_quote_cannot_hide_a_negation_promise_or_question() {
         for (text, quote) in [
             (
@@ -1808,9 +1843,14 @@ mod tests {
             ),
             ("Have you delivered the supplies?", "delivered the supplies"),
             ("Die Lieferung ist noch nicht angekommen.", "angekommen"),
+            ("The route is still unknown.", "The route"),
         ] {
             assert!(!completion_passage(text, quote));
         }
+        assert!(completion_passage(
+            "The permit has been issued. The shop will open tomorrow.",
+            "The permit has been issued.",
+        ));
         assert!(completion_passage(
             "We were not sure before. The supplies arrived! Thank you.",
             "The supplies arrived!"

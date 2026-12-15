@@ -13,6 +13,9 @@ use tilo_actions::remote::person_device_context::{
 
 use crate::person_doc_store::short_id;
 
+mod citations;
+pub use citations::scan_src_tokens;
+
 pub(super) const OPEN_LOOPS_BLOB_KEY: &str = "_open_loops";
 pub(super) const MAX_OPEN_LOOPS_BYTES: usize = 1024 * 1024;
 const MAX_AI_CHAT_SCORE_CACHE: usize = 6_000;
@@ -506,10 +509,11 @@ fn close_item(
         item.resolved_at_ms = Some(now_ms);
         item.review_at_ms = None;
     }
+    let replaces_analysis = item.resolved_by == "distillation" && actor != "distillation";
     item.resolved_by = clean_line(actor, 64);
     if !evidence.is_empty() {
         evidence.clone_into(&mut item.resolved_evidence);
-    } else if item.resolved_evidence.is_empty() {
+    } else if item.resolved_evidence.is_empty() || replaces_analysis {
         default_ev.clone_into(&mut item.resolved_evidence);
     }
 }
@@ -570,7 +574,12 @@ impl OpenLoopsBook {
                 })
         };
         self.items.retain_mut(|item| {
-            if independent(&item.source_refs) {
+            // A completion can rely on a different source than the opening.
+            // Older clipped evidence with no recoverable references is unknown.
+            if independent(&item.source_refs)
+                && (item.resolved_by != "distillation"
+                    || independent(&scan_src_tokens(&item.resolved_evidence)))
+            {
                 return true;
             }
             if item.resolved_by.is_empty() || item.resolved_by == "distillation" {
@@ -1126,24 +1135,26 @@ impl OpenLoopsBook {
         self.wake_expired_snoozes(now_ms);
         let mut newly_resolved = Vec::new();
 
-        let explicit_map: BTreeMap<String, String> = explicit_resolved
-            .iter()
-            .filter_map(|r| {
-                let key = r.loop_id.trim().to_ascii_lowercase();
-                let evidence = clean_line(&r.evidence, 220);
-                (!key.is_empty() && !evidence.is_empty()).then_some((key, evidence))
-            })
-            .collect();
+        let mut explicit_map = BTreeMap::<String, String>::new();
+        for hint in explicit_resolved {
+            let key = hint.loop_id.trim().to_ascii_lowercase();
+            if !key.is_empty() && !hint.evidence.trim().is_empty() {
+                let text = explicit_map.entry(key).or_default();
+                text.push(' ');
+                text.push_str(&hint.evidence);
+            }
+        }
         for item in &mut self.items {
             if item.state.is_active()
-                && let Some(ev) = explicit_map.get(&item.id.to_ascii_lowercase())
+                && let Some(raw) = explicit_map.get(&item.id.to_ascii_lowercase())
+                && let Some(evidence) = citations::completion(raw)
             {
                 close_item(
                     item,
                     OpenLoopState::Resolved,
                     now_ms,
                     "distillation",
-                    ev,
+                    &evidence,
                     "Verified completed in newer evidence.",
                 );
                 newly_resolved.push(item.clone());
@@ -2199,6 +2210,97 @@ mod tests {
             source_refs: vec!["src:note-001".into()],
             ..distilled("Work", "Review", "Review plan", "Notes", "2026-11-27")
         }
+    }
+
+    #[test]
+    fn a_bounded_completion_keeps_its_own_citations_across_storage_and_withdrawal() {
+        let mut book = OpenLoopsBook::default();
+        let first = book.reconcile_distillation(&[observation("Check the artwork")], &[], 1);
+        let item = &first.active[0];
+        assert!(book.bind_task("work", item, "artwork").0);
+        let proof = |evidence| DistilledResolution {
+            loop_id: item.id.clone(),
+            evidence,
+        };
+        let receipts = [
+            proof(format!(
+                "Approved [src:msg-001] {} [src:mail-009].",
+                "図案を確認しました。".repeat(30)
+            )),
+            proof("Printed SRC:MAIL-009 and delivered [src:file-002]".into()),
+        ];
+        let changes = book.reconcile_distillation(&[], &receipts, 2);
+        let [closed] = changes.newly_resolved.as_slice() else {
+            panic!("one closure")
+        };
+        assert_eq!(closed.source_refs, item.source_refs);
+        let evidence = &closed.resolved_evidence;
+        assert!(evidence.len() <= 220 && evidence.starts_with("Approved"));
+        assert!(evidence.ends_with("[src:msg-001] [src:mail-009] [src:file-002]"));
+        assert_eq!(evidence.matches("src:").count(), 3);
+        let mut loaded: OpenLoopsBook =
+            serde_json::from_slice(&serde_json::to_vec(&book).unwrap()).unwrap();
+        loaded.retire_sources(&BTreeMap::from([(ContextSource::Calendar, 1)]));
+        assert_eq!(&loaded.view(true, 3).closed, &changes.newly_resolved);
+        assert!(format_open_loops_for_distillation(&loaded, 3).contains(evidence));
+        loaded.retire_sources(&BTreeMap::from([(ContextSource::Mail, 2)]));
+        assert!(
+            loaded.items.is_empty(),
+            "mail was used only to close the item"
+        );
+    }
+
+    #[test]
+    fn excessive_completion_citations_cannot_retire_the_linked_task() {
+        let mut book = OpenLoopsBook::default();
+        let first = book.reconcile_distillation(&[observation("Review the proof")], &[], 1);
+        let item = &first.active[0];
+        assert!(book.bind_task("work", item, "proof").0);
+        let many = (1..=20)
+            .map(|n| format!("[src:mail-{n:03}]"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let proof = DistilledResolution {
+            loop_id: item.id.clone(),
+            evidence: format!("Reviewed {many}"),
+        };
+        let result = book.reconcile_distillation(&[], &[proof], 2);
+        assert!(result.newly_resolved.is_empty());
+        assert_eq!(
+            result.active[0].linked_task.as_ref().unwrap().task_id,
+            "proof"
+        );
+        assert!(result.active[0].resolved_evidence.is_empty());
+    }
+
+    #[test]
+    fn a_new_episode_and_a_persons_decision_leave_the_old_proof_behind() {
+        let mut book = OpenLoopsBook::default();
+        let now = 1_795_900_000_000;
+        let first = book.reconcile_distillation(&[observation("Check latest plan")], &[], now);
+        let id = first.active[0].id.clone();
+        let sentence = "Delivery [src:mail-003] confirmed.";
+        let proof = DistilledResolution {
+            loop_id: id.clone(),
+            evidence: sentence.into(),
+        };
+        let result = book.reconcile_distillation(&[], &[proof], now + 1);
+        assert_eq!(result.newly_resolved[0].resolved_evidence, sentence);
+        let mut explicit = book.clone();
+        explicit
+            .resolve(&resolve_req(&id, "dismissed", ""), "person", now + 2)
+            .unwrap();
+        let mut renewed = observation("The plan needs a follow-up");
+        renewed.evidence_date_iso = "2026-12-01".to_owned();
+        let reopened = book.reconcile_distillation(&[renewed], &[], now + 7 * 86_400_000);
+        assert_eq!(reopened.newly_opened[0].id, id);
+        let withdrawn = BTreeMap::from([(ContextSource::Mail, 1)]);
+        book.retire_sources(&withdrawn);
+        explicit.retire_sources(&withdrawn);
+        assert!(book.items[0].resolved_evidence.is_empty());
+        assert_eq!(explicit.items[0].state, OpenLoopState::Dismissed);
+        assert_eq!(explicit.items[0].resolved_by, "person");
+        assert!(!explicit.items[0].resolved_evidence.contains("src:mail"));
     }
 
     #[test]

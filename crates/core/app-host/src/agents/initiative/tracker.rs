@@ -174,7 +174,7 @@ impl Tracker {
             "date": item.evidence_date_iso,
             "next": item.suggested_action,
             "references": item.source_refs,
-            "sources": crate::agents::device_context::cited_sources(sections, &item.source_refs),
+            "sources": crate::agents::device_context::cited_sources(sections, &item.source_refs)?,
         });
         let mut args = Map::from_iter([
             ("anchor".into(), json!(item.id)),

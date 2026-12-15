@@ -7,7 +7,7 @@ use super::{DeviceContextSections, clean_single_line, join_limited};
 
 #[derive(Serialize)]
 pub(in crate::agents) struct Passage<'a> {
-    id: &'a str,
+    pub(super) id: &'a str,
     pub(super) at: &'a str,
     pub(super) text: String,
 }
@@ -85,20 +85,81 @@ pub(super) fn passage<'a>(sections: &'a DeviceContextSections, id: &'a str) -> O
     })
 }
 
+const PASSAGE_BYTES: usize = 20 * 1024;
+
+/// Keep every eligible passage with its original ID and date. Short sources
+/// give their spare space to longer ones. A late correction can be the last
+/// source in the list, so never drop the tail to make the prefix fit.
 pub(in crate::agents) fn cited_sources<'a>(
     sections: &'a DeviceContextSections,
     refs: &'a [String],
-) -> Vec<Passage<'a>> {
-    // Leave space for the task and its citations inside the 32 KiB selection.
-    let mut bytes = 20 * 1024_usize;
-    refs.iter()
-        .filter_map(|id| passage(sections, id))
-        .take_while(|s| {
-            let size = serde_json::to_vec(s).map_or(usize::MAX, |v| v.len().saturating_add(1));
-            bytes = bytes.saturating_sub(size);
-            bytes > 0
-        })
-        .collect()
+) -> Result<Vec<Passage<'a>>, &'static str> {
+    const TOO_MANY: &str = "The cited sources do not fit in one private draft.";
+    let mut out: Vec<_> = refs.iter().filter_map(|id| passage(sections, id)).collect();
+    let mut lengths = Vec::with_capacity(out.len());
+    // Account for JSON delimiters, separators, quotes and escaped metadata.
+    let mut bytes = PASSAGE_BYTES.saturating_sub(2);
+    for (index, row) in out.iter().enumerate() {
+        let empty = Passage {
+            id: row.id,
+            at: row.at,
+            text: String::new(),
+        };
+        let space = serde_json::to_vec(&empty)
+            .map_err(|_| TOO_MANY)?
+            .len()
+            // Reserve a full RFC 3339 time even for an undated passage so
+            // a later fetch cannot move the cut in another source.
+            .saturating_add(36_usize.saturating_sub(row.at.len()))
+            .saturating_add(usize::from(index > 0));
+        bytes = bytes.checked_sub(space).ok_or(TOO_MANY)?;
+        lengths.push((
+            serde_json::to_vec(&row.text)
+                .map_err(|_| TOO_MANY)?
+                .len()
+                .saturating_sub(2),
+            index,
+        ));
+    }
+    lengths.sort_unstable();
+    let mut left = out.len();
+    let mut limit = usize::MAX;
+    for (size, index) in lengths {
+        let share = limit.min(bytes.checked_div(left).ok_or(TOO_MANY)?);
+        left = left.saturating_sub(1);
+        let row = out.get_mut(index).ok_or(TOO_MANY)?;
+        if size > share {
+            // Give every remaining long passage the same allowance. Assigning
+            // the spare bytes by position would make a reorder look like an edit.
+            limit = share;
+            // clean_single_line has already replaced controls. Leave whole
+            // UTF-8 characters and measure any escaping in the encoded text.
+            if share < 32 {
+                return Err(TOO_MANY);
+            }
+            let mut available = share.saturating_sub('…'.len_utf8());
+            row.text = row
+                .text
+                .chars()
+                .take_while(|c| {
+                    let width = c
+                        .len_utf8()
+                        .saturating_add(usize::from(matches!(c, '"' | '\\')));
+                    let Some(next) = available.checked_sub(width) else {
+                        return false;
+                    };
+                    available = next;
+                    true
+                })
+                .collect();
+            row.text.push('…');
+        }
+        bytes = bytes.saturating_sub(size.min(share));
+    }
+    if serde_json::to_vec(&out).map_err(|_| TOO_MANY)?.len() > PASSAGE_BYTES {
+        return Err(TOO_MANY);
+    }
+    Ok(out)
 }
 
 /// Only observed dates can demonstrate a new event after a dismissal.
@@ -127,6 +188,48 @@ mod tests {
     use tilo_actions::remote::person_device_context::{FileProjectItem, NoteItem, ProfileData};
 
     use super::*;
+
+    #[test]
+    fn the_final_correction_keeps_its_passage_even_after_long_escaped_text() {
+        let mut notes = vec![
+            NoteItem {
+                excerpt: "Søren \"文書\" \\ ".repeat(180),
+                ..NoteItem::default()
+            };
+            26
+        ];
+        notes.push(NoteItem {
+            excerpt: "Use the side gate.".into(),
+            ..NoteItem::default()
+        });
+        let refs: Vec<_> = (1..=notes.len())
+            .map(|i| format!("src:note-{i:03}"))
+            .collect();
+        let sections = DeviceContextSections {
+            notes: Some(notes),
+            ..DeviceContextSections::default()
+        };
+        let result = cited_sources(&sections, &refs).unwrap();
+        assert!(serde_json::to_vec(&result).unwrap().len() <= PASSAGE_BYTES);
+        assert_eq!(result.len(), refs.len());
+        for (row, id) in result.iter().zip(&refs) {
+            assert_eq!(row.id, id);
+            assert!(!row.text.is_empty());
+        }
+        assert!(result.last().unwrap().text.contains("Use the side gate."));
+        let crowded = DeviceContextSections {
+            notes: Some(vec![
+                NoteItem {
+                    modified_iso: "x".repeat(180),
+                    ..NoteItem::default()
+                };
+                250
+            ]),
+            ..DeviceContextSections::default()
+        };
+        let too_many: Vec<_> = (1..=250).map(|i| format!("src:note-{i:03}")).collect();
+        assert!(cited_sources(&crowded, &too_many).is_err());
+    }
 
     #[test]
     fn only_passages_selected_by_verified_scan_indices_are_shared() {
@@ -161,7 +264,7 @@ mod tests {
             "src:file-001",
         ]
         .map(String::from);
-        let snippets = cited_sources(&sections, &refs);
+        let snippets = cited_sources(&sections, &refs).unwrap();
         assert_eq!(snippets.len(), 2);
         let text = serde_json::to_string(&snippets).unwrap();
         assert!(text.contains("One box per order") && text.contains("17 orders"));
