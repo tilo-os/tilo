@@ -27,6 +27,76 @@ fn press_named(input: &mut TextInput, key: NamedKey) -> bool {
     )
 }
 
+/// A choice in a location field is an action. It never writes its opaque value into the
+/// document. A later keystroke retires it even before the view has computed new answers.
+#[test]
+fn choices_follow_the_edit_and_only_an_armed_result_answers_enter() {
+    use crate::widget::autocomplete::SuggestionProps;
+    use crate::widget::text_input::TextInputProps;
+    use tilo_ui_base::component::{Bound, Described, Event, Fired, Intent, Value};
+    let queue: tilo_ui_base::Intents<Fired> = tilo_ui_base::Intents::default();
+    let address = Bound::<String>::default();
+    let props = || TextInputProps {
+        value: address.clone(),
+        web_address: Some(String::new()),
+        submit: Event::View(Intent::new(&queue, "field", "submit")),
+        cancel: Event::View(Intent::new(&queue, "field", "cancel")),
+        suggestions: vec![
+            SuggestionProps {
+                label: Some("Places".into()),
+                header: true,
+                ..Default::default()
+            },
+            SuggestionProps {
+                value: "https://islands.example/".into(),
+                label: Some("Ferry".into()),
+                choose: Event::View(Intent::new(&queue, "ferry", "choose")),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let mut field = TextInput::from_props("field", props());
+    assert!(!field.is_completion_open());
+    // On a rebuild the host restores focus after the rows have arrived.
+    field.set_focus(true);
+    assert!(field.is_completion_open());
+    field.set_focus(false);
+    assert!(!field.is_completion_open());
+    field.set_props(props());
+    field.set_text("a different page");
+    field.set_focus(true);
+    assert!(!field.is_completion_open());
+    field.set_text("");
+    type_text(&mut field, "fer");
+    field.set_props(props());
+    assert_eq!(field.value(), "fer");
+    assert!(field.is_completion_open());
+    assert!(press_named(&mut field, NamedKey::ArrowDown));
+    type_text(&mut field, "r");
+    assert!(!field.is_completion_open());
+    assert!(press_named(&mut field, NamedKey::Enter));
+    let sent = queue.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].event, "submit");
+    assert_eq!(sent[0].value, Some(Value::Text("ferr".into())));
+
+    field.set_props(props());
+    assert!(press_named(&mut field, NamedKey::ArrowDown));
+    assert!(press_named(&mut field, NamedKey::Enter));
+    let sent = queue.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].event, "choose");
+    assert_eq!(sent[0].value, None);
+    assert_eq!(field.value(), "ferr");
+    assert!(!field.is_completion_open());
+
+    field.set_props(props());
+    assert!(press_named(&mut field, NamedKey::Escape));
+    assert_eq!(queue.take()[0].event, "cancel");
+    assert!(!field.is_completion_open());
+}
+
 fn ada() -> Vec<MentionCandidate> {
     vec![MentionCandidate::new(
         tilo_member_types::MemberId::person("u_ada"),

@@ -7,6 +7,7 @@ use tilo_ui_base::{
 use tilo_ui_base::{component::Component, icons::Icon};
 
 use super::{MessageTone, TextInput};
+use crate::widget::autocomplete::SuggestionProps;
 
 /// A field to type text into, bound to the text it edits. Each edit is spliced into that text,
 /// never written over it, so people typing in the same text at once all keep what they typed.
@@ -83,6 +84,13 @@ pub struct TextInputProps {
     /// change the person makes (a key, a paste, a cut), never for what the field binds.
     #[component(event(value = String))]
     pub changed: Event,
+    /// The field gained the keyboard. A location field can offer recent places before typing.
+    #[component(event)]
+    pub focus: Event,
+    /// Results for exactly the text the field holds, already ranked by its view. Choosing a
+    /// result runs its action without putting a command or an opaque value into the document.
+    #[component(part(default))]
+    pub suggestions: Vec<SuggestionProps>,
     /// The field lost the keyboard: an entry left empty is taken away by what listens.
     #[component(event)]
     pub blur: Event,
@@ -111,6 +119,12 @@ pub struct TextInputProps {
     /// Typed exactly as it is, in the monospace face: nothing checks its spelling or corrects
     /// it. For words that must stay as written (a recovery key's, a code).
     pub verbatim: bool,
+    /// The loaded web address, for a location field. At rest an exact match shows the site
+    /// centred. Editing, selecting and copying always use the complete bound text. An empty
+    /// address asks for the URL keyboard on a new page.
+    pub web_address: Option<String>,
+    /// Leave room inside the field for a plain icon button layered at each end.
+    pub inset_buttons: bool,
     /// The runs of the text that what checks it judges wrong, underlined as a misspelling is:
     /// the start and end of each run in turn, as byte offsets into the text (a word outside the
     /// list a recovery key's words come from). A run that does not fit the text marks nothing.
@@ -140,6 +154,8 @@ impl Default for TextInputProps {
             cancel: Event::None,
             begin: Event::None,
             changed: Event::None,
+            focus: Event::None,
+            suggestions: Vec::new(),
             blur: Event::None,
             caps_lock: Event::None,
             invalid: false,
@@ -149,6 +165,8 @@ impl Default for TextInputProps {
             caret: false,
             secret: false,
             verbatim: false,
+            web_address: None,
+            inset_buttons: false,
             mistakes: Vec::new(),
         }
     }
@@ -218,6 +236,8 @@ impl Described for TextInput {
             cancel,
             begin,
             changed,
+            focus,
+            suggestions,
             blur,
             caps_lock,
             invalid,
@@ -227,6 +247,8 @@ impl Described for TextInput {
             caret,
             secret,
             verbatim,
+            web_address,
+            inset_buttons,
             mistakes,
         } = props;
         let read_only = read_only || text.is_some();
@@ -281,6 +303,7 @@ impl Described for TextInput {
         }
         input.set_begin_event(begin);
         input.set_changed_event(changed);
+        input.focus_event = focus;
         input.set_blur_event(blur);
         input.set_caps_lock_event(caps_lock);
         // A field that comes up already refused says so without shaking: only a refusal the
@@ -300,6 +323,8 @@ impl Described for TextInput {
                 .with_spellcheck(false)
                 .with_autocorrect(false);
         }
+        input.set_web_address(web_address, inset_buttons);
+        input.set_suggestions(suggestions);
         if !mistakes.is_empty() {
             input = input.with_mistakes(mistake_marker(mistakes));
         }
@@ -331,6 +356,8 @@ impl Described for TextInput {
             cancel,
             begin,
             changed,
+            focus,
+            suggestions,
             blur,
             caps_lock,
             invalid,
@@ -340,6 +367,8 @@ impl Described for TextInput {
             caret,
             secret,
             verbatim,
+            web_address,
+            inset_buttons,
             mistakes,
         } = props;
         let read_only = read_only || text.is_some();
@@ -390,6 +419,7 @@ impl Described for TextInput {
             self.spell_cache_key = None;
             self.set_autocorrect(verbatim.then_some(false));
         }
+        self.set_web_address(web_address, inset_buttons);
         self.mistakes = (!mistakes.is_empty())
             .then(|| Box::new(mistake_marker(mistakes)) as super::MistakeMarker);
         self.set_read_only(read_only);
@@ -410,7 +440,9 @@ impl Described for TextInput {
         self.set_cancel_event(cancel);
         self.set_begin_event(begin);
         self.set_changed_event(changed);
+        self.focus_event = focus;
         self.set_blur_event(blur);
+        self.set_suggestions(suggestions);
         self.set_caps_lock_event(caps_lock);
         tilo_ui_base::widget::Widget::set_invalid(self, invalid);
         self.set_message(message, message_tone.unwrap_or_default(), message_icon);

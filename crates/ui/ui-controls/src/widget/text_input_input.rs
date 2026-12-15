@@ -135,6 +135,11 @@ impl TextInput {
     ) {
         if !self.is_focused {
             *focus_target = Some(node_id);
+            // The site is a summary. A position in it is never a byte offset in the URL.
+            if self.resting_site().is_some() {
+                *handled = true;
+                return;
+            }
         }
 
         let intent = self

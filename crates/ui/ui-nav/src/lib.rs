@@ -2292,26 +2292,11 @@ impl NavShell {
     /// offers them: the rows come first in the window's menu, before the actions that did not
     /// fit the header.
     fn app_menu_items(&self) -> Vec<tilo_ui_controls::widget::MenuItem> {
-        fn find(
-            widget: &dyn tilo_ui_base::widget::Widget,
-        ) -> Option<Vec<tilo_ui_controls::widget::MenuItem>> {
-            if let Some(area) = widget
-                .as_any()
-                .and_then(|any| any.downcast_ref::<tilo_ui::widget::ContextMenuArea>())
-                && let Some(parts) = area.menu_parts()
-            {
-                return Some(tilo_ui::widget::menu_items(parts));
-            }
-            for child in widget.children() {
-                if let Some(found) = find(child) {
-                    return Some(found);
-                }
-            }
-            None
-        }
         self.menu
             .as_deref()
-            .and_then(|menu| find(menu))
+            .and_then(tilo_ui_base::widget::find::<tilo_ui::widget::ContextMenuArea>)
+            .and_then(tilo_ui::widget::ContextMenuArea::menu_parts)
+            .map(tilo_ui::widget::menu_items)
             .unwrap_or_default()
     }
 

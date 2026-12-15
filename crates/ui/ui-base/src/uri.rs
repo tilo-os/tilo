@@ -1,8 +1,21 @@
-//! Percent-decoding for URIs, with the `+` question answered once. Both answers are right
-//! — for different inputs, which is exactly why a single blanket rule would have been
-//! wrong.
+//! Web address labels and URI encoding. Decode `+` as a space only in form data.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
+
+/// The part of a loaded web address that identifies the site. Keep HTTP visible, along
+/// with any non-default port. URL parsing handles credentials, IDNA, IPv6 and a second
+/// address embedded in a path or query. Never give other schemes a web origin's face.
+#[must_use]
+pub fn web_address_label(address: &str) -> Option<String> {
+    let url = url::Url::parse(address).ok()?;
+    match url.scheme() {
+        "https" => Some(url[url::Position::BeforeHost..url::Position::AfterPort].to_owned()),
+        "http" => Some(url.origin().ascii_serialization()),
+        // A data document has no host. Keep its scheme visible and its payload out of the bar.
+        "data" => Some("data:".to_owned()),
+        _ => None,
+    }
+}
 
 /// Everything except the RFC 3986 §2.3 unreserved characters
 /// (`ALPHA / DIGIT / "-" / "." / "_" / "~"`).
@@ -42,6 +55,22 @@ mod tests {
         /// Percent-encoding, RFC 3986 decoding and form queries.
         /// Each phase was a test of its own and builds its own fixture.
         fn components_and_queries_encode_and_decode_by_their_own_rules;
+
+        phase a_web_address_names_only_its_actual_site;
+        {
+            for (url, label) in [
+                ("https://user:pass@shop.example:443/a?q=https://other.test", "shop.example"),
+                ("https://good.example@other.test:8080/a", "other.test:8080"),
+                ("http://[::1]:8000/#somewhere", "http://[::1]:8000"),
+                ("https://bücher.example/", "xn--bcher-kva.example"),
+                ("data:text/html,https://example.org", "data:"),
+            ] {
+                assert_eq!(web_address_label(url).as_deref(), Some(label));
+            }
+            for raw in ["a search", "https://", "file:///example.org/index.html"] {
+                assert_eq!(web_address_label(raw), None);
+            }
+        }
 
         phase encode_component_keeps_only_the_unreserved_set_and_round_trips;
         {

@@ -412,9 +412,13 @@ pub struct TextInput {
     secret: bool,
     disabled: bool,
     kind: TextInputKind,
+    web_address: Option<address::WebAddress>,
+    inset_buttons: bool,
     autofill: Option<tilo_ui_base::a11y::Autofill>,
     autofill_said: bool,
     completion: CompletionList,
+    /// During a rebuild props arrive before the host restores the keyboard by field id.
+    pending_suggestions: Box<[crate::widget::autocomplete::SuggestionProps]>,
     completion_setting: Option<TextCompletion>,
     mention_candidates: Vec<MentionCandidate>,
     on_completion_create: Option<Box<dyn FnMut(char, &str)>>,
@@ -552,6 +556,8 @@ pub struct TextInput {
     /// The field's text changed as the person typed ([`Self::set_changed_event`]): what redraws
     /// what the words are for, as they are typed, such as a window's search.
     changed_event: tilo_ui_base::component::Event,
+    /// The field gained the keyboard.
+    focus_event: tilo_ui_base::component::Event,
     /// The field lost the keyboard ([`Self::set_blur_event`]): a list's entry that was left
     /// empty is taken away by what listens.
     blur_event: tilo_ui_base::component::Event,
@@ -652,6 +658,8 @@ pub enum AccessoryAction {
         on_toggle: Box<dyn FnMut(bool)>,
     },
     Submit,
+    /// Return to the value before the edit, exactly as pressing Escape does.
+    Cancel,
 }
 
 const ACCESSORY_TARGET: &str = "text-input-accessory";
@@ -791,9 +799,12 @@ impl TextInput {
             secret: false,
             disabled: false,
             kind: TextInputKind::Prose,
+            web_address: None,
+            inset_buttons: false,
             autofill: None,
             autofill_said: false,
             completion: CompletionList::default(),
+            pending_suggestions: Box::default(),
             completion_setting: None,
             mention_candidates: Vec::new(),
             on_completion_create: None,
@@ -878,6 +889,7 @@ impl TextInput {
             cancel_event: tilo_ui_base::component::Event::None,
             begin_event: tilo_ui_base::component::Event::None,
             changed_event: tilo_ui_base::component::Event::None,
+            focus_event: tilo_ui_base::component::Event::None,
             blur_event: tilo_ui_base::component::Event::None,
             caps: tilo_ui_base::caps_lock::CapsLockEstimate::new(),
             caps_event: tilo_ui_base::component::Event::None,
@@ -1582,6 +1594,10 @@ impl TextInput {
         if self.text == s {
             return;
         }
+        if self.completion.has_choices() {
+            self.completion.close();
+        }
+        self.pending_suggestions = Box::default();
         self.pending_paste = None;
         // A person editing the field keeps their place when its text changes under them (another
         // member's words arriving): the caret and selection move with the text around them, so
@@ -1755,6 +1771,8 @@ impl TextInput {
     pub fn text_padding_x(&self, theme: &Theme) -> f64 {
         if self.plain {
             0.0
+        } else if self.inset_buttons && !self.multiline {
+            self.band()
         } else {
             f64::from(theme.padding_standard)
         }
@@ -3397,6 +3415,8 @@ impl TextInput {
     fn trailing_text_inset(&self, padding_x: f64) -> f64 {
         if self.has_reveal_control() {
             RevealToggle::width_for(self.rect.height())
+        } else if self.inset_buttons && self.accessory_rect().is_some() {
+            0.0
         } else {
             padding_x
         }
@@ -4159,7 +4179,11 @@ impl TextInput {
         let accessory = self.accessory.as_ref()?;
         if self.multiline
             || (matches!(accessory.action, AccessoryAction::Clear) && self.text.is_empty())
-            || (matches!(accessory.action, AccessoryAction::Submit) && !self.is_focused)
+            || (matches!(
+                accessory.action,
+                AccessoryAction::Submit | AccessoryAction::Cancel
+            ) && !self.is_focused)
+            || (matches!(accessory.action, AccessoryAction::Cancel) && self.cancel_event.is_none())
         {
             return None;
         }
@@ -4257,6 +4281,7 @@ impl TextInput {
                 self.delete_selection();
             }
             AccessoryAction::Submit => self.fire_submit(),
+            AccessoryAction::Cancel => return self.cancel(),
         }
         true
     }
@@ -5477,6 +5502,16 @@ impl Widget for TextInput {
         let padding_x = self.text_padding_x(theme);
         let text_y = self.rect.y0 + (self.rect.height() - line_height) / 2.0;
 
+        if let Some(site) = self.resting_site() {
+            self.draw_site(
+                &mut PaintCtx::new(scene, transform, text_renderer, theme),
+                site,
+                text_y,
+            );
+            self.paint_message(scene, still, text_renderer, theme);
+            return;
+        }
+
         // `char_x_positions` remains as a compatibility/readback surface, but
         // normal text now gets every position from the same shaped paragraph
         // used for paint and hit-testing. Masked fields keep the prefix path
@@ -5627,6 +5662,14 @@ impl Widget for TextInput {
             }
         }
 
+        if self
+            .completion
+            .scroll_choices(event, ctx, self.last_mouse_pos)
+        {
+            self.repaint = true;
+            return;
+        }
+
         // A press on the open candidate list accepts its row instead of
         // moving the caret under it.
         if let WindowEvent::MouseInput {
@@ -5637,7 +5680,9 @@ impl Widget for TextInput {
             && self.is_focused
             && self.completion.contains(self.last_mouse_pos)
         {
-            if let Some(pick) = self.completion.click_at(self.last_mouse_pos) {
+            if !self.completion.choose_at(self.last_mouse_pos)
+                && let Some(pick) = self.completion.click_at(self.last_mouse_pos)
+            {
                 self.accept_completion(pick);
             }
             *ctx.handled = true;
@@ -5960,10 +6005,23 @@ impl Widget for TextInput {
     }
     fn set_focus(&mut self, focused: bool) {
         let left = !focused && self.is_focused;
+        let entering = focused && !self.is_focused;
         if focused != self.is_focused {
             self.hand_scrolled = false;
         }
+        // A tab, a pointer press and focus restored to a rebuilt location field all
+        // reveal the same full address. Leave a draft's own caret alone.
+        if entering && self.resting_site().is_some() {
+            self.select_all();
+        }
         self.is_focused = focused;
+        if entering {
+            if !self.pending_suggestions.is_empty() {
+                let rows = std::mem::take(&mut self.pending_suggestions);
+                self.set_suggestions(rows.into_vec());
+            }
+            self.focus_event.fire(None);
+        }
         if focused {
             self.activate_spelling();
         }
@@ -6165,6 +6223,11 @@ impl Widget for TextInput {
         state: &mut tilo_ui_base::widget::Edits<'_>,
         root: &ModelPath,
     ) -> bool {
+        if matches!(action, tilo_ui_base::a11y::Action::Activate)
+            && self.completion.choose_target(target)
+        {
+            return true;
+        }
         // The field's accessibility default action runs the same submit Enter does.
         if target == SUBMIT_TARGET {
             self.fire_submit();
@@ -6246,6 +6309,17 @@ impl Widget for TextInput {
             }
             _ => false,
         }
+    }
+
+    // The drawer can extend out of a window's header, over the document. Offer it a
+    // press before the page underneath, while the field keeps the keyboard.
+    fn modal_capture(&self) -> Option<Rect> {
+        self.context_menu.modal_capture().or_else(|| {
+            self.completion
+                .has_choices()
+                .then(|| self.completion.rect())
+                .flatten()
+        })
     }
 
     fn wants_pointer_capture(&self) -> bool {
@@ -6593,6 +6667,7 @@ impl TextInput {
 #[path = "text_input_tests.rs"]
 mod tests;
 
+mod address;
 mod caret;
 pub(crate) mod component;
 mod events;

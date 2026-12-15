@@ -61,16 +61,48 @@ impl TextInput {
         roster
     }
 
+    pub(super) fn set_suggestions(
+        &mut self,
+        rows: Vec<crate::widget::autocomplete::SuggestionProps>,
+    ) {
+        self.pending_suggestions = Box::default();
+        if rows.is_empty()
+            || self.holds_secret()
+            || self.effectively_disabled()
+            || self.read_only
+            || self.is_composing()
+        {
+            if self.completion.has_choices() {
+                self.completion.close();
+            }
+            return;
+        }
+        if !self.is_focused {
+            self.pending_suggestions = rows.into_boxed_slice();
+            return;
+        }
+        let minimum = f64::from(self.interaction().minimum_target());
+        self.completion.show_choices(&self.text, rows, minimum);
+    }
+
     /// Open, narrow or close the candidate list from the caret, unless the
     /// field is not focused, is masked, is composing with an input method,
     /// or offers nothing.
     pub(super) fn refresh_completion(&mut self) {
-        if !self.is_focused
-            || self.effectively_disabled()
-            || self.read_only
-            || self.is_composing()
-            || self.completion().is_plain()
+        if !self.is_focused || self.effectively_disabled() || self.read_only || self.is_composing()
         {
+            self.completion.close();
+            return;
+        }
+        // While the view answers this exact edit, its rows own the drawer. A new keystroke
+        // retires them immediately, before the next answer or an Enter can arrive.
+        if self.completion.has_choices() {
+            if self.completion.choices_for(&self.text) && !self.holds_secret() {
+                return;
+            }
+            self.completion.close();
+        }
+        if self.completion().is_plain() {
             self.completion.close();
             return;
         }

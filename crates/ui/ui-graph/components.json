@@ -6128,11 +6128,34 @@
           "type": "bool"
         },
         {
+          "name": "web_address",
+          "doc": "The loaded web address, for a location field. At rest an exact match shows the site centred. Editing, selecting and copying always use the complete bound text. An empty address asks for the URL keyboard on a new page.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "inset_buttons",
+          "doc": "Leave room inside the field for a plain icon button layered at each end.",
+          "type": "bool"
+        },
+        {
           "name": "mistakes",
           "doc": "The runs of the text that what checks it judges wrong, underlined as a misspelling is: the start and end of each run in turn, as byte offsets into the text (a word outside the list a recovery key's words come from). A run that does not fit the text marks nothing.",
           "type": {
             "list": "int"
           }
+        }
+      ],
+      "parts": [
+        {
+          "name": "suggestions",
+          "doc": "Results for exactly the text the field holds, already ranked by its view. Choosing a result runs its action without putting a command or an opaque value into the document.",
+          "accepts": {
+            "component": "Suggestion"
+          },
+          "many": true,
+          "default": true
         }
       ],
       "events": [
@@ -6160,6 +6183,10 @@
           "name": "changed",
           "doc": "The text changed as the person typed: carries what the field holds now. Told for every change the person makes (a key, a paste, a cut), never for what the field binds.",
           "value": "text"
+        },
+        {
+          "name": "focus",
+          "doc": "The field gained the keyboard. A location field can offer recent places before typing."
         },
         {
           "name": "blur",
@@ -13252,6 +13279,13 @@
           "name": "adjustable",
           "doc": "Its value can be stepped in place (a level, a volume): Left and Right on the selected row report the step through the field's `adjust`.",
           "type": "bool"
+        }
+      ],
+      "events": [
+        {
+          "name": "choose",
+          "doc": "Choosing this row runs its action instead of inserting its value into the document. A TextInput offers commands this way while Enter on the text still submits it.",
+          "press": true
         }
       ],
       "semantics": {

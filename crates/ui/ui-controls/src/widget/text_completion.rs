@@ -4,14 +4,14 @@ use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 use winit::keyboard::Key;
 
-#[cfg(test)]
-use crate::widget::autocomplete::Suggestion;
 use crate::widget::autocomplete::SuggestionList;
+use crate::widget::autocomplete::{Suggestion, SuggestionProps};
 use crate::widget::completion::{
     self, Candidate, CompletionSource, Entry, MAX_ROWS, Pick, PreparedSource, Tier,
 };
 use crate::widget::completion_card;
 use crate::widget::mention_picker::{self, MentionCandidate};
+use tilo_ui_base::component::Event;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 const MAX_SHORTCODE_LEN: usize = 32;
@@ -226,8 +226,16 @@ pub enum CompletionKey {
     Accept(Pick),
 }
 
+/// A view can answer the whole field (as a location bar does) instead of an inline token.
+/// The same drawer, key handling, pointer targets and accessibility serve both.
+struct Choices {
+    text: String,
+    actions: Vec<Event>,
+}
+
 #[derive(Default)]
 pub struct CompletionList {
+    choices: Option<Box<Choices>>,
     list: SuggestionList,
     entries: Vec<Entry>,
     token: Option<CompletionToken>,
@@ -240,7 +248,7 @@ pub struct CompletionList {
 
 impl CompletionList {
     pub fn is_open(&self) -> bool {
-        self.token.is_some() && !self.entries.is_empty()
+        self.has_choices() || (self.token.is_some() && !self.entries.is_empty())
     }
 
     pub fn token(&self) -> Option<&CompletionToken> {
@@ -269,7 +277,93 @@ impl CompletionList {
         true
     }
 
+    pub(crate) fn has_choices(&self) -> bool {
+        self.choices.is_some()
+    }
+
+    pub(crate) fn choices_for(&self, value: &str) -> bool {
+        self.choices
+            .as_ref()
+            .is_some_and(|choices| choices.text == value)
+    }
+
+    pub(crate) fn show_choices(&mut self, text: &str, rows: Vec<SuggestionProps>, minimum: f64) {
+        if !self.choices_for(text) {
+            self.close();
+        }
+        self.choices = Some(Box::new(Choices {
+            text: text.to_owned(),
+            actions: rows.iter().map(|row| row.choose.clone()).collect(),
+        }));
+        self.list.set_min_row_height(minimum);
+        self.list
+            .set_rows(rows.into_iter().map(Suggestion::from).collect());
+    }
+
+    fn choose(&mut self, index: usize) -> bool {
+        let Some(choices) = &self.choices else {
+            return false;
+        };
+        let Some(choose) = choices.actions.get(index) else {
+            return false;
+        };
+        if choose.is_none()
+            || !self
+                .list
+                .rows()
+                .get(index)
+                .is_some_and(Suggestion::is_pickable)
+        {
+            return false;
+        }
+        choose.fire(None);
+        self.close();
+        true
+    }
+
+    pub(crate) fn choose_at(&mut self, point: Point) -> bool {
+        self.has_choices() && self.list.row_at(point).is_some_and(|at| self.choose(at))
+    }
+
+    pub(crate) fn choose_target(&mut self, target: &str) -> bool {
+        if !self.has_choices() {
+            return false;
+        }
+        let Some(key) = target
+            .strip_prefix("field-choice-")
+            .and_then(|s| s.parse::<u64>().ok())
+        else {
+            return false;
+        };
+        let index = self
+            .list
+            .rows()
+            .iter()
+            .position(|row| choice_key(row) == key);
+        index.is_some_and(|at| self.choose(at))
+    }
+
+    pub(crate) fn scroll_choices(
+        &mut self,
+        event: &winit::event::WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+        pointer: Point,
+    ) -> bool {
+        if !self.has_choices() {
+            return false;
+        }
+        let handled = *ctx.handled;
+        self.list.scroll_event(event, ctx);
+        if matches!(event, winit::event::WindowEvent::MouseWheel { .. }) && self.contains(pointer) {
+            *ctx.handled = true;
+        }
+        !handled && *ctx.handled
+    }
+
     pub fn close(&mut self) {
+        if self.choices.take().is_some() {
+            self.list.set_min_row_height(0.0);
+        }
         self.token = None;
         self.chosen = false;
         self.entries.clear();
@@ -384,6 +478,17 @@ impl CompletionList {
                 self.list.page(false);
                 CompletionKey::Handled
             }
+            Key::Named(NamedKey::Enter | NamedKey::Tab) if self.has_choices() => {
+                if self.list.highlight().is_some_and(|at| self.choose(at)) {
+                    CompletionKey::Handled
+                } else {
+                    CompletionKey::Pass
+                }
+            }
+            Key::Named(NamedKey::Escape) if self.has_choices() => {
+                self.close();
+                CompletionKey::Pass
+            }
             Key::Named(NamedKey::Enter | NamedKey::Tab) => match self.pick_selected() {
                 Some(pick) => CompletionKey::Accept(pick),
                 None => CompletionKey::Pass,
@@ -464,6 +569,28 @@ impl CompletionList {
             tilo_ui_base::tokens::Breakpoint::of(viewport.width(), &theme.tokens.metrics)
         });
         let docked = breakpoint.is_some_and(tilo_ui_base::tokens::Breakpoint::is_compact);
+        if self.has_choices() {
+            self.list.set_docked(false);
+            self.list.set_side(crate::widget::PopoverSide::Below);
+            // Wide fields set both edges. A narrow field shares its row with the
+            // navigation controls, but the list underneath can use the whole row.
+            let anchor = if let Some(room) = viewport
+                && field.width() < f64::from(theme.tokens.metrics.panel_width_list)
+                && docked
+            {
+                let margin = f64::from(theme.tokens.spacing.s2);
+                Rect::new(room.x0 + margin, field.y0, room.x1 - margin, field.y1)
+            } else {
+                field
+            };
+            self.list.set_anchor(anchor);
+            self.list.set_min_width(anchor.width());
+            if let Some(viewport) = viewport {
+                self.list.set_viewport(viewport);
+            }
+            self.list.paint(scene, transform, text, theme);
+            return;
+        }
         self.list.set_docked(docked);
         self.list.set_anchor(if docked { field } else { caret });
         let lower = viewport.is_some_and(|viewport| caret.center().y > viewport.center().y);
@@ -494,9 +621,10 @@ impl CompletionList {
         use tilo_ui_base::{a11y::AccessNode, a11y::Politeness, a11y::Role};
         let panel = self.rect()?;
         let count = self
-            .entries
+            .list
+            .rows()
             .iter()
-            .filter(|e| matches!(e, Entry::Item { .. }))
+            .filter(|row| row.is_pickable())
             .count();
         let mut args = fluent::FluentArgs::new();
         args.set("count", count);
@@ -510,22 +638,26 @@ impl CompletionList {
         }
         let rows = self
             .list
-            .access_rows(|row| {
-                use std::hash::{Hash as _, Hasher as _};
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                (&row.value, &row.label).hash(&mut hasher);
-                hasher.finish()
-            })
+            .access_rows(choice_key)
             .into_iter()
             .map(|mut row| {
                 if row.role == Role::Button {
                     row.role = Role::ListBoxOption;
+                    if self.has_choices()
+                        && let Some(key) = row.key
+                    {
+                        row = row.with_action_target(format!("field-choice-{key}"));
+                    }
                 }
                 row
             })
             .collect();
         Some(node.with_children(rows))
     }
+}
+
+fn choice_key(row: &Suggestion) -> u64 {
+    tilo_ui_base::a11y::hash_key(&(&row.value, &row.label))
 }
 
 #[cfg(test)]

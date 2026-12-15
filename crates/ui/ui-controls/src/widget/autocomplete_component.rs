@@ -122,6 +122,10 @@ pub struct SuggestionProps {
     /// Its value can be stepped in place (a level, a volume): Left and Right on the selected
     /// row report the step through the field's `adjust`.
     pub adjustable: bool,
+    /// Choosing this row runs its action instead of inserting its value into the document.
+    /// A TextInput offers commands this way while Enter on the text still submits it.
+    #[component(event(press))]
+    pub choose: Event,
 }
 
 impl From<SuggestionProps> for Suggestion {
@@ -139,7 +143,10 @@ impl From<SuggestionProps> for Suggestion {
         if let Some(detail) = props.detail {
             suggestion = suggestion.with_detail(detail);
         }
-        if let Some(subtitle) = props.subtitle {
+        // A bookmark without a title already uses the address as its label.
+        if let Some(subtitle) = props.subtitle
+            && subtitle != suggestion.label
+        {
             suggestion = suggestion.with_subtitle(subtitle);
         }
         if let Some(icon) = props.icon {
@@ -151,6 +158,18 @@ impl From<SuggestionProps> for Suggestion {
         suggestion.adjustable = props.adjustable;
         suggestion.role = RowRole::Item;
         suggestion
+    }
+}
+
+impl Autocomplete {
+    fn offer_rows(&mut self, rows: Vec<SuggestionProps>) {
+        self.commands.clear();
+        for row in &rows {
+            if !row.choose.is_none() && !row.header {
+                self.commands.insert(row.value.clone(), row.choose.clone());
+            }
+        }
+        self.set_suggestions(rows.into_iter().map(Suggestion::from).collect());
     }
 }
 
@@ -202,7 +221,7 @@ impl Described for Autocomplete {
         if autofocus {
             field.request_focus();
         }
-        field.set_suggestions(suggestions.into_iter().map(Suggestion::from).collect());
+        field.offer_rows(suggestions);
         field.open_if_listed();
         field.set_selected(selected);
         // Each edit of the field, typed or taken from a suggestion, is reported when the host
@@ -224,13 +243,7 @@ impl Described for Autocomplete {
         self.on_filter(props.filter_kind);
         self.on_adjust(props.adjust);
         self.on_change(props.change);
-        self.set_suggestions(
-            props
-                .suggestions
-                .into_iter()
-                .map(Suggestion::from)
-                .collect(),
-        );
+        self.offer_rows(props.suggestions);
         self.open_if_listed();
         self.set_selected(props.selected);
         true

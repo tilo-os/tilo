@@ -185,6 +185,67 @@ mod cases {
         node.props.contains_key(name) || node.children.iter().any(|child| any_prop(child, name))
     }
 
+    #[test]
+    fn a_command_in_the_windows_own_menu_has_one_place_and_keeps_its_shortcut() {
+        let w = install(
+            r#"
+app so.tilo.test.commands "Commands"
+type Layout {
+    columns: Int = 2
+}
+root Layout
+default view layout for Layout
+primary action single(s: Layout) (label: "Single", key: "Ctrl+T") {
+    s.columns = 1
+}
+action reset(s: Layout) (label: "Reset") {
+    s.columns = 2
+}
+action triple(s: Layout) (label: "Triple") {
+    s.columns = 3
+}
+view layout(s: Layout) {
+    ui.NavShell(content_kind: .canvas) {
+        menu: {
+            stack {
+                ui.ContextMenu {
+                    ui.MenuItem("One column", key: "Ctrl+T") {
+                        on choose: single(s)
+                    }
+                }
+            }
+        }
+        content: { ui.Text("{s.columns}") }
+    }
+}
+"#,
+        );
+        let root = w.root("Layout");
+        let mut window = w.window("layout", &root);
+        let shell = of_kind(window.tree(), "ui.NavShell")[0];
+        let actions = bar(shell);
+        assert!(
+            !actions
+                .iter()
+                .any(|node| node.props.get("label") == Some(&Value::text("Single")))
+        );
+        for label in ["Reset", "Triple"] {
+            let extra = actions
+                .iter()
+                .find(|node| node.props.get("label") == Some(&Value::text(label)))
+                .expect("the resource's other actions remain callable");
+            assert_eq!(
+                extra.props.get("group"),
+                Some(&Value::text("Other actions"))
+            );
+        }
+        let row = of_kind(part(shell, "menu")[0], "ui.MenuItem")[0];
+        let key = row.key.clone();
+        window.fire(&key, "choose").unwrap();
+        window.poll_patches().unwrap();
+        assert_eq!(w.rt.read(&root, "columns").unwrap(), Value::Int(1));
+    }
+
     tilo_test_env::scenario! {
         fn a_page_places_its_dots_and_a_bar_its_toggle;
 

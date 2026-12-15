@@ -422,8 +422,9 @@ impl Core {
 
     /// The actions the view's own controls already offer where the window's navigation and
     /// headers stand: the sidebar's head and its places (a section's add), and the controls the
-    /// view draws in its columns' header rows. A control the view drew stands where the view put
-    /// it, alone: the target's action of the same name is not placed again in a header row, so
+    /// view draws in its columns' header rows and the commands in the window's More menu.
+    /// A control the view drew stands where the view put it, alone: the target's action of the
+    /// same name is not placed again in a header row, so
     /// the person finds each action once. With them, the keys those controls are pressed on.
     fn header_actions(&self, shell: usize) -> Result<(Vec<String>, Vec<String>), RuntimeError> {
         let (mut ids, mut keys) = (Vec::new(), Vec::new());
@@ -431,6 +432,7 @@ impl Core {
             SIDEBAR,
             SIDEBAR_ACTIONS,
             "leading",
+            MENU,
             ACTIONS,
             OVERVIEW_ACTIONS,
         ] {
@@ -936,6 +938,12 @@ impl Core {
         // own: they are on every resource, and a bar shows what this one is for.
         let (links, acted): (Vec<Value>, Vec<Value>) = acted.into_iter().partition(is_system_offer);
         rest.extend(links);
+        // A window that wrote its own More menu can still publish many commands for its
+        // resource. Fold the extra commands into one run, keeping explicit groups, toolbar
+        // controls and their shortcuts intact. Windows without a menu keep their flat list.
+        let other = self
+            .part(shell, MENU)?
+            .map(|_| self.word("window-toolbar-other-actions", "Other actions"));
         let mut by_place: [Vec<Value>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         for action in acted {
             let place = if flag(&action, PRIMARY) {
@@ -958,12 +966,19 @@ impl Core {
         }
         for (index, action) in by_place.into_iter().flatten().enumerate() {
             let primary = flag(&action, PRIMARY);
-            let node = Self::action_button(
+            let mut node = Self::action_button(
                 &action,
                 &format!("{key}~{part}~action-{index}"),
                 entry,
                 true,
             );
+            if node.props.contains_key("in_menu")
+                && let Some(group) = &other
+            {
+                node.props
+                    .entry("group".to_owned())
+                    .or_insert_with(|| Value::text(group));
+            }
             // The window's main action leads the actions of its bar: it stands where a person
             // looks first, and the app's own controls follow it.
             if primary {
@@ -981,7 +996,7 @@ impl Core {
             node.props.insert("in_menu".to_owned(), on_off(true));
             // The run an action stands in folds into one row of the bar's menu, as it does in a
             // header's: the system's one Export… lists the formats under it.
-            if let Some(group) = opt_text(action, GROUP) {
+            if let Some(group) = opt_text(action, GROUP).or(other.as_deref()) {
                 node.props.insert("group".to_owned(), Value::text(group));
             }
             self.put_in_part(shell, part, node)?;

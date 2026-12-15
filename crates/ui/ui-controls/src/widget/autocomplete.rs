@@ -635,6 +635,7 @@ pub struct Autocomplete {
     /// The suggestions the view offered: what typing narrows when no [`Suggester`] computes
     /// them, so a fixed list obeys the same search a computed one does.
     offered: Vec<Suggestion>,
+    commands: HashMap<String, tilo_ui_base::component::Event>,
     list: SuggestionList,
     open: bool,
     /// Tab and Shift+Tab move between the list's groups instead of completing the field.
@@ -692,6 +693,7 @@ impl Autocomplete {
             input: input.with_kind(TextInputKind::Search).with_clear_button(),
             suggester: None,
             offered: Vec::new(),
+            commands: HashMap::new(),
             list: SuggestionList::new(),
             open: false,
             tab_groups: false,
@@ -1066,6 +1068,16 @@ impl Autocomplete {
         }
     }
 
+    fn accept_row(&mut self, value: String) {
+        if let Some(command) = self.commands.get(&value) {
+            command.fire(None);
+            self.alternate_pending = None;
+            self.close();
+        } else {
+            self.accept(value);
+        }
+    }
+
     fn accept(&mut self, value: String) {
         // Taking what the field already holds is a choice, not an edit: the host hears the text
         // again only when the row taken changed it.
@@ -1096,6 +1108,10 @@ impl Autocomplete {
             && let Some(s) = self.list.rows().get(i)
         {
             let value = s.value.clone();
+            if self.commands.contains_key(&value) {
+                self.move_highlight(true);
+                return;
+            }
             self.input.set_text(&value);
             self.edited = true;
             self.from_row = true;
@@ -1260,7 +1276,11 @@ impl Autocomplete {
                     }
                     *ctx.handled = true;
                 }
-                self.accept(value);
+                if highlighted.is_some() && !stale {
+                    self.accept_row(value);
+                } else {
+                    self.accept(value);
+                }
             }
             Key::Named(NamedKey::Tab) if !self.list.rows().is_empty() => {
                 if self.tab_groups {
@@ -1546,7 +1566,7 @@ impl Widget for Autocomplete {
                     && let Some(s) = self.list.rows().get(i)
                 {
                     let value = s.value.clone();
-                    self.accept(value);
+                    self.accept_row(value);
                     *ctx.handled = true;
                 }
             }
@@ -1774,7 +1794,7 @@ impl Widget for Autocomplete {
         else {
             return false;
         };
-        self.accept(value);
+        self.accept_row(value);
         true
     }
 }

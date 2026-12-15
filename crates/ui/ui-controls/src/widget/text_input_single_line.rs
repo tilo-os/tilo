@@ -234,7 +234,11 @@ impl TextInput {
         theme: &Theme,
     ) {
         let visible_width = self.text_width(theme);
-        if self.is_focused {
+        // Selecting an entire address should reveal its origin, even when the path is
+        // longer than the field. Once the selection moves, follow the caret normally.
+        let selected_address =
+            self.web_address.is_some() && self.selection_range() == Some((0, self.text.len()));
+        if self.is_focused && !selected_address {
             if cursor_x_offset - self.scroll_x < 0.0 {
                 self.scroll_x = cursor_x_offset;
             } else if cursor_x_offset - self.scroll_x > visible_width {
