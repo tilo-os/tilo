@@ -31,3 +31,22 @@ Figma plugin manifest. Use the complete code.ts and ui.html from target/figma fo
 plugin update. The build reads the checked-in UI catalogue and the shell's levels view.
 The target needs the Figma Design editor, dynamic page access and PropsKit.
 Run `t exec --no-build -- node --test tools/figma/source.test.mjs` for source editing checks.
+
+## Refresh native shell references with an agent
+
+Build the renderer from the checkout with
+`t cargo build --locked -p tilolang-cli --bin tilolang`. From the repository root run
+`node tools/figma/shells.mjs > /tmp/tilo-shells.json`. To reuse a reviewed set of
+captures, pass `--from <shot-directory>`. Only the four named headless scenarios in
+both themes are included. Inspect them before sharing.
+
+In the intended design file, run the manifest’s `code` through Figma MCP
+`use_figma`. Pass the returned `currentPageId` and ordered `nodeIds` to
+`upload_assets` with the same count and FIT scaling. POST each corresponding
+`files[i].path` as raw image/png to upload URL i. Verify the fills in the file.
+Keep upload URLs out of logs and source control. Delete temporary captures after review.
+
+This refreshes the eight named rectangles in Native shells in place. Keep their
+names stable. Editable explorations and annotations stay separate. For a design
+change, review the proposed source diff, run the affected app checks and regenerate
+the references. Refresh is explicit and never copies private desktop contents.
