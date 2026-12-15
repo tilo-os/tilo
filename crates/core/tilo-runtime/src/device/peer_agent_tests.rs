@@ -163,11 +163,7 @@ impl Link {
             .expect("the key service answered")
     }
 
-    fn lists(
-        &self,
-        caller: &Caller,
-        cert: &DeviceCert,
-    ) -> Result<CataloguePage, tilo_actions::remote::ActionCallError> {
+    fn lists(&self, caller: &Caller, cert: &DeviceCert) -> bool {
         let asked = RemoteActionMessage::CatalogueRequest {
             correlation: 1,
             query: CatalogueQuery::default(),
@@ -176,7 +172,7 @@ impl Link {
         else {
             panic!("the broker answers with a catalogue or a refusal");
         };
-        result
+        result.is_ok()
     }
 
     fn signed_read(&self) -> InvokeRequest {
@@ -294,7 +290,7 @@ fn a_named_peer_agent_keeps_its_author_and_its_lifetime() {
         Arc::clone(&page) as _,
     );
     assert!(
-        link.lists(&link.caller, &link.cert).is_err(),
+        !link.lists(&link.caller, &link.cert),
         "a valid grant cannot create a roster entry"
     );
     for id in [
@@ -309,8 +305,10 @@ fn a_named_peer_agent_keeps_its_author_and_its_lifetime() {
         );
     }
     link.list_agent();
-    link.lists(&link.caller, &link.cert)
-        .expect("the existing agent is admitted");
+    assert!(
+        link.lists(&link.caller, &link.cert),
+        "the existing agent is admitted"
+    );
 
     let read = link.signed_read();
     let signature = read.signed.clone();
@@ -350,7 +348,7 @@ fn a_named_peer_agent_keeps_its_author_and_its_lifetime() {
         ));
     }
     link.revoke();
-    assert!(link.lists(&link.caller, &link.cert).is_err());
+    assert!(!link.lists(&link.caller, &link.cert));
     assert!(matches!(
         link.invoke(link.signed_read()),
         ReceiptStatus::Rejected { .. }
@@ -392,15 +390,15 @@ fn a_named_peer_agent_refuses_another_caller_even_on_an_open_link() {
     ];
     let mut bad = cert.clone();
     bad.signature = [0; 64];
-    assert!(link.lists(caller, &bad).is_err());
+    assert!(!link.lists(caller, &bad));
     for _ in 0..2 {
         for wrong in &other {
             assert!(
-                link.lists(wrong, cert).is_err(),
+                !link.lists(wrong, cert),
                 "a different caller borrowed the run: {wrong:?}"
             );
         }
-        link.lists(caller, cert).expect("the real peer still lists");
+        assert!(link.lists(caller, cert), "the real peer still lists");
     }
     let provider = link
         .daemon
@@ -422,7 +420,7 @@ fn a_named_peer_agent_refuses_another_caller_even_on_an_open_link() {
     );
     assert!(broker.certified_key_run(&admitted, cert).is_err());
     caller.retire_execution();
-    assert!(link.lists(caller, cert).is_err());
+    assert!(!link.lists(caller, cert));
     assert!(
         run.session
             .as_ref()
@@ -430,8 +428,10 @@ fn a_named_peer_agent_refuses_another_caller_even_on_an_open_link() {
             .check(&admitted, link.daemon.serving())
             .is_err()
     );
-    link.lists(&caller.clone().in_new_execution(), cert)
-        .expect("another live link has its own run");
+    assert!(
+        link.lists(&caller.clone().in_new_execution(), cert),
+        "another live link has its own run"
+    );
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn a_named_peer_agent_needs_the_exact_live_grant() {
     };
     link.list_agent();
     let caller = &link.caller;
-    link.lists(caller, &link.cert).unwrap();
+    assert!(link.lists(caller, &link.cert));
     let identity = tilo_identity::store::load_from_path(device_root_record().unwrap()).unwrap();
     let workspace = *link.workspace.as_uuid().as_bytes();
     for scope in [
@@ -456,7 +456,7 @@ fn a_named_peer_agent_needs_the_exact_live_grant() {
         wrong.capabilities = DeviceCapabilities::agent_grant(scope);
         tilo_user_identity::sign_device_cert(&mut wrong, &identity).unwrap();
         assert!(
-            link.lists(caller, &wrong).is_err(),
+            !link.lists(caller, &wrong),
             "another grant was accepted for this link"
         );
     }
@@ -471,16 +471,18 @@ fn a_named_peer_agent_needs_the_exact_live_grant() {
             .from_another_device()
             .in_new_execution();
     assert!(
-        link.lists(&other, &foreign).is_err(),
+        !link.lists(&other, &foreign),
         "another person's agent has no run here"
     );
 
     let mut expired = link.cert.clone();
     expired.expires_at_ns = Some(tilo_clock::unix_now_ns().saturating_sub(1_000_000_000));
     tilo_user_identity::sign_device_cert(&mut expired, &identity).unwrap();
-    assert!(link.lists(caller, &expired).is_err());
-    link.lists(caller, &link.cert)
-        .expect("the actual grant remains live");
+    assert!(!link.lists(caller, &expired));
+    assert!(
+        link.lists(caller, &link.cert),
+        "the actual grant remains live"
+    );
 
     let less = Caller::delegated_agent(
         &link.id,
@@ -492,14 +494,14 @@ fn a_named_peer_agent_needs_the_exact_live_grant() {
     .in_execution(caller.execution_lease().unwrap());
     assert!(!caller.granted().is_empty());
     assert!(
-        link.lists(&less, &link.cert).is_err(),
+        !link.lists(&less, &link.cert),
         "a narrowed caller cannot reuse wider grants"
     );
-    assert!(link.lists(&less.in_new_execution(), &link.cert).is_err());
+    assert!(!link.lists(&less.in_new_execution(), &link.cert));
 }
 
 /// An unscoped catalogue goes through the workspace's app broker. A provider registered
-/// with Reach::Devices answers directly on the device service, so use a device-only action
+/// with `Reach::Devices` answers directly on the device service, so use a device-only action
 /// here to also prove this peer cannot acquire the host's own access.
 #[test]
 fn a_named_peer_agent_keeps_the_scope_of_its_signed_connection() {

@@ -1155,7 +1155,7 @@ struct ForwardedClient {
 }
 
 impl ForwardedClient {
-    fn opening(stream: std::os::unix::net::UnixStream, capabilities: Value) -> (Self, Value) {
+    fn opening(stream: std::os::unix::net::UnixStream, capabilities: &Value) -> (Self, Value) {
         stream
             .set_read_timeout(Some(tilo_test_env::hang_bound()))
             .unwrap();
@@ -1293,14 +1293,14 @@ impl Forwarded {
             let (devices, asked) = (other.clone(), forward.clone());
             let serving = std::thread::spawn(move || devices.serve_forward(stream, &asked));
             let (client, reply) =
-                ForwardedClient::opening(local, json!({"experimental":{"so.tilo": identity}}));
+                ForwardedClient::opening(local, &json!({"experimental":{"so.tilo": identity}}));
             assert!(reply.get("error").is_some(), "{reply}");
             drop(client);
             serving.join().unwrap();
             assert!(keys.made.lock().unwrap().is_empty());
         }
         let served = std::thread::spawn(move || other.serve_forward(remote, &forward));
-        let (client, reply) = ForwardedClient::opening(local, json!({}));
+        let (client, reply) = ForwardedClient::opening(local, &json!({}));
         let admitted = tilo_actions::remote::device_agent_id(&person, "mcp");
         assert_eq!(reply["result"]["serverInfo"]["agent"], admitted, "{reply}");
         assert_ne!(

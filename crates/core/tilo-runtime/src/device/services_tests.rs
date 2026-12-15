@@ -2462,7 +2462,7 @@ fn a_shells_agent_program_keeps_its_seat_and_its_signed_run() {
     let path = "/opt/tilo-tests/reader";
     let program = runtime_collab::wire::shell::VouchedProgram::agent(
         path.into(),
-        workspace.clone(),
+        workspace,
         "Reader".into(),
         format!("{}reader", tilo_broker_core::services::AGENT_SESSION_PREFIX),
     );

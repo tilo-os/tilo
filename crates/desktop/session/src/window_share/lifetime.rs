@@ -136,10 +136,12 @@ impl WindowShares {
             .workspaces
             .iter()
             .filter(|held| held.policy.workspace == workspace)
-            .flat_map(|held| held.tabs())
-            .filter(|shown| {
-                matches!(&shown.tile, TileContent::HostedWindow { host, app_id, .. }
-                if app_id == app && device_key(host) == Some(device))
+            .flat_map(tilo_desktop_model::Workspace::tabs)
+            .filter(|shown| match &shown.tile {
+                TileContent::HostedWindow { host, app_id, .. } if app_id == app => {
+                    device_key(host) == Some(device)
+                }
+                _ => false,
             })
             .map(|shown| shown.id)
             .filter(|old| {
