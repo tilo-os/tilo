@@ -478,6 +478,16 @@ impl Store {
             .map_err(|error| error.to_string())
     }
 
+    /// Connecting clients can browse the service before they need a key.
+    /// A fresh account has only the built-in collection metadata. Never put
+    /// this temporary value into the open store or use it for secret access.
+    fn metadata<R>(&self, read: impl FnOnce(&Vault) -> Result<R>) -> Result<R> {
+        if self.missing() {
+            return read(&Vault::new(now()));
+        }
+        self.with_open(|open| read(&open.vault))
+    }
+
     fn with_open<R>(&self, work: impl FnOnce(&mut Open) -> Result<R>) -> Result<R> {
         let mut inner = self
             .inner
@@ -541,9 +551,8 @@ impl Store {
     ///
     /// [`StoreError::Locked`] while locked.
     pub fn collections(&self) -> Result<Vec<(String, String)>> {
-        self.with_open(|open| {
-            Ok(open
-                .vault
+        self.metadata(|vault| {
+            Ok(vault
                 .collections
                 .iter()
                 .map(|(name, c)| (name.clone(), c.label.clone()))
@@ -557,9 +566,9 @@ impl Store {
     ///
     /// [`StoreError::NoSuchObject`] if neither exists.
     pub fn read_alias(&self, alias: &str) -> Result<String> {
-        self.with_open(|open| {
-            let name = open.vault.resolve(alias);
-            open.vault
+        self.metadata(|vault| {
+            let name = vault.resolve(alias);
+            vault
                 .collections
                 .contains_key(name)
                 .then(|| name.to_owned())
@@ -871,9 +880,8 @@ impl Store {
     ///
     /// [`StoreError::Locked`] while locked.
     pub fn refs(&self) -> Result<Vec<ItemRef>> {
-        self.with_open(|open| {
-            Ok(open
-                .vault
+        self.metadata(|vault| {
+            Ok(vault
                 .collections
                 .iter()
                 .flat_map(|(name, collection)| {
@@ -892,11 +900,10 @@ impl Store {
     ///
     /// [`StoreError::NoSuchObject`].
     pub fn collection_info(&self, name: &str) -> Result<(String, u64, u64)> {
-        self.with_open(|open| {
-            let found = open
-                .vault
+        self.metadata(|vault| {
+            let found = vault
                 .collections
-                .get(open.vault.resolve(name))
+                .get(vault.resolve(name))
                 .ok_or(StoreError::NoSuchObject)?;
             Ok((found.label.clone(), found.created, found.modified))
         })
@@ -908,14 +915,8 @@ impl Store {
     ///
     /// [`StoreError::Locked`] while locked.
     pub fn apps(&self) -> Result<Vec<AppInfo>> {
-        // The desktop inventories apps at login, before anyone needs a secret.
-        // An absent vault cannot have recorded an app.
-        if self.missing() {
-            return Ok(Vec::new());
-        }
-        self.with_open(|open| {
-            Ok(open
-                .vault
+        self.metadata(|vault| {
+            Ok(vault
                 .apps
                 .iter()
                 .map(|(id, record)| AppInfo {
@@ -925,8 +926,7 @@ impl Store {
                     first_seen: record.first_seen,
                     last_used: record.last_used,
                     uses: record.uses,
-                    items: open
-                        .vault
+                    items: vault
                         .collections
                         .values()
                         .flat_map(|c| c.items.values())

@@ -280,12 +280,17 @@ async fn first_login_serves_the_bus_without_asking_to_encrypt_an_empty_vault() {
     let rows: Vec<(String, String, String, u64, u64, u64, u32)> =
         management.call("ListApps", &()).await.unwrap();
     assert!(rows.is_empty());
+    let _session = dh_session(&client).await;
+    let service = proxy(&client, ROOT, SERVICE).await;
+    let collections: Vec<OwnedObjectPath> = service.get_property("Collections").await.unwrap();
+    assert_eq!(collections.len(), 2);
+    let alias: OwnedObjectPath = service.call("ReadAlias", &("default",)).await.unwrap();
+    assert_eq!(alias.as_str(), DEFAULT);
     assert_eq!(world.device.1.load(Ordering::SeqCst), 0);
     assert!(!world.dir.path().join("vault").exists());
 
     // A later client must still obtain permission to use the key.
     world.device.0.store(0, Ordering::SeqCst);
-    let _session = dh_session(&client).await;
     assert_eq!(world.store.locked(), Some(Locked::NoIdentity));
     assert!(!world.dir.path().join("vault").exists());
 }

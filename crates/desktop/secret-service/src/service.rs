@@ -364,11 +364,7 @@ pub async fn publish(connection: &Connection, core: &Arc<Core>) -> zbus::Result<
     for name in [LOGIN_COLLECTION, SESSION_COLLECTION] {
         publish_collection(server, core, name).await?;
     }
-    // Enumerating an empty store would ask the person to seal a trial
-    // vault before any client has requested a secret.
-    if !core.store.missing() {
-        sync_objects(server, core).await?;
-    }
+    sync_objects(server, core).await?;
     for alias in ["default", SESSION_COLLECTION] {
         server
             .at(
