@@ -604,9 +604,14 @@ impl Spawner {
         if let Some(hold) = hold {
             // The launch is written down: the app may connect.
             let served = link.as_mut().and_then(|link| link.serve(started.pid));
-            let released = match &served {
-                Some(theirs) => hold.release_with_window_link(theirs.as_fd()),
-                None => hold.release(),
+            let launcher = link.as_mut().and_then(|link| link.launcher.take());
+            let released = match (&served, &launcher) {
+                #[cfg(target_os = "linux")]
+                (Some(theirs), Some(control)) => {
+                    hold.release_with_links(&[theirs.as_fd(), control.as_fd()])
+                }
+                (Some(theirs), _) => hold.release_with_window_link(theirs.as_fd()),
+                (None, _) => hold.release(),
             };
             if let Err(error) = released {
                 tracing::warn!(app = %planned.app, %error, "the launch was not released");

@@ -84,6 +84,19 @@ pub struct HostedWindow {
     pub presses: OwnedFd,
     /// What the window was asked to show, which its instance opens on.
     pub opens: Opens,
+    /// Only a replacement for an existing page carries its exact item.
+    pub resume_page: Option<String>,
+}
+
+/// The process that is still holding the windows after a daemon restart.
+/// The shell checks each candidate against its currently mapped windows.
+#[derive(Clone, Debug)]
+pub struct HostedProcess {
+    pub app: String,
+    pub workspace: String,
+    pub launcher_pid: u32,
+    pub windows: Vec<u64>,
+    generation: u64,
 }
 
 /// What a window is asked to show: the record a launch named, the item the window opens on, and
@@ -289,6 +302,7 @@ impl Links {
             key,
             generation: link.generation,
             theirs: Some(theirs),
+            launcher: None,
         })
     }
 
@@ -437,6 +451,42 @@ impl Links {
             .is_some_and(serves_invocations)
     }
 
+    /// The launcher responsible for a running hosted window process.
+    #[must_use]
+    pub fn hosted_launcher(&self, app: &str, workspace: &str) -> Option<u32> {
+        self.links()
+            .get(&key(app, workspace))
+            .filter(|link| link.hosted && serves_invocations(link))
+            .and_then(|link| link.launcher_pid)
+    }
+
+    /// Whether the shell opened this exact ordinary window in this process.
+    #[must_use]
+    pub fn owns_window(&self, app: &str, workspace: &str, pid: u32, instance: u64) -> bool {
+        self.links().get(&key(app, workspace)).is_some_and(|link| {
+            link.hosted
+                && link.launcher_pid == Some(pid)
+                && link
+                    .windows
+                    .get(&instance)
+                    .is_some_and(|open| !open.visitor)
+                && serves_invocations(link)
+        })
+    }
+
+    /// Stop routing new windows to a process whose launch the current
+    /// daemon has not admitted. Its existing windows have their own
+    /// connections and remain visible until their owner closes them.
+    pub fn retire_hosted(&self, app: &str, workspace: &str, pid: u32) {
+        let key = key(app, workspace);
+        let mut links = self.links();
+        if links.get(&key).is_some_and(|link| {
+            link.hosted && link.launcher_pid == Some(pid) && link.queued.is_empty()
+        }) {
+            links.remove(&key);
+        }
+    }
+
     /// Reserve the link of a process about to start for `app` in `workspace`
     /// with no window: `None` when a process of the app there can take
     /// invocations already ([`serves_invocations`]), running or starting, and
@@ -528,12 +578,95 @@ impl Links {
             .filter(|link| link.hosted && link.windows.contains_key(&instance))
             .ok_or(std::io::ErrorKind::NotFound)?;
         let opens = link.windows.get(&instance).cloned().unwrap_or_default();
-        let hosted = hosted_window(self, link, app, workspace, instance, &opens);
+        let hosted = hosted_window(self, link, app, workspace, instance, &opens, None);
         drop(links);
         let hosted = hosted?;
         tracing::info!(app, instance, "a window's instance is handed over again");
         self.hand_over(hosted);
         Ok(())
+    }
+
+    /// Existing hosted processes of a package. A closed window may still
+    /// be in the launch history, so this is only a list of candidates.
+    #[must_use]
+    pub fn hosted_processes(&self, app: &str) -> Vec<HostedProcess> {
+        self.links()
+            .iter()
+            .filter_map(|((held, workspace), link)| {
+                if held != app || !link.hosted || !serves_invocations(link) {
+                    return None;
+                }
+                let windows: Vec<_> = link
+                    .windows
+                    .iter()
+                    .filter_map(|(&id, opened)| (!opened.visitor).then_some(id))
+                    .collect();
+                let launcher_pid = link.launcher_pid?;
+                (!windows.is_empty()).then(|| HostedProcess {
+                    app: held.clone(),
+                    workspace: workspace.clone(),
+                    launcher_pid,
+                    windows,
+                    generation: link.generation,
+                })
+            })
+            .collect()
+    }
+
+    /// Connect a still-mapped window to a new host of its existing page.
+    /// The session supplies the current local item after readmission. No
+    /// part of the original open request is executed again. The returned
+    /// stream receives one byte only when the window accepts the handover.
+    ///
+    /// # Errors
+    /// The item is invalid, the link changed, or a connection failed.
+    pub fn resume_page(
+        &self,
+        process: &HostedProcess,
+        instance: u64,
+        item: &str,
+        generation: u64,
+        service: Option<OwnedFd>,
+    ) -> std::io::Result<std::os::unix::net::UnixStream> {
+        if !runtime_portal::process_link::page_item(item) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let mut links = self.links();
+        let entry = links
+            .get_mut(&key(&process.app, &process.workspace))
+            .filter(|link| {
+                link.hosted
+                    && link.generation == process.generation
+                    && link.launcher_pid == Some(process.launcher_pid)
+                    && process.windows.contains(&instance)
+                    && link
+                        .windows
+                        .get(&instance)
+                        .is_some_and(|open| !open.visitor)
+                    && serves_invocations(link)
+            })
+            .ok_or(std::io::ErrorKind::NotFound)?;
+        if let Some(line) = service {
+            ToProcess::PageService {
+                generation,
+                workspace: process.workspace.clone(),
+                line,
+            }
+            .send(&entry.ours)?;
+        }
+        let (response, accepted) = std::os::unix::net::UnixStream::pair()?;
+        let hosted = hosted_window(
+            self,
+            entry,
+            &process.app,
+            &process.workspace,
+            instance,
+            &Opens::default(),
+            Some((item, accepted.into())),
+        );
+        drop(links);
+        self.hand_over(hosted?);
+        Ok(response)
     }
 
     /// The instance a window asked for from here on is named by: one of its
@@ -589,7 +722,7 @@ impl Reservation {
                     link.launcher_pid = Some(spare.launcher_pid);
                     link.serves = Serves::Yes;
                     link.hosted = true;
-                    let hosted = hosted_window(&links, link, app, workspace, instance, opens)?;
+                    let hosted = hosted_window(&links, link, app, workspace, instance, opens, None)?;
                     let (surface, surface_hash) = surface.unzip();
                     ToProcess::Bind {
                         binding: Box::new(Binding {
@@ -646,6 +779,7 @@ impl Reservation {
             key,
             generation,
             theirs: None,
+            launcher: None,
         })
     }
 }
@@ -679,6 +813,8 @@ pub struct HeldLink {
     key: Key,
     generation: u64,
     theirs: Option<OwnedFd>,
+    /// Kept by the launcher, never passed to the app's sandbox.
+    pub(crate) launcher: Option<OwnedFd>,
 }
 
 impl HeldLink {
@@ -691,7 +827,17 @@ impl HeldLink {
             key: Key::default(),
             generation: 0,
             theirs: Some(theirs),
+            launcher: None,
         }
+    }
+
+    /// A dedicated page window starts with a private way for the shell
+    /// to ask the same launcher to renew its service after a restart.
+    #[must_use]
+    pub fn page_window(theirs: OwnedFd, launcher: OwnedFd) -> Self {
+        let mut link = Self::unrouted(theirs);
+        link.launcher = Some(launcher);
+        link
     }
 
     /// The launcher `launcher_pid` serves the link: hand it its end, which it takes with its
@@ -762,6 +908,7 @@ fn hosted_window(
     workspace: &str,
     instance: u64,
     opens: &Opens,
+    recovery: Option<(&str, OwnedFd)>,
 ) -> std::io::Result<HostedWindow> {
     let launcher_pid = entry.launcher_pid.ok_or(std::io::ErrorKind::NotConnected)?;
     let collaboration = link
@@ -770,13 +917,25 @@ fn hosted_window(
         .ok_or_else(|| std::io::Error::other("the instance has no collaboration connection"))?;
     let (window, patch) = runtime_portal::process_link::pair()?;
     let (window_presses, presses) = runtime_portal::packet::pair()?;
-    ToProcess::Patch {
-        instance,
-        patch: window,
-        presses: Some(window_presses),
+    let resume_page = recovery.as_ref().map(|(item, _)| *item);
+    let message = match recovery {
+        Some((item, accepted)) => ToProcess::ResumePage {
+            instance,
+            item: item.to_owned(),
+            patch: window,
+            presses: window_presses,
+            accepted,
+        },
+        None => ToProcess::Patch {
+            instance,
+            patch: window,
+            presses: Some(window_presses),
+        },
+    };
+    message.send(&entry.ours)?;
+    if resume_page.is_none() {
+        entry.windows.insert(instance, opens.clone());
     }
-    .send(&entry.ours)?;
-    entry.windows.insert(instance, opens.clone());
     Ok(HostedWindow {
         app: app.to_owned(),
         workspace: workspace.to_owned(),
@@ -786,6 +945,7 @@ fn hosted_window(
         collaboration,
         presses,
         opens: opens.clone(),
+        resume_page: resume_page.map(str::to_owned),
     })
 }
 
@@ -805,7 +965,7 @@ fn send_window(
     // connection, and the instance the window's collaboration connection.
     let hosted = entry
         .hosted
-        .then(|| hosted_window(link, entry, app, workspace, instance, opens))
+        .then(|| hosted_window(link, entry, app, workspace, instance, opens, None))
         .transpose()?;
     let collaboration = if hosted.is_some() {
         None
@@ -935,6 +1095,105 @@ mod tests {
 
     const APP: &str = "so.tilo.window-link-test";
     const WORKSPACE: &str = "7a110d00-0000-4000-8000-000000000001";
+
+    #[test]
+    fn page_recovery_only_binds_the_live_window_and_never_reopens_its_launch_link() {
+        const ITEM: &str = "root-pages/current";
+        let (links, connections) = links();
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&received);
+        links.hand_instances_to(Box::new(move |hosted| sink.borrow_mut().push(hosted)));
+        let start = |visitor| {
+            let (ours, theirs) = runtime_portal::process_link::pair().unwrap();
+            let held = links
+                .reserve(APP, WORKSPACE)
+                .unwrap()
+                .bind_spare(
+                    Spare {
+                        link: ours,
+                        launcher_pid: 4_100_018,
+                    },
+                    7,
+                    &Opens {
+                        link: Some("https://example.test/first".into()),
+                        visitor,
+                        ..Opens::default()
+                    },
+                    std::fs::File::open("/dev/null").unwrap().into(),
+                    None,
+                )
+                .unwrap();
+            assert!(matches!(
+                ToProcess::receive(&theirs).unwrap(),
+                Some(ToProcess::Patch { .. })
+            ));
+            assert!(matches!(
+                ToProcess::receive(&theirs).unwrap(),
+                Some(ToProcess::Bind { .. })
+            ));
+            (held, theirs)
+        };
+        let (first, end) = start(false);
+        let process = links.hosted_processes(APP).pop().unwrap();
+        assert_eq!(
+            links.hosted_launcher(APP, WORKSPACE),
+            Some(process.launcher_pid)
+        );
+        assert!(
+            links
+                .resume_page(&process, 7, "https://example.test", 1, None)
+                .is_err()
+        );
+        assert!(links.resume_page(&process, 8, ITEM, 1, None).is_err());
+        assert_eq!(connections.made.borrow().len(), 1);
+        let (line, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut response = links
+            .resume_page(&process, 7, ITEM, 1, Some(line.into()))
+            .unwrap();
+        assert!(matches!(
+            ToProcess::receive(&end).unwrap(),
+            Some(ToProcess::PageService { generation: 1, workspace, .. }) if workspace == WORKSPACE
+        ));
+        let Some(ToProcess::ResumePage {
+            instance: 7,
+            item,
+            accepted,
+            ..
+        }) = ToProcess::receive(&end).unwrap()
+        else {
+            panic!("the same window receives the proposal")
+        };
+        assert_eq!(item, ITEM);
+        std::io::Write::write_all(&mut std::os::unix::net::UnixStream::from(accepted), &[1])
+            .unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut response, &mut bytes).unwrap();
+        assert_eq!(bytes, [1]);
+        assert_eq!(received.borrow().len(), 2);
+        {
+            let handed = received.borrow();
+            let resumed = handed.last().unwrap();
+            assert_eq!(resumed.opens, Opens::default());
+            assert_eq!(resumed.resume_page.as_deref(), Some(ITEM));
+        }
+        links.retire_hosted(APP, WORKSPACE, process.launcher_pid + 1);
+        assert_eq!(
+            links.hosted_launcher(APP, WORKSPACE),
+            Some(process.launcher_pid)
+        );
+        links.retire_hosted(APP, WORKSPACE, process.launcher_pid);
+        assert!(!links.serves(APP, WORKSPACE));
+        // A later registration can use the same PID and instance number.
+        let (second, _end) = start(false);
+        drop(first);
+        assert!(links.serves(APP, WORKSPACE));
+        assert!(links.resume_page(&process, 7, ITEM, 1, None).is_err());
+        drop(second);
+        let (_visitor, _link) = start(true);
+        assert!(links.hosted_processes(APP).is_empty());
+        assert!(links.resume_page(&process, 7, ITEM, 1, None).is_err());
+        assert_eq!(connections.made.borrow().len(), 4);
+    }
 
     fn has_channel(links: &Links, app: &str, workspace: &str) -> bool {
         links.links().contains_key(&key(app, workspace))
