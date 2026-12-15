@@ -784,13 +784,19 @@ if ! ocr_flat "$out/10-oobe-backup-resumed.txt" | grep -Eqi "$backup_title"; the
 fi
 complete_first_login 11
 
-# The default installed workspace focuses its shipped Terminal tile. Prove the
-# configured hostname from that user-facing surface; no guest control channel
-# or privileged observer is introduced for the test.
-"$vm" type hostname
-"$vm" keys ret
-wait_screen 16-desktop-config 'cycle.?tilo' 60 2 \
-  || die "desktop terminal did not report the installed hostname"
+# A new workspace opens on the start page. Open a terminal explicitly,
+# including after a restart where the Browser may have been restored.
+check_hostname() {
+  local name=$1
+  "$vm" keys ctrl-alt-t
+  wait_screen "$name-terminal" 'Terminal|cycle.?tilo' 60 2 \
+    || die "the installed Terminal did not open"
+  "$vm" type hostname
+  "$vm" keys ret
+  wait_screen "$name" 'cycle.?tilo' 60 2 \
+    || die "desktop terminal did not report the installed hostname"
+}
+check_hostname 16-desktop-config
 
 # Exercise the installed Browser in this same target-only cold boot. The page
 # is served by the isolated QEMU worker through user networking's local gateway;
@@ -843,7 +849,7 @@ sleep 2
 wait_screen 16-browser-picker 'Browser' 60 1 \
   || die "installed Browser was absent from the desktop app picker"
 "$vm" keys ret
-wait_screen 17-browser-open 'Search[[:space:]]+or[[:space:]]+enter[[:space:]]+address' 120 2 \
+wait_screen 17-browser-open 'Address[[:space:]]+and[[:space:]]+search' 120 2 \
   || die "installed Browser did not launch into the desktop session"
 "$vm" keys ctrl-l ctrl-a backspace
 "$vm" type "$browser_fixture_url"
@@ -868,8 +874,9 @@ target_reboot_greeter_seen="$(date +%s)"
 printf 'cold_reboot_to_greeter_seconds=%s\n' \
   "$((target_reboot_greeter_seen - target_reboot_started))" >> "$out/boot-timing.txt"
 "$vm" login --passcode-only
-wait_screen 20-reboot-login 'cycle.?tilo' 120 2 \
+wait_screen 20-reboot-desktop 'Start[[:space:]]+something|Strip[[:space:]]+1|cycle.?tilo' 120 2 \
   || die "password authentication did not reopen the completed account"
+check_hostname 20-reboot-login
 
 copy_evidence target
 [ "$install_mode" = erase ] || {

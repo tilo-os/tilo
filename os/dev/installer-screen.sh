@@ -39,6 +39,13 @@ wait_screen() {
   local saved="$1" pattern="$2" attempts="${3:-60}" delay="${4:-5}" image i
   for i in $(seq 1 "$attempts"); do
     if image="$(shot_ocr observe 2>"$out/$saved-shot.txt")"; then
+      # A key prompt must never expose a vault payload. Keep no frame
+      # or transcript if an older image shows the raw fields again.
+      if grep -Eqi '(salt|plain|sealed)[[:space:]]+[[:xdigit:]]{16,}' "$out/observe.txt"; then
+        rm -f -- "$image" "$out/observe.txt"
+        printf 'Withheld a vault field while waiting for %s\n' "$saved" >&2
+        return 1
+      fi
       if screen_matches "$pattern"; then
         cp -f "$image" "$out/$saved.png" || return 1
         cp -f "$out/observe.txt" "$out/$saved.txt" || return 1
@@ -47,9 +54,15 @@ wait_screen() {
       fi
       # After a submitted login, a new interactive greeter means the
       # session ended. Allow the original greeter time to relinquish input.
-      if [[ ${6:-} == stop-at-greeter && $i -ge 8 ]] && "$vm" greeter-ready >/dev/null 2>&1; then
-        printf 'Sign-in returned while waiting for %s\n' "$saved" >&2
-        break
+      if [[ ${6:-} == stop-at-greeter ]] && (( i >= 8 && i % 8 == 0 )); then
+        if "$vm" greeter-ready >/dev/null 2>&1; then
+          printf 'Sign-in returned while waiting for %s\n' "$saved" >&2
+          break
+        fi
+        if ocr_flat "$out/observe.txt" | grep -Eqi 'Start[[:space:]]+something'; then
+          printf 'Desktop opened before %s\n' "$saved" >&2
+          break
+        fi
       fi
       if [ -n "$unlock" ] && [ "$sent" -eq 0 ] && disk_prompt "$out/observe.txt"; then
         printf '%s' "$unlock" | "$vm" type - || return 1
