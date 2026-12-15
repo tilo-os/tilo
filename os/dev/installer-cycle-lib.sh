@@ -49,6 +49,12 @@ session_failure_labels() {
     line ~ /sigsegv|segmentation fault/ { print "segmentation fault" }
     line ~ /out of memory|oom-kill/ { print "memory exhausted" }
     line ~ /other side closed the connection/ { print "view disconnected" }
+    line ~ /so[.]tilo[.]terminal/ && line ~ /did not start/ { print "terminal launch failed" }
+    line ~ /so[.]tilo[.]terminal/ && line ~ /permission denied|not permitted/ { print "terminal permission denied" }
+    line ~ /engine is missing from this device/ { print "app engine missing" }
+    line ~ /ush: no default runtime to import/ { print "shell runtime unavailable" }
+    line ~ /ush: .*host opened no shell/ { print "shell launch failed" }
+    line ~ /openterminal/ && line ~ /refused|denied/ { print "terminal action refused" }
     line ~ /authentication failure/ { print "authentication failure" }
     line ~ /session opened/ { print "session opened" }
     line ~ /session closed/ { print "session closed" }
@@ -65,8 +71,12 @@ prove_secret_scrubber() {
   local labels
   labels=$(printf '%s\n' "identity did not verify: $(cat "$marker")" \
     "path=/home/canary: Permission denied" "account=canary" \
-    "canary: undefined symbol: private_name" | session_failure_labels)
-  [[ $labels == $'identity refused\nloader error\npermission denied' ]] || die "unexpected serial diagnostic labels"
+    "canary: undefined symbol: private_name" \
+    "ush: the workspace host opened no shell reason=refused: Test openTerminal $(cat "$marker")" \
+    "an instance did not start app=so.tilo.terminal /home/canary" \
+    "so.tilo.terminal started" "unrelated permission denied" | session_failure_labels)
+  [[ $labels == $'identity refused\nloader error\npermission denied\nshell launch failed\nterminal action refused\nterminal launch failed' ]] \
+    || die "unexpected serial diagnostic labels"
   if scrub_artifact_secrets; then
     die "artifact secret scrubber accepted its canaries"
   fi
