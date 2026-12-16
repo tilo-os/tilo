@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use tilo_actions::remote::{
     ActionCallError, Caller, ResourceAddress, ResourceCopy, ResourceReads, ResourceWake,
 };
-use tilo_fs::tree_sync::Status;
+use tilo_fs::tree_sync::{FolderState, Status};
 use tilo_lock::MutexRecover as _;
 
 /// The resource this device's folders are read at, in the person's own workspace (`record`
@@ -34,6 +34,19 @@ pub struct Folder {
     /// says goodbye is gone instead, not waiting.
     #[serde(default)]
     pub waiting: bool,
+    /// Some of the folder's content waits for a device that holds it, by this daemon's own
+    /// content routes: the state says it too unless files are still going out to the server,
+    /// which a person needs to hear first.
+    #[serde(default)]
+    pub content_waits: bool,
+    /// The folder protocol this folder's mount speaks, while it speaks another than this
+    /// device's files service: `None` once it is this build's. Said with
+    /// [`Self::service_wire`], as the two are what a person is told to bring together.
+    #[serde(default)]
+    pub mount_wire: Option<u32>,
+    /// The folder protocol this device's files service speaks, beside [`Self::mount_wire`].
+    #[serde(default)]
+    pub service_wire: Option<u32>,
     pub status: Status,
 }
 
@@ -70,10 +83,43 @@ impl Folders {
         if let Some(shown) = folders.get(&folder.workspace) {
             folder.waiting = shown.waiting;
         }
+        // The state as this daemon knows it: a holder the folder waits for is said only where
+        // files still going out to the server do not come first. A mount that speaks this build's
+        // folder protocol says it, so the folder is reachable again.
+        folder.mount_wire = None;
+        folder.service_wire = None;
+        folder.status.state = folder.status.folder_state_with(folder.content_waits);
         if folders.get(&folder.workspace) == Some(&folder) {
             return;
         }
         folders.insert(folder.workspace.clone(), folder);
+        drop(folders);
+        self.moved();
+    }
+
+    /// `workspace`'s mount speaks another folder protocol than this device's files service: the
+    /// folder stays shown, saying the two versions, until a mount of this build reaches it.
+    pub(crate) fn unsupported(&self, workspace: &str, theirs: Option<u32>, ours: u32) {
+        self.0.ended.lock_recover().remove(workspace);
+        let mut folders = self.0.folders.lock_recover();
+        let folder = Folder {
+            workspace: workspace.to_owned(),
+            name: String::new(),
+            server: String::new(),
+            path: String::new(),
+            waiting: false,
+            content_waits: false,
+            mount_wire: theirs,
+            service_wire: Some(ours),
+            status: Status {
+                state: FolderState::Unsupported,
+                ..Status::default()
+            },
+        };
+        if folders.get(workspace) == Some(&folder) {
+            return;
+        }
+        folders.insert(workspace.to_owned(), folder);
         drop(folders);
         self.moved();
     }
@@ -186,7 +232,7 @@ impl ResourceReads for Folders {
 mod tests {
     use tilo_fs::tree_sync::{FolderState, Refusal, Status, Waiting};
 
-    use super::{Folder, FolderList};
+    use super::{Folder, FolderList, Folders};
 
     /// The `tilo.folders` reading as the build before this one reads it (`cac2cf5133c6`): a
     /// shell of that build shows every folder this one publishes, and the refusal a store cannot
@@ -250,6 +296,9 @@ mod tests {
                 server: "home-server".to_owned(),
                 path: "/home/ada/Studio".to_owned(),
                 waiting: false,
+                content_waits: false,
+                mount_wire: None,
+                service_wire: None,
                 status,
             }],
         };
@@ -260,5 +309,37 @@ mod tests {
         assert_eq!(older.folders[0].name, "Studio");
         assert_eq!(older.folders[0].status.files, 2);
         assert_eq!(older.folders[0].status.stuck.len(), 1);
+    }
+
+    /// A mount whose folder protocol is not this service's leaves the folder shown, saying the
+    /// two versions in words a person reads, and a mount of this build reaching it says its
+    /// own state again.
+    #[test]
+    fn a_folder_whose_mount_speaks_another_protocol_says_the_two_versions() {
+        let folders = Folders::default();
+        folders.unsupported("studio", Some(1), 2);
+        let shown = folders.all();
+        let [shown] = shown.as_slice() else {
+            panic!("the folder is shown");
+        };
+        assert_eq!(shown.status.state, FolderState::Unsupported);
+        assert_eq!((shown.mount_wire, shown.service_wire), (Some(1), Some(2)));
+        assert!(!shown.waiting, "the folder is not said to wait for a link");
+
+        let mut shown = shown.clone();
+        shown.status = Status {
+            opened: true,
+            sent: true,
+            durable: true,
+            host_lacks: Some(0),
+            ..Status::default()
+        };
+        folders.show(shown);
+        let shown = folders.all();
+        let [again] = shown.as_slice() else {
+            panic!("the folder is shown once");
+        };
+        assert_eq!(again.status.state, FolderState::InSync);
+        assert_eq!((again.mount_wire, again.service_wire), (None, None));
     }
 }

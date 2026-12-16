@@ -772,6 +772,26 @@ impl KeptDocuments {
         failed.map_or(Ok(()), Err)
     }
 
+    /// Whether a document journaled since its last save is due a save again ([`save_due`]):
+    /// what starts a keep, rather than a clock.
+    pub fn keep_due(&self) -> bool {
+        self.heads
+            .lock_recover()
+            .journals
+            .keys()
+            .any(|chunk| save_due(&self.dir, *chunk).unwrap_or(false))
+    }
+
+    /// Whether a document's journal holds [`JOURNAL_MOST`] bytes: a keep is due even while the
+    /// folder has changes to send, so a writer that never pauses cannot grow a journal without
+    /// limit.
+    pub fn journal_over_bound(&self) -> bool {
+        self.heads.lock_recover().journals.keys().any(|chunk| {
+            std::fs::metadata(file(&self.dir, *chunk, JOURNAL))
+                .is_ok_and(|metadata| metadata.len() >= JOURNAL_MOST)
+        })
+    }
+
     /// Save document `chunk` to memory when it is due ([`save_due`]), its journal set aside for
     /// the save to replace: the document, its heads and its bytes, for the caller to write once
     /// it let go of the namespace. `kept` must already hold every frame of the document.
@@ -821,12 +841,20 @@ fn keeping(namespace: &Namespace) -> tracing::Span {
 /// journal, and the journal a start replays stays a small multiple of the save.
 const JOURNAL_PER_SAVE: u64 = 8;
 
-/// Whether document `chunk` is saved whole again: it has no save yet, or its journal holds
-/// [`JOURNAL_PER_SAVE`] times as many bytes as its save. Saving walks the whole document, so a
-/// document saved every time it changed would cost a large tree its whole size again for every
-/// few files written; once the journal must outgrow the save several times over, each change is
-/// saved a bounded number of times however large the document grows, and the journal a start
-/// reads stays a small multiple of the save.
+/// The most a document's journal may hold before it is saved whole whatever its save's size: a
+/// writer that never pauses leaves the folder nothing to send, so its journal is saved on this
+/// many bytes rather than on the idle moment. Eight mebibytes is about ten full saves of a full
+/// chunk, so a start replays at most that for a record and no writer grows a journal without
+/// limit.
+const JOURNAL_MOST: u64 = 8 * 1024 * 1024;
+
+/// Whether document `chunk` is saved whole again: it has no save yet, its journal holds
+/// [`JOURNAL_PER_SAVE`] times as many bytes as its save, or it holds [`JOURNAL_MOST`] bytes
+/// whatever its save. Saving walks the whole document, so a document saved every time it
+/// changed would cost a large tree its whole size again for every few files written; once the
+/// journal must outgrow the save several times over, each change is saved a bounded number of
+/// times however large the document grows, and the journal a start reads stays a small multiple
+/// of the save.
 fn save_due(dir: &Path, chunk: TreeChunk) -> io::Result<bool> {
     let length = |kind: &str| match std::fs::metadata(file(dir, chunk, kind)) {
         Ok(metadata) => Ok(Some(metadata.len())),
@@ -839,7 +867,7 @@ fn save_due(dir: &Path, chunk: TreeChunk) -> io::Result<bool> {
     let journaled = length(JOURNAL)?
         .unwrap_or(0)
         .saturating_add(length(SET_ASIDE)?.unwrap_or(0));
-    Ok(journaled >= saved.saturating_mul(JOURNAL_PER_SAVE))
+    Ok(journaled >= saved.saturating_mul(JOURNAL_PER_SAVE) || journaled >= JOURNAL_MOST)
 }
 
 fn file(dir: &Path, chunk: TreeChunk, kind: &str) -> PathBuf {

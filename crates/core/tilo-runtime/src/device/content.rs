@@ -4,18 +4,15 @@
 //!
 //! The routing itself is the workspace service's ([`tilo_workspace_service::content`]);
 //! what a profile adds is where its content is kept — the profile's own
-//! content store, reached through the scope a record's content lives under —
-//! and the retry that asks again for content no device handed over.
+//! content store, reached through the scope a record's content lives under.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use tilo_fs_client::blobs::{BlobClient, BlobError, ReadOutcome};
 use tilo_lock::MutexRecover as _;
 
-use neighbour_wire::content::PIECE_PATIENCE_MS;
 use tilo_workspace_service::content::{ContentScope, ContentShelf, RouteContent, routes_content};
 use tilo_workspace_service::files::socket::Daemons;
 
@@ -218,15 +215,8 @@ pub(super) fn record_content_on(
     let served = routes_content(workspaces.copies(), Arc::clone(&shelf));
     workspaces.install_content(&served.content, shelf);
     workspaces.install_keeper(Arc::clone(&served.keeper));
-    // A want that got no content is asked again once the patience of its
-    // last answer passed: a holder that said it keeps none may keep it a
-    // moment later, and a large content crosses in windows of one answer.
-    let ticking = Arc::clone(&served.content);
-    tilo_rt::part().spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_millis(PIECE_PATIENCE_MS)).await;
-            ticking.retry(tilo_clock::unix_now_ms());
-        }
-    });
+    // Nothing asks again on a clock: a want no device kept is asked once more
+    // when a holder or a link moves, and a piece asked for on a live link is
+    // answered.
     served.content
 }

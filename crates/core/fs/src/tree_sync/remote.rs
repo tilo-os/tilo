@@ -49,10 +49,17 @@ use super::{
 /// part read can be large; this bounds what either side takes.
 pub const FRAMING: wire_frame::Framing = wire_frame::Framing::little_endian(64 << 20);
 
+/// The folder protocol this build speaks, said in the hello: a mount and the files service it
+/// reads through are the same build, and two of different builds refuse each other rather than
+/// read each other's frames in a layout neither meant. A change to any frame both sides send
+/// moves it.
+pub const WIRE: u32 = 2;
+
 /// What the daemon asks the session.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Ask {
-    /// The first frame: the workspace whose tree this connection syncs.
+    /// The first frame: the workspace whose tree this connection syncs, as a build before
+    /// [`Ask::HelloAt`] names it.
     Hello { workspace: String },
     /// Part `resource` of the tree whole, or what changed after `since`.
     Read {
@@ -92,6 +99,9 @@ pub enum Ask {
     /// workspace. What it showed of the folder goes from this device, rather than waiting for a
     /// link that will not come.
     Goodbye { id: u64 },
+    /// The first frame: the workspace whose tree this connection syncs, and the folder protocol
+    /// this build speaks ([`WIRE`]), which the service refuses when it speaks another.
+    HelloAt { workspace: String, wire: u32 },
 }
 
 /// What the session tells the daemon.
@@ -113,12 +123,15 @@ pub enum Told {
     },
     /// What the service has now: the parts of the tree it has anything of, among those
     /// this connection named, how many of this device's writes it still keeps, whether this
-    /// device holds the workspace, and how many blobs of its content its holders lack.
+    /// device holds the workspace, how many blobs of its content its holders lack, and whether
+    /// some of it waits for a device that holds it.
     Peer {
         holds: Vec<TreeChunk>,
         pending: u64,
         workspace: bool,
         lacks: Option<u32>,
+        /// Some of the files' content waits for a device that holds it.
+        waits: bool,
     },
     Wake(Wake),
     /// The answer to [`Ask::Want`]: the bytes, checked against their hash before they are kept,
@@ -152,6 +165,13 @@ pub enum Told {
     /// workspace.
     Goodbye {
         id: u64,
+    },
+    /// The connection is refused for the folder protocol it speaks: `ours` is the version this
+    /// device's files service speaks, `theirs` the one the mount named, and none for a build
+    /// that named none.
+    Unsupported {
+        ours: u32,
+        theirs: Option<u32>,
     },
 }
 
@@ -248,7 +268,9 @@ impl Service {
         path: PathBuf,
     ) -> std::io::Result<TreeSync> {
         *self.link.workspace.lock_recover() = Some(workspace.clone());
-        self.link.chosen.notify_waiters();
+        // Kept for the connection's wait if none waits just now, which reads the workspace first
+        // and names it at once.
+        self.link.chosen.notify_one();
         let wake_events = self
             .wake_events
             .lock_recover()
@@ -359,6 +381,8 @@ struct PeerState {
     workspace: Option<bool>,
     /// How many blobs of the workspace's content its holders lack, as the session last said.
     lacks: Option<u32>,
+    /// Whether some of the files' content waits for a device that holds it, as it last said.
+    waits: bool,
 }
 
 /// The connection to the session, while there is one.
@@ -385,6 +409,9 @@ struct Link {
     unsaid: Mutex<BTreeMap<u64, [u8; 32]>>,
     /// This mount said goodbye: it links no more.
     done: AtomicBool,
+    /// This device's files service refused this mount's folder protocol: the same build answers
+    /// no differently, so the mount waits for one bound anew rather than for the clock.
+    unsupported: AtomicBool,
 }
 
 /// What a sync is told when the session is not reachable.
@@ -407,6 +434,7 @@ impl Link {
             shown_workspace: tokio::sync::watch::channel(None).0,
             unsaid: Mutex::new(BTreeMap::new()),
             done: AtomicBool::new(false),
+            unsupported: AtomicBool::new(false),
         }
     }
 
@@ -465,11 +493,24 @@ impl Link {
     fn take(&self, told: Told, wakes: &mpsc::UnboundedSender<Wake>) -> Result<bool, String> {
         let id = match &told {
             Told::Refused(why) => return Err(why.clone()),
+            // This device's files service speaks another folder protocol: dialling again on a
+            // clock reaches the same build, so the mount waits for one bound anew instead.
+            Told::Unsupported { ours, theirs } => {
+                self.unsupported.store(true, Ordering::SeqCst);
+                return Err(format!(
+                    "this computer's files service speaks folder protocol {ours}, and this folder's mount speaks {}; restart this computer so both run the same build",
+                    theirs.map_or_else(
+                        || "a protocol from before this one".to_owned(),
+                        |it| format!("folder protocol {it}")
+                    )
+                ));
+            }
             Told::Peer {
                 holds,
                 pending,
                 workspace,
                 lacks,
+                waits,
             } => {
                 let holds = holds.iter().copied().collect();
                 let pending = usize::try_from(*pending).unwrap_or(usize::MAX);
@@ -478,12 +519,17 @@ impl Link {
                 state.pending = pending;
                 let arrived = state.workspace != Some(*workspace);
                 state.workspace = Some(*workspace);
-                state.lacks = *lacks;
+                // Word of what the devices keep moved what the folder says of itself, and what
+                // it asks for again: a wake of its own, never a record read for it.
+                let keepers = (state.lacks, state.waits) != (*lacks, *waits);
+                (state.lacks, state.waits) = (*lacks, *waits);
                 drop(state);
                 // The workspace came to this device: the tree is read again from the start, as
                 // on a connection that just opened, and the folder stops waiting at once.
                 if arrived {
                     let _ = wakes.send(Wake::HostReady);
+                } else if keepers {
+                    let _ = wakes.send(Wake::Holders);
                 }
                 return Ok(!wakes.is_closed());
             }
@@ -563,6 +609,7 @@ impl Link {
         state.pending = 0;
         state.workspace = None;
         state.lacks = None;
+        state.waits = false;
     }
 }
 
@@ -657,6 +704,16 @@ async fn keep_linked(link: Arc<Link>, socket: PathBuf, wakes: mpsc::UnboundedSen
                 said = Some(error.clone());
             }
         }
+        // The files service speaks another folder protocol: the same build answers no
+        // differently, so only a socket bound anew is dialled, and it is the person's restart
+        // that brings one.
+        if link.unsupported.swap(false, Ordering::SeqCst) {
+            tokio::select! {
+                () = bound.notified() => {}
+                () = wakes.closed() => return,
+            }
+            continue;
+        }
         // A presence event wakes the dial at once; the clock wakes it in case none comes.
         let again = tokio::time::sleep(dial_again);
         tokio::pin!(again);
@@ -742,7 +799,13 @@ async fn served_once(
         let named = link.workspace.lock_recover().clone();
         if let Some(workspace) = named {
             FRAMING
-                .write_value_async(&mut writer, &Ask::Hello { workspace })
+                .write_value_async(
+                    &mut writer,
+                    &Ask::HelloAt {
+                        workspace,
+                        wire: WIRE,
+                    },
+                )
                 .await
                 .map_err(|error| error.to_string())?;
             break;
@@ -804,7 +867,7 @@ async fn read_tolds(
         let Some(told) = told else {
             // The sender may be waiting for the workspace this connection never named: it is
             // told the connection ended, and dials again.
-            link.chosen.notify_waiters();
+            link.chosen.notify_one();
             return Err("the session closed the connection".to_owned());
         };
         if let Told::Wake(wake) = told {
@@ -894,6 +957,10 @@ impl TreePeer for Remote {
 
     fn host_lacks(&self) -> Option<u32> {
         self.0.state.lock_recover().lacks
+    }
+
+    fn content_waits(&self) -> bool {
+        self.0.state.lock_recover().waits
     }
 }
 
@@ -993,7 +1060,13 @@ mod tests {
                 .recv_timeout(WITHIN)
                 .unwrap_or_else(|_| panic!("the sync dials the daemon after {serving}"));
             assert!(
-                matches!(first, Some(Ask::Hello { ref workspace }) if workspace == "studio"),
+                matches!(
+                    first,
+                    Some(Ask::HelloAt {
+                        wire: super::WIRE,
+                        ref workspace,
+                    }) if workspace == "studio"
+                ),
                 "{first:?}"
             );
             // The daemon goes away, and the connection with it.
@@ -1028,7 +1101,7 @@ mod tests {
                 while let Ok(Some(ask)) = FRAMING.read_value::<_, Ask>(&mut reader) {
                     let told = match ask {
                         Ask::Shown => Some(Told::Shown(Some("studio".to_owned()))),
-                        Ask::Hello { workspace } => {
+                        Ask::Hello { workspace } | Ask::HelloAt { workspace, .. } => {
                             let _ = hello.send(workspace);
                             // The connection drops, and the link dials again.
                             break;

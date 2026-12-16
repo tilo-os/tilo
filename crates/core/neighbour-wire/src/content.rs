@@ -13,14 +13,12 @@
 //! many in one frame ([`Packer`]): a tree of small files crosses in frames of
 //! about a megabyte rather than one frame a file.
 //!
-//! A piece can be lost on the way — an answer that does not fit a session's
-//! outbound queue is dropped — so an answer carries at most
-//! [`PIECES_PER_ANSWER`] of the pieces of one content the asker lacks, and an asker that
-//! stops receiving asks again within [`PIECE_PATIENCE_MS`], naming what it
-//! holds so the next answer carries the pieces still missing
-//! ([`ContentWants::reask`]). Large content therefore crosses the network in
-//! windows that never fill a queue, and one dropped piece costs a re-ask
-//! rather than the rest of the transfer.
+//! A piece asked for on a live link is answered: the devices that keep it
+//! send it, the ones that do not say so, and a link that ends takes its ask
+//! and its answer with it, which the next link asks again. So an answer
+//! carries at most [`PIECES_PER_ANSWER`] of the pieces of one content the
+//! asker lacks, the asker asks for the next window as each answer lands, and
+//! nothing decides a piece is lost by waiting.
 
 use std::collections::BTreeMap;
 
@@ -33,24 +31,6 @@ pub const PIECE_BYTES: usize = 192 * 1024;
 pub const WANT_TTL_MS: u64 = 60_000;
 /// Requests open at once; past it, the oldest goes.
 const MAX_OPEN_WANTS: usize = 256;
-/// How long a piece of content being gathered waits for the next one before
-/// the asker asks again: a piece a peer's outbound queue dropped leaves the
-/// content short, and asking again within this bound of the last piece that
-/// arrived is what completes it — and what brings the next window of a large
-/// file once the window before it is in. It bounds a transfer that stopped,
-/// so it is long enough for one piece still travelling to arrive, and far
-/// shorter than [`WANT_TTL_MS`], which only bounds asking for content that
-/// never started arriving.
-pub const PIECE_PATIENCE_MS: u64 = 1_000;
-/// The longest a re-ask waits between attempts, however long a transfer
-/// keeps failing.
-const REASK_CAP_MS: u64 = 5_000;
-/// How long content a device said it lacks waits for that device to hand it
-/// over before it is asked again, at first; each silence doubles it up to
-/// [`LACKED_CAP_MS`]. Asking again finds a holder whose answer was lost.
-pub const LACKED_PATIENCE_MS: u64 = 2_000;
-/// The longest content a device said it lacks waits between asks.
-const LACKED_CAP_MS: u64 = 30_000;
 /// Pieces one answer carries: 64 pieces is 12 MiB, a quarter of the 256 frames
 /// a session's outbound queue holds, so a burst of content leaves room for
 /// the presence, deltas and answers travelling beside it.
@@ -99,19 +79,6 @@ pub struct Kept {
 /// The most contents one [`crate::NeighbourMsg::DocumentContentKeptMany`] names, so a frame
 /// answering a folder of files stays well within what a link carries in one frame.
 pub const KEPT_PER_FRAME: usize = 1024;
-
-/// How long a want that got nothing waits before it is asked again, after
-/// `reasks` asks that brought no piece: the first wait is
-/// [`PIECE_PATIENCE_MS`], and each failed ask doubles it up to
-/// [`REASK_CAP_MS`]. An asker that waits for content any holder said it
-/// lacks asks again after this, naming what it holds, because a holder may
-/// keep the bytes a moment later.
-#[must_use]
-pub fn patience_ms(reasks: u32) -> u64 {
-    PIECE_PATIENCE_MS
-        .saturating_mul(1_u64 << reasks.min(4))
-        .min(REASK_CAP_MS)
-}
 
 /// The pieces an answer to an ask carries: at most [`PIECES_PER_ANSWER`] of
 /// the content's [`PIECE_BYTES`]-long pieces, in order, leaving out what
@@ -175,18 +142,14 @@ struct Want<T> {
     app_id: String,
     cluster_id: String,
     asked_ms: u64,
-    /// When the last piece arrived, and when the last ask went out: what says
-    /// whether a transfer stalled and how long to wait before asking again.
+    /// When the last piece arrived, and when the last ask went out.
     last_piece_ms: u64,
-    reasks: u32,
     total: Option<u64>,
     pieces: BTreeMap<u64, Vec<u8>>,
     /// A device asked said it keeps none of the content, and the asker
     /// counts on what was lacking following once a device keeps it
-    /// ([`ContentWants::lacks`]): such a want is asked again at once on word
-    /// that a holder may have it ([`ContentWants::wake`]), and otherwise only
-    /// after a long silence ([`LACKED_PATIENCE_MS`]), in case the holder's
-    /// answer was lost.
+    /// ([`ContentWants::lacks`]): such a want is asked again on word that a
+    /// holder may have it ([`ContentWants::wake`]), never because time passed.
     lacked: bool,
     /// Woken: asked again by the next [`ContentWants::reask`], however
     /// recently it was asked.
@@ -243,13 +206,6 @@ impl<T> Want<T> {
         spans
     }
 
-    /// How long this want waits for its next piece before asking again: the
-    /// first wait is the patience of a transfer that started, and each failed
-    /// ask doubles it up to [`REASK_CAP_MS`].
-    fn patience_ms(&self) -> u64 {
-        patience_ms(self.reasks)
-    }
-
     /// Whether the want went unanswered past [`WANT_TTL_MS`] at `now_ms`:
     /// neither a piece nor word that a device lacks it arrived, so the ask or
     /// its answer was lost on the way.
@@ -261,19 +217,6 @@ impl<T> Want<T> {
     /// it keeps none and nothing of it arrived.
     fn waits_for_holder(&self) -> bool {
         self.lacked && self.pieces.is_empty() && !self.woken
-    }
-
-    /// How long a silence lasts before this want is asked again: a want a
-    /// device said it lacks waits for that device to hand it over, so only a
-    /// holder's answer that was lost needs asking again, and that is rare.
-    fn silence_ms(&self) -> u64 {
-        if self.waits_for_holder() {
-            LACKED_PATIENCE_MS
-                .saturating_mul(1_u64 << self.reasks.min(4))
-                .min(LACKED_CAP_MS)
-        } else {
-            self.patience_ms()
-        }
     }
 }
 
@@ -430,7 +373,6 @@ impl<T> ContentWants<T> {
                 cluster_id: cluster_id.to_owned(),
                 asked_ms: now_ms,
                 last_piece_ms: now_ms,
-                reasks: 0,
                 total: None,
                 pieces: BTreeMap::new(),
                 lacked: false,
@@ -444,10 +386,10 @@ impl<T> ContentWants<T> {
     /// Take `frame` when it is word, addressed to device `device`, that the
     /// responder keeps none of content this device asked for; whether it
     /// was. The device that said so hands the content over once it keeps
-    /// it, so from here on the want is asked again at once only when
-    /// [`Self::wake`] says a holder may have it, and otherwise after a long
-    /// silence ([`LACKED_PATIENCE_MS`]). Only an asker whose responders hand
-    /// over what they lacked takes these.
+    /// it, so from here on the want is asked again only when [`Self::wake`]
+    /// says a holder may have it, or a link comes up ([`Self::relinked`]).
+    /// Only an asker whose responders hand over what they lacked takes
+    /// these.
     pub fn lacks(&mut self, device: &[u8; 32], frame: &[u8]) -> bool {
         crate::NeighbourMsg::decode(frame).is_ok_and(|message| self.lacks_in(device, &message))
     }
@@ -524,11 +466,11 @@ impl<T> ContentWants<T> {
 
     /// The requests device `device` sends the workspace again for the content
     /// it asked for and is still missing pieces of, `now_ms` being the
-    /// current time: one per want whose transfer stalled, saying what arrived
-    /// so an answer carries only what is missing. A want is asked again once
-    /// its [`PIECE_PATIENCE_MS`] of silence has passed, doubling while the
-    /// answers do not bring pieces, so content a peer cannot serve costs the
-    /// workspace a handful of asks rather than one a second for ever.
+    /// current time: one per want an event woke — a link to the workspace
+    /// coming up, or word that a holder may have the content — saying what
+    /// arrived so an answer carries only what is missing. Nothing of the
+    /// want's own decides it: a piece asked for on a live link is answered,
+    /// and a link that ends takes its ask and its answer with it.
     ///
     /// Nothing is asked again for a want past [`WANT_TTL_MS`]: whoever asked
     /// asks afresh by then ([`Self::ask`]). Each ask comes with the tag the
@@ -545,8 +487,8 @@ impl<T> ContentWants<T> {
     /// out at a pace the links carry.
     ///
     /// A want a device said it lacks waits for that device to hand it over
-    /// ([`Self::lacks`]): it is not dropped by the clock, and asked again
-    /// only after a long silence, or once woken.
+    /// ([`Self::lacks`]): it is asked again once a holder may have it, never
+    /// because time passed.
     pub fn reask_at_most(&mut self, now_ms: u64, limit: usize) -> Vec<Reasked<T>>
     where
         T: Clone,
@@ -558,8 +500,7 @@ impl<T> ContentWants<T> {
             if asks.len() >= limit {
                 break;
             }
-            let silent = now_ms.saturating_sub(want.last_piece_ms.max(want.asked_ms));
-            if !want.woken && silent < want.silence_ms() {
+            if !want.woken {
                 continue;
             }
             let wanted = Wanted {
@@ -567,19 +508,12 @@ impl<T> ContentWants<T> {
                 hash: hash.clone(),
                 have: want.have(),
             };
-            if want.woken {
-                // Asked afresh, of a holder that may have it now; the devices
-                // that said they lack it still owe it.
-                want.woken = false;
-                want.reasks = 0;
-                want.asked_ms = now_ms;
-                want.last_piece_ms = now_ms;
-            } else {
-                // The silence counts from this ask: without it, a want silent
-                // past its patience is asked again on every call.
-                want.reasks = want.reasks.saturating_add(1);
-                want.last_piece_ms = now_ms;
-            }
+            // Asked afresh, of a holder that may have it now; the devices that
+            // said they lack it still owe it. The ask counts from now, so the
+            // next event, not another call, decides whether it goes again.
+            want.woken = false;
+            want.asked_ms = now_ms;
+            want.last_piece_ms = now_ms;
             want.fresh_since_ask = 0;
             asks.push(Reasked {
                 tag: want.tag.clone(),
@@ -692,8 +626,8 @@ impl<T> ContentWants<T> {
         if want.app_id != app_id || want.cluster_id != cluster_id {
             return None;
         }
-        // Pieces arriving say the transfer moves: it is asked again for its
-        // next window by the clock, whoever said they lack it.
+        // Pieces arriving say the transfer moves: a device that said it lacks
+        // it is asked no more, and the window that arrived asks for the next.
         want.lacked = false;
         if want.total.is_some_and(|known| known != total) {
             return None;
@@ -706,14 +640,11 @@ impl<T> ContentWants<T> {
             return None;
         }
         want.total = Some(total);
-        // A piece the asker did not hold yet means the transfer is moving: the
-        // next ask waits the patience of a fresh one rather than a failed
-        // ask's. A repeated piece says nothing (another answer was in flight)
-        // and leaves the backoff where it is.
+        // A piece the asker did not hold yet means the transfer is moving. A
+        // repeated piece says nothing (another answer was in flight).
         let fresh = !want.pieces.contains_key(&offset);
         want.last_piece_ms = now_ms;
         if fresh {
-            want.reasks = 0;
             want.fresh_since_ask = want.fresh_since_ask.saturating_add(1);
         }
         want.pieces.entry(offset).or_insert(bytes);
@@ -947,7 +878,6 @@ mod tests {
             cluster_id: String::new(),
             asked_ms: 0,
             last_piece_ms: 0,
-            reasks: 0,
             total: Some(total),
             pieces: pieces
                 .iter()
@@ -1353,10 +1283,13 @@ mod tests {
             }
         }
         assert!(
-            wants.reask(1_000 + PIECE_PATIENCE_MS - 1).is_empty(),
-            "a transfer whose pieces just arrived waits its patience"
+            wants.reask(1_001).is_empty(),
+            "nothing is asked again on a look: pieces of it are still arriving"
         );
-        let again = reasks_of(&host, wants.reask(1_000 + PIECE_PATIENCE_MS));
+        // The link to the device that keeps it starts again: what went with the
+        // link that ended is asked for now.
+        wants.relinked(workspace.1);
+        let again = reasks_of(&host, wants.reask(1_002));
         assert_eq!(again.len(), 1, "the content is asked for again");
         let recovered = answer(&page, &host, &again[0], kept);
         assert_eq!(
@@ -1364,7 +1297,7 @@ mod tests {
             [1],
             "only the piece the asker lacks comes back"
         );
-        let arrived = take_all(&mut wants, &host, &recovered, 1_000 + PIECE_PATIENCE_MS);
+        let arrived = take_all(&mut wants, &host, &recovered, 1_003);
         assert_eq!(
             arrived.into_iter().map(|arrived| arrived.bytes).next(),
             Some(bytes),
@@ -1418,13 +1351,11 @@ mod tests {
         assert_eq!(whole.map(|whole| whole.bytes), Some(bytes));
     }
 
-    /// Asking again is spaced by the silence since the last ask, however long the content takes:
-    /// a host looking every 100 ms asks a want it got no word on every few seconds, and one a
-    /// device said it lacks (and owes it) every half minute at most, until word that a holder may
-    /// have it asks each once more, paced. What it lacks is held until it arrives, so the
-    /// device that owed it finds the request still open when it hands it over.
+    /// Nothing is asked again on a look: a want is asked once more only when something moves —
+    /// a link to a device that may keep it starting again, or word that a holder may have it —
+    /// and a want past [`WANT_TTL_MS`] is let go, since whoever asked asks afresh by then.
     #[test]
-    fn content_is_asked_for_again_after_a_silence_not_on_every_look() {
+    fn content_is_asked_again_on_an_event_never_on_a_look() {
         let (host, member) = ([1; 32], [2; 32]);
         let workspace = ("so.tilo.files", "workspace");
         let mut wants = ContentWants::default();
@@ -1452,23 +1383,13 @@ mod tests {
             ),
             "word addressed to another device is not this one's"
         );
-        let mut asked: BTreeMap<String, usize> = BTreeMap::new();
-        let looks = 1_200;
-        for _ in 0..looks {
+        for _ in 0..120 {
             now_ms += 100;
-            for again in wants.reask(now_ms) {
-                *asked.entry(again.wanted.hash).or_default() += 1;
-            }
+            assert!(
+                wants.reask(now_ms).is_empty(),
+                "a want no event woke was asked again"
+            );
         }
-        let (lacked_asks, silent_asks) = (asked.get(&lacked).copied(), asked.get(&silent).copied());
-        assert!(
-            lacked_asks.is_some_and(|asks| (1..=8).contains(&asks)),
-            "in {looks} looks, content a device lacks was asked again {lacked_asks:?} times"
-        );
-        assert!(
-            silent_asks.is_some_and(|asks| (1..=(WANT_TTL_MS / REASK_CAP_MS) as usize + 4).contains(&asks)),
-            "in {looks} looks, content nobody answered was asked again {silent_asks:?} times"
-        );
         assert!(
             wants.ask((), workspace, &lacked, now_ms).is_none(),
             "reading the record again asks nothing while the device owes it"
@@ -1479,10 +1400,29 @@ mod tests {
             "word from another workspace wakes none"
         );
         wants.wake(workspace.1);
-        assert_eq!(wants.reask(now_ms).len(), 1, "asked once more at once");
+        let woken: Vec<String> = wants
+            .reask(now_ms)
+            .into_iter()
+            .map(|again| again.wanted.hash)
+            .collect();
+        assert_eq!(
+            woken.as_slice(),
+            std::slice::from_ref(&lacked),
+            "the one a holder may have is asked once more"
+        );
         assert!(wants.reask(now_ms).is_empty(), "and only once");
-        let repaid = answer(&member, &host, &ask, |_, _, _| Some(bytes.clone()));
-        let arrived = take_all(&mut wants, &host, &repaid, now_ms)
+        // A link that came up asks again for what is still short, and its answer carries the
+        // bytes this device lacked.
+        wants.relinked(workspace.1);
+        let again: Vec<Vec<u8>> = wants
+            .reask(now_ms)
+            .into_iter()
+            .filter(|again| again.wanted.hash == lacked)
+            .flat_map(|again| asks(&host, workspace.1, [again.wanted]))
+            .collect();
+        assert_eq!(again.len(), 1, "the want still short is asked again");
+        let repaid = answer(&member, &host, &again[0], |_, _, _| Some(bytes.clone()));
+        let arrived = take_all(&mut wants, &host, &repaid, now_ms + 1)
             .into_iter()
             .map(|arrived| arrived.bytes)
             .next();
@@ -1490,6 +1430,16 @@ mod tests {
             arrived,
             Some(bytes),
             "what was owed still finds its request"
+        );
+        // Past its life, a want is let go rather than asked: whoever wanted it asks afresh.
+        let lapsed = blake3::hash(b"asked long ago").to_hex().to_string();
+        wants.ask((), workspace, &lapsed, now_ms).unwrap();
+        assert!(
+            wants
+                .reask(now_ms + WANT_TTL_MS)
+                .iter()
+                .all(|again| again.wanted.hash != lapsed),
+            "a want past its life is let go"
         );
     }
 
@@ -1533,7 +1483,7 @@ mod tests {
         assert!(wants.piece(&host, &first, now_ms).is_empty());
         assert!(
             wants.reask(now_ms + 1).is_empty(),
-            "nothing is asked again before its silence"
+            "a want a piece of which arrived is not asked again on a look"
         );
 
         wants.relinked(workspace.1);

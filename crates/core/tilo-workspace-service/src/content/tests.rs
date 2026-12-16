@@ -24,10 +24,14 @@ struct ServingPeers {
     named: Option<[u8; 32]>,
     /// The device's content service, where the answers go.
     content: Mutex<Option<std::sync::Weak<RouteContent>>>,
+    /// How many asks this device was sent: a transfer of more than one answer is asked on for
+    /// its next window.
+    asks: std::sync::atomic::AtomicUsize,
 }
 
 impl ContentPeers for ServingPeers {
     fn want(&self, route: &CrdtRoute, hash: &str, have: &[Span]) {
+        self.asks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let request = postcard::to_allocvec(&NeighbourMsg::DocumentContentWants {
             requester: peer_handle(&self.named.unwrap_or(self.asker)),
             cluster_id: route.cluster_id.clone(),
@@ -105,6 +109,7 @@ fn served_naming(named: Option<[u8; 32]>) -> (Arc<RouteContent>, Arc<ServingPeer
         asker: [8; 32],
         named,
         content: Mutex::default(),
+        asks: std::sync::atomic::AtomicUsize::new(0),
     });
     let answering: Arc<dyn ContentPeers> = peers.clone();
     let content = RouteContent::new(Arc::new(Shelf::default()), answering);
@@ -422,14 +427,135 @@ tilo_test_env::scenario! {
     }
 }
 
+/// A route with a device that could answer and has not: a want on it stays fetching, and a
+/// device moving asks it again only if it is not being answered.
+#[derive(Default)]
+struct Unanswered(Mutex<Vec<String>>);
+
+impl ContentPeers for Unanswered {
+    fn want(&self, _route: &CrdtRoute, hash: &str, _have: &[Span]) {
+        self.0.lock().unwrap().push(hash.to_owned());
+    }
+
+    fn answer(&self, _route: &CrdtRoute, _peer: ContentPeer, _piece: ContentPiece) {}
+
+    fn lacks(&self, _route: &CrdtRoute, _peer: ContentPeer, _hash: &str) {}
+
+    fn sources(&self, _route: &CrdtRoute) -> ContentSources {
+        ContentSources {
+            peers: BTreeSet::new(),
+            hosts: [peer_handle(&[9; 32])].into_iter().collect(),
+        }
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_want_still_being_answered_is_left_alone;
+
+    phase a_device_moving_does_not_ask_again_for_content_on_its_way;
+    // A want whose answer is still on its way — a device that could hand it over has not said
+    // it keeps none — is not asked again when a device moves: a second ask would bring a second
+    // copy of what the first carries.
+    {
+        let peers = Arc::new(Unanswered::default());
+        let content = RouteContent::new(Arc::new(Shelf::default()), peers.clone());
+        let hash = hash_bytes(&picture(PIECE_BYTES + 3));
+        content.want(&route(), &hash);
+        assert_eq!(peers.0.lock().unwrap().len(), 1, "the want is asked once");
+        let scope = ContentScope::of(&route());
+        assert_eq!(
+            content
+                .wants
+                .lock()
+                .unwrap()
+                .open
+                .get(&(scope, hash))
+                .map(|want| want.state),
+            Some(ContentState::Pending),
+            "the device that could hand it over has not said it keeps none"
+        );
+        content.ask_unheld(&route());
+        assert_eq!(
+            peers.0.lock().unwrap().len(),
+            1,
+            "a want on its way is not asked again"
+        );
+    }
+
+    phase a_read_that_ends_forgets_only_the_want_it_made;
+    // A read that ends forgets the want it made: one made since another read asked — the one
+    // before was let go — is another's, and stays.
+    {
+        let (content, _serving) = served();
+        let hash = hash_bytes(&picture(PIECE_BYTES + 5));
+        let order = content.want(&route(), &hash).expect("a want is made");
+        assert!(content.waits_for_holder(&route()));
+        content.forget(&route(), &hash, order - 1);
+        assert!(
+            content.waits_for_holder(&route()),
+            "a word about another want leaves this one waiting"
+        );
+        content.forget(&route(), &hash, order);
+        assert!(
+            !content.waits_for_holder(&route()),
+            "the want its reader made goes with the read"
+        );
+    }
+}
+
+tilo_test_env::scenario! {
+    fn the_word_that_files_wait_for_someone_follows_the_content;
+
+    phase the_word_that_files_wait_is_withdrawn_as_soon_as_they_land;
+    // A folder says a file waits for a device that holds it, and stops saying it the moment
+    // the content lands: the wake is the change of that word, both ways, so a folder never
+    // keeps saying a file waits after it is here.
+    {
+        let (content, serving) = served();
+        let bytes = picture(PIECE_BYTES + 3);
+        let hash = hash_bytes(&bytes);
+        let scope = ContentScope::of(&route());
+        let mut waiting = content.waiting.subscribe();
+        let _ = waiting.borrow_and_update();
+        content.want(&route(), &hash);
+        assert_eq!(
+            waiting.has_changed().ok(),
+            Some(true),
+            "the folder is told a file waits for a device that holds it"
+        );
+        assert!(
+            waiting.borrow_and_update().contains(&scope),
+            "the scope is named"
+        );
+        assert!(content.waits_for_holder(&route()));
+
+        serving
+            .shelf
+            .keep(&scope, &hash, &bytes)
+            .unwrap();
+        content.ask_unheld(&route());
+        assert_eq!(
+            waiting.has_changed().ok(),
+            Some(true),
+            "the folder is told it stopped waiting when the content landed"
+        );
+        assert!(
+            !waiting.borrow_and_update().contains(&scope),
+            "the scope is gone once the file is here"
+        );
+        assert!(!content.waits_for_holder(&route()));
+    }
+
+}
+
 tilo_test_env::scenario! {
     fn a_want_answered_with_nothing_is_asked_again_until_the_content_arrives;
 
     phase a_holder_that_keeps_the_bytes_after_saying_it_lacks_is_asked_again;
     // The device serving a workspace answered once that it kept none of the
     // content — the writer had published its document and not yet the bytes.
-    // Content that reaches that device later is the asker's once the want is
-    // asked again, never only after a restart.
+    // Content that reaches that device later is the asker's when the holder's
+    // move asks again, with nothing on a clock deciding it.
     {
         let (content, serving) = served();
         let bytes = picture(PIECE_BYTES + 17);
@@ -442,13 +568,12 @@ tilo_test_env::scenario! {
             "the serving device keeps none of it yet"
         );
 
-        // The bytes reach the serving device after the first ask.
+        // The bytes reach the serving device after the first ask: a holder moved, and the
+        // folder asks again on that word.
         serving.shelf
             .keep(&ContentScope::of(&route()), &hash, &bytes)
             .unwrap();
-        content.retry(
-            tilo_clock::unix_now_ms().saturating_add(patience_ms(0).saturating_mul(2)),
-        );
+        content.ask_unheld(&route());
         let arrived = arrival(&mut news).expect("the device asked again and got it");
         assert_eq!(arrived.bytes, bytes);
         assert_eq!(
@@ -460,7 +585,8 @@ tilo_test_env::scenario! {
 
     phase content_larger_than_one_answer_arrives_whole_in_windows;
     // An answer carries at most a window of the pieces an asker lacks; the
-    // asker asks again for what is missing until the content is whole.
+    // window that arrives is what asks for the next, so a large content is
+    // whole with no clock of its own deciding a piece was lost.
     {
         let (content, serving) = served();
         let bytes = picture(PIECE_BYTES * (PIECES_PER_ANSWER + 3));
@@ -471,26 +597,12 @@ tilo_test_env::scenario! {
             .unwrap();
         let mut news = content.subscribe(&route());
         content.want(&route(), &hash);
+        let arrived = arrival(&mut news).expect("the window that arrived asked for the next");
+        assert_eq!(arrived.bytes, bytes, "every piece arrived once");
         assert!(
-            arrival(&mut news).is_none(),
-            "one answer cannot carry {} bytes",
-            bytes.len()
+            serving.asks.load(std::sync::atomic::Ordering::SeqCst) > 1,
+            "the content crossed in windows, each answer asking for the next"
         );
-
-        let mut now = tilo_clock::unix_now_ms();
-        let mut rounds = 0;
-        let mut arrived = None;
-        while arrived.is_none() {
-            assert!(
-                rounds < 4,
-                "the content crossed in windows rather than never"
-            );
-            rounds += 1;
-            now = now.saturating_add(patience_ms(rounds));
-            content.retry(now);
-            arrived = arrival(&mut news);
-        }
-        assert_eq!(arrived.unwrap().bytes, bytes, "every piece arrived once");
     }
 
     phase a_misaddressed_ask_is_refused_to_the_device_that_asked;

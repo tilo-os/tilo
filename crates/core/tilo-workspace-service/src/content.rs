@@ -53,17 +53,17 @@
 //! The state follows the connections of the devices serving the workspace,
 //! never a timer: those devices say when they change
 //! ([`RouteContent::sources_changed`]), and a device that connects is asked
-//! for what is still wanted. A want that got no content is asked again once
-//! the patience of its last answer passed ([`RouteContent::retry`],
-//! [`patience_ms`]), naming the pieces it holds: a device that said it keeps
-//! none may keep the bytes a moment later, and an answer carries only one
-//! window of a large content at a time.
+//! for what is still wanted. A want that got no content is asked again when a
+//! device that may keep it moves ([`RouteContent::ask_unheld`]), naming the
+//! pieces it holds: a device that said it keeps none may keep the bytes a
+//! moment later, and an answer carries only one window of a large content at
+//! a time, which the asker asks on for as each answer lands.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use neighbour_wire::NeighbourMsg;
-use neighbour_wire::content::{Span, WANT_TTL_MS, answer_pieces, patience_ms};
+use neighbour_wire::content::{Span, answer_pieces};
 /// The route of a record whose content is asked for: its app and workspace name the scope the
 /// content lives under.
 pub use tilo_broker_core::route::CrdtRoute;
@@ -281,16 +281,15 @@ struct Want {
     /// Offsets of the pieces gathered, so a piece two devices both sent
     /// counts once.
     pieces: std::collections::BTreeSet<u64>,
-    /// When the want was made, so it stops being asked again on the pass of
-    /// [`patience_ms`] after [`WANT_TTL_MS`]: whoever wants it asks afresh
-    /// by then.
-    wanted_ms: u64,
-    /// When it was last asked of the route, and when the last piece arrived:
-    /// what says whether a holder that said it keeps none has had time to
-    /// keep it, and how long to wait before asking again.
+    /// When it was last asked of the route, and when the last piece arrived.
     asked_ms: u64,
     last_piece_ms: u64,
-    reasks: u32,
+    /// The pieces new to this device that arrived since it last asked: an answer carries
+    /// [`PIECES_PER_ANSWER`] of them at most, so once that many came the rest of a large
+    /// content is asked for at once, rather than waited on.
+    fresh_since_ask: usize,
+    /// How many asked for it and wait for it still ([`RouteContent::forget`]).
+    waiters: u32,
 }
 
 /// The host's record-content service: what the broker's `offerBlob`,
@@ -301,6 +300,11 @@ pub struct RouteContent {
     peers: Arc<dyn ContentPeers>,
     subscribers: Mutex<HashMap<ContentScope, Vec<mpsc::UnboundedSender<ContentNews>>>>,
     wants: Mutex<Wants>,
+    /// The scopes some wanted content waits on a device in: told each time
+    /// that set changes, and read by [`Self::waits_for_holder`]. A set rather
+    /// than a poke, as several folders follow it and each re-asks and says its
+    /// own state when its scope moves.
+    pub(crate) waiting: tokio::sync::watch::Sender<BTreeSet<ContentScope>>,
 }
 
 #[derive(Default)]
@@ -378,19 +382,17 @@ impl Want {
         spans
     }
 
-    /// Whether the want is to be asked again at `now_ms`: nothing arrived
-    /// since it was last asked, and the patience of its last answers has
-    /// passed. A holder that said it keeps none may keep it a moment later,
-    /// and an answer that was lost leaves the content short until the
-    /// missing pieces are asked for.
-    fn due(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.last_piece_ms.max(self.asked_ms)) >= patience_ms(self.reasks)
+    /// Whether the want is to be asked again: nothing arrived since it was
+    /// last asked. What says that is a device moving, or a link coming up —
+    /// no wait of the want's own decides it.
+    fn due(&self) -> bool {
+        self.last_piece_ms <= self.asked_ms
     }
 
     /// Note that the want went out to the route at `now_ms`.
     fn asked_at(&mut self, now_ms: u64) {
         self.asked_ms = now_ms;
-        self.reasks = self.reasks.saturating_add(1);
+        self.fresh_since_ask = 0;
     }
 }
 
@@ -401,6 +403,7 @@ impl RouteContent {
             peers,
             subscribers: Mutex::default(),
             wants: Mutex::default(),
+            waiting: tokio::sync::watch::Sender::new(BTreeSet::new()),
         })
     }
 
@@ -434,35 +437,38 @@ impl RouteContent {
     /// An app on `route` lacks `hash`, which its document references: hand it
     /// over when this device keeps it, otherwise ask the route's devices.
     /// The answer arrives on [`Self::subscribe`]. An ask that was answered
-    /// with word that the devices keep none of it is asked again once the
-    /// patience of that answer passed: the content may have reached a holder
-    /// since, and an answer may have been lost.
-    pub fn want(&self, route: &CrdtRoute, hash: &str) {
+    /// with word that the devices keep none of it is asked again when one of
+    /// them moves: the content may have reached a holder since.
+    ///
+    /// Answers the want's `order`, which says which want it is: a reader that
+    /// ends forgets the want it made ([`Self::forget`]), and none made since.
+    pub fn want(&self, route: &CrdtRoute, hash: &str) -> Option<u64> {
         let hash = hash.to_ascii_lowercase();
         if !valid_hash(&hash) {
-            return;
+            return None;
         }
         let scope = ContentScope::of(route);
         if let Some(bytes) = self.shelf.read(&scope, &hash) {
             self.tell(&scope, &ContentNews::arrived(&hash, &bytes));
-            return;
+            return None;
         }
         let now_ms = tilo_clock::unix_now_ms();
         let sources = self.peers.sources(route);
-        let (ask, state, have) = {
+        let (ask, state, have, order) = {
             let Ok(mut wants) = self.wants.lock() else {
-                return;
+                return None;
             };
             let key = (scope.clone(), hash.clone());
             if let Some(want) = wants.open.get_mut(&key) {
-                // Asked before: the asker hears where it stands, and a want
-                // nobody answered lately is asked again.
-                let ask = want.due(now_ms);
+                // Asked before: the asker hears where it stands, and one no
+                // device answered is asked again only where a device moved.
+                want.waiters = want.waiters.saturating_add(1);
+                let ask = want.due();
                 let have = if ask { want.have() } else { Vec::new() };
                 if ask {
                     want.asked_at(now_ms);
                 }
-                (ask, want.state, have)
+                (ask, want.state, have, Some(want.order))
             } else {
                 if wants.open.len() >= MAX_OPEN_WANTS
                     && let Some(oldest) = wants
@@ -474,9 +480,10 @@ impl RouteContent {
                     wants.open.remove(&oldest);
                 }
                 wants.made = wants.made.wrapping_add(1);
+                let order = wants.made;
                 let mut want = Want {
                     route: route.clone(),
-                    order: wants.made,
+                    order,
                     asked: BTreeSet::new(),
                     lacking: BTreeSet::new(),
                     state: ContentState::Waiting,
@@ -484,16 +491,16 @@ impl RouteContent {
                     bytes: Vec::new(),
                     received: 0,
                     pieces: BTreeSet::new(),
-                    wanted_ms: now_ms,
                     asked_ms: now_ms,
                     last_piece_ms: now_ms,
-                    reasks: 0,
+                    fresh_since_ask: 0,
+                    waiters: 1,
                 };
                 want.follow(&sources);
                 want.state = want.current_state(&sources);
                 let state = want.state;
                 wants.open.insert(key, want);
-                (true, state, Vec::new())
+                (true, state, Vec::new(), Some(order))
             }
         };
         self.tell(
@@ -507,6 +514,7 @@ impl RouteContent {
         if ask {
             self.peers.want(route, &hash, &have);
         }
+        order
     }
 
     /// The devices that could hand over content changed: a peer or the
@@ -564,20 +572,22 @@ impl RouteContent {
         }
     }
 
-    /// Ask the route again for what is still wanted and has not arrived
-    /// since its last ask: a device that said it keeps none of the content
-    /// may keep it a moment later, and only an ask brings it. A device's
-    /// content service calls this on a pass of [`patience_ms`], so content
-    /// that arrives at a holder after a first failed ask reaches the device
-    /// that wants it without a restart. `now_ms` is the current time.
-    pub fn retry(&self, now_ms: u64) {
+    /// Ask the route again, now, for every want on `route` that no device it
+    /// reached keeps: a device that keeps some of the content moved, or a
+    /// link to one came up, and it may be there now. No wait of the want's own
+    /// decides this: a want whose device never comes is asked again only when
+    /// something moves.
+    pub fn ask_unheld(&self, route: &CrdtRoute) {
+        let (now_ms, scope) = (tilo_clock::unix_now_ms(), ContentScope::of(route));
         let mut asks: Vec<(CrdtRoute, String, Vec<Span>)> = Vec::new();
         {
             let Ok(mut wants) = self.wants.lock() else {
                 return;
             };
-            for ((_, hash), want) in &mut wants.open {
-                if now_ms.saturating_sub(want.wanted_ms) >= WANT_TTL_MS || !want.due(now_ms) {
+            for ((at, hash), want) in &mut wants.open {
+                // One still being answered is left alone: its answer is on its way, and asking
+                // again would bring a second copy of what the first carries.
+                if *at != scope || want.state == ContentState::Pending || !want.due() {
                     continue;
                 }
                 let have = want.have();
@@ -588,6 +598,52 @@ impl RouteContent {
         for (route, hash, have) in asks {
             self.peers.want(&route, &hash, &have);
         }
+    }
+
+    /// The want `order` that asked for `hash` on `route` stopped waiting for
+    /// it: once nobody does, the want goes, and with it the word that it waits
+    /// for a device that holds it. A want made since that one — the one before
+    /// it was let go, say — is another's, and stays.
+    pub fn forget(&self, route: &CrdtRoute, hash: &str, order: u64) {
+        let key = (ContentScope::of(route), hash.to_ascii_lowercase());
+        if let Ok(mut wants) = self.wants.lock()
+            && let Some(want) = wants.open.get_mut(&key)
+            && want.order == order
+        {
+            want.waiters = want.waiters.saturating_sub(1);
+            if want.waiters == 0 {
+                wants.open.remove(&key);
+            }
+        }
+        self.holders_moved();
+    }
+
+    /// Whether some content wanted on `route` waits for a device that holds
+    /// it to be reached.
+    #[must_use]
+    pub fn waits_for_holder(&self, route: &CrdtRoute) -> bool {
+        self.waiting.borrow().contains(&ContentScope::of(route))
+    }
+
+    /// Tell [`Self::waiting`] the scopes some wanted content waits on a
+    /// device in, when they changed: a want came to wait, left waiting,
+    /// arrived, or went.
+    fn holders_moved(&self) {
+        let Ok(wants) = self.wants.lock() else {
+            return;
+        };
+        let waiting: BTreeSet<ContentScope> = wants
+            .open
+            .iter()
+            .filter(|(_, want)| want.state != ContentState::Pending)
+            .map(|((scope, _), _)| scope.clone())
+            .collect();
+        drop(wants);
+        self.waiting.send_if_modified(|was| {
+            let moved = *was != waiting;
+            *was = waiting;
+            moved
+        });
     }
 
     /// `peer` said it keeps none of `hash`, asked on `route`. When no
@@ -629,7 +685,6 @@ impl RouteContent {
             if !sources.all().contains(&peer) || !want.lacking.insert(peer) {
                 return;
             }
-            want.last_piece_ms = tilo_clock::unix_now_ms();
             let state = want.current_state(&sources);
             if state == want.state {
                 return;
@@ -833,18 +888,18 @@ impl RouteContent {
             let Some(want) = wants.open.get_mut(&key) else {
                 return;
             };
-            let before = want.pieces.len();
             if Self::gather(want, piece) {
                 want.last_piece_ms = now_ms;
-                if want.pieces.len() > before {
-                    // The transfer is moving: the next ask waits the
-                    // patience of a fresh one rather than a failed ask's.
-                    want.reasks = 0;
-                }
                 if want.total.is_some_and(|total| want.received >= total) {
                     Some(want.restart())
-                } else {
+                } else if want.fresh_since_ask < PIECES_PER_ANSWER {
+                    // An answer that carried less than a window says nothing about the rest:
+                    // the want waits for more of the same answer.
                     return;
+                } else {
+                    // A whole window arrived: the pieces after it are asked for at once, so a
+                    // transfer under way needs no clock of its own.
+                    None
                 }
             } else {
                 // A piece that contradicts what arrived before spoils what
@@ -870,7 +925,8 @@ impl RouteContent {
             }
             None => {}
         }
-        // Spoiled: what is still missing is asked for again.
+        // A window arrived, or a piece spoiled what was gathered: what is still missing is
+        // asked for again at once.
         let have = {
             let Ok(mut wants) = self.wants.lock() else {
                 return;
@@ -884,7 +940,8 @@ impl RouteContent {
         self.peers.want(route, &hash, &have);
     }
 
-    /// Fold `piece` into `want`; `false` when it does not fit.
+    /// Fold `piece` into `want`, counting it when it is new to this device; `false` when it does
+    /// not fit.
     fn gather(want: &mut Want, piece: &ContentPiece) -> bool {
         if piece.total > MAX_CONTENT_BYTES || piece.bytes.len() > PIECE_BYTES {
             return false;
@@ -916,6 +973,7 @@ impl RouteContent {
         if want.pieces.insert(piece.offset) {
             slot.copy_from_slice(&piece.bytes);
             want.received = want.received.saturating_add(piece.bytes.len() as u64);
+            want.fresh_since_ask = want.fresh_since_ask.saturating_add(1);
         } else if slot != piece.bytes.as_slice() {
             return false;
         }
@@ -930,6 +988,7 @@ impl RouteContent {
     }
 
     fn tell(&self, scope: &ContentScope, news: &ContentNews) {
+        self.holders_moved();
         let Ok(mut subscribers) = self.subscribers.lock() else {
             return;
         };
@@ -957,8 +1016,8 @@ pub struct RouteContentService {
 /// ([`RouteContent`]).
 ///
 /// The service answers its members' wants from the same store. A want that got no content is
-/// asked again by whoever holds the service ([`RouteContent::retry`]), once the patience of its
-/// last answer passed.
+/// asked again when a device that may keep it moves ([`RouteContent::ask_unheld`]), never after
+/// a wait of its own.
 ///
 /// A want names this device's own certificate key, the one it is certified as: the device
 /// answering refuses an ask that names another

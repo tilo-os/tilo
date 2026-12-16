@@ -4056,3 +4056,50 @@ async fn probe_member_first_folder_change_folder_opened_before_join() {
 async fn probe_member_first_folder_change_folder_opened_after_join() {
     probe_member_first_folder_change(false, 62).await;
 }
+
+/// A member's folder opened before its workspace arrived reads the tree the serving device
+/// wrote, with nothing asking for it again on a clock: each record reaches the copy as a
+/// checkpoint whose frames land in turn, and the answer that says the workspace holds it is the
+/// word that reads it here.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_folder_reads_the_tree_its_workspace_arrives_with() {
+    use tilo_fs::tree_sync::TreeSync;
+    use tilo_lock::MutexRecover as _;
+    async fn folder(on: &super::Workspaces, at: &std::path::Path, ws: &str) -> TreeSync {
+        let workspace = WorkspaceId::parse(ws).expect("the workspace's id");
+        let device = on.device_cert().device_public_key;
+        crate::files::start(on, workspace, at, device, None, None)
+            .await
+            .expect("it opens")
+    }
+    let (serving_state, member_state) =
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Arriving", 47).await;
+    let ws = created.workspace.as_str();
+    let there = serving_state.path().join("there");
+    let there = folder(serving.workspaces(), &there, ws).await;
+    let put =
+        |tree: &mut tilo_fs::Namespace| tree.create_file(tilo_fs::ROOT_INO, "a.md", None, 1, 1);
+    there
+        .change(None, |tree| put(tree).ok_or_else(String::new))
+        .await
+        .expect("put");
+    there
+        .wait_sent(std::time::Duration::from_secs(30))
+        .await
+        .expect("the file goes out");
+    let member = member_service(member_state.path(), device).await;
+    let copies = member.workspaces().clone();
+    let here = folder(&copies, &member_state.path().join("here"), ws).await;
+    copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    let mut status = here.status_changes();
+    let read = tilo_test_env::within("the member's folder reads", status.wait_for(|s| s.opened));
+    read.await.expect("it reads");
+    assert!(here.namespace.lock_recover().entry_at("a.md").is_some());
+    drop((here, there, copies));
+    member.shutdown().await;
+}

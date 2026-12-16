@@ -258,14 +258,16 @@ async fn serve_one(
             },
         }
     };
-    let admitted = admit(own, pid, hello, service, attest);
-    let (workspaces, workspace) = match admitted {
+    let (workspaces, workspace) = match admit(own, pid, hello, service, attest) {
         Ok(admitted) => admitted,
-        Err(why) => {
+        Err(Unadmitted::Words(why)) => {
             let _ = tell.send(Told::Refused(why.clone()));
             drop(tell);
             let _ = sending.await;
             return Err(why);
+        }
+        Err(Unadmitted::Protocol { workspace, theirs }) => {
+            return refuse_protocol(&folders, &workspace.to_string(), theirs, tell, sending).await;
         }
     };
     let hosted = workspaces.hosts_here(workspace).await;
@@ -339,28 +341,117 @@ fn of_this_account(stream: &tilo_socket::tokio::Stream) -> std::io::Result<bool>
     }
 }
 
+/// Refuse the mount of `workspace` for the folder protocol it speaks: the folder says the two
+/// versions, and the connection ends with the words naming them.
+async fn refuse_protocol(
+    folders: &super::Folders,
+    workspace: &str,
+    theirs: Option<u32>,
+    tell: mpsc::UnboundedSender<Told>,
+    sending: tokio::task::JoinHandle<()>,
+) -> Result<(), String> {
+    let ours = tilo_fs::tree_sync::remote::WIRE;
+    let _ = tell.send(Told::Unsupported { ours, theirs });
+    folders.unsupported(workspace, theirs, ours);
+    drop(tell);
+    let _ = sending.await;
+    Err(format!(
+        "the mount of {workspace} speaks {}, and this device's files service speaks folder protocol {ours}",
+        theirs.map_or_else(
+            || "a folder protocol from before this one".to_owned(),
+            |it| format!("folder protocol {it}")
+        )
+    ))
+}
+
+/// Why a connection was not admitted.
+enum Unadmitted {
+    /// The words the mount is refused with.
+    Words(String),
+    /// The mount speaks another folder protocol than this service: the workspace it named, and
+    /// the version it spoke — none for a build from before the version was asked for.
+    Protocol {
+        workspace: WorkspaceId,
+        theirs: Option<u32>,
+    },
+}
+
+impl From<&str> for Unadmitted {
+    fn from(why: &str) -> Self {
+        Self::Words(why.to_owned())
+    }
+}
+
+/// The workspace a hello names: a connection's first frame names one.
+fn workspace_named(hello: &Ask) -> Option<&str> {
+    match hello {
+        Ask::Hello { workspace } | Ask::HelloAt { workspace, .. } => Some(workspace),
+        _ => None,
+    }
+}
+
+/// A folder protocol a hello speaks that is not the one this build speaks.
+enum OtherProtocol {
+    /// A mount of a build from before [`tilo_fs::tree_sync::remote::Ask::HelloAt`], which names
+    /// no version.
+    Before,
+    /// A mount of another version, named.
+    Version(u32),
+}
+
+/// The folder protocol a hello speaks, when it is not this service's: `None` for a mount of
+/// this build.
+fn other_protocol(hello: &Ask) -> Option<OtherProtocol> {
+    let ours = tilo_fs::tree_sync::remote::WIRE;
+    match hello {
+        Ask::Hello { .. } => Some(OtherProtocol::Before),
+        Ask::HelloAt { wire, .. } if *wire != ours => Some(OtherProtocol::Version(*wire)),
+        _ => None,
+    }
+}
+
 /// The workspace the connection's first frame names, in the service this device runs, once
-/// the process behind it is this user's Files endpoint for it.
+/// the process behind it is this user's Files endpoint for it and speaks this build's folder
+/// protocol: a mount of another reads the frames in a layout neither meant.
 fn admit(
     own: bool,
     pid: Option<u32>,
     hello: Option<Ask>,
     service: &ServiceSlot,
     attest: &Attest,
-) -> Result<(crate::workspaces::Workspaces, WorkspaceId), String> {
+) -> Result<(crate::workspaces::Workspaces, WorkspaceId), Unadmitted> {
     if !own {
-        return Err("a process of another user (not this one, nor the superuser) may not sync this device's trees".to_owned());
+        return Err(Unadmitted::Words("a process of another user (not this one, nor the superuser) may not sync this device's trees".to_owned()));
     }
     let pid = pid.ok_or("the connecting process has no usable pid")?;
-    let Some(Ask::Hello { workspace }) = hello else {
-        return Err("a tree's connection starts by naming its workspace".to_owned());
-    };
-    if !attest(pid, &workspace) {
-        return Err(format!(
-            "process {pid} is not the Files endpoint this session recorded for {workspace}"
+    let Some(hello) = hello else {
+        return Err(Unadmitted::Words(
+            "a tree's connection starts by naming its workspace".to_owned(),
         ));
+    };
+    let workspace = workspace_named(&hello)
+        .ok_or("a tree's connection starts by naming its workspace")?
+        .to_owned();
+    if !attest(pid, &workspace) {
+        return Err(Unadmitted::Words(format!(
+            "process {pid} is not the Files endpoint this session recorded for {workspace}"
+        )));
     }
     let id = WorkspaceId::parse(&workspace).ok_or("not a workspace id")?;
+    // Whose connection this is, and for which workspace, is settled: only then is the mount
+    // told its folder cannot be read here, so no process can put a word in `tilo.folders` for a
+    // workspace it could not otherwise reach.
+    let theirs = match other_protocol(&hello) {
+        Some(OtherProtocol::Before) => Some(None),
+        Some(OtherProtocol::Version(theirs)) => Some(Some(theirs)),
+        None => None,
+    };
+    if let Some(theirs) = theirs {
+        return Err(Unadmitted::Protocol {
+            workspace: id,
+            theirs,
+        });
+    }
     let service = service
         .service()
         .ok_or("this device's workspace service is not open yet")?;
@@ -380,8 +471,9 @@ async fn send(
 }
 
 /// The parts of the tree the service has anything of, how many writes it still keeps, whether
-/// this device holds the workspace, and how much of its content the workspace's holders lack.
-type Holding = (Vec<TreeChunk>, u64, bool, Option<u32>);
+/// this device holds the workspace, how much of its content the workspace's holders lack, and
+/// whether some of it waits for a device that holds it.
+type Holding = (Vec<TreeChunk>, u64, bool, Option<u32>, bool);
 
 /// One admitted connection's copy, and what it was told.
 struct Connection {
@@ -506,6 +598,10 @@ impl Connection {
     /// server by.
     fn show(&self, status: tilo_fs::tree_sync::Status) {
         let (copy, folders) = (Arc::clone(&self.copy), self.folders.clone());
+        // Whether some of the folder's content waits for a device that holds it: the content
+        // routes are this daemon's, so the daemon knows it of every folder, mount or not, and
+        // says it beside the state the mount's own asks came to.
+        let waits = tilo_fs::tree_sync::TreePeer::content_waits(&*copy);
         tokio::spawn(async move {
             let (name, server) = names(&copy).await;
             folders.show(super::Folder {
@@ -514,6 +610,9 @@ impl Connection {
                 server,
                 path: status.path.clone(),
                 waiting: false,
+                content_waits: waits,
+                mount_wire: None,
+                service_wire: None,
                 status,
             });
         });
@@ -521,7 +620,9 @@ impl Connection {
 
     fn take(&self, ask: Ask) -> Result<(), String> {
         match ask {
-            Ask::Hello { .. } => return Err("a connection names its workspace once".to_owned()),
+            Ask::Hello { .. } | Ask::HelloAt { .. } => {
+                return Err("a connection names its workspace once".to_owned());
+            }
             // `run` ends the connection on a goodbye before it reaches here.
             Ask::Goodbye { .. } => return Err("a goodbye ends the connection".to_owned()),
             Ask::Shown => {
@@ -776,7 +877,7 @@ fn tell_peer(
     // A workspace this device hosts is here from the start, as the copy says in-process too.
     let workspace = tilo_fs::tree_sync::TreePeer::holds_workspace(copy).unwrap_or(false);
     let lacks = tilo_fs::tree_sync::TreePeer::host_lacks(copy);
-    let now = (holds, pending, workspace, lacks);
+    let now = (holds, pending, workspace, lacks, copy.content_waits());
     let mut told = told.lock_recover();
     if !always && told.as_ref() == Some(&now) {
         return;
@@ -786,6 +887,55 @@ fn tell_peer(
         pending: now.1,
         workspace: now.2,
         lacks: now.3,
+        waits: now.4,
     });
     *told = Some(now);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mount whose folder protocol is not this service's is refused in the hello, in words
+    /// naming both: a build before this one names no version, and one of another version names
+    /// its own. A mount of this build is admitted.
+    #[test]
+    fn a_mount_of_another_folder_protocol_is_refused_in_the_hello() {
+        let ours = tilo_fs::tree_sync::remote::WIRE;
+        assert!(
+            other_protocol(&Ask::HelloAt {
+                workspace: "studio".to_owned(),
+                wire: ours,
+            })
+            .is_none(),
+            "a mount of this build is admitted"
+        );
+        assert!(
+            matches!(
+                other_protocol(&Ask::HelloAt {
+                    workspace: "studio".to_owned(),
+                    wire: ours - 1,
+                }),
+                Some(OtherProtocol::Version(theirs)) if theirs == ours - 1
+            ),
+            "a mount of another version is refused, its version named"
+        );
+        assert!(
+            matches!(
+                other_protocol(&Ask::Hello {
+                    workspace: "studio".to_owned(),
+                }),
+                Some(OtherProtocol::Before)
+            ),
+            "a mount from before the version was asked for is refused too"
+        );
+        assert_eq!(
+            workspace_named(&Ask::HelloAt {
+                workspace: "studio".to_owned(),
+                wire: ours,
+            }),
+            Some("studio")
+        );
+        assert_eq!(workspace_named(&Ask::Shown), None);
+    }
 }

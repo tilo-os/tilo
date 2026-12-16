@@ -693,7 +693,7 @@ fn waiting(why: &Waiting) -> String {
         }
         Waiting::Unanswered => "the workspace hasn't answered for some of its files yet".to_owned(),
         Waiting::Unarrived => "some of the workspace's file list hasn't arrived on this computer \
-                               yet and is asked for again every few minutes"
+                               yet; it's read as soon as it does"
             .to_owned(),
         Waiting::Ordered => "some changes wait for others to reach the workspace first".to_owned(),
         Waiting::Refused(Refusal::HistoryFull) => "the server has no room for more changes to \
@@ -764,7 +764,14 @@ pub(crate) fn describe_folder(workspace: &serde_json::Value) -> String {
         _ if !connected => "not connected to the workspace; changes made here wait to go out",
         "opening" => "waiting for the workspace's files",
         "stuck" => stuck.as_deref().unwrap_or("sending changes"),
+        // Files still going out to the server come first, and files that wait for a device
+        // holding them are said beside them: both are what a person needs to know.
+        "content-going-out" if field("content_waits") => {
+            "some files aren't on the workspace's server yet, and some wait for a device that \
+             holds them"
+        }
         "content-going-out" => "some files aren't on the workspace's server yet",
+        "waiting-for-holder" => "some files wait for a device that holds them",
         "in-sync" => "in sync",
         _ => "sending changes",
     };
@@ -992,14 +999,24 @@ mod tests {
 
     /// What `tilo folders` says of a folder whose sync stands as `status`, on a computer that
     /// reaches the workspace or not.
-    fn said(mut status: tilo_fs::tree_sync::Status, connected: bool) -> String {
+    fn said(status: tilo_fs::tree_sync::Status, connected: bool) -> String {
+        said_beside(status, connected, false)
+    }
+
+    /// [`said`] of a folder whose content waits for a device that holds it, as its daemon says.
+    fn said_beside(
+        mut status: tilo_fs::tree_sync::Status,
+        connected: bool,
+        content_waits: bool,
+    ) -> String {
         status.files = 1;
         status.bytes = 1;
-        status.state = status.folder_state();
+        status.state = status.folder_state_with(content_waits);
         let mut folder = serde_json::to_value(&status).unwrap();
         folder["name"] = serde_json::json!("Tilo");
         folder["at"] = serde_json::json!("/home/ada/Tilo");
         folder["connected"] = serde_json::json!(connected);
+        folder["content_waits"] = serde_json::json!(content_waits);
         describe_folder(&folder)
     }
 
@@ -1038,6 +1055,33 @@ mod tests {
         assert!(
             lacking.contains("(some files aren't on the workspace's server yet;"),
             "{lacking}"
+        );
+    }
+
+    /// A folder whose changes all went out is not "in sync" while some files wait for a device
+    /// that holds them, and files still going out to the server are said first, with the wait
+    /// beside them: both are what a person needs to know.
+    #[test]
+    fn a_folder_whose_files_wait_for_a_device_says_so() {
+        let waiting = said_beside(whole(), true, true);
+        assert!(
+            waiting.contains("some files wait for a device that holds them"),
+            "{waiting}"
+        );
+        let going_out = said_beside(
+            tilo_fs::tree_sync::Status {
+                host_lacks: Some(3),
+                ..whole()
+            },
+            true,
+            true,
+        );
+        assert!(
+            going_out.contains(
+                "some files aren't on the workspace's server yet, and some wait for a device \
+                 that holds them"
+            ),
+            "{going_out}"
         );
     }
 

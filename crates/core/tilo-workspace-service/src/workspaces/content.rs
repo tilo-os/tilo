@@ -1253,8 +1253,8 @@ fn answer_asker(
     let (workspace, link) = (workspace.to_owned(), link.clone());
     tokio::spawn(async move {
         while let Some(body) = asks.recv().await {
-            let Some(room) = link.content_room(asker).await else {
-                tracing::debug!(%workspace, asker = %hex::encode(asker), "an ask for content came from a device no link here carries content to; it goes unanswered");
+            let Some(room) = content_room_for(&link, asker, &asks).await else {
+                tracing::debug!(%workspace, asker = %hex::encode(asker), "the link a device asked for content on ended before it carried content; the ask goes with it");
                 return;
             };
             // The host is gone: so is what it was asked.
@@ -1293,6 +1293,31 @@ fn answer_asker(
         }
     });
     sender
+}
+
+/// The room an answer to `asker` is sent in, waited for while the link `link`
+/// carries no content to it yet: an ask is answered on a live link or not at
+/// all, so a link made a moment before its content stream starts holds the ask
+/// until one does, and a link that ended — its asks ended with it — answers
+/// none.
+async fn content_room_for(
+    link: &tilo_peer_state::direct::DirectSync,
+    asker: [u8; 32],
+    asks: &tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+) -> Option<tilo_peer_state::direct::ContentRoom> {
+    let mut linked = link.content_linked();
+    loop {
+        // The ask went with its link: this device's end of it, or the connection's.
+        if asks.is_closed() || link.ended_link(asker).is_some() {
+            return None;
+        }
+        if let Some(room) = link.content_room(asker).await {
+            return Some(room);
+        }
+        if linked.changed().await.is_err() {
+            return None;
+        }
+    }
 }
 
 /// Contents an answer reads at once, on threads of their own: a member's

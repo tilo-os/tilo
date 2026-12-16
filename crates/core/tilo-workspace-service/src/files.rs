@@ -298,8 +298,14 @@ impl tilo_fs::tree_sync::TreePeer for Copy {
 
     fn reask_content(&self) {
         if let Some(content) = &self.content {
-            content.retry(tilo_clock::unix_now_ms());
+            content.ask_unheld(&CrdtRoute::app(FILES_APP, &self.name));
         }
+    }
+
+    fn content_waits(&self) -> bool {
+        self.content
+            .as_ref()
+            .is_some_and(|content| content.waits_for_holder(&CrdtRoute::app(FILES_APP, &self.name)))
     }
 
     fn host_lacks(&self) -> Option<u32> {
@@ -448,7 +454,8 @@ async fn follow(
     let mut answered = copy.workspaces.member_writes_answered();
     let mut taken_in = copy.workspaces.holds_changed();
     let mut caught_up: Option<tokio::sync::watch::Receiver<bool>> = None;
-    let mut was_caught_up = copy.hosted();
+    let mut waiting = copy.content.as_ref().map(|it| it.waiting.subscribe());
+    let (mut was_caught_up, mut waited) = (copy.hosted(), false);
     if was_caught_up && wakes.send(Wake::HostReady).is_err() {
         return;
     }
@@ -458,7 +465,11 @@ async fn follow(
         // is not missed.
         let moved = copy.workspaces.content_moved();
         let lacks = copy.read_host_lacks();
-        if copy.lacks.lock_recover().replace(lacks) != Some(lacks)
+        // Whether some of this folder's content waits for a device that holds it: the content
+        // service says when any workspace's set moved, and each folder tells its own.
+        let waits = tilo_fs::tree_sync::TreePeer::content_waits(&*copy);
+        if (copy.lacks.lock_recover().replace(lacks) != Some(lacks)
+            || std::mem::replace(&mut waited, waits) != waits)
             && wakes.send(Wake::Holders).is_err()
         {
             return;
@@ -492,6 +503,9 @@ async fn follow(
                 Err(RecvError::Closed) => return,
             },
             () = changed(&mut caught_up) => {}
+            // Some workspace's content came to wait for a device that holds it, or stopped: the
+            // next look tells whether this folder's did.
+            () = changed(&mut waiting) => {}
             () = copy.asked.notified() => {}
             _ = answered.changed() => {}
         }
@@ -525,12 +539,25 @@ async fn follow(
     }
 }
 
-/// Once `caught_up` changes; never while there is none to follow, or once it ended.
-async fn changed(caught_up: &mut Option<tokio::sync::watch::Receiver<bool>>) {
-    match caught_up {
+/// A want a read made, forgotten once the read ends however it does: content nobody waits for
+/// any more holds no folder waiting for a device that holds it. Its `order` says which want
+/// that was, so a read ending never forgets a want another read made since.
+struct Asked(Arc<RouteContent>, CrdtRoute, String, Option<u64>);
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        if let Some(order) = self.3 {
+            self.0.forget(&self.1, &self.2, order);
+        }
+    }
+}
+
+/// Once what is `watched` changes; never while there is none to follow, or once it ended.
+async fn changed<T: Send + Sync>(watched: &mut Option<tokio::sync::watch::Receiver<T>>) {
+    match watched {
         Some(receiver) => {
             if receiver.changed().await.is_err() {
-                *caught_up = None;
+                *watched = None;
                 std::future::pending::<()>().await;
             }
         }
@@ -663,12 +690,15 @@ impl ContentSource for WorkspaceSource {
             let hash = hash.to_hex();
             // Subscribed before the want goes out: an answer that comes at once is heard.
             let mut news = content.subscribe(&route);
-            {
+            let order = {
                 let (content, route, hash) = (Arc::clone(&content), route.clone(), hash.clone());
                 tokio::task::spawn_blocking(move || content.want(&route, &hash))
                     .await
-                    .ok()?;
-            }
+                    .ok()?
+            };
+            // Nobody waits for this content any more once the read ends, however it ends: the
+            // folder then says no file waits for a device that holds it.
+            let _waiting = Asked(Arc::clone(&content), route.clone(), hash.clone(), order);
             let waited = tokio::time::timeout(wait, async {
                 while let Some(news) = news.recv().await {
                     if news.hash != hash {

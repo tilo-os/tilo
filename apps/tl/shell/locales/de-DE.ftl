@@ -570,7 +570,9 @@ d-4xei7g27 = Ordnerzeile
     .w-is-waiting-for = { $name } wartet auf { $server }
     .w-isn-t-syncing = { $name } wird nicht synchronisiert: { $stuck_reason }
     .w-sending-changes-in-to = Änderungen in { $name } werden an { $server } gesendet
+    .w-files-in-wait-for-a-device = Einige Dateien in { $name } warten auf ein Gerät, das sie hat, und einige haben { $server } noch nicht erreicht
     .w-some-files-in-aren-t-on = Einige Dateien in { $name } haben { $server } noch nicht erreicht
+    .w-some-files-in-wait-for-a = Einige Dateien in { $name } warten auf ein Gerät, das sie hat
     .w-is-in-sync-with = Alle Dateien in { $name } haben { $server } erreicht
 
 d-dywbbsoi = Grund des Wartens

@@ -323,9 +323,15 @@ pub struct Folder {
     pub waiting: bool,
     /// What the folder is doing: `paused`, `waiting-for-workspace`, `opening`, `stuck`,
     /// `sending`, `content-going-out` (every change went out, and the server still lacks some
-    /// files' contents), `in-sync`, `counting` (the first count of what this computer holds is
-    /// still to run), or `count-failed` (what this computer holds could not be counted).
+    /// files' contents), `waiting-for-holder` (every change went out, and some files' content
+    /// waits for a device that holds it), `in-sync`, `counting` (the first count of what this
+    /// computer holds is still to run), or `count-failed` (what this computer holds could not be
+    /// counted).
     pub state: String,
+    /// Some of the folder's content waits for a device that holds it. Said beside the state:
+    /// files still going out to the server come first, and both are what a person needs to know.
+    #[serde(default)]
+    pub content_waits: bool,
     /// Why changes made here wait, while they do, as the reason the person needs to hear first:
     /// `unsaved` (this computer couldn't confirm its last changes are on its disk, and keeps no
     /// more until it restarts), `unopened` (the workspace hasn't said which files it holds), `unanswered` (it hasn't
@@ -375,6 +381,7 @@ impl From<tilo_workspace_service::files::Folder> for Folder {
             path: folder.path,
             waiting: folder.waiting,
             state,
+            content_waits: folder.content_waits,
             stuck,
             refused,
             files: u64::try_from(folder.status.files).unwrap_or(u64::MAX),

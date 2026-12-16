@@ -982,7 +982,7 @@ view sync_status() {
         let f = shown
         ui.MenuButton(
             folder_line(f),
-            icon: if f.waiting {
+            icon: if f.waiting or f.state == "waiting-for-holder" {
                 .hourglass
             } else if f.state == "stuck" {
                 .triangle_alert
@@ -1004,7 +1004,7 @@ view sync_status() {
             for f in folders {
                 ui.MenuItem(
                     folder_line(f),
-                    icon: if f.waiting {
+                    icon: if f.waiting or f.state == "waiting-for-holder" {
                         .hourglass
                     } else if f.state == "stuck" {
                         .triangle_alert
@@ -1034,12 +1034,13 @@ fn folders_need_person(folders: List<device.Folder>) -> Bool {
 
 /// The folder a person most needs to hear about: one whose changes wait, then one waiting for
 /// the files service, then one sending, then one whose files aren't all on the server yet, then
-/// one still opening.
+/// one whose files wait for a device that holds them, then one still opening.
 fn needing_most(folders: List<device.Folder>) -> Option<device.Folder> {
     return folders.find(f -> f.state == "stuck")
         ?? folders.find(f -> f.waiting)
         ?? folders.find(f -> f.state == "sending")
         ?? folders.find(f -> f.state == "content-going-out")
+        ?? folders.find(f -> f.state == "waiting-for-holder")
         ?? folders.find(f -> f.state == "opening" or f.state == "waiting-for-workspace")
 }
 
@@ -1064,7 +1065,17 @@ fn folder_line(f: device.Folder) -> Text {
     } else if f.state == "sending" {
         std.say("Sending changes in {name} to {server}")
     } else if f.state == "content-going-out" {
-        std.say("Some files in {name} aren't on {server} yet")
+        // Files still going out to the server come first, and files waiting for a device that
+        // holds them are said beside them: both are what the person needs to know.
+        if f.content_waits {
+            std.say(
+                "Files in {name} wait for a device that holds them, and some aren't on {server} yet",
+            )
+        } else {
+            std.say("Some files in {name} aren't on {server} yet")
+        }
+    } else if f.state == "waiting-for-holder" {
+        std.say("Some files in {name} wait for a device that holds them")
     } else {
         std.say("{name} is in sync with {server}")
     }
