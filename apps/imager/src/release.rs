@@ -345,6 +345,7 @@ fn parse_catalog(raw: &str) -> Result<Catalog, String> {
             CatalogRelease::Media(media) => {
                 let profile = media.hardware_profile.as_str();
                 if !valid_hardware_profile(profile)
+                    || (profile == "lenovo-83ed" && media.arch != "aarch64")
                     || !identities.insert((media.arch.as_str(), profile))
                 {
                     return Err("Invalid or duplicate architecture and hardware profile.".into());
@@ -492,7 +493,10 @@ pub(crate) enum MediaDestination {
     Unspecified,
     Host,
     #[cfg(feature = "installation")]
-    Target(String),
+    Target {
+        architecture: String,
+        profile: &'static str,
+    },
 }
 
 impl MediaDestination {
@@ -508,7 +512,14 @@ impl MediaDestination {
             )),
             Self::Host => releases_for_host(catalog, hardware_report::native_architecture()),
             #[cfg(feature = "installation")]
-            Self::Target(architecture) => releases_for_arch(catalog, architecture),
+            Self::Target {
+                architecture,
+                profile,
+            } => {
+                let mut releases = releases_for_arch(catalog, architecture)?;
+                releases.retain(|release| release.hardware_profile == *profile);
+                Ok(releases)
+            }
         }
     }
 }
@@ -920,7 +931,7 @@ mod tests {
         {
             let catalog = catalog_with_both_architectures();
             #[cfg(feature = "installation")]
-            let arm = MediaDestination::Target("aarch64".into()).select_from(&catalog).unwrap();
+            let arm = MediaDestination::Target { architecture: "aarch64".into(), profile: "generic" }.select_from(&catalog).unwrap();
             #[cfg(not(feature = "installation"))]
             let arm = releases_for_arch(&catalog, "aarch64").unwrap();
             assert_eq!(arm.len(), 1);
@@ -1011,6 +1022,21 @@ mod tests {
                 assert_eq!(releases[0].hardware_profile, "generic");
                 assert_eq!(releases[1].hardware_profile, "lenovo-83ed");
                 assert_ne!(releases[0].selection_id(), releases[1].selection_id());
+                #[cfg(feature = "installation")]
+                {
+                    let target = |profile| MediaDestination::Target {
+                        architecture: "aarch64".into(),
+                        profile,
+                    };
+                    let catalog = catalog_with_hardware_variant().to_string();
+                    for (profile, expected) in [("generic", &releases[0]), ("lenovo-83ed", &releases[1])] {
+                        let offered = target(profile).select_from(&catalog).unwrap();
+                        assert_eq!(offered.len(), 1);
+                        assert_eq!(offered[0].selection_id(), expected.selection_id());
+                    }
+                    assert!(target("lenovo-83ed")
+                        .select_from(&catalog_with_both_architectures()).unwrap().is_empty());
+                }
                 let board = releases[1].to_source();
                 assert!(board.name.contains("lenovo-83ed only"));
                 assert!(board.label.contains("lenovo-83ed"));
@@ -1095,6 +1121,12 @@ mod tests {
                 let duplicate = catalog["releases"][2].clone();
                 catalog["releases"].as_array_mut().unwrap().push(duplicate);
                 assert!(releases_for_host(&catalog.to_string(), Ok(Some("aarch64"))).is_err());
+            }
+
+            {
+                let mut catalog = catalog_with_hardware_variant();
+                catalog["releases"][2]["arch"] = "x86_64".into();
+                assert!(MediaDestination::Unspecified.select_from(&catalog.to_string()).is_err());
             }
 
             {

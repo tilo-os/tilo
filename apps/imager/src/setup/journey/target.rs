@@ -142,19 +142,55 @@ impl Target {
         Ok(())
     }
 
-    pub(super) fn payload_available(
+    /// Match the firmware vendor and product for the dedicated image in
+    /// os/image/layers.toml. A declared model only narrows the catalog.
+    fn media_profile(&self) -> &'static str {
+        let is_yoga = |vendor: &str, model: &str| {
+            vendor.trim().eq_ignore_ascii_case("LENOVO")
+                && model.trim().eq_ignore_ascii_case("83ED")
+        };
+        let dedicated = match &self.report {
+            Some(report) => is_yoga(
+                report.identity.manufacturer.as_deref().unwrap_or_default(),
+                report.identity.model.as_deref().unwrap_or_default(),
+            ),
+            None => is_yoga(&self.manufacturer(), &self.model()),
+        };
+        if dedicated { "lenovo-83ed" } else { "generic" }
+    }
+
+    pub(super) fn media_destination(&self) -> super::MediaDestination {
+        super::MediaDestination::Target {
+            architecture: self.architecture().to_owned(),
+            profile: self.media_profile(),
+        }
+    }
+
+    pub(super) fn check_payload(
         &self,
         delivery: super::machine::Delivery,
-    ) -> Result<bool, &'static str> {
-        let architecture = self.architecture();
-        let media = crate::release::bundled_releases_for_arch(architecture)
-            .map_err(|_| "installer-preview-target-report-unsupported-architecture")?;
-        if delivery == super::machine::Delivery::Usb || !media.is_empty() {
-            return Ok(!media.is_empty());
+    ) -> Result<(), &'static str> {
+        let dedicated = self.media_profile() != "generic";
+        // A local image remains an option for an ordinary native installation.
+        if !dedicated && self.architecture() == host_architecture() {
+            return Ok(());
         }
-        let internal = crate::release::bundled_internal_releases_for_arch(architecture)
-            .map_err(|_| "installer-preview-target-report-unsupported-architecture")?;
-        Ok(!internal.is_empty())
+        let unsupported = "installer-preview-target-report-unsupported-architecture";
+        let media = self
+            .media_destination()
+            .releases()
+            .map_err(|_| unsupported)?;
+        if !media.is_empty() {
+            return Ok(());
+        }
+        if !dedicated && delivery != super::machine::Delivery::Usb {
+            let internal = crate::release::bundled_internal_releases_for_arch(self.architecture())
+                .map_err(|_| unsupported)?;
+            if !internal.is_empty() {
+                return Ok(());
+            }
+        }
+        Err("installer-preview-target-payload-missing")
     }
 
     pub(super) fn effective_report(&self) -> Option<SupportReport> {

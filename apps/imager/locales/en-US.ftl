@@ -278,7 +278,7 @@ installer-preview-target-architecture-label = Architecture
 
 installer-preview-target-report-architecture-fixed = That report was made on another architecture. Import a report for the architecture you want to prepare, or name the model instead.
 
-installer-preview-target-payload-missing = No verified Tilo image is published for that computer’s architecture, so this computer cannot write a medium that starts there.
+installer-preview-target-payload-missing = No verified Tilo image is available for this computer model and processor.
 
 installer-preview-target-required = Enter this to identify the other computer.
 

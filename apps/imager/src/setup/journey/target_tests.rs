@@ -528,6 +528,33 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase only_the_exact_firmware_model_selects_the_board_image;
+    {
+        let mut setup = preview();
+        setup.target.set_fields("Lenovo", "83ED", "Yoga Slim 7x", "", "");
+        setup.target.set_architecture("aarch64".into()).unwrap();
+        let yoga = super::MediaDestination::Target {
+            architecture: "aarch64".into(),
+            profile: "lenovo-83ed",
+        };
+        assert_eq!(setup.target.media_destination(), yoga);
+        let mut laptop = report(Some("aarch64"), vec![supported_graphics()]);
+        let generic = super::MediaDestination::Target {
+            architecture: "aarch64".into(),
+            profile: "generic",
+        };
+        for (vendor, model, expected) in [
+            ("LENOVO", "83ED2", &generic),
+            ("Other", "83ED", &generic),
+            ("LENOVO", "83ED", &yoga),
+        ] {
+            laptop.identity.manufacturer = Some(vendor.into());
+            laptop.identity.model = Some(model.into());
+            setup.target.import_bytes(None, &laptop.to_json().unwrap()).unwrap();
+            assert_eq!(&setup.target.media_destination(), expected);
+        }
+    }
+
     phase a_medium_for_another_architecture_never_falls_back_to_this_ones_payload;
     {
         let mut preview = preview();
@@ -551,7 +578,7 @@ tilo_test_env::scenario! {
         let media = tilo_ui_base::LocalState::new(None);
         preview.media = Some(media.clone());
         preview.open_media_writer().unwrap();
-        assert_eq!(media.get(), Some(super::MediaDestination::Target(other.to_owned())));
+        assert_eq!(media.get(), Some(super::MediaDestination::Target { architecture: other.to_owned(), profile: "generic" }));
         media.set(None);
         let catalog = tempfile::tempdir().unwrap();
         let path = catalog.path().join("catalog.json");

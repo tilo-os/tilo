@@ -1020,17 +1020,11 @@ impl InstallerPreview {
                         Some(Destination::Computer | Destination::Another)
                     ) =>
             {
-                if self.journey.destination == Some(Destination::Another) && !self.target.ready() {
-                    return Err("installer-preview-target-incomplete");
-                }
-                if self.journey.destination == Some(Destination::Another)
-                    && self.target.architecture() != target::host_architecture()
-                {
-                    match self.target.payload_available(self.journey.plan.delivery) {
-                        Ok(true) => {}
-                        Ok(false) => return Err("installer-preview-target-payload-missing"),
-                        Err(error) => return Err(error),
+                if self.journey.destination == Some(Destination::Another) {
+                    if !self.target.ready() {
+                        return Err("installer-preview-target-incomplete");
                     }
+                    self.target.check_payload(self.journey.plan.delivery)?;
                 }
                 if self.journey.destination == Some(Destination::Another)
                     && self.journey.plan.delivery != machine::Delivery::Usb
@@ -1178,7 +1172,7 @@ impl InstallerPreview {
             .map_err(|_| "installer-preview-storage-unavailable")?;
         media.set(Some(
             if self.journey.destination == Some(Destination::Another) {
-                MediaDestination::Target(self.target.architecture().to_owned())
+                self.target.media_destination()
             } else {
                 MediaDestination::Host
             },
