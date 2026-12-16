@@ -74,6 +74,64 @@ view draft_form(f: Form) {
     }
 }
 
+#[test]
+fn a_queued_tick_expires_with_its_timer() {
+    use crate::common::{StaticPlatform, open_live_window};
+    use crate::window_reads::{sent, tell};
+
+    const FORM: &str = r#"app t.form "Form"
+type Form {
+    title: Text
+}
+root Form
+default view draft_form for Form
+view draft_form(f: Form) {
+    state drafting: Bool = true
+    if drafting {
+        ui.Timer(after: 0.15) {
+            on tick: set(drafting, false)
+        }
+    }
+    ui.Text("Address")
+}
+"#;
+    let (mut instance, mut window) = open_live_window("t.form", StaticPlatform::single(FORM, ""));
+    sent(&mut window);
+    let tree = instance.root_tree().unwrap();
+    let timer = tree.of_kind("ui.Timer")[0].key.clone();
+    let label = tree.of_kind("ui.Text")[0].key.clone();
+    let mut tick = |key: &str| {
+        tell(
+            &mut instance,
+            &mut window,
+            ToApp::Fire {
+                level: Level::Root,
+                key: key.to_owned(),
+                event: "tick".to_owned(),
+                value: None,
+                gesture: None,
+            },
+        );
+        let errors = sent(&mut window).iter().any(|message| {
+            matches!(
+                message,
+                ToUi::Notice {
+                    kind: ui::NoticeKind::Error,
+                    ..
+                }
+            )
+        });
+        assert!(instance.root_tree().unwrap().of_kind("ui.Timer").is_empty());
+        errors
+    };
+    assert!(!tick(&timer), "a live timer fires");
+    assert!(!tick(&timer), "a late tick is cancelled");
+    assert!(
+        tick(&label),
+        "a live node with no such action still reports an error"
+    );
+}
+
 /// A window can send input both while the app waits for its page and immediately after
 /// answering it. The latter batch is still on the transport when the action resumes.
 #[derive(Default)]

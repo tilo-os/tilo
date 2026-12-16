@@ -3160,6 +3160,12 @@ impl Instance {
         let Some(view) = self.view(level) else {
             return Ok(());
         };
+        // A window can queue a deadline before it receives the patch removing
+        // the timer (for example, submitting an address ends its debounce).
+        // Acknowledge that tick, but still report failures on live controls.
+        if name == "tick" && view.borrow().find(key).is_none() {
+            return Ok(());
+        }
         let value = value.and_then(wire::runtime_value);
         // What a drag from another view carried reaches this view by its published address and
         // nothing more (a chip dropped on a composer, a place's handle dropped on the canvas):
