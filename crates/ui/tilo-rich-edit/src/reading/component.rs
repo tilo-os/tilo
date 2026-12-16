@@ -64,6 +64,10 @@ pub struct ReadingProps {
     pub sample: Option<String>,
     /// An optional chapter heading on the same sheet as the sample.
     pub sample_heading: Option<String>,
+    /// Previous sample as [heading, excerpt], revealed under a rightward drag.
+    pub sample_before: Vec<String>,
+    /// Next sample as [heading, excerpt], revealed under a leftward drag.
+    pub sample_after: Vec<String>,
     /// The text's size as a multiple of the reading base (1.0 unless said), between 0.8 and 2.
     pub scale: Option<f64>,
     /// The line spacing as a multiple of the face's own (1.2 unless said).
@@ -80,6 +84,9 @@ pub struct ReadingProps {
     pub mode: Option<String>,
     /// Ordinal of the current section. Moving between sections turns the sheet too.
     pub section: Option<i64>,
+    /// Number of sections, when known. A pull past either end springs back
+    /// without asking the app to navigate beyond the document.
+    pub section_count: Option<i64>,
     /// Extend the paper to the edges of its container, keeping the text inset.
     pub flush: bool,
     /// Space around a column of type: `narrow`, `medium` (the default), or `wide`.
@@ -165,6 +172,8 @@ pub struct Reading {
     language: String,
     mode: ReadingMode,
     section: Option<i64>,
+    section_count: Option<i64>,
+    adjacent: [Adjacent; 2],
     flush: bool,
     margin: Option<String>,
     bookmarked: bool,
@@ -204,6 +213,37 @@ pub struct Reading {
     turn: Option<Turn>,
     cursor: vello::kurbo::Point,
     dirty: bool,
+}
+
+/// Cache only a sample the person has actually dragged into view.
+#[derive(Default)]
+struct Adjacent {
+    words: Vec<String>,
+    laid: std::cell::OnceCell<Box<Laid>>,
+}
+
+fn sample_text(heading: Option<String>, text: String) -> tilo_ui_graph::rich::RichText {
+    use tilo_ui_graph::rich::{Attr, Block, RichText};
+    let mut blocks = Vec::new();
+    if let Some(heading) = heading.filter(|name| !name.trim().is_empty()) {
+        blocks.push(Block {
+            kind: "heading".to_owned(),
+            text: heading,
+            attrs: [("level".to_owned(), Attr::Int(3))].into(),
+            ..Default::default()
+        });
+    }
+    if !text.is_empty() || blocks.is_empty() {
+        blocks.push(Block {
+            kind: "paragraph".to_owned(),
+            text,
+            ..Default::default()
+        });
+    }
+    RichText {
+        blocks,
+        ..Default::default()
+    }
 }
 
 /// A chapter laid out for the current text and typography.
@@ -381,11 +421,22 @@ impl Reading {
         self.end_preview();
         // A resize moves the lines under a drag. Its source character
         // offsets stay valid until set_props receives different text.
-        let blocks = self
-            .text
-            .as_ref()
-            .map(from_rich::blocks_of)
-            .unwrap_or_default();
+        self.laid = Some(self.typeset(self.text.as_ref(), w, h, text));
+        for sheet in &mut self.adjacent {
+            sheet.laid.take();
+        }
+        self.reflow = true;
+        self.dirty = true;
+    }
+
+    fn typeset(
+        &self,
+        source: Option<&tilo_ui_graph::rich::RichText>,
+        w: f32,
+        h: f32,
+        text: &mut TextRenderer,
+    ) -> Laid {
+        let blocks = source.map(from_rich::blocks_of).unwrap_or_default();
         let face = self.face_choice();
         let mut layout = layout_chapter(
             text,
@@ -429,7 +480,7 @@ impl Reading {
         // through a long chapter can report a different line on every frame.
         let mut starts = Vec::with_capacity(blocks.len() + 1);
         let mut length = 0;
-        if let Some(text) = &self.text {
+        if let Some(text) = source {
             for block in &text.blocks {
                 length += usize::from(!starts.is_empty());
                 starts.push(length);
@@ -437,15 +488,13 @@ impl Reading {
             }
         }
         starts.push(length);
-        self.reflow = true;
-        self.laid = Some(Laid {
+        Laid {
             starts,
             frontispiece,
             width: w,
             height: h,
             layout,
-        });
-        self.dirty = true;
+        }
     }
 
     /// Resolve navigation only against the final column. A layout probe may
@@ -626,6 +675,17 @@ impl Reading {
         }
     }
 
+    fn can_cross(&self, forward: bool) -> bool {
+        if self.boundary.is_none() {
+            return false;
+        }
+        match (self.section, self.section_count) {
+            (Some(section), Some(count)) if forward => section.saturating_add(1) < count,
+            (Some(section), Some(_)) => section > 0,
+            _ => true,
+        }
+    }
+
     fn advance(&mut self, distance: f64) -> bool {
         let forward = distance > 0.0;
         if self.mode == ReadingMode::Continuous {
@@ -651,7 +711,7 @@ impl Reading {
             });
             return true;
         }
-        if self.boundary.is_none() {
+        if !self.can_cross(forward) {
             return false;
         }
         self.boundary
@@ -1172,6 +1232,8 @@ impl Described for Reading {
             active_match: None,
             pages: Event::None,
             section: None,
+            section_count: None,
+            adjacent: Default::default(),
             flush: false,
             margin: None,
             bookmarked: false,
@@ -1215,28 +1277,20 @@ impl Described for Reading {
             return false;
         }
         let props = if let Some(text) = props.sample {
-            use tilo_ui_graph::rich::{Attr, Block, RichText};
-            let mut blocks = Vec::new();
-            if let Some(heading) = props.sample_heading.filter(|name| !name.trim().is_empty()) {
-                blocks.push(Block {
-                    kind: "heading".to_owned(),
-                    text: heading,
-                    attrs: [("level".to_owned(), Attr::Int(3))].into(),
-                    ..Default::default()
-                });
-            }
-            if !text.is_empty() || blocks.is_empty() {
-                blocks.push(Block {
-                    kind: "paragraph".to_owned(),
-                    text,
-                    ..Default::default()
-                });
+            for (sheet, words) in self
+                .adjacent
+                .iter_mut()
+                .zip([props.sample_before, props.sample_after])
+            {
+                if sheet.words != words {
+                    sheet.words = words;
+                    sheet.laid.take();
+                    self.dirty = true;
+                }
             }
             ReadingProps {
-                value: Some(RichText {
-                    blocks,
-                    ..Default::default()
-                }),
+                value: Some(sample_text(props.sample_heading, text)),
+                section_count: props.section_count,
                 section: props.section,
                 boundary: props.boundary,
                 scale: props.scale,
@@ -1256,6 +1310,8 @@ impl Described for Reading {
         let ReadingProps {
             sample: _,
             sample_heading: _,
+            sample_before: _,
+            sample_after: _,
             value,
             scale,
             spacing,
@@ -1277,6 +1333,7 @@ impl Described for Reading {
             pages,
             turned,
             section,
+            section_count,
             flush,
             margin,
             bookmarked,
@@ -1416,6 +1473,7 @@ impl Described for Reading {
         let place = place.unwrap_or(0.0).clamp(0.0, 1.0);
         let changed = self.section.zip(section).filter(|(old, new)| old != new);
         self.section = section;
+        self.section_count = section_count;
         if self.text.is_none() {
             if let [block, character, ..] = resume.as_slice() {
                 self.anchor = usize::try_from(*block)

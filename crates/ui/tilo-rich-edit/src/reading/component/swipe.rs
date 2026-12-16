@@ -39,6 +39,10 @@ impl Reading {
             self.cancel_gesture();
         }
         if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            if self.sample && matches!(self.gesture, Gesture::Vertical(_)) {
+                self.gesture = Gesture::Idle;
+                return false;
+            }
             let gesture = std::mem::take(&mut self.gesture);
             if let Gesture::Across(distance) = gesture {
                 self.release_swipe(distance, phase == TouchPhase::Ended);
@@ -52,8 +56,13 @@ impl Reading {
         let (dx, dy) = (-position.x / scale, -position.y / scale);
         // A preview lives inside a scrolling sheet. Leave vertical input to
         // the sheet, even when the preview has more text than it can show.
-        if self.sample && !matches!(self.gesture, Gesture::Across(_)) && dy.abs() >= dx.abs() {
-            self.cancel_gesture();
+        if self.sample
+            && (matches!(self.gesture, Gesture::Vertical(_))
+                || (!matches!(self.gesture, Gesture::Across(_)) && dy.abs() >= dx.abs()))
+        {
+            if dy != 0.0 {
+                self.gesture = Gesture::Vertical(dy);
+            }
             return false;
         }
         if self.mode == ReadingMode::Continuous {
@@ -111,13 +120,37 @@ impl Reading {
         }
     }
 
+    fn adjacent_index(&self, distance: f64) -> Option<usize> {
+        let forward = distance > 0.0;
+        let index = usize::from(forward);
+        (self.sample && self.can_cross(forward) && self.adjacent[index].words.len() == 2)
+            .then_some(index)
+    }
+
+    /// The sample beneath a drag has no input or accessibility presence.
+    /// On release its section replaces the current sample through the app.
+    fn adjacent_spread<'a>(
+        &'a self,
+        offset: f64,
+        text: &mut TextRenderer,
+        current: Spread<'a>,
+    ) -> Option<Spread<'a>> {
+        let index = self.adjacent_index(offset)?;
+        let sheet = &self.adjacent[index];
+        let laid = sheet.laid.get_or_init(|| {
+            let rich = super::sample_text(Some(sheet.words[0].clone()), sheet.words[1].clone());
+            Box::new(self.typeset(Some(&rich), current.laid.width, current.laid.height, text))
+        });
+        Some(Spread {
+            laid,
+            start: 0,
+            ..current
+        })
+    }
+
     fn offset_for(&self, distance: f64) -> f64 {
         let fraction = distance / self.rect.width().max(1.0);
-        if self.sample {
-            // The adjacent section arrives on release. Keep the excerpt
-            // under the finger with increasing resistance past a short pull.
-            0.32 * (fraction / 0.32).tanh()
-        } else if self.neighbour(distance).is_some() {
+        if self.neighbour(distance).is_some() || self.adjacent_index(distance).is_some() {
             fraction.clamp(-1.0, 1.0)
         } else {
             // The next chapter has not arrived yet. Resist the pull at the
@@ -170,6 +203,7 @@ impl Reading {
             Some(turn) if turn.previous.is_some() || turn.from_page != current.start => {
                 Some(turn.leaving(current))
             }
+            _ if self.sample => self.adjacent_spread(offset, text, current),
             _ => self.neighbour(offset).map(|page| Spread {
                 start: self.spread_start(page),
                 ..current

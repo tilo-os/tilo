@@ -7239,6 +7239,20 @@
           }
         },
         {
+          "name": "sample_before",
+          "doc": "Previous sample as [heading, excerpt], revealed under a rightward drag.",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
+          "name": "sample_after",
+          "doc": "Next sample as [heading, excerpt], revealed under a leftward drag.",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
           "name": "scale",
           "doc": "The text's size as a multiple of the reading base (1.0 unless said), between 0.8 and 2.",
           "type": {
@@ -7281,6 +7295,13 @@
         {
           "name": "section",
           "doc": "Ordinal of the current section. Moving between sections turns the sheet too.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "section_count",
+          "doc": "Number of sections, when known. A pull past either end springs back without asking the app to navigate beyond the document.",
           "type": {
             "option": "int"
           }

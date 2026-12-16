@@ -349,7 +349,10 @@ fn preview_swipes_browse_sections_without_leaking_into_the_live_reader() {
     let preview = |section| ReadingProps {
         sample: Some(long_text()),
         sample_heading: Some(format!("Chapter {section}")),
+        sample_after: vec![format!("Chapter {}", section + 1), long_text()],
+        sample_before: vec![format!("Chapter {}", section - 1), long_text()],
         section: Some(section),
+        section_count: Some(4),
         boundary: Event::View(Intent::new(&queue, "r", "boundary")),
         showing: Event::View(Intent::new(&queue, "r", "showing")),
         ..ReadingProps::default()
@@ -360,7 +363,10 @@ fn preview_swipes_browse_sections_without_leaking_into_the_live_reader() {
     for phase in [Cancelled, Ended] {
         finger(&mut book, &mut hand, Started, Point::new(240.0, 70.0));
         finger(&mut book, &mut hand, Moved, Point::new(100.0, 75.0));
-        assert!(book.slide_offset(0.0).unwrap() > 0.1);
+        lay_out(&mut book, 320.0, 171.0).unwrap();
+        assert_eq!(book.slide_offset(0.0), Some(140.0 / 320.0));
+        let spoken = book.accessibility().unwrap().name.unwrap();
+        assert!(spoken.contains("Chapter 2") && !spoken.contains("Chapter 3"));
         assert!(queue.take().is_empty());
         finger(&mut book, &mut hand, phase, Point::new(100.0, 75.0));
     }
@@ -378,6 +384,12 @@ fn preview_swipes_browse_sections_without_leaking_into_the_live_reader() {
             .unwrap()
             .contains("Chapter 3")
     );
+    // No fourth index. The page resists and releasing cannot request it.
+    finger(&mut book, &mut hand, Started, Point::new(240.0, 70.0));
+    finger(&mut book, &mut hand, Moved, Point::new(100.0, 70.0));
+    assert!(book.slide_offset(0.0).unwrap().abs() < 0.06);
+    finger(&mut book, &mut hand, Ended, Point::new(100.0, 70.0));
+    assert!(queue.take().is_empty());
     dispatch(&mut book, &cursor_moved(40.0, 70.0));
     assert!(!dispatch(&mut book, &mouse_wheel(0.0, -1.0)));
     dispatch(&mut book, &mouse_press());
@@ -389,4 +401,82 @@ fn preview_swipes_browse_sections_without_leaking_into_the_live_reader() {
     dispatch(&mut book, &cursor_moved(190.0, 70.0));
     dispatch(&mut book, &mouse_release());
     assert_eq!(queue.take()[0].value, Some(Value::Int(-1)));
+}
+
+#[test]
+fn scrolling_the_sheet_does_not_turn_into_a_chapter_swipe() {
+    use winit::event::MouseScrollDelta;
+    let queue = tilo_ui_base::Intents::default();
+    let mut book = Reading::from_props(
+        "excerpt",
+        ReadingProps {
+            sample: Some("the current page".into()),
+            boundary: Event::View(Intent::new(&queue, "r", "boundary")),
+            ..ReadingProps::default()
+        },
+    );
+    lay_out(&mut book, 320.0, 171.0).unwrap();
+    dispatch(&mut book, &cursor_moved(160.0, 80.0));
+    for (phase, dx, dy) in [
+        (TouchPhase::Started, 0.0, -18.0),
+        (TouchPhase::Moved, -120.0, -5.0),
+        (TouchPhase::Ended, 0.0, 0.0),
+    ] {
+        let delta = MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(dx, dy));
+        let event = WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta,
+            phase,
+        };
+        assert!(!dispatch(&mut book, &event));
+    }
+    assert!(queue.take().is_empty());
+    assert!(!book.needs_animation_frame());
+}
+
+#[test]
+fn the_two_chapter_samples_match_across_the_release_frame() {
+    use TouchPhase::{Ended, Moved, Started};
+    let queue = tilo_ui_base::Intents::default();
+    let first = vec![
+        "The pier".to_owned(),
+        "The ferry arrived before dawn.".to_owned(),
+    ];
+    let last = vec![
+        "Snow".to_owned(),
+        "Snow fell on the quiet water.".to_owned(),
+    ];
+    let sample = |section| {
+        let words = if section == 0 { &first } else { &last };
+        ReadingProps {
+            sample: Some(words[1].clone()),
+            sample_heading: Some(words[0].clone()),
+            sample_before: first.clone(),
+            sample_after: last.clone(),
+            section: Some(section),
+            section_count: Some(2),
+            paper: Some("#f5ead6".into()),
+            boundary: Event::View(Intent::new(&queue, "r", "boundary")),
+            ..ReadingProps::default()
+        }
+    };
+    let mut book = Reading::from_props("excerpt", sample(0));
+    let mut hand = TouchPointerEmulator::default();
+    let mut render = page_renderer();
+    lay_out(&mut book, 480.0, 171.0).unwrap();
+    for (from, to, destination) in [(380.0, 140.0, 1), (100.0, 340.0, 0)] {
+        let _frame = tilo_ui_base::motion::pin_frame();
+        finger(&mut book, &mut hand, Started, Point::new(from, 80.0));
+        finger(&mut book, &mut hand, Moved, Point::new(to, 80.0));
+        let dragged = render(&mut book);
+        assert!(queue.take().is_empty());
+        finger(&mut book, &mut hand, Ended, Point::new(to, 80.0));
+        assert_eq!(queue.take().len(), 1);
+        book.set_props(sample(destination));
+        lay_out(&mut book, 480.0, 171.0).unwrap();
+        assert!(
+            dragged == render(&mut book),
+            "no jump into section {destination}"
+        );
+    }
 }
