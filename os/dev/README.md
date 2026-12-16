@@ -247,10 +247,11 @@ image it booted from to the target disk, so installation works offline.
 
 For changes to screen detection, run the installer scripts against simulated
 guest frames first. This checks when the test can type a secret, how it handles
-a failed view, and which screen it expects after reboot. It needs no OS image.
+a failed view, and which screen it expects after reboot. It needs no OS image,
+Rust build or KVM worker.
 
 ```sh
-t exec -- bash -c 'python3 -I os/tests/installer_cycle_graphics.py && bash os/tests/vm_release_check_invariants.sh'
+t test medium/screens
 ```
 
 For a desktop issue, start with a headless session. It reuses the session

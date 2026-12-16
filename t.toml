@@ -6992,6 +6992,16 @@ cache = false
 timeout_secs = 5400
 default = false
 
+# Replay the screen and input paths without waiting for a Cargo build or a KVM
+# slot. The security and OS suites still run these tests in their full context.
+[[check]]
+name = "medium/screens"
+run = "python3 -I os/tests/installer_cycle_graphics.py && bash os/tests/vm_release_check_invariants.sh"
+image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
+requires = ["arch=x86_64"]
+default = false
+on = ["dispatch"]
+
 # Validate the actual worker, profile overlay and cached native inputs without an OS build.
 [[check]]
 name = "medium/preflight-{arch}"
