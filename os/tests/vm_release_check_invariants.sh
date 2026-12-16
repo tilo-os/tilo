@@ -139,7 +139,11 @@ mkdir "$tmp/bin"
   run="$tmp/guest"; out="$tmp/evidence"; vm=guest
   mkdir "$run" "$out"
   sleep() { :; }
-  tesseract() { cat "$1"; }
+  # Only the contrast pass sees the highlighted row.
+  convert() { cat "$1"; }
+  tesseract() {
+    if [[ $1 == stdin ]]; then cat; else grep -v Network "$1"; fi
+  }
   die() { echo "$*" >&2; exit 1; }
   session_failure() { echo "stopped at $1" >&2; }
   guest() {

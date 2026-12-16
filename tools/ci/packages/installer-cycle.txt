@@ -6,3 +6,4 @@
 tesseract
 tesseract-langpack-eng
 ntfs-3g
+ImageMagick

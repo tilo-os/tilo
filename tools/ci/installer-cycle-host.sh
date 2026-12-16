@@ -7,7 +7,7 @@ export TILO_PROFILE_ENCODER=/target/installer-cycle-tools/tilo-imager-profile
 [[ -f $TILO_PROFILE_ENCODER && ! -L $TILO_PROFILE_ENCODER && -x $TILO_PROFILE_ENCODER ]]
 TILO_PROFILE_ENCODER_SHA256=$(sha256sum "$TILO_PROFILE_ENCODER" | awk '{print $1}')
 export TILO_PROFILE_ENCODER_SHA256
-for tool in qemu-img qemu-io "qemu-system-$(uname -m)" tesseract sfdisk mkfs.ntfs ntfscp; do
+for tool in qemu-img qemu-io "qemu-system-$(uname -m)" tesseract convert sfdisk mkfs.ntfs ntfscp; do
   command -v "$tool" >/dev/null || { echo "installer host lacks $tool" >&2; exit 1; }
 done
 tesseract --list-langs | grep -Fx eng >/dev/null

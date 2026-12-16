@@ -11,6 +11,16 @@ shot_ocr() {
   [ -s "$image" ] || return 1
   local text
   text="$(tesseract "$image" stdout 2>/dev/null)" || return 1
+  # Tesseract sometimes drops light text on a selected row in a dark
+  # window. Read the same frame with reversed contrast for app checks.
+  # Keep each reading separate so a match cannot span the two passes.
+  if [[ ${2:-} == stop-at-view-error ]] && ! grep -Eqi "$3" <<< "${text//$'\n'/ }" &&
+    command -v convert >/dev/null; then
+    local contrast
+    contrast="$(convert "$image" -colorspace gray -negate png:- |
+      tesseract stdin stdout --psm 11 2>/dev/null)" || return 1
+    text+=$'\n---\n'"$contrast"
+  fi
   printf '%s' "$text" > "$text_file" || return 1
   printf '%s\n' "$image"
 }
@@ -44,7 +54,7 @@ wait_screen() {
   local unlock="${5:-}" sent=0 port="" last_port=""
   local saved="$1" pattern="$2" attempts="${3:-60}" delay="${4:-5}" image i
   for i in $(seq 1 "$attempts"); do
-    if image="$(shot_ocr observe 2>"$out/$saved-shot.txt")"; then
+    if image="$(shot_ocr observe "${6:-}" "$pattern" 2>"$out/$saved-shot.txt")"; then
       # A key prompt must never expose a vault payload. Keep no frame
       # or transcript if an older image shows the raw fields again.
       if grep -Eqi '(salt|plain|sealed)[[:space:]]+[[:xdigit:]]{16,}' "$out/observe.txt"; then
