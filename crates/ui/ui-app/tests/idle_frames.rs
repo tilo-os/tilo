@@ -252,3 +252,60 @@ fn a_page_rail_waiting_on_a_picture_draws_no_frame() {
     assert!(clock.second(&mut window) > 0, "the page's picture is drawn");
     assert_eq!(clock.second(&mut window), 0, "and then it rests");
 }
+
+/// A picture asked for while the store's queue is full is turned away, not lost: the next answer
+/// frees room and wakes the window, which asks again and shows the picture once it comes.
+#[test]
+fn a_picture_turned_away_by_a_full_queue_is_asked_for_again() {
+    let mut clock = Clock::new();
+    let (store, mut source) = tilo_ui_base::ImageStore::host_driven();
+    // Other pictures fill the queue before the viewer asks.
+    for other in 0..64 {
+        assert!(
+            store
+                .get(&format!("https://pictures.example/{other}.png"))
+                .is_none()
+        );
+    }
+    let viewer = tilo_ui_media_widgets::ZoomableImage::of(
+        tilo_ui_app::pictures::Pictures::new(store),
+        tilo_ui_app::widget::PictureSource {
+            src: "https://pictures.example/tile.png".into(),
+        },
+    );
+    let mut window = clock
+        .run(|| Driver::for_root(tilo_ui_app::State::new(), viewer, (480, 360), Theme::dark()));
+    clock.second(&mut window);
+    assert_eq!(
+        clock.second(&mut window),
+        0,
+        "turned away, the viewer rests"
+    );
+
+    // One of the others is answered: the window wakes and asks for its picture again.
+    let png = tilo_ui_app::png::encode_rgba8(4, 4, &[255; 4].repeat(16)).expect("a picture");
+    let others = source.take_requests();
+    assert!(
+        !others.iter().any(|url| url.ends_with("tile.png")),
+        "the viewer's request was turned away: {others:?}"
+    );
+    source.complete(&others[0], Some(&png));
+    clock.second(&mut window);
+    let asked = source.take_requests();
+    assert!(
+        asked.iter().any(|url| url.ends_with("tile.png")),
+        "the answer wakes the window, which asks again: {asked:?}"
+    );
+    for url in asked {
+        source.complete(&url, Some(&png));
+    }
+    assert!(clock.second(&mut window) > 0, "the picture is drawn");
+    assert!(
+        window
+            .root::<tilo_ui_media_widgets::ZoomableImage>()
+            .viewer()
+            .is_some(),
+        "the picture shows"
+    );
+    assert_eq!(clock.second(&mut window), 0, "and then it rests");
+}

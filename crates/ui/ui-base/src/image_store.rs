@@ -44,16 +44,22 @@ struct CacheState {
     /// The windows that asked for a picture still loading, by its address: its answer wakes each,
     /// so none has to ask for frames until it comes.
     waiting: HashMap<String, Vec<WakeHandle>>,
+    /// The windows whose request was turned away, every slot loading or the queue full: the next
+    /// answer makes room, so it wakes each to ask again.
+    turned_away: Vec<WakeHandle>,
 }
 
 impl CacheState {
     /// The window asking now waits for `url`'s answer.
     fn wait_for(&mut self, url: &str) {
-        let asking = WakeHandle::new();
-        let waiting = self.waiting.entry(url.to_owned()).or_default();
-        if !asking.is_detached() && !waiting.iter().any(|kept| kept.same_open_scope(&asking)) {
-            waiting.push(asking);
-        }
+        keep_asking(self.waiting.entry(url.to_owned()).or_default());
+    }
+}
+
+fn keep_asking(waiting: &mut Vec<WakeHandle>) {
+    let asking = WakeHandle::new();
+    if !asking.is_detached() && !waiting.iter().any(|kept| kept.same_open_scope(&asking)) {
+        waiting.push(asking);
     }
 }
 
@@ -201,7 +207,8 @@ impl Shared {
             cache.slots.remove(url);
         }
         self.pending.sub(1);
-        let waiting = cache.waiting.remove(url).unwrap_or_default();
+        let mut waiting = cache.waiting.remove(url).unwrap_or_default();
+        waiting.append(&mut cache.turned_away);
         drop(cache);
         if authorized {
             self.wake.wake();
@@ -650,8 +657,9 @@ impl ImageStore {
             return None;
         }
         if slots.slots.len() >= IMAGE_CACHE_ENTRY_LIMIT && !evict_one_settled(&mut slots) {
-            // Every slot is still loading. Avoid an unbounded work queue; a
-            // later frame can retry after one of those requests settles.
+            // Every slot is still loading. Avoid an unbounded work queue: the
+            // next answer wakes the asking window to retry.
+            keep_asking(&mut slots.turned_away);
             return None;
         }
         let request = Arc::new(RequestIdentity::default());
@@ -666,8 +674,9 @@ impl ImageStore {
         self.shared.pending.add(1);
         drop(slots);
         // Never block the UI thread behind image I/O. A full queue removes the
-        // provisional Loading slot so a later frame can retry; a loader that
-        // is gone will never answer, so the request settles as failed.
+        // provisional Loading slot, and the next answer wakes the window to
+        // retry; a loader that is gone will never answer, so the request
+        // settles as failed.
         match self.tx.try_send(url.to_string()) {
             Ok(()) => {
                 if let Some(native) = &self.native {
@@ -680,6 +689,8 @@ impl ImageStore {
                     matches!(&entry.slot, Slot::Loading(current) if Arc::ptr_eq(current, &request))
                 }) {
                     cache.slots.remove(url);
+                    cache.waiting.remove(url);
+                    keep_asking(&mut cache.turned_away);
                     self.shared.pending.sub(1);
                 }
             }
