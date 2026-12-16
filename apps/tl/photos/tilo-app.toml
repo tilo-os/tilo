@@ -4,6 +4,7 @@
 
 [accessibility.atspi_acceptance]
 root = "Photos"
-required = ["Library", "Favorites"]
+# Library and Favorites also name commands in the detail pane. Folders identifies the sidebar.
+required = ["Library", "Favorites", "Folders"]
 action = "Favorites"
 after_action = ["No favorites yet"]
