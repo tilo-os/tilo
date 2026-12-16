@@ -3,7 +3,7 @@
 //!
 //! A person who watches a folder picks it in the system's chooser, as every app reaches a
 //! folder: the library keeps the reference the chooser answered, its EPUBs become books, and a
-//! folder no chooser answered is neither read nor watched. A person who presses *Add a book*
+//! folder no chooser answered is neither read nor watched. A person who presses *Add books*
 //! picks the book itself in the chooser, on the connection the session opened for the app, and
 //! the EPUB they answer is the one the library takes: its type is the book's own, and one they
 //! dismiss runs nothing.
@@ -214,7 +214,7 @@ impl Session {
         self.window.a11y_action(node, &ui::a11y::Action::Activate);
     }
 
-    /// Press the Settings segment, then the control that asks the person for a folder to watch.
+    /// Open Settings, then the control that asks the person for a folder to watch.
     fn watch_a_folder(&mut self) {
         self.settle();
         self.press_anywhere("Settings");
@@ -403,7 +403,7 @@ fn a_watched_folder_chosen_in_the_chooser_gives_its_books_to_the_shelf() {
 
     // The watch is the person's: the book shows on the shelf, one column wide.
     session.settle();
-    session.press_anywhere("Shelf");
+    session.press_anywhere("Back");
     session.settle();
     let inspection = session.window.harness().inspection();
     let rect = card(&inspection.root, "The Tide Glass")
@@ -535,9 +535,10 @@ impl tilo_dialogs::chooser_service::Person for Servant {
     }
 }
 
-/// What a choice gives the app: the path itself, as a test's app reads it in place. Nothing is
-/// reopened by its reference, which a session keeps in its own table.
-struct Kept;
+/// A multi-file choice returns references. The app reopens each through
+/// the same chooser connection, which only serves the files it granted.
+#[derive(Default)]
+struct Kept(Mutex<Vec<tilo_dialogs::chooser_service::Granted>>);
 
 impl tilo_dialogs::chooser_service::Grants for Kept {
     fn grant(
@@ -546,7 +547,7 @@ impl tilo_dialogs::chooser_service::Grants for Kept {
         chosen: &std::path::Path,
         choice: tilo_dialogs::chooser_service::Choice,
     ) -> Result<tilo_dialogs::chooser_service::Granted, String> {
-        Ok(tilo_dialogs::chooser_service::Granted {
+        let grant = tilo_dialogs::chooser_service::Granted {
             reference: chosen.to_path_buf(),
             name: chosen
                 .file_name()
@@ -554,15 +555,22 @@ impl tilo_dialogs::chooser_service::Grants for Kept {
             host: chosen.to_path_buf(),
             choice,
             save_sibling: None,
-        })
+        };
+        self.0.lock().unwrap().push(grant.clone());
+        Ok(grant)
     }
 
     fn document(
         &self,
         _caller: &tilo_dialogs::chooser_service::Caller,
-        _reference: &std::path::Path,
+        reference: &std::path::Path,
     ) -> Option<tilo_dialogs::chooser_service::Granted> {
-        None
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|grant| grant.reference == reference)
+            .cloned()
     }
 }
 
@@ -584,7 +592,7 @@ fn served_chooser(person: &Arc<Servant>) -> Arc<dyn tilo_dialogs::FilePicker> {
     let (person_end, app_end) = std::os::unix::net::UnixStream::pair().expect("a chooser pair");
     let serving = Arc::new(Serving {
         person: Some(Arc::clone(person) as Arc<dyn Person>),
-        grants: Arc::new(Kept),
+        grants: Arc::new(Kept::default()),
         opens: Arc::new(OpensNothing) as Arc<dyn Opens>,
     });
     std::thread::Builder::new()
@@ -613,7 +621,7 @@ fn a_press_that_asks_for_a_file_reaches_the_sessions_chooser_and_uses_what_it_an
     Session::choosing_files_with(&picker);
     let mut session = Session::new(BOOKS, "ada");
 
-    session.press_anywhere("Add a book");
+    session.press_anywhere("Add books");
     session.settle();
 
     let asked = person.asked();
@@ -638,7 +646,7 @@ fn a_press_that_asks_for_a_file_reaches_the_sessions_chooser_and_uses_what_it_an
         inspection.root
     );
     assert!(
-        card(&inspection.root, "Add a book").is_none(),
+        card(&inspection.root, "Add books").is_none(),
         "the shelf gives way to the book it opened: {:#?}",
         inspection.root
     );
@@ -653,7 +661,7 @@ fn a_pressed_file_the_person_cancels_runs_nothing() {
     Session::choosing_files_with(&picker);
     let mut session = Session::new(BOOKS, "ada");
 
-    session.press_anywhere("Add a book");
+    session.press_anywhere("Add books");
     session.settle();
 
     assert_eq!(person.asked().len(), 1, "the person was asked");
