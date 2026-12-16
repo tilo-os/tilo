@@ -2557,6 +2557,17 @@ impl App {
         else {
             return false;
         };
+        // The compact header keeps the app's magnifier when the window has
+        // no room for its own. Give it the same Find target as the wide header.
+        // Explicit scopes and seeded queries still belong to platform search.
+        #[cfg(feature = "native")]
+        if request == crate::widget::search_request::SearchRequest::this_app()
+            && self.root_widget.modal_capture().is_none()
+            && self.offers_search(crate::window_toolbar::SearchOpening::Find)
+        {
+            crate::window_toolbar::open_search(crate::window_toolbar::SearchOpening::Find);
+            return true;
+        }
         self.open_search(request);
         true
     }

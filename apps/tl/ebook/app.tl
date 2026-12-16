@@ -3639,7 +3639,7 @@ view book_page(b: Book) {
         actions: {
             // Search inside this book: the same search, narrowed to the chapters it holds, so
             // a passage found opens here at it.
-            ui.SearchButton(item: b, label: b.title)
+            ui.SearchButton()
             ui.Button(
                 "Annotations",
                 icon: .highlighter,
@@ -4607,7 +4607,7 @@ view chapter_page(c: Chapter) {
                 .then(set(reveal, target.take(2)))
         }
         actions: {
-            ui.SearchButton(item: c, label: c.title)
+            ui.SearchButton()
         }
         content: {
             stack(fill, gap: .none, padding: .none) {
