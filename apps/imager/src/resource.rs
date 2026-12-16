@@ -723,7 +723,7 @@ mod tests {
             ));
             app.effect(&ImagerEffect::ChooseImage).unwrap();
             app.settle();
-            assert_eq!(recorder.pick_requests()[0].title(), "Choose a disk image");
+            assert_eq!(recorder.pick_requests()[0].title(), "Use an image file");
             assert_eq!(
                 app.state().source.map(|source| source.name),
                 Some("plain.iso".to_owned())

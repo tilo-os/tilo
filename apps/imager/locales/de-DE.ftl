@@ -2,6 +2,7 @@ imager-review-setup-hostname = Mit dem Hostnamen { $hostname } geschrieben, dann
 
 # The write review's rows, and the window's own status and result copy.
 imager-review-image = Abbild
+imager-review-target = Für
 imager-review-image-size = Abbildgröße
 imager-review-drive = Laufwerk
 imager-review-device = Gerät
@@ -863,10 +864,12 @@ imager-write-done = { $name } ist geschrieben und geprüft.
 imager-install-done = { $name } ist installiert und geprüft.
 imager-write-failed = { $name } konnte nicht geschrieben werden. Schließe das Laufwerk wieder an und prüfe dann erneut.
 imager-install-failed = { $name } konnte nicht installiert werden. Schließe das Laufwerk wieder an und prüfe dann erneut.
-imager-drop-title = Datenträgerabbild auswählen
+imager-drop-title = Abbilddatei verwenden
 imager-drop-message = ISO-, IMG- oder RAW-Datei hier ablegen
 imager-empty-drives = USB-Laufwerk oder SD-Karte einlegen
-imager-no-releases = Auf diesem Computer sind keine Tilo-Versionen gespeichert.
+imager-usb-target = Wähle den Prozessor oder das Modell des Computers, der vom USB-Laufwerk starten soll.
+imager-usb-target-mac = Wähle ein Abbild für den Computer, der vom USB-Laufwerk starten soll. Generische ARM64-Abbilder starten nicht auf Macs mit Apple-Chip.
+imager-no-releases = Kein passendes Tilo-Abbild verfügbar. Du kannst stattdessen eine Abbilddatei auswählen.
 imager-plain-body = Einrichtungsoptionen gibt es nur für Tilo-Abbilder. Dieses Abbild wird unverändert geschrieben.
 imager-setup-internal-download-title = Vollständiger Tilo-Download
 imager-download-title-downloading = Tilo wird heruntergeladen
@@ -1087,8 +1090,8 @@ imager-bring-needs-installer = Ordner kommen nur auf einem Installer-Laufwerk mi
 imager-bring-no-person = Dieser Computer nennt keinen Benutzerordner, aus dem die Ordner kommen.
 
 ## Where a release runs, and the filesystem it installs
-imager-release-target-arm64 = Generisch ARM64
-imager-release-target-x86-64 = Generisch x86-64
+imager-release-target-arm64 = ARM64
+imager-release-target-x86-64 = Intel oder AMD (x86-64)
 imager-release-target-media = Generisches Medium
 imager-release-target-profile = Nur { $profile }
 imager-filesystem-btrfs = Btrfs

@@ -681,7 +681,7 @@ fn assert_writer_open(app: &mut TestHost) {
             "Source".to_owned(),
             "Choose an image".to_owned(),
             "Tilo releases".to_owned(),
-            "No Tilo releases are stored on this computer.".to_owned(),
+            t("imager-no-releases"),
             "Continue".to_owned(),
         ],
     );

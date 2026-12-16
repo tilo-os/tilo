@@ -137,7 +137,7 @@ impl ImagerApp {
             source_file: None,
             recent: Vec::default(),
             targets: Vec::new(),
-            media_destination: crate::release::MediaDestination::Host,
+            media_destination: crate::release::MediaDestination::Unspecified,
             releases: Vec::new(),
             selected: None,
             action: Action::Flash,
@@ -823,19 +823,7 @@ impl ImagerApp {
     }
 
     fn source_body(&self) -> Column {
-        let sink = Rc::clone(&self.commands);
-        let mut body =
-            layout::body(&crate::setup::strings::t("imager-page-choose-image")).push(Box::new(
-                DropZone::new("imager.drop", crate::setup::strings::t("imager-drop-title"))
-                    .message(crate::setup::strings::t("imager-drop-message"))
-                    .icon(Icon::Download)
-                    .with_action(self.button("imager.browse", "imager-browse", Command::PickFile))
-                    .on_files(move |files| {
-                        if let Some(file) = files.into_iter().next() {
-                            sink.borrow_mut().push(Command::Dropped(file));
-                        }
-                    }),
-            ));
+        let mut body = layout::body(&CATALOG.t("imager-page-choose-image"));
         if let Some(source) = &self.source
             && !self.source_listed(source)
         {
@@ -852,19 +840,45 @@ impl ImagerApp {
                 )],
             )));
         }
+        let mixed = self
+            .releases()
+            .windows(2)
+            .any(|pair| pair[0].architecture != pair[1].architecture);
+        if self.media_destination == crate::release::MediaDestination::Unspecified
+            && !self.releases().is_empty()
+        {
+            let hint = if cfg!(target_os = "macos") {
+                "imager-usb-target-mac"
+            } else {
+                "imager-usb-target"
+            };
+            body = body.push(Box::new(Text::new(&CATALOG.t(hint))));
+        }
         let releases: Vec<Box<dyn Widget>> = if self.releases().is_empty() {
             vec![Box::new(
                 Text::new(&crate::setup::strings::t("imager-no-releases")).dimmed(),
             )]
         } else {
             (0..self.releases().len())
-                .filter_map(|index| self.release_row(index))
+                .filter_map(|index| self.release_row(index, mixed))
                 .collect()
         };
         body = body.push(Box::new(Section::titled(
             CATALOG.t("imager-section-releases"),
             releases,
         )));
+        let sink = Rc::clone(&self.commands);
+        body = body.push(Box::new(
+            DropZone::new("imager.drop", crate::setup::strings::t("imager-drop-title"))
+                .message(crate::setup::strings::t("imager-drop-message"))
+                .icon(Icon::Download)
+                .with_action(self.button("imager.browse", "imager-browse", Command::PickFile))
+                .on_files(move |files| {
+                    if let Some(file) = files.into_iter().next() {
+                        sink.borrow_mut().push(Command::Dropped(file));
+                    }
+                }),
+        ));
         let recent = self.shown_recent();
         if !recent.is_empty() {
             let rows = recent
@@ -892,8 +906,15 @@ impl ImagerApp {
         body
     }
 
-    fn release_row(&self, index: usize) -> Option<Box<dyn Widget>> {
+    fn release_row(&self, index: usize, mixed: bool) -> Option<Box<dyn Widget>> {
         let release = self.releases().get(index)?;
+        // Different media can share a version. Keep the distinguishing target
+        // in the accessible row name even when progress replaces the subtitle.
+        let (title, detail) = if mixed {
+            (target_name(release), release.display_name())
+        } else {
+            (release.display_name(), target_name(release))
+        };
         let downloading = self.downloading_release() == Some(index);
         let secondary = if downloading {
             let progress = self.release_progress();
@@ -923,28 +944,16 @@ impl ImagerApp {
                 ),
                 _ => stage,
             }
-        } else if release.local_path.is_empty() {
-            CATALOG.t_args(
-                "imager-release-channel-downloads-first",
-                &[
-                    (
-                        "target",
-                        tilo_ui_base::i18n::ArgValue::Text(target_name(release)),
-                    ),
-                    (
-                        "channel",
-                        tilo_ui_base::i18n::ArgValue::Text(release.channel.clone()),
-                    ),
-                ],
-            )
         } else {
+            let message = if release.local_path.is_empty() {
+                "imager-release-channel-downloads-first"
+            } else {
+                "imager-release-channel"
+            };
             CATALOG.t_args(
-                "imager-release-channel",
+                message,
                 &[
-                    (
-                        "target",
-                        tilo_ui_base::i18n::ArgValue::Text(target_name(release)),
-                    ),
+                    ("target", tilo_ui_base::i18n::ArgValue::Text(detail)),
                     (
                         "channel",
                         tilo_ui_base::i18n::ArgValue::Text(release.channel.clone()),
@@ -952,20 +961,17 @@ impl ImagerApp {
                 ],
             )
         };
-        let mut row = ListRow::new(
-            format!("imager.release.{}", release.selection_id()),
-            release.display_name(),
-        )
-        .icon(if release.local_path.is_empty() {
-            Icon::CloudDownload
-        } else {
-            Icon::Disc3
-        })
-        .secondary(secondary)
-        .meta(fmt_size(release.size))
-        .selected(self.release_selected(index))
-        .checked(self.release_selected(index))
-        .with_enabled(self.release_download.is_none() || downloading);
+        let mut row = ListRow::new(format!("imager.release.{}", release.selection_id()), title)
+            .icon(if release.local_path.is_empty() {
+                Icon::CloudDownload
+            } else {
+                Icon::Disc3
+            })
+            .secondary(secondary)
+            .meta(fmt_size(release.size))
+            .selected(self.release_selected(index))
+            .checked(self.release_selected(index))
+            .with_enabled(self.release_download.is_none() || downloading);
         row = if downloading {
             row.on_activate(self.presses(ImagerEffect::CancelDownload))
                 .action(
@@ -1074,6 +1080,9 @@ impl ImagerApp {
                 .map_or_else(|| t("imager-review-none"), |s| s.name.clone()),
         )];
         if let Some(source) = &self.source {
+            if let Some(release) = self.releases().iter().find(|r| r.matches_source(source)) {
+                rows.push((t("imager-review-target"), target_name(release)));
+            }
             rows.push((t("imager-review-image-size"), fmt_size(source.size)));
         }
         rows.push((

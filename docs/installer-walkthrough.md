@@ -106,7 +106,13 @@ credential is absent; see `apps/imager/packaging/README.md`.
   external physical media, unmounts the selected disk with `diskutil`, writes
   through `/dev/rdiskN`, verifies it, and ejects it.
 
-The application starts with no fabricated releases or drives. Choose a local
+In **Tilo releases**, choose the image for the computer that will boot the
+USB drive. For example, use the ARM64 build of Imager on an Apple silicon
+Mac to write an x86-64 image for a supported Intel or AMD PC. Check **Made
+for** before confirming the write. A model-specific image is only for that
+model. Check the tested hardware list even when the processor matches.
+
+If you already have an image, choose a local
 `.iso`, `.img`, or `.raw` file using the operating system's own file dialog.
 Local files are always labelled **Local · unverified** and written as-is; a
 Tilo-looking filename or ISO volume label never grants official status or setup

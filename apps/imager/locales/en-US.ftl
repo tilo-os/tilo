@@ -4,6 +4,7 @@ imager-review-setup-hostname = Written with hostname { $hostname }, then verifie
 
 # The write review's rows, and the window's own status and result copy.
 imager-review-image = Image
+imager-review-target = Made for
 imager-review-image-size = Image size
 imager-review-drive = Drive
 imager-review-device = Device
@@ -1144,10 +1145,12 @@ imager-write-done = { $name } is written and verified.
 imager-install-done = { $name } is installed and verified.
 imager-write-failed = Writing { $name } failed. Reconnect the drive, then review and retry.
 imager-install-failed = Installing { $name } failed. Reconnect the drive, then review and retry.
-imager-drop-title = Choose a disk image
+imager-drop-title = Use an image file
 imager-drop-message = Drop an ISO, IMG or RAW file here
 imager-empty-drives = Insert a USB drive or SD card
-imager-no-releases = No Tilo releases are stored on this computer.
+imager-usb-target = Choose the processor or model of the computer that will start from USB.
+imager-usb-target-mac = Choose an image for the computer that will start from USB. Generic ARM64 images do not boot Apple silicon Macs.
+imager-no-releases = No matching Tilo image is available. You can choose an image file instead.
 imager-plain-body = Setup options are only available for Tilo images. This image is written unchanged.
 imager-setup-internal-download-title = Full Tilo download
 imager-download-title-downloading = Downloading Tilo
@@ -1368,8 +1371,8 @@ imager-bring-needs-installer = Folders come along only on an installer drive: ch
 imager-bring-no-person = This computer names no home folder for the folders to come from.
 
 ## Where a release runs, and the filesystem it installs
-imager-release-target-arm64 = Generic ARM64
-imager-release-target-x86-64 = Generic x86-64
+imager-release-target-arm64 = ARM64
+imager-release-target-x86-64 = Intel or AMD (x86-64)
 imager-release-target-media = Generic media
 imager-release-target-profile = { $profile } only
 imager-filesystem-btrfs = Btrfs

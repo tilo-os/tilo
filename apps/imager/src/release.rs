@@ -414,7 +414,7 @@ fn parse_catalog(raw: &str) -> Result<Catalog, String> {
     Ok(catalog)
 }
 
-fn media_releases(catalog: Catalog, arch: &str) -> Vec<TiloRelease> {
+fn media_releases(catalog: Catalog, architectures: &[&str]) -> Vec<TiloRelease> {
     catalog
         .releases
         .into_iter()
@@ -422,19 +422,21 @@ fn media_releases(catalog: Catalog, arch: &str) -> Vec<TiloRelease> {
             let CatalogRelease::Media(release) = entry else {
                 return None;
             };
-            (release.arch == arch).then(|| TiloRelease {
-                name: release.name,
-                version: release.version,
-                size: release.image_size,
-                channel: release.channel,
-                architecture: release.arch,
-                hardware_profile: release.hardware_profile,
-                local_path: String::new(),
-                url: release.url,
-                archive_sha256: release.archive_sha256,
-                archive_size: release.archive_size,
-                image_sha256: release.image_sha256,
-            })
+            architectures
+                .contains(&release.arch.as_str())
+                .then(|| TiloRelease {
+                    name: release.name,
+                    version: release.version,
+                    size: release.image_size,
+                    channel: release.channel,
+                    architecture: release.arch,
+                    hardware_profile: release.hardware_profile,
+                    local_path: String::new(),
+                    url: release.url,
+                    archive_sha256: release.archive_sha256,
+                    archive_size: release.archive_size,
+                    image_sha256: release.image_sha256,
+                })
         })
         .collect()
 }
@@ -486,6 +488,8 @@ fn is_sparc(architecture: &str) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum MediaDestination {
+    /// No target has been chosen yet. Only removable media can cross architectures.
+    Unspecified,
     Host,
     #[cfg(feature = "installation")]
     Target(String),
@@ -498,6 +502,10 @@ impl MediaDestination {
 
     fn select_from(&self, catalog: &str) -> Result<Vec<TiloRelease>, String> {
         match self {
+            Self::Unspecified => Ok(media_releases(
+                parse_catalog(catalog)?,
+                &SUPPORTED_ARCHITECTURES,
+            )),
             Self::Host => releases_for_host(catalog, hardware_report::native_architecture()),
             #[cfg(feature = "installation")]
             Self::Target(architecture) => releases_for_arch(catalog, architecture),
@@ -530,7 +538,7 @@ fn releases_for_arch(catalog_json: &str, architecture: &str) -> Result<Vec<TiloR
         return Err("Unsupported release architecture.".into());
     }
     let catalog = parse_catalog(catalog_json)?;
-    Ok(media_releases(catalog, architecture))
+    Ok(media_releases(catalog, &[architecture]))
 }
 
 pub fn bundled_internal_releases() -> Result<Vec<InternalRelease>, String> {
@@ -903,6 +911,7 @@ mod tests {
                     catalog.replace("\"image_size\":64", "\"image_size\":0"),
                 ] {
                     assert!(releases_for_host(&invalid, Ok(Some("aarch64"))).is_err());
+                    assert!(MediaDestination::Unspecified.select_from(&invalid).is_err());
                 }
             }
         }
@@ -920,6 +929,12 @@ mod tests {
             let x86 = releases_for_arch(&catalog, "x86_64").unwrap();
             assert_eq!(x86.len(), 1);
             assert_eq!(x86[0].architecture, "x86_64");
+
+            let offered = MediaDestination::Unspecified.select_from(&catalog).unwrap();
+            assert_eq!(offered.len(), 2);
+            for target in [&arm[0], &x86[0]] {
+                assert!(offered.iter().any(|item| item.selection_id() == target.selection_id()));
+            }
 
             assert!(bundled_releases_for_arch("aarch64").is_ok());
             assert!(bundled_releases_for_arch("x86_64").is_ok());
@@ -1279,7 +1294,7 @@ mod internal_catalog_tests {
                     json!({"schema":2,"tag":"imager-v1.2.3","releases":[media(), entry]}).to_string();
                 let catalog = parse_catalog(&raw).unwrap();
                 assert_eq!(
-                    media_releases(parse_catalog(&raw).unwrap(), "x86_64").len(),
+                    media_releases(parse_catalog(&raw).unwrap(), &["x86_64"]).len(),
                     1
                 );
                 let release = catalog
@@ -1333,7 +1348,7 @@ mod internal_catalog_tests {
                 );
                 let value = internal(&bytes);
                 assert!(
-                    media_releases(parse_catalog(&catalog(value.clone())).unwrap(), "x86_64")
+                    media_releases(parse_catalog(&catalog(value.clone())).unwrap(), &["x86_64"])
                         .is_empty()
                 );
                 let release = selection(value);
@@ -1373,7 +1388,7 @@ mod internal_catalog_tests {
                 tagged["purpose"] = json!("removable-media");
                 tagged["layout"] = json!("whole-disk-image");
                 assert_eq!(
-                    media_releases(parse_catalog(&catalog(tagged.clone())).unwrap(), "x86_64").len(),
+                    media_releases(parse_catalog(&catalog(tagged.clone())).unwrap(), &["x86_64"]).len(),
                     1
                 );
                 for bad in [Value::Null, json!("unknown"), json!(true)] {

@@ -27,19 +27,7 @@ impl TestHost {
     #[cfg(any(feature = "installation", feature = "destination"))]
     pub(crate) fn launched(arguments: &[&str]) -> Self {
         let has = |flag: &str| arguments.contains(&flag);
-        #[allow(
-            unused_mut,
-            reason = "the image writer alone builds without the other flows"
-        )]
-        let mut flow = Flow::Wizard;
-        #[cfg(feature = "installation")]
-        if has("--setup") || has("--demo") {
-            flow = Flow::Setup;
-        }
-        #[cfg(feature = "destination")]
-        if has("--destination") {
-            flow = Flow::Destination;
-        }
+        let flow = Flow::launched(has);
         let store = Store::in_memory();
         let root = window(
             flow,

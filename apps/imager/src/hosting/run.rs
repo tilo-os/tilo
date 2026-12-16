@@ -43,17 +43,19 @@ impl Flow {
         }
     }
 
-    /// The flow a live launch with `args` opens.
-    pub(crate) fn launched(args: &LaunchArgs) -> Self {
+    /// The live window, shared with the headless launch path.
+    pub(super) fn launched(has: impl Fn(&str) -> bool) -> Self {
         #[cfg(feature = "destination")]
-        if crate::setup::destination::launched() || args.has("--destination") {
+        if crate::setup::destination::launched() || has("--destination") {
             return Self::Destination;
         }
+        // macOS can prepare a USB drive for another computer. Its live
+        // setup has no direct installation or identity handoff backend.
         #[cfg(feature = "installation")]
-        if args.has("--setup") || args.has("--demo") {
+        if has("--demo") || (has("--setup") && !cfg!(target_os = "macos")) {
             return Self::Setup;
         }
-        let _ = args;
+        let _ = has;
         Self::Wizard
     }
 }
@@ -154,7 +156,7 @@ pub(crate) fn run() {
         .map(std::path::Path::new)
         .filter(|path| path.is_absolute());
     live(
-        Flow::launched(&launch),
+        Flow::launched(|flag| launch.has(flag)),
         Opened::Live {
             demo: launch.has("--demo"),
             restore,

@@ -4619,8 +4619,9 @@ printf '[store]\\ndir = "/var/tmp/nextest"\\n' > /var/tmp/nextest-store.toml
 bash tools/test-env.sh cargo nextest run --profile ci --no-fail-fast \\
   --tool-config-file t:/var/tmp/nextest-store.toml \\
   --archive-file /target/vm/imager-tests-x86_64.tar.zst --workspace-remap /src \\
-  -E 'test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/)'
+  -E 'test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/) | test(usb_images_with_the_same_version_keep_the_target_through_review)'
 for theme in light dark; do
+  test -s "/target/imager-journey-screenshots/usb-target-$theme.png"
   test -s "/target/imager-journey-screenshots/installer-journey/installer-migrate-$theme-logical-size-1-1180x820.png"
 done
 """

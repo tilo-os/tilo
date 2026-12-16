@@ -144,7 +144,7 @@ impl InstallerPreview {
                 self.media
                     .as_ref()
                     .ok_or("installer-preview-storage-unavailable")?
-                    .set(Some(MediaDestination::Host));
+                    .set(Some(MediaDestination::Unspecified));
             }
             InstallerPreviewEffect::BackInPreview => return Err("installer-preview-at-start"),
             _ => return Err("installer-preview-wrong-page"),

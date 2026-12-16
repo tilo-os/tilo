@@ -868,6 +868,55 @@ fn official_installable_request_preserves_real_handoff_and_disabled_writer_check
 }
 
 #[test]
+fn usb_images_with_the_same_version_keep_the_target_through_review() {
+    let mut host = TestHost::capture_at(Some("source-empty"), (480, 800));
+    let arm_id = host
+        .with_widget::<ImagerApp, _>(|app| {
+            let mut arm = app.releases[0].clone();
+            arm.architecture = "aarch64".into();
+            arm.image_sha256 = "c".repeat(64);
+            app.releases[1] = arm.clone();
+            app.dirty = true;
+            arm.selection_id()
+        })
+        .unwrap();
+    for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+        host.harness().set_theme(theme.with_reduce_motion(true));
+        host.settle();
+        let controls = host.harness().controls();
+        for key in [
+            "imager-release-target-x86-64",
+            "imager-release-target-arm64",
+        ] {
+            let title = CATALOG.t(key);
+            assert!(
+                controls
+                    .iter()
+                    .any(|control| control.name.as_ref() == Some(&title)),
+                "{title} is a separate choice"
+            );
+        }
+        if let Some(directory) = std::env::var_os("TILO_UI_SCREENSHOT_DIR") {
+            host.harness().render_png(
+                &std::path::PathBuf::from(directory).join(format!("usb-target-{name}.png")),
+            );
+        }
+    }
+    host.effect(&ImagerEffect::ChooseRelease { release: arm_id })
+        .unwrap();
+    host.settle();
+    host.with_widget::<ImagerApp, _>(|app| {
+        assert!(app.release_selected(1));
+        assert!(!app.release_selected(0));
+        assert!(app.review_rows().contains(&(
+            CATALOG.t("imager-review-target"),
+            CATALOG.t("imager-release-target-arm64")
+        )));
+    })
+    .unwrap();
+}
+
+#[test]
 #[allow(
     clippy::too_many_lines,
     reason = "one scenario test keeps each merged phase and its fresh fixture visible"
@@ -883,7 +932,7 @@ fn release_download_is_local_visible_and_cancellable() {
         let release_names = ["Tilo 1.0", "Tilo 1.1-rc2"].map(String::from);
         let release_says = [
             "Preparing",
-            "Generic x86-64, testing channel, downloads first",
+            "Intel or AMD (x86-64), testing channel, downloads first",
         ];
         let mut view = harness(app, AutoCommit::new(), (1180, 820));
         let release_nodes = view

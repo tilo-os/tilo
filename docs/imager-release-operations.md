@@ -46,10 +46,12 @@ to type-check both Mac installers on Linux. The checks use the same features
 as the DMGs. They skip linking, packaging and launching the app.
 
 On Apple silicon, run both `install/macos-aarch64` and `install/macos-x86_64`.
-With both architectures in the catalog, also verify by hand that the Intel
-app under Rosetta offers the same ARM64 host media as the native app. This
-checks media selection only. Booting Tilo on a particular Mac requires
-separate verification on that model.
+With both architectures in the catalog, open the standalone writer in
+each app. Both should offer the same USB images, including under Rosetta.
+Choose x86-64 for an Intel or AMD PC, then check that **Made for** still
+names x86-64 at write confirmation. Repeat for ARM64. Check that guided
+setup with a known destination offers only that destination’s architecture.
+Booting Tilo on a particular model still requires separate verification.
 
 ## Check first login before building a disk
 
