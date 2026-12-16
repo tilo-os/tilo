@@ -1,6 +1,6 @@
 //! A whole record sealed past what one op carries is decided by the writes it holds, never by
 //! who signed it: a member cannot carry a write of a kept file inside one.
-use super::sealed_compaction_tests::{fixture_with, open};
+use super::sealed_compaction_tests::fixture_with;
 use super::*;
 use crate::state::document_capture::OpenedRefusal;
 use collab_types::receipt::node_scope;
@@ -9,8 +9,8 @@ use ed25519_dalek::SigningKey;
 use tilo_action_policy::{Answer, Grant, Grantee};
 use tilo_actions::ActionContext;
 
-/// The fixture's workspace and its app: the chunk is seeded among its records.
-const APP: &str = "test.app";
+/// The fixture's workspace and the app whose records the workspace's folder is.
+const APP: &str = tilo_app_id::apps::FILE_EXPLORER;
 const WORKSPACE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CHUNK: &str = "derived:chunk.1@derived:files.tree@tab:0000000000000000";
 const SECRET: &str = "7f3c1d9e2b8a4c6f";
@@ -52,7 +52,13 @@ fn renamed_and_padded(peer: &StatePeer, editor: &SigningKey) -> Vec<u8> {
     let (_, nodes) = doc.get(ROOT, "nodes").unwrap().unwrap();
     let (_, node) = doc.get(&nodes, SECRET).unwrap().unwrap();
     doc.put(&node, "name", "stolen.md").unwrap();
-    doc.put(ROOT, "padding", "x".repeat(PADDING)).unwrap();
+    // Bytes that do not compress, so the record stays past one op once saved.
+    let mut padding = vec![0; PADDING];
+    blake3::Hasher::new()
+        .update(b"padding")
+        .finalize_xof()
+        .fill(&mut padding);
+    doc.put(ROOT, "padding", padding).unwrap();
     let invoker = tilo_actions::ActionInvoker::person(person_of(110));
     let message = ActionContext::for_resource(CHUNK, collab_types::FILES_TREE_KIND, "Files")
         .with_app(APP, "Files")
@@ -63,7 +69,7 @@ fn renamed_and_padded(peer: &StatePeer, editor: &SigningKey) -> Vec<u8> {
     doc.save()
 }
 
-/// The editor's sealed write of the whole record `document`, as a key holder opens it.
+/// The editor's sealed write of the whole record `document`, and the record it carries.
 fn sealed_whole(
     peer: &StatePeer,
     keys: &key_group::ContentKeys,
@@ -73,7 +79,9 @@ fn sealed_whole(
 ) -> (SignedOp, DocumentMutation) {
     let artifact = collab_types::document_artifact_id(APP, WORKSPACE, CHUNK);
     let attestation = collab_types::document_attestation_id(APP, WORKSPACE, CHUNK);
-    let plaintext = DocumentMutation::Snapshot(document).encode().unwrap();
+    // Past one op the record travels as segments; the write decided is the record they carry.
+    let mutation = DocumentMutation::Snapshot(document);
+    let plaintext = mutation.encode_frames().unwrap().remove(0);
     let (metadata, ciphertext) = keys
         .seal_content(artifact, ContentRetention::Checkpoint, &plaintext)
         .unwrap();
@@ -97,26 +105,37 @@ fn sealed_whole(
     );
     op.encryption = Some(metadata);
     collab_types::sign_op(&mut op, editor).unwrap();
-    let opened = DocumentMutation::decode(&open(keys, &op).unwrap()).unwrap();
-    (op, opened)
+    (op, mutation)
 }
 
 /// A receiver that keeps the chunk and holds its keys, with the editor kept from `SECRET`.
 fn holder() -> (StatePeer, key_group::ContentKeys, SigningKey, SystemTime) {
-    let f = fixture_with(&[(CHUNK, chunk_bytes())]);
+    let f = fixture_with(APP, &[(CHUNK, chunk_bytes())]);
     let keys = f.keys();
     let mut peer = f.replica.clone();
     let now = f.now;
-    let grant = Grant::new(
-        "kept-from-secret",
-        Grantee::person(person_of(110)),
-        node_scope(WORKSPACE, SECRET),
-        tilo_action_types::KindSet::READ_UNDOABLE,
-        Answer::Deny,
-        Grantee::person(person_of(1)),
-    );
+    // The editor may write the tree's record; the one file it is kept from is the only thing it
+    // may not touch, so a decision at the record alone would let it through.
+    let grants = [
+        Grant::new(
+            "writes-the-tree",
+            Grantee::person(person_of(110)),
+            collab_types::receipt::tree_node_in(WORKSPACE),
+            tilo_action_types::KindSet::UNDOABLE,
+            Answer::Allow,
+            Grantee::person(person_of(1)),
+        ),
+        Grant::new(
+            "kept-from-secret",
+            Grantee::person(person_of(110)),
+            node_scope(WORKSPACE, SECRET),
+            tilo_action_types::KindSet::READ_UNDOABLE,
+            Answer::Deny,
+            Grantee::person(person_of(1)),
+        ),
+    ];
     peer.governance_mut()
-        .put_member_grants(&[grant], &f.owner, now)
+        .put_member_grants(&grants, &f.owner, now)
         .unwrap();
     (peer, keys, f.editor, now)
 }

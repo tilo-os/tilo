@@ -53,6 +53,7 @@ pub(super) fn fixture_holding(records: &[&str]) -> Fixture {
     document.put(ROOT, "value", "base").unwrap();
     document.commit();
     fixture_with(
+        APP,
         &records
             .iter()
             .map(|record| (*record, document.save()))
@@ -60,8 +61,8 @@ pub(super) fn fixture_holding(records: &[&str]) -> Fixture {
     )
 }
 
-/// [`fixture_holding`], seeding each of `records`, by its id of [`APP`], with `bytes`.
-pub(super) fn fixture_with(records: &[(&str, Vec<u8>)]) -> Fixture {
+/// [`fixture_holding`], seeding each of `records`, by its id of `app`, with `bytes`.
+pub(super) fn fixture_with(app: &str, records: &[(&str, Vec<u8>)]) -> Fixture {
     let (owner, authority) = device(1, 2);
     let (other, other_cert) = device(1, 3);
     let (editor, editor_cert) = device(110, 111);
@@ -100,7 +101,7 @@ pub(super) fn fixture_with(records: &[(&str, Vec<u8>)]) -> Fixture {
                 documents: records
                     .iter()
                     .map(|(record, bytes)| SeedDocument {
-                        app_id: APP.into(),
+                        app_id: app.into(),
                         document_id: (*record).into(),
                         kind: "test".into(),
                         bytes: bytes.clone(),
