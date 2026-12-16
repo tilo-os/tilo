@@ -360,7 +360,7 @@ pub(super) async fn run_mount(
     // Only the account the files are presented as owned by asks anything of the mount.
     if fs.account().is_none() {
         eprintln!(
-            "{} answers nobody: no account is named to own its files. Its person's next sign-in \
+            "{} answers nobody: its files are root's, no person's. Its person's next sign-in \
              names them, or owner=<account> in /etc/tilo/store-volume.conf does.",
             mount_point.display()
         );

@@ -1857,8 +1857,8 @@ async fn mount_owned_by(
 }
 
 /// The mount answers one account, as the owner of every file: without an owner named, the
-/// account serving it; with the person named, the person alone. Every other account, root
-/// included, is refused before anything of the files is shown.
+/// account serving it (root, when root serves it); with the person named, the person alone,
+/// and every other account, root included, is refused before anything of the files is shown.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_workspace_answers_only_the_account_it_is_presented_as() {
     require_fuse!();
