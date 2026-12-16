@@ -458,6 +458,59 @@ pub fn tell_graphics_fallback(notifications: &Notifications) {
     tell_daemon(&graphics_notice(), notifications);
 }
 
+/// Where the machine's store preparation names the account its Files folder belongs to
+/// (`--native-owner=<uid>:<gid>`), readable by every account.
+const FILES_MOUNT_BACKEND: &str = "/run/tilo-store/fs.env";
+
+/// Tell the person, once a session starts, when this computer's Files folder refuses them: it
+/// answers only the account its files belong to, so another person signed in here, or anyone
+/// before that account is known, is turned away.
+fn tell_files_mount_refused(notifications: &Notifications) {
+    match std::fs::read_dir(tilo_paths::WORKSPACE_MOUNT) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
+        _ => return,
+    }
+    // With no preparation announced, no account owns the folder yet.
+    let owner = match std::fs::read_to_string(FILES_MOUNT_BACKEND) {
+        Ok(backend) => files_mount_owner(&backend),
+        Err(error) => {
+            tracing::warn!(%error, path = FILES_MOUNT_BACKEND, "whose files these are is not known");
+            None
+        }
+    };
+    let name = owner.map(tilo_identity::provisioning::account_display_name);
+    tell_daemon(&files_mount_refused_notice(name.as_deref()), notifications);
+}
+
+/// The account `backend` (the store preparation's `fs.env`) names as owning the Files folder.
+fn files_mount_owner(backend: &str) -> Option<u32> {
+    backend
+        .split(|c: char| c.is_whitespace() || c == '"')
+        .find_map(|word| word.strip_prefix("--native-owner="))
+        .and_then(|owner| {
+            let uid = owner.split(':').next().unwrap_or(owner);
+            uid.parse()
+                .inspect_err(|error| tracing::warn!(%error, %owner, "the Files folder's owner is no account"))
+                .ok()
+        })
+}
+
+/// The notice that this computer's Files folder is `owner`'s, named as their account names them,
+/// or nobody's yet.
+pub(crate) fn files_mount_refused_notice(owner: Option<&str>) -> Notice {
+    let (title, body) = match owner {
+        Some(name) => (
+            t_args("files-mount-not-yours-title", &[("name", name.into())]),
+            t_args("files-mount-not-yours-body", &[("name", name.into())]),
+        ),
+        None => (
+            t("files-mount-unowned-title"),
+            t("files-mount-unowned-body"),
+        ),
+    };
+    Notice::new(t("files-mount-app-name"), 1, title, body)
+}
+
 /// The notice that an update waits for a restart of the machine, offering the action that takes it:
 /// raised by the update's own clock ([`crate::update_finish`]), at most every two days.
 pub(crate) fn update_notice() -> Notice {
@@ -836,6 +889,13 @@ pub fn start(notifications: &Notifications) {
         tracing::warn!(%error, "crash records are not watched for");
     }
     follow_codecs(notifications);
+    let files = notifications.clone();
+    let files_mount = std::thread::Builder::new()
+        .name("files-mount".into())
+        .spawn(move || tell_files_mount_refused(&files));
+    if let Err(error) = files_mount {
+        tracing::warn!(%error, "whether this computer's files are this person's is not looked at");
+    }
 
     let storage = notifications.clone();
     let storage_watch = std::thread::Builder::new()
@@ -1391,6 +1451,51 @@ mod tests {
                 .expect("the action is offered");
             assert_eq!(*tapped.lock().unwrap(), [(id, RESTART_ACTION.to_owned())]);
         }
+    }
+
+    /// Another account signed in on a computer whose Files folder is someone else's is told
+    /// whose it is, by the name the owner's account gives them, and how to use it; before any
+    /// account owns it, that it opens at its person's next sign-in.
+    #[test]
+    fn a_person_turned_away_from_this_computers_files_is_told_whose_they_are() {
+        assert_eq!(
+            files_mount_owner("TILO_FS_BACKEND_ARGS=\"--backend=fuse --native-owner=1002:1002\"\n"),
+            Some(1002)
+        );
+        assert_eq!(
+            files_mount_owner("TILO_FS_BACKEND_ARGS=\"--backend=fuse\"\n"),
+            None
+        );
+        let words = || {
+            [Some("Ada Lovelace"), None].map(|owner| {
+                let notice = files_mount_refused_notice(owner);
+                (notice.title, notice.body)
+            })
+        };
+        let english = words();
+        tilo_ui_base::i18n::I18nManager::set_locale("de-DE");
+        let german = words();
+        tilo_ui_base::i18n::I18nManager::set_locale("en-US");
+        assert_eq!(
+            english,
+            [
+                (
+                    "These are Ada Lovelace's files".to_owned(),
+                    "On this computer, only Ada Lovelace's account opens them. Sign in as Ada \
+                     Lovelace to use them."
+                        .to_owned()
+                ),
+                (
+                    "Files on this computer are not open yet".to_owned(),
+                    "They open for the person they belong to at that person's next sign-in."
+                        .to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            german[0].0, "Das sind die Dateien von Ada Lovelace",
+            "{german:?}"
+        );
     }
 
     /// Undoing a step another member made is refused with the one thing the person can act on,

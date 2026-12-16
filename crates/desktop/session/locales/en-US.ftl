@@ -30,6 +30,11 @@ storage-full-body = Only { $free } left for { $volume }. New files and changes m
 graphics-app-name = Graphics
 graphics-stopped-title = Graphics stopped responding
 graphics-stopped-body = Everything keeps working, but may be slower until you restart the computer.
+files-mount-app-name = Files
+files-mount-not-yours-title = These are { $name }'s files
+files-mount-not-yours-body = On this computer, only { $name }'s account opens them. Sign in as { $name } to use them.
+files-mount-unowned-title = Files on this computer are not open yet
+files-mount-unowned-body = They open for the person they belong to at that person's next sign-in.
 
 codec-app-name = Video and audio formats
 codec-hardware-ready = Hardware H.264/HEVC is ready
