@@ -182,6 +182,13 @@ keys ret|Tilo browser offline ready
 BROWSER
   grep -q Network "$out/16-browser-picker.txt"
   grep -q 'Tilo browser offline ready' "$out/18-browser-offline.txt"
+
+  # Navigation can succeed while a late address-bar event fails in the title bar.
+  printf '%s\n' 'not found: the action of event “tick”' 'Tilo browser offline ready' > "$run/display"
+  if wait_app_screen browser-error 'Tilo browser offline ready' 1 0; then
+    die 'accepted a rendered page with an action failure'
+  fi
+  cmp "$run/display" "$out/browser-error-view-error.png"
 )
 ok 'first login and the tour lead to the Browser app and its rendered page'
 
