@@ -110,7 +110,7 @@
         {"must": {"see": ["fake-model"], "within": 5}},
         {"type": "for t in tasks.tasks.items{\\n"},
         {"must": {"see": ["fake-model"], "within": 5}},
-        {"type": "ui.Text(t.title)\\n}\\n}\\n}\"}"},
+        {"type": "ui.Text(t.title)\\nui.Text(t.notes.text)\\n}\\n}\\n}\"}"},
         {"key": "Enter"},
         {"must": {"see": ["Live Task Board", "Buy milk", "Save to Views"], "within": 90}}
       ],
@@ -136,11 +136,11 @@
       "said": "Review the setup request, assign it once and find the task in the live Tasks view",
       "ops": [
         {"click_any": [{"prefix": "Assigned work"}]},
-        {"must": {"see": ["Assign checklist in this workspace", {"prefix": "Draft a Tilo setup checklist"}], "within": 20}},
+        {"must": {"see": ["Assign checklist in this workspace", "Draft a Tilo setup checklist", {"prefix": "Show me how to back up"}], "within": 20}},
         {"click_any": [{"prefix": "Assign checklist in this workspace"}]},
         {"must_not": {"see": ["Assign checklist in this workspace"], "within": 30}},
         {"click_any": [{"prefix": "Ask a question"}]},
-        {"must": {"see": ["Live Task Board", {"prefix": "Draft a Tilo setup checklist"}], "within": 30}}
+        {"must": {"see": ["Live Task Board", "Draft a Tilo setup checklist", {"prefix": "Show me how to back up"}], "within": 30}}
       ],
       "budget_ms": 90000
     },
