@@ -485,6 +485,17 @@ d-yyin4m4b = Bibliothek
     .w-nothing-liked-yet = Nothing liked yet
     .w-nothing-kept-for-offline = Nothing kept for offline
     .w-recommendations = Empfehlungen
+    .w-find-music = Musik finden
+    .w-search-the-catalogue-or-open-an = Durchsuche den Katalog oder öffne eine Audiodatei von diesem Gerät.
+    .w-open-audio-file = Audiodatei öffnen
+    .w-refresh = Aktualisieren
+    .w-made-from-your-library = Aus deiner Bibliothek
+    .w-play = Abspielen
+    .w-hide = Ausblenden
+    .w-more-liked-songs = Mehr gelikte Titel
+    .w-more-saved-albums = Mehr gespeicherte Alben
+    .w-more-playlists = Mehr Playlists
+    .w-more-followed-artists = Mehr gefolgte Künstler
 
 d-fl2vq3rn = Player
     .w-nothing-playing = Nothing playing
@@ -526,18 +537,7 @@ d-sum4fpxx = Eigene Playlist
     .w-save-description = Beschreibung speichern
     .w-remove-from-playlist = Aus Playlist entfernen
 
-d-wnohn7ep = Startseite
-    .w-find-music = Find music
-    .w-search-the-catalogue-or-open-an = Search the catalogue, or open an audio file from this device.
-    .w-open-audio-file = Open audio file
-    .w-refresh = Refresh
-    .w-made-from-your-library = Aus deiner Bibliothek
-    .w-play = Abspielen
-    .w-hide = Ausblenden
-    .w-more-liked-songs = Mehr gelikte Titel
-    .w-more-saved-albums = Mehr gespeicherte Alben
-    .w-more-playlists = Mehr Playlists
-    .w-more-followed-artists = Mehr gefolgte Künstler
+d-vxcibptu = Plattencover
 
 d-x2xe6gcf = Suche
     .w-search-youtube-music = Search YouTube Music

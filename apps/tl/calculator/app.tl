@@ -367,7 +367,10 @@ view calculator_face(
     } else { set(fresh, fresh) }
     split(side: .leading, ratio: 0.68, collapse: .stack) {
         primary(min: if space.width_class == .wide { 640dp } else { 340dp }) {
-            stack(gap: .group, max: if space.width_class == .wide { 820dp } else { 420dp }) {
+            stack(
+                gap: if space.compact { .related } else { .group },
+                max: if space.width_class == .wide { 820dp } else { 420dp },
+            ) {
                 display(expr, out, typed, valid, why, commit, answer)
                 keys(expr, memory, fresh, value, valid, commit)
             }
@@ -465,9 +468,13 @@ view keys(
         }
         if functions {
             memory_row(expr, memory, fresh, value, valid)
-            function_columns(expr, fresh, quiet: true)
+            stack(gap: .tight) {
+                function_columns(expr, fresh, quiet: true)
+            }
         } else {
-            keypad(expr, fresh, valid, commit)
+            stack(gap: .tight) {
+                keypad(expr, fresh, valid, commit)
+            }
         }
     } else {
         // A wide window stands the functions beside the keypad, each in four columns of the
@@ -664,13 +671,20 @@ template view function_columns(expr: State<Text>, fresh: State<Bool>, quiet: Boo
 /// in the same columns as the digits.
 template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit: Action) {
     row(gap: .tight) {
-        ui.Button("AC", key: "Escape", role: .key, size: .large, fill: 1.0) {
+        ui.Button("AC", key: "Escape", role: .secondary, size: .large, fill: 1.0) {
             on press: set(expr, "").then(set(fresh, false))
         }
-        ui.Button("Delete", icon: .delete, icon_only: true, role: .key, size: .large, fill: 1.0) {
+        ui.Button(
+            "Delete",
+            icon: .delete,
+            icon_only: true,
+            role: .secondary,
+            size: .large,
+            fill: 1.0,
+        ) {
             on press: set(expr, backspace(expr)).then(set(fresh, false))
         }
-        ui.Button("%", role: .key, size: .large, fill: 1.0) {
+        ui.Button("%", role: .secondary, size: .large, fill: 1.0) {
             on press: set(expr, expr + "%").then(set(fresh, false))
         }
         ui.Button("÷", role: .key, size: .large, fill: 1.0) {

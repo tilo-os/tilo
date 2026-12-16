@@ -11,6 +11,21 @@ use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::TooltipSide;
 use tilo_ui_controls::widget::floating_surface::PopoverSide;
 
+// Once a hint is open, crossing a narrow gap to its neighbour should
+// feel like reading along the strip. No timer runs while in the gap.
+const CROSSING: Duration = Duration::from_millis(220);
+
+fn neighbouring(a: Rect, b: Rect) -> bool {
+    let dx = (a.x0 - b.x1).max(b.x0 - a.x1);
+    let dy = (a.y0 - b.y1).max(b.y0 - a.y1);
+    let reach = a.width().min(a.height()).min(b.width()).min(b.height()) * 0.5;
+    (dx < 0.0 && dy <= reach) || (dy < 0.0 && dx <= reach)
+}
+
+fn same_control(a: Rect, b: Rect) -> bool {
+    a == b || a.contains(b.center()) || b.contains(a.center())
+}
+
 pub const HOVER_DWELL: Duration = Duration::from_millis(500);
 
 /// A tooltip chip's spacing, every value a token (HIG 7b): the label
@@ -679,6 +694,7 @@ pub struct TooltipHost {
     /// or popover must not have the control's hint come back over what it
     /// opened as soon as the pointer twitches.
     acted_on: Option<Rect>,
+    crossing: Option<(Rect, Instant)>,
 }
 
 impl Default for TooltipHost {
@@ -706,6 +722,7 @@ impl TooltipHost {
             visible: false,
             appear: tilo_ui_base::motion::Appearing::closed(),
             acted_on: None,
+            crossing: None,
         }
     }
 
@@ -724,41 +741,55 @@ impl TooltipHost {
         }
     }
 
-    /// Re-hovering the *same* region keeps the accumulated dwell (so a
-    /// jittering pointer still reveals); moving to a different region
-    /// restarts it. Returns `true` when the caller should request a redraw.
+    /// Preserve the dwell as a control grows. After the first reveal a
+    /// neighbouring hint can take its place without another half-second wait.
     pub fn on_pointer(&mut self, target: Option<(Rect, String)>, now: Instant) -> bool {
-        if self.acted_on.is_some() && target.as_ref().map(|(anchor, _)| *anchor) == self.acted_on {
+        if let (Some(acted), Some((anchor, _))) = (self.acted_on, &target)
+            && same_control(acted, *anchor)
+        {
+            self.acted_on = Some(*anchor);
             return false;
         }
         self.acted_on = None;
-        if let Some((anchor, label)) = target {
-            let same = self
+        let Some((anchor, label)) = target else {
+            if let Some(previous) = self.target.take() {
+                if self.visible {
+                    self.crossing = Some((previous.anchor, now));
+                }
+                self.hide();
+                return true;
+            }
+            return false;
+        };
+        if let Some(current) = &mut self.target
+            && current.label == label
+            && same_control(current.anchor, anchor)
+        {
+            let moved = current.anchor != anchor;
+            current.anchor = anchor;
+            let was = self.visible;
+            self.recompute_visible(now);
+            return self.visible != was || (was && moved);
+        }
+        let adjacent = self.visible
+            && self
                 .target
                 .as_ref()
-                .is_some_and(|t| t.label == label && t.anchor == anchor);
-            if same {
-                let was = self.visible;
-                self.recompute_visible(now);
-                self.visible != was
-            } else {
-                self.target = Some(HoverTarget {
-                    label,
-                    anchor,
-                    since: now,
-                });
-                self.hide();
-                self.recompute_visible(now);
-                // A new target always warrants a redraw: it may clear a
-                // previously-shown chip.
-                true
-            }
-        } else {
-            let had = self.target.is_some() || self.visible;
-            self.target = None;
+                .is_some_and(|previous| neighbouring(previous.anchor, anchor));
+        let crossed = self.crossing.take().is_some_and(|(previous, left)| {
+            now.saturating_duration_since(left) <= CROSSING && neighbouring(previous, anchor)
+        });
+        self.target = Some(HoverTarget {
+            label,
+            anchor,
+            since: now,
+        });
+        if !adjacent {
             self.hide();
-            had
         }
+        self.visible = adjacent || crossed;
+        self.recompute_visible(now);
+        true
     }
 
     pub fn refresh(&mut self, target: Option<(Rect, String)>) {
@@ -766,7 +797,13 @@ impl TooltipHost {
             return;
         };
         match target {
-            Some((anchor, label)) if anchor == current.anchor => current.label = label,
+            Some((anchor, label))
+                if anchor == current.anchor
+                    || (label == current.label && same_control(current.anchor, anchor)) =>
+            {
+                current.anchor = anchor;
+                current.label = label;
+            }
             _ => {
                 self.target = None;
                 self.hide();
@@ -775,6 +812,7 @@ impl TooltipHost {
     }
 
     pub fn dismiss(&mut self) -> bool {
+        self.crossing = None;
         let had = self.target.is_some() || self.visible;
         if let Some(target) = self.target.take() {
             self.acted_on = Some(target.anchor);
@@ -1011,6 +1049,35 @@ mod host_tests {
                 );
                 assert_eq!(h.visible().map(|(l, _)| l), Some("Search"));
             }
+        }
+
+        phase a_strip_keeps_its_hint_through_magnification_and_short_gaps;
+        {
+            let mut host = TooltipHost::new();
+            let start = tilo_process_services::time::now();
+            let at = |ms| start + Duration::from_millis(ms);
+            let grown = Rect::new(-10., -20., 50., 40.);
+            let next = Rect::new(56., 0., 96., 40.);
+            host.on_pointer(Some(tip("Mail")), at(0));
+            host.on_pointer(Some((grown, "Mail".into())), at(280));
+            host.tick(at(501));
+            assert_eq!(host.visible(), Some(("Mail", grown)));
+            host.refresh(Some(tip("Mail")));
+            assert!(host.visible().is_some());
+            host.on_pointer(None, at(540));
+            assert!(host.visible().is_none() && host.reveal_at().is_none());
+            host.on_pointer(Some((next, "Files".into())), at(580));
+            assert_eq!(host.visible(), Some(("Files", next)));
+            host.on_pointer(Some((grown, "Mail".into())), at(610));
+            assert_eq!(host.visible(), Some(("Mail", grown)));
+            host.on_pointer(None, at(620));
+            host.on_pointer(Some((next, "Files".into())), at(1050));
+            assert!(host.visible().is_none());
+            host.tick(at(1560));
+            host.on_pointer(None, at(1570));
+            host.dismiss();
+            host.on_pointer(Some(tip("Mail")), at(1580));
+            assert!(host.visible().is_none());
         }
 
         phase a_rail_chip_sits_beside_its_tool_and_covers_no_neighbour;

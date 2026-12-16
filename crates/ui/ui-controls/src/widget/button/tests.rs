@@ -857,7 +857,7 @@ tilo_test_env::scenario! {
 
     phase keys_plain_ink_and_bound_state;
     {
-        fn a_key_rests_on_a_faint_lift_with_a_title_label() {
+        fn a_key_rests_on_a_faint_lift_and_scales_its_label() {
             let theme = Theme::dark();
             let ground = theme.tokens.colors.surfaces.content;
             let (rest, edge, _) = face_colors(&theme, ButtonRole::Key, Interaction::default());
@@ -872,8 +872,12 @@ tilo_test_env::scenario! {
                 },
             );
             assert_ne!(hover, rest);
-            let metrics = FaceMetrics::of_role(ControlSize::Regular, ButtonRole::Key, &theme);
-            assert_eq!(metrics.label_style, theme.text(TextRole::Title));
+            let label = |size| FaceMetrics::of_role(size, ButtonRole::Key, &theme).label_style;
+            let digits = label(ControlSize::Large);
+            let functions = label(ControlSize::Regular);
+            assert_eq!(digits, theme.text(TextRole::Title));
+            assert!(label(ControlSize::Small).size < functions.size);
+            assert!(functions.size < digits.size);
         }
 
 
@@ -902,7 +906,7 @@ tilo_test_env::scenario! {
             assert!(node.bounds.is_some());
         }
 
-        a_key_rests_on_a_faint_lift_with_a_title_label();
+        a_key_rests_on_a_faint_lift_and_scales_its_label();
         closed_glyphs_fill_when_on();
         icons_grow_with_the_text_scale();
         enabled_follows_its_state_and_bounds_are_spoken();

@@ -445,13 +445,57 @@ impl RingReading {
     }
 }
 
+/// A reading advances only when painted. Keep the last frame owed even
+/// when a busy host wakes after the spring has already settled.
+struct GaugeFill {
+    value: tilo_ui_base::motion::MotionValue<f64>,
+    pending: bool,
+    sampled: bool,
+}
+
+impl GaugeFill {
+    fn new(at: f64) -> Self {
+        Self {
+            value: tilo_ui_base::motion::MotionValue::new(at),
+            pending: false,
+            sampled: false,
+        }
+    }
+
+    fn paint(&mut self, target: f64, eases: bool, theme: &Theme) -> f64 {
+        use tilo_ui_base::motion::{Direction, Follow, frame_now};
+        let now = frame_now();
+        if !eases || theme.motion().reduced() {
+            self.value.snap(target);
+        } else if !self.value.target().total_cmp(&target).is_eq() {
+            let timing = Follow::READING.timing(
+                Direction::of(target >= self.value.target()),
+                theme.motion(),
+                tilo_ui_base::tokens::MotionSource::Pointer,
+            );
+            self.value.set(target, timing, now);
+        }
+        self.sampled = true;
+        self.pending = self.value.is_moving(now);
+        self.value.get(now)
+    }
+
+    fn mark_drawn(&mut self) {
+        // A scrolled-out reading cannot owe an offscreen frame. It
+        // samples the current value when it comes back into view.
+        if !std::mem::take(&mut self.sampled) {
+            self.pending = false;
+        }
+    }
+}
+
 /// A retained progress ring.
 pub struct ProgressRing {
     /// Where the ring is going: what the reading says now.
     frac: f64,
     /// What the ring is drawn at: it follows `frac` on the motion a reading settles on, so a value
     /// that steps (a speed test's dial, a scan's progress) eases there instead of jumping.
-    drawn: tilo_ui_base::motion::MotionValue<f64>,
+    drawn: GaugeFill,
     value: String,
     caption: String,
     size: ProgressRingSize,
@@ -465,20 +509,14 @@ pub struct ProgressRing {
 impl ProgressRing {
     /// `frac` is how full the ring is, clamped to `0..=1`.
     pub fn new(frac: f64) -> Self {
+        let frac = if frac.is_finite() {
+            frac.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         Self {
-            frac: if frac.is_finite() {
-                frac.clamp(0.0, 1.0)
-            } else {
-                0.0
-            },
-            drawn: {
-                let at = if frac.is_finite() {
-                    frac.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                tilo_ui_base::motion::MotionValue::new(at)
-            },
+            frac,
+            drawn: GaugeFill::new(frac),
             value: String::new(),
             caption: String::new(),
             size: ProgressRingSize::Regular,
@@ -593,9 +631,8 @@ impl ProgressRing {
         }
     }
 
-    fn face(&self) -> ProgressRingFace<'_> {
-        let mut face = ProgressRingFace::new(self.drawn.get(tilo_ui_base::motion::frame_now()))
-            .size(self.size);
+    fn face(&self, fraction: f64) -> ProgressRingFace<'_> {
+        let mut face = ProgressRingFace::new(fraction).size(self.size);
         face.fill = self.fill;
         if !self.value.is_empty() {
             face = face.value(&self.value);
@@ -626,7 +663,7 @@ impl Widget for ProgressRing {
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        let side = tilo_ui_base::num::f32_of_f64(self.face().diameter(theme));
+        let side = tilo_ui_base::num::f32_of_f64(self.face(self.frac).diameter(theme));
         let style = Style {
             // A ring is its size while its column has the room for it, and narrows with the
             // column when it has not: it stays square, and the paint centres its circle in the
@@ -668,33 +705,24 @@ impl Widget for ProgressRing {
         if env.should_cull(self.rect) {
             return;
         }
-        // A value that stepped eases to where it is going, so a dial that lands a sample a second
-        // moves between them as a reading does rather than jumping.
-        if !self.drawn.target().total_cmp(&self.frac).is_eq() {
-            self.drawn.set(
-                self.frac,
-                tilo_ui_base::motion::Follow::READING.timing(
-                    tilo_ui_base::motion::Direction::of(self.frac >= self.drawn.target()),
-                    theme.motion(),
-                    tilo_ui_base::tokens::MotionSource::Pointer,
-                ),
-                tilo_ui_base::motion::frame_now(),
-            );
-        }
-        self.face().paint(
+        let fraction = self.drawn.paint(self.frac, true, theme);
+        self.face(fraction).paint(
             &mut PaintCtx::new(scene, transform, text_renderer, theme),
             self.rect,
         );
     }
 
-    tilo_ui_base::redraw_flag!();
+    fn needs_redraw(&self) -> bool {
+        self.dirty || self.drawn.pending
+    }
+
+    fn mark_drawn(&mut self) {
+        self.drawn.mark_drawn();
+        self.dirty = false;
+    }
 
     fn needs_animation_frame(&self) -> bool {
-        // The ring keeps asking for frames while its fill is on its way to the value it shows.
-        self.drawn.is_moving(tilo_ui_base::motion::frame_now())
-            || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
-                self.for_each_child(visit)
-            })
+        self.drawn.pending
     }
 
     fn name(&self) -> &'static str {
@@ -744,7 +772,7 @@ pub struct BarGauge {
     /// Where the fill is drawn: with `eases`, it follows `frac` on the motion a reading settles
     /// on, so a reading that steps eases there instead of jumping, and a reversal turns from
     /// where it is; otherwise it stands at `frac`.
-    drawn: tilo_ui_base::motion::MotionValue<f64>,
+    drawn: GaugeFill,
     eases: bool,
     fill: Fillcolor,
     label: String,
@@ -773,7 +801,7 @@ impl BarGauge {
         Self {
             dirty: true,
             frac: at,
-            drawn: tilo_ui_base::motion::MotionValue::new(f64::from(at)),
+            drawn: GaugeFill::new(f64::from(at)),
             eases: false,
             fill: Fillcolor::Threshold(GaugeThresholds::default()),
             label: String::new(),
@@ -875,7 +903,7 @@ impl BarGauge {
     /// How full the fill is drawn at `now`.
     #[must_use]
     pub fn filled_at(&self, now: tilo_ui_base::time::Instant) -> f64 {
-        self.drawn.get(now)
+        self.drawn.value.get(now)
     }
 
     #[must_use]
@@ -1173,25 +1201,9 @@ impl Widget for BarGauge {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
-        // A reading that stepped eases to where it is going, so a bar that lands a level a key
-        // pressed moves between them as a reading does rather than jumping.
-        if !self.eases {
-            self.drawn = tilo_ui_base::motion::MotionValue::new(f64::from(self.frac));
-        } else if !self.drawn.target().total_cmp(&f64::from(self.frac)).is_eq() {
-            self.drawn.set(
-                f64::from(self.frac),
-                tilo_ui_base::motion::Follow::READING.timing(
-                    tilo_ui_base::motion::Direction::of(
-                        f64::from(self.frac) >= self.drawn.target(),
-                    ),
-                    theme.motion(),
-                    tilo_ui_base::tokens::MotionSource::Pointer,
-                ),
-                tilo_ui_base::motion::frame_now(),
-            );
-        }
+        let fraction = self.drawn.paint(f64::from(self.frac), self.eases, theme);
         let reading = GaugeReading {
-            frac: tilo_ui_base::num::f32_of_f64(self.drawn.get(tilo_ui_base::motion::frame_now())),
+            frac: tilo_ui_base::num::f32_of_f64(fraction),
             color: self.resolve_color(theme),
             label: &self.label,
             value: &self.value,
@@ -1206,15 +1218,15 @@ impl Widget for BarGauge {
 
     fn needs_redraw(&self) -> bool {
         // The bar keeps asking for frames while its fill is on its way to the value it shows.
-        tilo_ui_base::widget::redraw_or_children(self.dirty, self)
-            || self.drawn.is_moving(tilo_ui_base::motion::frame_now())
+        tilo_ui_base::widget::redraw_or_children(self.dirty, self) || self.drawn.pending
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.drawn.is_moving(tilo_ui_base::motion::frame_now())
+        self.drawn.pending
     }
 
     fn mark_drawn(&mut self) {
+        self.drawn.mark_drawn();
         self.dirty = false;
         tilo_ui_base::widget::Widget::mark_children_drawn(self);
     }
@@ -1442,6 +1454,7 @@ mod tests {
             let drawn = {
                 let _at = tilo_ui_base::motion::pin_frame_at(at(t0, 40));
                 draw_bar(&mut bar, &theme);
+                bar.mark_drawn();
                 let filled = bar.filled_at(at(t0, 40));
                 assert!(filled > 0.2 && filled < 0.8);
                 assert!(bar.needs_redraw());
@@ -1449,7 +1462,10 @@ mod tests {
             };
             {
                 let _at = tilo_ui_base::motion::pin_frame_at(at(t0, 800));
+                assert!(bar.needs_redraw() && bar.needs_animation_frame());
                 draw_bar(&mut bar, &theme);
+                bar.mark_drawn();
+                assert!(!bar.needs_redraw());
                 assert!((bar.filled_at(at(t0, 800)) - 0.8).abs() < 1e-3);
                 assert!(!bar.needs_animation_frame());
             }
@@ -1591,29 +1607,36 @@ mod tests {
         phase a_stepped_value_eases_to_the_next;
         {
             let mut ring = ProgressRing::new(0.0);
-            assert_eq!(ring.face().frac, 0.0, "it starts where it is set");
-            ring.set(0.8, "8.0");
-            assert_eq!(ring.frac, 0.8, "the reading is what it is going to");
-            // Drawing starts the motion, and the frames it asks for carry it there.
-            let frame = tilo_ui_base::motion::pin_frame();
-            let start = tilo_ui_base::motion::frame_now();
-            let drawn = {
-                ring.drawn.set(
-                    ring.frac,
-                    tilo_ui_base::motion::Follow::READING.timing(
-                        tilo_ui_base::motion::Direction::Enter,
-                        Theme::dark().motion(),
-                        tilo_ui_base::tokens::MotionSource::Pointer,
-                    ),
-                    start,
-                );
-                ring.face().frac
+            let theme = Theme::dark().with_reduce_motion(false);
+            let mut tr = TextRenderer::new();
+            tilo_ui_base::widget::layout::lay_out_detached(
+                &mut ring, Rect::new(0., 0., 160., 160.), &theme, &mut tr,
+            ).expect("the ring lays out");
+            let start = tilo_ui_base::time::Instant::now();
+            let mut paint = |ring: &mut ProgressRing, ms| {
+                let now = start + tilo_process_services::time::Duration::from_millis(ms);
+                let _frame = tilo_ui_base::motion::pin_frame_at(now);
+                let mut scene = Scene::new();
+                ring.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+                    &mut scene, Affine::IDENTITY, &mut tr, &theme,
+                    tilo_ui_base::draw::DrawEnv::default(),
+                ));
+                ring.mark_drawn();
+                ring.drawn.value.get(now)
             };
-            assert!(drawn < 0.8, "it has not jumped to the value: {drawn}");
-            drop(frame);
-            let _later = tilo_ui_base::motion::pin_frame_at(start + tilo_process_services::time::Duration::from_millis(40));
-            assert!(ring.face().frac > drawn, "it eases there");
+            assert_eq!(paint(&mut ring, 0), 0.0);
+            ring.set(0.8, "8.0");
+            let first = paint(&mut ring, 10);
+            let next = paint(&mut ring, 50);
+            assert!(first < next && next < 0.8);
+            assert!(ring.needs_redraw() && ring.needs_animation_frame());
+            assert_eq!(paint(&mut ring, 1000), 0.8);
+            assert!(!ring.needs_redraw() && !ring.needs_animation_frame());
+            ring.set(0.0, "0");
+            paint(&mut ring, 1100);
+            ring.mark_drawn();
+            assert!(!ring.needs_animation_frame(), "a skipped ring sleeps");
+            assert_eq!(paint(&mut ring, 2000), 0.0);
         }
-
     }
 }

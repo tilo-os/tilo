@@ -384,8 +384,10 @@ view library(lib: Library) {
                     on choose: set_catalogue(lib, "off")
                 }
             }
-            ui.Button("Add audio file", icon: .file_plus) {
-                on press: file.choose(open_audio_file(lib), accept: audio_kinds())
+            if place != "home" {
+                ui.Button("Add audio file", icon: .file_plus) {
+                    on press: file.choose(open_audio_file(lib), accept: audio_kinds())
+                }
             }
             std.header
         }
@@ -421,7 +423,7 @@ view library(lib: Library) {
                     } else if place == "taste" {
                         taste_page(lib)
                     } else {
-                        home_page(lib)
+                        home_page(lib, place)
                     }
                 }
             }
@@ -752,11 +754,80 @@ view mixtape(m: Mixtape) {
     }
 }
 
-/// The home page: the catalogue's suggestions, in their sections.
-view home_page(lib: Library) {
+/// Keep the same footprint for a record whose cover is unavailable.
+view record_cover(cover: Text, title: Text) {
+    if cover != "" {
+        stack(min: 9rem, max: 9rem, height: 9rem) {
+            ui.Image(cover, alt: title, fit: .cover)
+        }
+    } else {
+        ui.Drawing(
+            [
+                ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.1, fill: .some(.track)),
+                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.44, ry: 0.44, fill: .some(.ink)),
+                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.39, ry: 0.39, stroke: .some(.muted)),
+                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.35, ry: 0.35, stroke: .some(.muted)),
+                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.31, ry: 0.31, stroke: .some(.muted)),
+                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.19, ry: 0.19, fill: .some(.accent)),
+                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.035, ry: 0.035, fill: .some(.surface)),
+            ],
+            meaning: .decoration,
+            width: .some(144.0),
+            height: .some(144.0),
+        )
+    }
+}
+
+/// Home keeps playback and the person's library available without a catalogue.
+view home_page(lib: Library, place: State<Text>) {
+    let current = if let p = lib.playing { p.track } else { "" }
+    let saved = lib.tracks.filter(t -> t.found_for == "" and t.id != current).take(6)
     let recs = recommendations(lib)
     stack(gap: .section) {
-        if lib.suggestions.is_empty() and recs.is_empty() {
+        if current != "" {
+            if let p = lib.playing {
+                ui.Card {
+                    row(gap: .section, align: .center, wrap: true) {
+                        record_cover(p.cover, p.title)
+                        stack(fill, min: 10rem, gap: .related) {
+                            stack(gap: .tight) {
+                                text(p.title, role: .title)
+                                if p.artist != "" {
+                                    text(p.artist, role: .subheading, secondary: true)
+                                }
+                            }
+                            row(gap: .tight, wrap: true) {
+                                ui.Button(
+                                    place_title("now_playing"),
+                                    icon: .disc_3,
+                                    role: .primary,
+                                ) {
+                                    on press: set(place, "now_playing")
+                                }
+                                ui.Button(place_title("queue"), icon: .list) {
+                                    on press: set(place, "queue")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if not saved.is_empty() {
+            ui.Section(place_title("songs")) {
+                for song in saved {
+                    ui.ListRow(
+                        title: song.title,
+                        secondary: row_line(song),
+                        icon: .music,
+                        meta: if song.seconds > 0 { clock(song.seconds) },
+                    ) {
+                        on activate: play_song(song)
+                    }
+                }
+            }
+        }
+        if current == "" and saved.is_empty() and lib.suggestions.is_empty() and recs.is_empty() {
             ui.EmptyState(
                 "Find music",
                 message: "Search the catalogue, or open an audio file from this device.",
@@ -771,7 +842,7 @@ view home_page(lib: Library) {
                 }
             }
         } else {
-            row(gap: .tight) {
+            row(gap: .tight, wrap: true) {
                 ui.Button("Open audio file", icon: .file_plus) {
                     on press: file.choose(open_audio_file(lib), accept: audio_kinds())
                 }
@@ -908,6 +979,11 @@ view track_list(lib: Library, songs: List<Track>, empty: Text) {
         ui.VirtualList(selection_follows_focus: true, in_column: false) {
             on activate(x: Track): play_song(x)
             for song in songs {
+                let seconds = if let p = lib.playing {
+                    if p.track == song.id and p.length >= 1.0 {
+                        p.length.to_int()
+                    } else { song.seconds }
+                } else { song.seconds }
                 ui.ListItem(item: song) {
                     // Picked up, a song travels as itself: a playlist's row takes it, here or
                     // beside this window. The shared drag carries the resource, not a private
@@ -916,7 +992,8 @@ view track_list(lib: Library, songs: List<Track>, empty: Text) {
                         ui.ListRow(
                             title: song.title,
                             secondary: row_line(song),
-                            meta: .none,
+                            meta: if seconds > 0 { clock(seconds) },
+                            mark: if song.liked { .heart },
                             icon: if now_playing(lib) == song.id { .speaker } else { .music },
                         )
                     }
@@ -926,7 +1003,7 @@ view track_list(lib: Library, songs: List<Track>, empty: Text) {
     }
 }
 
-/// A row's line: who sings the song, then its album and its length when they are known.
+/// A row's line: who sings the song, then its album when they are known.
 fn row_line(song: Track) -> Text {
     if song.artist == "" {
         song.album
@@ -1002,9 +1079,7 @@ view now_playing_page(lib: Library) {
             } else {
                 let song = lib.tracks.find(t -> t.id == p.track)
                 row(gap: .group, align: .start, wrap: true) {
-                    if p.cover != "" {
-                        ui.Image(p.cover, alt: p.title, fit: .cover)
-                    }
+                    record_cover(p.cover, p.title)
                     stack(gap: .related, fill) {
                         text(p.title, role: .title)
                         text(p.artist, role: .subheading, secondary: true)
@@ -2320,6 +2395,7 @@ view song_result(song: Track) {
     ui.ListRow(
         title: meta(song).title,
         secondary: row_line(song),
+        meta: if song.seconds > 0 { clock(song.seconds) },
         icon: .music,
         mark: if song.liked { .heart },
     )
@@ -2336,7 +2412,8 @@ view playlist_result(pl: Playlist) {
 
 view songs(lib: Library) {
     state narrowed: Text = ""
-    stack(fill, gap: .related) {
+    stack(fill, gap: .related, padding: .section) {
+        text(place_title("songs"), role: .title)
         row(wrap: true, gap: .tight) {
             ui.Chip("All songs", selected: narrowed == "") {
                 on press: set(narrowed, "")

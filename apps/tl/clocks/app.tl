@@ -832,19 +832,19 @@ view timers_place(c: Clocks) {
                 ui.EmptyState("No timers yet", icon: .hourglass)
             }
             for t in c.timers {
-                row(gap: .related, align: .center) {
-                    if let ends = t.ends_at {
-                        ui.Countdown(at: ends, total: t.seconds.to_float())
-                    } else {
-                        ui.ProgressRing(
-                            (t.left ?? 0).to_float() / t.seconds.to_float(),
-                            readout: left_text(t.left),
-                            tone: if done(t) { .success } else { .neutral },
-                        )
-                    }
-                    stack(fill, gap: .related) {
-                        row(gap: .related, align: .center, wrap: true) {
-                            ui.Text(t.label, role: .subheading, fill, truncate)
+                row(gap: .section, align: .center, wrap: true) {
+                    row(fill, min: 10rem, gap: .related, align: .center, wrap: true) {
+                        if let ends = t.ends_at {
+                            ui.Countdown(at: ends, total: t.seconds.to_float())
+                        } else {
+                            ui.ProgressRing(
+                                (t.left ?? 0).to_float() / t.seconds.to_float(),
+                                readout: left_text(t.left),
+                                tone: if done(t) { .success } else { .neutral },
+                            )
+                        }
+                        stack(fill, min: 5rem, gap: .tight) {
+                            ui.Text(t.label, role: .heading)
                             ui.Text(
                                 if t.ends_at != .none {
                                     "Running"
@@ -853,42 +853,42 @@ view timers_place(c: Clocks) {
                                 secondary: true,
                             )
                         }
-                        row(gap: .related, wrap: true) {
-                            if t.ends_at != .none {
-                                ui.Button(
-                                    "Pause",
-                                    icon: .pause,
-                                    icon_only: space.compact,
-                                    role: .primary,
-                                ) {
-                                    on press: pause_timer(t)
-                                }
-                            } else if done(t) {
-                                ui.Button(
-                                    "Restart",
-                                    icon: .rotate_ccw,
-                                    icon_only: space.compact,
-                                    role: .primary,
-                                ) {
-                                    on press: resume_timer(t)
-                                }
-                            } else {
-                                ui.Button(
-                                    "Resume",
-                                    icon: .play,
-                                    icon_only: space.compact,
-                                    role: .primary,
-                                ) {
-                                    on press: resume_timer(t)
-                                }
+                    }
+                    row(gap: .tight, wrap: true) {
+                        if t.ends_at != .none {
+                            ui.Button(
+                                "Pause",
+                                icon: .pause,
+                                icon_only: space.compact,
+                                role: .primary,
+                            ) {
+                                on press: pause_timer(t)
                             }
-                            ui.Button("+1 min") {
-                                on press: add_minute(t)
+                        } else if done(t) {
+                            ui.Button(
+                                "Restart",
+                                icon: .rotate_ccw,
+                                icon_only: space.compact,
+                                role: .primary,
+                            ) {
+                                on press: resume_timer(t)
                             }
-                            button(rename_timer(t), icon_only: space.compact)
-                            ui.Button("Delete", icon: .trash, icon_only: true, role: .plain) {
-                                on press: remove_timer(c, t)
+                        } else {
+                            ui.Button(
+                                "Resume",
+                                icon: .play,
+                                icon_only: space.compact,
+                                role: .primary,
+                            ) {
+                                on press: resume_timer(t)
                             }
+                        }
+                        ui.Button("+1 min") {
+                            on press: add_minute(t)
+                        }
+                        button(rename_timer(t), icon_only: space.compact)
+                        ui.Button("Delete", icon: .trash, icon_only: true, role: .plain) {
+                            on press: remove_timer(c, t)
                         }
                     }
                 }
@@ -938,11 +938,6 @@ view timers_place(c: Clocks) {
                             suffix: "s",
                         )
                     }
-                    ui.Text(
-                        "Use whole numbers: hours 0–99 and minutes and seconds 0–59.",
-                        role: .caption,
-                        secondary: true,
-                    )
                     ui.Button("Start timer", icon: .play, role: .primary) {
                         on press: add_timer(
                                 c,

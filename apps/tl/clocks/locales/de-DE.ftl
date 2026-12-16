@@ -399,7 +399,6 @@ d-g2agvnl7 = Timerseite
     .w-min = Min.
     .w-seconds = Sekunden
     .w-s = s
-    .w-use-whole-numbers-hours-0-99 = Nutze ganze Zahlen: Stunden 0–99 und Minuten und Sekunden 0–59.
     .w-start-timer = Timer starten
     .w-paused = Angehalten
     .w-done = Erledigt

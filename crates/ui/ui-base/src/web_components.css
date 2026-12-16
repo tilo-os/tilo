@@ -1892,6 +1892,12 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   flex: 1 1 0; min-width: 0; height: 42px; font-weight: 500;
   background: var(--tilo-raised); border: 1px solid var(--tilo-border);
 }
+.w-btn:is(.key,.role-key):not(.small):not(.large) { height: 32px; font-size: 1rem; }
+.w-btn:is(.key,.role-key).large { height: 40px; font-size: 1.25rem; }
+.w-btn:is(.key,.role-key).small { height: 28px; }
+@media (pointer: coarse) {
+  .w-btn:is(.key,.role-key) { min-height: 48px; }
+}
 .w-btn.key:hover, .w-btn.role-key:hover { background: var(--tilo-selected); border-color: var(--tilo-accent); }
 
 /* Keep a common baseline as the dock grows into the workspace. */

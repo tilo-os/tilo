@@ -981,7 +981,7 @@ use tilo_ui_base::page_css::lifts_under_label;
 /// | `Destructive` | deletes, removes or revokes something | the secondary face in a wash of the danger hue, lettered in danger ink; filled solid only inside the confirmation step |
 /// | `Plain` | inline text actions, toolbar glyphs, close buttons | nothing at rest, a lift of its ground under the pointer; a labelled one's ink sits on its layout edge and its lift and hit area reach outward |
 /// | `Tile` | app glyph on a colored tile | translucent pointer feedback leaves the artwork visible |
-/// | `Key` | a keypad or keyboard key (a calculator digit, an on-screen key, a one-letter toggle) | a faint lift of its ground at rest, its label in `Title` |
+/// | `Key` | a keypad or keyboard key (a calculator digit, an on-screen key, a one-letter toggle) | a faint lift of its ground with type sized to the key |
 /// | `Bar` | a control of the shell's top bar or a window's bar | the bar control ([`crate::widget::BarControlFace`]): nothing at rest, half a lift under the pointer, a whole lift while pressed or on, its icon in primary ink on the bar's ground |
 ///
 /// Every role has the control radius (`radii.control`): buttons are not pills.
@@ -1309,7 +1309,12 @@ impl FaceMetrics {
     fn of_role(size: ControlSize, role: ButtonRole, theme: &Theme) -> Self {
         let mut metrics = Self::of(size, theme);
         if role == ButtonRole::Key {
-            metrics.label_style = theme.text(tilo_ui_base::tokens::TextRole::Title);
+            use tilo_ui_base::tokens::TextRole;
+            metrics.label_style = theme.text(match size {
+                ControlSize::Small => TextRole::Label,
+                ControlSize::Regular => TextRole::Heading,
+                ControlSize::Large => TextRole::Title,
+            });
             metrics.icon = f64::from(metrics.label_style.size).round();
         }
         if role == ButtonRole::Bar {
