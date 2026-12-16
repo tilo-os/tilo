@@ -369,6 +369,13 @@ fn place_header(
         .map(|index| compact.get(index).copied().unwrap_or(0.0))
         .collect();
     let line_avail = (g.line_trail(column, m) - lead).max(0.0);
+    // A leading toolbar can fold every command, but its overflow button must
+    // still have a full hit target beside Back and the primary action.
+    let toolbar = index_of(Part::Leading(column))
+        .and_then(|part| ctx.widget(part))
+        .and_then(super::hosted_toolbar)
+        .is_some();
+    let reserved = if toolbar { m.chip + gap } else { 0.0 };
     let given = give_way(
         &RowWidths {
             title: title_whole,
@@ -379,11 +386,21 @@ fn place_header(
             menu: if menu_kept { more_w } else { 0.0 },
             gap,
         },
-        avail,
+        (avail - reserved).max(0.0),
         line_avail,
     );
-    let primary_line = !inputs.actions_listed && main_action.is_some() && given.primary_line;
-    let primary_icon = !inputs.actions_listed && given.primary_icon;
+    let fold_for_toolbar = toolbar
+        && given.primary_line
+        && main_action.is_some_and(|i| {
+            fit.capable.get(i).copied().unwrap_or(false)
+                && compact.get(i).copied().unwrap_or(primary_words)
+                    + reserved
+                    + if menu_kept { more_w + gap } else { 0.0 }
+                    <= avail
+        });
+    let primary_line =
+        !inputs.actions_listed && main_action.is_some() && given.primary_line && !fold_for_toolbar;
+    let primary_icon = !inputs.actions_listed && (given.primary_icon || fold_for_toolbar);
     // A primary at its icon stands in the row at the width its icon takes.
     if primary_icon && let Some(main) = main_action {
         let icon = compact.get(main).copied().unwrap_or(0.0);
