@@ -32,6 +32,10 @@ windows_target() {
   esac
 }
 
+windows_digest() {
+  (cd "$(dirname -- "$1")" && sha256sum -- "$(basename -- "$1")" > "$(basename -- "$1").sha256")
+}
+
 # Put the pinned channel and package manifests where cargo-xwin reads them from,
 # so the only thing it downloads is the SDK's own packages, each checked against
 # the package manifest's hashes.

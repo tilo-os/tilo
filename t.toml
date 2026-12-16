@@ -5931,7 +5931,7 @@ name = "build/windows-sdk-{arch}"
 # the SDK and CRT versions there too. So the archive is served from the cache instead of fetched
 # again by every Windows build, and a new SDK is a commit that replaces those pins.
 egress = { to = ["download.visualstudio.microsoft.com:443"], pinned = true }
-run = "bash tools/ci/windows/build.sh sdk {arch} /target/windows/sdk"
+run = "bash tools/ci/windows/sdk.sh {arch} /target/windows/sdk"
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
 outputs = ["/target/windows/sdk/sdk-{arch}.tar.zst", "/target/windows/sdk/sdk-{arch}.tar.zst.sha256"]
 default = false

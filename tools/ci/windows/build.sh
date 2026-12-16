@@ -16,13 +16,9 @@ set -euo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 . "$here/xwin-env.sh"
-mode="${1:?sdk, imager or tests}"
+mode="${1:?sdk, imager, tests or runtime}"
 arch="${2:?x86_64 or aarch64}"
 target="$(windows_target "$arch")"
-
-digest() {
-  (cd "$(dirname -- "$1")" && sha256sum -- "$(basename -- "$1")" > "$(basename -- "$1").sha256")
-}
 
 # ring compiles its Windows ARM64 sources with plain `clang` whatever cc-rs
 # is told, but with the target's CFLAGS, which cargo-xwin writes for clang-cl
@@ -94,39 +90,14 @@ runtime_package() {
   [[ "$root" =~ ^[0-9a-f]{64}$ ]] || { printf 'unexpected runtime package id %s\n' "$root" >&2; exit 1; }
   rm -rf -- "$runtimes" && mkdir -p "$runtimes"
   install -m 0644 "${whole[0]}" "$runtimes/$root.tapp"
-  digest "$runtimes/$root.tapp"
+  windows_digest "$runtimes/$root.tapp"
   "$tools/tilo-runtime-bundle" key pubkey --identity "$identity" >"$runtimes/trusted-publishers.txt"
   rm -rf -- "$work"
 }
 
 case "$mode" in
   sdk)
-    out="${3:?output directory}"
-    mkdir -p "$out"
-    export XWIN_CACHE_DIR="${TMPDIR:-/tmp}/xwin-download-$arch" XWIN_ARCH="$arch"
-    rm -rf -- "$XWIN_CACHE_DIR"
-    mkdir -p "$XWIN_CACHE_DIR"
-    seed_windows_sdk_manifests "$XWIN_CACHE_DIR"
-    # `cargo xwin env` sets up the toolchain (downloading the CRT and SDK
-    # into XWIN_CACHE_DIR, from the manifests seeded above) and prints the
-    # environment it would build with. It runs in an empty crate of its own:
-    # in the checkout cargo would read every member of the workspace, and the
-    # download would then depend on all of them rather than on the pins alone.
-    probe="${TMPDIR:-/tmp}/xwin-probe-$arch"
-    rm -rf -- "$probe"
-    mkdir -p "$probe/src"
-    printf '[package]\nname = "xwin-probe"\nversion = "0.0.0"\nedition = "2021"\n\n[workspace]\n' >"$probe/Cargo.toml"
-    : >"$probe/src/lib.rs"
-    # The same toolchain the checkout builds with, which is all of it the probe reads.
-    cp "$here/../../../rust-toolchain.toml" "$probe/"
-    (cd "$probe" && cargo xwin env --target "$target" >/dev/null)
-    rm -rf -- "$probe"
-    test -f "$XWIN_CACHE_DIR/xwin/DONE"
-    tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$XWIN_CACHE_DIR" -cf - . \
-      | zstd -T4 -10 --quiet -o "$out/sdk-$arch.tar.zst" -f
-    digest "$out/sdk-$arch.tar.zst"
-    du -sh "$XWIN_CACHE_DIR" "$out/sdk-$arch.tar.zst"
-    rm -rf -- "$XWIN_CACHE_DIR"
+    exec bash "$here/sdk.sh" "$arch" "${3:?output directory}"
     ;;
   imager)
     sdk="${3:?SDK archive}" out="${4:?output directory}"
@@ -134,7 +105,7 @@ case "$mode" in
     cargo xwin build --locked --release -p imager --bin imager --features host-media-writer --target "$target"
     mkdir -p "$out"
     install -m 0644 "${CARGO_TARGET_DIR:-target}/$target/release/imager.exe" "$out/imager.exe"
-    digest "$out/imager.exe"
+    windows_digest "$out/imager.exe"
     ;;
   tests)
     sdk="${3:?SDK archive}" out="${4:?output directory}"
@@ -153,7 +124,7 @@ if len(paths) != 1:
 print(paths[0])' "${TMPDIR:-/tmp}/imager-tests.json")"
     mkdir -p "$out"
     install -m 0644 "$executable" "$out/imager-tests.exe"
-    digest "$out/imager-tests.exe"
+    windows_digest "$out/imager-tests.exe"
     # The fonts the tests set text in: the build publishes them in the profile directory's
     # font-catalogs, which a test program finds above itself, so they go beside the copy.
     profile="$(dirname -- "$(dirname -- "$executable")")"
@@ -203,7 +174,7 @@ print(paths[0])' "${TMPDIR:-/tmp}/$crate-tests.json")"
     cargo xwin build --locked -p tilo-daemon -p tilolang-process \
       --features tilolang-process/app-launch --target "$target"
     install -m 0644 "${CARGO_TARGET_DIR:-target}/$target/debug/tilo-runtime.exe" "$out/tilo-runtime.exe"
-    digest "$out/tilo-runtime.exe"
+    windows_digest "$out/tilo-runtime.exe"
     if [ "$arch" = x86_64 ]; then
       runtime_package "${CARGO_TARGET_DIR:-target}/$target/debug/tilolang-process.exe" "$out/runtimes"
     fi
