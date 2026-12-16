@@ -180,3 +180,69 @@ fn a_name_said_beside_a_control_is_the_control() {
         "the headline says the name as well: {roles:?}"
     );
 }
+
+/// A pointer that enters a button and then leaves the window, with no move across the control
+/// after it — the person carries it up onto another surface — leaves no hovered face behind, and
+/// the press the leave ended clicks nothing when a release comes back over the button.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_pointer_leaving_the_window_ends_a_buttons_hover() {
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    use tilo_ui_base::synthetic_input::PointerAction as Act;
+
+    let clicked = Rc::new(Cell::new(0u32));
+    let button = Button::new("save", "Save").on_click({
+        let clicked = Rc::clone(&clicked);
+        move || clicked.set(clicked.get() + 1)
+    });
+    let mut driver = Driver::for_root(
+        State::new(),
+        button,
+        (240, 80),
+        tilo_ui_base::Theme::dark().with_reduce_motion(true),
+    );
+    let bounds = driver
+        .controls()
+        .into_iter()
+        .find(|control| control.name.as_deref() == Some("Save"))
+        .and_then(|control| control.bounds)
+        .expect("the button offers a control with bounds");
+    let (x, y) = (bounds.center().x, bounds.center().y);
+    let at_rest = driver.render_rgba();
+    driver.hover_at(x, y);
+    let hovered = driver.render_rgba();
+    assert!(
+        OffscreenRenderer::pixels_differing_beyond_aa(&hovered, &at_rest) > 0,
+        "the pointer over the button fills it"
+    );
+
+    // The window hears the pointer leave and no move across the control after it.
+    driver.send(&Act::Leave.event(1.0));
+    let after_leave = driver.render_rgba();
+    assert_eq!(
+        OffscreenRenderer::pixels_differing_beyond_aa(&after_leave, &at_rest),
+        0,
+        "no pixel of the button still looks hovered once the pointer left the window"
+    );
+
+    // A press the leave ended is no click when the pointer comes back and releases over it.
+    driver.hover_at(x, y);
+    driver.press_and_hold_at(x, y);
+    driver.send(&Act::Leave.event(1.0));
+    driver.hover_at(x, y);
+    driver.release_here();
+    assert_eq!(
+        clicked.get(),
+        0,
+        "a press the pointer leave ended clicks nothing when its release comes back over it"
+    );
+
+    // The same press and release without a leave in between is the click it is.
+    driver.press_and_hold_at(x, y);
+    driver.release_here();
+    assert_eq!(
+        clicked.get(),
+        1,
+        "a press and release over the button clicks it"
+    );
+}
