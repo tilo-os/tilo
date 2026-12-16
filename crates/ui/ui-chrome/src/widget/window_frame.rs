@@ -39,6 +39,7 @@ use tilo_ui::{
 use tilo_ui::{widget::primitives::SurfaceLevel, widget::primitives::paint_surface};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::interaction::InteractionEnvironment;
+use tilo_ui_base::motion::{CROSS_FADE, Direction, MotionValue};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::Length;
@@ -239,6 +240,11 @@ pub struct WindowFrame {
     /// view builds again each time the layout changes still moves rather than jumping.
     placed: tilo_ui_base::motion::Placed,
     flight: tilo_ui_base::motion::Flight,
+    /// The keyboard edge changes immediately. Only the floating shadow eases.
+    elevation: MotionValue<f32>,
+    painted_elevation: f32,
+    shadow_reach: vello::kurbo::Insets,
+    opaque_inset: Option<f64>,
     last_painted: Option<Rect>,
     /// The resource the bar carries when it is picked up, by its published address: what a
     /// press on the bar's empty area publishes on the drag bus once it travels past the
@@ -554,6 +560,10 @@ impl Described for WindowFrame {
             bar: Rect::ZERO,
             pill: Rect::ZERO,
             flight: tilo_ui_base::motion::Flight::new(destination),
+            elevation: MotionValue::new(f32::from(focused)),
+            painted_elevation: f32::from(focused),
+            shadow_reach: vello::kurbo::Insets::ZERO,
+            opaque_inset: None,
             last_painted: None,
             placed: if leaving {
                 // A window the shell keeps only as it leaves: it starts whole where it stood and
@@ -1409,6 +1419,7 @@ impl Decorator for WindowFrame {
         node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         self.motion = theme.motion();
+        self.shadow_reach = window_reach(theme);
         let m = HeaderRowMetrics::resolve_for(theme, self.interaction);
         self.offer_bar(&m);
         self.build_bar(self.shape(), &m);
@@ -1473,7 +1484,8 @@ impl Decorator for WindowFrame {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.layers.needs_redraw()
+        self.depth_changing()
+            || self.layers.needs_redraw()
             || self.layers.needs_animation_frame()
             || self.resize_dirty
             || self.grip.is_some()
@@ -1492,6 +1504,7 @@ impl Decorator for WindowFrame {
         // A late frame can land after the spring settles. Draw once more
         // to clear the last pixels and acknowledge the departure.
         (self.leaving && !self.departure_sent && self.rect.area() > 0.0)
+            || self.depth_changing()
             || self.placed.is_moving(tilo_ui_base::motion::frame_now())
             || self.layers.needs_animation_frame()
             || self
@@ -1504,13 +1517,30 @@ impl Decorator for WindowFrame {
         let now = tilo_ui_base::motion::frame_now();
         // The flight can leave the layout box entirely. Cover both samples
         // even when the next paint skips straight to the end of the motion.
-        let previous = self.last_painted.unwrap_or(self.rect);
+        let bounds = self.rect.inset(self.shadow_reach);
+        let previous = self.last_painted.unwrap_or(bounds);
         if self.placed.is_moving(now)
-            || previous != self.rect
+            || previous != bounds
             || (self.leaving && !self.departure_sent)
         {
-            let next = self.placed.pose(self.rect, now).drawn_rect(self.rect);
+            let next = self.placed.pose(self.rect, now).drawn_rect(bounds);
             regions.push(previous.union(next));
+        } else if self.depth_changing() {
+            // An opaque, stationary window hides its own shadow. Preserve
+            // the app's pixels while the light around it changes.
+            if let Some(inset) = self.opaque_inset {
+                let inner = self.rect.inflate(-inset, -inset);
+                if inner.width() > 0.0 && inner.height() > 0.0 {
+                    regions.extend([
+                        Rect::new(bounds.x0, bounds.y0, bounds.x1, inner.y0),
+                        Rect::new(bounds.x0, inner.y1, bounds.x1, bounds.y1),
+                        Rect::new(bounds.x0, inner.y0, inner.x0, inner.y1),
+                        Rect::new(inner.x1, inner.y0, bounds.x1, inner.y1),
+                    ]);
+                    return;
+                }
+            }
+            regions.push(bounds);
         }
     }
 
@@ -1543,9 +1573,24 @@ impl Decorator for WindowFrame {
             return;
         }
         let pose = self.placed.pose(rect, now);
-        let drawn = pose.drawn_rect(rect);
-        self.last_painted = Some(drawn);
-        let bounds = rect.union(drawn);
+        let target = f32::from(self.focused);
+        let direction = if self.focused {
+            Direction::Enter
+        } else {
+            Direction::Exit
+        };
+        let timing = CROSS_FADE.timing(
+            direction,
+            theme.motion(),
+            tilo_ui_base::motion::input_source(),
+        );
+        self.elevation.set(target, timing, now);
+        self.painted_elevation = self.elevation.get(now).clamp(0.0, 1.0);
+        // Pose applies its own transform to the opacity clip. Include the
+        // whole shadow in local coordinates, then transform once for damage.
+        self.shadow_reach = window_reach(theme);
+        let bounds = rect.inset(self.shadow_reach);
+        self.last_painted = Some(pose.drawn_rect(bounds));
         pose.paint(scene, transform, bounds, |scene, transform| {
             self.paint_frame(
                 &mut tilo_ui_base::draw::DrawCtx::new(scene, transform, text, theme, env),
@@ -1695,7 +1740,29 @@ pub fn corner_radii(
     vello::kurbo::RoundedRectRadii::new(leading, trailing, trailing, leading)
 }
 
+/// The blur kernels and edge extend past the layout box. Keep the same
+/// envelope throughout a focus change, including the last fading sample.
+fn window_reach(theme: &Theme) -> vello::kurbo::Insets {
+    let unit = Rect::new(0.0, 0.0, 1.0, 1.0);
+    let mut bounds = unit.inflate(2.0, 2.0);
+    for layer in std::iter::once(theme.tokens.elevation.window)
+        .chain(tilo_ui_base::surface::floating_lift(theme))
+    {
+        if let Some(area) = tilo_ui_base::surface::shadow_bounds(unit, &layer) {
+            bounds = bounds.union(area);
+        }
+    }
+    bounds - unit
+}
+
 impl WindowFrame {
+    fn depth_changing(&self) -> bool {
+        !self.departure_sent
+            && self.rect.area() > 0.0
+            && ((self.painted_elevation - f32::from(self.focused)).abs() > f32::EPSILON
+                || self.elevation.is_moving(tilo_ui_base::motion::frame_now()))
+    }
+
     /// The window itself, drawn where `rect` says: what [`Decorator::draw`] draws once the
     /// window is posed where its arrival or move has reached.
     fn paint_frame(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>, rect: Rect) {
@@ -1706,9 +1773,20 @@ impl WindowFrame {
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
         let radius = SurfaceLevel::Window.radius(theme).min(rect.height() / 2.0);
+        self.opaque_inset = (!theme
+            .finish(tilo_ui_base::tokens::SurfaceRole::Window)
+            .translucent())
+        .then_some(radius.max(2.0));
         let radii = corner_radii(radius, self.square_leading, self.square_trailing);
-        if self.focused {
-            tilo_ui_base::surface::floating_shadow(scene, transform, rect, radius, 1.0, theme);
+        if self.painted_elevation > 0.0 {
+            tilo_ui_base::surface::floating_shadow(
+                scene,
+                transform,
+                rect,
+                radius,
+                self.painted_elevation,
+                theme,
+            );
         }
         let on = paint_surface(scene, transform, rect, SurfaceLevel::Window, theme);
         scene.push_layer(
@@ -2275,6 +2353,53 @@ mod tests {
     }
 
     #[test]
+    fn changing_focus_lifts_the_window_without_repainting_the_document() {
+        use tilo_process_services::time::Duration;
+        use tilo_ui_base::motion::{frame_now, note_source, pin_frame, pin_frame_at};
+        use tilo_ui_base::tokens::MotionSource;
+
+        let _clock = pin_frame();
+        let now = frame_now();
+        let theme = Theme::light();
+        let mut frame = WindowFrame::from_props("w", WindowFrameProps::default());
+        frame.rect = Rect::new(40.0, 40.0, 200.0, 160.0);
+        let shadow = |pixels: &[u8]| from_ground(pixels, &theme, 120, 172);
+        let behind = drawn(&theme, &mut frame);
+        note_source(MotionSource::Pointer);
+        assert!(frame.set_props(WindowFrameProps {
+            focused: true,
+            ..Default::default()
+        }));
+        let pressed = drawn(&theme, &mut frame);
+        assert!(from_ground(&pressed, &theme, 120, 39) > from_ground(&behind, &theme, 120, 39));
+        assert!(Widget::needs_animation_frame(&frame));
+        let _mid = pin_frame_at(now + Duration::from_millis(32));
+        let midway = drawn(&theme, &mut frame);
+        let _end = pin_frame_at(now + Duration::from_secs(1));
+        let mut damage = Vec::new();
+        Widget::collect_damage(&frame, &mut damage);
+        assert!(
+            damage
+                .iter()
+                .any(|area| area.contains(Point::new(120.0, 172.0)))
+        );
+        assert!(!damage.iter().any(|area| area.contains(frame.rect.center())));
+        let front = drawn(&theme, &mut frame);
+        assert!(
+            shadow(&pressed) < shadow(&midway) && shadow(&midway) < shadow(&front),
+            "shadow samples: {}, {}, {}",
+            shadow(&pressed),
+            shadow(&midway),
+            shadow(&front)
+        );
+        assert!(!Widget::needs_animation_frame(&frame));
+        note_source(MotionSource::Action);
+        assert!(frame.set_props(WindowFrameProps::default()));
+        let released = drawn(&theme, &mut frame);
+        assert_eq!(released, behind);
+    }
+
+    #[test]
     fn the_window_fills_its_frame_under_one_bar() {
         let rect = Rect::new(0.0, 0.0, 480.0, 360.0);
         let mut frame = WindowFrame::from_props(
@@ -2833,6 +2958,10 @@ mod tests {
         let mid = now + tilo_process_services::time::Duration::from_millis(80);
         let _later = tilo_ui_base::motion::pin_frame_at(mid);
         let going = frame.placed.pose(rect, mid).drawn_rect(rect);
+        let shadow_on_right = frame
+            .placed
+            .pose(rect, mid)
+            .to_drawn(Point::new(rect.x1 + 5.0, 180.0));
         let control = Point::new(30.0, 700.0);
         assert!(
             going.width() < rect.width()
@@ -2847,6 +2976,10 @@ mod tests {
         let mut damage = Vec::new();
         Widget::collect_damage(frame.as_ref(), &mut damage);
         assert!(damage.iter().any(|area| area.contains(going.center())));
+        assert!(
+            damage.iter().any(|area| area.contains(shadow_on_right)),
+            "clear the departing shadow"
+        );
         let _ = drawn(&theme, &mut frame);
         assert!(!Widget::needs_animation_frame(frame.as_ref()));
         let _ = drawn(&theme, &mut frame);
