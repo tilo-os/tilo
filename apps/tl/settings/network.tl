@@ -56,6 +56,8 @@ view network_first(page: State<Text>, chosen: State<Text>) {
     state password: Text = ""
     let net = device.network
     let wifi = net.wifi
+    // The cable or radio can be connected while the internet is unreachable.
+    ui.Text(connectivity_words(net.connectivity))
     ui.Section("Wi-Fi") {
         if not wifi.available {
             ui.Text("This device has no Wi-Fi", role: .caption, secondary: true)
@@ -64,7 +66,11 @@ view network_first(page: State<Text>, chosen: State<Text>) {
                 "Wi-Fi",
                 secondary: if wifi.hardware_blocked {
                     "A switch on the device holds it off"
-                } else if wifi.on { "On" } else { "Off" },
+                } else if not wifi.on {
+                    "Off"
+                } else if let joined = wifi.networks.find(n -> n.connected) {
+                    "Connected to {joined.name}"
+                } else { "On" },
                 icon: .wifi,
             ) {
                 trailing: {
@@ -277,9 +283,11 @@ view network_rows(
     for n in networks {
         ui.ListRow(
             n.name,
-            secondary: if n.connected {
+            secondary: if n.connected and page == "all" {
                 connectivity_words(net.connectivity)
-            } else if n.known { "Known" } else if n.secure { "Secured" } else { "Open" },
+            } else if n.known and not n.connected {
+                "Known"
+            } else if n.secure { "Secured" } else { "Open" },
             selected: n.connected,
             icon: if n.secure { .lock } else { .wifi },
             mark: if n.known { .check },
@@ -980,13 +988,15 @@ fn metered_words(metered: device.Metered) -> Text {
     } else if metered == .unmetered { "Unmetered" } else { "The network says" }
 }
 
-/// What the radios say of a connected network.
+/// What the device's internet check found, independently of the link.
 fn connectivity_words(c: device.Connectivity) -> Text {
-    if c == .portal {
-        "Sign in to the network"
+    if c == .full {
+        "Connected to the internet"
+    } else if c == .portal {
+        "Sign-in required"
     } else if c == .limited {
-        "Connected, no internet"
-    } else if c == .offline { "Offline" } else { "Connected" }
+        "Limited connectivity"
+    } else if c == .offline { "Offline" } else { "Connectivity not checked" }
 }
 
 /// What mobile data says: the modem's network and how strong it is.

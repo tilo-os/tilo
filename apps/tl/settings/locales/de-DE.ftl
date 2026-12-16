@@ -1595,6 +1595,7 @@ d-c4tbp74f = Network pane
     .w-this-device-has-no-wi-fi = Dieses Gerät hat kein WLAN
     .w-a-switch-on-the-device-holds = Ein Schalter am Gerät hält es aus
     .w-a-switch-on-the-device-holds-2 = Ein Schalter am Gerät hält WLAN aus.
+    .w-connected-to = Verbunden mit { $name }
     .w-airplane-mode-holds-the-radios-off = Der Flugmodus hält die Funkverbindungen aus
     .w-wi-fi-is-off = WLAN ist aus
     .w-sign-in-to-this-network = Bei diesem Netzwerk anmelden
@@ -2746,10 +2747,11 @@ d-kiz3mlr2 = Taktungswörter
     .w-the-network-says = Das Netz sagt es
 
 d-fav4ccpf = Verbindungswörter
-    .w-sign-in-to-the-network = Im Netz anmelden
-    .w-connected-no-internet = Verbunden, kein Internet
+    .w-connected-to-the-internet = Mit dem Internet verbunden
+    .w-sign-in-required = Anmeldung erforderlich
+    .w-limited-connectivity = Eingeschränkte Verbindung
     .w-offline = Offline
-    .w-connected = Verbunden
+    .w-connectivity-not-checked = Internetverbindung nicht geprüft
 
 d-wuyttjt6 = Mobilfunkwörter
     .w-no-modem = Kein Modem

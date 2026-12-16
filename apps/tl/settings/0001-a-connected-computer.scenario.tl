@@ -155,6 +155,15 @@ scenario "a connected computer" {
                     allowed_ips: ["10.8.0.0/24"],
                     peer_public_key: .some("xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg="),
                     keepalive: .some(25),
+                    state: .connected,
+                    since: 0,
+                    notice: .none,
+                    received: 0,
+                    sent: 0,
+                    received_rate: 0.0,
+                    sent_rate: 0.0,
+                    handshake: .none,
+                    tor: false,
                 ),
                 device.VpnProfile(
                     name: "Old office",
@@ -171,6 +180,15 @@ scenario "a connected computer" {
                     allowed_ips: [],
                     peer_public_key: .none,
                     keepalive: .none,
+                    state: .down,
+                    since: 0,
+                    notice: .none,
+                    received: 0,
+                    sent: 0,
+                    received_rate: 0.0,
+                    sent_rate: 0.0,
+                    handshake: .none,
+                    tor: false,
                 ),
             ],
             plugins: [
@@ -236,4 +254,6 @@ scenario "a connected computer" {
             problem: .none,
         ),
     )
+    let s = root Settings
+    s.pane = "network"
 }

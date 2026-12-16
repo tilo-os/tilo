@@ -27,7 +27,8 @@ the page and Browser names the loaded document after its title.
 
 ``scenario APP_ID`` runs one installed package's certified accessibility
 scenario by its package id. With ``--include-others``, the named app is required
-and runs first. With no command, every installed scenario runs.
+and runs first. Add ``--settings-network`` to check the network in that run's
+Settings window. With no command, every installed scenario runs.
 
 ``settings-network`` opens Settings' Network pane and requires what it reads
 out to match ``nmcli`` on the same device: the connected Wi-Fi network, the
@@ -846,7 +847,7 @@ def wait_for_tree(client: AtspiClient, names: tuple[str, ...], subject: str) -> 
     )
 
 
-def exercise(scenario: Scenario, address: str) -> None:
+def exercise(scenario: Scenario, address: str, *, check_network: bool = False) -> None:
     print(f"AT-SPI: opening {scenario.app_id}", flush=True)
     bus_name, pid = open_in_session(address, scenario.app_name)
     try:
@@ -854,6 +855,8 @@ def exercise(scenario: Scenario, address: str) -> None:
         initial = wait_for_reachable(client, (scenario.root, *scenario.required), scenario.app_id)
         client.click(initial, scenario.action)
         wait_for_tree(client, scenario.after_action, scenario.app_id)
+        if check_network:
+            settings_network(client)
     except CheckError as error:
         raise CheckError(f"{scenario.app_id}: {error}") from error
     finally:
@@ -1022,7 +1025,14 @@ def network_expectation(devices: str, connectivity: str) -> NetworkExpectation:
         if len(fields) < 3 or fields[1] != "connected":
             continue
         if fields[0] == "wifi" and wifi is None and fields[2] not in ("", "--"):
-            wifi = f"Connected to {fields[2]}"
+            # CONNECTION names a saved profile. The row shows the active SSID,
+            # which can differ after a rename or when two profiles share a name.
+            rows = command("nmcli", "-t", "-f", "IN-USE,SSID", "device", "wifi", "list", "--rescan", "no")
+            active = [split_terse(row) for row in rows.splitlines()]
+            ssid = next((name for mark, name in active if mark == "*" and name), None)
+            if not ssid:
+                raise CheckError("nmcli reports connected Wi-Fi without an active network")
+            wifi = f"Connected to {ssid}"
         elif fields[0] == "ethernet":
             wired = True
     verdict = connectivity.strip().lower()
@@ -1050,10 +1060,6 @@ def network_mismatches(names: list[str], expected: NetworkExpectation) -> list[s
         problems.append(f"connectivity {expected.connectivity!r}")
     if expected.wifi and expected.wifi not in texts:
         problems.append(f"Wi-Fi status {expected.wifi!r}")
-    if expected.wired and not any(
-        text == "Connected" or text.startswith("Connected · ") for text in texts
-    ):
-        problems.append("a connected wired status")
     errors = [text for text in texts if text.startswith(READ_ERROR_MARKERS)]
     if errors:
         problems.append(f"no read error, but it shows {errors!r}")
@@ -1108,36 +1114,39 @@ def settings_device_code(address: str) -> str:
         close_app(pid)
 
 
-def settings_network(address: str) -> None:
+def settings_network(client: AtspiClient) -> None:
     devices = command("nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device", "status")
     connectivity = command("nmcli", "-t", "networking", "connectivity")
     expected = network_expectation(devices, connectivity)
-    bus_name, pid = open_in_session(address, SETTINGS_APP_NAME)
-    try:
-        client = AtspiClient(address, bus_name)
-        select_settings_pane(client, NETWORK_PANE)
-        deadline = time.monotonic() + NETWORK_TIMEOUT_SECONDS
-        problems: list[str] = ["the pane was never read"]
-        names: list[str] = []
-        while time.monotonic() < deadline:
-            try:
-                names = list(client.tree(SHELL_TREE_NODE_LIMIT).values())
-            except CheckError:
-                time.sleep(POLL_SECONDS * 4)
-                continue
-            problems = network_mismatches(names, expected)
-            if not problems:
-                break
-            time.sleep(POLL_SECONDS * 10)
-        if problems:
-            observed = "\n".join(sorted({name.strip() for name in names if name.strip()}))
-            raise CheckError(
-                f"Settings' Network pane disagrees with nmcli ({expected}): it lacks "
-                f"{'; '.join(problems)}; observed AT-SPI names:\n{observed}\n"
-                f"session log: {app_log(SETTINGS_APP_NAME)}"
-            )
-    finally:
-        close_app(pid)
+    select_settings_pane(client, NETWORK_PANE)
+    deadline = time.monotonic() + NETWORK_TIMEOUT_SECONDS
+    problems: list[str] = ["the pane was never read"]
+    names: list[str] = []
+    while time.monotonic() < deadline:
+        try:
+            tree = client.tree(SHELL_TREE_NODE_LIMIT)
+            names = list(tree.values())
+            # ListRow publishes its secondary line as its description. Another
+            # link being connected cannot establish that the cable is live.
+            if expected.wifi:
+                names.extend(client.property(path, "Description") for path in client.named(tree, "Wi-Fi"))
+            wired = [client.property(path, "Description") for path in client.named(tree, "Wired network")]
+        except CheckError:
+            time.sleep(POLL_SECONDS * 4)
+            continue
+        problems = network_mismatches(names, expected)
+        if expected.wired and not any("'Connected'" in value for value in wired):
+            problems.append("a connected wired status")
+        if not problems:
+            break
+        time.sleep(POLL_SECONDS * 10)
+    if problems:
+        observed = "\n".join(sorted({name.strip() for name in names if name.strip()}))
+        raise CheckError(
+            f"Settings' Network pane disagrees with nmcli ({expected}): it lacks "
+            f"{'; '.join(problems)}; observed AT-SPI names:\n{observed}\n"
+            f"session log: {app_log(SETTINGS_APP_NAME)}"
+        )
     print(f"Settings network status matches nmcli: {expected}")
 
 
@@ -1594,6 +1603,10 @@ def main() -> int:
         "--include-others", action="store_true",
         help="require this scenario first, then run every other installed scenario",
     )
+    scenario.add_argument(
+        "--settings-network", action="store_true",
+        help="require the Settings scenario and check Network in that same window",
+    )
     opener = sub.add_parser(
         "open",
         help="open an installed app in the session; print its window (BUS@PATH) and pid",
@@ -1710,7 +1723,11 @@ def main() -> int:
             print(settings_device_code(address))
             return 0
         if args.command == "settings-network":
-            settings_network(address)
+            bus, pid = open_in_session(address, SETTINGS_APP_NAME)
+            try:
+                settings_network(AtspiClient(address, bus))
+            finally:
+                close_app(pid)
             return 0
         if args.command == "type-into":
             prepare_typing(address, args.app_name, args.create, args.state, args.field)
@@ -1753,8 +1770,12 @@ def main() -> int:
             else:
                 scenarios.remove(selected)
                 scenarios.insert(0, selected)
+        network = args.command == "scenario" and args.settings_network
+        settings_id = "so.tilo.settings"
+        if network and not any(s.app_id == settings_id for s in scenarios):
+            raise CheckError("--settings-network requires the signed Settings scenario")
         for candidate in scenarios:
-            exercise(candidate, address)
+            exercise(candidate, address, check_network=network and candidate.app_id == settings_id)
     except CheckError as error:
         print(f"AT-SPI external-client failed: {error}", file=sys.stderr)
         return 1
