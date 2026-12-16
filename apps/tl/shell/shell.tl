@@ -628,7 +628,7 @@ view top_bar(traditional: Bool) {
     if shell.editing != "" {
         row(fill, align: .center, gap: .related) {
             editor_handle(shell, "bar", viewing.id(), "Top bar")
-            scroll(axis: .horizontal, height: 40dp, fill) {
+            scroll(axis: .horizontal, height: 48dp, fill) {
                 ui.DragRun(axis: .horizontal, gap: .tight, align: .center) {
                     on drop(moved: BarPart, at: Int): place_part(shell, moved, at)
                     for part in shell.bar_parts {
