@@ -2168,7 +2168,10 @@ view library(lib: Library) {
     on show(b: Book): open(b)
     on show(g: BookCollection): set(scope, g.id).then(set(showing, 0))
     let browsing = showing != 1 and showing != 2
-    let listed = browsing and (lib.reader_listed.get(invoker.id()) ?? false)
+    // A short shelf can show several complete rows, but only part of a cover.
+    // Keep an explicit layout choice across resizes.
+    let short = space.height < 30.0
+    let listed = browsing and (lib.reader_listed.get(invoker.id()) ?? short)
     let large_covers = lib.reader_large_covers.get(invoker.id()) ?? false
     let group = lib.collections.find(g -> g.id == scope)
     // A collection can disappear while another member is looking at it.
@@ -2210,7 +2213,7 @@ view library(lib: Library) {
         )
     } else if selecting { books.filter(b -> picked.contains(b.id)) } else { [] }
     let on_shelf = browsing and not choosing and not selecting
-    let resume = if on_shelf and active_scope == "" and books.len() > 1 {
+    let resume = if on_shelf and not short and active_scope == "" and books.len() > 1 {
         if my_sort_by(lib, invoker) == "recent" {
             books.find(b -> in_progress(b, invoker))
         } else {
