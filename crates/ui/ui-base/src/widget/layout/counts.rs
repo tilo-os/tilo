@@ -34,6 +34,9 @@ pub struct LayoutCounts {
     pub marked_leaves: u64,
     /// Wall time inside solves, probes included.
     pub solve_nanos: u64,
+    /// Walks of a long collection's kept heights, which place its items after one was measured:
+    /// one for each batch of rows a pass measured.
+    pub prefix_rebuilds: u64,
 }
 
 impl LayoutCounts {
@@ -48,6 +51,7 @@ impl LayoutCounts {
         marked: 0,
         marked_leaves: 0,
         solve_nanos: 0,
+        prefix_rebuilds: 0,
     };
 
     /// Add another reading to this one: a run that laid windows out on several threads.
@@ -62,6 +66,7 @@ impl LayoutCounts {
         self.marked = self.marked.saturating_add(other.marked);
         self.marked_leaves = self.marked_leaves.saturating_add(other.marked_leaves);
         self.solve_nanos = self.solve_nanos.saturating_add(other.solve_nanos);
+        self.prefix_rebuilds = self.prefix_rebuilds.saturating_add(other.prefix_rebuilds);
     }
 }
 
@@ -116,6 +121,10 @@ pub(crate) fn copy() {
 
 pub(crate) fn measure() {
     counted(|counts| counts.measures = counts.measures.saturating_add(1));
+}
+
+pub(crate) fn prefix_rebuilt() {
+    counted(|counts| counts.prefix_rebuilds = counts.prefix_rebuilds.saturating_add(1));
 }
 
 /// A solve of a window's own tree marked a node to be measured again; `leaf` when it has no children.

@@ -1358,37 +1358,50 @@ where
 
     /// Store a measured height for the stable key currently at `index`.
     pub fn measure(&mut self, index: usize, key: K, height: f64) -> bool {
-        if index >= self.count {
-            return false;
-        }
-        let next = valid_height(height);
-        let reread = self.reread.as_ref() == Some(&key);
-        if reread {
-            self.reread = None;
-        }
-        if self
-            .measurements
-            .get(&key)
-            .is_some_and(|old| old.to_bits() == next.to_bits())
-            && self.positions.get(&key) == Some(&index)
-        {
-            return false;
-        }
+        self.measure_all([(index, key, height)])
+    }
+
+    /// Store the heights a layout pass measured, each for the stable key at its index, and place
+    /// the items after them once: a pass that measures a screenful of rows costs one walk of the
+    /// heights kept, not one for each row, however far down a long collection it stands.
+    pub fn measure_all(&mut self, rows: impl IntoIterator<Item = (usize, K, f64)>) -> bool {
         let mut anchor = self.capture_numeric_anchor();
-        if reread
-            && let Some((at, within)) = anchor.as_mut()
-            && *at == index
-            && let Some(old) = self.measurements.get(&key).copied()
-            && old > 0.0
-            && (0.0..=old).contains(within)
-        {
-            *within *= next / old;
+        let mut changed = false;
+        for (index, key, height) in rows {
+            if index >= self.count {
+                continue;
+            }
+            let next = valid_height(height);
+            let reread = self.reread.as_ref() == Some(&key);
+            if reread {
+                self.reread = None;
+            }
+            if self
+                .measurements
+                .get(&key)
+                .is_some_and(|old| old.to_bits() == next.to_bits())
+                && self.positions.get(&key) == Some(&index)
+            {
+                continue;
+            }
+            if reread
+                && let Some((at, within)) = anchor.as_mut()
+                && *at == index
+                && let Some(old) = self.measurements.get(&key).copied()
+                && old > 0.0
+                && (0.0..=old).contains(within)
+            {
+                *within *= next / old;
+            }
+            self.measurements.insert(key.clone(), next);
+            self.positions.insert(key, index);
+            changed = true;
         }
-        self.measurements.insert(key.clone(), next);
-        self.positions.insert(key, index);
-        self.rebuild_prefix();
-        self.restore_numeric_anchor(anchor);
-        true
+        if changed {
+            self.rebuild_prefix();
+            self.restore_numeric_anchor(anchor);
+        }
+        changed
     }
 
     /// Cache a row folded away as taking up nothing at all: a closed group's rows stand on
@@ -1579,6 +1592,7 @@ where
     }
 
     fn rebuild_prefix(&mut self) {
+        crate::widget::counts::prefix_rebuilt();
         let estimated = self.effective_estimated_height();
         let mut rows: Vec<(usize, f64)> = self
             .measurements

@@ -1305,3 +1305,49 @@ fn a_ten_thousand_card_grid_in_a_page_mounts_its_window_and_the_page_scrolls_to_
         "the slowest page turn rests in {slowest_ms:.1} ms, past {IN_PAGE_TURN_MS} ms"
     );
 }
+
+/// Ten thousand wallpapers in a page, scrolled from the first card to the last: each layout pass
+/// walks the heights the grid has kept at most once, however many cards it measured in it, so a
+/// turn near card 9999 places the cards it measured at the cost of a turn near the top.
+#[test]
+fn a_page_turn_places_the_cards_it_measured_once_from_the_top_to_card_9999() {
+    // What arrives fades in: the page is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(10_000)));
+    let mut window = appearance_page(rows, (1000, 700));
+    assert!(settle_within(&mut window, 600), "the page rests");
+    window.hover_at(500.0, 350.0);
+    let mut reached = false;
+    let mut turns = Vec::new();
+    for turn in 0..SCROLL_STEPS * 2 {
+        let before = tilo_ui_base::widget::counts::read();
+        let wall = std::time::Instant::now();
+        window.scroll(0.0, -60.0);
+        assert!(settle_within(&mut window, 600), "page turn {turn} rests");
+        let ms = wall.elapsed().as_secs_f64() * 1000.0;
+        let after = tilo_ui_base::widget::counts::read();
+        let (rebuilds, passes) = (
+            after.prefix_rebuilds - before.prefix_rebuilds,
+            after.passes - before.passes,
+        );
+        turns.push((rebuilds, passes, ms));
+        reached = cards(&window)
+            .iter()
+            .any(|(name, rect)| name == "Wallpaper 9999" && rect.y0 >= -0.5 && rect.y1 <= 700.5);
+        if reached {
+            break;
+        }
+    }
+    assert!(reached, "the page reaches card 9999");
+    let (top, end) = (
+        turns[..5].to_vec(),
+        turns[turns.len() - 6..turns.len() - 1].to_vec(),
+    );
+    eprintln!("page turns near the top {top:?} | near card 9999 {end:?} (rebuilds, passes, ms)");
+    for (turn, (rebuilds, passes, _)) in turns.iter().enumerate() {
+        assert!(
+            rebuilds <= passes,
+            "page turn {turn} walks the kept heights {rebuilds} times in {passes} layout passes"
+        );
+    }
+}

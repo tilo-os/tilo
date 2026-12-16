@@ -2500,7 +2500,7 @@ impl Widget for VirtualRows {
         if self.grid.is_some() {
             return false;
         }
-        let mut moved = false;
+        let mut measured = Vec::new();
         for at in 0..self.mounted.len() {
             let Some(row) = self.mounted.get(at) else {
                 continue;
@@ -2516,21 +2516,12 @@ impl Widget for VirtualRows {
                 styles.laid(child).size.height,
             ));
             let height = self.grouped_height(index, laid);
-            let before = (
-                self.viewport.item_height(index).map(f64::to_bits),
-                self.viewport.content_extent().to_bits(),
-            );
             let shown = self.grown_height(index, &key, height.max(ROW_FLOOR), true);
-            self.viewport.measure(index, key, shown);
-            moved |= before
-                != (
-                    self.viewport.item_height(index).map(f64::to_bits),
-                    self.viewport.content_extent().to_bits(),
-                );
+            measured.push((index, key, shown));
         }
+        self.viewport.measure_all(measured);
         // The rows stand in the flow: the solve placed each where the heights above it put it,
         // and the list ends where they do. Nothing is styled again.
-        let _ = moved;
         false
     }
 
@@ -2695,21 +2686,32 @@ impl Widget for VirtualRows {
         } else {
             measurements
         };
+        // A row the list opens or closes stands at a height on its way to what it holds: where
+        // that moves what the rows come to, the list is laid out again at it.
+        let mut growing = Vec::new();
+        let mut shown_rows = Vec::with_capacity(measurements.len());
         for (index, key, height) in measurements {
             let height = self.grouped_height(index, height);
-            let geometry = |viewport: &SparseVirtualViewport<ListKey>| {
-                (
-                    viewport.item_height(index).map(f64::to_bits),
-                    viewport.offset().to_bits(),
-                    viewport.content_extent().to_bits(),
-                )
-            };
             let first = !self.viewport.is_measured(&key);
-            let before = geometry(&self.viewport);
             let shown = self.grown_height(index, &key, height.max(ROW_FLOOR), first);
-            self.viewport.measure(index, key, shown);
-            remeasured |= geometry(&self.viewport) != before && (shown - height).abs() > 0.25;
+            if (shown - height).abs() > 0.25 {
+                growing.push(index);
+            }
+            shown_rows.push((index, key, shown));
         }
+        let geometry = |viewport: &SparseVirtualViewport<ListKey>| {
+            (
+                growing
+                    .iter()
+                    .map(|index| viewport.item_height(*index).map(f64::to_bits))
+                    .collect::<Vec<_>>(),
+                viewport.offset().to_bits(),
+                viewport.content_extent().to_bits(),
+            )
+        };
+        let before = geometry(&self.viewport);
+        self.viewport.measure_all(shown_rows);
+        remeasured |= !growing.is_empty() && geometry(&self.viewport) != before;
         remeasured |= self.keep_end();
         // Measuring a message can bring the unread boundary into view.
         remeasured |= self.follow_end && (self.available_rows().height() - rows_height).abs() > 0.5;

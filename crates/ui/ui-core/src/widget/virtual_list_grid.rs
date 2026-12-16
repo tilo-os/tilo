@@ -186,6 +186,7 @@ impl VirtualRows {
             .as_ref()
             .map_or(0.0, |grid| grid.columns.row_gap.get());
         let mut at = 0;
+        let mut shares = Vec::with_capacity(measured.len());
         while at < measured.len() {
             let line = measured[at].0 / columns;
             let end = measured[at..]
@@ -208,10 +209,11 @@ impl VirtualRows {
             let after = if first + cards < len { gap } else { 0.0 };
             let share = (height + after) / f64_of(cards.max(1));
             for (index, key, _) in measured[at..end].iter().cloned() {
-                self.viewport.measure(index, key, share.max(1.0));
+                shares.push((index, key, share.max(1.0)));
             }
             at = end;
         }
+        self.viewport.measure_all(shares);
     }
 
     /// The grid's own style: as many equal columns as it holds, its rows in them, and the room a
