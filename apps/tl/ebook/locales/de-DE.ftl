@@ -867,6 +867,7 @@ d-qzus6seo = Markierungsseite
     .w-show-it-in = In { $title } zeigen
 
 d-hjpohooo = Buchzeile
+    .w-favorite = Favorit
 
 d-4dzykgkv = Markierungszeile
     .w-chapter = Kapitel { $value }

@@ -1847,7 +1847,11 @@ action open_window(resource: host.Resource) {
             press(&mut window, "Select all");
             assert!(of_kind(window.tree(), "ui.MediaCard").iter().all(|c| flag_prop(c, "selected") == Some(true)));
             assert_eq!(text_prop(of_kind(window.tree(), "ui.NavShell")[0], "title"), "2 selected");
+            let starred = |window: &ViewInstance| of_kind(window.tree(), "ui.MediaCard")
+                .into_iter().filter(|card| card.props.contains_key("mark")).count();
+            assert_eq!(starred(&window), 0, "selection is distinct from a favorite");
             press(&mut window, "Add to favorites");
+            assert_eq!(starred(&window), 2, "the current shelf shows the change immediately");
             let select = |window: &mut ViewInstance, place: &str| {
                 let key = of_kind(window.tree(), "ui.NavList")[0].key.clone();
                 window.fire_with(&key, "select", Some(&Value::text(place))).unwrap();
@@ -1863,6 +1867,7 @@ action open_window(resource: host.Resource) {
                 vec![Value::resource(&books.lib)]).unwrap();
             peer.set_lazy_rows(false).unwrap();
             assert_eq!(of_kind(peer.tree(), "ui.MediaCard").len(), 2, "another reader keeps both editions");
+            assert_eq!(starred(&peer), 0, "another reader sees their own favorites");
             select(&mut window, "all");
             let empty = of_kind(window.tree(), "ui.EmptyState")[0].key.clone();
             window.fire(&empty, "act").unwrap();

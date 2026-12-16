@@ -1982,6 +1982,8 @@ template view manage_books(
                         title: b.title,
                         picture: b.cover,
                         meta: [author_of(b), progress_of(b, my_progress(b, invoker), false)],
+                        mark: if b.favorites.any(w -> w == invoker) { .star },
+                        mark_label: "Favorite",
                         progress: shelf_progress(b, invoker),
                         aspect: .portrait,
                         selected: marked.contains(b.id),
@@ -2373,6 +2375,8 @@ view library(lib: Library) {
                                 title: current.title,
                                 secondary: reading_line(current, my_progress(current, invoker)),
                                 picture: current.cover,
+                                mark: if current.favorites.any(w -> w == invoker) { .star },
+                                mark_label: "Favorite",
                                 aspect: .portrait,
                                 value: if pct > 0 { "{pct}%" } else { "" },
                             ) {
@@ -2471,6 +2475,8 @@ view library(lib: Library) {
                                         author_of(b),
                                         progress_of(b, my_progress(b, invoker), false),
                                     ],
+                                    mark: if b.favorites.any(w -> w == invoker) { .star },
+                                    mark_label: "Favorite",
                                     progress: shelf_progress(b, invoker),
                                     aspect: .portrait,
                                 ) {
@@ -4398,6 +4404,7 @@ view book_row(b: Book) {
         picture: b.cover,
         aspect: .portrait,
         mark: if b.favorites.any(w -> w == invoker) { .star },
+        mark_label: "Favorite",
         value: progress_of(b, progress, true),
     )
 }
