@@ -2344,7 +2344,7 @@ view library(lib: Library) {
                 ui.EmptyState(
                     "No books yet",
                     icon: .book_open,
-                    message: "Add an EPUB to start reading. Books remembers your place.",
+                    message: "Choose an EPUB to start reading.",
                     action: "Add books",
                 ) {
                     on act: file.choose(

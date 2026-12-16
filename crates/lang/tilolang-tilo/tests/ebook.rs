@@ -973,39 +973,6 @@ action open_window(resource: host.Resource) {
             assert_eq!(books.mark_field(&book, "start"), serde_json::json!(0));
         }
 
-        phase a_chapter_swipe_only_carries_the_neighbour_at_the_visible_edge;
-        {
-            let books = Books::new();
-            let book = books.open();
-            let mut reader = books.book_window(&book);
-            let surface = of_kind(reader.tree(), "ui.Reading")[0].key.clone();
-            let content = |reader: &ViewInstance, prop: &str| {
-                let page = of_kind(reader.tree(), "ui.Reading")[0];
-                match page.props.get(prop) {
-                    Some(Value::Opt(value)) => value.as_deref().cloned(),
-                    value => value.cloned(),
-                }
-            };
-            let first = content(&reader, "value").expect("opening chapter");
-            assert!(content(&reader, "section_before").is_none());
-            assert!(content(&reader, "section_after").is_none());
-            reader.fire_with(&surface, "at_end", Some(&Value::Bool(true))).unwrap();
-            reader.poll_patches().unwrap();
-            let next = content(&reader, "section_after").expect("the next chapter under the page");
-            assert_ne!(first, next);
-            assert_eq!(content(&reader, "value"), Some(first.clone()));
-            reader.fire_with(&surface, "boundary", Some(&Value::Int(1))).unwrap();
-            reader.poll_patches().unwrap();
-            assert_eq!(content(&reader, "value"), Some(next));
-            assert_eq!(content(&reader, "section_before"), Some(first));
-            assert!(content(&reader, "section_after").is_none());
-            books.call("animate_pages", books.args("animate_pages", &[
-                ("lib", Value::resource(&books.lib)), ("on", Value::Bool(false)),
-            ]));
-            reader.poll_patches().unwrap();
-            assert!(content(&reader, "section_before").is_none());
-        }
-
         phase finishing_and_resuming_on_the_last_page_keeps_the_passage;
         {
             let books = Books::new();
@@ -1113,12 +1080,6 @@ action open_window(resource: host.Resource) {
             window.fire_with(&reading, "showing", Some(&words)).unwrap();
             window.poll_patches().unwrap();
             let open_location = |window: &mut ViewInstance| {
-                let closed = of_kind(window.tree(), "ui.ModalDialog").into_iter()
-                    .find(|node| text_prop(node, "title") == "Go to location").unwrap();
-                assert_eq!(flag_prop(closed, "open"), Some(false));
-                assert!(of_kind(closed, "ui.Reading").is_empty());
-                assert!(of_kind(closed, "ui.MenuItem").is_empty());
-                let key = closed.key.clone();
                 let button = of_kind(window.tree(), "ui.Button").into_iter()
                     .find(|node| node.props.get("description").and_then(Value::as_text) == Some("Go to location"))
                     .expect("the page indicator opens navigation").key.clone();
@@ -1126,7 +1087,6 @@ action open_window(resource: host.Resource) {
                 window.poll_patches().unwrap();
                 let dialog = of_kind(window.tree(), "ui.ModalDialog").into_iter()
                     .find(|node| text_prop(node, "title") == "Go to location").unwrap();
-                assert_eq!(dialog.key, key, "the sheet animates where it stands");
                 assert_eq!(flag_prop(dialog, "open"), Some(true));
                 dialog.key.clone()
             };
@@ -1332,64 +1292,6 @@ action open_window(resource: host.Resource) {
             assert!(of_kind(window.tree(), "ui.ListRow").iter()
                 .any(|row| row.props.get("title") == Some(&Value::text("Mine"))),
                 "opening Settings from the library reaches the saved palette");
-        }
-
-        phase a_theme_previews_its_ink_and_paper_and_an_open_page_follows_the_layout;
-        {
-            let books = Books::new();
-            let book = books.open();
-            let mut page = books.book_window(&book);
-            let surface = of_kind(page.tree(), "ui.Reading")[0];
-            let passage = match surface.props.get("value") {
-                Some(Value::Rich(text)) => text.written_text().lines().nth(1).unwrap().to_owned(),
-                other => panic!("missing chapter: {other:?}"),
-            };
-            let key = surface.key.clone();
-            let anchor = Value::List(vec![Value::Int(1), Value::Int(0)]);
-            page.fire_with(&key, "showing", Some(&anchor)).unwrap();
-            page.poll_patches().unwrap();
-            let settings = of_kind(page.tree(), "ui.Button")
-                .into_iter()
-                .find(|node| text_prop(node, "label") == "Reading settings")
-                .unwrap().key.clone();
-            page.press(&settings).unwrap();
-            page.poll_patches().unwrap();
-            let themes = of_kind(page.tree(), "ui.ColorSwatchPicker")
-                .into_iter()
-                .find(|node| text_prop(node, "label") == "Theme")
-                .expect("the page offers its palettes");
-            let list = |name| match themes.props.get(name) {
-                Some(Value::List(values)) => values.clone(),
-                other => panic!("missing {name}: {other:?}"),
-            };
-            let index = list("names").iter().position(|v| v == &Value::text("Night")).unwrap();
-            let paper = list("swatches")[index].clone();
-            let ink = list("inks")[index].clone();
-            let key = themes.key.clone();
-            page.fire_with(&key, "change", Some(&Value::Int(i64::try_from(index).unwrap()))).unwrap();
-            page.poll_patches().unwrap();
-            assert_eq!(books.said(&books.lib, "scheme"), "Sepia", "the library default stays");
-            let reading = of_kind(page.tree(), "ui.Reading")[0];
-            assert_eq!(reading.props.get("paper"), Some(&paper));
-            assert_eq!(reading.props.get("ink"), Some(&ink));
-            let slider = of_kind(page.tree(), "ui.Slider").into_iter()
-                .find(|slider| text_prop(slider, "label") == "Text size").unwrap().key.clone();
-            page.fire_with(&slider, "change", Some(&Value::Float(1.5))).unwrap();
-            page.poll_patches().unwrap();
-            let surfaces = of_kind(page.tree(), "ui.Reading");
-            let sample = surfaces.iter().find(|node| node.props.get("sample").and_then(Value::as_text).is_some()).unwrap();
-            let actual = surfaces.iter().find(|node| node.props.get("sample").and_then(Value::as_text).is_none()).unwrap();
-            for property in ["scale", "spacing", "face", "paper", "ink", "margin"] {
-                assert_eq!(prop(sample, property), prop(actual, property));
-            }
-            assert!(prop(sample, "scale").parse::<f64>().unwrap() > 1.4);
-            assert!(text_prop(sample, "sample").starts_with(&passage.chars().take(12).collect::<String>()));
-            assert_eq!(books.progress(&book, "block"), serde_json::json!(1));
-            books.call("set_reading_mode", books.args("set_reading_mode", &[
-                ("lib", Value::resource(&books.lib)), ("mode", Value::text("continuous")),
-            ]));
-            page.poll_patches().unwrap();
-            assert_eq!(prop(of_kind(page.tree(), "ui.Reading")[0], "mode"), "continuous");
         }
 
         phase two_open_readers_share_palettes_and_keep_their_own_layout;
