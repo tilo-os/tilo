@@ -44,10 +44,15 @@ use crate::namespace::{LiveDocumentBlobRoots, LiveDocumentBlobScanError, Namespa
 use tilo_lock::MutexRecover as _;
 
 pub mod area;
-/// Whether `files` holds all of `key`: inline, as a whole blob, or as a resident chunk.
+/// Whether `files` holds all of `key`: inline, as a whole blob, or as a resident chunk. An
+/// inline value of a file version is its manifest, which says what its bytes are, not that they
+/// are here: only an inline whole blob, or one whose entry is complete, is content.
 fn area_holds(files: &FileArea, key: &[u8; 32]) -> bool {
-    files.has_inline(key)
-        || (files.is_blob(key) && files.entry(key).is_some_and(|entry| entry.complete()))
+    let version = files
+        .entry(key)
+        .is_some_and(|entry| entry.kind == area::Kind::Content);
+    (files.has_inline(key) && !version)
+        || files.entry(key).is_some_and(|entry| entry.complete())
         || files.find_chunk(key).is_some()
 }
 
@@ -1006,6 +1011,12 @@ impl ContentStore {
         self.files.hold_read_failed()
     }
 
+    /// A count of the bytes this computer holds starts: a failed read before it says nothing of
+    /// this count, and one that fails while it runs does.
+    pub fn begin_count(&self) {
+        self.files.clear_read_failure();
+    }
+
     /// Whether the store holds all of `hash`, asked from a thread that may wait on the disk: a
     /// count over many files asks this for each from one blocking step, rather than a step of
     /// the blocking pool per file.
@@ -1333,6 +1344,31 @@ mod tests {
             gone |= note == (hash, false);
         }
         assert!(gone, "the reader is told the content is gone");
+    }
+
+    /// A file version's inline is its manifest, which says what its bytes are, not that they are
+    /// here: a version whose bytes were evicted is not held though the manifest stays inline.
+    #[tokio::test]
+    async fn an_evicted_version_is_not_held_though_its_manifest_stays_inline() {
+        let store = ContentStore::memory();
+        let key = [7_u8; 32];
+        let hash = Hash::from(key);
+        store
+            .files
+            .adopt_version_bytes(
+                &key,
+                &[9_u8; 4096],
+                Retention::Fetchable,
+                &[],
+                Some(b"a manifest"),
+            )
+            .unwrap();
+        assert!(store.holds(hash), "a version whose bytes are here is held");
+        store.files.drop_bytes(&key).unwrap();
+        assert!(
+            !store.holds(hash),
+            "an evicted version is not held though its manifest stays inline"
+        );
     }
 
     #[tokio::test]

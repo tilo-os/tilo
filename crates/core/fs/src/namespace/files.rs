@@ -45,6 +45,12 @@ pub(super) struct LocalContent {
     /// Whether the first count waits for the store's answer to be read off the pass that opens
     /// the folder: until it has, nothing is counted and the folder says it is counting.
     counting: bool,
+    /// The content whose held answer the running count has still to ask, in no order: what the
+    /// count asks of the store outside the namespace's lock, a batch at a time.
+    queue: Vec<Hash>,
+    /// Whether the count still has to take every content the tree names into `queue`: the sweep
+    /// happens in the count, not in the open that starts it.
+    sweep_pending: bool,
 }
 
 impl LocalContent {
@@ -70,7 +76,11 @@ impl LocalContent {
         };
         let total = self.by_content.entry(hash).or_insert(0);
         *total = total.saturating_add(size);
-        if self.held.contains(&hash) || (!self.counting && self.holds(hash)) {
+        if self.counting {
+            self.queue.push(hash);
+            return;
+        }
+        if self.held.contains(&hash) || self.holds(hash) {
             self.held.insert(hash);
             self.bytes = self.bytes.saturating_add(size);
         }
@@ -100,9 +110,10 @@ impl LocalContent {
 
     /// Content `hash` started being held here, or stopped.
     fn held_changed(&mut self, hash: Hash, held: bool) {
-        // The store's answer while the first count waits for it is not the answer yet: the
-        // count asks every content once it ends.
+        // The store's answer while the count reads is not the answer to keep: the count asks
+        // every content it still has to, and this one joins them.
         if self.counting {
+            self.queue.push(hash);
             return;
         }
         let Some(bytes) = self.by_content.get(&hash).copied() else {
@@ -117,23 +128,48 @@ impl LocalContent {
         }
     }
 
-    /// Count every file of `files` again against what this computer holds: what opening a tree,
-    /// or learning where its content is, costs, once.
-    /// Count the bytes this computer holds now, without walking the tree again: the files by
-    /// content are already counted, and only the store's answer is asked.
-    fn count(&mut self) {
-        self.held.clear();
+    /// Count nothing until a count asks the store again: the files by content stay counted, and
+    /// only the bytes held wait for the store's answer ([`Self::next_batch`]).
+    fn defer(&mut self) {
+        self.counting = true;
         self.bytes = self.documents;
-        let named: Vec<(Hash, u64)> = self.by_content.iter().map(|(h, s)| (*h, *s)).collect();
-        for (hash, bytes) in named {
-            if self.holds(hash) {
-                self.held.insert(hash);
-                self.bytes = self.bytes.saturating_add(bytes);
+        self.held.clear();
+        self.queue.clear();
+        self.sweep_pending = true;
+    }
+
+    /// The names a count still has to ask of the store, at most `most`, with their bytes.
+    fn next_batch(&mut self, most: usize) -> Vec<(Hash, u64)> {
+        if self.sweep_pending {
+            self.queue.extend(self.by_content.keys().copied());
+            self.sweep_pending = false;
+        }
+        let take = most.min(self.queue.len());
+        let start = self.queue.len().saturating_sub(take);
+        let hashes = self.queue.split_off(start);
+        hashes
+            .into_iter()
+            .filter_map(|hash| self.by_content.get(&hash).map(|bytes| (hash, *bytes)))
+            .collect()
+    }
+
+    /// What the store answered of a batch: the bytes of the files naming each held content.
+    fn apply(&mut self, answers: &[(Hash, bool)]) {
+        for &(hash, held) in answers {
+            let Some(bytes) = self.by_content.get(&hash).copied() else {
+                continue;
+            };
+            if held {
+                if self.held.insert(hash) {
+                    self.bytes = self.bytes.saturating_add(bytes);
+                }
+            } else if self.held.remove(&hash) {
+                self.bytes = self.bytes.saturating_sub(bytes);
             }
         }
     }
 
-    fn recount(&mut self, files: &TreeFiles) {
+    fn rebuild(&mut self, files: &TreeFiles) {
         self.by_content.clear();
         self.held.clear();
         self.bytes = 0;
@@ -150,6 +186,12 @@ impl LocalContent {
                 }
             }
         }
+    }
+
+    /// Count every file of `files` again against what this computer holds now, asking the store:
+    /// what a store that became known costs, once.
+    fn recount(&mut self, files: &TreeFiles) {
+        self.rebuild(files);
         if self.counting {
             return;
         }
@@ -259,21 +301,34 @@ impl Namespace {
         }
     }
 
-    /// The first count waits for the pass that publishes the folder: nothing is counted until it
-    /// ends, and the folder says it is counting ([`Self::count_now`]).
+    /// The count waits for the pass that publishes the folder: nothing is counted until it
+    /// ends, and the folder says it is counting ([`Self::next_batch`]).
     pub fn begin_counting(&mut self) {
-        self.content.counting = true;
-        self.content.bytes = self.content.documents;
-        self.content.held.clear();
+        self.content.defer();
     }
 
-    /// The pass that publishes the folder is done: count the bytes this computer holds now.
-    pub fn count_now(&mut self) {
+    /// The names the running count still has to ask of the store, at most `most`, with the bytes
+    /// of the files naming each. Asked outside the namespace's lock, a batch at a time.
+    pub fn next_batch(&mut self, most: usize) -> Vec<(Hash, u64)> {
+        self.content.next_batch(most)
+    }
+
+    /// What the store answered of a batch: the bytes of the files naming each held content.
+    pub fn apply_count(&mut self, answers: &[(Hash, bool)]) {
+        self.content.apply(answers);
+    }
+
+    /// The count asked everything it had to: it ends, and events count from here. `false` while
+    /// a file or a content added meanwhile still has to be asked.
+    pub fn finish_count(&mut self) -> bool {
+        if self.content.sweep_pending || !self.content.queue.is_empty() {
+            return false;
+        }
         self.content.counting = false;
-        self.content.count();
+        true
     }
 
-    /// Whether the first count still waits for the pass that publishes the folder.
+    /// Whether the count still waits for the store's answers.
     #[must_use]
     pub const fn counting(&self) -> bool {
         self.content.counting
@@ -288,7 +343,7 @@ impl Namespace {
     /// Count the bytes this computer holds of the tree's files again, against the store's word
     /// of what it holds now: what a reader that fell behind the content store's notes does.
     pub fn count_content_again(&mut self) {
-        self.content.recount(&self.files);
+        self.content.defer();
     }
 
     /// What says whether content is held here, once a store answered: what a tree made again
@@ -798,7 +853,14 @@ mod tests {
             0,
             "no count is taken while the folder is published"
         );
-        namespace.count_now();
+        let batch = namespace.next_batch(usize::MAX);
+        let named = Hash::from([3; 32]);
+        let answers: Vec<(Hash, bool)> = batch
+            .iter()
+            .map(|(hash, _)| (*hash, *hash == named))
+            .collect();
+        namespace.apply_count(&answers);
+        assert!(namespace.finish_count(), "the count asked everything");
         assert!(!namespace.counting());
         assert_eq!(
             namespace.local_bytes(),

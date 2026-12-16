@@ -722,6 +722,8 @@ impl TreeSync {
             ordered_for: BTreeSet::new(),
             pacing: Paced::new(KEEP_EVERY),
             presence,
+            count_in_flight: Arc::new(AtomicBool::new(false)),
+            counted: Arc::new(AtomicBool::new(false)),
             status: Arc::clone(&status),
         };
         sync.wake_on_failed_sync();
@@ -1139,6 +1141,10 @@ struct Sync {
     /// Each key the content store started or stopped holding, until this task reads it: what
     /// keeps the bytes this computer holds of the tree counted as content arrives and goes.
     presence: Option<tokio::sync::broadcast::Receiver<(iroh_blobs::Hash, bool)>>,
+    /// Whether a count of the bytes this computer holds is under way: one at a time.
+    count_in_flight: Arc<AtomicBool>,
+    /// Whether a count has been published: until one has, the folder says it is counting.
+    counted: Arc<AtomicBool>,
     status: Arc<Shown>,
 }
 
@@ -1174,21 +1180,6 @@ impl Sync {
         // into the folder moves its content with every push the holders keep, and a whole pass
         // for each read the tree's records and held the namespace the copy's requests wait on.
         let mut holders_alone = false;
-        // The first count runs after the pass that publishes the folder, so a person sees their
-        // folder at once: the pass ends, and the store is asked over the tree off the runtime's
-        // workers. The folder says it is counting until the count lands.
-        if self.store.is_some() {
-            let namespace = Arc::clone(&self.namespace);
-            let wake = Arc::clone(&self.wake);
-            let ended = Arc::clone(&self.pass_ended);
-            tokio::spawn(async move {
-                ended.notified().await;
-                let counting = Arc::clone(&namespace);
-                let _ =
-                    tokio::task::spawn_blocking(move || counting.lock_recover().count_now()).await;
-                wake.notify_one();
-            });
-        }
         loop {
             self.take_wakes(&mut session_moved, &mut holders_alone);
             if self.stopping.load(Ordering::Relaxed) {
@@ -1211,6 +1202,10 @@ impl Sync {
                 self.exchange(session_moved).await;
             }
             self.say_where_it_stands();
+            // The count runs after the pass that publishes the folder, so a person sees it at
+            // once: a batch of names is asked of the store outside the namespace's lock, applied,
+            // and the next pass says the number. The folder says it is counting till then.
+            self.count_if_needed();
             // A change of this namespace's own goes out once its batch is due; the peer's news
             // reads what the records hold. A record the host refused waits its turn without the
             // task looking every moment. Changes whose batch is due but that wait for the
@@ -2250,13 +2245,14 @@ impl Sync {
         // The namespace keeps its files and the bytes this computer holds of them counted as
         // they change: a file made, a peer's change merged, content arrived or evicted. Reading
         // them is O(1), so the folder can say where it stands on every pass.
+        let failed = self
+            .store
+            .as_ref()
+            .is_some_and(|store| store.held_read_failed());
+        let in_flight = self.count_in_flight.load(Ordering::Acquire);
         let counted = self.namespace_now().map(|namespace| {
             let files = namespace.tree_files();
-            let failed = self
-                .store
-                .as_ref()
-                .is_some_and(|store| store.held_read_failed());
-            let counting = namespace.counting() && !failed;
+            let counting = (namespace.counting() || in_flight) && !failed;
             (
                 files.len(),
                 files.bytes(),
@@ -2279,6 +2275,14 @@ impl Sync {
             status.local_bytes = local;
             status.counting = counting;
             status.count_failed = failed;
+            if !counting && !failed {
+                self.counted.store(true, Ordering::Release);
+            }
+        } else {
+            // The count holds the namespace: the folder still says it is counting until a
+            // count has been published, and whether the index failed, from the store.
+            status.counting = (in_flight || !self.counted.load(Ordering::Acquire)) && !failed;
+            status.count_failed = failed;
         }
         status.paused = self.paused.load(Ordering::Relaxed);
         status.durable = durable;
@@ -2296,6 +2300,52 @@ impl Sync {
         status.state = status.folder_state();
         drop(status);
         self.status.publish();
+    }
+
+    /// Count the bytes this computer holds, a batch of names at a time, the store asked outside
+    /// the namespace's lock, one count at a time: what a pass starts once a folder is published.
+    fn count_if_needed(&self) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        // The namespace's lock is held only for short steps now that a count asks the store in
+        // batches, so this pass waits for it rather than leaving the count to a wake that may
+        // never come.
+        let waiting = self.namespace.lock_recover().counting();
+        if !waiting || self.count_in_flight.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let namespace = Arc::clone(&self.namespace);
+        let wake = Arc::clone(&self.wake);
+        let in_flight = Arc::clone(&self.count_in_flight);
+        let counted = Arc::clone(&self.counted);
+        tokio::spawn(async move {
+            store.begin_count();
+            loop {
+                let batch = namespace.lock_recover().next_batch(2048);
+                if batch.is_empty() {
+                    if namespace.lock_recover().finish_count() {
+                        break;
+                    }
+                    continue;
+                }
+                let asked = Arc::clone(&store);
+                let unanswered: Vec<(iroh_blobs::Hash, bool)> =
+                    batch.iter().map(|(hash, _)| (*hash, false)).collect();
+                let answers = tokio::task::spawn_blocking(move || {
+                    batch
+                        .iter()
+                        .map(|(hash, _)| (*hash, asked.holds(*hash)))
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or(unanswered);
+                namespace.lock_recover().apply_count(&answers);
+            }
+            counted.store(true, Ordering::Release);
+            in_flight.store(false, Ordering::Release);
+            wake.notify_one();
+        });
     }
 
     /// Save the documents that changed on disk, each in a file of its own, so a restart reads

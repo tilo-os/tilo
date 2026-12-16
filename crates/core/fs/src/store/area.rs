@@ -213,6 +213,8 @@ pub struct EntryInfo {
     pub size: u64,
     pub resident: u64,
     pub retention: Retention,
+    /// What the entry is: a whole blob, or a file version whose inline is its manifest.
+    pub kind: Kind,
 }
 
 impl EntryInfo {
@@ -295,6 +297,7 @@ impl Entry {
             size: self.size,
             resident: self.resident.total(),
             retention: self.retention,
+            kind: self.kind,
         }
     }
 }
@@ -460,6 +463,12 @@ impl FileArea {
     #[must_use]
     pub fn hold_read_failed(&self) -> bool {
         self.read_failed.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Forget a failed read: a count that starts asks again.
+    pub fn clear_read_failure(&self) {
+        self.read_failed
+            .store(false, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -1738,7 +1747,13 @@ impl FileArea {
             }
         };
         match txn.open_table(INLINE) {
-            Ok(table) => table.get(*key).ok().flatten().is_some(),
+            Ok(table) => match table.get(*key) {
+                Ok(bytes) => bytes.is_some(),
+                Err(error) => {
+                    self.note_read_failed(&error);
+                    false
+                }
+            },
             Err(redb::TableError::TableDoesNotExist(_)) => false,
             Err(error) => {
                 self.note_read_failed(&error);
@@ -1972,15 +1987,19 @@ impl FileArea {
             let mut stored: Vec<ChunkLocation> = Vec::new();
             match self.database().map(|db| db.begin_read()) {
                 Ok(Ok(txn)) => match txn.open_multimap_table(CHUNKS) {
-                    Ok(index) => {
-                        if let Ok(values) = index.get(*hash) {
-                            stored.extend(
-                                values
-                                    .filter_map(Result::ok)
-                                    .map(|v| ChunkLocation::decode(&v.value())),
-                            );
+                    Ok(index) => match index.get(*hash) {
+                        Ok(values) => {
+                            for value in values {
+                                match value {
+                                    Ok(value) => {
+                                        stored.push(ChunkLocation::decode(&value.value()));
+                                    }
+                                    Err(error) => self.note_read_failed(&error),
+                                }
+                            }
                         }
-                    }
+                        Err(error) => self.note_read_failed(&error),
+                    },
                     Err(redb::TableError::TableDoesNotExist(_)) => {}
                     Err(error) => self.note_read_failed(&error),
                 },
@@ -4077,6 +4096,7 @@ pub(crate) mod tests {
                 size: 70_000,
                 resident: 70_000,
                 retention: Retention::LocalOnly,
+                kind: Kind::Blob,
             }
         );
         area.flush().unwrap();
