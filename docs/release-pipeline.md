@@ -415,6 +415,13 @@ alone.
 
 ## Dev VM disks
 
+Run `t test os-dev-baseline-aarch64 os-dev-baseline-x86_64` to check which
+published disks the update tests will boot. Each lookup checks the latest
+main packages for a matching architecture and a qcow2 download. It runs
+without building an image or starting a VM. A new architecture needs its
+first disk from `publish-os-dev-disk-{arch}` after `os-acceptance-{arch}`
+passes. Acceptance boots a fresh disk and can run before publication.
+
 `tools/ci/publish/os-dev-publish.sh image` publishes main's dev image for one architecture,
 the dev channel, once `tools/ci/publish/os-dev-check.sh` passed on it: the dev image (os/Containerfile.dev) on the
 OS image of the same commit. The check is what a dev device needs, checked on the path a device

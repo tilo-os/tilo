@@ -24,37 +24,18 @@ arch=${1:?usage: os-dev-check.sh ARCH DEV OUT}
 dev=${2:?}
 out=${3:?}
 [[ $(uname -m) == "$arch" ]] || die "the $arch image is checked natively, not on $(uname -m)"
-case $arch in
-  x86_64) qemu=(edk2-ovmf qemu-system-x86-core qemu-device-display-virtio-vga qemu-device-display-virtio-gpu) ;;
-  aarch64) qemu=(edk2-aarch64 qemu-system-aarch64-core qemu-device-display-virtio-gpu qemu-device-display-virtio-gpu-pci) ;;
-  *) die "unknown architecture $arch" ;;
-esac
 [[ -f $dev/oci/index.json ]] || die "$dev holds no image layout (oci/)"
 [[ -c /dev/kvm ]] || die 'no /dev/kvm: the check needs requires = ["/dev/kvm"]'
 
-missing=()
-for p in socat qemu-img ipxe-roms-qemu sshpass openssh-clients jq procps-ng "${qemu[@]}"; do
-  rpm -q "$p" >/dev/null 2>&1 || missing+=("$p")
-done
-command -v podman >/dev/null || missing+=(podman skopeo fuse-overlayfs e2fsprogs util-linux python3)
-((${#missing[@]} == 0)) || dnf install -y --setopt=install_weak_deps=False "${missing[@]}" >/dev/null
+# image-os-vm carries the same firmware and emulator as os-acceptance,
+# plus Podman for the local update registry.
 modprobe fuse 2>/dev/null || true
 rm -rf "$out"
 mkdir -p "$out"
 revision=$(git rev-parse --verify HEAD) || die 'the check names its commit: git = true'
 digest=$(cat "$dev/digest")
 
-# The disk the dev channel published last for ARCH: the newest main-<commit7>-ci version of the
-# tilo-vm-disk package with this architecture's manifest, as `tilo-vm vm create` finds it.
-packages=https://code.tilo.so/api/packages/tilo/generic/tilo-vm-disk
-manifest=
-for tag in $(curl -fsS --retry 3 "https://code.tilo.so/api/v1/packages/tilo?type=generic&q=tilo-vm-disk&limit=50" \
-  | jq -r '[.[] | select(.name == "tilo-vm-disk" and (.version | test("^main-[0-9a-f]{7}-ci$")))]
-           | sort_by(.created_at) | reverse | .[].version'); do
-  manifest=$(curl -fsS --retry 3 "$packages/$tag/tilo-vm-disk-$arch.json") && break
-  manifest=
-done
-[[ -n $manifest ]] || die "no dev disk is published for $arch to update from: publish-os-dev-disk-$arch publishes one"
+manifest=$(cat "/target/publish/os-dev-baseline/$arch.json")
 old_digest=$(jq -r .imageDigest <<< "$manifest")
 read -r url sha256 < <(jq -r '.disks[] | select(.format == "qcow2") | "\(.url) \(.sha256)"' <<< "$manifest")
 printf 'updating from %s (%s, %s)\n' "$(jq -r .tag <<< "$manifest")" "$(jq -r .sourceRevision <<< "$manifest")" "$old_digest"

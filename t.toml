@@ -7440,13 +7440,26 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# A newly published disk changes the update test even on the same checkout.
+[[check]]
+name = "os-dev-baseline-{arch}"
+egress = { to = ["code.tilo.so:443"] }
+run = "bash tools/ci/publish/os-dev-baseline.sh {arch} /target/publish/os-dev-baseline/{arch}.json"
+image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/os-dev-baseline/{arch}.json"]
+cache = false
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 [[check]]
 name = "os-dev-check-{arch}"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
+# Fetch the published disk and the pinned scratch registry. The VM image carries QEMU.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-dev-check.sh {arch} /target/publish/os-dev/{arch} /target/publish/os-dev-check/{arch}"
-needs = ["os-dev-image-{arch}", "tilo-vm-binary-{arch}"]
-image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+needs = ["os-dev-baseline-{arch}", "os-dev-image-{arch}", "tilo-vm-binary-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "vm"
