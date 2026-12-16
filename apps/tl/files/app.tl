@@ -3215,6 +3215,18 @@ view files(f: Files) {
         let tree = workspace_place(s.here)
         let listing = place_listing(s)
         let visible = visible_entries(s)
+        // Resolve a single selection once for both the action bar and inspector.
+        // Only a batch needs to visit the rest of the folder to total its sizes.
+        let picked: Option<Entry> = if s.selected != "" and s.chosen.len() <= 1 {
+            visible.find(e -> e.path == s.selected)
+        } else { .none }
+        let chosen: List<Entry> = if s.chosen.is_empty() {
+            []
+        } else if s.chosen.len() == 1 and s.chosen.contains(s.selected) {
+            if let e = picked { [e] } else { [] }
+        } else {
+            visible.filter(e -> s.chosen.contains(e.path))
+        }
         // The previews of the pictures in the folder shown fill in while the window shows it.
         if previews_waiting(s) {
             every 1s: preview_step(f)
@@ -3365,7 +3377,7 @@ view files(f: Files) {
                         trash_bar(f, s)
                     } else if folder_place(s.here)
                         and (not s.chosen.is_empty() or not s.carrying.is_empty()) {
-                        selection_bar(f, s, visible, naming, name)
+                        selection_bar(f, s, chosen, naming, name)
                     }
                     if s.here == "recent" {
                         recent_files(f, s)
@@ -3442,7 +3454,7 @@ view files(f: Files) {
             inspector: {
                 ui.Scroll(fill_height: true) {
                     stack(padding: .group) {
-                        inspected(f, s, visible)
+                        inspected(f, s, picked, chosen)
                     }
                 }
             }
@@ -4657,12 +4669,10 @@ view recent_files(f: Files, s: Session) {
 view selection_bar(
     f: Files,
     s: Session,
-    entries: List<Entry>,
+    selected_entries: List<Entry>,
     naming: State<Text>,
     name: State<Text>,
 ) {
-    let selected_entries = entries.filter(e -> s.chosen.contains(e.path))
-    let total_bytes = selected_entries.map(e -> e.size).sum()
     row(gap: .related, align: .center, padding: .related, wrap: true) {
         if not s.chosen.is_empty() {
             text(
@@ -4670,6 +4680,7 @@ view selection_bar(
                 role: .label,
             )
             if s.chosen.len() > 1 {
+                let total_bytes = selected_entries.map(e -> e.size).sum()
                 text(std.size(total_bytes, false), role: .caption, secondary: true)
             }
             if not space.compact {
@@ -4910,9 +4921,7 @@ view shared_files(f: Files, s: Session) {
 /// What is chosen: its kind, its size, when it changed and where it stands, and the picture or
 /// the first words a file holds. Several chosen show how many, and the entry the inspector shows
 /// last.
-view inspected(f: Files, s: Session, entries: List<Entry>) {
-    let picked = entries.find(e -> e.path == s.selected)
-    let chosen_entries = entries.filter(e -> s.chosen.contains(e.path))
+view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List<Entry>) {
     if s.chosen.len() > 1 {
         let total_size = chosen_entries.map(e -> e.size).sum()
         let folder_count = chosen_entries.filter(e -> e.folder).len()
