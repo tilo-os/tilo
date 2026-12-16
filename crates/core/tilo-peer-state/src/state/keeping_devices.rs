@@ -604,7 +604,7 @@ mod tests {
                 Some(crate::members::op::pending_writes(&doc)?),
             )?;
             crate::members::put_op(&mut doc, &op)?;
-            doc.commit();
+            crate::fixture::sign_pending(&mut doc, &member_key);
             let changes = doc
                 .get_changes(&before)
                 .into_iter()

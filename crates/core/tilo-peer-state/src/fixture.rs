@@ -120,6 +120,16 @@ pub fn origin(key: &SigningKey) -> TransportOrigin {
     TransportOrigin::ServerDelta(key.verifying_key().to_bytes())
 }
 
+/// Commit the change `doc` holds, signed as `key`'s device.
+pub fn sign_pending(doc: &mut AutoCommit, key: &dyn collab_types::signer::DeviceSigner) {
+    crate::workspace::signature::commit(
+        doc,
+        key,
+        &automerge::transaction::CommitOptions::default(),
+    )
+    .unwrap();
+}
+
 /// A record whose root `value` is `value`, saved.
 #[must_use]
 pub fn record(value: &str) -> Vec<u8> {
@@ -301,8 +311,12 @@ impl Founding {
     #[must_use]
     pub fn peer(&self) -> StatePeer {
         let mut peer = self.empty();
-        peer.install_seed(self.seed(), &self.authority.0, self.now)
-            .unwrap();
+        peer.install_seed(
+            self.seed(),
+            std::sync::Arc::new(self.authority.0.clone()),
+            self.now,
+        )
+        .unwrap();
         peer
     }
 
@@ -312,10 +326,69 @@ impl Founding {
     pub fn exact(&self) -> StatePeer {
         let mut peer = self.empty();
         peer.select_exact_admissions().unwrap();
-        peer.install_seed(self.seed(), &self.authority.0, self.now)
-            .unwrap();
+        peer.install_seed(
+            self.seed(),
+            std::sync::Arc::new(self.authority.0.clone()),
+            self.now,
+        )
+        .unwrap();
         peer
     }
+}
+
+/// Put each of `certs` among `doc`'s device rows, as a founding writes them.
+pub fn list_identities(doc: &mut AutoCommit, certs: &[&DeviceCert]) {
+    use automerge::{ObjType, ReadDoc as _};
+    let rows = match doc.get(ROOT, "peer_identities_v1").unwrap() {
+        Some((_, rows)) => rows,
+        None => doc
+            .put_object(ROOT, "peer_identities_v1", ObjType::Map)
+            .unwrap(),
+    };
+    for cert in certs {
+        let row = crate::state::DeviceRow {
+            device_cert: (*cert).clone(),
+            revocations: Vec::new(),
+            admission: None,
+            admissions: Vec::new(),
+            delegate: None,
+            workspace_delegations: Vec::new(),
+            removed: false,
+            entry: None,
+        };
+        doc.put(
+            &rows,
+            hex::encode(cert.device_public_key),
+            automerge::ScalarValue::Bytes(row.encode().unwrap()),
+        )
+        .unwrap();
+    }
+}
+
+/// The key `root` made for an agent of theirs in `workspace`: an agent's device acts as the
+/// agent, never as the person who made it.
+pub fn owners_agent(root: &SigningKey, workspace: &str) -> (SigningKey, DeviceCert) {
+    let key = SigningKey::from_bytes(&[0x5a; 32]);
+    let workspace = *uuid::Uuid::parse_str(workspace).unwrap().as_bytes();
+    let mut cert = DeviceCert {
+        user_public_key: root.verifying_key().to_bytes(),
+        device_public_key: key.verifying_key().to_bytes(),
+        device_label: "Scribe".to_owned(),
+        capabilities: DeviceCapabilities::agent_grant(tilo_user_identity::AgentScope::agent_in(
+            workspace, "scribe",
+        )),
+        issued_at_ns: 2_000_000,
+        expires_at_ns: Some(2_000_000_000_000_000),
+        signature: [0; 64],
+        issuer: None,
+    };
+    sign_device_cert(&mut cert, root).unwrap();
+    (key, cert)
+}
+
+/// Now, in nanoseconds since the Unix epoch.
+pub fn now_ns() -> u64 {
+    ns(at())
 }
 
 /// Hands `frames` from `from`'s device to `to`, each taken in.
@@ -532,7 +605,7 @@ pub fn found(
             workspace_changes: seed_workspace(&workspace, (authority, key), roster).unwrap(),
             documents,
         },
-        key,
+        std::sync::Arc::new((*key).clone()),
         now,
     )
     .unwrap();

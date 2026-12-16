@@ -55,7 +55,7 @@ fn workspace() -> (StatePeer, SigningKey, SystemTime) {
             workspace_changes: seed_workspace(WORKSPACE, (&a_cert, &a), &roster).unwrap(),
             documents,
         },
-        &a,
+        std::sync::Arc::new(a),
         now,
     )
     .unwrap();

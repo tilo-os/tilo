@@ -394,6 +394,7 @@ impl StatePeer {
             gathering: super::compaction_set::Gathering::default(),
             workspace_host: self.workspace_host,
             own_device: self.own_device,
+            signer: self.signer.clone(),
             governance_now: self
                 .governance_now
                 .clone()
@@ -401,6 +402,7 @@ impl StatePeer {
             copied: self.copied.clone(),
             action_stamp: None,
             refused_as_own: false,
+            signed_here: self.signed_here.clone(),
             decided: self.decided.clone(),
         }
     }

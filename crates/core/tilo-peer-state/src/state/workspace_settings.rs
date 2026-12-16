@@ -353,7 +353,7 @@ mod tests {
         peer.install_seed(
             super::super::workspace_seed(WORKSPACE, (&cert, &device), &roster, "Workspace", now)
                 .unwrap(),
-            &device,
+            std::sync::Arc::new(device.clone()),
             now,
         )
         .unwrap();
@@ -494,7 +494,7 @@ mod tests {
             .unwrap();
             crate::members::op::tests_support::put_signed(&mut doc, &op, key);
         }
-        doc.commit();
+        crate::fixture::sign_pending(&mut doc, key);
         let changes = doc
             .get_changes(&before)
             .into_iter()

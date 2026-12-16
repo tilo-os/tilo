@@ -221,14 +221,16 @@ tilo_test_env::scenario! {
         let unsigned = crate::workspace::base::rebase(
             &held,
             peer.workspace_actor_for(&owner.device_public_key),
+            &key,
         )
         .unwrap();
         let refusal = handed(&mut newcomer(), owner.device_public_key, sent(&unsigned)).unwrap_err();
         assert!(refusal.contains(&CompactionRefusal::Unsigned.to_string()), "{refusal}");
 
+        let next = crate::workspace::base::generation(&held).saturating_add(1);
         let by_an_editor = compaction::compact(
             &held,
-            peer.workspace_actor_for(&guest.device_public_key),
+            peer.workspace_actor_in(&guest.device_public_key, next),
             (&guest, &key),
             WORKSPACE,
             1,
@@ -743,7 +745,7 @@ tilo_test_env::scenario! {
         stripped.commit();
         let base = compaction::compact(
             &stripped,
-            automerge::ActorId::random(),
+            crate::workspace_device_actor_at(&owner.device_public_key, 1),
             (&owner, &owner_key),
             WORKSPACE,
             1,

@@ -258,7 +258,7 @@ fn asking_action_service(laptop: &TestDevice, host: &TestDevice, workspace: &str
                 .unwrap(),
             documents: Vec::new(),
         },
-        &laptop.sk,
+        std::sync::Arc::new(laptop.sk.clone()),
         now,
     )
     .unwrap();

@@ -109,6 +109,7 @@ impl StatePeer {
                 self.as_action(
                     roles::governance::REMOVE_MEMBER,
                     caller.user_public_key,
+                    now,
                     |peer| peer.governance_mut().remove_member(who, key, now),
                 )
             }
@@ -117,20 +118,27 @@ impl StatePeer {
                 self.as_action(
                     roles::governance::TRANSFER_OWNERSHIP,
                     caller.user_public_key,
+                    now,
                     |peer| peer.governance_mut().transfer_ownership(who, key, now),
                 )
             }
             Change::Ban { person } => {
                 let who = member_root(person)?;
-                self.as_action(roles::governance::BAN, caller.user_public_key, |peer| {
-                    peer.governance_mut().ban_member(who, key, now)
-                })
+                self.as_action(
+                    roles::governance::BAN,
+                    caller.user_public_key,
+                    now,
+                    |peer| peer.governance_mut().ban_member(who, key, now),
+                )
             }
             Change::Unban { person } => {
                 let who = member_root(person)?;
-                self.as_action(roles::governance::UNBAN, caller.user_public_key, |peer| {
-                    peer.governance_mut().unban_member(who, key, now)
-                })
+                self.as_action(
+                    roles::governance::UNBAN,
+                    caller.user_public_key,
+                    now,
+                    |peer| peer.governance_mut().unban_member(who, key, now),
+                )
             }
             Change::Restrict { person, until_ms } => {
                 self.apply_restriction(caller, person, *until_ms, key, now)
@@ -167,6 +175,7 @@ impl StatePeer {
             Change::SetMemberCustomRole { .. } => self.as_action(
                 roles::governance::SET_ROLE,
                 caller.user_public_key,
+                now,
                 |peer| {
                     peer.governance_mut()
                         .change_member_list(change.clone(), key, now)
@@ -190,7 +199,7 @@ impl StatePeer {
             return Err("the owner's role is not given through membership".into());
         }
         let who = member_root(person)?;
-        self.as_action(verb, caller.user_public_key, |peer| {
+        self.as_action(verb, caller.user_public_key, now, |peer| {
             peer.governance_mut().set_member_role(who, role, key, now)
         })
     }
@@ -382,6 +391,7 @@ impl PeerWorkspaceMut<'_> {
             return self.peer.as_action(
                 roles::governance::ADD_MEMBER,
                 caller.user_public_key,
+                now,
                 |peer| {
                     peer.governance_mut()
                         .place_member(*person, *place, name.as_deref(), key, now)

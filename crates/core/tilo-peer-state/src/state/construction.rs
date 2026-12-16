@@ -111,10 +111,12 @@ impl StatePeer {
             gathering: super::compaction_set::Gathering::default(),
             workspace_host: false,
             own_device: None,
+            signer: None,
             governance_now: None,
             copied: std::collections::BTreeMap::new(),
             action_stamp: None,
             refused_as_own: false,
+            signed_here: Vec::new(),
             decided: super::decided_records::DecidedRecords::default(),
         })
     }

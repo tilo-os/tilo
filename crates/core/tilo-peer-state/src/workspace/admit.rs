@@ -89,6 +89,10 @@ pub struct WorkspaceAdmission<'a> {
     /// carries. Not whole seconds: a certificate issued earlier in this
     /// second is already valid.
     pub now_ns: u64,
+    /// The changes of the batch this device signed itself a moment ago, as it takes in its own
+    /// write: their signatures are not checked again, and every other check holds them as it
+    /// holds any change. Empty for a batch another device sent.
+    pub signed_here: &'a [automerge::ChangeHash],
 }
 
 /// A batch every check admitted.
@@ -177,6 +181,11 @@ pub enum WorkspaceRefusal {
     /// ([`super::membership::MembershipRefusal::Unsigned`]): history an older build wrote apart
     /// from its operation, or a write relayed beside another device's.
     Unsigned,
+    /// A change's actor is not one the device that signed it writes as: a change put under
+    /// another device's actor.
+    ForeignActor,
+    /// A change's signature does not hold: none, undecodable, or not its device's over the change.
+    ChangeSignature(String),
     /// The batch starts the workspace's history where no device takes it
     /// from: a base no device of its owner or an administrator signed, or,
     /// for a device holding nothing of it yet, anything but its founding or
@@ -195,11 +204,15 @@ impl std::fmt::Display for WorkspaceRefusal {
             | Self::Coverage(error)
             | Self::Removals(error)
             | Self::Durability(error)
+            | Self::ChangeSignature(error)
             | Self::Membership(error) => f.write_str(error),
             Self::DeclaredWorkspaceMismatch => f.write_str("declared workspace mismatch"),
             Self::GovernanceWriter => f.write_str("governance is not this writer's to change"),
             Self::Unsigned => {
                 f.write_str("a change writes governance no operation of its writer signed")
+            }
+            Self::ForeignActor => {
+                f.write_str("a change is written under a device actor that did not sign it")
             }
             Self::Refounded => f.write_str(
                 "the workspace was founded once already: a document founded again under its id \
@@ -239,11 +252,12 @@ impl WorkspaceRefusal {
             | Self::CheckpointCheckWriter
             | Self::Compaction(_)
             | Self::ShortcutAuthorship(_)
-            | Self::PersonWorkspace => RefusalReason::Forbidden,
+            | Self::PersonWorkspace
+            | Self::ForeignActor => RefusalReason::Forbidden,
             Self::Malformed(_) | Self::DeclaredWorkspaceMismatch | Self::Coverage(_) => {
                 RefusalReason::Malformed
             }
-            Self::Unsigned => RefusalReason::Unsigned,
+            Self::Unsigned | Self::ChangeSignature(_) => RefusalReason::Unsigned,
             Self::Refounded
             | Self::ReceiptImmutable
             | Self::RedemptionImmutable
@@ -319,7 +333,7 @@ pub fn admit_workspace_changes(
             // Changes waiting in the document that the batch shows to be of
             // another history go before the batch is applied.
             let pruned = super::base::pruned(input.before, replaced);
-            let candidate = super::candidate(pruned.as_ref().or(input.before), &changes)?;
+            let mut candidate = super::candidate(pruned.as_ref().or(input.before), &changes)?;
             super::base::foreign_base_write(&candidate, &changes)?;
             // One who only reads the workspace records only their own receipts
             // and gives only their own shares, and writes their own way in as
@@ -331,6 +345,16 @@ pub fn admit_workspace_changes(
             {
                 return enrolling_writes(&input, &changes);
             }
+            // Each change is its signer's before any of it is judged: what the candidate newly
+            // applied, not the batch's bytes (a change of another history waits, and a queued
+            // change the batch finally applies is verified too).
+            let applied = applied_changes(&mut candidate, input.before);
+            super::signed_actors(
+                input.before.unwrap_or(&candidate),
+                &candidate,
+                &applied,
+                input.signed_here,
+            )?;
             // What a batch changes in the workspace's governance is what its
             // operations say it changes, each of them its author's to make: a
             // membership change replays under its writer's grants
@@ -390,7 +414,14 @@ pub fn admit_workspace_changes(
             })
         }
         super::base::Lineage::Newer { base, changes } => {
-            let candidate = super::candidate_on(*base, &changes)?;
+            let mut candidate = super::candidate_on(*base, &changes)?;
+            let applied = applied_changes(&mut candidate, input.before);
+            super::signed_actors(
+                input.before.unwrap_or(&candidate),
+                &candidate,
+                &applied,
+                input.signed_here,
+            )?;
             // A newer base is its maker's signed compaction, whoever carried
             // it: a device of the owner's or of an administrator's, as the
             // base's own member list names them. A base holds the workspace as
@@ -442,7 +473,7 @@ fn first_member_list(
     input: &WorkspaceAdmission<'_>,
     changes: &[Vec<u8>],
 ) -> Result<AdmittedWorkspace, AdmissionFailure> {
-    let (candidate, rebased, changes) = match super::base::lineage(None, changes) {
+    let (mut candidate, rebased, changes) = match super::base::lineage(None, changes) {
         super::base::Lineage::Same { changes, .. } => {
             (super::candidate(None, &changes)?, false, changes)
         }
@@ -463,6 +494,9 @@ fn first_member_list(
     super::base::foreign_base_write(&candidate, &changes)?;
     crate::members::growth(None, &candidate, input.workspace)
         .map_err(WorkspaceRefusal::Membership)?;
+    // Every change of a first copy is its signer's, the founding change included.
+    let applied = applied_changes(&mut candidate, None);
+    super::signed_actors(&candidate, &candidate, &applied, input.signed_here)?;
     let policy = super::policy_of(&candidate, input.workspace);
     if policy.owner().is_none() {
         return Err(WorkspaceRefusal::RulesMissing.into());
@@ -567,11 +601,14 @@ fn enrolling_writes(
         return Err(WorkspaceRefusal::GovernanceWriter.into());
     };
     let pruned = super::base::pruned(Some(before), replaced);
-    let candidate = super::candidate(Some(pruned.as_ref().unwrap_or(before)), &changes)?;
+    let mut candidate = super::candidate(Some(pruned.as_ref().unwrap_or(before)), &changes)?;
     super::base::foreign_base_write(&candidate, &changes)?;
     if !super::only_keys_differ(Some(before), &candidate, &OWN_ADMISSION_KEYS) {
         return Err(WorkspaceRefusal::WriteForbidden.into());
     }
+    // Every change an enrolling device sends is its signer's, as every batch's is.
+    let applied = applied_changes(&mut candidate, Some(before));
+    super::signed_actors(before, &candidate, &applied, input.signed_here)?;
     // Read only where the batch wrote, never the workspace's every row: a
     // device listing itself costs what it wrote however many are listed.
     let written: Vec<automerge::Change> = changes
@@ -1028,6 +1065,16 @@ fn holds_settings(input: &WorkspaceAdmission<'_>) -> bool {
             false,
         )
         .is_ok()
+}
+
+/// The changes `candidate` holds past `before`'s heads: read from the candidate itself, which the
+/// caller owns, never from a copy of it.
+fn applied_changes(
+    candidate: &mut AutoCommit,
+    before: Option<&AutoCommit>,
+) -> Vec<automerge::Change> {
+    let heads = before.map(AutoCommit::committed_heads).unwrap_or_default();
+    candidate.get_changes(&heads)
 }
 
 /// Whether a sender may make undoable changes on the workspace (`true`), or only read it and so

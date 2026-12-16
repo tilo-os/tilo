@@ -10,6 +10,7 @@ pub(crate) mod read;
 pub mod rows;
 pub mod saved_shortcut;
 pub mod share;
+pub(crate) mod signature;
 pub use admit::{
     AdmissionFailure, AdmittedWorkspace, SenderAccess, WorkspaceAdmission, WorkspaceRefusal,
     Writer, admit_workspace_changes,
@@ -267,6 +268,113 @@ pub fn candidate_on(
     candidate.reset_diff_cursor();
     apply_storage(&mut candidate, &storage)?;
     Ok(candidate)
+}
+
+/// The changes `applied` newly made to `candidate` are the devices' that signed them, whichever
+/// device relayed them to us: each change's signer.
+///
+/// A change's actor is chosen by whoever writes it: a member could put another device's actor on
+/// a change and have every rebase read it as that device's own. Each change carries its device's
+/// signature, and its actor must be that device's of the generation it was written in
+/// ([`signature`]). A device's host actor is its own only where `judged` lists it among the
+/// workspace's hosts ([`crate::state::keeping_devices_of`]). The operations a change carries are
+/// its signer's own. The generation moves only with a base: no other change writes what a base
+/// says of itself. The changes among `signed_here` are this device's own, signed a moment ago
+/// ([`WorkspaceAdmission::signed_here`]).
+fn signed_actors(
+    judged: &AutoCommit,
+    candidate: &AutoCommit,
+    applied: &[automerge::Change],
+    signed_here: &[automerge::ChangeHash],
+) -> Result<Vec<[u8; 32]>, AdmissionFailure> {
+    let generation = base::generation(candidate);
+    // The devices whose host actor a change may carry: those `judged` names as keeping the
+    // workspace, and, while it names none, the device it was founded on, which writes it before
+    // any address is recorded.
+    let mut hosts: Vec<[u8; 32]> = crate::state::keeping_devices_of(judged)
+        .into_iter()
+        .map(|hint| hint.host.device_public_key)
+        .collect();
+    if hosts.is_empty() {
+        hosts.extend(founder_of(judged));
+    }
+    let mut signers = Vec::with_capacity(applied.len());
+    for change in applied {
+        let operations = change.decode().operations;
+        // What a base says of itself is the base's alone: a change that writes it otherwise
+        // would move the generation every other change is read at.
+        if !change.deps().is_empty()
+            && operations.iter().any(|op| {
+                matches!(
+                    (&op.obj, &op.key),
+                    (automerge::legacy::ObjectId::Root, automerge::legacy::Key::Map(key))
+                        if base::written_by_base(key)
+                )
+            })
+        {
+            return Err(WorkspaceRefusal::GovernanceWriter.into());
+        }
+        // Every change is its device's, whichever device relayed it: the signature names the
+        // writer, and the actor must be that device's of this generation.
+        let signed_by = signature::verify(change, generation, &hosts, signed_here)?;
+        // A device the history names a host writes under its host actor from then on, as the
+        // copies holding that history took its changes in: one a later change took off the list
+        // still wrote its earlier changes as the host it was.
+        hosts.extend(hosts_named(&operations));
+        // A base's own change holds the history's operations as its state, not as writes of its
+        // own: the compaction's signature holds the base, and [`compaction`] judges its maker.
+        if !(generation > 0 && change.deps().is_empty()) {
+            // The operations a change carries are its signer's own: another device's operation
+            // in it is the writer vouching for what it did not sign.
+            let writes = crate::members::op::writes_of(change)
+                .map_err(|error| AdmissionFailure::Refused(WorkspaceRefusal::Malformed(error)))?;
+            if writes
+                .ops
+                .iter()
+                .any(|(op, _)| op.author.device_public_key != signed_by)
+            {
+                return Err(WorkspaceRefusal::ForeignActor.into());
+            }
+        }
+        signers.push(signed_by);
+    }
+    Ok(signers)
+}
+
+/// The devices whose own signed address `operations` put among the workspace's hosts
+/// ([`crate::state::keeping_devices_of`] reads the same entries).
+fn hosts_named(operations: &[automerge::legacy::Op]) -> Vec<[u8; 32]> {
+    operations
+        .iter()
+        .filter_map(|op| {
+            let (
+                automerge::legacy::Key::Map(key),
+                automerge::legacy::OpType::Put(ScalarValue::Str(json)),
+            ) = (&op.key, &op.action)
+            else {
+                return None;
+            };
+            let hint: crate::join::TransportHint = tilo_failure::ignored!(
+                "a value that is no host's address names no host",
+                serde_json::from_str(json.as_str()).ok()
+            )?;
+            (hex::encode(hint.host.device_public_key) == key.as_str()
+                && tilo_workspace_join::verify_transport_hint(&hint).is_ok())
+            .then_some(hint.host.device_public_key)
+        })
+        .collect()
+}
+
+/// The device the workspace was founded on, as `doc`'s governance names it.
+fn founder_of(doc: &AutoCommit) -> Option<[u8; 32]> {
+    let (Value::Scalar(value), _) = doc.get(ROOT, crate::state::seed::FOUNDER).ok().flatten()?
+    else {
+        return None;
+    };
+    let ScalarValue::Str(founder) = value.as_ref() else {
+        return None;
+    };
+    <[u8; 32]>::try_from(hex::decode(founder).ok()?).ok()
 }
 
 /// Apply `storage` to `candidate`, keeping changes whose dependencies are not there yet.

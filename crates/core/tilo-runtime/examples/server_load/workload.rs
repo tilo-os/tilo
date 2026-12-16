@@ -461,7 +461,7 @@ impl Workspace {
                     bytes: document.save(),
                 }],
             },
-            &authority.sk,
+            std::sync::Arc::new(authority.sk.clone()),
             now,
         )
         .map_err(|error| anyhow!("{error}"))?;

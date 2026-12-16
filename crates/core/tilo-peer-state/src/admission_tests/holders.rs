@@ -384,7 +384,7 @@ fn an_admission_naming_an_entry_the_workspace_never_had_admits_nobody() {
         role: Role::Commenter,
         request_id: [4; 32],
     });
-    let changes = sender_changes(&peer, |doc| {
+    let changes = sender_changes(&peer, &guest_key, |doc| {
         let identities = doc
             .get(automerge::ROOT, "peer_identities_v1")
             .unwrap()
@@ -500,12 +500,15 @@ fn opened(peer: &mut StatePeer, authority: &SigningKey, now: SystemTime) -> [u8;
 /// them: what a receiver takes in on its own.
 fn sender_changes(
     peer: &StatePeer,
+    key: &SigningKey,
     write: impl FnOnce(&mut automerge::AutoCommit),
 ) -> Vec<Vec<u8>> {
     let mut doc = peer.admitted_workspace().unwrap().clone();
+    // The device writes as itself and signs what it writes, as every device does.
+    doc.set_actor(peer.workspace_actor_of(key));
     let heads = doc.get_heads();
     write(&mut doc);
-    doc.commit();
+    crate::fixture::sign_pending(&mut doc, key);
     doc.get_changes(&heads)
         .into_iter()
         .map(|change| change.raw_bytes().to_vec())
@@ -564,7 +567,9 @@ fn a_server_signing_a_guests_admission_admits_nobody() {
     )
     .unwrap();
     let row = entry_row(&workspace, (&guest_key, &guest), entry);
-    let changes = sender_changes(&peer, |doc| {
+    // The operation is the holder's, so the change is: the holder signs the write it carries,
+    // and the row it lists follows it.
+    let changes = sender_changes(&peer, &holder_key, |doc| {
         put_op(doc, &op).unwrap();
         let identities = doc
             .get(automerge::ROOT, "peer_identities_v1")
@@ -613,7 +618,7 @@ fn a_receipt_naming_a_role_above_the_entry_admits_nobody() {
         role: Role::Editor,
         request_id: [4; 32],
     });
-    let changes = sender_changes(&peer, |doc| {
+    let changes = sender_changes(&peer, &guest_key, |doc| {
         let identities = doc
             .get(automerge::ROOT, "peer_identities_v1")
             .unwrap()

@@ -454,6 +454,9 @@ impl StatePeer {
             .clone()
             .ok_or("workspace governance missing")?;
         let before = doc.get_heads();
+        // The change writes as the device whose operation signs it, as every governance write
+        // does.
+        doc.set_actor(self.workspace_actor_of(key));
         self.write_membership(
             doc,
             &before,

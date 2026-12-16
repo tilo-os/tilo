@@ -61,7 +61,7 @@ tilo_test_env::scenario! {
         .unwrap();
         peer.install_seed(
             workspace_seed(WORKSPACE, (&cert, &key), &roster, "Workspace", made).unwrap(),
-            &key,
+            std::sync::Arc::new(key.clone()),
             made,
         )
         .unwrap();
@@ -91,4 +91,42 @@ tilo_test_env::scenario! {
             assert_eq!(person.as_deref(), Some(founder.as_str()), "the renamer's device is certified for them");
         }
     }
+}
+
+/// An action an app runs writes its governance change as, and signed by, the device that ran it,
+/// its attribution untouched: its message names the action, its actor the device.
+#[test]
+fn an_apps_action_is_signed_as_the_device_and_keeps_its_attribution() {
+    let (mut peer, authority, ..) = crate::fixture::seeded();
+    let person =
+        crate::admission_tests::add_member_with(&mut peer, &authority, crate::fixture::at(), 7, 8)
+            .2;
+    let heads = peer.workspace_heads().unwrap();
+    let ban = tilo_action_policy::roles::governance::BAN;
+    peer.stamp_action(
+        ban,
+        tilo_member_types::Actor::Member(tilo_member_types::MemberId::person(hex::encode(person))),
+    );
+    peer.governance_mut()
+        .ban_member(person, &authority, crate::fixture::at())
+        .unwrap();
+    peer.clear_action_stamp();
+
+    let written = peer.workspace_changes_since(&heads);
+    let last = Change::try_from(written.last().unwrap().as_slice()).unwrap();
+    let device = authority.verifying_key().to_bytes();
+    assert_eq!(
+        (
+            crate::workspace::signature::signer_of(&last),
+            last.actor_id().clone(),
+        ),
+        (Some(device), crate::workspace_device_actor_at(&device, 0)),
+        "the device that ran the action signed its change, under its own actor"
+    );
+    assert!(
+        last.message().is_some_and(|message| {
+            collab_types::Stamp::of_message(message).is_some_and(|stamp| stamp.verb == ban)
+        }),
+        "the change still names the action it carries out"
+    );
 }

@@ -70,11 +70,31 @@ pub(super) fn fixture_with(app: &str, records: &[(&str, Vec<u8>)]) -> Fixture {
         .checked_add(Duration::from_secs(2000))
         .unwrap();
     let roster = vec![authority.clone(), other_cert, editor_cert.clone()];
-    let mut workspace = workspace::candidate(
-        None,
-        &seed_workspace(WORKSPACE, (&authority, &owner), &roster).unwrap(),
+    // The seed installed as production installs it, so the change written on it depends on it.
+    let mut seeded = StatePeer::new(
+        WORKSPACE,
+        authority.clone(),
+        roster.clone(),
+        RevocationList::new(),
+        now,
     )
     .unwrap();
+    seeded
+        .install_seed(
+            SeedState {
+                workspace_changes: seed_workspace(WORKSPACE, (&authority, &owner), &roster)
+                    .unwrap(),
+                documents: vec![],
+            },
+            std::sync::Arc::new(owner.clone()),
+            now,
+        )
+        .unwrap();
+    let mut workspace = workspace::candidate(None, &seeded.workspace_changes_since(&[])).unwrap();
+    // The change writes as the device whose operation signs it, as production does.
+    workspace.set_actor(automerge::ActorId::from(
+        authority.device_public_key.to_vec(),
+    ));
     crate::members::op::tests_support::set_member(
         &mut workspace,
         &(owner.clone(), authority.clone()),
@@ -108,7 +128,7 @@ pub(super) fn fixture_with(app: &str, records: &[(&str, Vec<u8>)]) -> Fixture {
                     })
                     .collect(),
             },
-            &owner,
+            std::sync::Arc::new(owner.clone()),
             now,
         )
         .unwrap();

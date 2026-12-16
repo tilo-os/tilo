@@ -138,7 +138,11 @@ impl PeerWorkspaceMut<'_> {
         {
             return Err("workspace effect receipt write did not materialize".into());
         }
-        super::commit_governance(&mut candidate, super::now_secs(now), None);
+        let key = self
+            .peer
+            .device_signer()
+            .ok_or("this copy holds no key to write its own receipts")?;
+        super::commit_governance(&mut candidate, super::now_secs(now), None, key.as_ref())?;
         let candidate = crate::cached_document::CachedDocument::written_on(
             self.peer.core.workspace_doc.as_ref(),
             candidate,

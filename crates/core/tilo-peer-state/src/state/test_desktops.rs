@@ -50,22 +50,24 @@ pub(crate) fn desktops() -> (StatePeer, SigningKey, StatePeer, SigningKey) {
     .unwrap();
     left.install_seed(
         SeedState {
-            workspace_changes: seed.clone(),
+            workspace_changes: seed,
             documents: Vec::new(),
         },
-        &left_key,
+        std::sync::Arc::new(left_key.clone()),
         at(),
     )
     .unwrap();
     let mut right =
         StatePeer::new(WORKSPACE, right_cert, roster, RevocationList::new(), at()).unwrap();
+    // The founding device's seed, signed by it, as the second desktop takes the
+    // workspace in: it writes no change of its own to install it.
     right
         .install_seed(
             SeedState {
-                workspace_changes: seed,
+                workspace_changes: left.workspace_changes_since(&[]),
                 documents: Vec::new(),
             },
-            &right_key,
+            std::sync::Arc::new(right_key.clone()),
             at(),
         )
         .unwrap();

@@ -6752,7 +6752,7 @@ mod tests {
                     .unwrap(),
                 documents: Vec::new(),
             },
-            key,
+            std::sync::Arc::new((*key).clone()),
             now,
         )
         .unwrap();

@@ -9,8 +9,13 @@ pub(super) fn owner_signs(
     changes: Vec<Change>,
 ) {
     let at = crate::state::now_ns(now);
+    // The change writes as the device whose operation signs it: the caller's rows join it.
+    let actor = automerge::ActorId::from(by.1.device_public_key.to_vec());
+    if doc.get_actor() != &actor {
+        doc.set_actor(actor);
+    }
     crate::members::op::tests_support::sign_into(doc, by, at, changes);
-    doc.commit();
+    crate::fixture::sign_pending(doc, &by.0);
 }
 /// The device of the person [`seeded_editor_with_second_device`]'s workspace is owned by.
 pub(crate) fn other_owner() -> (SigningKey, DeviceCert) {
@@ -45,11 +50,30 @@ fn editor_with_devices(
     let workspace = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let mut certificates = vec![owner.clone(), bc.clone()];
     certificates.extend(extra);
-    let mut doc = crate::workspace::candidate(
-        None,
-        &seed_workspace(workspace, (&owner, &owner_key), &certificates).unwrap(),
+    // The seed installed as production installs it, so a change written on it depends on the
+    // hashes the seed has once signed.
+    let mut seeded = StatePeer::new(
+        workspace,
+        owner.clone(),
+        certificates.clone(),
+        RevocationList::new(),
+        now,
     )
     .unwrap();
+    seeded
+        .install_seed(
+            SeedState {
+                workspace_changes: seed_workspace(workspace, (&owner, &owner_key), &certificates)
+                    .unwrap(),
+                documents: vec![],
+            },
+            std::sync::Arc::new(owner_key.clone()),
+            now,
+        )
+        .unwrap();
+    let mut doc = crate::workspace::candidate(None, &seeded.workspace_changes_since(&[])).unwrap();
+    // The change writes as the device whose operation signs it, as production does.
+    doc.set_actor(automerge::ActorId::from(owner.device_public_key.to_vec()));
     let person = hex::encode(bc.user_public_key);
     let role = collab_types::Role::Editor;
     let signer = (owner_key.clone(), owner.clone());
@@ -72,7 +96,7 @@ fn editor_with_devices(
                 workspace_changes,
                 documents: vec![],
             },
-            &owner_key,
+            std::sync::Arc::new(owner_key.clone()),
             now,
         )
         .unwrap();

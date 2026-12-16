@@ -8,6 +8,7 @@ use crate::workspace_documents::Carrying;
 use neighbour_wire::NeighbourMsg;
 
 use super::{HostedWorkspace, KEEP_FOLLOWED, WeakWorkspaces, Workspaces, change_log, peer_parts};
+use collab_types::signer::DeviceSigner as _;
 use ed25519_dalek::SigningKey;
 use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::WorkspaceId;
@@ -749,12 +750,16 @@ impl Workspaces {
                     hook(device, notice);
                 }
             });
-        let link = tilo_peer_state::direct::DirectSync::over(
-            workspace.peer.clone(),
-            self.inner.host.key.clone(),
-        )
-        .with_store(Arc::clone(&self.inner.store))
-        .announcing(announcing);
+        // The copy this host serves writes, and signs, as the host's device.
+        let signer: Arc<dyn collab_types::signer::DeviceSigner> =
+            Arc::new(self.inner.host.key.clone());
+        workspace.peer.write(|peer| {
+            peer.write_as_device(signer.device_public_key());
+            peer.hold_device_signer(Arc::clone(&signer))
+        })?;
+        let link = tilo_peer_state::direct::DirectSync::over(workspace.peer.clone(), signer)
+            .with_store(Arc::clone(&self.inner.store))
+            .announcing(announcing);
         // The instance this workspace is served with, which a workspace served already keeps:
         // the devices attached to it are on the stream this host publishes on, and stay there.
         let link = self.inner.direct.serve(link)?;

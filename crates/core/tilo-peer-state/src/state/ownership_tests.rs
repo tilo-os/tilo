@@ -8,7 +8,7 @@ use tilo_action_policy::roles;
 /// A replica of the workspace `owner_copy` hosts, joined through `through`, a
 /// device of the host's, built from what it publishes now.
 fn replica(
-    owner_copy: &mut StatePeer,
+    owner_copy: &StatePeer,
     key: &SigningKey,
     through: &DeviceCert,
     now: SystemTime,
@@ -28,27 +28,21 @@ fn replica(
 /// `replica` takes in the governance `owner_copy` publishes now, from `through`.
 fn take_in(
     replica: &mut StatePeer,
-    owner_copy: &mut StatePeer,
-    key: &SigningKey,
+    owner_copy: &StatePeer,
+    _key: &SigningKey,
     through: &DeviceCert,
     now: SystemTime,
 ) {
-    for message in owner_copy
-        .publication_mut()
-        .bootstrap_messages(key, now)
-        .unwrap()
-    {
-        if matches!(message, NeighbourMsg::AppDocument { .. }) {
-            continue;
-        }
-        replica
-            .receive_from(
-                crate::TransportOrigin::RetainedServerDelta(through.device_public_key),
-                message,
-                now,
-            )
-            .unwrap();
-    }
+    // The workspace as it stands: the replica reads its ownership and keys, not its records,
+    // so publishing a record's checkpoint writes nothing for it to take in.
+    let message = owner_copy.workspace_message();
+    replica
+        .receive_from(
+            crate::TransportOrigin::RetainedServerDelta(through.device_public_key),
+            message,
+            now,
+        )
+        .unwrap();
 }
 
 tilo_test_env::scenario! {
@@ -66,7 +60,7 @@ tilo_test_env::scenario! {
         let (editor, person) = add_editor(&mut owner_copy, &owner_key, now);
         let editor_key = SigningKey::from_bytes(&[6; 32]);
         // A replica made before the transfer, and one made after it.
-        let mut early = replica(&mut owner_copy, &owner_key, &owner_cert, now);
+        let mut early = replica(&owner_copy, &owner_key, &owner_cert, now);
         assert_eq!(early.owner(), first_owner);
 
         // A member hands over nothing that is not theirs.
@@ -105,8 +99,8 @@ tilo_test_env::scenario! {
             .unwrap();
         assert_eq!(grant.granted_by, tilo_action_policy::Grantee::person(old.clone()));
 
-        let late = replica(&mut owner_copy, &owner_key, &owner_cert, now);
-        take_in(&mut early, &mut owner_copy, &owner_key, &owner_cert, now);
+        let late = replica(&owner_copy, &owner_key, &owner_cert, now);
+        take_in(&mut early, &owner_copy, &owner_key, &owner_cert, now);
         for (who, peer) in [("early", &early), ("late", &late)] {
             assert_eq!(peer.owner(), person, "the {who} replica's owner");
             assert_eq!(
@@ -193,7 +187,7 @@ tilo_test_env::scenario! {
         // It still admits whom an invitation names, and every replica takes
         // the admission it signed.
         let (_, _, bob) = add_member_with(&mut owner_copy, &host_key, now, 30, 31);
-        let late = replica(&mut owner_copy, &host_key, &host, now);
+        let late = replica(&owner_copy, &host_key, &host, now);
         assert!(
             late.governance()
                 .member_policy()
@@ -238,7 +232,7 @@ tilo_test_env::scenario! {
             .security_basis()
             .unwrap()
             .expect("the basis reads with the owner's name in it");
-        let late = replica(&mut owner_copy, &host_key, &host, now);
+        let late = replica(&owner_copy, &host_key, &host, now);
         late.security_basis()
             .unwrap()
             .expect("a replica reads it alike");
@@ -258,14 +252,14 @@ fn owner_device(owner_copy: &StatePeer, key: &SigningKey) -> DeviceCert {
 /// document `doc` now holds: the batch that would carry it.
 fn written_by(
     doc: &AutoCommit,
-    cert: &DeviceCert,
+    (cert, key): (&DeviceCert, &SigningKey),
     write: impl FnOnce(&mut AutoCommit),
 ) -> Vec<Vec<u8>> {
     let mut next = doc.clone();
     let base = next.get_heads();
     next.set_actor(automerge::ActorId::from(cert.device_public_key.to_vec()));
     write(&mut next);
-    commit_governance(&mut next, wall_secs(), None);
+    commit_governance(&mut next, wall_secs(), None, key).unwrap();
     next.get_changes(&base)
         .iter()
         .map(|change| change.raw_bytes().to_vec())
@@ -278,10 +272,10 @@ fn written_by(
 /// instead.
 #[test]
 fn a_state_that_names_another_owner_without_a_transfer_is_refused() {
-    let (mut owner_copy, owner_key, _, _, now) = seeded();
+    let (owner_copy, owner_key, _, _, now) = seeded();
     let owner = owner_device(&owner_copy, &owner_key);
     let workspace = owner_copy.workspace_id().to_owned();
-    let mut replica = replica(&mut owner_copy, &owner_key, &owner, now);
+    let mut replica = replica(&owner_copy, &owner_key, &owner, now);
     let held = replica.owner();
     let governance = owner_copy
         .core
@@ -291,7 +285,7 @@ fn a_state_that_names_another_owner_without_a_transfer_is_refused() {
 
     // The owner's own device writes someone else into the workspace's `owner`
     // row, and nothing else, so the whole replay names the other person.
-    let changes = written_by(governance, &owner, |doc| {
+    let changes = written_by(governance, (&owner, &owner_key), |doc| {
         doc.put(
             ROOT,
             tilo_desktop_model::projection::WORKSPACE_OWNER_KEY,
@@ -350,7 +344,7 @@ fn a_state_that_names_no_owner_is_not_adopted() {
 
     // One change on a history this replica holds nothing of: its dependencies
     // are absent, so the state it makes is empty and names no owner.
-    let changes = written_by(governance, &owner, |doc| {
+    let changes = written_by(governance, (&owner, &owner_key), |doc| {
         doc.put(ROOT, "name", "A name no owner made").unwrap();
     });
     let refused = replica.receive(

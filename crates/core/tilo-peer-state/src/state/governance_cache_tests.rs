@@ -33,11 +33,30 @@ fn crowded_workspace(
     let roster: Vec<DeviceCert> = std::iter::once(owner.clone())
         .chain(people.iter().cloned())
         .collect();
-    let mut doc = crate::workspace::candidate(
-        None,
-        &seed_workspace(workspace, (&owner, &owner_key), &roster).unwrap(),
+    // The seed installed as production installs it, so a change written on it depends on the
+    // hashes the seed has once signed.
+    let mut seeded = StatePeer::new(
+        workspace,
+        owner.clone(),
+        roster.clone(),
+        RevocationList::new(),
+        now,
     )
     .unwrap();
+    seeded
+        .install_seed(
+            SeedState {
+                workspace_changes: seed_workspace(workspace, (&owner, &owner_key), &roster)
+                    .unwrap(),
+                documents: vec![],
+            },
+            std::sync::Arc::new(owner_key.clone()),
+            now,
+        )
+        .unwrap();
+    let mut doc = crate::workspace::candidate(None, &seeded.workspace_changes_since(&[])).unwrap();
+    // The change writes as the device whose operation signs it, as production does.
+    doc.set_actor(automerge::ActorId::from(owner.device_public_key.to_vec()));
     let hidden = hex::encode(people[0].user_public_key);
     let changes = people
         .iter()
@@ -74,7 +93,7 @@ fn crowded_workspace(
             workspace_changes,
             documents: vec![],
         },
-        &owner_key,
+        std::sync::Arc::new(owner_key),
         now,
     )
     .unwrap();

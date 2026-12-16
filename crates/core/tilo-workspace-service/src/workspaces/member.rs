@@ -793,7 +793,11 @@ pub(super) fn mark_listing(path: &Path, hint: &TransportHint, due: bool) -> Resu
 /// never as the device serving it; the link and the store decide its writes
 /// as
 /// every member's are decided.
-fn replica(bootstrap: &JoinBootstrap, now: web_time::SystemTime) -> Result<StatePeer, String> {
+fn replica(
+    bootstrap: &JoinBootstrap,
+    signer: &Arc<dyn DeviceSigner>,
+    now: web_time::SystemTime,
+) -> Result<StatePeer, String> {
     let mut peer = StatePeer::from_join(
         &bootstrap.workspace_id.to_string(),
         bootstrap.host.clone(),
@@ -801,9 +805,10 @@ fn replica(bootstrap: &JoinBootstrap, now: web_time::SystemTime) -> Result<State
         &bootstrap.revocations,
         now,
     )?;
-    // What this device signed on the governance it was answered, its own admission, anchors
-    // the copy where the device serving it signed nothing there: a server keeping it.
-    peer.write_as_device(bootstrap.device_cert.device_public_key);
+    // The copy writes as the member's device, and keeps its key: what it writes itself is that
+    // device's, signed by it.
+    peer.write_as_device(signer.device_public_key());
+    peer.hold_device_signer(Arc::clone(signer))?;
     take_governance(&mut peer, bootstrap, now)?;
     if !peer.has_governance() {
         return Err("the workspace was answered without its governance".into());
@@ -884,9 +889,10 @@ impl HostedWorkspace {
         workspace: String,
         bootstrap: &JoinBootstrap,
         device: Option<&super::DeviceKeys>,
+        signer: &Arc<dyn DeviceSigner>,
         now: web_time::SystemTime,
     ) -> Result<Self, String> {
-        let peer = replica(bootstrap, now)?;
+        let peer = replica(bootstrap, signer, now)?;
         let mut parts = peer_parts::PeerParts::open(&path)?;
         let entry = super::WorkspaceDocumentEntry {
             version: super::DOCUMENT_VERSION,
@@ -1712,6 +1718,10 @@ impl Workspaces {
                 .as_ref()
                 .is_none_or(|member| member.addr != address.endpoint_addr);
             let mut peer = hosted.peer().clone();
+            // What it writes from now on is this device's own, never the machine's it copied.
+            if copied {
+                peer.write_as_member(device.device());
+            }
             take_governance(&mut peer, bootstrap, now)?;
             *hosted.peer.lock() = peer;
             if let Some(member) = hosted.member.as_mut() {
@@ -1773,6 +1783,7 @@ impl Workspaces {
                     name.clone(),
                     bootstrap,
                     keys.as_ref(),
+                    &device.signer,
                     now,
                 )?
             };
@@ -3358,9 +3369,14 @@ impl Workspaces {
         let host = address.device_certificate.clone();
         let workspace_id = hosted.workspace_id();
         let name = hosted.workspace().to_owned();
-        // The device names its certificate on its dial: a copy whose member
-        // list does not list it yet has it sign its own row there first.
-        let link = DirectSync::over(hosted.peer.clone(), Arc::clone(&device.signer))
+        // The device names its certificate on its dial: a copy whose member list does not list
+        // it yet has it sign its own row first, and writes as that device from then on.
+        let signer = Arc::clone(&device.signer);
+        hosted.peer.write(|peer| {
+            peer.write_as_member(device.device());
+            peer.hold_device_signer(Arc::clone(&signer))
+        })?;
+        let link = DirectSync::over(hosted.peer.clone(), signer)
             .with_store(Arc::clone(&self.inner.store))
             .with_certificate(device.cert.clone());
         self.recall_member_resources(&mut hosted, Some(&link))

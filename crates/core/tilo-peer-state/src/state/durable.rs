@@ -758,25 +758,24 @@ impl StatePeer {
     ) -> Result<Self, String> {
         let bytes = brought_up(bytes)?;
         let durable = Durable::read(&bytes, workspace)?;
-        let owner = durable.owner;
         let exact_admissions = durable
             .exact
             .map(ExactAdmissions::decode)
             .transpose()
             .map_err(|error| format!("exact admissions: {error}"))?;
-        let verified_certificates = backend::restore_certificate_roster(
-            durable.certificates,
-            roster,
-            &owner_device,
-            now_ns(now),
-        )
-        .map_err(err)?;
         let mut peer = Self {
             core: PeerCore {
                 workspace: uuid::Uuid::parse_str(workspace).map_err(err)?.to_string(),
-                owner,
+                owner: durable.owner,
                 origin: owner_device.device_public_key,
-                certificates: verified_certificates.into(),
+                certificates: backend::restore_certificate_roster(
+                    durable.certificates,
+                    roster,
+                    &owner_device,
+                    now_ns(now),
+                )
+                .map_err(err)?
+                .into(),
                 // A placed device proves itself again each time it links: its certificate is
                 // short-lived and no part of the workspace's kept state.
                 placed_devices: Shared::default(),
@@ -798,10 +797,12 @@ impl StatePeer {
             gathering: super::compaction_set::Gathering::default(),
             workspace_host: false,
             own_device: None,
+            signer: None,
             governance_now: None,
             copied: std::collections::BTreeMap::new(),
             action_stamp: None,
             refused_as_own: false,
+            signed_here: Vec::new(),
             decided: super::decided_records::DecidedRecords::default(),
         };
         backend::validate_pending(&peer.core.pending, peer.core.pending_bytes).map_err(err)?;
@@ -813,7 +814,7 @@ impl StatePeer {
         .map_err(err)?;
         peer.core.receipts = durable.receipts.into();
         peer.core.workspace_doc =
-            restored_governance(durable.workspace_bytes.as_deref(), workspace, owner)?;
+            restored_governance(durable.workspace_bytes.as_deref(), workspace, durable.owner)?;
         // A record's document opens the first time something reads it: a start reads what the
         // state keeps beside each one, and opens none.
         peer.restore_documents(durable.documents)?;

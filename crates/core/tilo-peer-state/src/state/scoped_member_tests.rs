@@ -83,8 +83,18 @@ fn scoped(taken_back: bool) -> Scoped {
         .named(WORKSPACE)
         .with([&editor_cert])
         .seeding_in(FILES, TREE, record(FILE_WORDS));
-    // The workspace the share makes it, and, taken back, the change that ends it.
-    let mut workspace = workspace::candidate(None, &founding.seed().workspace_changes).unwrap();
+    // The workspace the share makes it, and, taken back, the change that ends it. The seed is
+    // installed as production installs it, so the share depends on the hashes it has once
+    // signed.
+    let mut seeded = founding.empty();
+    seeded
+        .install_seed(founding.seed(), std::sync::Arc::new(owner.clone()), at())
+        .unwrap();
+    let mut workspace = workspace::candidate(None, &seeded.workspace_changes_since(&[])).unwrap();
+    // The change writes as the device whose operation signs it, as production does.
+    workspace.set_actor(automerge::ActorId::from(
+        owner_cert.device_public_key.to_vec(),
+    ));
     let person = hex::encode(editor_cert.user_public_key);
     let shares = files_share();
     // The share, and another app's part given to everyone: a share with everyone widens nobody.
@@ -101,6 +111,8 @@ fn scoped(taken_back: bool) -> Scoped {
         ),
     ];
     crate::members::op::tests_support::sign_into(&mut workspace, &by, 1_000, parts);
+    // The share is the owner's signed change, as every change is.
+    crate::fixture::sign_pending(&mut workspace, &owner);
     let mut seed = founding.seed();
     seed.workspace_changes = changes(&mut workspace, &[]);
     let removal = taken_back.then(|| {
@@ -111,24 +123,26 @@ fn scoped(taken_back: bool) -> Scoped {
             2_000,
             vec![grant(Grantee::person(person), shares, None)],
         );
+        // The owner's device signs the change that ends the share, as it signs every change.
+        crate::fixture::sign_pending(&mut workspace, &owner);
         changes(&mut workspace, &before)
     });
     let mut host = founding.empty();
     let now = at();
-    host.install_seed(seed, &owner, now)
+    host.install_seed(seed, std::sync::Arc::new(owner.clone()), now)
         .expect("the workspace's host holds it");
     host.write_as_device(owner_cert.device_public_key);
-    let mut editor = caught_up(&mut host, &founding);
-    editor.write_as_device(editor_cert.device_public_key);
+    // The host takes the end of the share in before it publishes anything of its own: what it
+    // hands a new device then already holds it.
     if let Some(changes) = removal {
         let taken = NeighbourMsg::SyncResp {
             changes,
             workspace: WORKSPACE.into(),
         };
-        for peer in [&mut host, &mut editor] {
-            relay(peer, &owner, std::slice::from_ref(&taken), now);
-        }
+        relay(&mut host, &owner, std::slice::from_ref(&taken), now);
     }
+    let mut editor = caught_up(&mut host, &founding);
+    editor.write_as_device(editor_cert.device_public_key);
     Scoped {
         host,
         editor,

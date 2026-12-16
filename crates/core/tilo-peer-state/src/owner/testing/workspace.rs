@@ -134,7 +134,7 @@ impl TestWorkspace {
                     bytes: chat.save(),
                 }],
             },
-            &key,
+            std::sync::Arc::new(key.clone()),
             now,
         )
         .unwrap();
@@ -185,7 +185,7 @@ impl TestWorkspace {
                 )?,
                 documents: Vec::new(),
             },
-            &key,
+            std::sync::Arc::new(key.clone()),
             now,
         )?;
         peer.select_exact_admissions()

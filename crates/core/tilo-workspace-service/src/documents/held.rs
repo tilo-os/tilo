@@ -443,7 +443,7 @@ mod tests {
                     bytes: desktop.save(),
                 }],
             },
-            &key,
+            std::sync::Arc::new(key.clone()),
             now,
         )
         .expect("the workspace and its layout are installed");

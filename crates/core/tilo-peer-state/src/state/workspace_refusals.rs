@@ -452,7 +452,7 @@ impl PeerWorkspaceMut<'_> {
                     .map_err(|e| e.to_string())?;
             }
         }
-        super::commit_governance(&mut candidate, super::now_secs(now), None);
+        super::commit_governance(&mut candidate, super::now_secs(now), None, key)?;
         let candidate = crate::cached_document::CachedDocument::written_on(
             self.peer.core.workspace_doc.as_ref(),
             candidate,
@@ -533,7 +533,7 @@ impl PeerWorkspaceMut<'_> {
             }
             .map_err(|e| e.to_string())?;
         }
-        super::commit_governance(&mut candidate, super::now_secs(now), None);
+        super::commit_governance(&mut candidate, super::now_secs(now), None, key)?;
         let candidate = crate::cached_document::CachedDocument::written_on(
             self.peer.core.workspace_doc.as_ref(),
             candidate,

@@ -112,7 +112,7 @@ async fn a_copy_moves_to_the_base_the_other_made_with_every_change_kept() {
             workspace_changes: seed_workspace(WORKSPACE, (&a_cert, &a_key), &roster).unwrap(),
             documents: Vec::new(),
         },
-        &a_key,
+        std::sync::Arc::new(a_key.clone()),
         now,
     )
     .unwrap();
@@ -120,6 +120,13 @@ async fn a_copy_moves_to_the_base_the_other_made_with_every_change_kept() {
 
     let a = DirectSync::new(a, a_key.clone());
     let b = DirectSync::new(b, b_key.clone());
+    // B's link is B's copy writing as B's device: it keeps the key that signs what it writes.
+    b.replica()
+        .write(|peer| {
+            peer.write_as_device(b_cert.device_public_key);
+            peer.hold_device_signer(std::sync::Arc::new(b_key.clone()))
+        })
+        .unwrap();
     let a_endpoint = localhost_endpoint(&a_key).await;
     let a_router = iroh::protocol::Router::builder(a_endpoint.clone())
         .accept(DIRECT_ALPN, a.clone())

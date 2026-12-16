@@ -87,7 +87,14 @@ impl StatePeer {
         // the base names what it holds of the numbers the replaced history gave this device.
         let held_as = self.workspace_actor_in(device, workspace::base::generation(was));
         let actor = self.workspace_actor_in(device, workspace::base::generation(&doc));
-        if !workspace::base::carried(was, &mut doc, (&held_as, &actor)).map_err(err)? {
+        // The changes carried are this device's own, written again: this copy signs them.
+        let key = self
+            .device_signer()
+            .filter(|key| key.device_public_key() == *device)
+            .ok_or("this copy holds no key to carry its own changes onto a base")?;
+        if !workspace::base::carried(was, &mut doc, (&held_as, &actor), key.as_ref())
+            .map_err(err)?
+        {
             return Ok(false);
         }
         let apps = self
@@ -215,6 +222,7 @@ mod tests {
         let unsigned = crate::workspace::base::rebase(
             &held,
             peer.workspace_actor_in(&owner.device_public_key, 1),
+            &key,
         )
         .unwrap();
         peer.core.workspace_doc = Some(held.rebased_into(unsigned));

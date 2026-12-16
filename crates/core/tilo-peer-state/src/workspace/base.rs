@@ -28,6 +28,12 @@ pub fn generation(doc: &AutoCommit) -> u64 {
 /// does not hold ([`carried`]).
 pub const COVERS_KEY: &str = "base_covers_v1";
 
+/// The root key of the map a base keeps of the changes it was made from: each writer's change
+/// number to the change it held there. A base's coverage says how far a writer is held
+/// ([`COVERS_KEY`]); this says which change it held, so a device adopting the base tells a real
+/// change of its own the base never held from another change that took the same number.
+pub const HELD_KEY: &str = "base_held_v1";
+
 /// The root key of the changes a base replaced: the whole hash of every change
 /// the history just before it held, sorted, one after the other. A device's
 /// change the base names here is one the base holds as its state, exactly that
@@ -235,7 +241,11 @@ fn carries(verb: &str, action: &str) -> bool {
 /// A document holding `doc`'s state as it stands, in one change by `actor`
 /// with no dependencies, at the next base generation. What the history held
 /// is gone from it, but not which actions it took ([`KEPT_KEY`]).
-pub fn rebase(doc: &AutoCommit, actor: ActorId) -> Result<AutoCommit, automerge::AutomergeError> {
+pub fn rebase(
+    doc: &AutoCommit,
+    actor: ActorId,
+    key: &dyn collab_types::signer::DeviceSigner,
+) -> Result<AutoCommit, automerge::AutomergeError> {
     let next = generation(doc).saturating_add(1);
     let named = named_changes(doc);
     let automerge::hydrate::Value::Map(mut state) = doc.hydrate(ROOT, None)? else {
@@ -244,19 +254,23 @@ pub fn rebase(doc: &AutoCommit, actor: ActorId) -> Result<AutoCommit, automerge:
         ));
     };
     state.remove(KEPT_KEY);
+    // The coverage and held maps the history carried are rebuilt below, never kept beside.
+    state.remove(COVERS_KEY);
+    state.remove(HELD_KEY);
     // The key bases wrote before they named the changes they replaced in full.
     state.remove("base_replaced_v1");
     // The signature of the base this one replaces is of that base alone.
     state.remove(super::compaction::COMPACTION_KEY);
     let mut covered = std::collections::BTreeMap::<String, u64>::new();
+    let mut held = std::collections::BTreeMap::<(String, u64), [u8; 32]>::new();
     let earlier = replaced_heads(doc);
     let mut heads = std::collections::BTreeSet::new();
     for change in doc.clone().get_changes(&[]) {
         heads.insert(change.hash().0);
-        let seq = covered
-            .entry(change.actor_id().to_hex_string())
-            .or_default();
+        let actor = change.actor_id().to_hex_string();
+        let seq = covered.entry(actor.clone()).or_default();
         *seq = (*seq).max(change.seq());
+        held.insert((actor, change.seq()), change.hash().0);
     }
     let mut base = AutoCommit::new().with_actor(actor);
     base.init_root_from_hydrate(&state)?;
@@ -264,6 +278,14 @@ pub fn rebase(doc: &AutoCommit, actor: ActorId) -> Result<AutoCommit, automerge:
     let covers = base.put_object(ROOT, COVERS_KEY, automerge::ObjType::Map)?;
     for (actor, seq) in covered {
         base.put(&covers, actor, ScalarValue::Uint(seq))?;
+    }
+    let holds = base.put_object(ROOT, HELD_KEY, automerge::ObjType::Map)?;
+    for ((actor, seq), hash) in held {
+        base.put(
+            &holds,
+            format!("{actor}:{seq}"),
+            ScalarValue::Bytes(hash.to_vec()),
+        )?;
     }
     base.put(
         ROOT,
@@ -285,7 +307,13 @@ pub fn rebase(doc: &AutoCommit, actor: ActorId) -> Result<AutoCommit, automerge:
             }
         }
     }
-    base.commit_with(automerge::transaction::CommitOptions::default().with_time(0));
+    // A base its maker could not sign is none.
+    crate::workspace::signature::commit(
+        &mut base,
+        key,
+        &automerge::transaction::CommitOptions::default().with_time(0),
+    )
+    .map_err(|_| automerge::AutomergeError::Fail)?;
     Ok(base)
 }
 
@@ -321,6 +349,7 @@ pub fn carried(
     before: &AutoCommit,
     adopted: &mut AutoCommit,
     (held_as, actor): (&ActorId, &ActorId),
+    key: &dyn collab_types::signer::DeviceSigner,
 ) -> Result<bool, automerge::AutomergeError> {
     let Some(covered) = covered_seq(adopted, held_as) else {
         // A base that names nothing it holds was made before bases said:
@@ -328,10 +357,25 @@ pub fn carried(
         return Ok(false);
     };
     let mut before = before.clone();
+    let was_generation = generation(&before);
+    let recorded = held_hashes(adopted, held_as);
     let changes = before.get_changes(&[]);
+    // A change is the device's to write again when the base does not hold it: either its number
+    // is past what the base covers and the change is one its device signed, or the base covers
+    // the number with a change of somebody else's making, and this one is the device's own.
     let uncovered: std::collections::HashSet<ChangeHash> = changes
         .iter()
-        .filter(|change| change.actor_id() == held_as && change.seq() > covered)
+        .filter(|change| change.actor_id() == held_as)
+        .filter(|change| {
+            // The base covers the number with a change of somebody else's making, so this one,
+            // the device's own, is not held; past what it covers, the device's own is signed by
+            // it, or carries no operation to sign.
+            let signed = signed_as(change, held_as, was_generation);
+            match recorded.as_ref().and_then(|held| held.get(&change.seq())) {
+                Some(held) => *held != change.hash().0 && signed,
+                None => change.seq() > covered && signed,
+            }
+        })
         .map(automerge::Change::hash)
         .collect();
     if uncovered.is_empty() {
@@ -374,7 +418,12 @@ pub fn carried(
     adopted.set_actor(actor.clone());
     let wrote = carry_map(adopted, &ROOT, &was, &is, true)?;
     if wrote {
-        adopted.commit();
+        crate::workspace::signature::commit(
+            adopted,
+            key,
+            &automerge::transaction::CommitOptions::default(),
+        )
+        .map_err(|_| automerge::AutomergeError::Fail)?;
     }
     Ok(wrote)
 }
@@ -386,6 +435,66 @@ pub fn carried(
 #[must_use]
 pub fn covers(doc: &AutoCommit, actor: &ActorId, seq: u64) -> bool {
     covered_seq(doc, actor).is_some_and(|covered| seq <= covered)
+}
+
+/// The change `base` says it held at each of `actor`'s numbers ([`HELD_KEY`]), or `None` for a
+/// base made before bases said which change they kept.
+fn held_hashes(
+    base: &AutoCommit,
+    actor: &ActorId,
+) -> Option<std::collections::BTreeMap<u64, [u8; 32]>> {
+    let Ok(Some((Value::Object(automerge::ObjType::Map), held))) = base.get(ROOT, HELD_KEY) else {
+        return None;
+    };
+    let prefix = format!("{}:", actor.to_hex_string());
+    let by_seq = base
+        .keys(&held)
+        .filter_map(|key| {
+            let seq = key.strip_prefix(&prefix)?.parse::<u64>().ok()?;
+            let bytes = match base.get(&held, &key) {
+                Ok(Some((Value::Scalar(value), _))) => match value.as_ref() {
+                    ScalarValue::Bytes(bytes) => <[u8; 32]>::try_from(bytes.as_slice()).ok()?,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            Some((seq, bytes))
+        })
+        .collect();
+    Some(by_seq)
+}
+
+/// Whether `change` is one whose signed operation names a device writing as `held_as` in
+/// `generation`: an operation's author device, or its host copy, is that actor.
+fn signed_as(change: &automerge::Change, held_as: &ActorId, generation: u64) -> bool {
+    let Ok(writes) = crate::members::op::writes_of(change) else {
+        return false;
+    };
+    let Some((first, _)) = writes.ops.first() else {
+        // No operation: a device's own row, its receipt or refusal, or a write carried onto a
+        // base. It signs nothing of its own, so its copy's history holds it under its actor.
+        return true;
+    };
+    let device = first.author.device_public_key;
+    !writes.trailing
+        && writes.ops.iter().all(|(op, before)| {
+            op.writes == Some(*before)
+                && op.author.device_public_key == device
+                && op.verify().is_ok()
+                && (*held_as == crate::workspace_device_actor_at(&device, generation)
+                    || *held_as == crate::workspace_host_actor_at(&device, generation))
+        })
+}
+
+/// Whether `base` holds `hash`, the change `actor` made at `seq`: the change itself, not merely
+/// its number. A base that says nothing of which changes it kept holds every number up to
+/// [`covered_seq`], as bases made before it said did.
+#[must_use]
+pub fn holds(base: &AutoCommit, actor: &ActorId, seq: u64, hash: &ChangeHash) -> bool {
+    match held_hashes(base, actor) {
+        Some(held) => held.get(&seq) == Some(&hash.0),
+        None => covered_seq(base, actor).is_some_and(|covered| seq <= covered),
+    }
 }
 
 /// `actor`'s highest sequence number `base` says it holds, `0` for none;
@@ -408,12 +517,18 @@ fn covered_seq(base: &AutoCommit, actor: &ActorId) -> Option<u64> {
 /// Whether `key` of a document's root is its base's own: what the base says of
 /// itself, never a write to carry onto another.
 fn is_base_key(key: &str) -> bool {
+    written_by_base(key) || key == super::compaction::COMPACTION_KEY
+}
+
+/// Whether `key` of a document's root is what only a base's own change writes: its generation,
+/// coverage, held/replaced changes, earlier heads and kept history.
+pub(crate) fn written_by_base(key: &str) -> bool {
     key == BASE_KEY
         || key == COVERS_KEY
+        || key == HELD_KEY
         || key == REPLACED_KEY
         || key == EARLIER_KEY
         || key == KEPT_KEY
-        || key == super::compaction::COMPACTION_KEY
 }
 
 /// Refuses `changes` when one writes a key of the root a base writes of itself, or anything under
@@ -850,6 +965,11 @@ pub(crate) fn pruned(before: Option<&AutoCommit>, replaced: Vec<ChangeHash>) -> 
 
 #[cfg(test)]
 mod tests {
+    /// A key to sign a base a test builds for its structure alone.
+    fn test_key() -> ed25519_dalek::SigningKey {
+        ed25519_dalek::SigningKey::from_bytes(&[9; 32])
+    }
+
     use super::*;
 
     fn changes(doc: &mut AutoCommit, since: &[ChangeHash]) -> Vec<Vec<u8>> {
@@ -882,9 +1002,9 @@ mod tests {
         // Bookkeeping names no action, and no base lists it.
         doc.put(ROOT, "checkpoints", "kept").unwrap();
         doc.commit();
-        let mut first = rebase(&doc, ActorId::random()).unwrap();
+        let mut first = rebase(&doc, ActorId::random(), &test_key()).unwrap();
         named(&mut first, "add-member", "cy", 3);
-        let second = rebase(&first, ActorId::random()).unwrap();
+        let second = rebase(&first, ActorId::random(), &test_key()).unwrap();
         assert_eq!(second.clone().get_changes(&[]).len(), 1);
         let listed: Vec<(String, i64)> = named_changes(&second)
             .into_iter()
@@ -930,7 +1050,7 @@ mod tests {
             doc.put(&strips, "2", "notes").unwrap();
             doc.commit();
 
-            let mut base = rebase(&doc, ActorId::random()).unwrap();
+            let mut base = rebase(&doc, ActorId::random(), &test_key()).unwrap();
             assert_eq!(generation(&base), 1);
             let history = base.get_changes(&[]);
             assert_eq!(history.len(), 1);
@@ -941,7 +1061,7 @@ mod tests {
                 Some("notes")
             );
             assert_eq!(root(&mut base), Some(history[0].hash()));
-            assert_eq!(generation(&rebase(&base, ActorId::random()).unwrap()), 2);
+            assert_eq!(generation(&rebase(&base, ActorId::random(), &test_key()).unwrap()), 2);
         }
 
         phase a_newer_base_replaces_and_an_older_history_is_left_out;
@@ -950,7 +1070,7 @@ mod tests {
             old.put(ROOT, "name", "Team").unwrap();
             old.commit();
             let history = changes(&mut old, &[]);
-            let mut base = rebase(&old, ActorId::random()).unwrap();
+            let mut base = rebase(&old, ActorId::random(), &test_key()).unwrap();
             let based = changes(&mut base, &[]);
 
             for held in [Some(&old), None] {
@@ -1141,7 +1261,7 @@ mod tests {
             old.commit();
         }
         let history = changes(&mut old, &[]);
-        let mut based = rebase(&old, owner_copy).unwrap();
+        let mut based = rebase(&old, owner_copy, &test_key()).unwrap();
         let base = changes(&mut based, &[]);
         let heads = based.get_heads();
         for value in ["viewer", "removed", "agent"] {
@@ -1182,12 +1302,12 @@ mod tests {
             held.delete(&leases_here, "update").unwrap();
             held.put(&leases_here, "backup", "nas").unwrap();
             held.commit();
-            let mut base = rebase(&shared, maker).unwrap();
+            let mut base = rebase(&shared, maker, &test_key()).unwrap();
             base.put(ROOT, "name", "Our servers").unwrap();
             base.commit();
 
             let mut adopted = base.clone();
-            assert!(carried(&held, &mut adopted, (&holder, &holder)).unwrap());
+            assert!(carried(&held, &mut adopted, (&holder, &holder), &test_key()).unwrap());
             let leases = adopted.get(ROOT, "leases").unwrap().unwrap().1;
             assert!(adopted.get(&leases, "update").unwrap().is_none());
             assert_eq!(
@@ -1211,9 +1331,9 @@ mod tests {
             let mut doc = AutoCommit::new().with_actor(holder.clone());
             doc.put(ROOT, "name", "Team").unwrap();
             doc.commit();
-            let mut base = rebase(&doc, ActorId::random()).unwrap();
+            let mut base = rebase(&doc, ActorId::random(), &test_key()).unwrap();
             let mut adopted = base.clone();
-            assert!(!carried(&doc, &mut adopted, (&holder, &holder)).unwrap());
+            assert!(!carried(&doc, &mut adopted, (&holder, &holder), &test_key()).unwrap());
             assert_eq!(adopted.get_heads(), base.get_heads());
         }
     }

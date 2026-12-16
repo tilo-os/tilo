@@ -5,6 +5,7 @@ use super::{
     VecDeque, VerifiedCertificate, now_ns,
 };
 use crate::shared::Shared;
+use automerge::transaction::Transactable as _;
 use std::sync::{Arc, OnceLock};
 use tilo_lock::MutexRecover;
 pub(super) mod access;
@@ -522,7 +523,10 @@ impl Clone for PeerCore {
 /// authorization they were read on ([`StatePeer::approved_keys`]).
 pub(super) struct Approving {
     workspace: String,
-    governance: Option<CachedDocument>,
+    /// The heads of the governance it was read on: a state with the same heads and nothing
+    /// pending holds the same authorization, and keeping no copy of the document leaves the
+    /// copy this replica writes its own, to be written where it is.
+    governance: Option<Vec<automerge::ChangeHash>>,
     certificates: Shared<BTreeMap<[u8; 32], VerifiedCertificate>>,
     revocations: Vec<tilo_user_identity::RevocationEntry>,
     devices: Arc<Vec<[u8; 32]>>,
@@ -535,7 +539,7 @@ impl Approving {
         self.workspace == core.workspace
             && match (&self.governance, &core.workspace_doc) {
                 (None, None) => true,
-                (Some(read), Some(now)) => CachedDocument::same_state(read, now),
+                (Some(read), Some(now)) => now.pending_ops() == 0 && *read == now.committed_heads(),
                 _ => false,
             }
             && Shared::ptr_eq(&self.certificates, &core.certificates)
@@ -594,13 +598,16 @@ impl PeerCore {
             .map(|(device, _)| *device)
             .collect::<Vec<_>>();
         let devices = Arc::new(devices);
-        *self.approved.lock_recover() = Some(Approving {
-            workspace: self.workspace.clone(),
-            governance: self.workspace_doc.clone(),
-            certificates: self.certificates.clone(),
-            revocations: self.revocations_list(),
-            devices: Arc::clone(&devices),
-        });
+        // A state with writes pending is read as it stands and kept for no later state.
+        if doc.is_none_or(|doc| doc.pending_ops() == 0) {
+            *self.approved.lock_recover() = Some(Approving {
+                workspace: self.workspace.clone(),
+                governance: doc.map(|doc| doc.committed_heads()),
+                certificates: self.certificates.clone(),
+                revocations: self.revocations_list(),
+                devices: Arc::clone(&devices),
+            });
+        }
         devices
     }
 

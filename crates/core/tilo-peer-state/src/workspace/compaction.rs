@@ -81,7 +81,7 @@ pub fn compact(
     workspace: &str,
     at_ns: u64,
 ) -> Result<AutoCommit, String> {
-    let mut based = super::base::rebase(doc, actor).map_err(|error| error.to_string())?;
+    let mut based = super::base::rebase(doc, actor, key).map_err(|error| error.to_string())?;
     let base = super::base::root(&mut based).ok_or("a base has a change of its own")?;
     let command = MembershipOpCommand::Compact {
         workspace: workspace.to_owned(),
@@ -92,7 +92,11 @@ pub fn compact(
     based
         .put(ROOT, COMPACTION_KEY, ScalarValue::Bytes(signed.to_bytes()?))
         .map_err(|error| error.to_string())?;
-    based.commit_with(automerge::transaction::CommitOptions::default().with_time(0));
+    super::signature::commit(
+        &mut based,
+        key,
+        &automerge::transaction::CommitOptions::default().with_time(0),
+    )?;
     Ok(based)
 }
 
@@ -189,6 +193,34 @@ fn compacted_under(
     signed
         .verify(workspace)
         .map_err(CompactionRefusal::Unproven)?;
+    // The base and the change signing it are the compacting device's own: its actor at the
+    // generation the base starts, never another device's or a member's.
+    let compactor = signed.author.device_public_key;
+    let started = super::base::generation(&doc);
+    let written_as = |actor: &automerge::ActorId| {
+        *actor == crate::workspace_device_actor_at(&compactor, started)
+            || *actor == crate::workspace_host_actor_at(&compactor, started)
+    };
+    let base_actor = doc
+        .get_change_meta_by_hash(&base)
+        .map(|meta| meta.actor.into_owned())
+        .ok_or_else(|| CompactionRefusal::Unproven("the base names no change".into()))?;
+    if !written_as(&base_actor) {
+        return Err(CompactionRefusal::Unproven(
+            "the base is written under another device's actor".into(),
+        ));
+    }
+    let put = signed.to_bytes().map_err(CompactionRefusal::Unproven)?;
+    let signature = doc
+        .get_changes(&[])
+        .into_iter()
+        .find(|change| puts_compaction(change, &put))
+        .ok_or(CompactionRefusal::Unsigned)?;
+    if !written_as(signature.actor_id()) {
+        return Err(CompactionRefusal::Unproven(
+            "the base's signature is written under another device's actor".into(),
+        ));
+    }
     let at_base = doc
         .fork_at(&[base])
         .map_err(|error| CompactionRefusal::Unproven(error.to_string()))?;
@@ -197,6 +229,18 @@ fn compacted_under(
         return Err(CompactionRefusal::NotAdministrator);
     }
     Ok(person)
+}
+
+/// Whether `change` writes the base's compaction `signature` under [`COMPACTION_KEY`].
+fn puts_compaction(change: &automerge::Change, signature: &[u8]) -> bool {
+    use automerge::legacy::{Key, ObjectId, OpType};
+    change.decode().operations.iter().any(|write| {
+        matches!(
+            (&write.obj, &write.key, &write.action),
+            (ObjectId::Root, Key::Map(key), OpType::Put(automerge::ScalarValue::Bytes(bytes)))
+                if key.as_str() == COMPACTION_KEY && bytes.as_slice() == signature
+        )
+    })
 }
 
 /// Whether `doc`'s member list names `person` as the workspace's owner or one

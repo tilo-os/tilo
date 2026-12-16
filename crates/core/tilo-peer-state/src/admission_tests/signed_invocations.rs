@@ -93,7 +93,7 @@ fn seeded_records(revocations: RevocationList, with_agents: bool, empty: &[&str]
             }))
             .collect(),
         },
-        &a,
+        std::sync::Arc::new(a.clone()),
         now,
     )
     .unwrap();

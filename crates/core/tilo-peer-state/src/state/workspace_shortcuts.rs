@@ -71,7 +71,7 @@ impl PeerWorkspaceMut<'_> {
             .ok_or("shortcut workspace is absent")?;
         let mut candidate = workspace.clone();
         let before = candidate.get_heads();
-        candidate.set_actor(automerge::ActorId::from(caller.device_public_key.to_vec()));
+        candidate.set_actor(self.peer.workspace_actor_of(key));
         let map = super::workspace_map(&candidate, WORKSPACE_AUTOMATIONS_KEY)?;
         let changed = match change {
             ShortcutChange::Save(shortcut) => {

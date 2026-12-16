@@ -9,7 +9,13 @@ use tilo_action_policy::Change;
 use tilo_action_policy::{Grantee, Role, roles};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 
-use crate::fixture::labelled_with;
+use crate::StatePeer;
+use crate::fixture::{
+    Founding, add_member_with, caught_up, labelled_with, list_identities, now_ns,
+};
+use crate::members::{
+    MembershipOpCommand, SignedMembershipOp, heads, op::pending_writes, ops, put_op,
+};
 const WORKSPACE: &str = "0b5c3f1e-7d2a-4c1b-9e8f-6a5d4c3b2a19";
 const NOW: u64 = 1_000;
 
@@ -68,6 +74,8 @@ fn put_role(
     person: [u8; 32],
     role: Role,
 ) {
+    // The change writes as the device whose operation signs it, as production does.
+    doc.set_actor(automerge::ActorId::from(by.1.device_public_key.to_vec()));
     crate::members::op::tests_support::set_member(doc, by, &person_id(person), role);
 }
 
@@ -88,6 +96,7 @@ fn founded_maps(doc: &mut AutoCommit) {
         tilo_desktop_model::projection::WORKSPACE_EFFECT_RECEIPTS_KEY,
         tilo_desktop_model::projection::WORKSPACE_EFFECT_HISTORY_KEY,
         tilo_desktop_model::projection::WORKSPACE_WRITE_REFUSALS_KEY,
+        crate::CHECKPOINT_CHECKS_KEY,
     ] {
         doc.put_object(ROOT, key, ObjType::Map).unwrap();
     }
@@ -96,10 +105,18 @@ fn founded_maps(doc: &mut AutoCommit) {
 /// A workspace of the owner's, with an editor and a viewer.
 fn hosted() -> AutoCommit {
     let mut doc = AutoCommit::new();
+    // The founding writes as the device that signs it, as production does.
+    doc.set_actor(automerge::ActorId::from(
+        owner_device().1.device_public_key.to_vec(),
+    ));
     doc.put(ROOT, "workspace", WORKSPACE).unwrap();
     doc.put(ROOT, "name", "Workspace").unwrap();
     doc.put(ROOT, "owner", person_id(owner_root())).unwrap();
     founded_maps(&mut doc);
+    list_identities(
+        &mut doc,
+        &[&owner_device().1, &editor_device().1, &viewer_device().1],
+    );
     sign(
         &mut doc,
         &owner_device(),
@@ -114,22 +131,32 @@ fn hosted() -> AutoCommit {
             },
         ],
     );
-    doc.commit();
+    crate::fixture::sign_pending(&mut doc, &owner_device().0);
     doc
 }
 
-/// The changes `edit` makes on top of `before`.
-fn changes_after(before: &AutoCommit, edit: impl FnOnce(&mut AutoCommit)) -> Vec<Vec<u8>> {
-    // Its own writer: two batches made on one workspace are concurrent changes.
-    let mut after = before.clone().with_actor(automerge::ActorId::random());
+fn changes_after_by(
+    before: &AutoCommit,
+    (cert, key): (&DeviceCert, &ed25519_dalek::SigningKey),
+    edit: impl FnOnce(&mut AutoCommit),
+) -> Vec<Vec<u8>> {
+    let mut after = before.clone();
+    after.set_actor(crate::workspace_device_actor_at(
+        &cert.device_public_key,
+        super::super::base::generation(before),
+    ));
     let heads = after.get_heads();
     edit(&mut after);
-    after.commit();
+    crate::fixture::sign_pending(&mut after, key);
     after
         .get_changes(&heads)
         .into_iter()
         .map(|change| change.raw_bytes().to_vec())
         .collect()
+}
+
+fn changes_after(before: &AutoCommit, edit: impl FnOnce(&mut AutoCommit)) -> Vec<Vec<u8>> {
+    changes_after_by(before, (&owner_device().1, &owner_device().0), edit)
 }
 
 fn all_changes(doc: &AutoCommit) -> Vec<Vec<u8>> {
@@ -179,6 +206,7 @@ fn admit_anchored(
             administrators: &[],
             anchors,
             now_ns: crate::workspace::saved_shortcut::ns_at(NOW),
+            signed_here: &[],
         },
         changes,
     )
@@ -249,7 +277,7 @@ tilo_test_env::scenario! {
     // writes on the base as before it.
     {
         let workspace = hosted();
-        let based = super::super::base::rebase(&workspace, automerge::ActorId::random()).unwrap();
+        let based = super::super::base::rebase(&workspace, automerge::ActorId::random(), &crate::fixture::key(7)).unwrap();
         assert_eq!(
             crate::workspace::policy_of(&based, WORKSPACE),
             crate::workspace::policy_of(&workspace, WORKSPACE)
@@ -272,23 +300,37 @@ tilo_test_env::scenario! {
         let before = hosted();
         let edit = changes_after(&before, |doc| hold_document(doc, "file:/plan.md"));
         let writer = key(0x02);
+        // The change is its signer's: a viewer's own, and one of a device no member holds.
+        let (viewer_key, viewer) = viewer_device();
+        let viewers = changes_after_by(&before, (&viewer, &viewer_key), |doc| {
+            hold_document(doc, "file:/plan.md");
+        });
         assert_eq!(
             admit(
                 Some(&before),
-                member(&writer, viewer_root()),
+                member(&hex::encode(viewer.device_public_key), viewer_root()),
                 &owner_root(),
-                &edit,
+                &viewers,
             )
             .unwrap_err(),
             WorkspaceRefusal::WriteForbidden,
             "a viewer cannot rewrite workspace contents"
         );
+        let stranger_key = ed25519_dalek::SigningKey::from_bytes(&[0x45; 32]);
+        let stranger = crate::fixture::cert(
+            &ed25519_dalek::SigningKey::from_bytes(&[0x44; 32]),
+            &stranger_key,
+            DeviceCapabilities::member(),
+        );
+        let strangers = changes_after_by(&before, (&stranger, &stranger_key), |doc| {
+            hold_document(doc, "file:/plan.md");
+        });
         assert_eq!(
             admit(
                 Some(&before),
-                member(&writer, [0x44; 32]),
+                member(&hex::encode(stranger.device_public_key), stranger.user_public_key),
                 &owner_root(),
-                &edit,
+                &strangers,
             )
             .unwrap_err(),
             WorkspaceRefusal::WriteForbidden,
@@ -427,7 +469,7 @@ tilo_test_env::scenario! {
     phase durable_and_import_governance_count_as_governance;
     {
         let before = hosted();
-        let receipts = changes_after(&before, |doc| {
+        let receipts = changes_after_by(&before, (&editor_device().1, &editor_device().0), |doc| {
             crate::durability::put(
                 doc,
                 BTreeMap::from([(
@@ -499,12 +541,23 @@ fn effect(
 }
 
 /// The changes recording `receipts` in `person`'s slice make on `before`.
+fn device_of(person: [u8; 32]) -> (ed25519_dalek::SigningKey, DeviceCert) {
+    if person == editor_root() {
+        editor_device()
+    } else if person == viewer_root() {
+        viewer_device()
+    } else {
+        owner_device()
+    }
+}
+
 fn recording(
     before: &AutoCommit,
     person: [u8; 32],
     receipts: &[tilo_actions::receipt::WorkspaceEffectReceipt],
 ) -> Vec<Vec<u8>> {
-    changes_after(before, |doc| {
+    let (key, cert) = device_of(person);
+    changes_after_by(before, (&cert, &key), |doc| {
         tilo_desktop_model::projection::project_effect_receipts(doc, &person_id(person), receipts)
             .unwrap();
     })
@@ -544,7 +597,17 @@ tilo_test_env::scenario! {
             (viewer_root(), person_id(editor_root())),
             (editor_root(), person_id(viewer_root())),
         ] {
-            let foreign = recording(&before, slice, &[effect(3, &tilo_actions::MemberId::person(actor).into())]);
+            let foreign = {
+                let (signer, cert) = editor_device();
+                changes_after_by(&before, (&cert, &signer), |doc| {
+                    tilo_desktop_model::projection::project_effect_receipts(
+                        doc,
+                        &person_id(slice),
+                        &[effect(3, &tilo_actions::MemberId::person(actor).into())],
+                    )
+                    .unwrap();
+                })
+            };
             assert_eq!(
                 admit(
                     Some(&before),
@@ -557,8 +620,11 @@ tilo_test_env::scenario! {
                 "another's slice, or another's actor"
             );
         }
-        let anchor = |person: [u8; 32]| {
-            changes_after(&before, |doc| {
+        // The editor's device writes an archive anchor into `slice`'s row: another person's row
+        // is not its to write, whoever carries the change.
+        let anchor = |slice: [u8; 32]| {
+            let (signer, cert) = editor_device();
+            changes_after_by(&before, (&cert, &signer), |doc| {
                 let history = doc
                     .get(ROOT, "effect_history_root_v1")
                     .unwrap()
@@ -566,7 +632,7 @@ tilo_test_env::scenario! {
                     .1;
                 doc.put(
                     &history,
-                    format!("{}/{}", person_id(person), key(0x02)),
+                    format!("{}/{}", person_id(slice), key(0x02)),
                     ScalarValue::Bytes(vec![7; 32]),
                 )
                 .unwrap();
@@ -700,6 +766,7 @@ tilo_test_env::scenario! {
                 administrators: &[],
                 anchors: &[],
                 now_ns: NOW_NS + 700_000_000,
+                signed_here: &[],
                 },
             &batch,
         )
@@ -815,7 +882,7 @@ fn writing(
     by: &(ed25519_dalek::SigningKey, DeviceCert),
     role: Option<tilo_action_policy::Role>,
 ) -> Vec<Vec<u8>> {
-    changes_after(before, |doc| {
+    changes_after_by(before, (&by.1, &by.0), |doc| {
         let changes = vec![Change::SetScopedRole {
             grantee: tilo_action_policy::Grantee::role(tilo_action_policy::Role::Viewer),
             scope: note(),
@@ -948,6 +1015,7 @@ fn saving(before: &AutoCommit, shortcut: &tilo_automation::Shortcut) -> Vec<Vec<
 /// A hosted workspace with an editor the owner made an administrator.
 fn with_administrator() -> AutoCommit {
     let mut doc = hosted();
+    list_identities(&mut doc, &[&admin_device().1]);
     sign(
         &mut doc,
         &owner_device(),
@@ -985,7 +1053,7 @@ tilo_test_env::scenario! {
     phase an_administrator_admits_a_member_and_an_editors_admission_changes_nothing;
     {
         let before = with_administrator();
-        let by_admin = changes_after(&before, |doc| {
+        let by_admin = changes_after_by(&before, (&admin_device().1, &admin_device().0), |doc| {
             put_role(doc, &admin_device(), newcomer_root(), Role::Commenter);
         });
         assert_eq!(
@@ -998,7 +1066,7 @@ tilo_test_env::scenario! {
             Some(Role::Commenter),
             "an administrator admits a member"
         );
-        let by_editor = changes_after(&before, |doc| {
+        let by_editor = changes_after_by(&before, (&editor_device().1, &editor_device().0), |doc| {
             put_role(doc, &editor_device(), newcomer_root(), Role::Commenter);
         });
         assert_eq!(
@@ -1027,7 +1095,7 @@ tilo_test_env::scenario! {
             .unwrap_err(),
             WorkspaceRefusal::GovernanceWriter
         );
-        let above = changes_after(&before, |doc| {
+        let above = changes_after_by(&before, (&admin_device().1, &admin_device().0), |doc| {
             put_role(doc, &admin_device(), newcomer_root(), Role::Owner);
         });
         assert_eq!(
@@ -1106,7 +1174,7 @@ tilo_test_env::scenario! {
             reached,
             &[GovernanceRow::Settings],
         );
-        let batch = changes_after(before, |doc| {
+        let batch = changes_after_by(before, (&workspace.admin, &workspace.admin_key), |doc| {
             doc.put(ROOT, "name", "Renamed").unwrap();
             crate::members::op::tests_support::put_signed(doc, &op, &workspace.admin_key);
         });
@@ -1127,7 +1195,7 @@ tilo_test_env::scenario! {
             reached,
             &[GovernanceRow::Checkpoints],
         );
-        let batch = changes_after(&admitted.candidate, |doc| {
+        let batch = changes_after_by(&admitted.candidate, (&workspace.admin, &workspace.admin_key), |doc| {
             crate::coverage::put(doc, coverage(1)).unwrap();
             crate::members::op::tests_support::put_signed(doc, &op, &workspace.admin_key);
         });
@@ -1158,7 +1226,7 @@ tilo_test_env::scenario! {
             reached,
             &[GovernanceRow::Checkpoints],
         );
-        let batch = changes_after(before, |doc| {
+        let batch = changes_after_by(before, (&workspace.editor, &workspace.editor_key), |doc| {
             crate::coverage::put(doc, coverage(1)).unwrap();
             crate::members::op::tests_support::put_signed(doc, &op, &workspace.editor_key);
         });
@@ -1191,7 +1259,7 @@ tilo_test_env::scenario! {
         let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(before));
         let admin = hex::encode(workspace.admin.device_public_key);
         let unnamed = governing(&workspace.admin, &workspace.admin_key, reached.clone(), &[]);
-        let batch = changes_after(before, |doc| {
+        let batch = changes_after_by(before, (&workspace.admin, &workspace.admin_key), |doc| {
             doc.put(ROOT, "name", "Renamed").unwrap();
             crate::members::op::tests_support::put_signed(doc, &unnamed, &workspace.admin_key);
         });
@@ -1212,7 +1280,7 @@ tilo_test_env::scenario! {
             reached,
             &[GovernanceRow::Settings, GovernanceRow::Versions],
         );
-        let batch = changes_after(before, |doc| {
+        let batch = changes_after_by(before, (&workspace.admin, &workspace.admin_key), |doc| {
             doc.put(ROOT, "name", "Renamed").unwrap();
             crate::members::op::tests_support::put_signed(doc, &spare, &workspace.admin_key);
         });
@@ -1236,7 +1304,7 @@ tilo_test_env::scenario! {
             reached,
             &[GovernanceRow::Settings],
         );
-        let batch = changes_after(before, |doc| {
+        let batch = changes_after_by(before, (&workspace.admin, &workspace.admin_key), |doc| {
             doc.put(ROOT, "name", "Renamed").unwrap();
             doc.put(ROOT, "name", "Workspace").unwrap();
             crate::members::op::tests_support::put_signed(doc, &put_back, &workspace.admin_key);
@@ -1260,7 +1328,7 @@ tilo_test_env::scenario! {
         let guest = rooted(0x53).1;
         let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(before));
         let op = admitting(&workspace.admin, &workspace.admin_key, reached, &guest);
-        let batch = changes_after(before, |doc| {
+        let batch = changes_after_by(before, (&workspace.admin, &workspace.admin_key), |doc| {
             crate::members::op::tests_support::put_signed(doc, &op, &workspace.admin_key);
         });
         let server = hex::encode(workspace.viewer.device_public_key);
@@ -1312,7 +1380,7 @@ fn list_device(doc: &mut AutoCommit, cert: &DeviceCert) {
         ScalarValue::Bytes(identity.encode().unwrap()),
     )
     .unwrap();
-    doc.commit();
+    crate::fixture::sign_pending(doc, &owner_device().0);
 }
 
 fn person_of(cert: &DeviceCert) -> String {
@@ -1370,9 +1438,12 @@ fn started() -> Started {
     let (editor_key, editor) = rooted(0x31);
     let (_, viewer) = rooted(0x41);
     let mut doc = AutoCommit::new();
+    // The founding writes as the device that signs it, as production does.
+    doc.set_actor(automerge::ActorId::from(owner.device_public_key.to_vec()));
     doc.put(ROOT, "workspace", WORKSPACE).unwrap();
     doc.put(ROOT, "owner", person_of(&owner)).unwrap();
     founded_maps(&mut doc);
+    list_identities(&mut doc, &[&owner, &admin, &editor, &viewer]);
     let mut changes: Vec<Change> = [
         (&admin, Role::Moderator),
         (&editor, Role::Editor),
@@ -1508,7 +1579,9 @@ fn founded_by((key, founder): &(ed25519_dalek::SigningKey, DeviceCert), bases: u
         crate::seed_workspace(WORKSPACE, (founder, key), std::slice::from_ref(founder)).unwrap();
     let mut doc = crate::workspace::candidate(None, &seed).unwrap();
     for _ in 0..bases {
-        doc = super::super::base::rebase(&doc, automerge::ActorId::random()).unwrap();
+        doc =
+            super::super::base::rebase(&doc, automerge::ActorId::random(), &crate::fixture::key(7))
+                .unwrap();
     }
     doc
 }
@@ -1548,8 +1621,17 @@ fn a_workspace_founded_again_under_its_id_replaces_nothing_its_host_holds() {
             super::super::base::Lineage::Newer { .. }
         ));
     }
-    let unsigned =
-        all_changes(&super::super::base::rebase(&held, automerge::ActorId::random()).unwrap());
+    // A base its maker wrote under its own actor of the next generation, with no compaction
+    // signing it.
+    let maker = crate::fixture::key(7);
+    let unsigned = all_changes(
+        &super::super::base::rebase(
+            &held,
+            crate::workspace_device_actor_at(&maker.verifying_key().to_bytes(), 2),
+            &maker,
+        )
+        .unwrap(),
+    );
     assert_eq!(
         admit(
             Some(&held),
@@ -1566,7 +1648,7 @@ fn a_workspace_founded_again_under_its_id_replaces_nothing_its_host_holds() {
     let next = all_changes(
         &super::super::compaction::compact(
             &held,
-            automerge::ActorId::random(),
+            crate::workspace_device_actor_at(&host.1.device_public_key, 2),
             (&host.1, &host.0),
             WORKSPACE,
             1,
@@ -1595,6 +1677,8 @@ fn a_workspace_founded_again_under_its_id_replaces_nothing_its_host_holds() {
 /// that keeps its history: `admin_device()`.
 fn administrator_keeps() -> (AutoCommit, (ed25519_dalek::SigningKey, DeviceCert), String) {
     let mut held = founded_by(&owner_device(), 1);
+    let (_, admin_cert) = admin_device();
+    list_identities(&mut held, &[&admin_cert]);
     sign(
         &mut held,
         &owner_device(),
@@ -1630,7 +1714,7 @@ fn a_newer_base_an_administrator_made_carries_the_administrators_it_made() {
         all_changes(
             &super::super::compaction::compact(
                 &made,
-                automerge::ActorId::random(),
+                crate::workspace_device_actor_at(&admin.1.device_public_key, 2),
                 (&admin.1, &admin.0),
                 WORKSPACE,
                 1,
@@ -1651,6 +1735,7 @@ fn a_newer_base_an_administrator_made_carries_the_administrators_it_made() {
                 owner: &owner_root(),
                 administrators: &[admin_root()],
                 now_ns: crate::workspace::saved_shortcut::ns_at(NOW),
+                signed_here: &[],
                 anchors: &[],
             },
             changes,
@@ -1769,13 +1854,14 @@ fn own_grant_of(cert: &DeviceCert) -> collab_types::workspace_grant::WorkspaceGr
     }
 }
 
-/// The changes writing `grant` among `before`'s grants, under its id.
+/// The changes `signer` signs writing `grant` among `before`'s grants, under its id.
 fn granting(
     before: &AutoCommit,
+    signer: (&DeviceCert, &ed25519_dalek::SigningKey),
     grant: &collab_types::workspace_grant::WorkspaceGrant,
 ) -> Vec<Vec<u8>> {
     use collab_types::workspace_grant::WORKSPACE_GRANTS_KEY;
-    changes_after(before, |doc| {
+    changes_after_by(before, signer, |doc| {
         let grants = match doc.get(ROOT, WORKSPACE_GRANTS_KEY).unwrap() {
             Some((_, grants)) => grants,
             None => doc
@@ -1798,7 +1884,7 @@ fn granting(
 fn a_viewers_agent_key_records_only_the_grant_its_certificate_gives() {
     use collab_types::workspace_grant::WorkspaceGrant;
     let expires_ns = 9_000_000_000;
-    let (_, agent) = viewers_agent_key(expires_ns);
+    let (agent_key, agent) = viewers_agent_key(expires_ns);
     let mut before = hosted();
     list_device(&mut before, &agent);
     let sender = hex::encode(agent.device_public_key);
@@ -1811,7 +1897,7 @@ fn a_viewers_agent_key_records_only_the_grant_its_certificate_gives() {
                 access: SenderAccess::Enrolling,
             },
             &owner_root(),
-            &granting(&before, grant),
+            &granting(&before, (&agent, &agent_key), grant),
         )
     };
     let viewers_device = viewer_device().1.device_public_key;
@@ -1878,7 +1964,8 @@ fn a_viewers_agent_key_records_only_the_grant_its_certificate_gives() {
 /// `doc` started over from the base the owner's device signed.
 fn signed_base(doc: &AutoCommit) -> AutoCommit {
     let (key, owner) = owner_device();
-    let actor = automerge::ActorId::random();
+    let next = super::super::base::generation(doc).saturating_add(1);
+    let actor = crate::workspace_device_actor_at(&owner.device_public_key, next);
     super::super::compaction::compact(doc, actor, (&owner, &key), WORKSPACE, 1).unwrap()
 }
 
@@ -1906,6 +1993,7 @@ fn what_a_base_says_of_itself_is_written_by_its_maker_alone() {
     for field in [
         BASE_KEY,
         COVERS_KEY,
+        HELD_KEY,
         REPLACED_KEY,
         EARLIER_KEY,
         KEPT_KEY,
@@ -1986,5 +2074,359 @@ fn what_a_base_says_of_itself_is_written_by_its_maker_alone() {
             .candidate;
         let real = [all_changes(&next), later.clone()].concat();
         admitted(Some(&copy), owner, &real).expect("the real signature after a copy of it");
+    }
+}
+
+/// The owner's founded workspace and its key, and a member's key and certificate, as the
+/// phases that write and relay forged changes use them.
+fn founding_with_member() -> (
+    Founding,
+    StatePeer,
+    (ed25519_dalek::SigningKey, DeviceCert),
+    (ed25519_dalek::SigningKey, DeviceCert),
+) {
+    let (owner_key, owner_cert) = crate::fixture::device(1, 2);
+    let founding = Founding::by(&(owner_key.clone(), owner_cert.clone()));
+    let mut owner = founding.peer();
+    let (member_key, member_cert, _) =
+        add_member_with(&mut owner, &owner_key, crate::fixture::at(), 2, 4);
+    (
+        founding,
+        owner,
+        (owner_key, owner_cert),
+        (member_key, member_cert),
+    )
+}
+
+/// The change `cert`/`key` writes on `peer`'s workspace under `actor`'s device actor: a change
+/// any device may write.
+fn project_change(
+    peer: &StatePeer,
+    signer: (&DeviceCert, &ed25519_dalek::SigningKey),
+    actor: &DeviceCert,
+) -> Vec<Vec<u8>> {
+    projecting(peer, signer, actor, (Vec::new(), 0))
+}
+
+/// [`project_change`] projecting `changes`, signed at `at_ns`.
+fn projecting(
+    peer: &StatePeer,
+    (cert, key): (&DeviceCert, &ed25519_dalek::SigningKey),
+    actor: &DeviceCert,
+    (changes, at_ns): (Vec<Change>, u64),
+) -> Vec<Vec<u8>> {
+    let mut doc = peer.admitted_workspace().unwrap().clone();
+    let before = doc.get_heads();
+    doc.set_actor(peer.workspace_actor_in(&actor.device_public_key, 0));
+    let signed = SignedMembershipOp::signed_writing(
+        cert,
+        key,
+        (heads(&ops(&doc)), at_ns),
+        MembershipOpCommand::Project { changes },
+        Some(pending_writes(&doc).unwrap()),
+    )
+    .unwrap();
+    put_op(&mut doc, &signed).unwrap();
+    crate::workspace::signature::commit(
+        &mut doc,
+        key,
+        &automerge::transaction::CommitOptions::default(),
+    )
+    .unwrap();
+    doc.get_changes(&before)
+        .iter()
+        .map(|change| change.raw_bytes().to_vec())
+        .collect()
+}
+
+/// The device that signed `bytes`, when it carries a signature footer.
+fn signature_bytes(bytes: &[u8]) -> [u8; 32] {
+    automerge::Change::try_from(bytes)
+        .ok()
+        .and_then(|change| crate::workspace::signature::signer_of(&change))
+        .unwrap()
+}
+
+/// `changes` relayed by `from`'s device into a fresh copy: the copy, or why not.
+fn relay(
+    owner: &mut StatePeer,
+    founding: &Founding,
+    from: &dyn collab_types::signer::DeviceSigner,
+    changes: Vec<Vec<u8>>,
+) -> Result<StatePeer, (neighbour_wire::RefusalReason, String)> {
+    let mut receiver = caught_up(owner, founding);
+    receiver
+        .receive_from(
+            crate::TransportOrigin::ServerDelta(from.device_public_key()),
+            neighbour_wire::NeighbourMsg::SyncResp {
+                changes,
+                workspace: crate::fixture::WORKSPACE.to_owned(),
+            },
+            crate::fixture::at(),
+        )
+        .map_err(|error| match error {
+            crate::AdmissionError::Rejected { reason, detail } => (reason, detail),
+            other => (neighbour_wire::RefusalReason::Malformed, other.to_string()),
+        })
+        .map(|_| receiver)
+}
+
+/// A device key whose public key begins with `prefix`: at generation zero a change's actor is
+/// the device key itself, so the two devices' actors share it.
+fn key_sharing(prefix: &[u8]) -> ed25519_dalek::SigningKey {
+    loop {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let seed = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut bytes = [0u8; 32];
+        bytes[..4].copy_from_slice(&seed.to_le_bytes());
+        let key = ed25519_dalek::SigningKey::from_bytes(&bytes);
+        if key.verifying_key().to_bytes().starts_with(prefix) {
+            return key;
+        }
+    }
+}
+
+/// Whether admitting `changes` on `before`, carried by `source`, is taken in.
+fn taken_in(before: &AutoCommit, source: Writer<'_>, changes: &[Vec<u8>]) -> bool {
+    admit(Some(before), source, &owner_root(), changes).is_ok()
+}
+
+tilo_test_env::scenario! {
+    fn a_change_is_taken_in_only_under_the_actor_its_signer_writes_as;
+
+    phase a_change_is_refused_under_another_devices_actor;
+    {
+        let (founding, mut owner, (owner_key, owner_cert), (member_key, member_cert)) =
+            founding_with_member();
+        // A relayed change keeps its writer's signature; signing it again as the relayer is
+        // refused.
+        let written = project_change(&owner, (&member_cert, &member_key), &member_cert);
+        let change = automerge::Change::try_from(written[0].as_slice()).unwrap();
+        let received = relay(&mut owner, &founding, &member_key, written).unwrap();
+        assert!(
+            received
+                .workspace_changes_since(&[])
+                .iter()
+                .any(|bytes| signature_bytes(bytes) == member_cert.device_public_key),
+            "the change keeps the signature of the device that wrote it"
+        );
+        let again = crate::workspace::signature::sign_stored(&change, &owner_key).unwrap();
+        let refused = relay(
+            &mut owner,
+            &founding,
+            &owner_key,
+            vec![again.raw_bytes().to_vec()],
+        );
+        assert_eq!(
+            refused.err().map(|(reason, _)| reason),
+            Some(neighbour_wire::RefusalReason::Forbidden),
+            "a change signed again by its relayer is refused"
+        );
+        // A change the member signs under the owner's actor is refused.
+        let written = project_change(&owner, (&member_cert, &member_key), &owner_cert);
+        let refused = relay(&mut owner, &founding, &member_key, written);
+        assert_eq!(
+            refused.err().map(|(reason, _)| reason),
+            Some(neighbour_wire::RefusalReason::Forbidden),
+            "the owner's actor is not the member's to write under"
+        );
+        // An actor sharing a prefix with another's is not that device.
+        let ground = key_sharing(&member_cert.device_public_key[..2]);
+        let ground_cert = crate::fixture::cert(
+            &owner_key,
+            &ground,
+            tilo_user_identity::DeviceCapabilities::member(),
+        );
+        let written = project_change(&owner, (&ground_cert, &ground), &member_cert);
+        let refused = relay(&mut owner, &founding, &owner_key, written);
+        assert_eq!(
+            refused.err().map(|(reason, _)| reason),
+            Some(neighbour_wire::RefusalReason::Forbidden),
+            "an actor is the signing device's whole, never its first bytes"
+        );
+    }
+
+    phase a_change_a_device_takes_in_as_its_own_still_answers_for_its_actor;
+    {
+        // Only the signature of a change this copy signed itself goes unchecked: one under
+        // another device's actor is refused all the same.
+        let (founding, mut owner, (_, owner_cert), (member_key, member_cert)) =
+            founding_with_member();
+        let written = project_change(&owner, (&member_cert, &member_key), &owner_cert);
+        let mut receiver = caught_up(&mut owner, &founding);
+        receiver.signed_here = written
+            .iter()
+            .map(|bytes| automerge::Change::try_from(bytes.as_slice()).unwrap().hash())
+            .collect();
+        let refused = receiver.receive_from(
+            crate::TransportOrigin::ServerDelta(member_cert.device_public_key),
+            neighbour_wire::NeighbourMsg::SyncResp {
+                changes: written,
+                workspace: crate::fixture::WORKSPACE.to_owned(),
+            },
+            crate::fixture::at(),
+        );
+        assert!(
+            matches!(
+                refused,
+                Err(crate::AdmissionError::Rejected {
+                    reason: neighbour_wire::RefusalReason::Forbidden,
+                    ..
+                })
+            ),
+            "the owner's actor is not the member's to write under: {refused:?}"
+        );
+    }
+
+    phase a_change_whose_signature_does_not_match_it_is_refused;
+    {
+        let (founding, mut owner, (_, _), (member_key, member_cert)) = founding_with_member();
+        let written = project_change(&owner, (&member_cert, &member_key), &member_cert);
+        let mut tampered = automerge::Change::try_from(written[0].as_slice())
+            .unwrap()
+            .decode();
+        let last = tampered.extra_bytes.len() - 1;
+        tampered.extra_bytes[last] ^= 1;
+        let tampered = automerge::Change::from(tampered);
+        let refused = relay(
+            &mut owner,
+            &founding,
+            &member_key,
+            vec![tampered.raw_bytes().to_vec()],
+        );
+        assert_eq!(
+            refused.err().map(|(reason, _)| reason),
+            Some(neighbour_wire::RefusalReason::Unsigned),
+            "a signature that is not over this change is refused"
+        );
+    }
+
+    phase a_change_carrying_another_devices_operation_is_refused_on_every_route;
+    {
+        let (_, owner, (owner_key, owner_cert), (member_key, member_cert)) =
+            founding_with_member();
+
+        // The owner's own operation over a write, put into a change the member signs: the
+        // operation is the owner's, the change the member's.
+        let mut forged = owner.admitted_workspace().unwrap().clone();
+        forged.set_actor(owner.workspace_actor_in(&member_cert.device_public_key, 0));
+        forged.put(automerge::ROOT, "scratch", "carried").unwrap();
+        let signed = SignedMembershipOp::signed_writing(
+            &owner_cert,
+            &owner_key,
+            (heads(&ops(&forged)), now_ns()),
+            MembershipOpCommand::Project {
+                changes: Vec::new(),
+            },
+            Some(pending_writes(&forged).unwrap()),
+        )
+        .unwrap();
+        put_op(&mut forged, &signed).unwrap();
+        crate::fixture::sign_pending(&mut forged, &member_key);
+        let held = owner.workspace_heads().unwrap();
+        let batch: Vec<Vec<u8>> = forged
+            .get_changes(&held)
+            .iter()
+            .map(|change| change.raw_bytes().to_vec())
+            .collect();
+        let source = member_cert.device_public_key;
+
+        for (route, origin) in [
+            ("live", crate::TransportOrigin::ServerDelta(source)),
+            ("replayed", crate::TransportOrigin::RetainedServerDelta(source)),
+        ] {
+            let mut receiver = owner.clone();
+            let refused = receiver.receive_from(
+                origin,
+                neighbour_wire::NeighbourMsg::SyncResp {
+                    changes: batch.clone(),
+                    workspace: crate::fixture::WORKSPACE.to_owned(),
+                },
+                crate::fixture::at(),
+            );
+            assert!(
+                matches!(
+                    refused,
+                    Err(crate::AdmissionError::Rejected {
+                        reason: neighbour_wire::RefusalReason::Forbidden,
+                        ..
+                    })
+                ),
+                "a change carried by its signer for another device's operation is refused: {route}"
+            );
+        }
+
+        // The workspace's first list: a copy that holds nothing takes the whole history in.
+        let mut fresh = StatePeer::new(
+            crate::fixture::WORKSPACE,
+            member_cert.clone(),
+            vec![owner_cert, member_cert],
+            tilo_user_identity::RevocationList::new(),
+            crate::fixture::at(),
+        )
+        .unwrap();
+        let mut whole = owner.workspace_changes_since(&[]);
+        whole.extend(batch);
+        let refused = fresh.receive_from(
+            crate::TransportOrigin::ServerDelta(source),
+            neighbour_wire::NeighbourMsg::SyncResp {
+                changes: whole,
+                workspace: crate::fixture::WORKSPACE.to_owned(),
+            },
+            crate::fixture::at(),
+        );
+        assert!(
+            matches!(
+                refused,
+                Err(crate::AdmissionError::Rejected {
+                    reason: neighbour_wire::RefusalReason::Forbidden,
+                    ..
+                })
+            ),
+            "a first list refuses a change another device's operation rides in"
+        );
+    }
+
+    phase no_change_but_a_base_moves_the_generation;
+    {
+        // The editor writes the generation a base writes, under the actor of the generation it
+        // names and under its own. The owner's change in flight at the generation the workspace
+        // holds is still taken in wherever the editor's change went.
+        let before = hosted();
+        let (editor_key, editor) = editor_device();
+        let moving = |generation: u64| {
+            let mut after = before.clone();
+            after.set_actor(crate::workspace_device_actor_at(&editor.device_public_key, generation));
+            let heads = after.get_heads();
+            after
+                .put(ROOT, crate::workspace::base::BASE_KEY, ScalarValue::Uint(5))
+                .unwrap();
+            crate::fixture::sign_pending(&mut after, &editor_key);
+            after
+                .get_changes(&heads)
+                .into_iter()
+                .map(|change| change.raw_bytes().to_vec())
+                .collect::<Vec<_>>()
+        };
+        let in_flight = changes_after(&before, |doc| {
+            doc.put(ROOT, "scratch", "the owner's").unwrap();
+        });
+        for generation in [5, 0] {
+            let moved = admit(
+                Some(&before),
+                member(&key(0x02), editor_root()),
+                &owner_root(),
+                &moving(generation),
+            );
+            let copy = moved
+                .as_ref()
+                .map_or_else(|_| before.clone(), |admitted| admitted.candidate.clone());
+            assert!(
+                taken_in(&copy, member(&key(0xA0), owner_root()), &in_flight),
+                "a change in flight at the held generation is taken in, the editor's written at \
+                 generation {generation}"
+            );
+            assert!(moved.is_err(), "an editor moves no generation, written at {generation}");
+        }
     }
 }

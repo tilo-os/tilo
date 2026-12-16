@@ -115,7 +115,7 @@ fn replica() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
                 .unwrap(),
             documents,
         },
-        &a,
+        std::sync::Arc::new(a.clone()),
         now,
     )
     .unwrap();

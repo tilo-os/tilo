@@ -250,7 +250,7 @@ fn workspace_of(
             .expect("the workspace seeds"),
             documents: Vec::new(),
         },
-        &host.sk,
+        std::sync::Arc::new(host.sk.clone()),
         now,
     )
     .expect("the seed lands");

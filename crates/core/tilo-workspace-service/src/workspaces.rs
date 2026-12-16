@@ -735,7 +735,14 @@ impl HostedWorkspace {
         mut parts: peer_parts::PeerParts,
     ) -> Result<Self, String> {
         let (mut record, mut peer, older) = read_kept(&path, &parts, true)?;
-        select_exact_admission(&mut peer)?;
+        // A member copy writes as its own device, as it did when it joined: only a workspace this
+        // device serves writes under its host's actor, which the workspace lists as its host's.
+        if member::member_of(&path)?.is_some() {
+            peer.select_exact_admissions()
+                .map_err(|error| format!("workspace exceeds exact admission bounds: {error}"))?;
+        } else {
+            select_exact_admission(&mut peer)?;
+        }
         // The file and its log's changes are the state as it was kept: changes go on being
         // logged against the list they name, part for part, and the log keeps its changes until
         // the next whole write takes them in. Only a state of an older layout, or one a restore

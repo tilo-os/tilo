@@ -2069,7 +2069,7 @@ async fn workspace_seed(fixture: &Fixture) -> tilo_peer_state::StatePeer {
             .expect("the workspace seeds"),
             documents: Vec::new(),
         },
-        &fixture.host_device.sk,
+        std::sync::Arc::new(fixture.host_device.sk.clone()),
         now,
     )
     .expect("the seed lands");

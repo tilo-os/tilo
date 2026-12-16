@@ -187,7 +187,7 @@ fn busy_workspace(messages_each: u64) -> BusyWorkspace {
                 bytes: chat.save(),
             }],
         },
-        &owner_copy_key,
+        std::sync::Arc::new(owner_copy_key.clone()),
         now,
     )
     .unwrap();

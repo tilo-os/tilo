@@ -82,18 +82,41 @@ impl ActionStamp {
 /// workspace a server keeps, that server's actor — whose certificate among the workspace's own
 /// rows names the person it belongs to, and its time is `unix_secs`. `stamp`, when the copy writes
 /// as a governance action, names that action and who decided it as the change's message.
-pub(crate) fn commit_governance(doc: &mut AutoCommit, unix_secs: i64, stamp: Option<&ActionStamp>) {
+///
+/// Answers the change it signed, if it wrote any.
+///
+/// # Errors
+/// The device's signer failed; nothing is committed.
+pub(crate) fn commit_governance(
+    doc: &mut AutoCommit,
+    unix_secs: i64,
+    stamp: Option<&ActionStamp>,
+    key: &dyn DeviceSigner,
+) -> Result<Option<automerge::ChangeHash>, String> {
     if doc.pending_ops() == 0 {
         // Commit would make a change of nobody's: roll the empty transaction back instead.
         doc.rollback();
-        return;
+        return Ok(None);
     }
+    crate::workspace::signature::commit(doc, key, &options(unix_secs, stamp))
+}
+
+/// [`commit_governance`] without a signature: the seed, which its installer signs, or a copy
+/// read and never sent.
+pub(crate) fn unsigned_commit(doc: &mut AutoCommit, unix_secs: i64, stamp: Option<&ActionStamp>) {
+    if doc.pending_ops() == 0 {
+        doc.rollback();
+    } else {
+        doc.commit_with(options(unix_secs, stamp));
+    }
+}
+
+fn options(unix_secs: i64, stamp: Option<&ActionStamp>) -> automerge::transaction::CommitOptions {
     let options = automerge::transaction::CommitOptions::default().with_time(unix_secs);
-    let options = match stamp {
+    match stamp {
         Some(stamp) => options.with_message(stamp.as_stamp().message()),
         None => options,
-    };
-    doc.commit_with(options);
+    }
 }
 
 /// The wall clock in the unit automerge stamps a change's time with, for a governance change whose
@@ -157,6 +180,18 @@ impl StatePeer {
             .ok()?
             .acting
             .by;
+        Some(self.settled_action(verb, by, now))
+    }
+
+    /// The action `verb` by `by` at `now`, its invocation settled from the governance it is
+    /// written on, the action and the time: a write made again for its signatures names the same
+    /// one.
+    fn settled_action(
+        &self,
+        verb: &'static str,
+        by: tilo_member_types::Actor,
+        now: SystemTime,
+    ) -> ActionStamp {
         let mut hasher = blake3::Hasher::new();
         hasher.update(self.core.workspace.as_bytes());
         for head in self.workspace_heads().unwrap_or_default() {
@@ -166,22 +201,23 @@ impl StatePeer {
         hasher.update(collab_types::Stamp::by(&by).as_bytes());
         hasher.update(&now_ns(now).to_le_bytes());
         let invocation = hex::encode(&hasher.finalize().as_bytes()[..16]);
-        Some(ActionStamp::of_invocation(verb, by, invocation))
+        ActionStamp::of_invocation(verb, by, invocation)
     }
 
-    /// Make `run`, this copy's governance write, as the action `verb` by the
+    /// Make `run`, this copy's governance write at `now`, as the action `verb` by the
     /// person `who`: each change it makes names that action, and none made
-    /// after it does.
+    /// after it does. The action's invocation is settled ([`Self::own_action`]), so a write made
+    /// again for its signatures names the same one.
     pub(super) fn as_action<T>(
         &mut self,
         verb: &'static str,
         who: [u8; 32],
+        now: SystemTime,
         run: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        self.stamp_action(
-            verb,
-            tilo_member_types::Actor::Member(tilo_member_types::MemberId::person(hex::encode(who))),
-        );
+        let by =
+            tilo_member_types::Actor::Member(tilo_member_types::MemberId::person(hex::encode(who)));
+        self.action_stamp = Some(self.settled_action(verb, by, now));
         let outcome = run(self);
         self.clear_action_stamp();
         outcome
@@ -229,9 +265,11 @@ impl StatePeer {
         // this device, stamped with its time and, when this copy writes as a governance action,
         // that action: whoever carries the change on, the operations answer for every row it
         // writes ([`crate::workspace::membership`]). The rows are read off a copy of it committed
-        // alone, and the change itself stays open until the operations join it.
+        // alone, and the change itself stays open until the operations join it. That copy is
+        // read here and never sent, so it goes unsigned: only the change the operations join is
+        // signed.
         let mut rows_alone = doc.clone();
-        commit_governance(
+        unsigned_commit(
             &mut rows_alone,
             super::now_secs(now),
             self.action_stamp.as_ref(),
@@ -291,7 +329,12 @@ impl StatePeer {
             rows.push(crate::workspace::GovernanceRow::Standing);
         }
         self.record_governance(&mut doc, rows, key, now)?;
-        commit_governance(&mut doc, super::now_secs(now), self.action_stamp.as_ref());
+        let signed = commit_governance(
+            &mut doc,
+            super::now_secs(now),
+            self.action_stamp.as_ref(),
+            key,
+        )?;
         // The operations are written on top of every head the state held.
         let recorded = doc.get_changes(before);
         crate::members::replay::carry(before, &doc, &recorded, &self.core.workspace);
@@ -300,13 +343,16 @@ impl StatePeer {
             .map(|change| change.raw_bytes().to_vec())
             .collect();
         let workspace = self.core.workspace.clone();
-        let outcome = self
-            .receive_from(
-                TransportOrigin::ServerDelta(key.device_public_key()),
-                NeighbourMsg::SyncResp { changes, workspace },
-                now,
-            )
-            .map_err(|error| error.to_string())?;
+        // The change signed just above is this device's: taking it in checks everything about it
+        // but that signature, which it made itself.
+        self.signed_here = signed.into_iter().collect();
+        let outcome = self.receive_from(
+            TransportOrigin::ServerDelta(key.device_public_key()),
+            NeighbourMsg::SyncResp { changes, workspace },
+            now,
+        );
+        self.signed_here.clear();
+        let outcome = outcome.map_err(|error| error.to_string())?;
         let wrote = outcome.changed || outcome.metadata_changed;
         // The owner's or an administrator's device takes the rows of expired page devices out
         // as it writes: a page certifies a fresh device on every load, and its row would

@@ -104,14 +104,15 @@ impl StatePeer {
 
     /// What `device`'s change `change` is in this copy's base: the base started the history over
     /// from its state, so a change written against the history it replaced is held as its effect
-    /// once the base covers the number the change took, though the change itself is gone. That
-    /// holds only where the base is one this copy verified (a signed compaction by a device of the
-    /// workspace's owner or an administrator, as its own member list names them) and the base's
-    /// member list lists `device` at the role it was admitted with ([`BaseCoverage::Held`]). A
-    /// base that names the number but is unproven, does not name the change, or does not list the
-    /// device holds nothing here ([`BaseCoverage::Unproven`], [`BaseCoverage::NotCovered`],
-    /// [`BaseCoverage::Unlisted`]); one whose row for the device is kept marked removed holds
-    /// what the change wrote and the device is no member ([`BaseCoverage::Removed`]).
+    /// once the base holds that change, though the change itself is gone. A base that named the
+    /// number with a change another device made does not hold it. That holds only where the base is
+    /// one this copy verified (a signed compaction by a device of the workspace's owner or an
+    /// administrator, as its own member list names them) and the base's member list lists `device`
+    /// at the role it was admitted with ([`BaseCoverage::Held`]). A base that names the number but
+    /// is unproven, does not name the change, or does not list the device holds nothing here
+    /// ([`BaseCoverage::Unproven`], [`BaseCoverage::NotCovered`], [`BaseCoverage::Unlisted`]); one
+    /// whose row for the device is kept marked removed holds what the change wrote and the device
+    /// is no member ([`BaseCoverage::Removed`]).
     #[must_use]
     pub fn base_coverage(&self, device: &[u8; 32], change: &automerge::Change) -> BaseCoverage {
         let Some(doc) = self.core.workspace_doc.as_deref() else {
@@ -123,12 +124,11 @@ impl StatePeer {
         let Ok(base) = Self::base_document(doc) else {
             return BaseCoverage::Unproven("the base could not be read".to_owned());
         };
-        // The base names the number and this very change among those it replaced, as the base
-        // change itself wrote them: a later write of those keys is any writer's. A change of
-        // another history under the same number is not held. A base made before bases named
-        // them by their whole hash names none, and holds the change by its number, as it did.
+        // The base must hold this change, not merely the number it took, as the base change itself
+        // wrote it: a later write of those keys is any writer's, and a change another device put
+        // under this actor's number leaves the device's own to build on and to offer again.
         let replaced = crate::workspace::base::replaced(&base);
-        if !crate::workspace::base::covers(&base, change.actor_id(), change.seq())
+        if !crate::workspace::base::holds(&base, change.actor_id(), change.seq(), &change.hash())
             || !(replaced.is_empty() || replaced.contains(&change.hash().0))
         {
             return BaseCoverage::NotCovered;

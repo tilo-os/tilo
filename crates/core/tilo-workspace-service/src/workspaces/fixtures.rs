@@ -2375,8 +2375,11 @@ pub async fn list_itself_on_link(
         .state(workspace)
         .await
         .expect("the host holds the workspace");
-    let link =
-        tilo_peer_state::direct::DirectSync::new(copy, key.clone()).with_certificate(cert.clone());
+    let link = tilo_peer_state::direct::DirectSync::new(
+        copy.as_member_of(cert.device_public_key),
+        key.clone(),
+    )
+    .with_certificate(cert.clone());
     let dial = || async {
         let transport = dialer
             .link(tilo_server_client::link::Purpose::Records)

@@ -91,7 +91,7 @@ impl HostedWorkspace {
         // opened refuses that cleartext. The shared desktop starts with
         // the first layout written to it, sealed.
         seed.documents.clear();
-        peer.install_seed(seed, key, now)?;
+        peer.install_seed(seed, std::sync::Arc::new((*key).clone()), now)?;
         let (registries, defaults) = starts;
         record_registries(&mut peer, authority, key, registries, now)?;
         record_defaults(&mut peer, authority, key, defaults, now)?;

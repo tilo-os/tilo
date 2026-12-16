@@ -87,9 +87,31 @@ tilo_test_env::scenario! {
         let (key, cert, _, other, now) = fixtures();
         let workspace_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
         let owner = other_owner();
-        let roster = [cert.clone(), other.clone()];
-        let seed = seed_workspace(workspace_id, (&owner.1, &owner.0), &roster).unwrap();
-        let mut doc = crate::workspace::candidate(None, &seed).unwrap();
+        // The seed installed as production installs it, so changes on it depend on what all hold.
+        let roster = vec![owner.1.clone(), cert.clone(), other.clone()];
+        let mut source = StatePeer::new(
+            workspace_id,
+            owner.1.clone(),
+            roster.clone(),
+            RevocationList::new(),
+            now,
+        )
+        .unwrap();
+        source
+            .install_seed(
+                SeedState {
+                    workspace_changes: seed_workspace(workspace_id, (&owner.1, &owner.0), &roster)
+                        .unwrap(),
+                    documents: vec![],
+                },
+                std::sync::Arc::new(owner.0.clone()),
+                now,
+            )
+            .unwrap();
+        let mut doc =
+            crate::workspace::candidate(None, &source.workspace_changes_since(&[])).unwrap();
+        // The change writes as the device whose operation signs it, as production does.
+        doc.set_actor(automerge::ActorId::from(owner.1.device_public_key.to_vec()));
         let person = hex::encode(cert.user_public_key);
         // A time-limited hold on undoable changes, rechecked at every decision.
         let hold = Grant::new(
@@ -128,8 +150,7 @@ tilo_test_env::scenario! {
             SeedState {
                 workspace_changes: changes,
                 documents: vec![],
-            },
-            &key,
+            }, std::sync::Arc::new(key),
             now,
         )
         .unwrap();
@@ -206,7 +227,7 @@ tilo_test_env::scenario! {
                 bytes: document.save(),
             }],
         };
-        native.install_seed(seed, &a, now).unwrap();
+        native.install_seed(seed, std::sync::Arc::new(a.clone()), now).unwrap();
         let mut browser = StatePeer::new(
             workspace,
             ac.clone(),
@@ -408,7 +429,10 @@ tilo_test_env::scenario! {
         )
         .unwrap();
         let heads = workspace_doc.get_heads();
+        // The device writes as itself, as it does in production.
+        workspace_doc.set_actor(peer.workspace_actor_of(&guest_key));
         let id = crate::members::op::tests_support::put_signed(&mut workspace_doc, &op, &guest_key);
+        crate::fixture::sign_pending(&mut workspace_doc, &guest_key);
         peer.receive_from(
             crate::fixture::origin(&authority_key),
             NeighbourMsg::SyncResp {
@@ -727,8 +751,9 @@ tilo_test_env::scenario! {
             panic!("unexpected fixture shape")
         };
         let mut doc = workspace::candidate(None, &changes).unwrap();
+        doc.set_actor(automerge::ActorId::from(a.verifying_key().to_bytes().to_vec()));
         doc.delete(ROOT, coverage::FIELD_V2).unwrap();
-        doc.commit_edit("fixture", "fixture", &bc.user_public_key);
+        crate::fixture::sign_pending(&mut doc, &a);
         let legacy = NeighbourMsg::SyncResp {
             workspace: workspace.clone(),
             changes: doc

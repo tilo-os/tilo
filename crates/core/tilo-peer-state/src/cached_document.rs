@@ -773,6 +773,22 @@ impl CachedDocument {
             ..Self::from(doc)
         }
     }
+    /// Change this state in place with `write`, keeping what [`Self::followed_by`] keeps of the
+    /// state it was: a device writing its own row copies the document only while another copy
+    /// shares it, not on every write, and what reading the rows it left as they were took is not
+    /// paid again. `write` rolls back what it leaves pending when it fails.
+    pub(crate) fn write<T>(&mut self, write: impl FnOnce(&mut AutoCommit) -> T) -> T {
+        let checked = self.receipts.get().cloned();
+        let outcome = write(self);
+        let doc = Arc::make_mut(&mut self.doc).get_mut();
+        // As a followed state: the receipts the state written on checked stay checked, and only
+        // the changes made since are told apart from them.
+        self.since_checked = checked
+            .filter(|heads| heads.iter().all(|head| doc.has_change(head)))
+            .map(|heads| Arc::new(doc.get_changes(&heads)));
+        self.receipts = Arc::default();
+        outcome
+    }
     /// `doc`, a change this device wrote on `held`: [`Self::followed_by`] where the state it
     /// was written on is still held, and `doc` as its own where there is none. A write that
     /// keeps the workspace it was made on goes through here, so what that state already checked

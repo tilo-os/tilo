@@ -183,7 +183,7 @@ async fn machine(placed: &Placed) -> Machine {
             .unwrap(),
             documents: Vec::new(),
         },
-        &device.sk,
+        std::sync::Arc::new(device.sk.clone()),
         now,
     )
     .unwrap();

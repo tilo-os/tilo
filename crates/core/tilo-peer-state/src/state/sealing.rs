@@ -26,17 +26,33 @@ impl StatePeer {
             workspace: self.core.workspace.clone(),
         }
     }
-    /// Install the signed seed workspace and documents as the authority.
+    /// Install the seed workspace and documents as the authority, signing its unsigned changes.
     pub fn install_seed(
         &mut self,
         seed: SeedState,
-        key: &dyn DeviceSigner,
+        key: std::sync::Arc<dyn DeviceSigner>,
         now: SystemTime,
     ) -> Result<(), String> {
+        // The copy writes, and signs, as the device founding it.
+        let device = key.device_public_key();
+        self.write_as_device(device);
+        let changes = seed
+            .workspace_changes
+            .into_iter()
+            .map(|bytes| {
+                let change = automerge::Change::try_from(bytes.as_slice())
+                    .map_err(|error| error.to_string())?;
+                if change.signature_footer().is_some() {
+                    return Ok(bytes);
+                }
+                crate::workspace::signature::sign_stored(&change, key.as_ref())
+                    .map(|signed| signed.raw_bytes().to_vec())
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         self.receive(
-            key.device_public_key(),
+            device,
             NeighbourMsg::SyncResp {
-                changes: seed.workspace_changes,
+                changes,
                 workspace: self.core.workspace.clone(),
             },
             now,
@@ -46,10 +62,11 @@ impl StatePeer {
                 &document.app_id,
                 &document.document_id,
                 document.bytes,
-                key,
+                key.as_ref(),
                 now,
             )?;
         }
+        self.hold_device_signer(key)?;
         Ok(())
     }
     pub(super) fn signed_mutation_in_place(
@@ -71,13 +88,16 @@ impl StatePeer {
             self.core.exact_admissions.check(&admitted).map_err(err)?;
         }
         if let Some(coverage) = coverage {
+            // The coverage is this device's change: under this copy's actor, and signed.
+            let actor = self.workspace_actor_of(key);
             let doc = self
                 .core
                 .workspace_doc
                 .as_deref_mut()
                 .ok_or("missing workspace governance")?;
+            doc.set_actor(actor);
             crate::coverage::put(doc, coverage)?;
-            crate::state::commit_governance(doc, crate::state::now_secs(now), None);
+            crate::state::commit_governance(doc, crate::state::now_secs(now), None, key)?;
         }
         self.receive(key.device_public_key(), message.clone(), now)?;
         Ok(message)
@@ -160,13 +180,19 @@ impl StatePeer {
             sequence: envelope.seq,
             watermarks,
         };
+        // This copy writes as the device whose key it holds.
+        let key = self
+            .device_signer()
+            .ok_or("this copy holds no key to write its own coverage of a checkpoint")?;
+        let actor = self.workspace_actor_of(key.as_ref());
         let doc = self
             .core
             .workspace_doc
             .as_deref_mut()
             .ok_or("missing workspace governance")?;
+        doc.set_actor(actor);
         crate::coverage::put(doc, coverage)?;
-        crate::state::commit_governance(doc, crate::state::now_secs(now), None);
+        crate::state::commit_governance(doc, crate::state::now_secs(now), None, key.as_ref())?;
         Ok(())
     }
 
@@ -370,11 +396,13 @@ impl StatePeer {
             )?,
             None => BTreeMap::new(),
         };
+        let actor = self.workspace_actor_of(key);
         let workspace = self
             .core
             .workspace_doc
             .as_deref_mut()
             .ok_or("missing workspace governance")?;
+        workspace.set_actor(actor);
         match receipts_at {
             Some(generation) => {
                 crate::coverage::put_all_with_receipts(workspace, coverages, |rows| {
@@ -402,7 +430,7 @@ impl StatePeer {
             None if !coverages.is_empty() => crate::coverage::put_all(workspace, coverages)?,
             None => {}
         }
-        crate::state::commit_governance(workspace, crate::state::now_secs(now), None);
+        crate::state::commit_governance(workspace, crate::state::now_secs(now), None, key)?;
         for message in &messages {
             self.receive(key.device_public_key(), message.clone(), now)?;
         }

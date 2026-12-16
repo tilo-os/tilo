@@ -260,12 +260,12 @@ fn noting_own_refusal<'a>(
 /// Who a device is, apart from the workspace's policy: its person, whether
 /// its device is foreign, the delegation it holds, and the one workspace its
 /// person's root confined it to, if any.
-type MemberOf = (String, bool, Option<crate::state::ActingAs>, Option<String>);
+pub(crate) type MemberOf = (String, bool, Option<crate::state::ActingAs>, Option<String>);
 
 /// `person`'s access under `policy`, held to the foreign-device bound on a
 /// `foreign` device, to `delegate`'s bound on a delegate's, and to the one
 /// workspace a device is `confined` to.
-fn access_of(
+pub(crate) fn access_of(
     policy: impl Into<std::sync::Arc<WorkspacePolicy>>,
     (person, foreign, delegate, confined): MemberOf,
 ) -> MemberAccess {
@@ -1261,6 +1261,45 @@ impl StatePeer {
     /// ([`Self::receive_from`]).
     pub fn write_as_device(&mut self, device: [u8; 32]) {
         self.own_device = Some(device);
+    }
+
+    /// Make this copy `device`'s own member copy, whatever copy it was before: what it writes
+    /// goes under that device's actor ([`workspace_device_actor`]), as a device that keeps no
+    /// workspace writes. A host's copy, handed to another device to write on, is not that
+    /// device's.
+    pub fn write_as_member(&mut self, device: [u8; 32]) {
+        self.workspace_host = false;
+        self.write_as_device(device);
+    }
+
+    /// This copy as `device`'s own member copy ([`Self::write_as_member`]).
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn as_member_of(mut self, device: [u8; 32]) -> Self {
+        self.write_as_member(device);
+        self
+    }
+
+    /// Hold the key of the device whose copy this is ([`Self::write_as_device`]): what signs the
+    /// workspace changes this copy writes itself. No app reads it: every change stays the
+    /// device's, under the actor it was written as.
+    ///
+    /// # Errors
+    /// `signer` is not the key of the device this copy writes as.
+    pub fn hold_device_signer(
+        &mut self,
+        signer: std::sync::Arc<dyn DeviceSigner>,
+    ) -> Result<(), String> {
+        if self.own_device != Some(signer.device_public_key()) {
+            return Err("a peer signs only as the device whose copy it is".into());
+        }
+        self.signer = Some(signer);
+        Ok(())
+    }
+
+    /// The key of the device whose copy this is, when it is held here.
+    pub(crate) fn device_signer(&self) -> Option<std::sync::Arc<dyn DeviceSigner>> {
+        self.signer.clone()
     }
 
     /// The Automerge actor this peer makes the workspace changes `key` signs

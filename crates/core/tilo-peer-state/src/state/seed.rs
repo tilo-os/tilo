@@ -41,7 +41,7 @@ pub fn workspace_seed(
     )?;
     doc.put(ROOT, "desktop_counter_v1", 1_u64).map_err(err)?;
     founded_by(&mut doc, workspace, (authority, key), super::now_ns(now))?;
-    super::commit_governance(&mut doc, super::now_secs(now), None);
+    super::unsigned_commit(&mut doc, super::now_secs(now), None);
     Ok(SeedState {
         workspace_changes: changes_of(&mut doc),
         // The workspace's shared desktop: every member's layout lands in it.
@@ -94,7 +94,7 @@ pub fn seed_workspace_at(
         .unwrap_or_default()
         .saturating_mul(1_000_000_000);
     founded_by(&mut doc, workspace, (authority, key), at_ns)?;
-    super::commit_governance(&mut doc, unix_secs, None);
+    super::unsigned_commit(&mut doc, unix_secs, None);
     Ok(changes_of(&mut doc))
 }
 

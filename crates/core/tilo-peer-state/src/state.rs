@@ -46,7 +46,7 @@ pub use facades::{
 };
 pub(crate) use governance::own_word;
 pub use governance_writes::ActionStamp;
-pub(crate) use governance_writes::{commit_governance, wall_secs};
+pub(crate) use governance_writes::{commit_governance, unsigned_commit, wall_secs};
 mod app_versions;
 mod calls;
 pub use app_versions::admit_dev_builds_of;
@@ -426,6 +426,9 @@ pub struct StatePeer {
     /// ([`Self::write_as_device`]): what lets the copy keep, as that device's
     /// Never persisted.
     own_device: Option<[u8; 32]>,
+    /// The key of the device whose copy this is ([`Self::hold_device_signer`]): what signs what
+    /// this copy writes itself. A copy writing for nobody holds none. Never persisted.
+    signer: Option<std::sync::Arc<dyn collab_types::signer::DeviceSigner>>,
     /// The governance this copy holds now, when this peer is the copy as it
     /// judges a write by the governance the write was written under
     /// ([`Self::judged_under`]): what a cut kept since is read from. Boxed:
@@ -443,6 +446,10 @@ pub struct StatePeer {
     /// Whether the change this copy last took in was refused for giving someone else a place or
     /// a grant in a person's own workspace ([`Self::refused_as_own`]). Never persisted.
     refused_as_own: bool,
+    /// The changes this device signed a moment ago and is taking in itself
+    /// ([`workspace::WorkspaceAdmission::signed_here`]): set for that one admission and cleared
+    /// after it. Never persisted.
+    pub(crate) signed_here: Vec<automerge::ChangeHash>,
     /// The sealed records this device keeps opened to decide its writes and verdicts over,
     /// shared by every copy of this state. Never persisted.
     decided: decided_records::DecidedRecords,

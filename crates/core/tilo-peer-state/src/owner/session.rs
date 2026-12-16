@@ -10,6 +10,7 @@ pub use reach::{Linked, OwnHost, Reach};
 use crate::direct::DirectSync;
 use crate::join::TransportHint;
 use crate::owner::{AppWrite, DeviceWorkspaces, NativeCommittedView, WorkspaceId, took_in};
+use collab_types::signer::DeviceSigner as _;
 use neighbour_wire::NeighbourMsg;
 use std::sync::Arc;
 use tilo_identity::identity_store::DeviceIdentity;
@@ -154,8 +155,15 @@ impl Connect {
         &self,
         signer: impl collab_types::signer::DeviceSigner + 'static,
     ) -> Result<DirectSync, String> {
-        DirectSync::over(self.owner.replica(self.workspace)?, signer)
-            .owning(self.owner.clone(), self.workspace)
+        // The replica writes, and signs, as this device.
+        let signer: std::sync::Arc<dyn collab_types::signer::DeviceSigner> =
+            std::sync::Arc::new(signer);
+        let replica = self.owner.replica(self.workspace)?;
+        replica.write(|peer| {
+            peer.write_as_device(signer.device_public_key());
+            peer.hold_device_signer(std::sync::Arc::clone(&signer))
+        })?;
+        DirectSync::over(replica, signer).owning(self.owner.clone(), self.workspace)
     }
     /// The owner of the workspace's record.
     #[must_use]

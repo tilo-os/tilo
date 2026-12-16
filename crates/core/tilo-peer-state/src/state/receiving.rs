@@ -830,6 +830,7 @@ impl StatePeer {
                 administrators: &administrators,
                 anchors: &anchors,
                 now_ns: now_ns(now),
+                signed_here: &self.signed_here,
             },
             workspace_changes,
         )
@@ -948,7 +949,14 @@ impl StatePeer {
                 self.workspace_actor_in(&device, crate::workspace::base::generation(before));
             let actor =
                 self.workspace_actor_in(&device, crate::workspace::base::generation(candidate));
-            workspace::base::carried(before, candidate, (&held_as, &actor))
+            // The changes are this device's own, written again: it signs them, and never
+            // another member's.
+            let key = self.device_signer().ok_or_else(|| {
+                crate::AdmissionError::malformed(
+                    "this copy holds no key to carry its own changes onto a base",
+                )
+            })?;
+            workspace::base::carried(before, candidate, (&held_as, &actor), key.as_ref())
                 .map_err(crate::AdmissionError::malformed)?;
         }
         Ok(())

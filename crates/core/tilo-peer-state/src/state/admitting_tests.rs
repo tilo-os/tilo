@@ -297,7 +297,7 @@ fn refusal_of_tampered_admission(signed: bool, tamper: Tamper) -> String {
         .unwrap();
         crate::members::op::tests_support::put_signed(&mut doc, &op, &editor_key);
     }
-    doc.commit();
+    crate::fixture::sign_pending(&mut doc, &editor_key);
     let changes = doc
         .get_changes(&before)
         .into_iter()
@@ -479,7 +479,7 @@ fn row_written_by(
         now,
     )
     .unwrap();
-    super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None);
+    super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None, key).unwrap();
     doc.get_changes(&before)
         .into_iter()
         .map(|change| change.raw_bytes().to_vec())
@@ -609,7 +609,8 @@ fn removal_mark(
     )
     .unwrap();
     if apart {
-        super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None);
+        super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None, writer)
+            .unwrap();
         doc.set_actor(peer.workspace_actor_of(signer));
     }
     peer.record_governance(
@@ -619,7 +620,9 @@ fn removal_mark(
         now,
     )
     .unwrap();
-    super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None);
+    let signing = if apart { signer } else { writer };
+    super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None, signing)
+        .unwrap();
     doc.get_changes(&before)
         .into_iter()
         .map(|change| change.raw_bytes().to_vec())
@@ -692,9 +695,8 @@ fn every_receiver_refuses_a_forged_removal_mark() {
         editor.device_public_key,
     );
 
-    // The editor's device signs the mark itself, under another device's actor, and the owner's
-    // device relays it: its mark on its own row is taken in.
-    let other_key = SigningKey::from_bytes(&[88; 32]);
+    // The editor's device signs the mark itself, as itself, and the owner's device relays it:
+    // its mark on its own row is taken in from whichever device handed it on.
     let mut receiver = peer.clone();
     receiver
         .receive_from(
@@ -703,7 +705,7 @@ fn every_receiver_refuses_a_forged_removal_mark() {
                 changes: removal_mark(
                     &peer,
                     editor.device_public_key,
-                    (&other_key, &editor_key),
+                    (&editor_key, &editor_key),
                     false,
                     now,
                 ),
@@ -719,6 +721,22 @@ fn every_receiver_refuses_a_forged_removal_mark() {
             .and_then(|row| DeviceRow::decode(row).ok())
             .is_some_and(|row| row.removed),
         "its row is marked as it wrote it"
+    );
+
+    // The same mark, signed by the editor's device but written under another device's actor, is
+    // refused: a change's actor is the device that signed its operation.
+    let other_key = SigningKey::from_bytes(&[88; 32]);
+    refused(
+        removal_mark(
+            &peer,
+            editor.device_public_key,
+            (&other_key, &editor_key),
+            false,
+            now,
+        ),
+        owner_device,
+        RefusalReason::Forbidden,
+        editor.device_public_key,
     );
 }
 
@@ -764,7 +782,8 @@ fn a_genuine_operation_carried_beside_a_row_it_did_not_sign_is_refused() {
         .unwrap();
     }
     crate::members::put_op(&mut doc, &op).unwrap();
-    super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None);
+    super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None, &owner_key)
+        .unwrap();
     let carried = doc
         .get_changes(&before)
         .into_iter()
@@ -1010,7 +1029,7 @@ fn a_founded_workspace_names_its_owner_a_member_and_its_founder_their_device() {
         now,
     )
     .expect("the owner's replica");
-    peer.install_seed(seed, &founder_key, now)
+    peer.install_seed(seed, std::sync::Arc::new(founder_key), now)
         .expect("the seed is taken in");
     let list = peer
         .governance()

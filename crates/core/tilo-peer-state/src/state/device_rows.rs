@@ -145,12 +145,16 @@ impl PeerWorkspaceMut<'_> {
         value: Option<automerge::ScalarValue>,
         now: SystemTime,
     ) -> Result<bool, String> {
+        let signer = self
+            .peer
+            .device_signer()
+            .ok_or("this copy holds no key to write its own rows")?;
         let actor = self.peer.workspace_actor_for(device);
         let workspace = self
             .peer
             .core
             .workspace_doc
-            .as_deref()
+            .as_mut()
             .ok_or("the workspace is absent")?;
         let Ok(Some((Value::Object(ObjType::Map), rows))) = workspace.get(ROOT, map) else {
             return Err(format!("the workspace was founded without its `{map}`"));
@@ -159,18 +163,24 @@ impl PeerWorkspaceMut<'_> {
         if value.is_none() && !held {
             return Ok(false);
         }
-        let mut candidate = workspace.clone();
-        candidate.set_actor(actor);
-        match value {
-            Some(value) => candidate.put(&rows, key, value).map_err(message)?,
-            None => candidate.delete(&rows, key).map_err(message)?,
-        }
-        super::commit_governance(&mut candidate, super::now_secs(now), None);
-        let candidate = crate::cached_document::CachedDocument::written_on(
-            self.peer.core.workspace_doc.as_ref(),
-            candidate,
-        );
-        self.peer.core.workspace_doc = Some(candidate);
+        // Written where it is held: a row this device writes is one change on the state it was
+        // written on, and nothing of it stays when the write fails.
+        workspace.write(|doc| {
+            let was = doc.get_actor().clone();
+            doc.set_actor(actor);
+            let written = match value {
+                Some(value) => doc.put(&rows, key, value).map_err(message),
+                None => doc.delete(&rows, key).map_err(message),
+            }
+            .and_then(|()| {
+                super::commit_governance(doc, super::now_secs(now), None, signer.as_ref())
+            });
+            if written.is_err() {
+                doc.rollback();
+                doc.set_actor(was);
+            }
+            written.map(drop)
+        })?;
         Ok(held)
     }
 }
