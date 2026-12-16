@@ -430,6 +430,23 @@ impl StatePeer {
         })
     }
 
+    /// Whether `policy` keeps the signer `allows` decides from any file of the workspace's tree:
+    /// a Deny of undoing at one of the tree's items that reaches them. Read from the policy, not
+    /// from the record sent, so a record new to this peer is no way around it.
+    fn kept_from_a_file(
+        &self,
+        policy: &tilo_action_policy::WorkspacePolicy,
+        allows: &impl Fn(Option<&tilo_member_types::Acting>, &TreePath, ActionKind) -> bool,
+    ) -> bool {
+        let tree = collab_types::receipt::tree_node_in(&self.core.workspace);
+        policy.grants.iter().any(|grant| {
+            grant.answer == Answer::Deny
+                && grant.kinds.contains(ActionKind::Undoable)
+                && tree.covers(&grant.node)
+                && !allows(None, &grant.node, ActionKind::Undoable)
+        })
+    }
+
     /// Whether `person` administers the workspace's history: its owner, or one of
     /// its administrators as the governance this replica holds names them.
     /// Their devices sign the workspace's checkpoints and bases and relay
@@ -2005,7 +2022,9 @@ impl StatePeer {
             .imported_invoker(source, app_id, record, envelope.seq);
         // A record sent whole by a device that administers the workspace's history is that
         // checkpoint of the record — the owner's write of it as it stands — and is decided as
-        // itself, never change by change at the grants of the moment.
+        // itself, never change by change at the grants of the moment. The owner is kept from
+        // nothing; an administrator may be kept from a file, and their record is then read as
+        // its changes like any member's, or it would carry that file in.
         let checkpoint = envelope.encryption.is_none()
             && matches!(
                 collab_types::DocumentMutation::decode(&envelope.payload),
@@ -2014,8 +2033,8 @@ impl StatePeer {
             && member.acting.person_id().is_some_and(|person| {
                 person == hex::encode(self.core.owner)
                     || self.core.workspace_doc.as_ref().is_some_and(|doc| {
-                        doc.workspace_policy(&self.core.workspace)
-                            .is_administrator(person)
+                        let policy = doc.workspace_policy(&self.core.workspace);
+                        policy.is_administrator(person) && !self.kept_from_a_file(policy, &allows)
                     })
             });
         // A change a holder hands on from its store was admitted when it was made: one that

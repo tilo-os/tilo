@@ -106,3 +106,142 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+/// The owner's peer holding the tree's chunk, with the member made an administrator and kept from
+/// `secret.md`: the administrator's device key and certificate.
+fn administrator_kept_from_secret() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
+    let (mut peer, owner, key, cert, now) = member_of_the_folder();
+    assert!(
+        peer.governance_mut()
+            .declare_member(
+                cert.user_public_key,
+                crate::join::Role::Editor,
+                true,
+                None,
+                &owner.0,
+                now,
+            )
+            .unwrap()
+    );
+    keep_from_secret(&mut peer, &owner, &cert, now);
+    // An administrator's grant is at the workspace's governance actions, not at its files, so a
+    // Deny at a file names an administrator as it names any member.
+    assert!(peer.administers_history(&cert.user_public_key));
+    let access = peer
+        .governance()
+        .access_of(&[cert.device_public_key], now)
+        .unwrap()
+        .remove(&cert.device_public_key)
+        .unwrap();
+    let cx = tilo_action_policy::Context::at_time(now);
+    let answer = |node: &str| {
+        access.answer(
+            &node_scope(node).action("move"),
+            tilo_action_types::ActionKind::Undoable,
+            &cx,
+        )
+    };
+    assert_eq!(answer(SECRET), Answer::Deny);
+    assert_eq!(answer(BESIDE), Answer::Allow);
+    (peer, key, cert, now)
+}
+
+/// The entry of a move the device `cert` names, at the node `node` of `record`.
+fn move_entry(record: &str, cert: &DeviceCert, node: &str, doc: &AutoCommit) -> String {
+    ActionContext::for_resource(record, TREE_KIND, "Files")
+        .with_app(FILES, "Files")
+        .with_described(
+            Described::new(Did::Verb(VerbCall::new(
+                ActionKey::new(FILES, TREE_KIND, "move"),
+                [],
+            )))
+            .on(node, node),
+        )
+        .with_invoker(ActionInvoker::person(hex::encode(cert.user_public_key)))
+        .entry_in(doc)
+        .unwrap()
+}
+
+tilo_test_env::scenario! {
+    fn an_administrator_kept_from_a_file_cannot_write_it_in_a_whole_record;
+
+    phase a_whole_copy_renaming_it_is_refused;
+    {
+        let (mut peer, key, cert, now) = administrator_kept_from_secret();
+        let envelope = member_snapshot(
+            &peer,
+            &chunk(),
+            (&key, &cert),
+            |doc| move_entry(&chunk(), &cert, SECRET, doc),
+            |doc, nodes| {
+                let node = field_of(doc, nodes, SECRET);
+                doc.put(&node, "name", "stolen.md").unwrap();
+            },
+            now,
+        );
+        refused_at_the_tree(sent(&chunk(), envelope), &mut peer, now);
+        assert_eq!(name_of(&peer, SECRET).as_deref(), Some("\"secret.md\""));
+    }
+
+    phase a_new_chunk_holding_it_is_refused;
+    {
+        let (mut peer, key, cert, now) = administrator_kept_from_secret();
+        let record = unused_chunk();
+        let genesis = empty_genesis(&record, (&key, &cert), now);
+        take(&mut peer, sent(&record, genesis), now)
+            .expect("the empty genesis of a chunk is taken in");
+        // The receiver keeps none of this chunk's nodes, so only what the policy says of the
+        // administrator, not what the receiver holds, keeps the kept file out of it.
+        let forged = forged_whole(
+            &record,
+            (&key, &cert),
+            |doc| move_entry(&record, &cert, SECRET, doc),
+            |doc| {
+                let nodes = doc.put_object(ROOT, "nodes", ObjType::Map).unwrap();
+                let node = doc.put_object(&nodes, SECRET, ObjType::Map).unwrap();
+                doc.put(&node, "name", "stolen.md").unwrap();
+                doc.put(&node, "parent", "trip").unwrap();
+                doc.put(&node, "kind", "file").unwrap();
+            },
+            now,
+        );
+        refused_at_the_tree(sent(&record, forged), &mut peer, now);
+        assert!(
+            node_of_in(&peer, &record, SECRET).is_none(),
+            "the administrator's new chunk carried the kept file in"
+        );
+    }
+
+    phase an_administrator_kept_from_nothing_checkpoints_the_record_as_it_stands;
+    {
+        // The rule only narrows: an administrator no file is kept from still sends the record
+        // as the checkpoint it is.
+        let (mut peer, owner, key, cert, now) = member_of_the_folder();
+        assert!(
+            peer.governance_mut()
+                .declare_member(
+                    cert.user_public_key,
+                    crate::join::Role::Editor,
+                    true,
+                    None,
+                    &owner.0,
+                    now,
+                )
+                .unwrap()
+        );
+        let envelope = member_snapshot(
+            &peer,
+            &chunk(),
+            (&key, &cert),
+            |doc| move_entry(&chunk(), &cert, SECRET, doc),
+            |doc, nodes| {
+                let node = field_of(doc, nodes, SECRET);
+                doc.put(&node, "name", "kept.md").unwrap();
+            },
+            now,
+        );
+        take(&mut peer, sent(&chunk(), envelope), now)
+            .expect("an administrator's whole copy of the record is taken in");
+        assert_eq!(name_of(&peer, SECRET).as_deref(), Some("\"kept.md\""));
+    }
+}
