@@ -20,26 +20,7 @@ macro_rules! only_its_account {
 
 impl Filesystem for QuickFS {
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> Result<(), io::Error> {
-        let _ = config.set_max_readahead(1024 * 1024);
-        // Every directory operation takes the namespace lock, so the kernel
-        // need not serialise lookups/creates per directory for us.
-        let _ = config.add_capabilities(InitFlags::FUSE_PARALLEL_DIROPS);
-        // `readdirplus` answers a listing and its attributes in one round
-        // trip (`ls -l`, file managers); the kernel picks it adaptively.
-        let _ = config
-            .add_capabilities(InitFlags::FUSE_DO_READDIRPLUS | InitFlags::FUSE_READDIRPLUS_AUTO);
-        // Writeback caching stays off: with it the kernel owns `i_size` and mtime and ignores the
-        // sizes this daemon reports, so a remote edit that changes a file's length would not
-        // become visible without explicit invalidation.
-        if let Some(passthrough) = &self.passthrough {
-            match (
-                config.add_capabilities(InitFlags::FUSE_PASSTHROUGH),
-                config.set_max_stack_depth(1),
-            ) {
-                (Ok(()), Ok(_)) => passthrough.kernel_ready.store(true, Ordering::Release),
-                _ => eprintln!("FUSE passthrough is not offered by this kernel; serving reads"),
-            }
-        }
+        self.negotiate(config);
         Ok(())
     }
 
@@ -211,81 +192,7 @@ impl Filesystem for QuickFS {
     }
 
     fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
-        only_its_account!(self, req, reply);
-        let _answering = self.activity.begin();
-        note_request("open");
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            reply.error(to_errno(EISDIR));
-            return;
-        };
-        let ino = INodeNo(ino);
-        let _writer = if matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
-            None
-        } else {
-            match self.admit_writer(
-                req.pid(),
-                Some(ino.0),
-                fs_protocol::file_action::verbs::WRITE,
-            ) {
-                Ok(writer) => Some(writer),
-                Err(errno) => {
-                    reply.error(to_errno(errno));
-                    return;
-                }
-            }
-        };
-        let opened_path = {
-            let ns = self.ns();
-            ns.getattr(ino.0).and_then(|_| ns.path_for(ino.0))
-        };
-        let Some(opened_path) = opened_path else {
-            reply.error(to_errno(ENOENT));
-            return;
-        };
-        // Requires the identity to hold the access the open mode implies.
-        // Outside the view ⇒ `ENOENT`; in the view but not writable ⇒
-        // `EROFS`, so opening for writing falls back to read-only.
-        for access in required_accesses(flags.acc_mode()) {
-            if let Err(e) = self.check_path(&opened_path, *access) {
-                reply.error(to_errno(e));
-                return;
-            }
-        }
-        let handle = self.next_file_handle.fetch_add(1, Ordering::Relaxed);
-        self.open_file_handles.lock_recover().insert(
-            handle,
-            OpenFileHandleState {
-                ino: ino.0,
-                opened_path,
-                writable: matches!(
-                    flags.acc_mode(),
-                    OpenAccMode::O_WRONLY | OpenAccMode::O_RDWR
-                ),
-                append: flags.0 & libc::O_APPEND != 0,
-            },
-        );
-        let cache = self.open_cache_flags(ino.0);
-        if flags.acc_mode() == OpenAccMode::O_RDONLY
-            && let Some(backing) = self.passthrough_backing(ino.0)
-        {
-            match reply.open_backing(&backing) {
-                Ok(id) => {
-                    reply.opened_passthrough(FileHandle(handle), cache, &id);
-                    if let Some(passthrough) = &self.passthrough {
-                        passthrough.hold(handle, id, backing);
-                    }
-                    self.predict_after_open(ino.0);
-                    return;
-                }
-                Err(error) => {
-                    if let Some(passthrough) = &self.passthrough {
-                        passthrough.disable(&error);
-                    }
-                }
-            }
-        }
-        reply.opened(FileHandle(handle), cache);
-        self.predict_after_open(ino.0);
+        self.open_as(Asker::from(req), ino, flags, reply);
     }
 
     fn read(
@@ -332,17 +239,7 @@ impl Filesystem for QuickFS {
         flags: i32,
         reply: ReplyCreate,
     ) {
-        only_its_account!(self, req, reply);
-        match self.create_request(req.pid(), parent.0, name.as_bytes(), mode & !umask, flags) {
-            Ok((attr, handle)) => reply.created(
-                &self.attr_ttl(TTL),
-                &self.presented_to(req, attr),
-                Generation(0),
-                FileHandle(handle),
-                self.open_cache_flags(attr.ino.0),
-            ),
-            Err(errno) => reply.error(to_errno(errno)),
-        }
+        self.create_as(Asker::from(req), parent, name, mode, umask, flags, reply);
     }
 
     fn write(
@@ -367,42 +264,22 @@ impl Filesystem for QuickFS {
         &self,
         req: &Request,
         ino: INodeNo,
-        _fh: FileHandle,
-        _lock_owner: LockOwner,
+        fh: FileHandle,
+        lock_owner: LockOwner,
         reply: ReplyEmpty,
     ) {
-        only_its_account!(self, req, reply);
-        match self.flush_request(req.pid(), ino.0) {
-            Ok(()) => reply.ok(),
-            Err(errno) => reply.error(to_errno(errno)),
-        }
+        self.flush_as(Asker::from(req), ino, fh, lock_owner, reply);
     }
 
     fn fsync(
         &self,
         req: &Request,
         ino: INodeNo,
-        _fh: FileHandle,
-        _datasync: bool,
+        fh: FileHandle,
+        datasync: bool,
         reply: ReplyEmpty,
     ) {
-        let _answering = self.activity.begin();
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            reply.ok();
-            return;
-        };
-        let ino = INodeNo(ino);
-        let _writer = match self.note_writer(req.pid()) {
-            Ok(writer) => writer,
-            Err(errno) => {
-                reply.error(to_errno(errno));
-                return;
-            }
-        };
-        match self.fsync_inode(ino.0) {
-            Ok(()) => reply.ok(),
-            Err(errno) => reply.error(to_errno(errno)),
-        }
+        self.fsync_as(Asker::from(req), ino, fh, datasync, reply);
     }
 
     /// `fsync` of a directory: the names in it survive a crash. Left unimplemented, the kernel
@@ -451,84 +328,48 @@ impl Filesystem for QuickFS {
     }
 
     fn destroy(&mut self) {
-        self.persist_all_buffers();
-        // What the window had not synced yet is on disk once the mount is gone.
-        let _ = self.sync_namespace();
+        self.wind_down();
     }
 
+    #[allow(
+        clippy::similar_names,
+        reason = "the kernel's own names for a file's times"
+    )]
     fn setattr(
         &self,
         req: &Request,
         ino: INodeNo,
         mode: Option<u32>,
-        _uid: Option<u32>,
-        _gid: Option<u32>,
+        uid: Option<u32>,
+        gid: Option<u32>,
         size: Option<u64>,
-        _atime: Option<TimeOrNow>,
-        _mtime: Option<TimeOrNow>,
-        _ctime: Option<SystemTime>,
-        _fh: Option<FileHandle>,
-        _crtime: Option<SystemTime>,
-        _chgtime: Option<SystemTime>,
-        _bkuptime: Option<SystemTime>,
-        _flags: Option<BsdFileFlags>,
+        atime: Option<TimeOrNow>,
+        mtime: Option<TimeOrNow>,
+        ctime: Option<SystemTime>,
+        fh: Option<FileHandle>,
+        crtime: Option<SystemTime>,
+        chgtime: Option<SystemTime>,
+        bkuptime: Option<SystemTime>,
+        flags: Option<BsdFileFlags>,
         reply: ReplyAttr,
     ) {
-        only_its_account!(self, req, reply);
-        let _answering = self.activity.begin();
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            reply.error(to_errno(EROFS));
-            return;
-        };
-        let ino = INodeNo(ino);
-        let _writer = if size.is_some() || mode.is_some() {
-            match self.admit_writer(
-                req.pid(),
-                Some(ino.0),
-                fs_protocol::file_action::verbs::WRITE,
-            ) {
-                Ok(writer) => Some(writer),
-                Err(errno) => {
-                    reply.error(to_errno(errno));
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        // Truncation is a write; everything else here is ignored anyway, but a `setattr` on
-        // something outside the view must not describe it, so the visibility check runs regardless.
-        if !self.ino_in_view(ino.0) {
-            reply.error(to_errno(ENOENT));
-            return;
-        }
-        if (size.is_some() || mode.is_some())
-            && let Err(e) = self.check_access(ino.0, Access::Write)
-        {
-            reply.error(to_errno(e));
-            return;
-        }
-        // A mode is the record's, as on any Linux file system: a checkout's scripts stay
-        // executable. Setuid never replicates, and owner and times are ignored.
-        if let Some(mode) = mode
-            && let Err(errno) = self.set_mode(ino.0, mode)
-        {
-            reply.error(to_errno(errno));
-            return;
-        }
-        // Truncation never reads the bytes it drops: a stage only changes its length, and an
-        // unopened file commits the kept prefix.
-        if let Some(new_size) = size
-            && let Err(errno) = self.truncate_inode(ino.0, new_size)
-        {
-            reply.error(to_errno(errno));
-            return;
-        }
-
-        match self.presented_attr(ino.0) {
-            Some((attr, ttl)) => reply.attr(&self.attr_ttl(ttl), &self.presented_to(req, attr)),
-            None => reply.error(to_errno(ENOENT)),
-        }
+        self.setattr_as(
+            Asker::from(req),
+            ino,
+            mode,
+            uid,
+            gid,
+            size,
+            atime,
+            mtime,
+            ctime,
+            fh,
+            crtime,
+            chgtime,
+            bkuptime,
+            flags,
+            reply,
+        );
     }
 
     fn mkdir(
@@ -540,62 +381,15 @@ impl Filesystem for QuickFS {
         umask: u32,
         reply: ReplyEntry,
     ) {
-        only_its_account!(self, req, reply);
-        match self.mkdir_request(req.pid(), parent.0, name.as_bytes(), mode & !umask) {
-            Ok(attr) => reply.entry_with_ttls(
-                &self.attr_ttl(TTL),
-                &TTL,
-                &self.presented_to(req, attr),
-                Generation(0),
-            ),
-            Err(errno) => reply.error(to_errno(errno)),
-        }
+        self.mkdir_as(Asker::from(req), parent, name, mode, umask, reply);
     }
 
     fn unlink(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
-        only_its_account!(self, req, reply);
-        let _answering = self.activity.begin();
-        let Node::Tree(parent) = self.layout.node(parent.0) else {
-            reply.error(to_errno(EROFS));
-            return;
-        };
-        let parent = INodeNo(parent);
-        let _writer = match self.admit_named(
-            req.pid(),
-            parent.0,
-            name.as_bytes(),
-            fs_protocol::file_action::verbs::TRASH,
-        ) {
-            Ok(writer) => writer,
-            Err(errno) => {
-                reply.error(to_errno(errno));
-                return;
-            }
-        };
-        self.remove_entry(parent, name, false, reply);
+        self.unlink_as(Asker::from(req), parent, name, reply);
     }
 
     fn rmdir(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
-        only_its_account!(self, req, reply);
-        let _answering = self.activity.begin();
-        let Node::Tree(parent) = self.layout.node(parent.0) else {
-            reply.error(to_errno(EROFS));
-            return;
-        };
-        let parent = INodeNo(parent);
-        let _writer = match self.admit_named(
-            req.pid(),
-            parent.0,
-            name.as_bytes(),
-            fs_protocol::file_action::verbs::TRASH,
-        ) {
-            Ok(writer) => writer,
-            Err(errno) => {
-                reply.error(to_errno(errno));
-                return;
-            }
-        };
-        self.remove_entry(parent, name, true, reply);
+        self.rmdir_as(Asker::from(req), parent, name, reply);
     }
 
     fn rename(
@@ -608,28 +402,15 @@ impl Filesystem for QuickFS {
         flags: RenameFlags,
         reply: ReplyEmpty,
     ) {
-        only_its_account!(self, req, reply);
-        #[cfg(target_os = "linux")]
-        let unsupported_flags = flags.difference(RenameFlags::RENAME_NOREPLACE);
-        #[cfg(not(target_os = "linux"))]
-        let unsupported_flags = flags;
-        if !unsupported_flags.is_empty() {
-            reply.error(to_errno(libc::ENOTSUP));
-            return;
-        }
-        #[cfg(target_os = "linux")]
-        let no_replace = flags.contains(RenameFlags::RENAME_NOREPLACE);
-        #[cfg(not(target_os = "linux"))]
-        let no_replace = false;
-        match self.rename_request(
-            req.pid(),
-            (parent.0, name.as_bytes()),
-            (newparent.0, newname.as_bytes()),
-            no_replace,
-        ) {
-            Ok(()) => reply.ok(),
-            Err(error) => reply.error(to_errno(error)),
-        }
+        self.rename_as(
+            Asker::from(req),
+            parent,
+            name,
+            newparent,
+            newname,
+            flags,
+            reply,
+        );
     }
 
     fn setxattr(
@@ -981,6 +762,350 @@ impl Filesystem for QuickFS {
     }
 }
 
+/// The requests that name who writes, answered for an [`Asker`] rather than the kernel's
+/// request itself, so [`QuickFS::serve`] can answer them off the threads that read the kernel's.
+impl QuickFS {
+    /// What this mount asks of the kernel as it starts.
+    pub(crate) fn negotiate(&self, config: &mut KernelConfig) {
+        let _ = config.set_max_readahead(1024 * 1024);
+        // Every directory operation takes the namespace lock, so the kernel
+        // need not serialise lookups/creates per directory for us.
+        let _ = config.add_capabilities(InitFlags::FUSE_PARALLEL_DIROPS);
+        // `readdirplus` answers a listing and its attributes in one round
+        // trip (`ls -l`, file managers); the kernel picks it adaptively.
+        let _ = config
+            .add_capabilities(InitFlags::FUSE_DO_READDIRPLUS | InitFlags::FUSE_READDIRPLUS_AUTO);
+        // Writeback caching stays off: with it the kernel owns `i_size` and mtime and ignores the
+        // sizes this daemon reports, so a remote edit that changes a file's length would not
+        // become visible without explicit invalidation.
+        if let Some(passthrough) = &self.passthrough {
+            match (
+                config.add_capabilities(InitFlags::FUSE_PASSTHROUGH),
+                config.set_max_stack_depth(1),
+            ) {
+                (Ok(()), Ok(_)) => passthrough.kernel_ready.store(true, Ordering::Release),
+                _ => eprintln!("FUSE passthrough is not offered by this kernel; serving reads"),
+            }
+        }
+    }
+
+    /// What this mount keeps as it goes.
+    pub(crate) fn wind_down(&self) {
+        self.persist_all_buffers();
+        // What the window had not synced yet is on disk once the mount is gone.
+        let _ = self.sync_namespace();
+    }
+
+    pub(crate) fn open_as(&self, req: Asker, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+        only_its_account!(self, req, reply);
+        let _answering = self.activity.begin();
+        note_request("open");
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.error(to_errno(EISDIR));
+            return;
+        };
+        let ino = INodeNo(ino);
+        let _writer = if matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
+            None
+        } else {
+            match self.admit_writer(req, Some(ino.0), fs_protocol::file_action::verbs::WRITE) {
+                Ok(writer) => Some(writer),
+                Err(errno) => {
+                    reply.error(to_errno(errno));
+                    return;
+                }
+            }
+        };
+        let opened_path = {
+            let ns = self.ns();
+            ns.getattr(ino.0).and_then(|_| ns.path_for(ino.0))
+        };
+        let Some(opened_path) = opened_path else {
+            reply.error(to_errno(ENOENT));
+            return;
+        };
+        // Requires the identity to hold the access the open mode implies.
+        // Outside the view ⇒ `ENOENT`; in the view but not writable ⇒
+        // `EROFS`, so opening for writing falls back to read-only.
+        for access in required_accesses(flags.acc_mode()) {
+            if let Err(e) = self.check_path(&opened_path, *access) {
+                reply.error(to_errno(e));
+                return;
+            }
+        }
+        let handle = self.next_file_handle.fetch_add(1, Ordering::Relaxed);
+        self.open_file_handles.lock_recover().insert(
+            handle,
+            OpenFileHandleState {
+                ino: ino.0,
+                opened_path,
+                writable: matches!(
+                    flags.acc_mode(),
+                    OpenAccMode::O_WRONLY | OpenAccMode::O_RDWR
+                ),
+                append: flags.0 & libc::O_APPEND != 0,
+            },
+        );
+        let cache = self.open_cache_flags(ino.0);
+        if flags.acc_mode() == OpenAccMode::O_RDONLY
+            && let Some(backing) = self.passthrough_backing(ino.0)
+        {
+            match reply.open_backing(&backing) {
+                Ok(id) => {
+                    reply.opened_passthrough(FileHandle(handle), cache, &id);
+                    if let Some(passthrough) = &self.passthrough {
+                        passthrough.hold(handle, id, backing);
+                    }
+                    self.predict_after_open(ino.0);
+                    return;
+                }
+                Err(error) => {
+                    if let Some(passthrough) = &self.passthrough {
+                        passthrough.disable(&error);
+                    }
+                }
+            }
+        }
+        reply.opened(FileHandle(handle), cache);
+        self.predict_after_open(ino.0);
+    }
+    pub(crate) fn create_as(
+        &self,
+        req: Asker,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: u32,
+        umask: u32,
+        flags: i32,
+        reply: ReplyCreate,
+    ) {
+        only_its_account!(self, req, reply);
+        match self.create_request(req, parent.0, name.as_bytes(), mode & !umask, flags) {
+            Ok((attr, handle)) => reply.created(
+                &self.attr_ttl(TTL),
+                &self.presented_to(req, attr),
+                Generation(0),
+                FileHandle(handle),
+                self.open_cache_flags(attr.ino.0),
+            ),
+            Err(errno) => reply.error(to_errno(errno)),
+        }
+    }
+    pub(crate) fn flush_as(
+        &self,
+        req: Asker,
+        ino: INodeNo,
+        _fh: FileHandle,
+        _lock_owner: LockOwner,
+        reply: ReplyEmpty,
+    ) {
+        only_its_account!(self, req, reply);
+        match self.flush_request(req, ino.0) {
+            Ok(()) => reply.ok(),
+            Err(errno) => reply.error(to_errno(errno)),
+        }
+    }
+    pub(crate) fn fsync_as(
+        &self,
+        req: Asker,
+        ino: INodeNo,
+        _fh: FileHandle,
+        _datasync: bool,
+        reply: ReplyEmpty,
+    ) {
+        let _answering = self.activity.begin();
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.ok();
+            return;
+        };
+        let ino = INodeNo(ino);
+        let _writer = match self.note_writer(req.pid()) {
+            Ok(writer) => writer,
+            Err(errno) => {
+                reply.error(to_errno(errno));
+                return;
+            }
+        };
+        match self.fsync_inode(ino.0) {
+            Ok(()) => reply.ok(),
+            Err(errno) => reply.error(to_errno(errno)),
+        }
+    }
+
+    #[allow(
+        clippy::similar_names,
+        clippy::too_many_arguments,
+        reason = "the kernel's own request, with its own names for a file's times"
+    )]
+    pub(crate) fn setattr_as(
+        &self,
+        req: Asker,
+        ino: INodeNo,
+        mode: Option<u32>,
+        _uid: Option<u32>,
+        _gid: Option<u32>,
+        size: Option<u64>,
+        _atime: Option<TimeOrNow>,
+        _mtime: Option<TimeOrNow>,
+        _ctime: Option<SystemTime>,
+        _fh: Option<FileHandle>,
+        _crtime: Option<SystemTime>,
+        _chgtime: Option<SystemTime>,
+        _bkuptime: Option<SystemTime>,
+        _flags: Option<BsdFileFlags>,
+        reply: ReplyAttr,
+    ) {
+        only_its_account!(self, req, reply);
+        let _answering = self.activity.begin();
+        let Node::Tree(ino) = self.layout.node(ino.0) else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let ino = INodeNo(ino);
+        let _writer = if size.is_some() || mode.is_some() {
+            match self.admit_writer(req, Some(ino.0), fs_protocol::file_action::verbs::WRITE) {
+                Ok(writer) => Some(writer),
+                Err(errno) => {
+                    reply.error(to_errno(errno));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        // Truncation is a write; everything else here is ignored anyway, but a `setattr` on
+        // something outside the view must not describe it, so the visibility check runs regardless.
+        if !self.ino_in_view(ino.0) {
+            reply.error(to_errno(ENOENT));
+            return;
+        }
+        if (size.is_some() || mode.is_some())
+            && let Err(e) = self.check_access(ino.0, Access::Write)
+        {
+            reply.error(to_errno(e));
+            return;
+        }
+        // A mode is the record's, as on any Linux file system: a checkout's scripts stay
+        // executable. Setuid never replicates, and owner and times are ignored.
+        if let Some(mode) = mode
+            && let Err(errno) = self.set_mode(ino.0, mode)
+        {
+            reply.error(to_errno(errno));
+            return;
+        }
+        // Truncation never reads the bytes it drops: a stage only changes its length, and an
+        // unopened file commits the kept prefix.
+        if let Some(new_size) = size
+            && let Err(errno) = self.truncate_inode(ino.0, new_size)
+        {
+            reply.error(to_errno(errno));
+            return;
+        }
+
+        match self.presented_attr(ino.0) {
+            Some((attr, ttl)) => reply.attr(&self.attr_ttl(ttl), &self.presented_to(req, attr)),
+            None => reply.error(to_errno(ENOENT)),
+        }
+    }
+    pub(crate) fn mkdir_as(
+        &self,
+        req: Asker,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: u32,
+        umask: u32,
+        reply: ReplyEntry,
+    ) {
+        only_its_account!(self, req, reply);
+        match self.mkdir_request(req, parent.0, name.as_bytes(), mode & !umask) {
+            Ok(attr) => reply.entry_with_ttls(
+                &self.attr_ttl(TTL),
+                &TTL,
+                &self.presented_to(req, attr),
+                Generation(0),
+            ),
+            Err(errno) => reply.error(to_errno(errno)),
+        }
+    }
+    pub(crate) fn unlink_as(&self, req: Asker, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        only_its_account!(self, req, reply);
+        let _answering = self.activity.begin();
+        let Node::Tree(parent) = self.layout.node(parent.0) else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let parent = INodeNo(parent);
+        let _writer = match self.admit_named(
+            req,
+            parent.0,
+            name.as_bytes(),
+            fs_protocol::file_action::verbs::TRASH,
+        ) {
+            Ok(writer) => writer,
+            Err(errno) => {
+                reply.error(to_errno(errno));
+                return;
+            }
+        };
+        self.remove_entry(parent, name, false, reply);
+    }
+    pub(crate) fn rmdir_as(&self, req: Asker, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        only_its_account!(self, req, reply);
+        let _answering = self.activity.begin();
+        let Node::Tree(parent) = self.layout.node(parent.0) else {
+            reply.error(to_errno(EROFS));
+            return;
+        };
+        let parent = INodeNo(parent);
+        let _writer = match self.admit_named(
+            req,
+            parent.0,
+            name.as_bytes(),
+            fs_protocol::file_action::verbs::TRASH,
+        ) {
+            Ok(writer) => writer,
+            Err(errno) => {
+                reply.error(to_errno(errno));
+                return;
+            }
+        };
+        self.remove_entry(parent, name, true, reply);
+    }
+    pub(crate) fn rename_as(
+        &self,
+        req: Asker,
+        parent: INodeNo,
+        name: &OsStr,
+        newparent: INodeNo,
+        newname: &OsStr,
+        flags: RenameFlags,
+        reply: ReplyEmpty,
+    ) {
+        only_its_account!(self, req, reply);
+        #[cfg(target_os = "linux")]
+        let unsupported_flags = flags.difference(RenameFlags::RENAME_NOREPLACE);
+        #[cfg(not(target_os = "linux"))]
+        let unsupported_flags = flags;
+        if !unsupported_flags.is_empty() {
+            reply.error(to_errno(libc::ENOTSUP));
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        let no_replace = flags.contains(RenameFlags::RENAME_NOREPLACE);
+        #[cfg(not(target_os = "linux"))]
+        let no_replace = false;
+        match self.rename_request(
+            req,
+            (parent.0, name.as_bytes()),
+            (newparent.0, newname.as_bytes()),
+            no_replace,
+        ) {
+            Ok(()) => reply.ok(),
+            Err(error) => reply.error(to_errno(error)),
+        }
+    }
+}
+
 /// The requests a program's writes into a mounted folder make, as the mount answers them: each
 /// FUSE callback above is the kernel's way in to one of these, and anything that writes as `cp`
 /// into the folder does (a measurement of the mount, say) goes through the same steps. Inodes are
@@ -1008,11 +1133,12 @@ impl QuickFS {
     /// The errno the request is answered with.
     pub fn rename_request(
         &self,
-        pid: u32,
+        caller: impl Into<Caller>,
         (parent, name): (u64, &[u8]),
         (newparent, newname): (u64, &[u8]),
         no_replace: bool,
     ) -> Result<(), i32> {
+        let caller = caller.into();
         let _answering = self.activity.begin();
         let (Node::Tree(parent), Node::Tree(newparent)) =
             (self.layout.node(parent), self.layout.node(newparent))
@@ -1023,12 +1149,13 @@ impl QuickFS {
         // into, or on what it takes the place of, holds the move off. Its note is let go first,
         // so the source's is the one this request writes under.
         drop(self.admit_named(
-            pid,
+            caller,
             newparent,
             newname,
             fs_protocol::file_action::verbs::MOVE,
         )?);
-        let _writer = self.admit_named(pid, parent, name, fs_protocol::file_action::verbs::MOVE)?;
+        let _writer =
+            self.admit_named(caller, parent, name, fs_protocol::file_action::verbs::MOVE)?;
         if no_replace && self.ns().lookup(newparent, newname).is_some() {
             return Err(EEXIST);
         }
@@ -1048,7 +1175,7 @@ impl QuickFS {
     /// The errno the request is answered with.
     pub fn mkdir_request(
         &self,
-        pid: u32,
+        caller: impl Into<Caller>,
         parent: u64,
         name: &[u8],
         mode: u32,
@@ -1059,7 +1186,8 @@ impl QuickFS {
         let Node::Tree(parent) = self.layout.node(parent) else {
             return Err(EROFS);
         };
-        let _writer = self.admit_new(pid, parent, fs_protocol::file_action::verbs::NEW_FOLDER)?;
+        let _writer =
+            self.admit_new(caller, parent, fs_protocol::file_action::verbs::NEW_FOLDER)?;
         self.check_new_name(parent, name)?;
         let ino = self.create_empty_dir(parent, name)?;
         self.set_mode(ino, mode)?;
@@ -1076,7 +1204,7 @@ impl QuickFS {
     /// The errno the request is answered with.
     pub fn create_request(
         &self,
-        pid: u32,
+        caller: impl Into<Caller>,
         parent: u64,
         name: &[u8],
         mode: u32,
@@ -1089,7 +1217,7 @@ impl QuickFS {
             return Err(EROFS);
         };
         let admits = tracing::trace_span!("folder.admit").entered();
-        let writer = self.admit_new(pid, parent, fs_protocol::file_action::verbs::NEW_FILE)?;
+        let writer = self.admit_new(caller, parent, fs_protocol::file_action::verbs::NEW_FILE)?;
         self.check_new_name(parent, name)?;
         drop(admits);
         let (_, attr, opened_path) = self.create_for_write(parent, name, mode)?;
@@ -1130,14 +1258,14 @@ impl QuickFS {
     ///
     /// # Errors
     /// The errno the request is answered with: what `close` returns.
-    pub fn flush_request(&self, pid: u32, ino: u64) -> Result<(), i32> {
+    pub fn flush_request(&self, caller: impl Into<Caller>, ino: u64) -> Result<(), i32> {
         let _answering = self.activity.begin();
         note_request("flush");
         let _timing = OpTimer::new("flush");
         let Node::Tree(ino) = self.layout.node(ino) else {
             return Ok(());
         };
-        let _writer = self.note_writer(pid)?;
+        let _writer = self.note_writer(caller)?;
         let flushed = tracing::trace_span!("folder.flush").in_scope(|| self.flush_inode(ino));
         // A file created and closed with nothing written is kept as the close answers.
         self.keep_held();

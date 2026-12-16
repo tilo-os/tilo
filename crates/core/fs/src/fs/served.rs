@@ -1,0 +1,362 @@
+//! The mount as the kernel is served it: [`Served`] answers every request as [`QuickFS`] does,
+//! and answers the ones that name who writes (a create, an open for writing, a flush and the
+//! rest) on threads of its own, off the threads that read the kernel's requests. Naming the
+//! writer reads its process's table, which may wait on the very mount: a process faulting in a
+//! page it maps from the folder holds its memory map while another of its threads writes. That
+//! read takes as long as it takes, and only its own request waits for it; the kernel's threads
+//! go on serving every other request, the fault included.
+
+use super::*;
+use std::collections::VecDeque;
+use std::ffi::OsStr;
+use std::sync::Condvar;
+
+/// How long a thread answering writes waits for another before it ends.
+const IDLE: Duration = Duration::from_secs(60);
+
+/// A [`QuickFS`] served to the kernel ([`QuickFS::serve`]).
+pub struct Served {
+    fs: Arc<QuickFS>,
+    answering: Arc<Answering>,
+}
+
+impl QuickFS {
+    /// This mount, served to the kernel: what [`fuser::spawn_mount`] takes.
+    #[must_use]
+    pub fn serve(self) -> Served {
+        let fs = Arc::new(self);
+        Served {
+            answering: Arc::new(Answering {
+                fs: Arc::clone(&fs),
+                jobs: Mutex::new(Jobs::default()),
+                more: Condvar::new(),
+            }),
+            fs,
+        }
+    }
+}
+
+type Job = Box<dyn FnOnce(&QuickFS) + Send>;
+
+#[derive(Default)]
+struct Jobs {
+    waiting: VecDeque<Job>,
+    /// Threads waiting for a request to answer.
+    idle: usize,
+}
+
+/// The threads answering requests that name who writes: one for each request waiting, so no
+/// request waits for another's process.
+struct Answering {
+    fs: Arc<QuickFS>,
+    jobs: Mutex<Jobs>,
+    more: Condvar,
+}
+
+impl Answering {
+    fn answer(self: &Arc<Self>, job: impl FnOnce(&QuickFS) + Send + 'static) {
+        let mut jobs = self.jobs.lock_recover();
+        jobs.waiting.push_back(Box::new(job));
+        if jobs.waiting.len() <= jobs.idle {
+            self.more.notify_one();
+            return;
+        }
+        drop(jobs);
+        let answering = Arc::clone(self);
+        let started = std::thread::Builder::new()
+            .name("fs-answer".into())
+            .spawn(move || answering.run());
+        if let Err(error) = started {
+            // No thread to spare: this one answers, as the kernel's thread would have.
+            tracing::warn!(%error, "a request that names its writer is answered on the kernel's thread");
+            let job = self.jobs.lock_recover().waiting.pop_front();
+            if let Some(job) = job {
+                job(&self.fs);
+            }
+        }
+    }
+
+    fn run(&self) {
+        let mut jobs = self.jobs.lock_recover();
+        loop {
+            if let Some(job) = jobs.waiting.pop_front() {
+                drop(jobs);
+                job(&self.fs);
+                jobs = self.jobs.lock_recover();
+                continue;
+            }
+            jobs.idle = jobs.idle.saturating_add(1);
+            let (held, waited) = self
+                .more
+                .wait_timeout(jobs, IDLE)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            jobs = held;
+            jobs.idle = jobs.idle.saturating_sub(1);
+            if waited.timed_out() && jobs.waiting.is_empty() {
+                return;
+            }
+        }
+    }
+}
+
+impl Filesystem for Served {
+    fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> Result<(), io::Error> {
+        self.fs.negotiate(config);
+        Ok(())
+    }
+
+    fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
+        self.fs.lookup(req, parent, name, reply);
+    }
+
+    fn getattr(&self, req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
+        self.fs.getattr(req, ino, fh, reply);
+    }
+
+    fn opendir(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+        self.fs.opendir(req, ino, flags, reply);
+    }
+
+    fn readdir(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
+        reply: ReplyDirectory,
+    ) {
+        self.fs.readdir(req, ino, fh, offset, reply);
+    }
+
+    fn readdirplus(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
+        reply: ReplyDirectoryPlus,
+    ) {
+        self.fs.readdirplus(req, ino, fh, offset, reply);
+    }
+
+    fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+        // A read names no writer: it is answered here, without waiting for anyone's process.
+        if matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
+            self.fs.open_as(Asker::from(req), ino, flags, reply);
+            return;
+        }
+        let req = Asker::from(req);
+        self.answering
+            .answer(move |fs| fs.open_as(req, ino, flags, reply));
+    }
+
+    fn read(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
+        size: u32,
+        flags: OpenFlags,
+        lock_owner: Option<LockOwner>,
+        reply: ReplyData,
+    ) {
+        self.fs
+            .read(req, ino, fh, offset, size, flags, lock_owner, reply);
+    }
+
+    fn create(
+        &self,
+        req: &Request,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: u32,
+        umask: u32,
+        flags: i32,
+        reply: ReplyCreate,
+    ) {
+        let req = Asker::from(req);
+        let name = name.to_os_string();
+        self.answering
+            .answer(move |fs| fs.create_as(req, parent, &name, mode, umask, flags, reply));
+    }
+
+    fn write(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        offset: u64,
+        data: &[u8],
+        write_flags: WriteFlags,
+        flags: OpenFlags,
+        lock_owner: Option<LockOwner>,
+        reply: ReplyWrite,
+    ) {
+        self.fs.write(
+            req,
+            ino,
+            fh,
+            offset,
+            data,
+            write_flags,
+            flags,
+            lock_owner,
+            reply,
+        );
+    }
+
+    fn flush(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        lock_owner: LockOwner,
+        reply: ReplyEmpty,
+    ) {
+        let req = Asker::from(req);
+        self.answering
+            .answer(move |fs| fs.flush_as(req, ino, fh, lock_owner, reply));
+    }
+
+    fn fsync(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        datasync: bool,
+        reply: ReplyEmpty,
+    ) {
+        let req = Asker::from(req);
+        self.answering
+            .answer(move |fs| fs.fsync_as(req, ino, fh, datasync, reply));
+    }
+
+    fn fsyncdir(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        datasync: bool,
+        reply: ReplyEmpty,
+    ) {
+        self.fs.fsyncdir(req, ino, fh, datasync, reply);
+    }
+
+    fn release(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        flags: OpenFlags,
+        lock_owner: Option<LockOwner>,
+        flush: bool,
+        reply: ReplyEmpty,
+    ) {
+        self.fs
+            .release(req, ino, fh, flags, lock_owner, flush, reply);
+    }
+
+    fn destroy(&mut self) {
+        self.fs.wind_down();
+    }
+
+    #[allow(
+        clippy::similar_names,
+        reason = "the kernel's own names for a file's times"
+    )]
+    fn setattr(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        mode: Option<u32>,
+        uid: Option<u32>,
+        gid: Option<u32>,
+        size: Option<u64>,
+        atime: Option<TimeOrNow>,
+        mtime: Option<TimeOrNow>,
+        ctime: Option<SystemTime>,
+        fh: Option<FileHandle>,
+        crtime: Option<SystemTime>,
+        chgtime: Option<SystemTime>,
+        bkuptime: Option<SystemTime>,
+        flags: Option<BsdFileFlags>,
+        reply: ReplyAttr,
+    ) {
+        let req = Asker::from(req);
+        self.answering.answer(move |fs| {
+            fs.setattr_as(
+                req, ino, mode, uid, gid, size, atime, mtime, ctime, fh, crtime, chgtime, bkuptime,
+                flags, reply,
+            );
+        });
+    }
+
+    fn mkdir(
+        &self,
+        req: &Request,
+        parent: INodeNo,
+        name: &OsStr,
+        mode: u32,
+        umask: u32,
+        reply: ReplyEntry,
+    ) {
+        let req = Asker::from(req);
+        let name = name.to_os_string();
+        self.answering
+            .answer(move |fs| fs.mkdir_as(req, parent, &name, mode, umask, reply));
+    }
+
+    fn unlink(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        let req = Asker::from(req);
+        let name = name.to_os_string();
+        self.answering
+            .answer(move |fs| fs.unlink_as(req, parent, &name, reply));
+    }
+
+    fn rmdir(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        let req = Asker::from(req);
+        let name = name.to_os_string();
+        self.answering
+            .answer(move |fs| fs.rmdir_as(req, parent, &name, reply));
+    }
+
+    fn rename(
+        &self,
+        req: &Request,
+        parent: INodeNo,
+        name: &OsStr,
+        newparent: INodeNo,
+        newname: &OsStr,
+        flags: RenameFlags,
+        reply: ReplyEmpty,
+    ) {
+        let req = Asker::from(req);
+        let name = name.to_os_string();
+        let newname = newname.to_os_string();
+        self.answering
+            .answer(move |fs| fs.rename_as(req, parent, &name, newparent, &newname, flags, reply));
+    }
+
+    fn setxattr(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        name: &OsStr,
+        value: &[u8],
+        flags: i32,
+        position: u32,
+        reply: ReplyEmpty,
+    ) {
+        self.fs
+            .setxattr(req, ino, name, value, flags, position, reply);
+    }
+
+    fn getxattr(&self, req: &Request, ino: INodeNo, name: &OsStr, size: u32, reply: ReplyXattr) {
+        self.fs.getxattr(req, ino, name, size, reply);
+    }
+
+    fn listxattr(&self, req: &Request, ino: INodeNo, size: u32, reply: ReplyXattr) {
+        self.fs.listxattr(req, ino, size, reply);
+    }
+}

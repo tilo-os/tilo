@@ -21,16 +21,12 @@
 //! program. It grants nothing: the device vouches for the name. A program
 //! writes with the person's own access, through it.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::Mutex;
 
 /// How many resolved processes are remembered.
 const REMEMBERED: usize = 4096;
-/// How long a request waits for a file of a process to be read.
-const PROC_WAIT: Duration = Duration::from_millis(100);
 
 /// Who a process writes for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,8 +38,8 @@ pub enum Writer {
     Program { id: String, name: String },
     /// The person at this device, in a terminal or otherwise.
     Person,
-    /// Nobody the mount can name as acting for the person: a process of another account, one
-    /// that is gone, or one that could not be read.
+    /// Nobody the mount can name as acting for the person: a process of another account, or
+    /// one that is gone.
     Unnamed,
 }
 
@@ -99,10 +95,6 @@ pub struct WriterResolver {
     /// Where desktop entries are looked up, most specific first.
     applications: Vec<PathBuf>,
     remembered: Mutex<HashMap<(u32, u64), Writer>>,
-    /// What each thread asking last resolved to: what it still is while its process cannot be
-    /// read in time (a process faulting a page in from the mount).
-    recent: Mutex<HashMap<u32, Writer>>,
-    procs: ProcReader,
 }
 
 impl Default for WriterResolver {
@@ -120,46 +112,34 @@ impl WriterResolver {
             proc_root,
             applications,
             remembered: Mutex::new(HashMap::new()),
-            recent: Mutex::new(HashMap::new()),
-            procs: ProcReader::default(),
         }
     }
 
-    /// Who the thread or process `pid` writes for (FUSE names the calling thread), when it is a
-    /// process of `account` (any account's when `None`). A process that is gone, or of another
-    /// account, is [`Writer::Unnamed`]; so is one that cannot be read in time and was never
-    /// named before.
+    /// Who the thread or process `pid` writes for (FUSE names the calling thread). With
+    /// `account`, only a process of that account writes for anyone: its own account is read
+    /// from its process table, for a request whose header names none. A process that is gone,
+    /// or of another account, is [`Writer::Unnamed`].
+    ///
+    /// Reads the process table with no deadline, however long it takes: the mount resolves
+    /// writers off the threads that serve the kernel ([`crate::QuickFS::serve`]), so a process
+    /// slow to read (one faulting in a page from the mount) holds up only its own request.
     pub fn resolve(&self, pid: u32, account: Option<u32>) -> Writer {
-        let unread = Cell::new(false);
-        let writer = self.named(pid, account, &unread);
-        let mut recent = self
-            .recent
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if unread.get() {
-            return recent.get(&pid).cloned().unwrap_or(Writer::Unnamed);
-        }
-        if recent.len() >= REMEMBERED {
-            recent.clear();
-        }
-        recent.insert(pid, writer.clone());
-        writer
-    }
-
-    fn named(&self, tid: u32, account: Option<u32>, unread: &Cell<bool>) -> Writer {
-        let Some(status) = self.read_proc(tid, "status", unread) else {
+        let Some(status) = self.read_proc(pid, "status") else {
             return Writer::Unnamed;
         };
         let field = |name: &str| status.lines().find_map(|line| line.strip_prefix(name));
-        // The filesystem uid, last of the four: the one the kernel checks file access by.
-        let uid = field("Uid:").and_then(|uids| uids.split_whitespace().nth(3)?.parse().ok());
-        if uid.is_none() || account.is_some_and(|account| uid != Some(account)) {
-            return Writer::Unnamed;
+        if let Some(account) = account {
+            // The filesystem uid, last of the four: the one the kernel checks file access by.
+            let uid: Option<u32> =
+                field("Uid:").and_then(|uids| uids.split_whitespace().nth(3)?.parse().ok());
+            if uid != Some(account) {
+                return Writer::Unnamed;
+            }
         }
         let pid = field("Tgid:")
             .and_then(|tgid| tgid.trim().parse().ok())
-            .unwrap_or(tid);
-        let Some(stat) = self.stat(pid, unread) else {
+            .unwrap_or(pid);
+        let Some(stat) = self.read_proc(pid, "stat").as_deref().and_then(parse_stat) else {
             return Writer::Unnamed;
         };
         let key = (pid, stat.start);
@@ -171,12 +151,7 @@ impl WriterResolver {
         {
             return known.clone();
         }
-        let writer = self.find(pid, &stat, unread);
-        if unread.get() {
-            // A process that could not be read now is asked again on its next request rather
-            // than remembered as what it is not.
-            return writer;
-        }
+        let writer = self.find(pid, &stat);
         let mut remembered = self
             .remembered
             .lock()
@@ -188,8 +163,8 @@ impl WriterResolver {
         writer
     }
 
-    fn find(&self, pid: u32, stat: &Stat, unread: &Cell<bool>) -> Writer {
-        let cgroup = self.read_proc(pid, "cgroup", unread).unwrap_or_default();
+    fn find(&self, pid: u32, stat: &Stat) -> Writer {
+        let cgroup = self.read_proc(pid, "cgroup").unwrap_or_default();
         let scope = scope_of(&cgroup);
         if let Some(Scope::Tilo(id)) = &scope {
             return Writer::App { id: id.clone() };
@@ -204,24 +179,10 @@ impl WriterResolver {
         Writer::Person
     }
 
-    fn stat(&self, pid: u32, unread: &Cell<bool>) -> Option<Stat> {
-        parse_stat(&self.read_proc(pid, "stat", unread)?)
-    }
-
-    /// The file `name` of process `pid`, as text: `None` when there is none, or, with
-    /// `unread` set, when it could not be read in time ([`ProcReader`]).
-    fn read_proc(&self, pid: u32, name: &str, unread: &Cell<bool>) -> Option<String> {
-        match self
-            .procs
-            .read(self.proc_root.join(pid.to_string()).join(name))
-        {
-            Proc::Read(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
-            Proc::Missing => None,
-            Proc::Late => {
-                unread.set(true);
-                None
-            }
-        }
+    /// The file `name` of process `pid`, as text: `None` when there is none.
+    fn read_proc(&self, pid: u32, name: &str) -> Option<String> {
+        let bytes = std::fs::read(self.proc_root.join(pid.to_string()).join(name)).ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
     }
 
     /// The name a desktop entry gives `id`.
@@ -259,112 +220,6 @@ fn parse_stat(text: &str) -> Option<Stat> {
         tty: fields.get(4)?.parse().ok()?,
         start: fields.get(19)?.parse().ok()?,
     })
-}
-
-/// Reads the files of processes on a thread of its own, for at most [`PROC_WAIT`].
-///
-/// Reading what a process is (its `stat`, its cgroup) waits for its memory map. A process
-/// faulting in a page of a file mapped from the mount holds that map while the mount serves the
-/// fault, and another of its threads may be queued to change it meanwhile: a read of its files
-/// then waits for the mount, and a mount that waited for that read would never serve the
-/// fault. Git's `index-pack` is such a process. So the mount's request never waits on the read
-/// for long, and while one read is still waiting, no other is started: a request waits its turn
-/// for at most as long.
-#[derive(Debug, Default)]
-struct ProcReader {
-    requests: Mutex<Option<mpsc::SyncSender<ProcRequest>>>,
-    /// When the read under way started, if one is, and the signal that it ended.
-    reading: Arc<(Mutex<Option<Instant>>, Condvar)>,
-}
-
-type ProcRequest = (PathBuf, mpsc::SyncSender<Option<Vec<u8>>>);
-
-/// What reading a file of a process found.
-enum Proc {
-    Read(Vec<u8>),
-    /// There is no such file: the process is gone.
-    Missing,
-    /// It was not read within [`PROC_WAIT`], or an earlier read still waits.
-    Late,
-}
-
-impl ProcReader {
-    fn read(&self, path: PathBuf) -> Proc {
-        let now = Instant::now();
-        let until = now.checked_add(PROC_WAIT).unwrap_or(now);
-        if !self.take_turn(until) {
-            return Proc::Late;
-        }
-        let (answer, answered) = mpsc::sync_channel(1);
-        let sent = self
-            .sender()
-            .is_some_and(|requests| requests.send((path, answer)).is_ok());
-        if !sent {
-            end_read(&self.reading);
-            return Proc::Late;
-        }
-        match answered.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(Some(bytes)) => Proc::Read(bytes),
-            Ok(None) => Proc::Missing,
-            Err(_) => Proc::Late,
-        }
-    }
-
-    /// Wait until no read is under way, up to `until`, and start one: whether it started. A read
-    /// already waiting longer than [`PROC_WAIT`] waits on a process held up, maybe for long:
-    /// nobody waits behind it.
-    fn take_turn(&self, until: Instant) -> bool {
-        let (reading, ended) = &*self.reading;
-        let mut busy = reading
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while let Some(started) = *busy {
-            let held_up = started.checked_add(PROC_WAIT).unwrap_or(started);
-            let left = until.min(held_up).saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return false;
-            }
-            busy = ended
-                .wait_timeout(busy, left)
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
-        }
-        *busy = Some(Instant::now());
-        true
-    }
-
-    fn sender(&self) -> Option<mpsc::SyncSender<ProcRequest>> {
-        let mut requests = self
-            .requests
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if requests.is_none() {
-            // One read waits at a time, so the queue never holds more than one.
-            let (sender, received) = mpsc::sync_channel::<ProcRequest>(1);
-            let reading = Arc::clone(&self.reading);
-            std::thread::Builder::new()
-                .name("writer-procs".into())
-                .spawn(move || {
-                    for (path, answer) in received {
-                        let bytes = std::fs::read(&path).ok();
-                        end_read(&reading);
-                        let _ = answer.send(bytes);
-                    }
-                })
-                .ok()?;
-            *requests = Some(sender);
-        }
-        requests.clone()
-    }
-}
-
-/// The read under way has ended: the next may start.
-fn end_read(reading: &(Mutex<Option<Instant>>, Condvar)) {
-    *reading
-        .0
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-    reading.1.notify_one();
 }
 
 /// The app scope a process's cgroup names.

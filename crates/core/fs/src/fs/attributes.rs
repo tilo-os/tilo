@@ -9,10 +9,8 @@
 use std::time::Duration;
 
 use crate::node::{FileAttr, FileType};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use fuser::Request;
 
-use super::{QuickFS, TTL, child_path};
+use super::{Asker, QuickFS, TTL, child_path};
 
 impl QuickFS {
     /// `attr` as every answer about a file must give it: sized as a read serves it (a
@@ -33,13 +31,14 @@ impl QuickFS {
         attr
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn presented_to(&self, req: &Request, mut attr: FileAttr) -> FileAttr {
+    pub(super) fn presented_to(&self, req: impl Into<Asker>, mut attr: FileAttr) -> FileAttr {
         attr.ino = crate::node::INodeNo(self.layout.kernel_ino(attr.ino.0));
         self.owned_by(req, attr)
     }
     /// `attr` owned by whom the mount presents its files as owned by.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn owned_by(&self, req: &Request, mut attr: FileAttr) -> FileAttr {
+    pub(super) fn owned_by(&self, req: impl Into<Asker>, mut attr: FileAttr) -> FileAttr {
+        let req = req.into();
         let (uid, gid) = self.owner.unwrap_or_else(|| (req.uid(), req.gid()));
         attr.uid = uid;
         attr.gid = gid;

@@ -61,7 +61,7 @@ fn mount(fs: QuickFS, at: &Path) -> fuser::BackgroundSession {
     config.n_threads = Some(2);
     config.clone_fd = true;
     config.acl = fuser::SessionACL::Owner;
-    fuser::spawn_mount(fs, at, &config).unwrap()
+    fuser::spawn_mount(fs.serve(), at, &config).unwrap()
 }
 
 fn unmount(session: fuser::BackgroundSession, at: &Path) {

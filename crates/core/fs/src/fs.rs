@@ -565,10 +565,72 @@ impl AclVisibleDocumentIndex {
     }
 }
 
+/// Who asks a request of the mount: the process, account and group the kernel's request header
+/// names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asker {
+    pid: u32,
+    uid: u32,
+    gid: u32,
+}
+
+impl Asker {
+    #[must_use]
+    pub const fn new(pid: u32, uid: u32, gid: u32) -> Self {
+        Self { pid, uid, gid }
+    }
+    #[must_use]
+    pub const fn pid(&self) -> u32 {
+        self.pid
+    }
+    #[must_use]
+    pub const fn uid(&self) -> u32 {
+        self.uid
+    }
+    #[must_use]
+    pub const fn gid(&self) -> u32 {
+        self.gid
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl From<&fuser::Request> for Asker {
+    fn from(req: &fuser::Request) -> Self {
+        Self::new(req.pid(), req.uid(), req.gid())
+    }
+}
+
+/// The process a write comes from, with its account when the kernel's request header names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub pid: u32,
+    pub uid: Option<u32>,
+}
+
+/// A process alone: its account is read from the process table.
+impl From<u32> for Caller {
+    fn from(pid: u32) -> Self {
+        Self { pid, uid: None }
+    }
+}
+
+impl From<Asker> for Caller {
+    fn from(asker: Asker) -> Self {
+        Self {
+            pid: asker.pid,
+            uid: Some(asker.uid),
+        }
+    }
+}
+
 pub mod activity;
 mod attributes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod fuse;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod served;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use served::Served;
 pub mod layout;
 mod listing;
 mod read;
@@ -2148,12 +2210,13 @@ impl QuickFS {
         }
     }
 
-    /// Who process `pid` writes for.
+    /// Who the process `caller` names writes for.
     ///
     /// # Errors
     /// `EACCES` for a process the mount cannot name as acting for the person: of another
-    /// account, gone, or never read ([`crate::writer::Writer::Unnamed`]).
-    fn writing(&self, pid: u32) -> Result<Writing, i32> {
+    /// account, or gone ([`crate::writer::Writer::Unnamed`]).
+    fn writing(&self, caller: impl Into<Caller>) -> Result<Writing, i32> {
+        let Caller { pid, uid } = caller.into();
         let Some(writers) = &self.writers else {
             return Ok(Writing {
                 resolved: false,
@@ -2161,7 +2224,14 @@ impl QuickFS {
                 process: Some(pid),
             });
         };
-        let writer = writers.resolve(pid, self.account());
+        let account = self.account().ok_or(libc::EACCES)?;
+        // The kernel's header names the account of a request it sends with one; the process
+        // table, read for the process, names it for one it sends with none.
+        let writer = match uid {
+            Some(uid) if uid != account => return Err(libc::EACCES),
+            Some(_) => writers.resolve(pid, None),
+            None => writers.resolve(pid, Some(account)),
+        };
         if writer == crate::writer::Writer::Unnamed {
             return Err(libc::EACCES);
         }
@@ -2183,9 +2253,9 @@ impl QuickFS {
     ///
     /// # Errors
     /// `EACCES` for a process the mount cannot name ([`Self::writing`]).
-    fn note_writer(&self, pid: u32) -> Result<WriterNote, i32> {
+    fn note_writer(&self, caller: impl Into<Caller>) -> Result<WriterNote, i32> {
         let _timing = OpTimer::new("writer-note");
-        Ok(self.writing(pid)?.noted())
+        Ok(self.writing(caller)?.noted())
     }
 
     /// [`Self::note_writer`], once the workspace admits the file action `verb` from that
@@ -2194,7 +2264,12 @@ impl QuickFS {
     /// # Errors
     /// `EROFS` when the workspace refuses it: what no holder of the workspace would take is
     /// read-only here. `EACCES` for a process the mount cannot name ([`Self::writing`]).
-    fn admit_writer(&self, pid: u32, ino: Option<u64>, verb: &str) -> Result<WriterNote, i32> {
+    fn admit_writer(
+        &self,
+        caller: impl Into<Caller>,
+        ino: Option<u64>,
+        verb: &str,
+    ) -> Result<WriterNote, i32> {
         let _timing = OpTimer::new("admit");
         // A sync of the content or the journals failed: what is written now would be refused or
         // lost, so the change is refused before it is made.
@@ -2203,7 +2278,7 @@ impl QuickFS {
         {
             return Err(EIO);
         }
-        let writing = self.writing(pid)?;
+        let writing = self.writing(caller)?;
         self.admit_as(writing.invoker.as_ref(), ino, verb)?;
         Ok(writing.noted())
     }
@@ -2212,27 +2287,32 @@ impl QuickFS {
     /// one: what it is is the caller's to answer.
     fn admit_named(
         &self,
-        pid: u32,
+        caller: impl Into<Caller>,
         parent: u64,
         name: &[u8],
         verb: &str,
     ) -> Result<WriterNote, i32> {
         let named = self.ns().lookup(parent, name).map(|attr| attr.ino.0);
         match named {
-            Some(ino) => self.admit_writer(pid, Some(ino), verb),
-            None => self.admit_new(pid, parent, verb),
+            Some(ino) => self.admit_writer(caller, Some(ino), verb),
+            None => self.admit_new(caller, parent, verb),
         }
     }
 
     /// [`Self::admit_writer`] for a node not made yet, in the folder `parent`.
-    fn admit_new(&self, pid: u32, parent: u64, verb: &str) -> Result<WriterNote, i32> {
+    fn admit_new(
+        &self,
+        caller: impl Into<Caller>,
+        parent: u64,
+        verb: &str,
+    ) -> Result<WriterNote, i32> {
         let _timing = OpTimer::new("admit");
         if *self.hydrator.store.sync_failed().borrow()
             || self.sync_failed.as_ref().is_some_and(|failed| failed())
         {
             return Err(EIO);
         }
-        let writing = self.writing(pid)?;
+        let writing = self.writing(caller)?;
         self.admit_within(writing.invoker.as_ref(), (None, Some(parent)), verb)?;
         Ok(writing.noted())
     }

@@ -1,5 +1,4 @@
 use super::*;
-use tilo_test_env::SpawnUnderEnvLock;
 
 /// The account every process of [`Procs`] runs as.
 const ACCOUNT: u32 = 1000;
@@ -103,76 +102,4 @@ tilo_test_env::scenario! {
         assert!(name.len() <= MAX_TEXT_BYTES);
         assert!(!name.contains('\u{7}'));
     }
-}
-
-/// A process whose cgroup cannot be read (it waits for the mount, as a process faulting in a page
-/// of a file mapped from it does) is answered for at once: as nobody the mount can name when it
-/// was never named before, and as what it last was when it was. Once its cgroup reads, its next
-/// request finds the app it acts for.
-#[test]
-fn a_process_that_does_not_read_never_holds_up_a_request() {
-    let procs = Procs::new();
-    let notes =
-        "/user.slice/user-1000.slice/user@1000.service/app.slice/app-tilo-so.tilo.notes-7.scope";
-    let line = format!("0::{notes}\n");
-    procs.spawn(700, 1, 7, false, notes);
-    let cgroup = procs.root().join("700/cgroup");
-    let block = |file: &Path| {
-        std::fs::remove_file(file).unwrap();
-        let made = std::process::Command::new("mkfifo")
-            .arg(file)
-            .status_locked()
-            .unwrap();
-        assert!(made.success());
-    };
-    let resolver = procs.resolver();
-    // Writing the waiting read its answer ends it; the file then reads as `text` again.
-    let unblock = |file: &Path, text: &str| {
-        let mut fifo = std::fs::OpenOptions::new().write(true).open(file).unwrap();
-        std::io::Write::write_all(&mut fifo, text.as_bytes()).unwrap();
-        drop(fifo);
-        tilo_test_env::wait_until("the waiting read to end", || {
-            resolver.procs.reading.0.lock().unwrap().is_none()
-        });
-        std::fs::remove_file(file).unwrap();
-        std::fs::write(file, text).unwrap();
-    };
-    block(&cgroup);
-
-    let started = std::time::Instant::now();
-    assert_eq!(
-        resolver.resolve(700, None),
-        Writer::Unnamed,
-        "a process never named, whose cgroup does not read, is nobody the mount knows"
-    );
-    assert_eq!(
-        resolver.resolve(700, None),
-        Writer::Unnamed,
-        "a read still waiting starts no other"
-    );
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "the requests waited {:?}",
-        started.elapsed()
-    );
-
-    unblock(&cgroup, &line);
-    assert_eq!(
-        resolver.resolve(700, None),
-        Writer::App {
-            id: "so.tilo.notes".into()
-        }
-    );
-
-    // Named once, it stays what it was while its process table entry does not read.
-    let status = procs.root().join("700/status");
-    let text = std::fs::read_to_string(&status).unwrap();
-    block(&status);
-    assert_eq!(
-        resolver.resolve(700, None),
-        Writer::App {
-            id: "so.tilo.notes".into()
-        }
-    );
-    unblock(&status, &text);
 }

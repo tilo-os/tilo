@@ -414,7 +414,7 @@ pub(super) async fn run_mount(
         // A daemon that ended without unmounting (a kill, a crash) leaves its mount answering
         // nothing; the path cannot be mounted again until it is gone.
         tilo_fs::fuse_session::clear_stale_mount(&mp)?;
-        let session = fuser::spawn_mount(fs, &mp, &config)?;
+        let session = fuser::spawn_mount(fs.serve(), &mp, &config)?;
         // Held until the session ends: dropping it stops the signals.
         #[cfg(target_os = "linux")]
         let _signals = change_signal.and_then(|signal| {

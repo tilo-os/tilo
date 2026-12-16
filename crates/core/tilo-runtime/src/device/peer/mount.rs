@@ -238,7 +238,7 @@ fn mounted(fs: QuickFS, at: &Path) -> std::io::Result<fuser::BackgroundSession> 
     config.mount_options = vec![fuser::MountOption::FSName("tilo".into())];
     // Owner-only needs no system FUSE policy; the kernel refuses every other user.
     config.acl = fuser::SessionACL::Owner;
-    fuser::spawn_mount(fs, at, &config)
+    fuser::spawn_mount(fs.serve(), at, &config)
 }
 
 #[cfg(test)]
