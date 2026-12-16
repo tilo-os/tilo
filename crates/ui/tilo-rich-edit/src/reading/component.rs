@@ -591,6 +591,9 @@ impl Reading {
         if self.laid.is_none() {
             return;
         }
+        // Use the layout being presented. Measurements can probe other sizes,
+        // and a stationary page may get no further model update.
+        self.report_pages();
         let reflow = std::mem::take(&mut self.reflow);
         if let Some((block, character)) = self.reveal.filter(|v| Some(*v) != self.shown_reveal) {
             self.shown_reveal = self.reveal;
@@ -974,20 +977,15 @@ impl Reading {
         }
     }
 
-    fn report_pages(&mut self) -> bool {
-        if self.sample || self.laid.is_none() {
-            return false;
+    fn report_pages(&mut self) {
+        if self.pages.is_none() {
+            return;
         }
         let count = self.page_count();
-        if self.reported == Some(count) {
-            return false;
-        }
-        self.reported = Some(count);
-        if !self.pages.is_none() {
+        if self.reported.replace(count) != Some(count) {
             self.pages
                 .fire(Some(Value::Int(i64::try_from(count).unwrap_or(i64::MAX))));
         }
-        true
     }
 
     /// The word under `point`, as a band: presses and drags select whole words.
@@ -1700,6 +1698,9 @@ impl Described for Reading {
             .as_deref()
             .and_then(ui::color::parse_hex)
             .map(|c| Color::from_rgb8(c.r(), c.g(), c.b()));
+        if self.pages.is_none() {
+            self.reported = None;
+        }
         self.pages = pages;
         self.turned = turned;
         self.boundary = boundary;
@@ -1993,22 +1994,6 @@ impl Widget for Reading {
 
     fn mark_drawn(&mut self) {
         self.dirty = self.needs_animation_frame();
-    }
-
-    fn sync(
-        &mut self,
-        _state: &tilo_ui_base::widget::AppModel,
-        _path: &tilo_ui_base::widget::ModelPath,
-    ) {
-        self.report_pages();
-    }
-
-    fn update(
-        &mut self,
-        _state: &tilo_ui_base::widget::AppModel,
-        _path: &tilo_ui_base::widget::ModelPath,
-    ) -> bool {
-        self.report_pages()
     }
 
     fn is_layout_dirty(&self) -> bool {
@@ -2788,16 +2773,21 @@ mod tests {
     fn the_page_counts_the_pages_it_has() {
         let (mut reading, queue) = reader(&long_text(), None);
         lay_out(&mut reading, 480.0, 320.0).expect("the page lays out");
-        let count = reading.page_count();
-        assert!(reading.report_pages());
-        let fired = queue.take();
-        assert_eq!(fired.len(), 1, "the count once: {fired:?}");
-        assert_eq!(
-            fired[0].value,
-            Some(Value::Int(i64::try_from(count).unwrap()))
-        );
-        assert!(!reading.report_pages(), "the same count is not told twice");
+        let count = || {
+            let events = queue.take();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].event, "pages");
+            let Some(Value::Int(n)) = events[0].value else {
+                panic!("expected a page count")
+            };
+            n
+        };
+        let wide = count();
+        assert!(wide > 1);
+        lay_out(&mut reading, 480.0, 320.0).unwrap();
         assert!(queue.take().is_empty());
+        lay_out(&mut reading, 280.0, 320.0).unwrap();
+        assert!(count() > wide);
     }
 
     #[test]

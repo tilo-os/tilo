@@ -3775,6 +3775,8 @@ view book_page(b: Book) {
                 let compact = space.width < 38.0
                 let layout_mode = if compact and mode == "two_up" { "paged" } else { mode }
                 let paged = layout_mode != "continuous"
+                let numbered = paged and pages > 1
+                let page_number = if page < 0 { pages } else { (page + 1).min(pages) }
                 let can_go_back = paged and page > 0 or chapter > 0
                 let can_go_forward = not final_chapter or page < pages - 1
                 // Only send a neighbouring chapter at the edge facing it.
@@ -3952,17 +3954,21 @@ view book_page(b: Book) {
                         }
                         ui.Button(
                             if compact {
-                                if paged and pages > 1 and (space.width >= 24.0 or pages < 100) {
-                                    "{page.max(0) + 1} / {pages}"
+                                if numbered and space.width >= 24.0 and pages < 100 {
+                                    "Page {page_number} of {pages}"
+                                } else if numbered and space.width >= 21.0 {
+                                    "Page {page_number}"
                                 } else { "{book_pct}%" }
-                            } else if paged and pages > 1 {
-                                "Page {page.max(0) + 1} of {pages} · {book_pct}%"
+                            } else if numbered {
+                                "Page {page_number} of {pages} · {book_pct}%"
                             } else {
                                 "Chapter {chapter + 1} of {total_chapters} · {book_pct}%"
                             },
                             role: .plain,
                             icon: .chevron_down,
-                            description: "Go to location",
+                            description: if numbered and compact {
+                                "Go to location · Chapter {chapter + 1} of {total_chapters} · {book_pct}%"
+                            } else { "Go to location" },
                         ) {
                             on press: set(inspected, [])
                                 .then(set(away, []))
