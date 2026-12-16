@@ -464,10 +464,6 @@ impl Reading {
         {
             return;
         }
-        if self.column.is_some() {
-            self.stop_column();
-            self.note_page_start();
-        }
         self.end_preview();
         // A resize moves the lines under a drag. Its source character
         // offsets stay valid until set_props receives different text.
@@ -1583,6 +1579,10 @@ impl Described for Reading {
         {
             self.dirty = true;
         }
+        let inset_changed = self.flush != flush || self.margin != margin;
+        if (typography_changed || inset_changed) && !text_changed && self.section == section {
+            self.preserve_column_anchor();
+        }
         self.style = style;
         if let Some(face) = face {
             self.face = face;
@@ -1609,7 +1609,8 @@ impl Described for Reading {
         self.pages = pages;
         self.turned = turned;
         self.boundary = boundary;
-        self.dirty |= self.flush != flush || self.margin != margin;
+        self.dirty |= inset_changed;
+        self.reflow |= inset_changed;
         self.margin = margin;
         self.dirty |= self.bookmarked != bookmarked;
         self.bookmarked = bookmarked;
@@ -1839,9 +1840,10 @@ impl Widget for Reading {
         if (rect.width() - self.rect.width()).abs() > 0.5
             || (rect.height() - self.rect.height()).abs() > 0.5
         {
+            self.preserve_column_anchor();
             self.dirty = true;
+            self.reflow = true;
         }
-        self.reflow |= (self.rect.height() - rect.height()).abs() > 0.5;
         self.rect = rect;
     }
 

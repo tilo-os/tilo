@@ -698,7 +698,11 @@ fn scrubbing_keeps_the_heading_still_and_shows_only_the_latest_passage() {
 }
 
 fn continuous() -> (Reading, tilo_ui_base::Intents<Fired>) {
-    let (mut book, queue) = reader(&long_text(), None);
+    continuous_with_text(&long_text())
+}
+
+fn continuous_with_text(text: &str) -> (Reading, tilo_ui_base::Intents<Fired>) {
+    let (mut book, queue) = reader(text, None);
     book.mode = ReadingMode::Continuous;
     book.immersive = true;
     book.paper = Some(Color::WHITE);
@@ -878,4 +882,110 @@ fn the_column_keeps_its_stretch_when_the_next_chapter_arrives() {
     // Compare the body away from the top and bottom edge fades.
     let row = 480 * 4;
     assert!(released[24 * row..336 * row] == arriving[24 * row..336 * row]);
+}
+
+#[test]
+fn reflow_during_a_glide_reopens_at_the_displayed_passage() {
+    use tilo_ui_base::motion::{frame_now, pin_frame_at};
+    let chapter =
+        "The ferry made its way to the pier as the harbour emerged from the morning mist. "
+            .repeat(24);
+    for change in ["height", "width", "continuous", "paged", "jump"] {
+        let (mut book, queue) = continuous_with_text(&chapter);
+        let start = frame_now();
+        let _frame = pin_frame_at(start);
+        dispatch(&mut book, &cursor_moved(195., 240.));
+        dispatch(
+            &mut book,
+            &tilo_ui_base::synthetic_input::mouse_wheel(0., -8.),
+        );
+        let _later = pin_frame_at(start + std::time::Duration::from_millis(60));
+        lay_out(&mut book, 390., 480.).unwrap();
+        assert!(book.needs_animation_frame());
+        let word = book
+            .location_at(book.laid.as_ref().unwrap(), 0, book.column_place())
+            .unwrap();
+        assert!(word.1 > 0);
+        assert!(queue.take().is_empty());
+
+        let (w, h) = match change {
+            "height" => (390., 800.),
+            "width" => (600., 480.),
+            _ => {
+                book.set_props(ReadingProps {
+                    value: book.text.clone(),
+                    mode: Some(
+                        if change == "paged" {
+                            "paged"
+                        } else {
+                            "continuous"
+                        }
+                        .into(),
+                    ),
+                    scale: Some(1.7),
+                    place: (change == "jump").then_some(0.75),
+                    showing: Event::View(Intent::new(&queue, "r", "showing")),
+                    moved: Event::View(Intent::new(&queue, "r", "moved")),
+                    ..ReadingProps::default()
+                });
+                (320., 568.)
+            }
+        };
+        tilo_ui_controls::testing::lay_out(&mut book, w, h).unwrap();
+        assert!(
+            queue.take().is_empty(),
+            "layout published an intermediate position"
+        );
+        lay_out(&mut book, w, h).unwrap();
+        assert!(!book.needs_animation_frame());
+        if change == "jump" {
+            assert_eq!(book.place, 0.75);
+            assert_ne!(book.anchor, Some(word));
+            continue;
+        }
+        let events = queue.take();
+        let mut reports = events.iter().filter(|e| e.event == "showing");
+        let Some(Value::List(position)) = &reports.next().unwrap().value else {
+            panic!("missing passage")
+        };
+        assert!(reports.next().is_none());
+        let [Value::Int(block), Value::Int(character), ..] = position.as_slice() else {
+            panic!("missing character")
+        };
+        assert_eq!(
+            (
+                usize::try_from(*block).unwrap(),
+                usize::try_from(*character).unwrap()
+            ),
+            word,
+            "{change}"
+        );
+        if change != "paged" {
+            assert!(book.place > 0.);
+            assert!(book.location_of(0).unwrap() <= word, "{change}");
+            continue;
+        }
+        let mut reopened = Reading::from_props(
+            "r",
+            ReadingProps {
+                value: book.text.clone(),
+                resume: vec![*block, *character],
+                mode: Some("two_up".into()),
+                ..ReadingProps::default()
+            },
+        );
+        lay_out(&mut reopened, 960., 540.).unwrap();
+        for view in [&book, &reopened] {
+            let first = view.first_page();
+            assert!(view.location_of(first).unwrap() <= word, "{change}");
+            if view.page < view.bound() {
+                let pages = if view.mode == ReadingMode::TwoUp {
+                    2
+                } else {
+                    1
+                };
+                assert!(view.location_of(first + pages).unwrap() > word, "{change}");
+            }
+        }
+    }
 }

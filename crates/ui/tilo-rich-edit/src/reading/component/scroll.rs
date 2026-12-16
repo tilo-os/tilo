@@ -52,6 +52,23 @@ impl Reading {
             .map_or(0.0, |c| c.momentum.give(frame_now()))
     }
 
+    // A glide has a displayed position ahead of the saved one. Resolve it
+    // while both the line breaks and the viewport still describe that frame.
+    // Only present_page publishes the resulting location after reflow.
+    pub(super) fn preserve_column_anchor(&mut self) {
+        let Some(column) = self.column.take() else {
+            return;
+        };
+        if let Some(position) = column.position {
+            self.anchor = self
+                .laid
+                .as_ref()
+                .and_then(|laid| self.location_at(laid, 0, position));
+        } else if self.anchor.is_none() {
+            self.anchor = self.location_of(0);
+        }
+    }
+
     fn publish_column(&mut self) {
         if let Some(position) = self.column.as_mut().and_then(|c| c.position.take()) {
             self.scroll_to(position);
