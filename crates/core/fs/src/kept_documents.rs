@@ -686,15 +686,20 @@ impl KeptDocuments {
     /// A document could not be written; it is saved again next time, and its journal stays.
     pub fn keep(&self, namespace: &Mutex<Namespace>) -> io::Result<()> {
         let _keeping = self.keep.lock_recover();
-        let chunks: Vec<TreeChunk> = namespace
-            .lock_recover()
-            .records()
-            .into_iter()
-            .filter(|chunk| *chunk != 0)
-            .collect();
+        let chunks: Vec<TreeChunk> = {
+            let namespace = namespace.lock_recover();
+            let hold = keeping(&namespace);
+            let _holding = hold.enter();
+            namespace.records()
+        }
+        .into_iter()
+        .filter(|chunk| *chunk != 0)
+        .collect();
         let mut saved = Vec::new();
         for chunk in chunks {
             let mut namespace = namespace.lock_recover();
+            let hold = keeping(&namespace);
+            let _holding = hold.enter();
             let mut kept = self.heads.lock_recover();
             // What the document changed since its last frame goes into its journal first: the
             // journal set aside then holds every change up to the save. The frame holds the file
@@ -710,6 +715,8 @@ impl KeptDocuments {
             // The tree's own document last, after whatever any document changed meanwhile: it
             // lists the chunks, so their frames reach the disk before it names them.
             let mut namespace = namespace.lock_recover();
+            let hold = keeping(&namespace);
+            let _holding = hold.enter();
             let mut kept = self.heads.lock_recover();
             let frames = Self::pending(&mut namespace, &kept);
             self.append(&mut kept, frames)?;
@@ -793,6 +800,17 @@ impl KeptDocuments {
         }
         Ok(Some((chunk, heads, bytes)))
     }
+}
+
+/// The span a hold of the namespace taken to keep a document is weighed by, on the workspace
+/// whose tree it keeps: the records it journals and saves under the hold say what it did.
+fn keeping(namespace: &Namespace) -> tracing::Span {
+    tracing::trace_span!(
+        target: crate::tree_sync::HOLD_TARGET,
+        "namespace.hold",
+        site = "keep",
+        workspace = namespace.workspace()
+    )
 }
 
 /// How many times its save a document's journal may grow before the document is saved whole. A

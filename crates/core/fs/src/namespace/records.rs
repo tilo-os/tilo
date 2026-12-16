@@ -11,6 +11,11 @@ use super::changes::ChangeTrackedDoc;
 use super::chunks::Chunks;
 use super::{Namespace, ROOT_DOCUMENT_ID_KEY, ROOT_ID, ROOT_INO, str_at_doc};
 
+/// The target a record of the tree says its work on: `record.merge` and `record.write` say in
+/// `ops` the operations of the tree's documents it decoded or handed out, under the span of the
+/// hold of the namespace they were done in.
+const RECORD_TARGET: &str = "tilo_fs::tree_record";
+
 impl Namespace {
     /// A namespace as [`Self::save`] kept it.
     ///
@@ -325,7 +330,16 @@ impl Namespace {
             && let Some(at) = records.iter().position(|(chunk, _)| *chunk == 0)
         {
             let mut adopted = AutoCommit::new();
-            adopted.load_incoming(&records.get(at).map(|(_, b)| b.clone()).unwrap_or_default())?;
+            let span = tracing::trace_span!(
+                target: RECORD_TARGET,
+                "record.merge",
+                chunk = 0,
+                ops = tracing::field::Empty
+            );
+            let _merging = span.enter();
+            let ops = adopted
+                .load_incoming(&records.get(at).map(|(_, b)| b.clone()).unwrap_or_default())?;
+            span.record("ops", ops);
             // A record whose own document carries no root yet adopts nothing: this namespace's
             // root founds it.
             if str_at_doc(&adopted, ROOT_DOCUMENT_ID_KEY).is_some() {
@@ -474,12 +488,20 @@ impl Namespace {
         if doc.get_heads().as_slice() == held {
             return None;
         }
+        let span = tracing::trace_span!(
+            target: RECORD_TARGET,
+            "record.write",
+            chunk,
+            ops = tracing::field::Empty
+        );
+        let _writing = span.enter();
         let known: Vec<automerge::ChangeHash> = held
             .iter()
             .copied()
             .filter(|hash| doc.has_change(hash))
             .collect();
         let mut changes = Vec::new();
+        let mut ops = 0_usize;
         let mut reached: std::collections::BTreeSet<automerge::ChangeHash> =
             known.iter().copied().collect();
         let mut whole = true;
@@ -489,12 +511,14 @@ impl Namespace {
                 whole = false;
                 break;
             }
+            ops = ops.saturating_add(change.len());
             changes.extend_from_slice(raw);
             for dep in change.deps() {
                 reached.remove(dep);
             }
             reached.insert(change.hash());
         }
+        span.record("ops", ops);
         let heads = if whole {
             doc.get_heads()
         } else {
@@ -518,13 +542,21 @@ impl Namespace {
             if bytes.is_empty() {
                 continue;
             }
+            let span = tracing::trace_span!(
+                target: RECORD_TARGET,
+                "record.merge",
+                chunk,
+                ops = tracing::field::Empty
+            );
+            let _merging = span.enter();
             if chunk == 0 {
                 let doc = self.doc.index_mut();
                 // What this device changed and has not named yet is named before a merge settles
                 // it: a device signs only the changes that name what made them.
                 doc.commit_named();
                 let before = doc.get_heads();
-                doc.load_incoming(&bytes)?;
+                let ops = doc.load_incoming(&bytes)?;
+                span.record("ops", ops);
                 if doc.get_heads() != before {
                     // The reserved root id answers to the tree's own record.
                     touched.insert(ROOT_ID.to_string());
@@ -538,17 +570,24 @@ impl Namespace {
             // new here. Enumerate those keys once instead of building a patch
             // and its path for every field of every version of each file.
             let ids = if held.doc.keys(&nodes).next().is_none() {
-                held.doc.load_incoming(&bytes)?;
+                let ops = held.doc.load_incoming(&bytes)?;
+                span.record("ops", ops);
                 held.doc.keys(&nodes).collect()
             } else {
                 held.doc.arm_patches();
-                if let Err(error) = held.doc.load_incoming(&bytes) {
-                    held.doc.disarm_patches();
-                    return Err(error);
-                }
+                let ops = match held.doc.load_incoming(&bytes) {
+                    Ok(ops) => ops,
+                    Err(error) => {
+                        held.doc.disarm_patches();
+                        return Err(error);
+                    }
+                };
+                span.record("ops", ops);
                 let patches = held.doc.take_patches();
                 held.doc.disarm_patches();
-                patched_nodes(&nodes, &patches)
+                let ids = patched_nodes(&nodes, &patches);
+                drop(patches);
+                ids
             };
             for id in ids {
                 self.doc.locate(chunk, &id);

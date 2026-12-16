@@ -57,6 +57,9 @@ pub fn document_for(chunk: TreeChunk) -> String {
 /// The target the event each turn a pass takes of the namespace is said on: a test reads it to
 /// see the pass hand the namespace back between records.
 const TURN_TARGET: &str = "tilo_fs::tree_turn";
+/// The target each hold of the namespace is said on: its span names the step holding it
+/// (`site`), and the `record.*` spans under it say what the hold did. A test weighs the holds.
+pub(crate) const HOLD_TARGET: &str = "tilo_fs::namespace_hold";
 /// How often the namespace is kept on disk while it changes, at most.
 const KEEP_EVERY: Duration = Duration::from_secs(2);
 /// How long a document of the tree that does not read here waits before it is asked of the
@@ -514,6 +517,14 @@ impl Drop for TreeSync {
 /// What the documents were read at when a namespace was opened
 /// ([`Namespace::from_documents_read`]).
 type ReadHeads = BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>;
+
+/// Each record's heads, the chunks the tree lists, and the root's revision, as a pass reads them
+/// together.
+type HeadsAndListed = (
+    BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>,
+    Vec<TreeChunk>,
+    Option<u64>,
+);
 
 /// The namespace `kept` holds for `author`, with each document's heads as read: its documents'
 /// saves and journals, or the saves alone when a journal does not read (damaged on disk), or a
@@ -1764,9 +1775,17 @@ impl Sync {
         // node it brings, and a worker inside it stops answering agents, mounts and stops for
         // as long as it takes.
         let namespace = Arc::clone(&self.namespace);
+        let workspace = self.workspace.clone();
         let merged = tokio::task::spawn_blocking(move || {
             let _merging = tracing::trace_span!("tree.merge").entered();
             let mut namespace = namespace.lock_recover();
+            let _holding = tracing::trace_span!(
+                target: HOLD_TARGET,
+                "namespace.hold",
+                site = "merge",
+                workspace = workspace.as_str()
+            )
+            .entered();
             namespace
                 .take_documents(records)
                 .map(|()| {
@@ -1922,6 +1941,24 @@ impl Sync {
             || self.whole.load(Ordering::Relaxed)
     }
 
+    /// The records' heads and the chunks the tree lists, read under one hold of the namespace:
+    /// what a pass reads to find what changed here. `None` when the mount holds the namespace.
+    fn heads_and_listed(&self) -> Option<HeadsAndListed> {
+        let mut namespace = self.namespace_now()?;
+        let _holding = tracing::trace_span!(
+            target: HOLD_TARGET,
+            "namespace.hold",
+            site = "heads",
+            workspace = self.workspace.as_str()
+        )
+        .entered();
+        Some((
+            namespace.document_heads(),
+            namespace.listed_chunks(),
+            namespace.document_revision(0),
+        ))
+    }
+
     /// Hand the peer what the namespace changed since it last did, once the batch the first of
     /// those changes started is due: one write per record that changed. Answers the records'
     /// heads it read, for the pass to say where the folder stands without reading them again;
@@ -1934,14 +1971,7 @@ impl Sync {
         if !self.ready_to_push() {
             return None;
         }
-        let (heads, listed, checked_root) = {
-            let mut namespace = self.namespace_now()?;
-            (
-                namespace.document_heads(),
-                namespace.listed_chunks(),
-                namespace.document_revision(0),
-            )
-        };
+        let (heads, listed, checked_root) = self.heads_and_listed()?;
         let dirty: Vec<TreeChunk> = heads
             .iter()
             .filter(|(chunk, heads)| {
@@ -1972,18 +2002,13 @@ impl Sync {
         let held_here: BTreeSet<TreeChunk> = heads.keys().copied().collect();
         let mut held_now = held_here.clone();
         held_now.extend(listed);
-        let (due, mut waiting) = self.due(dirty, held_now, &held_here);
+        let (due, waiting) = self.due(dirty, held_now, &held_here);
         if due.is_empty() {
             self.dirty_since = waiting.then_some(since);
             self.unsent = 0;
             return Some(heads);
         }
-        // Reading the changes a chunk holds beyond what the peer has walks that chunk's
-        // document, and a folder written into in bulk has many chunks to walk: it goes to the
-        // blocking pool, so the workers answering the holder's clients and the agents stay free.
-        let encoding = Instant::now();
-        let planned = due.len();
-        let due = due
+        let due: Vec<DueWrite> = due
             .into_iter()
             .map(|(chunk, sent)| DueWrite {
                 chunk,
@@ -1993,20 +2018,48 @@ impl Sync {
                 checked_root,
             })
             .collect();
-        let writes = in_turns(&self.namespace, due, 1, journaled_write).await;
+        self.send_due(due, &heads, waiting, since).await;
+        Some(heads)
+    }
+
+    /// Read out the changes each due record holds beyond what the peer has, wait for the disk
+    /// to hold them, then send each record once: what a pass hands the peer. A record that
+    /// cannot be read out, or is not on the disk yet, waits for the next pass, and the folder
+    /// says so rather than counting it sent.
+    async fn send_due(
+        &mut self,
+        due: Vec<DueWrite>,
+        heads: &BTreeMap<TreeChunk, Vec<automerge::ChangeHash>>,
+        mut waiting: bool,
+        since: Instant,
+    ) {
+        // Reading the changes a chunk holds beyond what the peer has walks that chunk's
+        // document, and a folder written into in bulk has many chunks to walk: it goes to the
+        // blocking pool, so the workers answering the holder's clients and the agents stay free.
+        let encoding = Instant::now();
+        let planned = due.len();
+        let writes = in_turns(
+            &self.namespace,
+            "write",
+            &self.workspace,
+            due,
+            1,
+            journaled_write,
+        )
+        .await;
         let encoding = encoding.elapsed();
         let writes = match writes {
             Ok(writes) => writes,
             Err(error) => {
                 tracing::warn!(%error, "the workspace's tree cannot be read out");
-                return Some(heads);
+                return;
             }
         };
         // The records go out once the bytes they name and the frames that hold them are on the
         // disk: the workspace never names what a power loss here takes back.
         if let Err(error) = durable(self.store.as_ref(), &self.kept, &writes).await {
             tracing::warn!(%error, "the workspace's tree is not on the disk; it goes out once it is");
-            return Some(heads);
+            return;
         }
         let chunks = writes.len();
         waiting |= chunks < planned;
@@ -2049,7 +2102,6 @@ impl Sync {
             sending = ?sending.elapsed(),
             "a pass of the tree's sync sent what changed"
         );
-        Some(heads)
     }
 
     /// The chunks of `dirty` that can go out now, with the heads each was last handed to the
@@ -2215,8 +2267,16 @@ impl Sync {
         } else if heads.is_some() {
             heads
         } else {
-            self.namespace_now()
-                .map(|mut namespace| namespace.document_heads())
+            self.namespace_now().map(|mut namespace| {
+                let _holding = tracing::trace_span!(
+                    target: HOLD_TARGET,
+                    "namespace.hold",
+                    site = "sent",
+                    workspace = self.workspace.as_str()
+                )
+                .entered();
+                namespace.document_heads()
+            })
         };
         if records.is_none() && !gathering {
             self.wake.notify_one();
@@ -2311,7 +2371,17 @@ impl Sync {
         // The namespace's lock is held only for short steps now that a count asks the store in
         // batches, so this pass waits for it rather than leaving the count to a wake that may
         // never come.
-        let waiting = self.namespace.lock_recover().counting();
+        let waiting = {
+            let namespace = self.namespace.lock_recover();
+            let _holding = tracing::trace_span!(
+                target: HOLD_TARGET,
+                "namespace.hold",
+                site = "count",
+                workspace = self.workspace.as_str()
+            )
+            .entered();
+            namespace.counting()
+        };
         if !waiting || self.count_in_flight.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -2319,12 +2389,32 @@ impl Sync {
         let wake = Arc::clone(&self.wake);
         let in_flight = Arc::clone(&self.count_in_flight);
         let counted = Arc::clone(&self.counted);
+        let workspace = self.workspace.clone();
         tokio::spawn(async move {
+            let count = || {
+                tracing::trace_span!(
+                    target: HOLD_TARGET,
+                    "namespace.hold",
+                    site = "count",
+                    workspace = workspace.as_str()
+                )
+            };
             store.begin_count();
             loop {
-                let batch = namespace.lock_recover().next_batch(2048);
+                let batch = {
+                    let mut namespace = namespace.lock_recover();
+                    let hold = count();
+                    let _holding = hold.enter();
+                    namespace.next_batch(2048)
+                };
                 if batch.is_empty() {
-                    if namespace.lock_recover().finish_count() {
+                    let done = {
+                        let mut namespace = namespace.lock_recover();
+                        let hold = count();
+                        let _holding = hold.enter();
+                        namespace.finish_count()
+                    };
+                    if done {
                         break;
                     }
                     continue;
@@ -2340,7 +2430,10 @@ impl Sync {
                 })
                 .await
                 .unwrap_or(unanswered);
-                namespace.lock_recover().apply_count(&answers);
+                let mut namespace = namespace.lock_recover();
+                let hold = count();
+                let _holding = hold.enter();
+                namespace.apply_count(&answers);
             }
             counted.store(true, Ordering::Release);
             in_flight.store(false, Ordering::Release);
@@ -2493,6 +2586,8 @@ async fn durable(
 /// while between two turns the namespace goes to whoever waits for it.
 async fn in_turns<I: Send + 'static, T: Send + 'static>(
     namespace: &Arc<std::sync::Mutex<Namespace>>,
+    site: &'static str,
+    workspace: &str,
     items: Vec<I>,
     per: usize,
     step: fn(&mut Namespace, I) -> Option<T>,
@@ -2500,6 +2595,7 @@ async fn in_turns<I: Send + 'static, T: Send + 'static>(
     let mut done = Vec::new();
     let mut items = items.into_iter().peekable();
     let mut taken = 0_usize;
+    let workspace = workspace.to_owned();
     while items.peek().is_some() {
         let turn: Vec<I> = items.by_ref().take(per).collect();
         // Said with the namespace free, before this turn takes it, and of how many of this
@@ -2512,9 +2608,17 @@ async fn in_turns<I: Send + 'static, T: Send + 'static>(
         );
         taken = taken.saturating_add(turn.len());
         let namespace = Arc::clone(namespace);
+        let workspace = workspace.clone();
         done.extend(
             tokio::task::spawn_blocking(move || {
                 let mut namespace = namespace.lock_recover();
+                let _holding = tracing::trace_span!(
+                    target: HOLD_TARGET,
+                    "namespace.hold",
+                    site,
+                    workspace = workspace.as_str()
+                )
+                .entered();
                 turn.into_iter()
                     .filter_map(|item| step(&mut namespace, item))
                     .collect::<Vec<_>>()
@@ -4524,42 +4628,264 @@ mod tests {
         );
     }
 
-    /// A first tree of thousands of files going out hands the namespace back between records: a
-    /// mount's request (a person's `ls`) that takes it while the tree is gathered is served
-    /// before the pass names its next record, never only once the whole tree went out.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    /// The workspace the trees of the test below are founded in: no other test's, so the spans
+    /// its passes say are told apart from every other test's.
+    const WEIGHED: &str = "weighed-holds";
+
+    /// What the holds of a tree's namespace did, as the spans each said: the site it was taken
+    /// at, the operations of the tree's documents done under it, and the records it saved whole.
+    #[derive(Default)]
+    struct Weighed {
+        /// Every `record.*` span, with the hold of the namespace it was said under, if any.
+        holds_of_span: Mutex<std::collections::HashMap<tracing::Id, Option<tracing::Id>>>,
+        /// Each hold whose span is still open, by the id of its span.
+        holds: Mutex<std::collections::HashMap<tracing::Id, Hold>>,
+        /// Each hold whose span closed, as it stood then: a span's id is used again once it
+        /// closes, so a hold is taken out of the map and kept here when it ends.
+        closed: Mutex<Vec<Hold>>,
+    }
+
+    /// One hold of the namespace: where it was taken, on which workspace's tree, and how much
+    /// work its records did under it.
+    #[derive(Clone, Default)]
+    struct Hold {
+        site: String,
+        workspace: String,
+        ops: u64,
+    }
+
+    /// The fields a hold or a record span says.
+    #[derive(Default)]
+    struct Said {
+        site: String,
+        workspace: String,
+        ops: u64,
+    }
+
+    impl tracing::field::Visit for Said {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            match field.name() {
+                "site" => self.site = value.to_owned(),
+                "workspace" => self.workspace = value.to_owned(),
+                _ => {}
+            }
+        }
+        fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+            if field.name() == "ops" {
+                self.ops = value;
+            }
+        }
+        fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+    }
+
+    /// Reads the holds of the namespace and the `record.*` spans under them.
+    struct WeighLayer(Arc<Weighed>);
+
+    impl<S> tracing_subscriber::Layer<S> for WeighLayer
+    where
+        S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+    {
+        fn on_new_span(
+            &self,
+            attrs: &tracing::span::Attributes<'_>,
+            id: &tracing::Id,
+            ctx: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let target = attrs.metadata().target();
+            if target != "tilo_fs::namespace_hold" && target != "tilo_fs::tree_record" {
+                return;
+            }
+            let parent = ctx
+                .span(id)
+                .and_then(|span| span.parent().map(|parent| parent.id()));
+            if attrs.metadata().name() == "namespace.hold" {
+                let mut said = Said::default();
+                attrs.record(&mut said);
+                self.0.holds.lock_recover().insert(
+                    id.clone(),
+                    Hold {
+                        site: said.site,
+                        workspace: said.workspace,
+                        ..Hold::default()
+                    },
+                );
+                self.0
+                    .holds_of_span
+                    .lock_recover()
+                    .insert(id.clone(), Some(id.clone()));
+                return;
+            }
+            let hold = parent.and_then(|parent| {
+                self.0
+                    .holds_of_span
+                    .lock_recover()
+                    .get(&parent)
+                    .cloned()
+                    .flatten()
+            });
+            self.0.holds_of_span.lock_recover().insert(id.clone(), hold);
+        }
+
+        fn on_close(&self, id: tracing::Id, _: tracing_subscriber::layer::Context<'_, S>) {
+            self.0.holds_of_span.lock_recover().remove(&id);
+            let closed = self.0.holds.lock_recover().remove(&id);
+            if let Some(hold) = closed {
+                self.0.closed.lock_recover().push(hold);
+            }
+        }
+
+        fn on_record(
+            &self,
+            id: &tracing::Id,
+            values: &tracing::span::Record<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let Some(hold) = self
+                .0
+                .holds_of_span
+                .lock_recover()
+                .get(id)
+                .cloned()
+                .flatten()
+            else {
+                return;
+            };
+            let mut said = Said::default();
+            values.record(&mut said);
+            if let Some(hold) = self.0.holds.lock_recover().get_mut(&hold) {
+                hold.ops = hold.ops.saturating_add(said.ops);
+            }
+        }
+    }
+
+    /// The most a hold at each site did on `workspace`'s tree, and how many were taken there.
+    fn holds_of(weighed: &Weighed, workspace: &str) -> BTreeMap<String, (u64, usize)> {
+        let mut sites: BTreeMap<String, (u64, usize)> = BTreeMap::new();
+        let mut holds: Vec<Hold> = weighed.closed.lock_recover().clone();
+        holds.extend(weighed.holds.lock_recover().values().cloned());
+        for hold in &holds {
+            if hold.workspace != workspace {
+                continue;
+            }
+            let seen = sites.entry(hold.site.clone()).or_insert((0, 0));
+            seen.0 = seen.0.max(hold.ops);
+            seen.1 = seen.1.saturating_add(1);
+        }
+        sites
+    }
+
+    /// The workspace holds another device's tree of six thousand files, which a device merges on
+    /// its first pass. It is put there whole, not by a sync of its own: only the device's passes
+    /// are watched.
+    fn another_devices_tree(shared: &Shared) {
+        let mut host = Namespace::new(MountAuthor::in_workspace(
+            WEIGHED.to_owned(),
+            hex::encode([3; 32]),
+            Some(tilo_actions::MemberId::person(
+                tilo_actions::PersonId::from_root([2; 32]),
+            )),
+        ))
+        .unwrap();
+        for n in 0..6_000 {
+            host.create_file(crate::namespace::ROOT_INO, format!("host-{n}"), None, 1, 1)
+                .unwrap();
+        }
+        for chunk in host.records() {
+            let record = automerge::Automerge::load(&host.save_document(chunk).unwrap()).unwrap();
+            shared.records.lock_recover().insert(chunk, record);
+        }
+    }
+
+    /// The operations in the namespace's largest record: one record's work.
+    fn largest_record(namespace: &Mutex<Namespace>) -> u64 {
+        let mut namespace = namespace.lock_recover();
+        namespace
+            .records()
+            .into_iter()
+            .filter_map(|chunk| namespace.save_document(chunk))
+            .map(|saved| {
+                let mut record = automerge::AutoCommit::load(&saved).unwrap();
+                let ops: usize = record
+                    .get_changes(&[])
+                    .iter()
+                    .map(automerge::Change::len)
+                    .sum();
+                u64::try_from(ops).unwrap_or(u64::MAX)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The workspace's records, which read as still on their way until the flag is set.
+    struct Unready(Member, Arc<AtomicBool>);
+
+    impl Records for Unready {
+        fn read(
+            &self,
+            workspace: &str,
+            app: &str,
+            document: &str,
+            since: Option<&[[u8; 32]]>,
+        ) -> Result<Reading, String> {
+            if !self.1.load(Ordering::SeqCst) {
+                return Ok(Reading::Pending);
+            }
+            self.0.read(workspace, app, document, since)
+        }
+    }
+
+    /// A first tree of six thousand files going out beside a workspace's tree of six
+    /// thousand from another device hands the namespace back between each of its pass's steps and between records: every hold
+    /// of it does one record's work at most, twice the operations of the largest record, and a
+    /// mount's request (a person's `ls`) that takes it while the workspace's tree is merged, this
+    /// one gathered, said sent, counted and kept is served between them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_first_tree_going_out_never_holds_the_namespace_for_the_whole_pass() {
         let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            crate::ContentStore::open(dir.path().join("content"))
+                .await
+                .expect("a content store"),
+        );
+        let shared = Arc::new(Shared::default());
+        another_devices_tree(&shared);
         let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
-        let workspace = Arc::new(Empty(tell.clone()));
-        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(1));
+        let index = {
+            let mut devices = shared.devices.lock_recover();
+            devices.push(tell.clone());
+            devices.len().saturating_sub(1)
+        };
+        let readable = Arc::new(AtomicBool::new(false));
         let sync = TreeSync::start(Config {
-            workspace: "studio".to_owned(),
+            workspace: WEIGHED.to_owned(),
             device: [1; 32],
             person: Some([2; 32]),
-            kept_at: dir.path().join("tree"),
-            documents: Arc::clone(&workspace) as Arc<dyn Records>,
-            writer: Box::new(Unanswered(Arc::clone(&writes))),
-            peer: workspace,
-            content: None,
+            kept_at: dir.path().join("tree-1"),
+            documents: Arc::new(Unready(
+                Member(Arc::clone(&shared), index),
+                Arc::clone(&readable),
+            )),
+            writer: Box::new(Member(Arc::clone(&shared), index)),
+            peer: Arc::new(Member(Arc::clone(&shared), index)),
+            content: Some(Arc::clone(&store)),
             wakes,
             kept: None,
             fill: None,
         })
         .await
         .unwrap();
-        // The tree is made, and its changes committed, while the sync waits: what is watched is
-        // the first pass over all of it. It is a few records, not tens of thousands: enough that
-        // the pass takes the namespace more than once, while the tree still goes out long before
-        // the folder first keeps itself on disk, so no other step takes the namespace meanwhile.
+        // The tree is made, and its changes committed, while the sync waits and before the
+        // workspace's tree reads here: what is watched is the first pass over all of it. Each
+        // file names content the store does not hold, so the count asks it again.
         sync.set_paused(true);
-        for n in 0..2_000 {
+        let content = iroh_blobs::Hash::new(b"object");
+        for n in 0..6_000 {
             sync.namespace
                 .lock_recover()
                 .create_file(
                     crate::namespace::ROOT_INO,
                     format!("object-{n}"),
-                    None,
+                    Some(&content),
                     1,
                     1,
                 )
@@ -4571,13 +4897,15 @@ mod tests {
         // which would leave the batch one record at a time and the release between two records
         // unshown.
         let listed = sync.namespace.lock_recover().listed_chunks();
-        for chunk in listed {
+        for chunk in listed.iter().copied() {
             tell.send(Wake::Opened {
                 chunk,
                 answer: DocumentAnswer::Sent { frames: 0 },
             })
             .unwrap();
         }
+        readable.store(true, Ordering::SeqCst);
+        tell.send(Wake::Moved).unwrap();
         // A mount's request, as a person's `ls` makes it: it takes the namespace and reads the
         // tree, once for each turn the pass says it takes. Being served at a turn after the
         // first is the pass having handed the namespace back between two records of one batch.
@@ -4585,18 +4913,35 @@ mod tests {
             namespace: Some(Arc::clone(&sync.namespace)),
             ..TurnsSeen::default()
         });
+        let weighed = Arc::new(Weighed::default());
         tracing::subscriber::set_global_default(
-            tracing_subscriber::registry().with(TurnsLayer(Arc::clone(&seen))),
+            tracing_subscriber::registry()
+                .with(TurnsLayer(Arc::clone(&seen)))
+                .with(WeighLayer(Arc::clone(&weighed))),
         )
         .expect("no other subscriber in this test");
+        // The folder keeps itself on disk with everything made since it last did: a keep holds
+        // the namespace a document at a time, and its holds are weighed with the pass's.
+        sync.kept().keep(&sync.namespace).unwrap();
+        // The count runs once, over the tree as it is when the pass starts.
+        sync.namespace.lock_recover().begin_counting();
         sync.set_paused(false);
         sync.wait_sent(Duration::from_secs(120))
             .await
             .unwrap_or_else(|error| panic!("the tree never went out: {error}"));
-        assert!(
-            writes.load(Ordering::SeqCst) > 1,
-            "the tree was written out"
-        );
+        // The end of the count wakes the sync, and the pass that follows says where the folder
+        // stands: what this waits on is that word, never a clock. The bound only lets a folder
+        // that never says it end the test with what it stands at.
+        let mut counted = sync.status_changes();
+        while counted.borrow().counting {
+            let said = tokio::time::timeout(Duration::from_secs(120), counted.changed()).await;
+            match said.expect("the folder never said it had counted") {
+                Ok(()) => {}
+                // The sync ended: no pass comes to say where the folder stands.
+                Err(ended) => panic!("the folder ended before it counted: {ended:?}"),
+            }
+        }
+        merged_and_written(&sync, &shared, &listed);
         let turns = seen.turns.load(Ordering::SeqCst);
         let served = seen.served.load(Ordering::SeqCst);
         assert_eq!(
@@ -4606,6 +4951,51 @@ mod tests {
         assert!(
             seen.between.load(Ordering::SeqCst) > 0,
             "no request was served between two records of one batch: the pass took the namespace once for everything it gathered"
+        );
+        let most = largest_record(&sync.namespace);
+        assert!(most > 0, "the tree has no record to weigh its holds by");
+        held_one_record(&weighed, most);
+    }
+
+    /// That the workspace's tree was merged here and this device's tree was written out.
+    fn merged_and_written(sync: &TreeSync, shared: &Shared, listed: &[TreeChunk]) {
+        let held = |name: &str| {
+            sync.namespace
+                .lock_recover()
+                .lookup(crate::namespace::ROOT_INO, name)
+                .is_some()
+        };
+        assert!(held("host-0"), "the workspace's tree was merged here");
+        let records = shared.records.lock_recover();
+        assert!(
+            listed.iter().all(|chunk| records.contains_key(chunk)),
+            "the tree was written out"
+        );
+    }
+
+    /// That a pass held the namespace at every step it takes, and no hold did more than one
+    /// record's work: `most`, twice the operations of the largest record.
+    fn held_one_record(weighed: &Weighed, most: u64) {
+        let site_holds = holds_of(weighed, WEIGHED);
+        let mut sites: Vec<&str> = site_holds.keys().map(String::as_str).collect();
+        sites.sort_unstable();
+        // The steps a pass takes of the namespace every time: it merges what the workspace
+        // brought, journals and hands out what changed here, counts, and keeps. The heads it
+        // reads are weighed as well, whenever the pass finds the namespace free to read them.
+        for site in ["count", "keep", "merge", "write"] {
+            assert!(
+                site_holds.contains_key(site),
+                "the pass never held the namespace at {site}: {sites:?}"
+            );
+        }
+        let heavy: Vec<(&str, (u64, usize))> = site_holds
+            .iter()
+            .filter(|(_, (ops, _))| *ops > most.saturating_mul(2))
+            .map(|(site, held)| (site.as_str(), *held))
+            .collect();
+        assert!(
+            heavy.is_empty(),
+            "a hold of the namespace did more than one record's work, {most} operations: {heavy:?}"
         );
     }
 

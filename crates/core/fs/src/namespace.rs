@@ -981,6 +981,12 @@ impl Namespace {
         &self.author
     }
 
+    /// The workspace whose tree this namespace holds: what its records are founded within.
+    #[must_use]
+    pub fn workspace(&self) -> &str {
+        self.doc.workspace()
+    }
+
     /// The mount this namespace is: whose device, and the workspace whose tree it holds. What a
     /// second reading of the same kept tree opens as, so it founds what it reads as this one did.
     #[must_use]
