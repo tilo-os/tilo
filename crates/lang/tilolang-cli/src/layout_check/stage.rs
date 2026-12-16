@@ -785,6 +785,17 @@ impl Staged {
             .and_then(|window| window.failed().map(str::to_owned))
     }
 
+    /// A failed view draws a valid error component. Check the host's report as
+    /// well as the widgets, without treating a pending reading as a fault.
+    pub fn view_failure(&self) -> Option<String> {
+        self.window
+            .instance
+            .host()?
+            .runtime()
+            .current_view_failure()
+            .map(|failure| format!("{} in {}: {}", failure.view, failure.app, failure.reason))
+    }
+
     /// Each component of the window's view that did not build or take its props, and why.
     pub fn broken_components(&mut self) -> Vec<String> {
         self.window()
@@ -864,6 +875,31 @@ mod tests {
         let mut cards = Vec::new();
         walk(&window.inspection().root, &mut grid, &mut cards);
         (grid.expect("the grid stands"), cards)
+    }
+
+    #[test]
+    fn a_broken_network_reading_cannot_pass_as_a_laid_out_error_panel() {
+        let (_packages, mut staged) = staged_over("settings", "a connected computer", (1280, 800));
+        assert_eq!(staged.view_failure(), None);
+        staged.publish_reading(
+            "vpn",
+            "so.tilo.device#Vpn",
+            &serde_json::json!({"profiles": [{"name": "Studio"}]}),
+        );
+        let reason = staged
+            .view_failure()
+            .expect("an incomplete profile fails to render");
+        assert!(
+            reason.contains("network_pane") && reason.contains("VpnProfile"),
+            "{reason}"
+        );
+        assert_eq!(staged.view_failure(), Some(reason));
+        staged.publish_reading(
+            "vpn",
+            "so.tilo.device#Vpn",
+            &serde_json::json!({"profiles": [], "plugins": [], "pending": []}),
+        );
+        assert_eq!(staged.view_failure(), None);
     }
 
     /// The Appearance page's wallpaper grid, laid out at the person's text size and again with the

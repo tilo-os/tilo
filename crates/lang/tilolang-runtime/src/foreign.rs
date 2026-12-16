@@ -1202,6 +1202,11 @@ impl FailedViews {
         std::mem::take(&mut self.said)
     }
 
+    /// Calls still in their failed state, keyed by their place in the tree.
+    pub(crate) fn current(&self) -> impl Iterator<Item = &ViewFailure> {
+        self.failed.values()
+    }
+
     /// Whether any call draws a failed state now.
     #[must_use]
     pub fn any(&self) -> bool {

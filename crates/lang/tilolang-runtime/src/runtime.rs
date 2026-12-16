@@ -555,6 +555,18 @@ impl Runtime {
         self.core.wanted_packages.borrow().wants()
     }
 
+    /// The first unresolved view failure, ignoring pending readings. Inspecting
+    /// a window leaves the host's failure and recovery notifications intact.
+    #[must_use]
+    pub fn current_view_failure(&self) -> Option<crate::error::ViewFailure> {
+        self.core
+            .failed_views
+            .borrow()
+            .current()
+            .find(|failure| !self.waiting(&failure.reason))
+            .cloned()
+    }
+
     /// The view calls that could not be shown since the last call — their package did not load
     /// here, or their view failed when it ran — each an app, a view and why
     /// ([`crate::error::ViewFailure`]). What the host says the person should hear about

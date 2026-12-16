@@ -359,6 +359,38 @@ impl Core {
         out
     }
 
+    /// Pop the view even when its call failed, preserving what can wake it.
+    fn finish_view_frame(
+        &self,
+        root: Result<Value, RuntimeError>,
+        args: &[Value],
+        view: &str,
+        retry: &mut Vec<StateKey>,
+    ) -> Result<(usize, ViewState), RuntimeError> {
+        // The host's surfaces are read while the view's frame still stands: the actions they
+        // show are the declarations of what it rendered, presented as the view presents them.
+        let surfaced = match &root {
+            Ok(Value::Node(root)) => self.surfaces(*root, args, view),
+            _ => Ok(()),
+        };
+        let frame = self.frames.borrow_mut().pop();
+        let Some(FrameKind::View(state)) = frame.map(|f| f.kind) else {
+            return Err(RuntimeError::Package("the view frame vanished".into()));
+        };
+        // A trap discards the unfinished tree. Keep the readings it used so
+        // a corrected reading can replace the error without reopening the app.
+        if root.is_err() {
+            retry.extend(state.state_reads.iter().filter_map(|(key, _)| {
+                crate::foreign::reading_target(&key.state).map(|_| key.clone())
+            }));
+        }
+        let Value::Node(root) = root? else {
+            return Err(RuntimeError::Package("a view must return a ui node".into()));
+        };
+        surfaced?;
+        Ok((root, state))
+    }
+
     /// Render a view as its own boundary. `author` replaces the module as the author of what
     /// the view creates: an embedded block is written by its actor, not by its module.
     /// View calls inside are resolved in place, their reads joining this view's.
@@ -369,7 +401,7 @@ impl Core {
         offer: Offer<'_>,
         author: Option<&ModuleHash>,
     ) -> Result<Rendered, RuntimeError> {
-        self.render_boundary(target, args, offer, author, None)
+        self.render_boundary(target, args, offer, author, None, &mut Vec::new())
     }
 
     /// Render a view as its own boundary, its keys under `scope` (the key of the node that
@@ -383,6 +415,7 @@ impl Core {
         offer: Offer<'_>,
         author: Option<&ModuleHash>,
         scoped: Option<Scoped<'_, '_>>,
+        retry: &mut Vec<StateKey>,
     ) -> Result<Rendered, RuntimeError> {
         let (space, depth) = (offer.space, offer.depth);
         if depth > MAX_VIEW_DEPTH {
@@ -423,20 +456,7 @@ impl Core {
             }),
         );
         let root = self.call_in_frame(&pkg, &target.export, &target.params, args, Some("View"));
-        // The host's surfaces are read while the view's frame still stands: the actions they
-        // show are the declarations of what it rendered, presented as the view presents them.
-        let surfaced = match &root {
-            Ok(Value::Node(root)) => self.surfaces(*root, args, &target.view),
-            _ => Ok(()),
-        };
-        let frame = self.frames.borrow_mut().pop();
-        let Some(FrameKind::View(state)) = frame.map(|f| f.kind) else {
-            return Err(RuntimeError::Package("the view frame vanished".into()));
-        };
-        let Value::Node(root) = root? else {
-            return Err(RuntimeError::Package("a view must return a ui node".into()));
-        };
-        surfaced?;
+        let (root, state) = self.finish_view_frame(root, args, &target.view, retry)?;
         let state_spot = state.declared_spot;
         let mut acc = Acc {
             reads: state.reads,
@@ -516,7 +536,8 @@ impl Core {
         scoped: Option<Scoped<'_, '_>>,
     ) -> Result<(Rendered, Waited), RuntimeError> {
         let is_root = key.is_empty();
-        match self.render_boundary(target, args, offer, None, scoped) {
+        let mut retry = Vec::new();
+        match self.render_boundary(target, args, offer, None, scoped, &mut retry) {
             Ok(rendered) => {
                 if !is_root {
                     self.failed_views.borrow_mut().cleared(key);
@@ -530,7 +551,7 @@ impl Core {
             Err(error) if is_root => Err(error),
             Err(RuntimeError::ViewFailed(failure)) => {
                 self.failed_views.borrow_mut().note(key, (*failure).clone());
-                Ok((self.failed_rendered(key, &failure), Waited::No))
+                Ok((self.failed_rendered(key, &failure, retry), Waited::No))
             }
             // A call whose own view failed when it ran: its export is the view it named, and
             // its failure is that call's, not the screen's.
@@ -542,7 +563,7 @@ impl Core {
                     reason: error.to_string(),
                 };
                 self.failed_views.borrow_mut().note(key, failure.clone());
-                Ok((self.failed_rendered(key, &failure), Waited::No))
+                Ok((self.failed_rendered(key, &failure, retry), Waited::No))
             }
         }
     }
@@ -572,35 +593,6 @@ impl Core {
     /// stands, with the slot that moves when the reading comes noted as read so the call runs
     /// again then.
     fn waiting_rendered(&self, key: &str) -> Rendered {
-        let mut acc = Acc {
-            reads: Vec::new(),
-            colls: Vec::new(),
-            space_reads: Vec::new(),
-            person_reads: false,
-            retained: Vec::new(),
-            state_reads: Vec::new(),
-            state_seen: Vec::new(),
-            changes_at: None,
-            shown: Vec::new(),
-        };
-        // The call runs again when the reading it waited on comes, when the store it read answers
-        // a read it had not answered yet, or when the package of the app whose type no loaded
-        // package declared arrives ([`crate::foreign::packages_key`]).
-        for key in [
-            crate::foreign::arrived_key(),
-            crate::foreign::store_answered_key(),
-            crate::foreign::packages_key(),
-        ] {
-            let generation = self.view_states.borrow().generation(&key);
-            let seen = self
-                .view_states
-                .borrow()
-                .get(&key)
-                .cloned()
-                .unwrap_or_else(Value::none);
-            acc.state_reads.push((key.clone(), generation));
-            acc.state_seen.push((key, seen));
-        }
         let root = UiNode {
             kind: "ui.Skeleton".to_owned(),
             // The call it stands in keys it: two calls waiting side by side are two parts of
@@ -616,17 +608,37 @@ impl Core {
             anchor: None,
             children: Vec::new(),
         };
+        self.placeholder(
+            root,
+            [
+                crate::foreign::arrived_key(),
+                crate::foreign::store_answered_key(),
+                crate::foreign::packages_key(),
+            ],
+        )
+    }
+
+    /// Only the slots that can replace this placeholder invalidate it.
+    fn placeholder(&self, root: UiNode, keys: impl IntoIterator<Item = StateKey>) -> Rendered {
+        let states = self.view_states.borrow();
+        let mut state_reads = Vec::new();
+        let mut state_seen = Vec::new();
+        for key in keys {
+            state_reads.push((key.clone(), states.generation(&key)));
+            let seen = states.get(&key).cloned().unwrap_or_else(Value::none);
+            state_seen.push((key, seen));
+        }
         Rendered {
             root,
-            reads: acc.reads,
-            colls: acc.colls,
-            space_reads: acc.space_reads,
-            person_reads: acc.person_reads,
-            retained: acc.retained,
-            state_reads: acc.state_reads,
-            state_seen: acc.state_seen,
-            changes_at: acc.changes_at,
-            shown: acc.shown,
+            reads: Vec::new(),
+            colls: Vec::new(),
+            space_reads: Vec::new(),
+            person_reads: false,
+            retained: Vec::new(),
+            state_reads,
+            state_seen,
+            changes_at: None,
+            shown: Vec::new(),
             spot: None,
         }
     }
@@ -649,33 +661,13 @@ impl Core {
         rendered
     }
 
-    /// What a view call that cannot be shown renders as it stands: a failed state naming the
-    /// view and why, in place of a blank frame or an endless waiting state (`shell.md` §6,
-    /// "Nothing can lock a person out"). The call runs again when the package of the app it
-    /// names arrives ([`crate::foreign::packages_key`]), and its tree is the same again while
-    /// nothing comes.
-    fn failed_rendered(&self, key: &str, failure: &crate::error::ViewFailure) -> Rendered {
-        let mut acc = Acc {
-            reads: Vec::new(),
-            colls: Vec::new(),
-            space_reads: Vec::new(),
-            person_reads: false,
-            retained: Vec::new(),
-            state_reads: Vec::new(),
-            state_seen: Vec::new(),
-            changes_at: None,
-            shown: Vec::new(),
-        };
-        let state_key = crate::foreign::packages_key();
-        let generation = self.view_states.borrow().generation(&state_key);
-        let seen = self
-            .view_states
-            .borrow()
-            .get(&state_key)
-            .cloned()
-            .unwrap_or_else(Value::none);
-        acc.state_reads.push((state_key.clone(), generation));
-        acc.state_seen.push((state_key, seen));
+    /// A failed call retries when its package arrives or a reading it used changes.
+    fn failed_rendered(
+        &self,
+        key: &str,
+        failure: &crate::error::ViewFailure,
+        mut retry: Vec<StateKey>,
+    ) -> Rendered {
         // The words are the reader's, through the words the host set, so a person in any
         // language reads what happened: the title, with the reason under it. The reason is the
         // empty state's message, not a child of it: the component draws the props it declares,
@@ -697,19 +689,8 @@ impl Core {
             anchor: None,
             children: Vec::new(),
         };
-        Rendered {
-            root,
-            reads: acc.reads,
-            colls: acc.colls,
-            space_reads: acc.space_reads,
-            person_reads: acc.person_reads,
-            retained: acc.retained,
-            state_reads: acc.state_reads,
-            state_seen: acc.state_seen,
-            changes_at: acc.changes_at,
-            shown: acc.shown,
-            spot: None,
-        }
+        retry.push(crate::foreign::packages_key());
+        self.placeholder(root, retry)
     }
 
     fn build_node<'h>(
@@ -880,7 +861,7 @@ impl Core {
                 self.failed_views
                     .borrow_mut()
                     .note(&key, (*failure).clone());
-                let failed = self.failed_rendered(&key, &failure);
+                let failed = self.failed_rendered(&key, &failure, Vec::new());
                 Ok(Self::waiting_view(fragment, acc, failed))
             }
             // The call names a view the runtime cannot reach (its package is here but does not
@@ -902,7 +883,7 @@ impl Core {
                     reason: error.to_string(),
                 };
                 self.failed_views.borrow_mut().note(&key, failure.clone());
-                let failed = self.failed_rendered(&key, &failure);
+                let failed = self.failed_rendered(&key, &failure, Vec::new());
                 Ok(Self::waiting_view(fragment, acc, failed))
             }
         }

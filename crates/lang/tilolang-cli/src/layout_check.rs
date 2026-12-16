@@ -3070,6 +3070,12 @@ impl AppCheck<'_> {
                 self.dir.display(),
             ));
         }
+        if let Some(why) = staged.view_failure() {
+            return Err(format!(
+                "{}: {label}: view failed: {why}",
+                self.dir.display()
+            ));
+        }
         let broken = staged.broken_components();
         if !broken.is_empty() {
             return Err(format!(
