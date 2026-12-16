@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use tilo_action_services::session_actions::INVITE_RESOURCE;
 use tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
+use tilo_lock::MutexRecover as _;
 use tilo_service::{Service, Started, decode, offer, reading};
 use tilo_session_core::desktop::host::chrome::ChromeIntent;
 use tilo_session_core::desktop::host::contract::DesktopAsk;
@@ -24,7 +25,7 @@ use tilo_session_client::followed_reading::FollowedReading as Followed;
 /// What the device's lists are made from ([`DeviceLists::lists_key`]), one entry per resource: the
 /// windows, the tray, the agents and the styles. An entry that moved is a reading that moved.
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct ListsKey([(u64, u64, u64, bool); 10]);
+pub(crate) struct ListsKey([(u64, u64, u64, bool); 11]);
 
 /// The shell's windows, every workspace's: what the switcher, the dock and the launcher list.
 pub(crate) const WINDOWS_RESOURCE: &str = "session:windows";
@@ -543,6 +544,33 @@ impl Surfaces {
     }
 }
 
+/// The two results shown by the invite resource. They arrive after the
+/// initiating press, sometimes after the confirmation sheet has closed.
+#[derive(Default)]
+struct Issued {
+    revision: u64,
+    ticket: String,
+    link: String,
+}
+
+impl Issued {
+    fn device_ticket(&mut self, answer: &Value) -> Result<(), String> {
+        let code = answer
+            .get("ticket")
+            .and_then(Value::as_str)
+            .filter(|code| !code.is_empty())
+            .ok_or("This computer did not return a device code")?;
+        code.clone_into(&mut self.ticket);
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    fn invitation(&mut self, link: &str) {
+        link.clone_into(&mut self.link);
+        self.revision = self.revision.wrapping_add(1);
+    }
+}
+
 /// The shell as the session reads it. See the module docs.
 pub(crate) struct DeviceLists {
     /// The pictures the workspaces show, as the person chose them.
@@ -583,12 +611,7 @@ pub(crate) struct DeviceLists {
     /// that reading: the styles reading publishes it, so the shell draws the person's style
     /// without reading the record its own screen is drawn from.
     pub(crate) chosen_style: Rc<std::cell::RefCell<(u64, String)>>,
-    /// The ticket this device last printed for a new device of the person's, as the daemon issued
-    /// it: what Settings' devices page shows and copies. Empty until one is asked for here.
-    pub(crate) pair_ticket: Arc<Mutex<String>>,
-    /// The link the last invitation made here carries, as its answer gave it: what the invite
-    /// reading shows and a page hands to whoever is being invited. Empty until one is made.
-    pub(crate) invite_link: Arc<Mutex<String>>,
+    issued: Arc<Mutex<Issued>>,
     /// The workspaces' folders on this computer, as the device's daemon last said each stands.
     pub(crate) folders: Followed<tilo_workspace_service::files::FolderList>,
     /// The apps this device lists, whose generation says which welcome cards stand here.
@@ -624,10 +647,6 @@ pub(crate) struct Shared {
     /// a failed read of the record never drops.
     pub(crate) chosen_style: Rc<std::cell::RefCell<(u64, String)>>,
     pub(crate) lists: crate::lists::Lists,
-    /// The ticket the session last asked the device's daemon for, which its invite reading shows.
-    pub(crate) pair_ticket: Arc<Mutex<String>>,
-    /// The link the last invitation made here carries, which its invite reading shows.
-    pub(crate) invite_link: Arc<Mutex<String>>,
     /// The pictures the workspaces show, as the person chose them: what the shell's wallpaper is.
     pub(crate) wallpapers: std::sync::Arc<crate::wallpapers::Wallpapers>,
     /// The content a chosen file's address names, kept on the device's one shelf.
@@ -641,6 +660,7 @@ pub(crate) struct Shared {
 /// shell, each a view of the same agent sessions, surfaces, records and styles.
 pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
     let failed_styles = Rc::new(std::cell::RefCell::new(crate::styles::Failed::default()));
+    let issued = Arc::new(Mutex::new(Issued::default()));
     let chosen_mounts = shared.chosen.clone().and_then(chosen_mounts);
     move || DeviceLists {
         agent_sessions: std::sync::Arc::clone(&shared.agent_sessions),
@@ -655,8 +675,7 @@ pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
         shell_styles: Rc::clone(&shared.shell_styles),
         failed_styles: Rc::clone(&failed_styles),
         chosen_style: Rc::clone(&shared.chosen_style),
-        pair_ticket: Arc::clone(&shared.pair_ticket),
-        invite_link: Arc::clone(&shared.invite_link),
+        issued: Arc::clone(&issued),
         folders: shared.folders.clone(),
         lists_source: shared.lists.clone(),
         wallpapers: std::sync::Arc::clone(&shared.wallpapers),
@@ -786,6 +805,7 @@ impl DeviceLists {
                 0,
                 false,
             ),
+            (self.issued.lock_recover().revision, 0, 0, false),
             (self.handle.search_revision(), 0, 0, false),
             (self.lists_source.snapshot().0, 0, 0, false),
             {
@@ -867,24 +887,19 @@ impl DeviceLists {
             })),
             NOTICE_RESOURCE => Some(reading(&self.said())),
             crate::live_list::RESOURCE => Some(reading(&self.live.read())),
-            INVITE_RESOURCE => Some(reading(&Invite {
-                workspace: self.handle.read(|tree| {
+            INVITE_RESOURCE => {
+                let workspace = self.handle.read(|tree| {
                     tree.active_workspace()
                         .map(|workspace| workspace.id().to_string())
                         .unwrap_or_default()
-                }),
-                ticket: self
-                    .pair_ticket
-                    .lock()
-                    .map(|ticket| ticket.clone())
-                    .unwrap_or_default(),
-                link: self
-                    .invite_link
-                    .lock()
-                    .map(|link| link.clone())
-                    .unwrap_or_default(),
-            })),
-
+                });
+                let issued = self.issued.lock_recover();
+                Some(reading(&Invite {
+                    workspace,
+                    ticket: issued.ticket.clone(),
+                    link: issued.link.clone(),
+                }))
+            }
             _ => None,
         }
     }
@@ -1194,7 +1209,7 @@ impl DeviceLists {
             )
             .ok_or_else(no_holder)?;
         let role = role.key();
-        let kept = std::sync::Arc::clone(&self.invite_link);
+        let kept = std::sync::Arc::clone(&self.issued);
         Ok(answered_by_service(asked, move |issued| {
             let signed = issued
                 .get("invitation")
@@ -1211,9 +1226,7 @@ impl DeviceLists {
                     || tilo_workspace_join::native_invitation_link(&signed),
                     str::to_owned,
                 );
-            if let Ok(mut held) = kept.lock() {
-                held.clone_from(&link);
-            }
+            kept.lock_recover().invitation(&link);
             Ok(serde_json::json!({
                 "invite": issued.get("invite"),
                 "link": link,
@@ -1264,23 +1277,12 @@ impl DeviceLists {
     /// daemon issues it, and keep it for the invite reading Settings' devices page shows: the
     /// page copies it, and a machine of theirs without anyone at it takes it as `tilo.ticket`.
     fn issue_device_ticket(&self) -> Result<Started, ApiError> {
-        let view = std::sync::Arc::clone(self.view()?);
-        let kept = std::sync::Arc::clone(&self.pair_ticket);
-        Ok(Started::Later(crate::landing::off_loop(async move {
-            let value = view.ask_device_ticket().await.map_err(ApiError::Failed)?;
-            let ticket = value
-                .get("ticket")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            if let Ok(mut held) = kept.lock() {
-                *held = ticket;
-            }
-            Ok(tilo_actions::ActionOutput {
-                value: Some(value),
-                resources: Vec::new(),
-            })
-        })))
+        let asked = self.view()?.ask_device_ticket();
+        let kept = Arc::clone(&self.issued);
+        Ok(answered_by_service(asked, move |answer| {
+            kept.lock_recover().device_ticket(&answer)?;
+            Ok(answer)
+        }))
     }
 }
 
