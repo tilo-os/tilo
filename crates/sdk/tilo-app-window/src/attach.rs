@@ -81,6 +81,18 @@ pub fn hoist_in(node: &mut UiNode) {
 /// draws nothing) held it: a view's condition around its menu is no second place, so the layout the
 /// view gave the menu to takes it, and the window stands it around that layout.
 pub fn raise_menus(node: &mut UiNode) {
+    // NavShell.menu takes a ContextMenu directly. Give it the same layout
+    // owner as a secondary-click menu, so the header can read its live
+    // rows from ContextMenuArea and the reconciler can update them.
+    if node.kind == "ui.NavShell" && let Some(part) = node.children.iter_mut().find(|part| {
+        part.kind == PART
+            && matches!(part.props.get("name"), Some(crate::Value::Text(name)) if name == "menu")
+    }) && menu_of(part).is_some()
+    {
+        let mut owner = UiNode::empty("stack", &format!("{}#menu-area", part.key));
+        owner.children = std::mem::take(&mut part.children);
+        part.children.push(owner);
+    }
     for child in &mut node.children {
         raise_menus(child);
     }

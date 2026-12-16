@@ -6305,6 +6305,45 @@ fn a_page_buttons_press_goes_at_once_before_any_actions() {
     );
 }
 
+/// Chat and Mail declare the document commands directly in the window's menu slot.
+#[test]
+fn a_window_menu_runs_the_apps_own_commands() {
+    let mut rename = UiNode::empty("ui.MenuItem", "rename");
+    rename
+        .props
+        .insert("label".to_owned(), Value::text("Rename channel"));
+    rename
+        .events
+        .insert("choose".to_owned(), wire::Event::default());
+    let mut menu = UiNode::empty("ui.ContextMenu", "commands");
+    menu.children.push(rename);
+    let shell = shell_node(
+        "channel",
+        &[("title", Value::text("Studio"))],
+        vec![
+            ("menu", vec![menu]),
+            ("content", vec![UiNode::empty("stack", "messages")]),
+        ],
+    );
+    let (mut app, mut harness) = drawn(&[ToUi::Open {
+        level: Level::Root,
+        target: doc(),
+        tree: shell,
+        front: None,
+        capture_protected: false,
+    }]);
+    assert!(drawn_window(&mut harness).broken_components().is_empty());
+    press_named(&mut app, &mut harness, "More actions");
+    harness.relayout();
+    let messages = press_named(&mut app, &mut harness, "Rename channel");
+    assert!(
+        messages.iter().any(|message| matches!(message,
+            ToApp::Fire { key, event, .. } if key == "rename" && event == "choose"
+        )),
+        "{messages:?}"
+    );
+}
+
 /// A component that holds its own content (a card, a section) is no layout: a menu standing in its
 /// view is not the card's, and the window says where a menu may stand instead of calling the
 /// component undescribed.
