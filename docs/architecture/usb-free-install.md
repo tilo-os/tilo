@@ -200,6 +200,11 @@ versions, run `tilo device add` on the signed-in device to get the code.
 Keep that device online until pairing finishes. If setup stops after saving
 the login, restart Tilo and check the identity before requesting another code.
 
+If you paired a Tilo OS computer over SSH before its first sign-in and saw
+**Device added**, sign in at that computer's welcome screen. The command
+registered the device. Your desktop opens the workspace. Check a recent
+note or file there before retiring the old computer.
+
 For a **new identity on a headless host**, `tilo login --new-identity --ticket device`
 issues the first ticket while creating the identity. Keep its output out of
 build logs. Later requests from command-line programs need approval on a

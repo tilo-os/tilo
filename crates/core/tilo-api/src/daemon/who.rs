@@ -171,7 +171,8 @@ pub fn found(founding: &super::Founding) -> Result<Who, String> {
 /// Log this computer in with `ticket` through its daemon (`devices#logIn`), for `agent`, listed
 /// as `label`: the daemon spends the ticket, files the certificate the person's root signs, and
 /// its person's part starts again as the device it became. Who this account is to the daemon
-/// afterwards.
+/// afterwards. A system daemon can confirm enrolment to a signed-out caller
+/// without disclosing a home. The person enters it at desktop sign-in.
 ///
 /// # Errors
 /// No daemon answers, or the login did not work, saying why.
@@ -195,7 +196,8 @@ fn logging_in(args: Value) -> Result<Who, String> {
     let before = who()?.home;
     // The call is the person's to answer on another of their devices: the daemon reports the
     // stage it is in, and answers what it made once they have.
-    super::this_computer()?.act_followed(LOG_IN, args)?;
+    let receipt = super::this_computer()?.act_followed(LOG_IN, args)?;
+    let sign_in_required = receipt.get("sign_in_required") == Some(&Value::Bool(true));
     // The person's part starts again as the device the login made: answered once it serves it,
     // which is another than before, or the same once it was seen to start again.
     let restarted = std::time::Instant::now();
@@ -204,6 +206,11 @@ fn logging_in(args: Value) -> Result<Who, String> {
         // While the person's part starts again the endpoint may take longer than a question
         // waits to answer: that is the restart under way, asked about again until it is late.
         let asked = who();
+        // Only the daemon can say this caller must sign in. A missing home
+        // alone also occurs during startup and isn't evidence of success.
+        if sign_in_required && asked.as_ref().is_ok_and(|now| now.claimed) {
+            return asked;
+        }
         match asked.as_ref().map(|now| &now.home) {
             Ok(Some(home)) if stopped || Some(home) != before.as_ref() => return asked,
             Ok(Some(_)) | Err(_) => {}

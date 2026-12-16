@@ -350,11 +350,11 @@ pub fn login(ticket: &str, agent: Option<&str>, named: Option<&str>) -> Result<E
     // its person's part starts again as the device the ticket made of it.
     let who = tilo_api::daemon::who::log_in(ticket.trim(), &agent.name, &said)
         .map_err(anyhow::Error::msg)?;
-    let became = who
-        .home
-        .as_ref()
-        .map(tilo_api::daemon::enter::logged_in)
-        .ok_or_else(|| anyhow!(LOGIN_ENDED))?;
+    let Some(home) = who.home.as_ref() else {
+        println!("Device added. Sign in on this computer to open your workspace.");
+        return Ok(ExitCode::SUCCESS);
+    };
+    let became = tilo_api::daemon::enter::logged_in(home);
     let label = became
         .get("label")
         .and_then(Value::as_str)

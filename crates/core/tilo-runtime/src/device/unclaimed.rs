@@ -1426,7 +1426,6 @@ impl DeviceOnly {
                 .seats
                 .adopted_login(seated.seat.uid, device.cert.user_public_key);
         }
-        let said = logged_in(&device);
         *self.0.entered.lock_recover() = Some(device.clone());
         // The person's services, when they run, take the login in now: the part enters through
         // the server this login names, and takes the workspace it entered in, by the same path a
@@ -1441,7 +1440,14 @@ impl DeviceOnly {
                     anyhow::anyhow!("this computer is one of your devices now, but {why}")
                 })?;
         }
-        Ok(said)
+        // A plain process (such as SSH before desktop sign-in) can enrol
+        // the machine, but its seat cannot read the person's workspace.
+        if self.1.as_ref().is_some_and(|caller| {
+            caller.seats.system() && matches!(caller.seat.admitted, Admitted::Stranger)
+        }) {
+            return Ok(serde_json::json!({"sign_in_required": true}));
+        }
+        Ok(logged_in(&device))
     }
 }
 

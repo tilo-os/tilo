@@ -2946,6 +2946,14 @@ fn a_computer_a_ticket_joined_tells_root_where_it_enters() {
         Value::Null,
         "an account made this computer's person: {answer}"
     );
+
+    // The account that spent a ticket can check enrolment from an SSH
+    // process. Only its linked desktop may read where the person enters.
+    admission.adopted(ada, person).unwrap();
+    let plain = who(ada);
+    assert_eq!(plain["claimed"], true);
+    assert_eq!(plain["person"], Value::Null);
+    assert_eq!(plain["home"], Value::Null);
     running.stop().unwrap();
 }
 
