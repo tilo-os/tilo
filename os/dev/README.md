@@ -246,8 +246,17 @@ runs the graphical installer (`installer/`, binary `tilo-installer`) under `cage
 and **self-installs the booted image** onto a target disk — offline, no network
 pull.
 
-Choose the smallest check that exercises the change. Replace `aarch64` with
-`x86_64` for an Intel or AMD guest. Each check runs on a native KVM worker.
+For a desktop issue, start with a headless session. It reuses the session
+build and skips disk assembly and installation.
+
+- `t test app-walk/apps/browser --test open --test local-page` types the app
+  name into system search, opens Browser, answers the permission prompt
+  and checks the contents of a locally served page.
+- `t test app-walk/apps/terminal` checks keyboard input and shell output.
+
+For installation and boot, choose the smallest check that exercises the
+change. Replace `aarch64` with `x86_64` for an Intel or AMD guest. Each
+check runs on a native KVM worker.
 
 | What changed | Command | What runs |
 | --- | --- | --- |

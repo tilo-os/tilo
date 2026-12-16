@@ -2813,7 +2813,7 @@ class Walk:
         return found
 
     def launch(self, wait: bool = True, deadline: float = 120.0,
-               answer: str | None = None) -> dict:
+               answer: str | None = None, search: str | None = None) -> dict:
         """Open the app through the desktop's own launcher. Without `wait`, the
         walk goes on the moment the launcher takes it: what a person presses
         before the app is ready. `answer` is the control a question before the
@@ -2824,14 +2824,23 @@ class Walk:
         (`window_ms`) and the app's own process and window (`up_ms`)."""
         self.asking()
         began = time.monotonic()
-        answered = self.session.open(self.v["id"])
-        # An ask the system refuses is the step's finding, said in the words it refused with:
-        # waiting on a window for a launch that never started hides the reason a person reads.
-        if isinstance(answered, dict) and ("Failed" in answered or "Refused" in answered):
-            raise Failed(
-                f"opening {self.v['id']} answered {json.dumps(answered)[:800]}")
+        if search:
+            self.session.chord("Super", "Space")
+            self.session.type(search)
+            results = self.session.wait_search_rows(search, [search], min(deadline, 10))
+            first = results["rows"][0]["title"]
+            if first != search:
+                raise Failed(f"search for {search!r} selected {first!r}")
+            self.session.key("Enter")
+            took = {"search": search}
+        else:
+            answered = self.session.open(self.v["id"])
+            if isinstance(answered, dict) and ("Failed" in answered or "Refused" in answered):
+                raise Failed(
+                    f"opening {self.v['id']} answered {json.dumps(answered)[:800]}")
+            took = dict(self.session.opened_took)
         asked = round((time.monotonic() - began) * 1000)
-        took = {**self.session.opened_took, "asked_ms": asked}
+        took["asked_ms"] = asked
         if answer is not None:
             selector = {"prefix": answer}
             # The question is the shell app's own sheet, and its answer is the person's click
@@ -3054,12 +3063,13 @@ class Walk:
     def op_launch(self, value) -> dict:
         """Open the app, waiting for its window unless the value says not to, and
         answering the question the app asks before its process starts when the
-        value names the answer (`{"answer": "Allow"}`)."""
-        wait = value if isinstance(value, bool) else value.get("wait", True)
-        answer = value.get("answer") if isinstance(value, dict) else None
+        value names the answer (`{"answer": "Allow"}`). With `search`, type the
+        app name into system search and press Enter on its first result."""
+        options = value if isinstance(value, dict) else {"wait": value}
+        wait = options.get("wait", True)
         began = time.monotonic()
-        took = self.launch(wait=wait, deadline=float(value.get("deadline", 120))
-                           if isinstance(value, dict) else 120.0, answer=answer)
+        took = self.launch(wait=wait, deadline=float(options.get("deadline", 120)),
+                           answer=options.get("answer"), search=options.get("search"))
         waited = None
         if wait:
             waited = round((time.monotonic() - began) * 1000)

@@ -10,13 +10,14 @@
   "steps": [
     {
       "id": "open",
-      "said": "Open Browser on its first page, letting it use the internet when it asks",
+      "said": "Find Browser with Super+Space, open it and allow network access",
       "ops": [
         {
           "theme": false
         },
         {
           "launch": {
+            "search": "Browser",
             "answer": "Allow"
           }
         },
