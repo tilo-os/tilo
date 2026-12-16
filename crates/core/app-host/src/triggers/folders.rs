@@ -28,8 +28,6 @@ use std::collections::BTreeSet;
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 use std::path::Path;
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-use std::sync::Arc;
-#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 use tilo_server_protocol::WorkspaceId;
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 use tilo_workspace_service::files::access::FilesView;
@@ -174,9 +172,10 @@ pub struct FolderWatch {
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
     looks: BTreeMap<WatchedFolder, Look>,
     /// What each saver sees of each workspace's files, by workspace and saver, with the
-    /// announcement of a policy change it was read after.
+    /// announcement of a policy change it was read after. A view follows the nodes it shares
+    /// itself, as the tree is read ([`FilesView::follow`]).
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-    views: BTreeMap<(String, String), (u64, Arc<FilesView>)>,
+    views: BTreeMap<(String, String), (u64, FilesView)>,
     /// Where each workspace's tree watch tells which of its folders moved, and where it is read.
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
     moved: Option<(
@@ -336,19 +335,19 @@ impl FolderWatch {
         workspaces: &Workspaces,
         workspace: &str,
         saver: &str,
-    ) -> Result<Arc<FilesView>, String> {
+    ) -> Result<&mut FilesView, String> {
         let epoch = tilo_identity::policy_change::epoch();
         let key = (workspace.to_owned(), saver.to_owned());
-        if let Some((at, view)) = self.views.get(&key)
-            && *at == epoch
-        {
-            return Ok(Arc::clone(view));
+        if self.views.get(&key).is_none_or(|(at, _)| *at != epoch) {
+            let id = WorkspaceId::parse(workspace)
+                .ok_or_else(|| format!("{workspace:?} is no workspace's id"))?;
+            let view = workspaces.files_view(id, saver).await?;
+            self.views.insert(key.clone(), (epoch, view));
         }
-        let id = WorkspaceId::parse(workspace)
-            .ok_or_else(|| format!("{workspace:?} is no workspace's id"))?;
-        let view = Arc::new(workspaces.files_view(id, saver).await?);
-        self.views.insert(key, (epoch, Arc::clone(&view)));
-        Ok(view)
+        self.views
+            .get_mut(&key)
+            .map(|(_, view)| view)
+            .ok_or_else(|| format!("no view of {workspace} for {saver}"))
     }
 
     /// What `at`, folders below `folder` by their paths below it, hold now as `folder`'s saver
@@ -360,13 +359,13 @@ impl FolderWatch {
         folder: &WatchedFolder,
         at: &[String],
     ) -> Result<BTreeMap<String, BTreeMap<String, Shape>>, String> {
-        let view = self
-            .view(workspaces, &folder.workspace, &folder.saver)
-            .await?;
         let id = WorkspaceId::parse(&folder.workspace)
             .ok_or_else(|| format!("{:?} is no workspace's id", folder.workspace))?;
         let paths: Vec<String> = at.iter().map(|at| joined(&folder.folder, at)).collect();
-        let mut listed = workspaces.puts().entries_in(id, &paths, &view).await?;
+        let view = self
+            .view(workspaces, &folder.workspace, &folder.saver)
+            .await?;
+        let mut listed = workspaces.puts().entries_in(id, &paths, view).await?;
         let mut held = BTreeMap::new();
         for (below, path) in at.iter().zip(&paths) {
             let Some(entries) = listed.remove(path) else {

@@ -937,20 +937,118 @@ fn parties(policy: &WorkspacePolicy) -> Vec<(tilo_action_policy::Grantee, Party<
 /// from the access list the mounts enforce ([`list`]) by the rule they apply
 /// ([`tilo_fs::acl::WorkspaceAcl::visible`]), at the place this device lays the workspace out
 /// at. What is outside the view is absent, as it is on a mount.
+///
+/// A share is given at a node, and the list names the path it stands at: the view keeps where
+/// each shared node stood, and is read again from the tree once one stands elsewhere
+/// ([`FilesView::follow`]), so another file taking a shared one's old name is never shown.
 #[derive(Clone, Debug)]
 pub struct FilesView {
     acl: tilo_fs::acl::WorkspaceAcl,
     person: [u8; 32],
     layout: tilo_fs::fs::layout::Layout,
+    /// The workspace the view is read from: its policy and the grants its apps hold.
+    workspace: tilo_desktop_model::Workspace,
+    /// The person, as the workspace's policy names them.
+    member: String,
+    /// Each node a grant shares, with the path it stood at when the view was read (`None`: it
+    /// was in no place of the tree).
+    shared: Vec<(String, Option<String>)>,
 }
 
 impl FilesView {
+    /// What `member`, whose key is `person`, sees of `workspace`, its tree's nodes being `items`
+    /// ([`items_of`]).
+    fn read(
+        workspace: tilo_desktop_model::Workspace,
+        member: String,
+        person: [u8; 32],
+        layout: tilo_fs::fs::layout::Layout,
+        items: &[(String, String, bool)],
+    ) -> Self {
+        let id = workspace.id().to_string();
+        let shared = workspace
+            .policy
+            .grants
+            .iter()
+            .filter(|grant| grant.answer == Answer::Allow)
+            .filter_map(|grant| fs_protocol::file_action::node_of_scope(&grant.node))
+            .map(|node| {
+                let path = items
+                    .iter()
+                    .find(|(id, ..)| id == node)
+                    .map(|(_, path, _)| path.clone());
+                (node.to_owned(), path)
+            })
+            .collect();
+        let trees = BTreeMap::from([(id, items.to_vec())]);
+        let listed = list([&workspace], &member, None, &trees);
+        Self {
+            acl: tilo_fs::acl::WorkspaceAcl::from_capabilities(
+                person,
+                &listed.authority.capabilities,
+                &[],
+                None,
+            ),
+            person,
+            layout,
+            workspace,
+            member,
+            shared,
+        }
+    }
+
     /// Whether the view holds `path`, a path of the workspace's tree with no leading slash.
     #[must_use]
     pub fn shows(&self, path: &str) -> bool {
         self.acl
             .visible(&self.person, &self.layout.device_path(&format!("/{path}")))
     }
+
+    /// This view as `tree` stands now: itself while every shared node stands where it did, and
+    /// read again from `tree` once one was renamed, moved or taken away.
+    #[must_use]
+    pub fn follow(&self, tree: &tilo_fs::namespace::Namespace) -> Option<Self> {
+        let stands = self
+            .shared
+            .iter()
+            .all(|(node, was)| item_path(tree, node).as_ref() == was.as_ref());
+        (!stands).then(|| {
+            Self::read(
+                self.workspace.clone(),
+                self.member.clone(),
+                self.person,
+                self.layout.clone(),
+                &items_of(tree),
+            )
+        })
+    }
+}
+
+/// Where `node` stands in `tree` now, with no leading slash: `None` when it is in no place.
+fn item_path(tree: &tilo_fs::namespace::Namespace, node: &str) -> Option<String> {
+    tree.entry_for_node(node)?;
+    tree.path_for_id(node)
+        .map(|path| path.trim_start_matches('/').to_owned())
+}
+
+/// Every node of `tree` as `(id, path, folder)`, the node a share of it is given at with the path
+/// it stands at now, so a grant on the node reaches its place in the mount.
+fn items_of(tree: &tilo_fs::namespace::Namespace) -> Vec<(String, String, bool)> {
+    let mut items = Vec::new();
+    for node in tree.live_node_ids() {
+        let Some(entry) = tree.entry_for_node(&node) else {
+            continue;
+        };
+        let Some(path) = tree.path_for_id(&node) else {
+            continue;
+        };
+        items.push((
+            node,
+            path.trim_start_matches('/').to_owned(),
+            entry.kind == tilo_fs::namespace::NodeKind::Dir,
+        ));
+    }
+    items
 }
 
 /// The path within `workspace`'s tree, with no leading slash, of `path` as the workspace files
@@ -1046,20 +1144,16 @@ impl crate::workspaces::Workspaces {
         let mut held = tilo_desktop_model::Workspace::new(parsed, "");
         held.policy = policy;
         held.sandbox = self.sandbox_of(&id).await;
-        let trees = BTreeMap::from([(id.clone(), self.tree_items(workspace))]);
-        let listed = list([&held], person, None, &trees);
         let layout = tilo_fs::fs::layout::Layout::default();
         layout.serve(&id)?;
-        Ok(FilesView {
-            acl: tilo_fs::acl::WorkspaceAcl::from_capabilities(
-                key,
-                &listed.authority.capabilities,
-                &[],
-                None,
-            ),
-            person: key,
+        let items = self.tree_items(workspace).await.unwrap_or_default();
+        Ok(FilesView::read(
+            held,
+            person.to_owned(),
+            key,
             layout,
-        })
+            &items,
+        ))
     }
 
     /// Every node of `workspace`'s tree as `(id, path, folder)`, the node a share of it is given
@@ -1080,19 +1174,7 @@ impl crate::workspaces::Workspaces {
         let read = part.spawn_pinned(move || async move {
             let mut items = Vec::new();
             let mut read_tree = |tree: &mut tilo_fs::namespace::Namespace| {
-                for node in tree.live_node_ids() {
-                    let Some(entry) = tree.entry_for_node(&node) else {
-                        continue;
-                    };
-                    let Some(path) = tree.path_for_id(&node) else {
-                        continue;
-                    };
-                    items.push((
-                        node,
-                        path.trim_start_matches('/').to_owned(),
-                        entry.kind == tilo_fs::namespace::NodeKind::Dir,
-                    ));
-                }
+                items = items_of(tree);
                 Ok(serde_json::Value::Null)
             };
             let read = tokio::select! {

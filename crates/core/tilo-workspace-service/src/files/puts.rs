@@ -188,21 +188,30 @@ impl Puts {
     /// the tree now is absent from the answer. Only the folders named are read, so what a look
     /// costs follows the folders that changed and not the size of the tree.
     ///
+    /// `view` is read again first when a node it shares stands elsewhere in the tree now
+    /// ([`super::access::FilesView::follow`]), and kept so.
+    ///
     /// # Errors
     /// A path that leaves the workspace, or this device does not hold the workspace.
     pub async fn entries_in(
         &self,
         workspace: WorkspaceId,
         folders: &[String],
-        view: &super::access::FilesView,
+        view: &mut super::access::FilesView,
     ) -> Result<BTreeMap<String, Vec<FolderEntry>>, String> {
         let folders = folders
             .iter()
             .map(|folder| super::paths::path_of(folder))
             .collect::<Result<Vec<_>, _>>()?;
         let mut listed = BTreeMap::new();
+        let mut followed: Option<super::access::FilesView> = None;
+        let given = &*view;
         self.read(workspace, &mut |tree| {
             listed.clear();
+            if let Some(again) = followed.as_ref().unwrap_or(given).follow(tree) {
+                followed = Some(again);
+            }
+            let view = followed.as_ref().unwrap_or(given);
             for folder in &folders {
                 let Some(children) = tree
                     .resolve_path_ino(folder)
@@ -253,6 +262,9 @@ impl Puts {
             Ok(serde_json::Value::Null)
         })
         .await?;
+        if let Some(followed) = followed {
+            *view = followed;
+        }
         Ok(listed)
     }
 
