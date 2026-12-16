@@ -46,6 +46,11 @@ impl Scrollable {
             }
             return CursorMoveOutcome::DragConsumed;
         }
+        self.update_bar_hover(cur);
+        CursorMoveOutcome::Forward
+    }
+
+    pub(super) fn update_bar_hover(&mut self, cur: Point) {
         let mut changed = false;
         if let Some(track) = self.vertical_track() {
             changed |= self.vbar.update_hover(track, self.v_metrics(), cur);
@@ -57,7 +62,11 @@ impl Scrollable {
         } else {
             changed |= self.hbar.set_hover(false);
         }
-        let near = self.cursor_near_bar(cur);
+        let near = [
+            self.vertical_hover_zone().is_some_and(|z| z.contains(cur)),
+            self.horizontal_hover_zone()
+                .is_some_and(|z| z.contains(cur)),
+        ];
         if near != self.pointer_near_bar {
             self.pointer_near_bar = near;
             self.wake();
@@ -66,7 +75,6 @@ impl Scrollable {
         if changed {
             self.bar_dirty = true;
         }
-        CursorMoveOutcome::Forward
     }
 
     /// Thumb press begins a drag; track press pages toward the click and, if it actually moved,

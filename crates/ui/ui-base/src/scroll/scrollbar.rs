@@ -139,6 +139,76 @@ pub struct TrackMark {
     pub tone: crate::widget::Tone,
 }
 
+/// Cross-axis motion belongs to the painted face alone. Even a press
+/// during the first frame of the reveal can grab the entire thumb.
+#[derive(Debug, Default)]
+pub struct ThumbReveal {
+    motion: std::cell::RefCell<Option<Box<crate::motion::MotionValue<f64>>>>,
+    moving: std::cell::Cell<bool>,
+}
+
+impl ThumbReveal {
+    pub fn clear(&self) {
+        if let Some(mut motion) = self.motion.take() {
+            motion.snap(0.0);
+        }
+        self.moving.set(false);
+    }
+
+    #[must_use]
+    pub fn needs_frame(&self) -> bool {
+        self.moving.get()
+    }
+
+    /// Sample once per paint, sharing the amount with the track tint.
+    #[must_use]
+    pub fn progress(&self, theme: &Theme, near: bool) -> f64 {
+        use crate::motion::{ControlChange, MotionValue, frame_now};
+        let target = reveal_target(theme, near);
+        if theme.motion().reduced()
+            || theme.colors_are_forced()
+            || theme.tokens.colors.palette.high_contrast
+        {
+            self.clear();
+            return target;
+        }
+        let mut slot = self.motion.borrow_mut();
+        if slot.is_none() && target == 0.0 {
+            return 0.0;
+        }
+        let motion = slot.get_or_insert_with(|| Box::new(MotionValue::new(0.0)));
+        let now = frame_now();
+        motion.set(target, ControlChange::magnify(theme.motion()), now);
+        self.moving.set(motion.is_moving(now));
+        motion.get(now).clamp(0.0, 1.0)
+    }
+}
+
+fn reveal_target(theme: &Theme, near: bool) -> f64 {
+    if near || theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// Keep the centre and both ends fixed, even on a very short track.
+#[must_use]
+pub fn thumb_face(thumb: Rect, vertical: bool, progress: f64) -> Rect {
+    let width = if vertical {
+        thumb.width()
+    } else {
+        thumb.height()
+    };
+    let rest = (width * 0.5).clamp(3.0, 4.0).min(width);
+    let inset = (width - rest) * 0.5 * (1.0 - progress);
+    if vertical {
+        thumb.inflate(-inset, 0.0)
+    } else {
+        thumb.inflate(0.0, -inset)
+    }
+}
+
 /// Paint a scrollbar thumb in `thumb`, pill-shaped, for a host that draws
 /// its own scrolled surface and places the thumb itself.
 pub fn paint_thumb(
@@ -349,7 +419,7 @@ impl Scrollbar {
     }
 
     /// Paint the shared quiet thumb for hosts with a custom content viewport.
-    /// Geometry is identical to pointer hit-testing and follows the host's metrics.
+    /// The full thumb stays interactive while the resting face is slim.
     pub fn draw(
         &self,
         scene: &mut vello::Scene,
@@ -362,15 +432,9 @@ impl Scrollbar {
         let Some(thumb) = self.thumb_rect(track, metrics) else {
             return;
         };
+        let thumb = thumb_face(thumb, self.vertical, reveal_target(theme, self.is_active()));
         let radius = thumb.width().min(thumb.height()) / 2.0;
-        let color = thumb_color(theme, self.is_active() || focused);
-        scene.fill(
-            vello::peniko::Fill::NonZero,
-            transform,
-            color,
-            None,
-            &vello::kurbo::RoundedRect::from_rect(thumb, radius),
-        );
+        paint_thumb(scene, transform, thumb, theme, self.is_active() || focused);
         if focused {
             scene.stroke(
                 &vello::kurbo::Stroke::new(2.0),
@@ -584,6 +648,21 @@ mod tests {
                 clear_of_corners(vertical, true, Some(&top_only)),
                 Rect::new(390.0, 12.0, 398.0, 298.0)
             );
+        }
+
+        phase short_and_wide_tracks_keep_both_ends_and_their_grab_centre;
+        {
+            let reveal = ThumbReveal::default();
+            let theme = Theme::light().with_reduce_motion(true);
+            for (thumb, vertical, rest) in [
+                (Rect::new(0., 0., 8., 70.), true, Rect::new(2., 0., 6., 70.)),
+                (Rect::new(0., 0., 5., 12.), false, Rect::new(0., 4., 5., 8.)),
+            ] {
+                assert_eq!(thumb_face(thumb, vertical, reveal.progress(&theme, false)), rest);
+                assert_eq!(thumb_face(thumb, vertical, reveal.progress(&theme, true)), thumb);
+                assert_eq!(thumb_face(thumb, vertical, reveal.progress(&Theme::high_contrast(), false)), thumb);
+                assert!(!reveal.needs_frame());
+            }
         }
 
         phase the_thumb_clears_the_non_text_floor_on_every_material;

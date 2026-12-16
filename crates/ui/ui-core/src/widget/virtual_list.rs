@@ -404,6 +404,8 @@ pub struct VirtualRows {
     feel: tilo_ui_base::motion::Feel,
     reduce_motion: bool,
     vbar: Scrollbar,
+    bar_reveal: tilo_ui_base::scroll::scrollbar::ThumbReveal,
+    bar_dirty: bool,
     overlay_bar: Option<crate::widget::OverlayScrollbar>,
     gutter: f64,
     corners: tilo_ui_base::scroll::scrollbar::SurfaceCorners,
@@ -634,6 +636,8 @@ impl VirtualRows {
             feel: tilo_ui_base::motion::Feel::Standard,
             reduce_motion: false,
             vbar: Scrollbar::vertical(),
+            bar_reveal: Default::default(),
+            bar_dirty: false,
             overlay_bar: None,
             gutter: f64::from(tilo_ui_base::tokens::Metrics::BASE.scrollbar_gutter),
             corners: tilo_ui_base::scroll::scrollbar::SurfaceCorners::default(),
@@ -1941,6 +1945,30 @@ impl VirtualRows {
         self.viewport.offset().to_bits() != before.to_bits()
     }
 
+    fn bar_near(&self) -> bool {
+        self.vbar.is_active()
+            || self.last_cursor.is_some_and(|point| {
+                self.scrollbar_track()
+                    .is_some_and(|track| track.inflate(self.gutter / 4.0, 0.0).contains(point))
+            })
+    }
+
+    fn bar_moving(&self) -> bool {
+        self.bar_reveal.needs_frame()
+            || self
+                .overlay_bar
+                .as_ref()
+                .is_some_and(crate::widget::OverlayScrollbar::needs_animation_frame)
+    }
+
+    fn update_bar_hover(&mut self) {
+        if let (Some(track), Some(point)) = (self.scrollbar_track(), self.last_cursor) {
+            self.bar_dirty |= self.vbar.update_hover(track, self.scroll_metrics(), point);
+        } else {
+            self.bar_dirty |= self.vbar.set_hover(false);
+        }
+    }
+
     fn handle_scrollbar_event(&mut self, event: &WindowEvent, scale_factor: f64) -> bool {
         if let Some(mut bar) = self.overlay_bar.take() {
             let handled = self.handle_overlay_bar_event(&mut bar, event, scale_factor);
@@ -1950,7 +1978,9 @@ impl VirtualRows {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let point = Point::new(position.x / scale_factor, position.y / scale_factor);
+                let near = self.bar_near();
                 self.last_cursor = Some(point);
+                self.bar_dirty |= near != self.bar_near();
                 if self.vbar.is_dragging() {
                     if let Some(track) = self.scrollbar_track() {
                         let metrics = self.scroll_metrics();
@@ -1960,12 +1990,16 @@ impl VirtualRows {
                     }
                     return true;
                 }
-                if let Some(track) = self.scrollbar_track() {
-                    let metrics = self.scroll_metrics();
-                    self.vbar.update_hover(track, metrics, point);
-                } else {
-                    self.vbar.set_hover(false);
+                self.update_bar_hover();
+                false
+            }
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.bar_dirty |= self.bar_near();
+                self.last_cursor = None;
+                if matches!(event, WindowEvent::Focused(false)) {
+                    self.vbar.release();
                 }
+                self.update_bar_hover();
                 false
             }
             WindowEvent::MouseInput {
@@ -1990,7 +2024,14 @@ impl VirtualRows {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
-            } => self.vbar.release(),
+            } => {
+                let released = self.vbar.release();
+                if released {
+                    self.bar_dirty = true;
+                    self.update_bar_hover();
+                }
+                released
+            }
             _ => false,
         }
     }
@@ -2012,11 +2053,15 @@ impl VirtualRows {
                     }
                     return true;
                 }
-                bar.update_pointer(self.rect, metrics, point);
+                self.bar_dirty |= bar.update_pointer(self.rect, metrics, point);
                 false
             }
-            WindowEvent::CursorLeft { .. } => {
-                bar.pointer_left();
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.last_cursor = None;
+                if matches!(event, WindowEvent::Focused(false)) {
+                    self.bar_dirty |= bar.release();
+                }
+                self.bar_dirty |= bar.pointer_left();
                 false
             }
             WindowEvent::MouseInput {
@@ -2040,7 +2085,16 @@ impl VirtualRows {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
-            } => bar.release(),
+            } => {
+                let released = bar.release();
+                if released {
+                    self.bar_dirty = true;
+                    if let Some(point) = self.last_cursor {
+                        bar.update_pointer(self.rect, metrics, point);
+                    }
+                }
+                released
+            }
             _ => false,
         }
     }
@@ -3169,9 +3223,7 @@ impl Widget for VirtualRows {
 
     fn needs_animation_frame(&self) -> bool {
         let now = tilo_ui_base::motion::frame_now();
-        self.overlay_bar
-            .as_ref()
-            .is_some_and(crate::widget::OverlayScrollbar::needs_animation_frame)
+        self.bar_moving()
             || self.scroll.momentum.is_active()
             || self
                 .scroll
@@ -3216,6 +3268,11 @@ impl Widget for VirtualRows {
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
+        if (self.bar_dirty || self.bar_moving())
+            && let Some(track) = self.scrollbar_track()
+        {
+            regions.push(track);
+        }
         let in_motion = self.shown.drawing().is_some_and(|shown| shown.in_motion);
         let shown_changed = match (self.shown.drawing(), self.shown.presented()) {
             (Some(drawing), Some(presented)) => *drawing != *presented,
@@ -3242,9 +3299,12 @@ impl Widget for VirtualRows {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.scroll
-            .momentum
-            .give_needs_frame(tilo_ui_base::motion::frame_now())
+        self.bar_dirty
+            || self.bar_moving()
+            || self
+                .scroll
+                .momentum
+                .give_needs_frame(tilo_ui_base::motion::frame_now())
             || self
                 .arrivals
                 .needs_redraw(tilo_ui_base::motion::frame_now())
@@ -3306,6 +3366,7 @@ impl Widget for VirtualRows {
     }
 
     fn mark_drawn(&mut self) {
+        self.bar_dirty = false;
         self.shown.present();
         if self.rename.is_some() {
             self.mark_rename_drawn();

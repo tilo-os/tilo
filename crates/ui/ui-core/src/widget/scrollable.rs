@@ -188,7 +188,8 @@ pub struct Scrollable {
     last_activity: Option<Instant>,
     /// Pointer inside a bar's reveal zone: pins the overlay visible and
     /// expands the track chrome.
-    pointer_near_bar: bool,
+    pointer_near_bar: [bool; 2],
+    reveals: [tilo_ui_base::scroll::scrollbar::ThumbReveal; 2],
     /// Rising-edge latch so the bar flashes into view the first frame its
     /// content overflows, then obeys the fade.
     was_overflowing: bool,
@@ -202,7 +203,7 @@ pub struct Scrollable {
     bar_visible_last_draw: Cell<bool>,
     /// Set by the frame that first omits a previously visible bar, then
     /// consumed by `mark_drawn` after its track damage is submitted.
-    terminal_fade_damage: Cell<bool>,
+    terminal_bar_damage: Cell<bool>,
     /// Theme setting sampled by the latest draw. It prevents a reduced-motion
     /// bar (which intentionally remains visible) from requesting fade ticks.
     reduce_motion_active: bool,
@@ -394,13 +395,14 @@ impl Scrollable {
             hbar: Scrollbar::horizontal(),
             overlay: true,
             last_activity: None,
-            pointer_near_bar: false,
+            pointer_near_bar: [false; 2],
+            reveals: Default::default(),
             was_overflowing: false,
             focused: false,
             hold: None,
             bar_dirty: false,
             bar_visible_last_draw: Cell::new(false),
-            terminal_fade_damage: Cell::new(false),
+            terminal_bar_damage: Cell::new(false),
             reduce_motion_active: false,
             holds_windows: false,
             kinetic: tilo_ui_base::virtual_viewport::KineticSampler::new(),
@@ -2217,6 +2219,19 @@ impl Widget for Scrollable {
     )]
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         match event {
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.cursor_initialized = false;
+                let mut changed = self.vbar.set_hover(false)
+                    | self.hbar.set_hover(false)
+                    | std::mem::take(&mut self.pointer_near_bar).contains(&true);
+                if matches!(event, WindowEvent::Focused(false)) {
+                    changed |=
+                        self.vbar.release() | self.hbar.release() | self.hold.take().is_some();
+                }
+                if changed {
+                    self.wake();
+                }
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 match self.on_cursor_moved(*position, ctx.scale_factor) {
                     CursorMoveOutcome::DragConsumed => {
@@ -2250,6 +2265,10 @@ impl Widget for Scrollable {
                 let had_hold = self.hold.take().is_some();
                 let dragged = self.vbar.is_dragging() || self.hbar.is_dragging();
                 if self.vbar.release() || self.hbar.release() || had_hold {
+                    if self.cursor_initialized {
+                        self.update_bar_hover(self.last_cursor);
+                    }
+                    self.wake();
                     // A bar dragged and let go settles on a detent like a
                     // finger does.
                     if dragged && self.snaps() {
@@ -2471,7 +2490,7 @@ impl Widget for Scrollable {
         self.glide.is_active()
             || self.give_unplaced()
             || self.jump_in_progress()
-            || self.fade_in_progress()
+            || self.bar_motion_in_progress()
             || self.needs_terminal_fade_frame()
             || self
                 .child
@@ -2497,7 +2516,7 @@ impl Widget for Scrollable {
         self.scroll_dirty
             || self.content_fading()
             || self.bar_dirty
-            || self.fade_in_progress()
+            || self.bar_motion_in_progress()
             || self.needs_terminal_fade_frame()
             || self
                 .child
@@ -2552,7 +2571,7 @@ impl Widget for Scrollable {
                 }
             }
         }
-        if self.bar_dirty || self.fade_in_progress() || self.needs_terminal_fade_frame() {
+        if self.bar_dirty || self.bar_motion_in_progress() || self.needs_terminal_fade_frame() {
             for bar in [self.vertical_track(), self.horizontal_track()]
                 .into_iter()
                 .flatten()
@@ -2584,7 +2603,7 @@ impl Widget for Scrollable {
         self.fade_shown = self.fade_drawn.get();
         self.scroll_dirty = false;
         self.bar_dirty = false;
-        self.terminal_fade_damage.set(false);
+        self.terminal_bar_damage.set(false);
         if let Some(c) = &mut self.child {
             c.mark_drawn();
         }

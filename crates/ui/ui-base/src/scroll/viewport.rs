@@ -44,7 +44,8 @@ pub struct ScrollViewport {
     gutter: f64,
     line: f64,
     cursor: Point,
-    pointer_near: bool,
+    pointer_near: [bool; 2],
+    reveals: [super::scrollbar::ThumbReveal; 2],
     focused: bool,
     edge_fade: bool,
     /// Bars lie over the content's trailing edge instead of in gutters of
@@ -131,7 +132,8 @@ impl ScrollViewport {
             gutter: 0.0,
             line: 0.0,
             cursor: Point::ZERO,
-            pointer_near: false,
+            pointer_near: [false; 2],
+            reveals: Default::default(),
             focused: false,
             edge_fade: false,
             overlaid_bars: false,
@@ -477,7 +479,7 @@ impl ScrollViewport {
     /// on its scroll.
     #[must_use]
     pub fn is_bar_active(&self) -> bool {
-        self.pointer_near || self.vbar.is_active() || self.hbar.is_active()
+        self.pointer_near.contains(&true) || self.vbar.is_active() || self.hbar.is_active()
     }
 
     /// The vertical bar's thumb and track, when it shows.
@@ -491,7 +493,7 @@ impl ScrollViewport {
 
     fn held(&self, theme: &Theme) -> bool {
         theme.reduce_motion
-            || self.pointer_near
+            || self.pointer_near.contains(&true)
             || self.focused
             || self.vbar.is_active()
             || self.hbar.is_active()
@@ -633,16 +635,22 @@ impl ScrollViewport {
             .fade
             .opacity_at(crate::motion::frame_now(), self.held(theme));
         if opacity <= 0.003 {
+            for reveal in &self.reveals {
+                reveal.clear();
+            }
             return;
         }
-        for (track, metrics, bar) in [
+        for (index, (track, metrics, bar)) in [
             (self.v_track(theme), self.v_metrics(), &self.vbar),
             (self.h_track(theme), self.h_metrics(), &self.hbar),
-        ] {
-            let Some(track) = track else {
-                continue;
-            };
-            if let Some(thumb) = bar.thumb_rect(track, metrics) {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let reveal = &self.reveals[index];
+            if let Some(thumb) = track.and_then(|track| bar.thumb_rect(track, metrics)) {
+                let progress = reveal.progress(theme, bar.is_active() || self.pointer_near[index]);
+                let thumb = super::scrollbar::thumb_face(thumb, index == 0, progress);
                 let radius = thumb.width().min(thumb.height()) / 2.0;
                 let colour = super::scrollbar::thumb_color(theme, bar.is_active() || self.focused)
                     .with_alpha_factor(opacity);
@@ -656,6 +664,8 @@ impl ScrollViewport {
                 if let Some(mut shown) = self.shown.drawing_mut() {
                     shown.thumbs.push((thumb, colour));
                 }
+            } else {
+                reveal.clear();
             }
         }
     }
@@ -666,6 +676,7 @@ impl ScrollViewport {
     pub fn needs_animation_frame(&self, theme: &Theme) -> bool {
         let now = crate::motion::frame_now();
         self.glide.is_active()
+            || self.reveals.iter().any(|r| r.needs_frame())
             || self.glide.give_needs_frame(now)
             || self.scroll_to.target().is_some()
             || self.scroll_to.is_moving(now)
@@ -740,11 +751,16 @@ impl ScrollViewport {
     }
 
     pub fn cancel_interaction(&mut self) -> bool {
-        let changed = self.vbar.release()
-            | self.hbar.release()
-            | self.vbar.set_hover(false)
-            | self.hbar.set_hover(false);
-        self.pointer_near = false;
+        self.vbar.release() | self.hbar.release() | self.leave_bars()
+    }
+
+    fn leave_bars(&mut self) -> bool {
+        let changed = self.vbar.set_hover(false)
+            | self.hbar.set_hover(false)
+            | std::mem::take(&mut self.pointer_near).contains(&true);
+        if changed {
+            self.fade.wake(crate::time::now());
+        }
         changed
     }
 
@@ -782,8 +798,11 @@ impl ScrollViewport {
                     changed |= self.hbar.update_hover(track, self.h_metrics(), self.cursor);
                 }
                 let shown = self.inside_gutters();
-                let near = self.viewport.contains(self.cursor)
-                    && (self.cursor.x >= shown.x1 || self.cursor.y >= shown.y1);
+                let inside = self.viewport.contains(self.cursor);
+                let near = [
+                    inside && self.cursor.x >= shown.x1,
+                    inside && self.cursor.y >= shown.y1,
+                ];
                 if near != self.pointer_near {
                     self.pointer_near = near;
                     self.fade.wake(crate::time::now());
@@ -791,6 +810,7 @@ impl ScrollViewport {
                 }
                 changed
             }
+            WindowEvent::CursorLeft { .. } => self.leave_bars(),
             WindowEvent::Focused(false) => self.cancel_interaction(),
             WindowEvent::KeyboardInput { event, .. }
                 if self.is_dragging()

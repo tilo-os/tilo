@@ -10,7 +10,7 @@ use crate::color_compat::ColorCompat;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ScrollMetrics;
 use vello::Scene;
-use vello::kurbo::{Point, RoundedRect};
+use vello::kurbo::RoundedRect;
 
 impl Scrollable {
     pub(super) fn vbar_active(&self) -> bool {
@@ -100,24 +100,17 @@ impl Scrollable {
 
     pub(super) fn vertical_hover_zone(&self) -> Option<Rect> {
         let t = self.vertical_track()?;
-        Some(Rect::new(t.x0 - HOVER_EXPAND, t.y0, t.x1, t.y1))
+        Some(Rect::new(t.x0 - HOVER_EXPAND, t.y0, self.rect.x1, t.y1))
     }
     pub(super) fn horizontal_hover_zone(&self) -> Option<Rect> {
         let t = self.horizontal_track()?;
-        Some(Rect::new(t.x0, t.y0 - HOVER_EXPAND, t.x1, t.y1))
-    }
-
-    pub(super) fn cursor_near_bar(&self, cur: Point) -> bool {
-        self.vertical_hover_zone().is_some_and(|z| z.contains(cur))
-            || self
-                .horizontal_hover_zone()
-                .is_some_and(|z| z.contains(cur))
+        Some(Rect::new(t.x0, t.y0 - HOVER_EXPAND, t.x1, self.rect.y1))
     }
 
     pub(super) fn bar_pinned(&self) -> bool {
         self.focused
             || self.hold.is_some()
-            || self.pointer_near_bar
+            || self.pointer_near_bar.contains(&true)
             || self.vbar.is_active()
             || self.hbar.is_active()
     }
@@ -140,8 +133,9 @@ impl Scrollable {
         tilo_ui_base::scroll::scrollbar::BarFade::fading(self.last_activity, now, self.fade_held())
     }
 
-    pub(super) fn fade_in_progress(&self) -> bool {
-        self.fade_in_progress_at(tilo_ui_base::motion::frame_now())
+    pub(super) fn bar_motion_in_progress(&self) -> bool {
+        self.reveals.iter().any(|r| r.needs_frame())
+            || self.fade_in_progress_at(tilo_ui_base::motion::frame_now())
     }
 
     pub(super) fn fade_start_deadline_at(&self, now: Instant) -> Option<Instant> {
@@ -156,7 +150,7 @@ impl Scrollable {
     /// replace the last visible thumb with the transparent scene. The opaque
     /// hold is neither an animation nor an expired fade.
     pub(super) fn needs_terminal_fade_frame_at(&self, now: Instant) -> bool {
-        self.terminal_fade_damage.get()
+        self.terminal_bar_damage.get()
             || (self.bar_visible_last_draw.get()
                 && !self.fade_held()
                 && tilo_ui_base::scroll::scrollbar::BarFade::finished(self.last_activity, now))
@@ -277,16 +271,9 @@ impl Scrollable {
         let opacity = self.bar_opacity(theme);
         let visible = self.show_scrollbar && opacity > 0.003;
         if self.bar_visible_last_draw.replace(visible) && !visible {
-            self.terminal_fade_damage.set(true);
+            self.terminal_bar_damage.set(true);
         }
-        if !visible {
-            return;
-        }
-        let radius = self.bar_thickness / 2.0;
-        let expanded = !self.overlay || self.bar_pinned();
-        let track_color =
-            tilo_ui_base::scroll::scrollbar::track_color(theme).with_alpha_factor(opacity);
-        for (track, thumb, active) in [
+        for (index, (track, thumb, active)) in [
             (
                 self.vertical_track(),
                 self.vertical_thumb(),
@@ -297,42 +284,46 @@ impl Scrollable {
                 self.horizontal_thumb(),
                 self.hbar.is_active(),
             ),
-        ] {
-            if let (Some(track), true) = (track, expanded) {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let reveal = &self.reveals[index];
+            // Damage may be collected after the last moving sample.
+            if reveal.needs_frame() {
+                self.terminal_bar_damage.set(true);
+            }
+            let (true, Some(track), Some(thumb)) = (visible, track, thumb) else {
+                reveal.clear();
+                continue;
+            };
+            let vertical = index == 0;
+            let near = active
+                || self.pointer_near_bar[index]
+                || self.hold.is_some_and(|hold| hold.vertical == vertical);
+            let progress = reveal.progress(theme, near);
+            if progress > 0.0 {
+                let track_color = tilo_ui_base::scroll::scrollbar::track_color(theme)
+                    .with_alpha_factor(opacity * f32_of_f64(progress));
                 scene.fill(
                     vello::peniko::Fill::NonZero,
                     transform,
                     track_color,
                     None,
-                    &RoundedRect::from_rect(track, radius),
+                    &RoundedRect::from_rect(track, self.bar_thickness / 2.0),
                 );
             }
-            if let Some(mut thumb) = thumb {
-                // The overlay hints at overflow with a slim line. Its
-                // entire track still takes input, expanding on approach.
-                if !expanded
-                    && !theme.colors_are_forced()
-                    && !theme.tokens.colors.palette.high_contrast
-                {
-                    let inset =
-                        (self.bar_thickness * 0.25).min(thumb.width().min(thumb.height()) * 0.25);
-                    if thumb.width() > thumb.height() {
-                        thumb = thumb.inflate(0.0, -inset);
-                    } else {
-                        thumb = thumb.inflate(-inset, 0.0);
-                    }
-                }
-                let color =
-                    tilo_ui_base::scroll::scrollbar::thumb_color(theme, active || self.focused)
-                        .with_alpha_factor(opacity);
-                scene.fill(
-                    vello::peniko::Fill::NonZero,
-                    transform,
-                    color,
-                    None,
-                    &RoundedRect::from_rect(thumb, radius),
-                );
-            }
+            let thumb = tilo_ui_base::scroll::scrollbar::thumb_face(thumb, vertical, progress);
+            let radius = thumb.width().min(thumb.height()) / 2.0;
+            let color = tilo_ui_base::scroll::scrollbar::thumb_color(theme, active || self.focused)
+                .with_alpha_factor(opacity);
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                transform,
+                color,
+                None,
+                &RoundedRect::from_rect(thumb, radius),
+            );
         }
     }
 }

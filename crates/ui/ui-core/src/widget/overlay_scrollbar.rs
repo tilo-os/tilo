@@ -10,7 +10,9 @@ use vello::kurbo::{Affine, Point, Rect, RoundedRect};
 use vello::peniko::Fill;
 
 use crate::color_compat::ColorCompat;
-use tilo_ui_base::scroll::scrollbar::{BarFade, PressOutcome, Scrollbar, thumb_color};
+use tilo_ui_base::scroll::scrollbar::{
+    BarFade, PressOutcome, Scrollbar, ThumbReveal, thumb_color, thumb_face,
+};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ScrollMetrics;
 
@@ -18,6 +20,7 @@ use tilo_ui_base::widget::ScrollMetrics;
 #[derive(Debug)]
 pub struct OverlayScrollbar {
     bar: Scrollbar,
+    reveal: ThumbReveal,
     fade: Cell<BarFade>,
     painted_offset: Cell<Option<f64>>,
     pointer_near: bool,
@@ -40,6 +43,7 @@ impl OverlayScrollbar {
         let metrics = tilo_ui_base::tokens::Metrics::BASE;
         Self {
             bar: Scrollbar::vertical(),
+            reveal: ThumbReveal::default(),
             fade: Cell::new(BarFade::default()),
             painted_offset: Cell::new(None),
             pointer_near: false,
@@ -176,22 +180,16 @@ impl OverlayScrollbar {
         metrics: ScrollMetrics,
         theme: &Theme,
     ) {
-        if !metrics.overflows() {
-            return;
-        }
         let opacity = self.opacity();
-        if opacity <= 0.003 {
+        if !metrics.overflows() || opacity <= 0.003 {
+            self.reveal.clear();
             return;
         }
         if let Some(thumb) = self.bar.thumb_rect(self.track(area), metrics) {
-            // The thumb floats over text. Keep its full track for grabbing,
-            // but paint a narrow stroke so trailing labels stay readable.
-            let thumb = if theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast {
-                thumb
-            } else {
-                let inset = (thumb.width() - 4.0).max(0.0) / 2.0;
-                thumb.inflate(-inset, 0.0)
-            };
+            let progress = self
+                .reveal
+                .progress(theme, self.pointer_near || self.bar.is_active());
+            let thumb = thumb_face(thumb, true, progress);
             let radius = thumb.width().min(thumb.height()) / 2.0;
             let colour = thumb_color(theme, self.bar.is_active()).with_alpha_factor(opacity);
             scene.fill(
@@ -201,16 +199,20 @@ impl OverlayScrollbar {
                 None,
                 &RoundedRect::from_rect(thumb, radius),
             );
+        } else {
+            self.reveal.clear();
         }
     }
 
-    /// Whether the fade needs frames now, for the host's
+    /// Whether the fade or width change needs frames now, for the host's
     /// `needs_animation_frame`.
     #[must_use]
     pub fn needs_animation_frame(&self) -> bool {
-        self.fade
-            .get()
-            .fading_at(tilo_ui_base::motion::frame_now(), self.held())
+        self.reveal.needs_frame()
+            || self
+                .fade
+                .get()
+                .fading_at(tilo_ui_base::motion::frame_now(), self.held())
     }
 
     #[must_use]

@@ -373,19 +373,23 @@ impl VirtualRows {
         scene.pop_layer();
         let transform = frame_transform;
 
+        // Include the last sample, even after the animation has settled.
+        self.bar_dirty |= self.bar_moving();
         if let Some(bar) = &self.overlay_bar {
             bar.note_offset(self.viewport.offset());
             bar.paint(scene, transform, self.rect, self.scroll_metrics(), theme);
-        } else if let Some(track) = self.scrollbar_track() {
-            scene.fill(
-                vello::peniko::Fill::NonZero,
+        } else if let Some(thumb) = self.scrollbar_thumb() {
+            let progress = self.bar_reveal.progress(theme, self.bar_near());
+            let face = tilo_ui_base::scroll::scrollbar::thumb_face(thumb, true, progress);
+            tilo_ui_base::scroll::scrollbar::paint_thumb(
+                scene,
                 transform,
-                tilo_ui_base::scroll::scrollbar::track_color(theme),
-                None,
-                &RoundedRect::from_rect(track, track.width() / 2.0),
+                face,
+                theme,
+                self.vbar.is_active(),
             );
-            self.vbar
-                .draw(scene, transform, track, self.scroll_metrics(), theme, false);
+        } else {
+            self.bar_reveal.clear();
         }
         if let Some(pill) = self.jump_face() {
             pill.paint(&mut PaintCtx::new(scene, transform, text_renderer, theme));

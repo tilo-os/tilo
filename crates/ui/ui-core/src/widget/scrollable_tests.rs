@@ -946,6 +946,49 @@ tilo_test_env::scenario! {
     /// Each phase was a test of its own and builds its own fixture.
     fn bars_thumbs_and_edge_fades;
 
+    phase focus_keeps_bars_legible_but_only_the_approached_axis_grows;
+    {
+        use tilo_process_services::time::testing::with_monotonic_time;
+        let mut scroll = both(1200.0, 1200.0);
+        scroll.set_focus(true);
+        let theme = Theme::dark().with_reduce_motion(false);
+        let paint = |scroll: &Scrollable| {
+            scroll.draw_bar_overlay(&mut vello::Scene::new(), Affine::IDENTITY, &theme);
+        };
+        let start = tilo_process_services::time::now();
+        let thumb = scroll.thumb_rect(ScrollAxis::Vertical).unwrap();
+        let edge = cursor_moved(thumb.x0 + 0.5, thumb.center().y);
+        with_monotonic_time(start, || {
+            paint(&scroll);
+            assert!(!scroll.needs_animation_frame());
+            dispatch(&mut scroll, &edge);
+            paint(&scroll);
+            assert!(scroll.reveals[0].needs_frame());
+            assert!(!scroll.reveals[1].needs_frame());
+            assert!(dispatch(&mut scroll, &mouse(ElementState::Pressed)));
+            assert!(scroll.wants_pointer_capture());
+            dispatch(&mut scroll, &WindowEvent::CursorLeft {
+                device_id: winit::event::DeviceId::dummy(),
+            });
+            assert!(scroll.wants_pointer_capture());
+            dispatch(&mut scroll, &WindowEvent::Focused(false));
+            assert!(!scroll.wants_pointer_capture());
+            paint(&scroll);
+        });
+        with_monotonic_time(start + Duration::from_secs(2), || {
+            paint(&scroll);
+            scroll.mark_drawn();
+            assert!(!scroll.needs_animation_frame());
+            assert_eq!(scroll.thumb_rect(ScrollAxis::Vertical), Some(thumb));
+            dispatch(&mut scroll, &edge);
+            paint(&scroll);
+            assert!(scroll.needs_animation_frame(), "same-position reentry");
+            scroll.draw_bar_overlay(&mut vello::Scene::new(), Affine::IDENTITY, &theme.clone().with_reduce_motion(true));
+            scroll.mark_drawn();
+            assert!(!scroll.needs_animation_frame());
+        });
+    }
+
     phase thumb_drags_and_track_presses_scroll_by_offset_and_page;
     {
         {
