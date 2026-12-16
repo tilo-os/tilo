@@ -978,6 +978,9 @@ action open_window(resource: host.Resource) {
                 ("block", Value::Int(1)), ("character", Value::Int(3)),
             ]));
             let mut reader = books.book_window(&book);
+            let surface = of_kind(reader.tree(), "ui.Reading")[0].key.clone();
+            reader.fire_with(&surface, "at_end", Some(&Value::Bool(true))).unwrap();
+            reader.poll_patches().unwrap();
             for (label, finished) in [("Mark finished", true), ("Mark as reading", false)] {
                 let key = of_kind(reader.tree(), "ui.Button").into_iter()
                     .find(|node| text_prop(node, "label") == label).unwrap().key.clone();
@@ -986,6 +989,42 @@ action open_window(resource: host.Resource) {
                 assert_eq!(books.progress(&book, "finished"), serde_json::json!(finished), "{label}");
                 assert_eq!(books.progress(&book, "character"), serde_json::json!(3));
             }
+        }
+
+        phase a_scroll_to_the_end_can_be_reversed_without_finishing_the_book;
+        {
+            let books = Books::new();
+            let book = books.open();
+            books.call("set_reading_mode", books.args("set_reading_mode", &[
+                ("lib", Value::resource(&books.lib)), ("mode", Value::text("continuous")),
+            ]));
+            books.call("show_passage", books.args("show_passage", &[
+                ("b", Value::resource(&book)), ("chapter", Value::Int(2)),
+                ("block", Value::Int(1)), ("character", Value::Int(3)),
+            ]));
+            let mut reader = books.book_window(&book);
+            let surface = of_kind(reader.tree(), "ui.Reading")[0].key.clone();
+            let button = |view: &ViewInstance, label: &str| of_kind(view.tree(), "ui.Button")
+                .into_iter().find(|node| text_prop(node, "label") == label)
+                .map(|node| node.key.clone());
+            reader.fire_with(&surface, "at_end", Some(&Value::Bool(false))).unwrap();
+            reader.poll_patches().unwrap();
+            assert!(button(&reader, "Mark finished").is_none());
+            reader.press(&button(&reader, "Go to end").unwrap()).unwrap();
+            reader.poll_patches().unwrap();
+            assert_eq!(books.progress(&book, "place"), serde_json::json!(1.0));
+            reader.fire_with(&surface, "at_end", Some(&Value::Bool(true))).unwrap();
+            reader.poll_patches().unwrap();
+            assert!(button(&reader, "Mark finished").is_some());
+            assert!(button(&reader, "Go to end").is_none());
+            assert_eq!(books.progress(&book, "finished"), serde_json::json!(false));
+            reader.press(&button(&reader, "Return to passage").unwrap()).unwrap();
+            reader.poll_patches().unwrap();
+            reader.fire_with(&surface, "at_end", Some(&Value::Bool(false))).unwrap();
+            reader.poll_patches().unwrap();
+            assert!(button(&reader, "Mark finished").is_none());
+            assert_eq!(books.progress(&book, "block"), serde_json::json!(1));
+            assert_eq!(books.progress(&book, "character"), serde_json::json!(3));
         }
 
         phase the_passage_drives_progress_on_the_shelf_and_after_reflow;

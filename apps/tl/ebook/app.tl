@@ -3413,6 +3413,7 @@ view book_page(b: Book) {
     state reveal: List<Int> = []
     // The other window of this book can move the synced resume point independently.
     state visible: List<Int> = []
+    state end_chapter: Int = -1
     state visible_chapter: Int = -1
     // Hold one chapter, block and character through a detour, even as the book reflows.
     state origin: List<Int> = []
@@ -3468,7 +3469,8 @@ view book_page(b: Book) {
     } else if let saved = my_progress(b, invoker) {
         if saved.chapter == chapter { saved_fraction(saved) } else { 0.0 }
     } else { 0.0 }
-    let last = chapter == total_chapters - 1 and (mode == "continuous" or page >= pages - 1)
+    let final_chapter = chapter == total_chapters - 1
+    let last = final_chapter and end_chapter == chapter
     let finished = finished_by(b, invoker)
     let book_share = if last and finished { 1.0 } else { book_progress(b, chapter, within) }
     let book_pct = if last and finished { 100 } else { (book_share * 100.0).to_int().min(99) }
@@ -3722,6 +3724,10 @@ view book_page(b: Book) {
                             .then(set(reveal, []))
                             .then(set(picked, []))
                             .then(set(noting, false))
+                        on at_end(reached: Bool): set(
+                            end_chapter,
+                            if reached { chapter } else { -1 },
+                        )
                         on pages(n: Int): measured_chapter(b, chapter, paged, n).then(set(pages, n))
                         on moved(p: Float): show_place(b, chapter, block_here, page, p)
                             .then(set(place, p))
@@ -3817,9 +3823,20 @@ view book_page(b: Book) {
                             ) {
                                 on press: toggle_finished(b)
                             }
+                        } else if final_chapter and not paged {
+                            ui.Button("Go to end", icon: .arrow_down, icon_only: compact) {
+                                on press: set(origin, departure)
+                                    .then(
+                                        seek_to(b, chapter, 0, 1.0),
+                                    )
+                                    .then(set(place, 1.0))
+                                    .then(set(reveal, []))
+                            }
                         } else {
                             ui.Button(
                                 if paged { "Next" } else { "Next chapter" },
+                                enabled: not final_chapter or page < pages - 1,
+                                description: "Already at the end of the book",
                                 icon: .chevron_right,
                                 icon_only: true,
                             ) {
