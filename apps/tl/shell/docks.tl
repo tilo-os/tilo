@@ -317,7 +317,7 @@ action open_item(s: Shell, key: Text (label: "App")) {
             .filter(w -> w.app_key == key and not w.elsewhere)
             .sort_by(w -> w.recency)
             .first() {
-        s.minimized.remove_where(m -> m.place == w.key)
+        if let held = s.minimized.find(m -> m.place == w.key) { s.minimized.remove(held) }
         session.focus(window: window(w))
     } else { session.open_app(app: key) }
 }

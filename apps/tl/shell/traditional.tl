@@ -20,10 +20,12 @@ fn minimized_here(a: Layout) -> List<LayoutPlace> {
 
 action minimize_window(s: Shell, key: Text) (label: "Minimize") {
     if let p = layout.places.find(p -> p.key == key) {
-        s.minimized.remove_where(
-            m -> m.place == key
-                or not layout.places.any(q -> q.key == m.place and q.resource == m.resource),
-        )
+        if not s.minimized.is_empty() {
+            s.minimized.remove_where(
+                m -> m.place == key
+                    or not layout.places.any(q -> q.key == m.place and q.resource == m.resource),
+            )
+        }
         s.minimized.insert(MinimizedWindow(place: key, resource: p.resource))
         let here = strips_here(layout)
         if let next = layout.places.find(
@@ -38,24 +40,40 @@ action minimize_window(s: Shell, key: Text) (label: "Minimize") {
 }
 
 action restore_window(s: Shell, key: Text) (label: "Restore window") {
-    s.minimized.remove_where(m -> m.place == key)
+    if let held = s.minimized.find(m -> m.place == key) { s.minimized.remove(held) }
     session.activate(place: the_place(key))
 }
 
 view minimized_windows(a: Layout) {
     for p in minimized_here(a) {
-        if let w = shown_window(p) {
-            ui.Button("Restore {place_title(p)}", icon: w.icon, icon_only: true, role: .secondary) {
-                on press: restore_window(shell, p.key)
-            }
-        } else {
-            ui.Button(
-                "Restore {place_title(p)}",
-                icon: .app_window,
-                icon_only: true,
-                role: .secondary,
-            ) {
-                on press: restore_window(shell, p.key)
+        // Restore targets grow with the dock. A fixed small button beside a
+        // magnifying app can move out from under the pointer on approach.
+        let side = shell.dock_edge == .left or shell.dock_edge == .right
+        ui.Magnify(
+            scale: shell.dock_scale,
+            zoom: if shell.dock_zoom { shell.dock_zoom_amount } else { 0.0 },
+            axis: if side { .vertical } else { .horizontal },
+        ) {
+            if let w = shown_window(p) {
+                ui.Button(
+                    "Restore {place_title(p)}",
+                    icon: w.icon,
+                    icon_only: true,
+                    role: .secondary,
+                    size: if shell.dock_size == .large { .large } else { .regular },
+                ) {
+                    on press: restore_window(shell, p.key)
+                }
+            } else {
+                ui.Button(
+                    "Restore {place_title(p)}",
+                    icon: .app_window,
+                    icon_only: true,
+                    role: .secondary,
+                    size: if shell.dock_size == .large { .large } else { .regular },
+                ) {
+                    on press: restore_window(shell, p.key)
+                }
             }
         }
     }
