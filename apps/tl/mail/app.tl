@@ -514,6 +514,11 @@ action read_more(m: Mail, query: Text) (icon: .arrow_down) {
     if let a = next, b = mailbox_place(a, query) { outside("imap.older", (a.key, b.key)) }
 }
 
+/// Only the account whose folder is on screen needs the next page.
+action read_account_page(a: Account, query: Text) (icon: .arrow_down) {
+    if let b = mailbox_place(a, query) { older_messages(b) }
+}
+
 /// Asks the account's server to search its mail for `text`: what finds mail the workspace does
 /// not hold, and mail in folders it does not sync. What it finds comes in as the account's
 /// conversations, as a fetch's mail does, so it is read and searched here from then on.
@@ -2147,10 +2152,19 @@ fn device_label(key: Text) -> Text {
 /// list, a conversation in any account opening beside it; one account's window is its
 /// mailboxes as its places.
 view mail(m: Mail) {
+    state query: Text = "is:inbox"
+    // What an action made of a message shows in the reading pane, as a search hit of one does:
+    // its own page, without opening its conversation.
+    on show(msg: Message): open(msg, view: inspect)
+    // What the window's search narrows the place to, as the person types it: the mail in the
+    // place they are reading, never a field of the app's own.
+    state searched: Text = ""
+    // A mailbox opened by resource belongs in the overview, just like a sidebar choice.
+    on show(b: Mailbox): set(query, mailbox_path(root Mail, b)).then(set(searched, ""))
     if m.accounts.is_empty() {
         without_accounts(m)
     } else {
-        unified(m)
+        unified(m, query, searched)
     }
 }
 
@@ -2221,19 +2235,18 @@ view mail_setup() {
 
 /// Every account's mail in one window: the unified inbox first, then each account's mail, and
 /// each account's own places under it. A conversation shows which account it came to.
-view unified(m: Mail) {
-    state query: Text = "is:inbox"
-    // What an action made of a message shows in the reading pane, as a search hit of one does:
-    // its own page, without opening its conversation.
-    on show(msg: Message): open(msg, view: inspect)
-    // What the window's search narrows the place to, as the person types it: the mail in the
-    // place they are reading, never a field of the app's own.
-    state searched: Text = ""
+view unified(m: Mail, query: State<Text>, searched: State<Text>) {
     // Whether the keyboard reference is open.
     state help: Bool = false
     let places = filters(Thread).filter(f -> f.toggle)
     let drafts = m.drafts.matching("is:drafts")
-    let title = if query == "is:drafts" {
+    let account = m.accounts.find(a -> query.starts_with("account/{a.id()}/"))
+    let local = if let a = account {
+        query.slice("account/{a.id()}/".len(), query.len())
+    } else { query }
+    let title = if let a = account {
+        mailbox_place(a, local)?.name ?? place_title(m, local)
+    } else if query == "is:drafts" {
         "Drafts"
     } else if query == "trusted" { "Trusted senders" } else { place_title(m, query) }
     let here: List<Thread> = if query == "is:drafts"
@@ -2241,6 +2254,10 @@ view unified(m: Mail) {
         or query == "trusted"
         or query == "outbox" {
         []
+    } else if let a = account {
+        if let b = mailbox_place(a, local) {
+            in_mailbox(a, b)
+        } else { newest_first(a.threads.matching(local)) }
     } else { everywhere(m, query) }
     let shown: List<Thread> = if searched.is_empty() { here } else { here.matching(searched) }
     let waiting = waiting_to_go(m)
@@ -2330,8 +2347,9 @@ view unified(m: Mail) {
                 for acct in m.accounts {
                     ui.NavSection(acct.address) {
                         for p in places {
-                            ui.NavItem("{acct.key}/{p.query}", p.label, icon: p.icon) {
-                                on select: open(acct)
+                            let path = "account/{acct.id()}/{p.query}"
+                            ui.NavItem(path, p.label, icon: p.icon) {
+                                on select: set(query, path)
                             }
                         }
                     }
@@ -2342,7 +2360,14 @@ view unified(m: Mail) {
             // Every account's mail of the place is one list, so a conversation of any of them
             // stands in it, and what each account's server says of itself is said over it. The
             // drafts need no account, so they stand in the same window.
-            if query == "is:drafts" {
+            if let a = account {
+                stack(fill, gap: .none) {
+                    if local == "is:trash" {
+                        trash_bar(a)
+                    }
+                    account_threads(a, shown, local)
+                }
+            } else if query == "is:drafts" {
                 draft_list(drafts)
             } else if query == "recovered" {
                 recovered_mail(m)
@@ -2575,7 +2600,13 @@ view accounts_threads(m: Mail, shown: List<Thread>, query: Text) {
     }
 }
 
-/// The mailbox a place shows of the account `a`, when the place is one of its mailboxes.
+/// Sidebar selection for a mailbox opened from search or another view.
+fn mailbox_path(m: Mail, b: Mailbox) -> Text {
+    if let a = m.accounts.find(x -> x.mailboxes.any(y -> y.id() == b.id())) {
+        "account/{a.id()}/is:{b.key}"
+    } else { "is:inbox" }
+}
+
 fn mailbox_place(a: Account, query: Text) -> Option<Mailbox> {
     a.mailboxes.find(b -> "is:{b.key}" == query)
 }
@@ -2595,13 +2626,12 @@ view account_threads(a: Account, shown: List<Thread>, query: Text) {
     } else {
         "No messages in {place_title(root Mail, query)}"
     }
-    let m = root Mail
     stack(fill, gap: .none) {
         account_notice(a)
         // The list stands once wherever the window is: its end reads the page before the rows
         // where the place has one, and a query that names no mailbox has none, so narrowing
         // the window to a date narrows the list where it stands instead of rebuilding it.
-        thread_list(shown, fill: true, nothing: nothing, end: read_more(m, query))
+        thread_list(shown, fill: true, nothing: nothing, end: read_account_page(a, query))
         // An account no mail reached yet leads to the Settings that change how it reads.
         if empty and shown.is_empty() {
             row {
@@ -2731,7 +2761,11 @@ view mailboxes(a: Account) {
 view inbox(b: Mailbox) {
     let m = root Mail
     if let a = m.accounts.find(x -> x.mailboxes.any(y -> y.id() == b.id())) {
-        account_threads(a, in_mailbox(a, b), "is:{b.key}")
+        ui.NavShell(content_kind: .document, title: b.name) {
+            content: {
+                account_threads(a, in_mailbox(a, b), "is:{b.key}")
+            }
+        }
     } else {
         ui.EmptyState("Nothing here", icon: .inbox)
     }
@@ -2781,16 +2815,23 @@ view thread_list(shown: List<Thread>, end: Action, nothing: Text) {
 /// One conversation in a list: who wrote, the subject, the start of the newest message and
 /// when it came; flagged, unread, or carrying files.
 view thread_row(t: Thread) {
+    let files = not t.flagged and t.messages.any(m -> not m.attachments.is_empty())
     ui.ListRow(
         t.senders,
+        emphasized: t.unread,
         subtitle: t.subject,
         secondary: t.snippet,
+        secondary_lines: 2,
         meta: "{t.latest}",
-        mark: if t.flagged {
-            .flag
-        } else if t.unread {
-            .mail
-        } else if t.messages.any(m -> not m.attachments.is_empty()) { .paperclip },
+        meta_tone: if t.unread { .info } else { .neutral },
+        count: if t.count > 1 { t.count } else { 0 },
+        mark: if t.flagged { .flag } else if files { .paperclip } else if t.unread { .mail },
+        tone: if t.flagged { .warning } else if t.unread { .info } else { .neutral },
+        mark_label: if t.flagged {
+            if t.unread { "Unread, flagged" } else { "Flagged" }
+        } else if files {
+            if t.unread { "Unread, has attachments" } else { "Has attachments" }
+        } else if t.unread { "Unread" },
     )
 }
 
@@ -3208,17 +3249,17 @@ view conversation_messages(t: Thread) {
 /// and expand on click, while the newest message starts expanded.
 template view expandable_messages(t: Thread, all_expanded: Bool) {
     let newest = t.messages.last()
-    if t.messages.len() == 1 {
-        // One letter takes its natural page height, including wrapped attachments.
-        if let m = newest {
-            page {
-                message(m, false)
-            }
-        }
-    } else {
-        ui.VirtualList(page_column: true, at_measure: true) {
-            for m in t.messages {
-                ui.ListItem(item: m) {
+    // Keep the resource row even for a single letter. Its system menu
+    // supplies the message's export formats and other resource commands.
+    ui.VirtualList(page_column: true, at_measure: true) {
+        for m in t.messages {
+            ui.ListItem(item: m) {
+                if t.messages.len() == 1 {
+                    message(m, false)
+                    ui.ContextMenu {
+                        message_actions(m)
+                    }
+                } else {
                     foldable_message(m, newest == .some(m), all_expanded)
                 }
             }

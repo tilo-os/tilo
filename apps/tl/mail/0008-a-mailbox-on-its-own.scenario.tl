@@ -6,7 +6,7 @@ scenario "a mailbox on its own" -> Mailbox {
         Account(key: "sam@rivera.example", address: "sam@rivera.example", name: "Sam Rivera"),
     )
     let inbox = a.mailboxes.insert(
-        Mailbox(key: "inbox", name: "Inbox", role: "inbox", unread: 1, total: 2),
+        Mailbox(key: "inbox", name: "Inbox", role: "inbox", unread: 2, total: 3),
     )
     a.mailboxes.insert(Mailbox(key: "archive", name: "Archive", role: "archive", total: 1))
     let lease = a.threads.insert(
@@ -37,6 +37,78 @@ scenario "a mailbox on its own" -> Mailbox {
             message_id: "lease@lettings.example",
             unread: true,
             flagged: true,
+            mailbox: "inbox",
+        ),
+    )
+    let plans = a.threads.insert(
+        Thread(
+            key: "plans@studio.example",
+            account: a.key,
+            subject: "Updated floor plans for the studio",
+            latest: 2026-06-30T09:12,
+            snippet: "I moved the shelves away from the window. Can you check the new layout before we order the desks?",
+            senders: "Mia Chen",
+            count: 2,
+        ),
+    )
+    plans.boxes.add("inbox")
+    plans.messages.insert(
+        Message(
+            key: "plans@studio.example",
+            account: a.key,
+            subject: plans.subject,
+            from: "mia@studio.example",
+            from_name: plans.senders,
+            to: a.address,
+            received: 2026-06-29T17:42,
+            snippet: "The shelves are blocking the light.",
+            body: "The shelves are blocking the light. I'll try another arrangement in the morning.",
+            message_id: "plans@studio.example",
+            mailbox: "inbox",
+        ),
+    )
+    plans.messages.insert(
+        Message(
+            key: "revision@studio.example",
+            account: a.key,
+            subject: plans.subject,
+            from: "mia@studio.example",
+            from_name: plans.senders,
+            to: a.address,
+            received: plans.latest,
+            snippet: plans.snippet,
+            body: plans.snippet,
+            message_id: "revision@studio.example",
+            mailbox: "inbox",
+            attachments: [File.of_text("Measurements.txt", "Shelves 120 cm, desks 160 cm")],
+        ),
+    )
+    let lunch = a.threads.insert(
+        Thread(
+            key: "lunch@rivera.example",
+            account: a.key,
+            subject: "Lunch tomorrow?",
+            latest: 2026-06-29T16:10,
+            snippet: "See you at twelve.",
+            senders: "Bo Rivera",
+            count: 1,
+            unread: true,
+        ),
+    )
+    lunch.boxes.add("inbox")
+    lunch.messages.insert(
+        Message(
+            key: lunch.key,
+            account: a.key,
+            subject: lunch.subject,
+            from: "bo@rivera.example",
+            from_name: lunch.senders,
+            to: a.address,
+            received: lunch.latest,
+            snippet: lunch.snippet,
+            body: lunch.snippet,
+            message_id: lunch.key,
+            unread: true,
             mailbox: "inbox",
         ),
     )

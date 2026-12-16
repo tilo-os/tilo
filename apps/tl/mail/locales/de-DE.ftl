@@ -269,6 +269,11 @@ d-qmrb2bfn = Liest die Seite davor
 
 d-qmrb2bfn-query = Abfrage
 
+d-3avjxfgg = Weitere Nachrichten des Kontos laden
+    .doc = Nur das Konto, dessen Ordner geöffnet ist, benötigt die nächste Seite.
+
+d-3avjxfgg-query = Abfrage
+
 d-eon6gbrn = Neue Nachricht
     .doc = Beginnt eine Nachricht von dem Konto.
 
@@ -621,8 +626,6 @@ d-dhradxj7 = Kontohinweis
     .w-checked-by = Geprüft von { $label }, { $when }
 
 d-7rcrynvm = Mail
-
-d-4fjgzcq6 = Zusammengeführt
     .w-all-accounts = Alle Konten
     .w-all-inboxes = Alle Posteingänge
     .w-all-mail = Alle Mails
@@ -740,10 +743,16 @@ d-zp2cy2sc = Posteingang
 d-jgdzx3la = Unterhaltungsliste
 
 d-u43u7z6w = Unterhaltungszeile
+    .w-unread-flagged = Ungelesen, markiert
+    .w-flagged = Markiert
+    .w-unread-has-attachments = Ungelesen, mit Anhängen
+    .w-has-attachments = Mit Anhängen
+    .w-unread = Ungelesen
 
 d-77noqogh = Entwurfszeile
 
 d-bbuecgsi = Unterhaltung
+    .w-open-contact = Kontakt öffnen
     .w-reply-to = Antwort auf { $subject }
     .w-reply = Antworten
     .w-it-is-in-the-trash = Sie ist im Papierkorb

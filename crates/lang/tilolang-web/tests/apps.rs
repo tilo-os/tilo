@@ -926,33 +926,58 @@ fn quick_settings_volume_keeps_its_device_level_and_action() {
     assert!(tilolang_web::app_close(handle(&answer)));
 }
 
+fn nav_item<'a>(answer: &'a Json, title: &str) -> &'a str {
+    answer["body"]
+        .as_str()
+        .expect("page")
+        .split("<button ")
+        .find(|tag| {
+            tag.starts_with("type=\"button\" class=\"w-nav-item")
+                && tag
+                    .split("</button>")
+                    .next()
+                    .is_some_and(|body| body.contains(&format!(">{title}</span>")))
+        })
+        .expect("navigation item")
+        .split('>')
+        .next()
+        .expect("item attributes")
+}
+
+#[test]
+fn mail_opens_a_single_inbox_and_switches_to_the_accounts_archive() {
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/mail",
+        r#"{"scenario":"a mailbox on its own","width":1280,"height":800}"#,
+    );
+    let h = handle(&initial);
+    let body = initial["body"].as_str().expect("mail");
+    assert_eq!(body.matches("Mill Lane Lettings").count(), 1);
+    assert!(body.contains("w-list-row emphasized"));
+    assert!(body.contains(r#"aria-label="Unread, flagged""#));
+    assert!(body.contains(r#"aria-label="Has attachments""#));
+    assert!(body.contains("w-row-sub multiline"));
+    assert!(body.contains("Mia Chen") && body.contains("Bo Rivera"));
+    assert!(!body.contains("North Studio"));
+    let archive = fire(h, nav_item(&initial, "Archive"));
+    assert!(nav_item(&archive, "Archive").contains("aria-current=\"page\""));
+    let body = archive["body"].as_str().expect("archive");
+    assert!(body.contains("North Studio"));
+    assert!(!body.contains("Mill Lane Lettings"));
+    assert!(tilolang_web::app_close(h));
+}
+
 #[test]
 fn music_marks_the_current_place_across_navigation_sections() {
-    fn item<'a>(answer: &'a Json, title: &str) -> &'a str {
-        answer["body"]
-            .as_str()
-            .expect("page")
-            .split("<button ")
-            .find(|tag| {
-                tag.starts_with("type=\"button\" class=\"w-nav-item")
-                    && tag
-                        .split("</button>")
-                        .next()
-                        .is_some_and(|body| body.contains(&format!(">{title}</span>")))
-            })
-            .expect("navigation item")
-            .split('>')
-            .next()
-            .expect("item attributes")
-    }
     let files = files_json(&app_files());
     let initial = open(&files, "apps/tl/music", "");
     let h = handle(&initial);
-    let home = item(&initial, "Home");
+    let home = nav_item(&initial, "Home");
     assert!(home.contains("aria-current=\"page\""), "{home}");
-    let next = fire(h, item(&initial, "Liked"));
-    assert!(item(&next, "Liked").contains("aria-current=\"page\""));
-    assert!(!item(&next, "Home").contains("aria-current"));
+    let next = fire(h, nav_item(&initial, "Liked"));
+    assert!(nav_item(&next, "Liked").contains("aria-current=\"page\""));
+    assert!(!nav_item(&next, "Home").contains("aria-current"));
     assert!(tilolang_web::app_close(h));
 }
 
