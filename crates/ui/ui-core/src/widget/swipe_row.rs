@@ -9,9 +9,9 @@ use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{motion::Direction, motion::MotionValue, motion::Snap};
 
 use crate::widget::SwipeActionProps;
-use tilo_process_services::time::Instant;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
+use tilo_ui_base::virtual_viewport::KineticSampler;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{tokens::MotionSource, tokens::TextRole};
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::EventCtx, widget::Widget};
@@ -66,7 +66,8 @@ struct Drag {
     sideways: Option<bool>,
     /// Whether the finger left where it came down: a contact that never did is a tap.
     dragged: bool,
-    samples: [(f64, Instant); 2],
+    last_x: f64,
+    samples: KineticSampler,
 }
 
 #[tilo_ui_base::component::not_a_component(
@@ -157,16 +158,23 @@ impl SwipeRow {
         self.offset.release(0.0, velocity, timing, now);
     }
 
-    fn release(&mut self, drag: &Drag, cancelled: bool) {
+    fn release(&mut self, mut drag: Drag, cancelled: bool) {
         let now = tilo_ui_base::motion::frame_now();
         let offset = self.offset.get(now);
-        let [(x0, t0), (x1, t1)] = drag.samples;
-        let dt = t1.saturating_duration_since(t0).as_secs_f64();
-        let velocity = if dt > 0.0 { (x1 - x0) / dt } else { 0.0 };
+        let velocity = drag.samples.release(now).map_or(0.0, |(x, _)| x);
         let motion = tilo_ui_base::tokens::EffectiveMotion::default();
         let projected = Snap::rest_for(offset, velocity, motion);
-        let flung = projected.signum() == offset.signum() && self.past_threshold(projected);
-        if !cancelled && offset != 0.0 && (self.past_threshold(offset) || flung) {
+        // A deliberate pullback cancels even after crossing the threshold.
+        // Destructive commands always require the full distance under the finger.
+        let reached = self.past_threshold(offset);
+        let flick = (offset - drag.from).abs() >= 2.0 * SLOP
+            && self.side(offset).is_some_and(|side| !side.destructive);
+        if !cancelled
+            && drag.dragged
+            && drag.sideways == Some(true)
+            && (reached || flick)
+            && projected * offset.signum() >= self.width() * COMMIT_SHARE
+        {
             let side = if offset > 0.0 {
                 self.leading.as_mut()
             } else {
@@ -178,7 +186,9 @@ impl SwipeRow {
             }
         }
         // The motion is read with the theme's at the next draw; until then, the default.
-        self.settle(velocity, tilo_ui_base::tokens::EffectiveMotion::default());
+        // Keep the rebound on this side of the row.
+        let inward = (velocity * offset.signum()).clamp(-10.0 * offset.abs(), 0.0);
+        self.settle(inward * offset.signum(), motion);
     }
 
     /// A finger's drag that reaches the row as the pointer: the left button goes down once the
@@ -212,7 +222,14 @@ impl SwipeRow {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
-            } => TouchPhase::Ended,
+            } => {
+                // Touch emulation releases the pointer before forwarding both Ended
+                // and Cancelled. Only the original contact knows which occurred.
+                if let Some(drag) = self.drag.as_ref().filter(|drag| drag.id != POINTER) {
+                    return drag.sideways == Some(true) && drag.dragged;
+                }
+                TouchPhase::Ended
+            }
             _ => return false,
         };
         let started = phase == TouchPhase::Started;
@@ -240,7 +257,8 @@ impl SwipeRow {
                     from,
                     sideways: None,
                     dragged: false,
-                    samples: [(at.x, now), (at.x, now)],
+                    last_x: at.x,
+                    samples: KineticSampler::new(),
                 });
                 false
             }
@@ -255,7 +273,12 @@ impl SwipeRow {
                         drag.sideways = Some(moved.x.abs() > moved.y.abs());
                     }
                 }
-                drag.samples = [drag.samples[1], (at.x, now)];
+                // Raw touch and the emulated pointer can report the same position.
+                let dx = at.x - drag.last_x;
+                if dx.abs() > f64::EPSILON {
+                    drag.samples.record_drag(dx, 0.0, now);
+                    drag.last_x = at.x;
+                }
                 match drag.sideways {
                     Some(true) => {
                         let want = drag.from + moved.x;
@@ -266,7 +289,7 @@ impl SwipeRow {
                     Some(false) => {
                         let drag = self.drag.take();
                         if let Some(drag) = drag {
-                            self.release(&drag, true);
+                            self.release(drag, true);
                         }
                         false
                     }
@@ -274,12 +297,11 @@ impl SwipeRow {
                 }
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
-                let Some(mut drag) = self.drag.take_if(|drag| follows(drag, id)) else {
+                let Some(drag) = self.drag.take_if(|drag| follows(drag, id)) else {
                     return false;
                 };
-                drag.samples = [drag.samples[1], (at.x, now)];
                 let sideways = drag.sideways == Some(true) && drag.dragged;
-                self.release(&drag, phase == TouchPhase::Cancelled);
+                self.release(drag, phase == TouchPhase::Cancelled);
                 sideways
             }
             TouchPhase::Started => false,
@@ -309,12 +331,44 @@ impl SwipeRow {
         let (fill, ink) = uncovered_colors(theme, side.destructive, armed);
         scene.fill(Fill::NonZero, transform, fill, None, &uncovered);
         let inset = f64::from(theme.tokens.spacing.s4);
-        let icon = if armed {
-            f64::from(theme.tokens.metrics.icon_md)
-        } else {
-            f64::from(theme.tokens.metrics.icon_sm)
-        };
+        let small = f64::from(theme.tokens.metrics.icon_sm);
+        let large = f64::from(theme.tokens.metrics.icon_md);
+        let progress = (offset.abs() / (self.width() * COMMIT_SHARE)).min(1.0);
+        let icon = small + (large - small) * progress;
         if uncovered.width() < icon + 2.0 * inset {
+            return;
+        }
+        // A tall row can keep the caption beneath the glyph even on a phone.
+        let gap = f64::from(theme.tokens.spacing.s1);
+        let style = theme.text(TextRole::Caption);
+        let (w, h) = text.measure_style(&side.label, None, &style);
+        let (w, h) = (f64::from(w), f64::from(h));
+        if row.height() >= large + h + 3.0 * gap {
+            let width = uncovered
+                .width()
+                .min((self.width() * COMMIT_SHARE).max(w + 2.0 * gap));
+            let x = if offset > 0.0 {
+                uncovered.x0 + width / 2.0
+            } else {
+                uncovered.x1 - width / 2.0
+            };
+            let y = uncovered.center().y - (h + gap) * progress / 2.0;
+            side.icon.draw(
+                scene,
+                transform,
+                Rect::from_center_size((x, y), (icon, icon)),
+                ink,
+            );
+            if armed && width >= w + 2.0 * gap {
+                text.draw_style(
+                    scene,
+                    &side.label,
+                    ink,
+                    transform.pre_translate(Vec2::new(x - w / 2.0, y + icon / 2.0 + gap)),
+                    None,
+                    &style,
+                );
+            }
             return;
         }
         let x = if offset > 0.0 {

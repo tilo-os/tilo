@@ -107,6 +107,58 @@ tilo_test_env::scenario! {
         });
     }
 
+    phase a_flick_can_finish_a_short_swipe_but_a_pause_or_reversal_cancels;
+    {
+        for (middle, end, delay, destructive, expected) in [
+            (220., 260., 4, false, 1),
+            (220., 260., 160, false, 0),
+            (220., 260., 4, true, 0),
+            (390., 350., 4, false, 0),
+        ] {
+            let runs = Runs::new();
+            let mut action = counted("Favorite", &runs);
+            action.destructive = destructive;
+            let mut row = row(Some(action), None);
+            let at = now();
+            for (ms, phase, x) in [
+                (0, TouchPhase::Started, 200.),
+                (12, TouchPhase::Moved, middle),
+                (24, TouchPhase::Moved, end),
+                (24 + delay, TouchPhase::Ended, end),
+            ] {
+                with_monotonic_time(at + Duration::from_millis(ms), || {
+                    row.send(&touch(phase, Point::new(x, 24.)));
+                });
+            }
+            assert_eq!(runs.get(), expected, "to {end} after {delay}ms, destructive={destructive}");
+        }
+    }
+
+    phase a_cancelled_swipe_and_a_tap_on_the_rebound_never_commit;
+    {
+        use tilo_ui_base::interaction::{TouchClaim,TouchPointerEmulator};
+        let runs = Runs::new();
+        let mut row = row(Some(counted("Favorite", &runs)), None);
+        let mut emulator = TouchPointerEmulator::default();
+        with_monotonic_time(now(), || {
+            for (phase,x) in [
+                (TouchPhase::Started, 100.),
+                (TouchPhase::Moved, 300.),
+                (TouchPhase::Cancelled, 300.),
+                (TouchPhase::Started, 300.),
+                (TouchPhase::Ended, 300.),
+            ] {
+                let event = touch(phase, Point::new(x,24.));
+                let WindowEvent::Touch(contact) = &event else { unreachable!() };
+                for pointer in emulator.events_claimed(contact, |_| TouchClaim::DragAcross) {
+                    row.send(&pointer.window_event(contact.device_id));
+                }
+                row.send(&event);
+                assert_eq!(runs.get(), 0, "{phase:?}");
+            }
+        });
+    }
+
     phase a_short_swipe_springs_back_without_running;
     {
         let runs = Runs::new();
