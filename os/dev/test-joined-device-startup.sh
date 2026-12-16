@@ -260,6 +260,8 @@ vm_b test installed-atspi-apps.sh 'open Notes' > "$out/notes-open.txt" 2>&1 || {
   [ -z "$session_end" ] || die "the desktop session ended while Notes opened: $session_end"
   die "Notes did not open on the joined device"
 }
+vm_b shot joined-notes >/dev/null 2>&1 \
+  && cp -f "$run_b/joined-notes.png" "$out/" 2>/dev/null || true
 at "finding A's note on B"
 vm_b test installed-admin-actions.sh --find-note "$shared_note" \
   || die "B did not see the note from A's workspace"
@@ -267,8 +269,6 @@ vm_b ssh "$identity_manifest" > "$out/identity-after-notes.txt" \
   || die "could not record the identity directory"
 diff -u "$out/identity-before-notes.txt" "$out/identity-after-notes.txt" >&2 \
   || die "opening Notes wrote the identity directory"
-vm_b shot joined-notes >/dev/null 2>&1 \
-  && cp -f "$run_b/joined-notes.png" "$out/" 2>/dev/null || true
 # A note written on the joined device is durable, and Notes says so: the
 # keyboard types it, and the save state reads "Saved", never "Not saved".
 joined_sentence='Written on the joined device.'
