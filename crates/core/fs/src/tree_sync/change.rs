@@ -53,7 +53,7 @@ impl TreeSync {
         let changed = self.change_now(acting, change)?;
         let built = built.elapsed();
         self.whole.store(true, Ordering::Relaxed);
-        self.wake.notify_waiters();
+        self.wake.notify_one();
         let sent = std::time::Instant::now();
         self.wait_sent(CHANGE_SENT_WITHIN).await?;
         tracing::debug!(

@@ -761,7 +761,7 @@ impl TreeSync {
     /// service's timeout whether or not one is.
     pub async fn stop(mut self, within: Duration) {
         self.stopping.store(true, Ordering::Relaxed);
-        self.wake.notify_waiters();
+        self.wake.notify_one();
         if let Some(task) = self.task.take()
             && tokio::time::timeout(within, task).await.is_err()
         {
@@ -769,8 +769,8 @@ impl TreeSync {
         }
     }
 
-    /// The wake wait: whatever notices the peer changed calls
-    /// [`Notify::notify_waiters`] on it, which wakes the sync.
+    /// The wake wait: whatever notices the peer changed calls [`Notify::notify_one`] on it,
+    /// which wakes the sync, or is kept for it while it is in a pass.
     #[must_use]
     pub fn wake(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.wake)
@@ -873,7 +873,8 @@ impl TreeSync {
         status.state = status.folder_state();
         drop(status);
         self.status.publish();
-        self.wake.notify_waiters();
+        // Kept for the task if it is in a pass now, which then passes again at once.
+        self.wake.notify_one();
     }
 }
 
@@ -1771,38 +1772,30 @@ impl Sync {
             .iter()
             .map(|(chunk, _, bytes)| (*chunk, bytes.clone()))
             .collect();
-        // The merge runs away from the runtime's workers: a tree's first merge walks every
-        // node it brings, and a worker inside it stops answering agents, mounts and stops for
-        // as long as it takes.
-        let namespace = Arc::clone(&self.namespace);
-        let workspace = self.workspace.clone();
-        let merged = tokio::task::spawn_blocking(move || {
-            let _merging = tracing::trace_span!("tree.merge").entered();
-            let mut namespace = namespace.lock_recover();
-            let _holding = tracing::trace_span!(
-                target: HOLD_TARGET,
-                "namespace.hold",
-                site = "merge",
-                workspace = workspace.as_str()
-            )
-            .entered();
-            namespace
-                .take_documents(records)
-                .map(|()| {
-                    drop_device_layout(&mut namespace);
-                    namespace.listed_records()
-                })
-                .map_err(|error| error.to_string())
-        })
+        // The merge runs away from the runtime's workers, a record at a time: a tree's first
+        // merge walks every node it brings, and a worker inside it stops answering agents,
+        // mounts and stops for as long as a record of it takes.
+        let merging = records.len();
+        let merged = in_turns(
+            &self.namespace,
+            "merge",
+            &self.workspace,
+            records,
+            1,
+            merged_document,
+        )
         .await;
         let listed = match merged {
-            Ok(Ok(listed)) => listed,
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "the workspace's tree does not merge here");
-                return;
+            Ok(done) if done.len() == merging => {
+                listed_after_merge(Arc::clone(&self.namespace), self.workspace.clone()).await
             }
+            Ok(_) => Err("a record of the workspace's tree does not merge here".to_owned()),
+            Err(error) => Err(error.to_string()),
+        };
+        let listed = match listed {
+            Ok(listed) => listed,
             Err(error) => {
-                tracing::warn!(%error, "the workspace's tree merge could not run");
+                tracing::warn!(%error, "the workspace's tree does not merge here");
                 return;
             }
         };
@@ -2002,22 +1995,20 @@ impl Sync {
         let held_here: BTreeSet<TreeChunk> = heads.keys().copied().collect();
         let mut held_now = held_here.clone();
         held_now.extend(listed);
-        let (due, waiting) = self.due(dirty, held_now, &held_here);
+        let (due, waiting) = self.due(dirty, &held_now, &held_here);
+        let held_now = Arc::new(held_now);
         if due.is_empty() {
             self.dirty_since = waiting.then_some(since);
             self.unsent = 0;
             return Some(heads);
         }
-        let due: Vec<DueWrite> = due
-            .into_iter()
-            .map(|(chunk, sent)| DueWrite {
-                chunk,
-                sent,
-                kept: Arc::clone(&self.kept),
-                content: self.store.clone(),
-                checked_root,
-            })
-            .collect();
+        let due = going_out(
+            due,
+            &self.kept,
+            &held_now,
+            self.store.as_ref(),
+            checked_root,
+        );
         self.send_due(due, &heads, waiting, since).await;
         Some(heads)
     }
@@ -2110,7 +2101,7 @@ impl Sync {
     fn due(
         &mut self,
         dirty: Vec<TreeChunk>,
-        held_now: BTreeSet<TreeChunk>,
+        held_now: &BTreeSet<TreeChunk>,
         held_here: &BTreeSet<TreeChunk>,
     ) -> (Vec<(TreeChunk, Vec<automerge::ChangeHash>)>, bool) {
         let mut waiting = false;
@@ -2119,7 +2110,7 @@ impl Sync {
         let mut due = Vec::new();
         // The chunks the workspace's server does not hold yet go out first, and alone: every
         // other document of the tree waits until the server holds them, since it may name them.
-        let unheld = unheld_chunks(&self.documents, held_now);
+        let unheld = unheld_chunks(&self.documents, held_now.iter().copied());
         self.ask_after(&unheld, held_here);
         self.ordered_for.clone_from(&unheld);
         self.ordered.retain(|chunk| dirty.contains(chunk));
@@ -2517,8 +2508,70 @@ struct DueWrite {
     chunk: TreeChunk,
     sent: Vec<automerge::ChangeHash>,
     kept: Arc<KeptDocuments>,
+    held: Arc<BTreeSet<TreeChunk>>,
     content: Option<Arc<crate::ContentStore>>,
     checked_root: Option<u64>,
+}
+
+/// Merge one record the workspace's tree brought, in the turn that holds the namespace for it:
+/// a first tree of many records arrives a record at a time, so a mount's request waits for one
+/// of them, never for the tree.
+fn merged_document(namespace: &mut Namespace, record: (TreeChunk, Vec<u8>)) -> Option<()> {
+    let chunk = record.0;
+    match namespace.take_documents(vec![record]) {
+        Ok(()) => Some(()),
+        Err(error) => {
+            tracing::warn!(%error, chunk, "a record of the workspace's tree does not merge here");
+            None
+        }
+    }
+}
+
+/// The batch to go out: each record with where it is kept and the chunks the workspace held when
+/// the batch was read, the tree's own record last. Its journal is every record's, and journaling
+/// it once the chunks did their own leaves the turn carrying the chunk it names alone.
+fn going_out(
+    due: Vec<(TreeChunk, Vec<automerge::ChangeHash>)>,
+    kept: &Arc<KeptDocuments>,
+    held: &Arc<BTreeSet<TreeChunk>>,
+    content: Option<&Arc<crate::ContentStore>>,
+    checked_root: Option<u64>,
+) -> Vec<DueWrite> {
+    let mut due: Vec<DueWrite> = due
+        .into_iter()
+        .map(|(chunk, sent)| DueWrite {
+            chunk,
+            sent,
+            kept: Arc::clone(kept),
+            held: Arc::clone(held),
+            content: content.cloned(),
+            checked_root,
+        })
+        .collect();
+    due.sort_by_key(|due| due.chunk == 0);
+    due
+}
+
+/// The tree's own layout and every record it lists, as the merge left them, read under a hold of
+/// the namespace: what a device publishing the tree keeps a channel for.
+async fn listed_after_merge(
+    namespace: Arc<std::sync::Mutex<Namespace>>,
+    workspace: String,
+) -> Result<Vec<TreeChunk>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut namespace = namespace.lock_recover();
+        let _holding = tracing::trace_span!(
+            target: HOLD_TARGET,
+            "namespace.hold",
+            site = "merge",
+            workspace = workspace.as_str()
+        )
+        .entered();
+        drop_device_layout(&mut namespace);
+        namespace.listed_records()
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// What document `chunk` holds beyond `sent`, to go out, once its journal holds it.
@@ -2538,9 +2591,25 @@ fn journaled_write(
         chunk,
         sent,
         kept,
+        held,
         content,
         checked_root,
     } = due;
+    if chunk == 0 {
+        // The tree's own record names every chunk: it does not go out naming one the workspace
+        // does not hold yet, not even one a mount listed while the batch's other records went.
+        if let Some(unheld) = namespace
+            .listed_chunks()
+            .into_iter()
+            .find(|chunk| !held.contains(chunk))
+        {
+            tracing::debug!(
+                chunk = unheld,
+                "the tree's own record waits for a chunk a mount listed meanwhile"
+            );
+            return None;
+        }
+    }
     if let Err(error) = kept.journal_document_locked(namespace, chunk) {
         tracing::warn!(%error, chunk, "the workspace's tree is not journaled; it goes out once it is");
         return None;
