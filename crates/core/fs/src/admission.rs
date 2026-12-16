@@ -62,6 +62,8 @@ pub struct FileAdmission {
     /// Whom a file action naming an invoker is decided as ([`Decides`]).
     decides: Box<Decides>,
     held: Mutex<Option<(Instant, Held)>>,
+    /// Whether the policy last asked names an app in a grant ([`Self::names_apps`]).
+    names_apps: Mutex<Option<(Arc<WorkspacePolicy>, bool)>>,
     /// How long a write waits for a first policy ([`POLICY_WAIT`]).
     wait: Duration,
 }
@@ -94,6 +96,7 @@ impl FileAdmission {
             source,
             decides,
             held: Mutex::new(None),
+            names_apps: Mutex::new(None),
             wait: POLICY_WAIT,
         }
     }
@@ -171,6 +174,57 @@ impl FileAdmission {
         })
     }
 
+    /// Whether the workspace's policy names any app in a grant: only then can an app read less
+    /// than the person it runs for, and only then is a reading process's app worth naming
+    /// ([`Self::app_reads`]). Asked on every lookup, so the answer is kept for the policy held.
+    #[must_use]
+    pub fn names_apps(&self) -> bool {
+        let Some((policy, _)) = self.policy() else {
+            return false;
+        };
+        let mut known = self.names_apps.lock_recover();
+        if let Some((of, names)) = &*known
+            && Arc::ptr_eq(of, &policy)
+        {
+            return *names;
+        }
+        let names = policy
+            .grants
+            .iter()
+            .any(|grant| matches!(grant.grantee, tilo_action_policy::Grantee::App(_)));
+        *known = Some((policy, names));
+        names
+    }
+
+    /// Whether the app `invoker` names, acting for the person at this device, may read the
+    /// tree's node `node` (the tree as a whole with no node named): the person's own access,
+    /// bounded by what the workspace's grants to that app answer there ([`app_answer`]). Decided
+    /// at the node the file actions on it are, as [`Self::admits`] decides a write there; an ask
+    /// is a refusal, as nobody answers one for a read either.
+    #[must_use]
+    pub fn app_reads(&self, invoker: &Acting, node: Option<&str>) -> bool {
+        let Some((policy, signer)) = self.policy() else {
+            return false;
+        };
+        let access = MemberAccess::new(policy, signer);
+        let tree = fs_protocol::file_action::tree_node();
+        let at = access.node(&match node {
+            Some(node) => tree.item(node),
+            None => tree,
+        });
+        let cx = Context::at_time(tilo_clock::wall());
+        let person = access.invoked_by(invoker).map_or(Answer::Deny, |access| {
+            access.answer(&at, ActionKind::Read, &cx)
+        });
+        person.min(app_answer(
+            &access.policy,
+            invoker,
+            &at,
+            ActionKind::Read,
+            &cx,
+        )) == Answer::Allow
+    }
+
     /// Whether `invoker` (the person at this device when `None`) may take the file action
     /// `verb` on the tree's node `node`, or on the tree as a whole with no node named, inside the
     /// folders `above` (their nodes, nearest first). Waits for the workspace's policy while this
@@ -215,11 +269,41 @@ impl FileAdmission {
                 fs_protocol::file_action::FILE_ACTION_TYPE,
                 verb,
             );
-            (self.decides)(&access, invoker, &action, (&at, ActionKind::Undoable)) == Answer::Allow
+            (self.decides)(&access, invoker, &action, (&at, ActionKind::Undoable)).min(app_answer(
+                &access.policy,
+                invoker,
+                &at,
+                ActionKind::Undoable,
+                &cx,
+            )) == Answer::Allow
         } else {
             access.answer(&at, ActionKind::Undoable, &cx) == Answer::Allow
         }
     }
+}
+
+/// What the workspace's grants to the app `invoker` acts through answer for `kind` at `node`:
+/// Allow where none of them reaches the node, so an app reads and writes what its person does
+/// until the workspace says otherwise there. A grant that refuses the app the node, or any node
+/// above it, refuses it, whatever the person may do.
+fn app_answer(
+    policy: &WorkspacePolicy,
+    invoker: &Acting,
+    node: &TreePath,
+    kind: ActionKind,
+    cx: &Context<'_>,
+) -> Answer {
+    let Some(app) = &invoker.app else {
+        return Answer::Allow;
+    };
+    let decided = tilo_action_policy::decide(
+        &policy.grants,
+        &[tilo_action_policy::Grantee::app(app.as_str())],
+        node,
+        kind,
+        cx,
+    );
+    decided.grant().map_or(Answer::Allow, |_| decided.answer)
 }
 
 #[cfg(test)]

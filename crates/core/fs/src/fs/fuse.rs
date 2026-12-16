@@ -28,7 +28,7 @@ impl Filesystem for QuickFS {
     /// the same order, so a nonexistent name and a name hidden by the view cost the same work and
     /// return the same `ENOENT`.
     fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
-        self.lookup_as(Asker::from(req), parent, name, reply);
+        self.lookup_as(Asker::from(req), self.reader(), parent, name, reply);
     }
 
     fn getattr(&self, req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
@@ -48,7 +48,7 @@ impl Filesystem for QuickFS {
     }
 
     fn opendir(&self, req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
-        self.opendir_as(Asker::from(req), ino, reply);
+        self.opendir_as(Asker::from(req), self.reader(), ino, reply);
     }
 
     fn readdir(
@@ -177,7 +177,7 @@ impl Filesystem for QuickFS {
     }
 
     fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
-        self.open_as(Asker::from(req), ino, flags, reply);
+        self.open_as(Asker::from(req), self.reader(), ino, flags, reply);
     }
 
     fn read(
@@ -781,8 +781,15 @@ impl QuickFS {
         let _ = self.sync_namespace();
     }
 
-    pub(crate) fn lookup_as(&self, req: Asker, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
-        match self.lookup_request(req, parent.0, name.as_bytes()) {
+    pub(crate) fn lookup_as(
+        &self,
+        req: Asker,
+        reader: Reader,
+        parent: INodeNo,
+        name: &OsStr,
+        reply: ReplyEntry,
+    ) {
+        match self.looked_up(req, reader, parent.0, name.as_bytes()) {
             Ok((attr, ttl)) => {
                 reply.entry_with_ttls(&self.attr_ttl(ttl), &ttl, &attr, Generation(0));
             }
@@ -790,16 +797,23 @@ impl QuickFS {
         }
     }
 
-    pub(crate) fn opendir_as(&self, req: Asker, ino: INodeNo, reply: ReplyOpen) {
-        match self.opendir_request(req, ino.0) {
+    pub(crate) fn opendir_as(&self, req: Asker, reader: Reader, ino: INodeNo, reply: ReplyOpen) {
+        match self.opened_dir(req, reader, ino.0) {
             Ok(()) => reply.opened(FileHandle(0), FopenFlags::empty()),
             Err(errno) => reply.error(to_errno(errno)),
         }
     }
 
-    pub(crate) fn open_as(&self, req: Asker, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+    pub(crate) fn open_as(
+        &self,
+        req: Asker,
+        reader: Reader,
+        ino: INodeNo,
+        flags: OpenFlags,
+        reply: ReplyOpen,
+    ) {
         let _answering = self.activity.begin();
-        let (ino, handle, _writer) = match self.opened(req, ino.0, flags) {
+        let (ino, handle, _writer) = match self.opened(req, reader, ino.0, flags) {
             Ok(opened) => opened,
             Err(errno) => {
                 reply.error(to_errno(errno));
@@ -1140,25 +1154,47 @@ impl QuickFS {
         parent: u64,
         name: &[u8],
     ) -> Result<(FileAttr, Duration), i32> {
+        self.looked_up(caller, self.reader(), parent, name)
+    }
+
+    fn looked_up(
+        &self,
+        caller: Asker,
+        reader: Reader,
+        parent: u64,
+        name: &[u8],
+    ) -> Result<(FileAttr, Duration), i32> {
         self.answers(caller.uid())?;
         let _answering = self.activity.begin();
         note_request("lookup");
-        match self.layout.node(parent) {
+        let (attr, ttl) = match self.layout.node(parent) {
             Node::Tree(parent) => self
                 .lookup_entry(parent, name)
                 .map(|(attr, ttl)| (self.presented_to(caller, attr), ttl)),
             folder => self.device_entry(caller, folder, name),
         }
-        .ok_or(ENOENT)
+        .ok_or(ENOENT)?;
+        // An app refused what the name is finds nothing there.
+        if let Node::Tree(found) = self.layout.node(attr.ino.0) {
+            self.reads(caller, reader, found)?;
+        }
+        Ok((attr, ttl))
     }
 
     /// `opendir` of the folder `ino`, before its listing is read through the handle it opens.
     ///
     /// # Errors
     /// The errno the request is answered with.
-    pub fn opendir_request(&self, caller: Asker, _ino: u64) -> Result<(), i32> {
+    pub fn opendir_request(&self, caller: Asker, ino: u64) -> Result<(), i32> {
+        self.opened_dir(caller, self.reader(), ino)
+    }
+
+    fn opened_dir(&self, caller: Asker, reader: Reader, ino: u64) -> Result<(), i32> {
         self.answers(caller.uid())?;
-        Ok(())
+        match self.layout.node(ino) {
+            Node::Tree(ino) => self.reads(caller, reader, ino),
+            _ => Ok(()),
+        }
     }
 
     /// `open` of the file `ino` with `flags`: the handle it is open by.
@@ -1167,7 +1203,7 @@ impl QuickFS {
     /// The errno the request is answered with.
     pub fn open_request(&self, caller: Asker, ino: u64, flags: i32) -> Result<u64, i32> {
         let _answering = self.activity.begin();
-        self.opened(caller, ino, OpenFlags(flags))
+        self.opened(caller, self.reader(), ino, OpenFlags(flags))
             .map(|(_, handle, _)| handle)
     }
 
@@ -1176,6 +1212,7 @@ impl QuickFS {
     fn opened(
         &self,
         req: Asker,
+        reader: Reader,
         ino: u64,
         flags: OpenFlags,
     ) -> Result<(u64, u64, Option<WriterNote>), i32> {
@@ -1184,6 +1221,8 @@ impl QuickFS {
         let Node::Tree(ino) = self.layout.node(ino) else {
             return Err(EISDIR);
         };
+        // Whatever the mode, an open reads what it opens, or may.
+        self.reads(req, reader, ino)?;
         let writer = if matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
             None
         } else {

@@ -4,7 +4,9 @@
 //! writer reads its process's table, which may wait on the very mount: a process faulting in a
 //! page it maps from the folder holds its memory map while another of its threads writes. That
 //! read takes as long as it takes, and only its own request waits for it; the kernel's threads
-//! go on serving every other request, the fault included.
+//! go on serving every other request, the fault included. While the workspace grants an app
+//! anything, a lookup, a listing's open and a file's open name the process asking as well
+//! ([`Reader::Named`]), and are answered there too.
 
 use super::*;
 use std::collections::VecDeque;
@@ -151,15 +153,32 @@ impl Filesystem for Served {
     }
 
     fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
-        self.fs.lookup(req, parent, name, reply);
+        let reader = self.fs.reader();
+        let req = Asker::from(req);
+        if reader == Reader::Person {
+            self.fs.lookup_as(req, reader, parent, name, reply);
+            return;
+        }
+        only_its_account!(self.fs, req, reply);
+        let name = name.to_os_string();
+        self.answering
+            .answer(move |fs| fs.lookup_as(req, reader, parent, &name, reply));
     }
 
     fn getattr(&self, req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
         self.fs.getattr(req, ino, fh, reply);
     }
 
-    fn opendir(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
-        self.fs.opendir(req, ino, flags, reply);
+    fn opendir(&self, req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+        let reader = self.fs.reader();
+        let req = Asker::from(req);
+        if reader == Reader::Person {
+            self.fs.opendir_as(req, reader, ino, reply);
+            return;
+        }
+        only_its_account!(self.fs, req, reply);
+        self.answering
+            .answer(move |fs| fs.opendir_as(req, reader, ino, reply));
     }
 
     fn readdir(
@@ -185,16 +204,18 @@ impl Filesystem for Served {
     }
 
     fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
-        // A read names no writer: it is answered here, without waiting for anyone's process.
-        if matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
-            self.fs.open_as(Asker::from(req), ino, flags, reply);
+        // A read the person's own access decides names no one: it is answered here, without
+        // waiting for anyone's process.
+        let reader = self.fs.reader();
+        let req = Asker::from(req);
+        if reader == Reader::Person && matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
+            self.fs.open_as(req, reader, ino, flags, reply);
             return;
         }
         // Another account is refused here, before anything is queued for it.
         only_its_account!(self.fs, req, reply);
-        let req = Asker::from(req);
         self.answering
-            .answer(move |fs| fs.open_as(req, ino, flags, reply));
+            .answer(move |fs| fs.open_as(req, reader, ino, flags, reply));
     }
 
     fn read(

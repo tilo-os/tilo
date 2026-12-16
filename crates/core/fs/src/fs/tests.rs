@@ -3207,5 +3207,13 @@ mod one_account {
                 "the refused app opened the person's file with {flags:#o}"
             );
         }
+        assert!(
+            create(&fs, 4714, b"planted.txt").is_err(),
+            "the refused app made a file in the person's folder"
+        );
+        assert!(
+            create(&fs, 4715, b"made.txt").is_ok(),
+            "an app the workspace refuses nothing writes as its person does"
+        );
     }
 }

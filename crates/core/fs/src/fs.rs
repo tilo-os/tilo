@@ -600,6 +600,19 @@ impl From<&fuser::Request> for Asker {
     }
 }
 
+/// How a request that reads by name (a lookup, a listing's open, a file's open) is decided for
+/// the process asking it ([`QuickFS::reader`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reader {
+    /// With the person's own access: nothing the workspace grants names an app, so no app reads
+    /// less than its person does, and nobody's process is read.
+    Person,
+    /// By the app the asking process is, when it is one ([`crate::writer::Writer::App`]). Naming
+    /// it reads the process's table, so the mount answers the request off the threads that read
+    /// the kernel's ([`QuickFS::serve`]).
+    Named,
+}
+
 /// The process a write comes from, with its account when the kernel's request header names it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caller {
@@ -2316,6 +2329,49 @@ impl QuickFS {
         let writing = self.writing(caller)?;
         self.admit_within(writing.invoker.as_ref(), (None, Some(parent)), verb)?;
         Ok(writing.noted())
+    }
+
+    /// How this mount decides the reads by name it is asked now ([`Reader`]): by the app asking
+    /// only while the workspace grants an app anything, and with writers named at all.
+    pub(crate) fn reader(&self) -> Reader {
+        match (&self.writers, &self.admission) {
+            (Some(_), Some(admission)) if admission.names_apps() => Reader::Named,
+            _ => Reader::Person,
+        }
+    }
+
+    /// Whether the process `caller` names may read the tree's node `ino`, decided as `reader`
+    /// says: a Tilo app by its own grant, the person and any other program by the person's
+    /// access, which the view decides where the node is read.
+    ///
+    /// # Errors
+    /// `ENOENT` for an app the workspace refuses the node: what it may not read is not there
+    /// for it, as a name outside a share is not. `EACCES` for a process the mount cannot name.
+    fn reads(&self, caller: Asker, reader: Reader, ino: u64) -> Result<(), i32> {
+        let (Reader::Named, Some(writers), Some(admission)) =
+            (reader, &self.writers, &self.admission)
+        else {
+            return Ok(());
+        };
+        let _timing = OpTimer::new("app-read");
+        // The account was answered for already: the process is the person's.
+        let writer = writers.resolve(caller.pid(), None);
+        match writer {
+            crate::writer::Writer::App { .. } => {}
+            crate::writer::Writer::Unnamed => return Err(libc::EACCES),
+            crate::writer::Writer::Program { .. } | crate::writer::Writer::Person => {
+                return Ok(());
+            }
+        }
+        let invoker = writer
+            .invoker(admission.person().as_deref())
+            .ok_or(ENOENT)?;
+        let node = self.ns().id_for_ino(ino).map(str::to_owned);
+        if admission.app_reads(&invoker.acting, node.as_deref()) {
+            Ok(())
+        } else {
+            Err(ENOENT)
+        }
     }
 
     /// Whether the workspace admits the file action `verb` on `ino` by `invoker` (the person
