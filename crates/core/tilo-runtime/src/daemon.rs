@@ -753,7 +753,7 @@ impl Running {
     ///
     /// # Errors
     /// The person's services did not start in time, or the link was refused.
-    #[cfg(feature = "test-support")]
+    #[cfg(all(unix, feature = "test-support"))]
     pub fn link_seat(&self, within: Duration) -> io::Result<Vec<std::os::fd::OwnedFd>> {
         let token = hex::encode(self.person.within(within)?.shell_token());
         let stream = tilo_socket::connect(&self.native)?;
