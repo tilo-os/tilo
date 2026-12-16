@@ -67,6 +67,9 @@ struct Placed {
 /// A host's set of control hints, scheduled and drawn.
 pub struct HintLayer<S: 'static> {
     coach: Coach<S>,
+    /// The deadline a frame was last asked for, with the phase it was asked in
+    /// ([`Self::needs_frame`]).
+    asked: std::cell::Cell<Option<(Option<Phase>, Instant)>>,
     placed: Option<Placed>,
     /// Everything the last draw painted: the card with its shadow, the lit edge, the dot and where it
     /// goes.
@@ -78,6 +81,7 @@ impl<S: Copy + PartialEq + 'static> HintLayer<S> {
     pub fn new(specs: &'static [HintSpec<S>], learned: Learned) -> Self {
         Self {
             coach: Coach::new(specs, learned),
+            asked: std::cell::Cell::new(None),
             placed: None,
             painted: None,
         }
@@ -137,10 +141,37 @@ impl<S: Copy + PartialEq + 'static> HintLayer<S> {
     }
 
     /// Whether the hint on screen moves at `now`.
+    ///
+    /// A deadline is asked for once, in the phase it was asked in. The frame that comes advances
+    /// the hint, and the next phase asks for what it needs; a deadline no frame reached is asked
+    /// for again only when what the layer asks changes (a hint beginning, leaving or landing, or
+    /// a motion moving, whose instant follows the frame). Asking again for the same past deadline
+    /// asked the shell to draw a desktop that the draw could not change.
     #[must_use]
     pub fn needs_frame(&self, now: Instant, motion: EffectiveMotion) -> bool {
-        self.next_wake(now, motion)
-            .is_some_and(|at| at <= now + tilo_process_services::time::Duration::from_millis(17))
+        let Some(at) = self.next_wake(now, motion) else {
+            return false;
+        };
+        if at > now + tilo_process_services::time::Duration::from_millis(17) {
+            return false;
+        }
+        let asked = (self.coach.current().map(|current| current.phase), at);
+        if self.asked.get() == Some(asked) {
+            return false;
+        }
+        self.asked.set(Some(asked));
+        true
+    }
+
+    /// When the host should draw for the layer, as [`Self::needs_frame`] has asked: the deadline
+    /// the layer is still to ask for, and `None` while the one it asked for is waiting for the
+    /// frame that advances the hint. A host handed a deadline already past draws every turn for a
+    /// change the hint has already asked for and cannot make again.
+    #[must_use]
+    pub fn wake_deadline(&self, now: Instant, motion: EffectiveMotion) -> Option<Instant> {
+        let at = self.next_wake(now, motion)?;
+        let asked = (self.coach.current().map(|current| current.phase), at);
+        (self.asked.get() != Some(asked)).then_some(at)
     }
 
     /// When the layer next needs a frame: soon while a hint moves, at the
@@ -375,7 +406,11 @@ impl<S: Copy + PartialEq + 'static> HintLayer<S> {
 struct Painted(Option<Rect>);
 
 impl Painted {
-    const CARD_REACH: f64 = 40.0;
+    /// How far the pill's own paint reaches past its box: its glow and its contact shadow, which
+    /// the card clips at this reach (`card`'s layer). Damage that stops short of it draws a frame
+    /// the surface cannot paint in part, so a pill arriving frame by frame repainted the whole
+    /// desktop instead of the strip its glow touches.
+    const CARD_REACH: f64 = 80.0;
     const EDGE_REACH: f64 = 48.0;
 
     fn mark(&mut self, rect: Rect) {

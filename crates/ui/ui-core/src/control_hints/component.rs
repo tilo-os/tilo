@@ -592,7 +592,7 @@ impl Widget for ControlHints {
 
     fn next_wake_deadline(&self) -> Option<Instant> {
         let now = tilo_ui_base::motion::frame_now();
-        self.layer.next_wake(now, self.motion)
+        self.layer.wake_deadline(now, self.motion)
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {

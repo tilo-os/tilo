@@ -1851,6 +1851,12 @@ impl App {
         .unwrap_or(u64::MAX);
         self.layout.frames.drawn_commands =
             self.layout.frames.drawn_commands.saturating_add(commands);
+        // A frame that drew may have changed what any of its widgets says to a reader: the
+        // accessibility tree is walked again on the next refresh rather than read as what the
+        // last walk found. A hint that appears while nothing else changes is one such frame.
+        if commands > 0 {
+            self.mark_semantic_tree_stale();
+        }
         if let (Some(profiler), Some(started)) = (self.profiler.as_mut(), started) {
             profiler.record_draw_commands(commands);
             profiler.commit_frame(u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX));
