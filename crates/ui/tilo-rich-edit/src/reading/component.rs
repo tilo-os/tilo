@@ -17,6 +17,7 @@ use tilo_ui_base::{widget::TaffyTreeExt as _, widget::Widget};
 use ui::ColorCompat as _;
 
 mod pointer;
+mod sample;
 mod swipe;
 mod visible;
 use pointer::Press;
@@ -25,7 +26,7 @@ use swipe::Gesture;
 use super::from_rich;
 use super::layout::{ChapterLayout, ChapterLayoutRequest, LaidBlock, LayoutKind, layout_chapter};
 use super::model::{Block, CompositionStyle, ReadingStyle};
-use super::page::{PagePaint, draw_blocks};
+use super::page::{PagePaint, draw_blocks_with_body};
 
 /// How a reading page shows its text: a page at a time, scrolled as one column, or two pages
 /// side by side.
@@ -219,6 +220,7 @@ pub struct Reading {
     /// The passage selected now, a band for each block it crosses.
     drawn: Vec<Band>,
     turn: Option<Turn>,
+    excerpt: tilo_ui_base::motion::Presence,
     cursor: vello::kurbo::Point,
     dirty: bool,
 }
@@ -507,7 +509,11 @@ impl Reading {
             layout = layout_chapter(text, &request);
         }
         let measure = request.content_width;
-        let frontispiece = title
+        if self.is_location_sample() {
+            sample::fit(&mut layout, measure, h, &face, text);
+        }
+        let frontispiece = !self.is_location_sample()
+            && title
             && layout.page_count() == 1
             && layout.blocks.iter().all(|block| block.lines.len() <= 3);
         if frontispiece {
@@ -1036,7 +1042,10 @@ impl Reading {
         let colors = &theme.tokens.colors;
         let ink = self.ink.unwrap_or(colors.text_primary);
         let ink_dim = self.ink.map_or(colors.text_dim, |ink| ink.with_alpha(0.6));
-        let preview = self.sample && !self.boundary.is_none() && !self.flush;
+        let preview = self.is_location_sample();
+        if preview {
+            self.settle_excerpt(motion);
+        }
         let radius = if self.flush || self.paper.is_none() {
             0.0
         } else if preview {
@@ -1272,7 +1281,7 @@ impl Reading {
             );
         }
         for (page, rect) in self.columns(laid, paint.start) {
-            draw_blocks(
+            draw_blocks_with_body(
                 scene,
                 posed,
                 text,
@@ -1287,6 +1296,11 @@ impl Reading {
                     marks: paint.bands,
                     active_match: paint.active_match,
                     offset: paint.offset,
+                },
+                if self.is_location_sample() {
+                    self.excerpt_pose()
+                } else {
+                    Pose::REST
                 },
             );
         }
@@ -1352,6 +1366,7 @@ impl Described for Reading {
             toggle_controls: std::cell::Cell::new(false),
             drawn: Vec::new(),
             turn: None,
+            excerpt: tilo_ui_base::motion::Presence::opened(),
             cursor: vello::kurbo::Point::ZERO,
             dirty: true,
         };
@@ -1468,7 +1483,8 @@ impl Described for Reading {
             || language
                 .as_deref()
                 .is_some_and(|l| !l.is_empty() && l != self.language);
-        let typeset = text_changed || typography_changed;
+        let sample_changed = self.sample && self.boundary.is_none() != boundary.is_none();
+        let typeset = text_changed || typography_changed || sample_changed;
         // A confirmed preview already has the destination's line breaks.
         // Transfer them only for the same source and typography. lay_out
         // still checks the final viewport dimensions before drawing.
@@ -1537,6 +1553,19 @@ impl Described for Reading {
         self.animate_turns = animate_turns.unwrap_or(true);
         if !self.animate_turns && self.turn.take().is_some() {
             self.dirty = true;
+        }
+        if sample_changed || !self.animate_turns {
+            self.excerpt.snap(true);
+        } else if self.is_location_sample()
+            && text_changed
+            && self.section == section
+            && self.laid.is_some()
+            && self.turn.is_none()
+            && !self.excerpt.is_moving(tilo_ui_base::motion::frame_now())
+        {
+            // A stream of slider changes shares one arrival. Never blank the
+            // sample or queue older positions while the finger keeps moving.
+            self.excerpt.snap(false);
         }
         self.moved = moved;
         if self.section != section || text_changed || mode_changed || self.at_end.is_none() {
@@ -1759,6 +1788,8 @@ impl Widget for Reading {
 
     fn needs_animation_frame(&self) -> bool {
         self.ribbon.is_moving()
+            || !self.excerpt.is_open()
+            || self.excerpt.is_moving(tilo_ui_base::motion::frame_now())
             || self.turn.as_ref().is_some_and(|turn| {
                 turn.anim.target() < 1.0 || turn.anim.is_moving(tilo_ui_base::motion::frame_now())
             })

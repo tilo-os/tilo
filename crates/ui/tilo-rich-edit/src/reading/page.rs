@@ -6,6 +6,7 @@
 //! its distance below where the page begins. Nothing leaves the rect: the page is its own clip,
 //! so a line a paragraph overhangs or a glyph's colour never paints over the page's neighbours.
 
+use tilo_ui_base::motion::Pose;
 use tilo_ui_base::{text_render::FontChoice, text_render::TextRenderer, text_render::TextWeight};
 use vello::Scene;
 use vello::kurbo::Affine;
@@ -127,6 +128,18 @@ pub fn draw_blocks(
     page: usize,
     paint: &PagePaint<'_>,
 ) {
+    draw_blocks_with_body(scene, transform, text, layout, page, paint, Pose::REST);
+}
+
+pub(super) fn draw_blocks_with_body(
+    scene: &mut Scene,
+    transform: Affine,
+    text: &mut TextRenderer,
+    layout: &ChapterLayout,
+    page: usize,
+    paint: &PagePaint<'_>,
+    body: Pose,
+) {
     let Some(window) = PageWindow::new(layout, page, paint.rect, paint.offset) else {
         return;
     };
@@ -157,7 +170,24 @@ pub fn draw_blocks(
             );
         }
         draw_decoration(scene, transform, text, block, window.start, &y, paint);
-        draw_lines(scene, transform, text, block, &window, paint);
+        if block.kind == LayoutKind::Paragraph && !body.is_rest() {
+            // Fade only the excerpt ink. A translucent layer over the whole
+            // page would composite the stationary heading on every frame.
+            let moving = PagePaint {
+                ink: paint.ink.multiply_alpha(body.opacity),
+                ..*paint
+            };
+            draw_lines(
+                scene,
+                body.applied_to(transform),
+                text,
+                block,
+                &window,
+                &moving,
+            );
+        } else {
+            draw_lines(scene, transform, text, block, &window, paint);
+        }
     }
     scene.pop_layer();
 }

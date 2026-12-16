@@ -170,7 +170,16 @@ impl Reading {
                 }
             }
             previous = Some((block.index, fragment.end));
-            let text = fragment.text();
+            // The one-line preview title can elide visually. Keep its full
+            // name available to someone navigating by headings.
+            let text = if self.is_location_sample()
+                && block.kind == LayoutKind::Heading
+                && let Some(title) = self.text.as_ref().and_then(|rich| rich.blocks.first())
+            {
+                title.text.clone()
+            } else {
+                fragment.text()
+            };
             name.push_str(&text);
             let role = match block.kind {
                 LayoutKind::Heading => Role::Heading { level: block.level },

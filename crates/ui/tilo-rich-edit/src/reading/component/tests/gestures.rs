@@ -551,3 +551,80 @@ fn the_two_chapter_samples_match_across_the_release_frame() {
         );
     }
 }
+
+#[test]
+fn scrubbing_keeps_the_heading_still_and_shows_only_the_latest_passage() {
+    use tilo_ui_base::motion::{frame_now, pin_frame_at};
+    let queue = tilo_ui_base::Intents::default();
+    let heading = "An account of the north Atlantic islands and the passage to the far shore";
+    let sample = |words: &str, animate| ReadingProps {
+        sample: Some(words.to_owned()),
+        sample_heading: Some(heading.to_owned()),
+        scale: Some(0.85),
+        section: Some(1),
+        paper: Some("#f5ead6".into()),
+        animate_turns: Some(animate),
+        boundary: Event::View(Intent::new(&queue, "r", "boundary")),
+        ..ReadingProps::default()
+    };
+    let mut render = page_renderer();
+    let mut book = Reading::from_props("excerpt", sample("Snow.", true));
+    lay_out(&mut book, 272.0, 171.0).unwrap();
+    let title = book.synthetic_accessibility_rect(&[0]).unwrap();
+    let before = render(&mut book);
+    let at = frame_now();
+    let _frame = pin_frame_at(at);
+    book.set_props(sample(
+        &"The ferry sailed into the harbour. ".repeat(9),
+        true,
+    ));
+    lay_out(&mut book, 272.0, 171.0).unwrap();
+    let doc = book.accessibility().unwrap();
+    assert_eq!(doc.children[0].name.as_deref(), Some(heading));
+    let body = doc.children[1].name.as_deref().unwrap();
+    assert!(body.starts_with("The ferry") && body.ends_with('…'));
+    assert_eq!(book.synthetic_accessibility_rect(&[0]), Some(title));
+    let arriving = render(&mut book);
+    assert!(book.needs_animation_frame());
+    book.set_props(sample("Across the bay.", true));
+    lay_out(&mut book, 272.0, 171.0).unwrap();
+    assert!(
+        book.accessibility()
+            .unwrap()
+            .name
+            .unwrap()
+            .ends_with("Across the bay.")
+    );
+    let latest = render(&mut book);
+    let _later = pin_frame_at(at + std::time::Duration::from_secs(1));
+    let settled = render(&mut book);
+    assert!(latest != settled && arriving != latest);
+    assert!(!book.needs_animation_frame());
+    for (name, image) in [("arriving", &arriving), ("settled", &settled)] {
+        let changed = before
+            .chunks_exact(4)
+            .zip(image.chunks_exact(4))
+            .position(|(a, b)| a != b)
+            .expect("the excerpt changed");
+        let row = u32::try_from(changed / 480).unwrap();
+        assert!(
+            f64::from(row) >= title.y1,
+            "{name} first changed row {row}, heading {title:?}"
+        );
+    }
+    book.set_props(sample("Snow.", false));
+    lay_out(&mut book, 272.0, 171.0).unwrap();
+    assert!(before == render(&mut book));
+    assert!(!book.needs_animation_frame());
+    book.set_props(sample("Across the bay.", true));
+    lay_out(&mut book, 272.0, 171.0).unwrap();
+    book.paint(
+        &mut vello::Scene::new(),
+        Affine::IDENTITY,
+        &mut TextRenderer::new(),
+        &tilo_ui_base::theme::Theme::light().with_reduce_motion(true),
+    );
+    assert!(!book.needs_animation_frame());
+    assert!(settled == render(&mut book));
+    assert!(queue.take().is_empty());
+}
