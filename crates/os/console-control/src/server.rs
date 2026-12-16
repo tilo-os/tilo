@@ -68,11 +68,28 @@ impl Endpoint {
         if let Some(runtime) = tilo_paths::xdg::runtime_dir() {
             endpoints.push(Self::Socket(socket_path(&runtime, app)));
         }
-        if std::fs::metadata(VIRTIO_PORT).is_ok_and(|meta| meta.file_type().is_char_device()) {
+        if is_port(Path::new(VIRTIO_PORT)) {
             endpoints.push(Self::Port(PathBuf::from(VIRTIO_PORT)));
         }
         endpoints
     }
+}
+
+fn is_port(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.file_type().is_char_device())
+}
+
+// A VM can map the greeter before udev creates its named virtio link. Only
+// graphical listeners may wait for it. Unattended installation must still
+// discover an actual endpoint before relying on one to deliver instructions.
+fn wait_for_port(path: &Path, mut pause: impl FnMut()) -> bool {
+    for _ in 0..40 {
+        if is_port(path) {
+            return true;
+        }
+        pause();
+    }
+    is_port(path)
 }
 
 /// `<runtime>/tilo-console/<app>.sock`: where a program on the app's own machine reaches it.
@@ -299,9 +316,17 @@ impl ConsoleServer {
     pub fn serve_discovered(&self, waker: Waker) {
         self.set_waker(waker);
         let app = self.app;
-        for endpoint in Endpoint::discover(app) {
+        let mut endpoints = Endpoint::discover(app);
+        let has_port = endpoints.iter().any(|e| matches!(e, Endpoint::Port(_)));
+        if !has_port
+            && std::fs::read_dir("/sys/bus/virtio/devices")
+                .is_ok_and(|mut bus| bus.next().is_some())
+        {
+            endpoints.push(Endpoint::Port(PathBuf::from(VIRTIO_PORT)));
+        }
+        for endpoint in endpoints {
             match self.serve(&endpoint) {
-                Ok(()) => tracing::info!(app, ?endpoint, "console listening"),
+                Ok(()) => tracing::info!(app, ?endpoint, "console listener started"),
                 Err(error) => {
                     tracing::warn!(app, ?endpoint, %error, "console endpoint unavailable");
                 }
@@ -374,6 +399,9 @@ impl ConsoleServer {
     /// so the thread waits and reads again instead of treating it as the
     /// end of the channel.
     fn serve_port(&self, path: &Path) {
+        if !wait_for_port(path, || std::thread::sleep(Duration::from_millis(250))) {
+            return;
+        }
         loop {
             let opened = std::fs::OpenOptions::new()
                 .read(true)
@@ -381,6 +409,13 @@ impl ConsoleServer {
                 .open(path);
             match opened.and_then(|file| file.try_clone().map(|reader| (reader, file))) {
                 Ok((reader, writer)) => {
+                    if !reader
+                        .metadata()
+                        .is_ok_and(|meta| meta.file_type().is_char_device())
+                    {
+                        tracing::warn!(?path, "refusing a non-device console port");
+                        return;
+                    }
                     let _ = self.serve_lines(reader, writer, true);
                 }
                 Err(_) => std::thread::sleep(Duration::from_secs(1)),
@@ -545,6 +580,22 @@ mod tests {
     use std::os::unix::net::UnixStream;
     use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage, RemoteActionTarget};
     use tilo_actions::{ActionSpec, OperationKind};
+
+    #[test]
+    fn late_console_link_must_resolve_to_a_character_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let port = dir.path().join("console");
+        let mut polls = 0;
+        assert!(wait_for_port(&port, || {
+            polls += 1;
+            if polls == 2 {
+                std::os::unix::fs::symlink("/dev/null", &port).unwrap();
+            }
+        }));
+        std::fs::remove_file(&port).unwrap();
+        std::fs::write(&port, b"").unwrap();
+        assert!(!wait_for_port(&port, || {}));
+    }
 
     const OP: &str = "test.console";
 
