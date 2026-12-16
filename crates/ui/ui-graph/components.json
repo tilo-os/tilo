@@ -7221,7 +7221,14 @@
         },
         {
           "name": "sample",
-          "doc": "A short, noninteractive type sample. Show the first page at the chosen size, face, spacing and colours without handling input or reporting a place.",
+          "doc": "A short sample in the reader's type and colours. Never records progress. With a boundary handler, horizontal swipes request the adjacent section.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "sample_heading",
+          "doc": "An optional chapter heading on the same sheet as the sample.",
           "type": {
             "option": "text"
           }

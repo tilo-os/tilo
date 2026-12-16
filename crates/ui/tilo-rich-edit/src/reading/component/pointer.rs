@@ -52,8 +52,20 @@ impl Reading {
         self.cursor = at;
         let Some(press) = self.pressed else { return };
         if self.drawn.is_empty()
+            && !matches!(self.gesture, super::Gesture::Across(_))
             && press.start.distance(at) < tilo_ui_base::gesture::MULTI_CLICK_DIST
         {
+            return;
+        }
+        if self.sample {
+            let delta = press.start - at;
+            if delta.x.abs() > delta.y.abs() || matches!(self.gesture, super::Gesture::Across(_)) {
+                self.gesture = super::Gesture::Across(delta.x);
+                self.turn = None;
+                self.dirty = true;
+            } else {
+                self.cancel_press();
+            }
             return;
         }
         let Some(anchor) = press.word else {
@@ -89,6 +101,12 @@ impl Reading {
             return false;
         };
         self.pressed = None;
+        if self.sample
+            && let super::Gesture::Across(distance) = std::mem::take(&mut self.gesture)
+        {
+            self.release_swipe(distance, true);
+            return true;
+        }
         if !self.rect.contains(self.cursor) {
             self.cancel_press();
             return true;

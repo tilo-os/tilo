@@ -30,7 +30,7 @@ impl Reading {
     ) -> bool {
         let line = tilo_ui_base::widget::line_of_wheel();
         if let MouseScrollDelta::LineDelta(_, y) = delta {
-            return *y != 0.0 && self.advance(-f64::from(*y) * line);
+            return !self.sample && *y != 0.0 && self.advance(-f64::from(*y) * line);
         }
         let MouseScrollDelta::PixelDelta(position) = delta else {
             return false;
@@ -50,6 +50,12 @@ impl Reading {
         }
         let scale = scale.max(f64::EPSILON);
         let (dx, dy) = (-position.x / scale, -position.y / scale);
+        // A preview lives inside a scrolling sheet. Leave vertical input to
+        // the sheet, even when the preview has more text than it can show.
+        if self.sample && !matches!(self.gesture, Gesture::Across(_)) && dy.abs() >= dx.abs() {
+            self.cancel_gesture();
+            return false;
+        }
         if self.mode == ReadingMode::Continuous {
             if dy == 0.0 {
                 return false;
@@ -107,7 +113,11 @@ impl Reading {
 
     fn offset_for(&self, distance: f64) -> f64 {
         let fraction = distance / self.rect.width().max(1.0);
-        if self.neighbour(distance).is_some() {
+        if self.sample {
+            // The adjacent section arrives on release. Keep the excerpt
+            // under the finger with increasing resistance past a short pull.
+            0.32 * (fraction / 0.32).tanh()
+        } else if self.neighbour(distance).is_some() {
             fraction.clamp(-1.0, 1.0)
         } else {
             // The next chapter has not arrived yet. Resist the pull at the
@@ -116,7 +126,7 @@ impl Reading {
         }
     }
 
-    fn release_swipe(&mut self, distance: f64, released: bool) {
+    pub(super) fn release_swipe(&mut self, distance: f64, released: bool) {
         let threshold = (self.rect.width() * 0.18).clamp(36.0, 108.0);
         let mut offset = self.offset_for(distance);
         self.dirty = true;
@@ -199,7 +209,7 @@ impl Reading {
             }
         } else {
             // The chapter beyond the binding has not been loaded yet.
-            let shift = if offset > 0.0 {
+            let shift = if self.sample || offset > 0.0 {
                 -offset
             } else {
                 -offset * PARALLAX

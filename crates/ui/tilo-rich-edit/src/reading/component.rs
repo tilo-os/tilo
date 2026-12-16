@@ -59,9 +59,11 @@ pub struct ReadingProps {
     /// The text read: its paragraphs, headings, quotes, lists and section breaks.
     #[component(positional)]
     pub value: Option<tilo_ui_graph::rich::RichText>,
-    /// A short, noninteractive type sample. Show the first page at the chosen
-    /// size, face, spacing and colours without handling input or reporting a place.
+    /// A short sample in the reader's type and colours. Never records progress.
+    /// With a boundary handler, horizontal swipes request the adjacent section.
     pub sample: Option<String>,
+    /// An optional chapter heading on the same sheet as the sample.
+    pub sample_heading: Option<String>,
     /// The text's size as a multiple of the reading base (1.0 unless said), between 0.8 and 2.
     pub scale: Option<f64>,
     /// The line spacing as a multiple of the face's own (1.2 unless said).
@@ -337,6 +339,9 @@ impl Reading {
     }
 
     fn page_count(&self) -> usize {
+        if self.sample {
+            return 1;
+        }
         let Some(laid) = &self.laid else {
             return 1;
         };
@@ -883,16 +888,45 @@ impl Reading {
         let colors = &theme.tokens.colors;
         let ink = self.ink.unwrap_or(colors.text_primary);
         let ink_dim = self.ink.map_or(colors.text_dim, |ink| ink.with_alpha(0.6));
-        let sheet = vello::kurbo::RoundedRect::from_rect(
-            self.rect,
-            if self.flush || self.paper.is_none() {
-                0.0
-            } else {
-                f64::from(theme.tokens.radii.panel)
-            },
-        );
+        let preview = self.sample && !self.boundary.is_none() && !self.flush;
+        let radius = if self.flush || self.paper.is_none() {
+            0.0
+        } else if preview {
+            f64::from(theme.tokens.radii.detail)
+        } else {
+            f64::from(theme.tokens.radii.panel)
+        };
+        let sheet = vello::kurbo::RoundedRect::from_rect(self.rect, radius);
         if let Some(paper) = self.paper {
+            if preview {
+                tilo_ui_base::surface::shadow(
+                    scene,
+                    transform,
+                    self.rect,
+                    radius,
+                    &theme.tokens.elevation.contact,
+                );
+            }
             scene.fill(vello::peniko::Fill::NonZero, transform, paper, None, &sheet);
+            if preview {
+                // A narrow crease along the paper's binding, in the chosen ink.
+                use vello::peniko::{Brush, Fill, Gradient};
+                let x = self.rect.x0;
+                let fold = Gradient::new_linear((x, 0.0), (self.content_rect().x0, 0.0))
+                    .with_stops([
+                        (0.0_f32, ink.with_alpha(0.10)),
+                        (0.18, ink.with_alpha(0.02)),
+                        (0.30, ink.with_alpha(0.11)),
+                        (1.0, ink.with_alpha(0.0)),
+                    ]);
+                scene.fill(
+                    Fill::NonZero,
+                    transform,
+                    &Brush::Gradient(fold),
+                    None,
+                    &sheet,
+                );
+            }
         }
         self.ribbon.follow(self.bookmarked, motion);
         if self.ribbon.is_drawn() {
@@ -1175,21 +1209,36 @@ impl Described for Reading {
     }
 
     fn set_props(&mut self, props: ReadingProps) -> bool {
-        // A sample has the reader's typography, but no navigation, selection
-        // or progress. A switch between the two needs a fresh surface.
+        // A sample never owns a reading position or selection. A switch
+        // between a sample and a live book needs a fresh surface.
         if self.sample != props.sample.is_some() {
             return false;
         }
         let props = if let Some(text) = props.sample {
+            use tilo_ui_graph::rich::{Attr, Block, RichText};
+            let mut blocks = Vec::new();
+            if let Some(heading) = props.sample_heading.filter(|name| !name.trim().is_empty()) {
+                blocks.push(Block {
+                    kind: "heading".to_owned(),
+                    text: heading,
+                    attrs: [("level".to_owned(), Attr::Int(3))].into(),
+                    ..Default::default()
+                });
+            }
+            if !text.is_empty() || blocks.is_empty() {
+                blocks.push(Block {
+                    kind: "paragraph".to_owned(),
+                    text,
+                    ..Default::default()
+                });
+            }
             ReadingProps {
-                value: Some(tilo_ui_graph::rich::RichText {
-                    blocks: vec![tilo_ui_graph::rich::Block {
-                        kind: "paragraph".to_owned(),
-                        text,
-                        ..Default::default()
-                    }],
+                value: Some(RichText {
+                    blocks,
                     ..Default::default()
                 }),
+                section: props.section,
+                boundary: props.boundary,
                 scale: props.scale,
                 spacing: props.spacing,
                 face: props.face,
@@ -1198,7 +1247,7 @@ impl Described for Reading {
                 justified: props.justified,
                 paper: props.paper,
                 ink: props.ink,
-                animate_turns: Some(false),
+                animate_turns: props.animate_turns,
                 ..ReadingProps::default()
             }
         } else {
@@ -1206,6 +1255,7 @@ impl Described for Reading {
         };
         let ReadingProps {
             sample: _,
+            sample_heading: _,
             value,
             scale,
             spacing,
@@ -1431,7 +1481,12 @@ impl tilo_ui_base::widget::capability::ReadingSurface for Reading {
 
 // Keep the sample stable while dragging a type slider, so the control stays
 // beneath the pointer. The sample shows fewer lines at larger sizes.
-const SAMPLE_HEIGHT: f32 = 6.0 * ReadingStyle::BODY_CONTENT_PX;
+impl Reading {
+    fn sample_height(&self) -> f32 {
+        let lines = if self.boundary.is_none() { 6.0 } else { 9.0 };
+        lines * ReadingStyle::BODY_CONTENT_PX
+    }
+}
 
 impl Widget for Reading {
     tilo_ui_base::described!();
@@ -1447,7 +1502,7 @@ impl Widget for Reading {
             size: taffy::Size {
                 width: taffy::Dimension::percent(1.0),
                 height: if self.sample {
-                    taffy::Dimension::length(SAMPLE_HEIGHT)
+                    taffy::Dimension::length(self.sample_height())
                 } else {
                     taffy::Dimension::auto()
                 },
@@ -1474,7 +1529,7 @@ impl Widget for Reading {
             taffy::AvailableSpace::MinContent | taffy::AvailableSpace::MaxContent => 640.0,
         });
         let height = if self.sample {
-            SAMPLE_HEIGHT
+            self.sample_height()
         } else {
             known.height.unwrap_or(match available.height {
                 taffy::AvailableSpace::Definite(height) => height,
@@ -1576,7 +1631,9 @@ impl Widget for Reading {
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
-        if self.sample {
+        if self.sample
+            && (self.boundary.is_none() || matches!(event, WindowEvent::KeyboardInput { .. }))
+        {
             return;
         }
         match event {

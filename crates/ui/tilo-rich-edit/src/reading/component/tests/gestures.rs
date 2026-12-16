@@ -340,3 +340,53 @@ fn a_drag_keeps_its_anchor_when_the_reader_resizes_between_paragraphs() {
         ))
     );
 }
+
+#[test]
+fn preview_swipes_browse_sections_without_leaking_into_the_live_reader() {
+    use TouchPhase::{Cancelled, Ended, Moved, Started};
+    use tilo_ui_base::synthetic_input::mouse_wheel;
+    let queue = tilo_ui_base::Intents::default();
+    let preview = |section| ReadingProps {
+        sample: Some(long_text()),
+        sample_heading: Some(format!("Chapter {section}")),
+        section: Some(section),
+        boundary: Event::View(Intent::new(&queue, "r", "boundary")),
+        showing: Event::View(Intent::new(&queue, "r", "showing")),
+        ..ReadingProps::default()
+    };
+    let mut book = Reading::from_props("excerpt", preview(2));
+    lay_out(&mut book, 320.0, 171.0).unwrap();
+    let mut hand = TouchPointerEmulator::default();
+    for phase in [Cancelled, Ended] {
+        finger(&mut book, &mut hand, Started, Point::new(240.0, 70.0));
+        finger(&mut book, &mut hand, Moved, Point::new(100.0, 75.0));
+        assert!(book.slide_offset(0.0).unwrap() > 0.1);
+        assert!(queue.take().is_empty());
+        finger(&mut book, &mut hand, phase, Point::new(100.0, 75.0));
+    }
+    let events = queue.take();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event, "boundary");
+    assert_eq!(events[0].value, Some(Value::Int(1)));
+    book.set_props(preview(3));
+    assert!(book.needs_animation_frame());
+    lay_out(&mut book, 320.0, 171.0).unwrap();
+    assert!(
+        book.accessibility()
+            .unwrap()
+            .name
+            .unwrap()
+            .contains("Chapter 3")
+    );
+    dispatch(&mut book, &cursor_moved(40.0, 70.0));
+    assert!(!dispatch(&mut book, &mouse_wheel(0.0, -1.0)));
+    dispatch(&mut book, &mouse_press());
+    dispatch(&mut book, &cursor_moved(190.0, 70.0));
+    dispatch(&mut book, &cursor_moved(40.0, 70.0));
+    dispatch(&mut book, &mouse_release());
+    assert!(queue.take().is_empty());
+    dispatch(&mut book, &mouse_press());
+    dispatch(&mut book, &cursor_moved(190.0, 70.0));
+    dispatch(&mut book, &mouse_release());
+    assert_eq!(queue.take()[0].value, Some(Value::Int(-1)));
+}
