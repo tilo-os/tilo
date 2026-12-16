@@ -104,7 +104,7 @@ fn check_op_permission(
         |invoker: Option<&tilo_member_types::Acting>,
          node: &tilo_action_policy::TreePath,
          kind: ActionKind| { author.answer(invoker, node, kind, &cx) == Answer::Allow };
-    match crate::receipt::decide_opened(
+    match crate::receipt::decide_opened_checked(
         (op, None),
         &document,
         (
@@ -116,6 +116,7 @@ fn check_op_permission(
         &state.surfaces,
         &allows,
         (state.imported.as_ref(), None),
+        false,
     ) {
         Ok(collab_types::receipt::Receipt::Admit) => Ok(()),
         Ok(collab_types::receipt::Receipt::Hold) => Err(ValidationError::SurfaceUnavailable),

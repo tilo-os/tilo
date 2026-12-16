@@ -49,6 +49,19 @@ pub(super) fn fixture() -> Fixture {
 
 /// [`fixture`] with each of `records` of [`APP`] seeded alike.
 pub(super) fn fixture_holding(records: &[&str]) -> Fixture {
+    let mut document = AutoCommit::new();
+    document.put(ROOT, "value", "base").unwrap();
+    document.commit();
+    fixture_with(
+        &records
+            .iter()
+            .map(|record| (*record, document.save()))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// [`fixture_holding`], seeding each of `records`, by its id of [`APP`], with `bytes`.
+pub(super) fn fixture_with(records: &[(&str, Vec<u8>)]) -> Fixture {
     let (owner, authority) = device(1, 2);
     let (other, other_cert) = device(1, 3);
     let (editor, editor_cert) = device(110, 111);
@@ -80,20 +93,17 @@ pub(super) fn fixture_holding(records: &[&str]) -> Fixture {
         now,
     )
     .unwrap();
-    let mut document = AutoCommit::new();
-    document.put(ROOT, "value", "base").unwrap();
-    document.commit();
     native
         .install_seed(
             SeedState {
                 workspace_changes,
                 documents: records
                     .iter()
-                    .map(|record| SeedDocument {
+                    .map(|(record, bytes)| SeedDocument {
                         app_id: APP.into(),
                         document_id: (*record).into(),
                         kind: "test".into(),
-                        bytes: document.save(),
+                        bytes: bytes.clone(),
                     })
                     .collect(),
             },

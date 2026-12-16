@@ -2003,12 +2003,27 @@ impl StatePeer {
         let imported = self
             .governance()
             .imported_invoker(source, app_id, record, envelope.seq);
+        // A record sent whole by a device that administers the workspace's history is that
+        // checkpoint of the record — the owner's write of it as it stands — and is decided as
+        // itself, never change by change at the grants of the moment.
+        let checkpoint = envelope.encryption.is_none()
+            && matches!(
+                collab_types::DocumentMutation::decode(&envelope.payload),
+                Ok(collab_types::DocumentMutation::Snapshot(_))
+            )
+            && member.acting.person_id().is_some_and(|person| {
+                person == hex::encode(self.core.owner)
+                    || self.core.workspace_doc.as_ref().is_some_and(|doc| {
+                        doc.workspace_policy(&self.core.workspace)
+                            .is_administrator(person)
+                    })
+            });
         // A change a holder hands on from its store was admitted when it was made: one that
         // names no kind of the records it writes keeps the verdict it got then.
         let decide = if reading.retained {
             collab_admission::decide_op_replayed
         } else {
-            collab_admission::decide_opened
+            collab_admission::receipt::decide_opened_checked
         };
         // The invocations the changes keep, and the calls a host made them for, are checked above
         // as they are read: this decides their grants and units, once.
@@ -2031,6 +2046,7 @@ impl StatePeer {
                 // A framework change that names no one is its signer's: the device's person, or
                 // the agent its key is certified for.
                 (imported.as_ref(), Some(&member.acting)),
+                checkpoint,
             )
         };
         let decided = decide_under(&self.surfaces, held);

@@ -30,7 +30,7 @@ pub fn decide_op(
     surfaces: &Surfaces,
     allows: &Allows<'_>,
 ) -> Result<Receipt, ReceiptRefusal> {
-    decide_opened(
+    decide_opened_checked(
         (op, None),
         document,
         (kind, held, None),
@@ -38,6 +38,7 @@ pub fn decide_op(
         surfaces,
         allows,
         (None, None),
+        false,
     )
 }
 
@@ -150,6 +151,38 @@ pub fn decide_opened(
     allows: &Allows<'_>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
 ) -> Result<Receipt, ReceiptRefusal> {
+    decide_opened_checked(
+        (op, opened),
+        document,
+        (kind, held, pinned),
+        holding,
+        surfaces,
+        allows,
+        (imported, signer),
+        false,
+    )
+}
+
+/// [`decide_opened`] with `checkpoint` telling whether `op` is the record sent whole by a device
+/// that administers the workspace's history: that write is the record as it stands, and what it
+/// holds is not decided again change by change at the grants of the moment.
+///
+/// # Errors
+/// As [`decide_opened`].
+pub fn decide_opened_checked(
+    (op, opened): (&SignedOp, Option<&[automerge::Change]>),
+    document: &WrittenDocument<'_>,
+    (kind, held, pinned): (
+        Option<&str>,
+        Option<automerge::AutoCommit>,
+        Option<[u8; 32]>,
+    ),
+    holding: Option<&automerge::Automerge>,
+    surfaces: &Surfaces,
+    allows: &Allows<'_>,
+    (imported, signer): (Option<&Acting>, Option<&Acting>),
+    checkpoint: bool,
+) -> Result<Receipt, ReceiptRefusal> {
     decide_op_settled(
         (op, opened),
         document,
@@ -157,7 +190,7 @@ pub fn decide_opened(
         holding,
         surfaces,
         allows,
-        (false, imported, signer),
+        (false, imported, signer, checkpoint),
     )
 }
 
@@ -180,6 +213,7 @@ pub fn decide_op_replayed(
     surfaces: &Surfaces,
     allows: &Allows<'_>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
+    checkpoint: bool,
 ) -> Result<Receipt, ReceiptRefusal> {
     decide_op_settled(
         (op, opened),
@@ -188,7 +222,7 @@ pub fn decide_op_replayed(
         holding,
         surfaces,
         allows,
-        (true, imported, signer),
+        (true, imported, signer, checkpoint),
     )
 }
 
@@ -245,7 +279,7 @@ fn decide_op_settled(
     holding: Option<&automerge::Automerge>,
     surfaces: &Surfaces,
     allows: &Allows<'_>,
-    (replay, imported, signer): (bool, Option<&Acting>, Option<&Acting>),
+    (replay, imported, signer, checkpoint): (bool, Option<&Acting>, Option<&Acting>, bool),
 ) -> Result<Receipt, ReceiptRefusal> {
     use tilo_action_policy::roles;
     // A migration is the framework's change, never a history move its app claims: bytes that read
@@ -279,7 +313,7 @@ fn decide_op_settled(
             holding,
             surfaces,
             allows,
-            (replay, imported, signer),
+            (replay, imported, signer, checkpoint),
         ),
     }
 }
@@ -299,7 +333,7 @@ fn decide_change_op(
     holding: Option<&automerge::Automerge>,
     surfaces: &Surfaces,
     allows: &Allows<'_>,
-    (replay, imported, signer): (bool, Option<&Acting>, Option<&Acting>),
+    (replay, imported, signer, checkpoint): (bool, Option<&Acting>, Option<&Acting>, bool),
 ) -> Result<Receipt, ReceiptRefusal> {
     // An op of an app that publishes no surface (and of a record that
     // names none) is decided as an edit of the record; one naming a
@@ -310,13 +344,13 @@ fn decide_change_op(
     else {
         return decide_as_document_edit(
             (
-                opened_changes(op, opened, whole_read(document))?.as_deref(),
+                opened_changes(op, opened, whole_read(document) && !checkpoint)?.as_deref(),
                 &op.claims,
             ),
             (document, holding),
             allows,
             (imported, signer),
-            whole(op),
+            whole(op) && !checkpoint,
         );
     };
     // A change of a store's content document that names no kind is of the one resource the
@@ -325,7 +359,7 @@ fn decide_change_op(
     let kind = kind.or(content);
     let surface_for =
         |kind: Option<&str>| source.surface(document, kind.or(content), op.surface.as_ref());
-    let Some(changes) = opened_changes(op, opened, whole_read(document))? else {
+    let Some(changes) = opened_changes(op, opened, whole_read(document) && !checkpoint)? else {
         // A sealed op: the server decides the claims its envelope carries, each as who it names
         // ([`sealed_invoker`]); devices check the changes once they open them.
         let mut claims = op.claims.clone();
@@ -347,7 +381,7 @@ fn decide_change_op(
         holding,
         &surface_for,
         allows,
-        (replay, imported, signer),
+        (replay, imported, signer, checkpoint),
     )
 }
 
@@ -366,7 +400,7 @@ fn decide_cleartext_changes(
     holding: Option<&automerge::Automerge>,
     surface_for: &SurfaceFor<'_>,
     allows: &Allows<'_>,
-    (replay, imported, signer): (bool, Option<&Acting>, Option<&Acting>),
+    (replay, imported, signer, checkpoint): (bool, Option<&Acting>, Option<&Acting>, bool),
 ) -> Result<Receipt, ReceiptRefusal> {
     // The units each change writes, read from the record as this
     // receiver holds it.
@@ -387,7 +421,12 @@ fn decide_cleartext_changes(
     let written = held.and_then(|held| collab_types::units::units_by_change(held, changes));
     // The nodes each change writes in a record of the workspace's files tree, as this receiver
     // holds it: a change of the tree is decided by what it writes, not by the file it names.
-    let tree = collab_types::receipt::tree_writes(document.document, holding, changes, whole(op));
+    let tree = collab_types::receipt::tree_writes(
+        document.document,
+        holding,
+        changes,
+        whole(op) && !checkpoint,
+    );
     let mut claims = cleartext_claims(changes, written.as_ref(), (imported, signer))?;
     collab_types::claim::name_record_kinds(&mut claims, &kinds);
     // A change whose earlier changes are not here yet waits, never refused.
