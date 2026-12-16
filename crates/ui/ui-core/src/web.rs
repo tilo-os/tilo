@@ -626,35 +626,50 @@ impl WebRender for Slider {
         let val = ctx
             .binding_float()
             .unwrap_or_else(|| props.value.state.get());
-        let min = props.min.unwrap_or(0.0);
-        let max = props.max.unwrap_or(100.0);
-        let step = props.step.unwrap_or(1.0);
-        out.push_str("<div class=\"w-slider\"");
+        let label = props.label.clone().unwrap_or_default();
+        let enabled = props.enabled;
+        let shows_value = props.shows_value;
+        let slider = <Slider as tilo_ui_base::component::Described>::from_props(ctx.key(), props);
+        let (min, max, val, spoken) = slider.presentation(val);
+        let step = slider
+            .step_size()
+            .map_or_else(|| "any".to_owned(), |v| v.to_string());
+        let pct = if max > min {
+            (val - min) / (max - min) * 100.0
+        } else {
+            0.0
+        };
+        out.push_str(r#"<div class="w-slider""#);
         ctx.write_key_attr(out);
         out.push('>');
-        if let Some(label) = props.label.as_deref().filter(|s| !s.is_empty()) {
+        if !label.is_empty() {
             let _ = write!(
                 out,
-                "<span class=\"w-slider-label\">{}</span>",
-                escape(label)
+                r#"<span class="w-slider-label">{}</span>"#,
+                escape(&label)
             );
         }
         let _ = write!(
             out,
-            "<input type=\"range\" class=\"w-slider-input\" min=\"{min}\" max=\"{max}\" step=\"{step}\" value=\"{val}\" data-a=\"edit\""
+            r#"<input type="range" class="w-slider-input" min="{min}" max="{max}" step="{step}" value="{val}" style="--w-pct:{pct:.3}%" aria-valuetext="{spoken}""#
         );
-        if let Some(label) = props.label.as_deref() {
-            let _ = write!(out, r#" aria-label="{}""#, escape(label));
+        if !label.is_empty() {
+            let _ = write!(out, r#" aria-label="{}""#, escape(&label));
         }
         ctx.write_key_attr(out);
-        if !props.enabled {
+        if ctx.has_event("change") && !ctx.has_binding() {
+            out.push_str(r#" data-a="slide""#);
+        } else {
+            out.push_str(r#" data-a="edit""#);
+        }
+        if !enabled || min >= max {
             out.push_str(" disabled");
         }
         out.push('>');
-        if props.shows_value {
+        if shows_value {
             let _ = write!(
                 out,
-                "<span class=\"w-text secondary numeric\">{val:.1}</span>"
+                r#"<span class="w-text secondary numeric">{spoken}</span>"#
             );
         }
         out.push_str("</div>");
@@ -1182,6 +1197,14 @@ impl WebRender for DeclaredPanel {
         }
         out.push_str("<div class=\"w-panel\"");
         ctx.write_key_attr(out);
+        if props.fill {
+            out.push_str(" data-fill");
+        } else if let Some(width) = props.width {
+            let _ = write!(out, r#" style="--panel-width:{width}px" data-sized"#);
+        }
+        if props.fill_height {
+            out.push_str(" data-fill-height");
+        }
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }

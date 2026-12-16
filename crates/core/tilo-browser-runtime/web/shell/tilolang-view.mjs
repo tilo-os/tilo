@@ -2429,6 +2429,10 @@ export function mountTilolangApp({
       const val = Number(el.value ?? 0);
       const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
       el.style.setProperty('--w-pct', `${pct.toFixed(2)}%`);
+      if (el.dataset.a === 'slide') {
+        sendWebCmd({kind:'fire', key:el.dataset.k, event:'change', value:val}, {debounceForward:true});
+        return;
+      }
     }
     if (el.tagName === 'TEXTAREA' && (el.classList.contains('w-code-textarea') || el.classList.contains('w-code-area'))) {
       const gutter = el.parentElement?.querySelector?.('.w-code-gutter');

@@ -772,3 +772,33 @@ fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
     assert!(updated[0].contains("aria-checked=\"false\""));
     assert!(tilolang_web::app_close(shell));
 }
+
+#[test]
+fn quick_settings_volume_keeps_its_device_level_and_action() {
+    let files = files_json(&app_files());
+    let answer = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"the quick settings, at work","width":1280,"height":800}"#,
+    );
+    let slider = answer["body"]
+        .as_str()
+        .expect("shell")
+        .split('<')
+        .find(|tag| {
+            tag.starts_with("input type=\"range\"") && tag.contains("aria-label=\"Volume\"")
+        })
+        .expect("volume control");
+    for attribute in [
+        "max=\"1\"",
+        "value=\"0.62\"",
+        "aria-valuetext=\"62%\"",
+        "data-a=\"slide\"",
+    ] {
+        assert!(
+            slider.contains(attribute),
+            "missing {attribute} in {slider}"
+        );
+    }
+    assert!(tilolang_web::app_close(handle(&answer)));
+}

@@ -409,6 +409,18 @@ impl Slider {
         )
     }
 
+    /// Project an incoming value without writing to its binding. A hosted
+    /// control must use the same step grid and spoken value as native.
+    pub(crate) fn presentation(&self, value: f64) -> (f64, f64, f64, String) {
+        let value = self.constrain(value);
+        (
+            self.range.0,
+            self.range.1,
+            value,
+            self.spoken_value_of(value),
+        )
+    }
+
     /// Clamp `value` into the range and onto the step grid.
     fn constrain(&self, value: f64) -> f64 {
         let (min, max) = self.range;

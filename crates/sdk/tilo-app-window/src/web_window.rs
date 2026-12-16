@@ -1730,21 +1730,29 @@ impl Source for WebNodeSource<'_> {
     }
 
     fn binding(&mut self, name: &str) -> Option<BoundValue> {
-        let binding = self.node.binding.as_ref()?;
         let ty = &self.desc.binding(name)?.ty;
-        let current = self.window.bound_value(self.level, &self.node.key);
+        // A view can supply a reading and an action instead of binding
+        // an editable field (for example the current output volume).
+        let (current, field) = if let Some(binding) = &self.node.binding {
+            (
+                self.window.bound_value(self.level, &self.node.key),
+                binding.name.as_str(),
+            )
+        } else {
+            (Some(self.node.props.get(name)?), "")
+        };
         Some(match ty {
             Type::Bool => BoundValue::Bool(Bound {
                 state: tilo_ui_base::LocalState::new(current.and_then(wire_bool).unwrap_or(false)),
                 edits: None,
-                name: binding.name.clone(),
+                name: field.to_owned(),
                 path: Vec::new(),
                 identity: None,
             }),
             Type::Float | Type::Int => BoundValue::Float(Bound {
                 state: tilo_ui_base::LocalState::new(current.and_then(wire_float).unwrap_or(0.0)),
                 edits: None,
-                name: binding.name.clone(),
+                name: field.to_owned(),
                 path: Vec::new(),
                 identity: None,
             }),
@@ -1756,7 +1764,7 @@ impl Source for WebNodeSource<'_> {
                 BoundValue::Rich(Bound {
                     state: tilo_ui_base::LocalState::new(rich),
                     edits: None,
-                    name: binding.name.clone(),
+                    name: field.to_owned(),
                     path: Vec::new(),
                     identity: None,
                 })
@@ -1764,7 +1772,7 @@ impl Source for WebNodeSource<'_> {
             _ => BoundValue::Text(Bound {
                 state: tilo_ui_base::LocalState::new(current.map(wire_display).unwrap_or_default()),
                 edits: None,
-                name: binding.name.clone(),
+                name: field.to_owned(),
                 path: Vec::new(),
                 identity: None,
             }),

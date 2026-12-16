@@ -1213,3 +1213,39 @@ test('drawing grip captures beyond its bounds and discards a cancelled resize', 
   assert.deepEqual(await tab.evaluate('window.commands.map(e=>e.event)'), ['drag_start','drag_cancel']);
   await tab.evaluate('window.pane.dispose()');
 });
+
+test('a device slider sends a numeric change and a bound slider edits its field', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const body = '<input type="range" data-k="sound" data-a="slide" min="0" max="1" step="any">' +
+      '<input type="range" data-k="size" data-a="edit" min="0.8" max="2" step="0.05">';
+    export function web_open_app() {
+      window.commands = [];
+      return JSON.stringify({ok:true, handle:1, body});
+    }
+    export function web_act(handle, raw) {
+      window.commands.push(JSON.parse(raw));
+      return JSON.stringify({ok:true, body});
+    }
+    export function web_close_app() {}
+  `);
+  const commands = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+        appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady});
+    });
+    for (const [key,value] of [['sound',0.73], ['size',1.45]]) {
+      const input = document.querySelector('[data-k="' + key + '"]');
+      input.value = value;
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.click();
+    }
+    return window.commands;
+  })()`);
+  assert.equal(commands.length, 2);
+  assert.deepEqual(commands[0], {kind:'fire',key:'sound',event:'change',value:0.73});
+  assert.equal(commands[1].kind, 'edit');
+  assert.equal(commands[1].text, '1.45');
+  await tab.evaluate('window.pane.dispose()');
+});
