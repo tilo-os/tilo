@@ -877,6 +877,34 @@ mod tests {
         (grid.expect("the grid stands"), cards)
     }
 
+    /// The installed app follows only the roots its window reads. Before the
+    /// first answer, the platform's seed has no connectivity verdict.
+    #[test]
+    fn settings_follows_the_network_before_its_first_answer() {
+        let (_packages, mut staged) = staged_over("settings", "a connected computer", (1280, 800));
+        let ty = "so.tilo.device#Network";
+        let seed = tilolang_tilo::platform::platform_root_defaults("network");
+        staged.publish_reading("network", ty, &serde_json::from_str(seed).unwrap());
+        let network = RuntimeRef::parse_id("network", ty).unwrap();
+        assert!(staged.window.instance.foreign_reads().contains(&network));
+
+        staged.publish_reading(
+            "network",
+            ty,
+            &serde_json::json!({
+                "connectivity": "full",
+                "wired": {"connected": true},
+                "wifi": {"available": false},
+                "mobile": {"available": false},
+                "saved": [],
+            }),
+        );
+        assert_eq!(staged.view_failure(), None);
+        let root = &staged.harness().inspection().root;
+        assert!(shown_named(root, "Connected to the internet"));
+        assert!(shown_named(root, "Wired network"));
+    }
+
     #[test]
     fn a_broken_network_reading_cannot_pass_as_a_laid_out_error_panel() {
         let (_packages, mut staged) = staged_over("settings", "a connected computer", (1280, 800));
