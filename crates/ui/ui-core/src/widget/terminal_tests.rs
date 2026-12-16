@@ -255,6 +255,30 @@ fn wheel(lines: f32) -> WindowEvent {
 tilo_test_env::scenario! {
     fn a_terminal_draws_and_drives_the_session_the_window_hands_in;
 
+    phase new_output_repaints_the_grid_on_a_retained_display;
+    {
+        use crate::terminal::hosted::{Grid, Publisher};
+        let shell = Fake::with_lines(&[""]);
+        let mut host = Publisher::default();
+        let grid = std::sync::Arc::new(Grid::default());
+        grid.receive(&host.changed(&shell).unwrap());
+        let mut widget = Terminal::new(grid.clone());
+        let (_tree, _node) = placed(&mut widget);
+        crate::test_support::present_widget(&mut widget, &Theme::dark());
+        assert!(!widget.needs_redraw());
+
+        shell.state().screen.lines[0].text = "workspace ready".to_owned();
+        shell.state().revision += 1;
+        grid.receive(&host.changed(&shell).unwrap());
+        let _ = paint(&mut widget);
+        assert_eq!(widget.screen().lines[0].text, "workspace ready");
+        let mut damage = Vec::new();
+        widget.collect_damage(&mut damage);
+        assert!(damage.iter().any(|rect| rect.contains(widget.get_rect().center())));
+        widget.mark_drawn();
+        assert!(!widget.needs_redraw());
+    }
+
     phase a_grid_is_the_sessions_screen_and_is_laid_out_at_the_cells_it_has;
     {
         let fake = std::sync::Arc::new(Fake::with_lines(&["$ echo hi", "hi"]));

@@ -1055,6 +1055,11 @@ impl Widget for Terminal {
                 &self.rect,
             );
         }
+    }
+
+    // The native host asks for damage after draw. Keep this grid dirty until
+    // it has included the new text and cursor in the submitted frame.
+    fn mark_drawn(&mut self) {
         self.painted_revision = self.revision;
         self.dirty = false;
     }
