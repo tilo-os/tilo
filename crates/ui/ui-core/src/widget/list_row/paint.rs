@@ -139,25 +139,16 @@ impl ListRowFace<'_> {
         }
 
         let (ground, under) = if self.card {
+            let under = crate::widget::card::surface_fill(theme, self.interaction, true);
             crate::widget::card::paint_surface(
                 ctx,
                 frame_row,
                 None,
                 self.interaction,
-                true,
+                under,
                 self.selected,
             );
-            let raised = colors.surfaces.raised;
-            let under = if self.interaction.disabled {
-                raised
-            } else if self.interaction.pressed {
-                colors.lift_on(raised, 1.0)
-            } else if self.interaction.hovered {
-                colors.lift_on(raised, 0.5)
-            } else {
-                raised
-            };
-            (raised, under)
+            (colors.surfaces.raised, under)
         } else {
             let lifted = self.selected || self.interaction.pressed;
             let hovered = self.interaction.hovered && !self.interaction.disabled;

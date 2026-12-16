@@ -10,13 +10,15 @@ use crate::ColorCompat;
 fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
     use crate::tokens::colors::PresenceHue;
     match identity {
-        "layout-grid" => PresenceHue::Violet,
-        "folder" | "folder-open" | "cloud-sun" | "cloud" => PresenceHue::Sky,
-        "users" => PresenceHue::Orange,
-        "map-pin" => PresenceHue::Teal,
+        "layout-grid" | "bookmark" | "book-open" | "film" | "play" | "user-plus" | "command"
+        | "keyboard" => PresenceHue::Violet,
+        "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe" | "printer" => PresenceHue::Sky,
+        "users" | "monitor" | "picture-in-picture-2" | "rss" | "pen-tool" => PresenceHue::Orange,
+        "map-pin" | "bot" | "fingerprint" | "lock" | "screen-share" => PresenceHue::Teal,
         "file-text" | "notebook" => PresenceHue::Amber,
-        "mail" | "inbox" => PresenceHue::Blue,
-        "message-square" | "messages-square" => PresenceHue::Green,
+        "mail" | "inbox" | "file-code" | "code" | "store" | "shopping-bag" | "history"
+        | "hard-drive" | "gauge" | "timer" => PresenceHue::Blue,
+        "message-square" | "messages-square" | "table" => PresenceHue::Green,
         _ => PresenceHue::of_identity(identity),
     }
 }
@@ -403,8 +405,170 @@ const SETTINGS: &[Layer] = &[
     (NIGHT_INK, "M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12Z"),
 ];
 
+const GOLD: [u8; 4] = [255, 201, 63, 255];
+const MINT: [u8; 4] = [34, 204, 154, 255];
+const NAVY: [u8; 4] = [24, 38, 72, 255];
+
+const SHEET: &[Layer] = &[
+    (SHADE, "M2 6H22V22H2Z"),
+    (
+        PAPER,
+        "M2 5Q2 3 4 3H20Q22 3 22 5V19Q22 21 20 21H4Q2 21 2 19Z",
+    ),
+    (MINT, "M2 5Q2 3 4 3H20Q22 3 22 5V8H2Z"),
+    (INK, "M4 10H9V12H4ZM4 14H9V16H4ZM4 18H9V19H4Z"),
+    (
+        MINT,
+        "M11 10H15V12H11ZM17 10H20V12H17ZM11 14H15V16H11ZM17 14H20V16H17ZM11 18H15V19H11Z",
+    ),
+];
+const SLIDES: &[Layer] = &[
+    (INK, "M11 16H13V21H18V23H6V21H11Z"),
+    (
+        PAPER,
+        "M1 5Q1 3 3 3H21Q23 3 23 5V16Q23 18 21 18H3Q1 18 1 16Z",
+    ),
+    (SKY, "M4 10H7V15H4ZM8 7H11V15H8Z"),
+    (CORAL, "M13 10A4 4 0 0 0 21 10H17V6A4 4 0 0 0 13 10Z"),
+    (GOLD, "M18 5V9H22A4 4 0 0 0 18 5Z"),
+];
+const READER: &[Layer] = &[
+    (SHADE, "M1 5H23V22L12 23L1 22Z"),
+    (FOLD, "M1 4Q6 2 12 5V22Q7 19 1 20Z"),
+    (PAPER, "M12 5Q18 2 23 4V20Q17 19 12 22Z"),
+    (CORAL, "M16 3L20 2V13L18 11L16 13Z"),
+    (INK, "M3 7L10 8V10L3 9ZM3 11L10 12V14L3 13Z"),
+];
+const VIDEO: &[Layer] = &[
+    (NAVY, "M1 6H23V19Q23 21 21 21H3Q1 21 1 19Z"),
+    (PAPER, "M1 4Q1 2 3 2H21Q23 2 23 4V8H1ZM9 10L17 14L9 19Z"),
+    (INK, "M2 8L6 2H10L6 8ZM11 8L15 2H19L15 8Z"),
+];
+const CODE: &[Layer] = &[
+    (
+        NAVY,
+        "M1 5Q1 3 3 3H21Q23 3 23 5V19Q23 21 21 21H3Q1 21 1 19Z",
+    ),
+    (
+        PAPER,
+        "M7 7L9 9L5 12L9 15L7 17L2 12ZM17 7L22 12L17 17L15 15L19 12L15 9Z",
+    ),
+    (GOLD, "M13 5H15L11 19H9Z"),
+];
+const BROWSER: &[Layer] = &[
+    (FOLD, "M1 12A11 11 0 1 1 23 12A11 11 0 1 1 1 12"),
+    (SKY, "M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12"),
+    (PAPER, "M5 19L10 10L19 5L14 14Z"),
+    (CORAL, "M10 10L19 5L14 14Z"),
+];
+const STORE: &[Layer] = &[
+    (PAPER, "M4 7H20L22 20Q22 22 20 22H4Q2 22 2 20Z"),
+    (FOLD, "M14 7H20L22 20Q22 22 20 22H14Z"),
+    (PAPER, "M7 7V6A5 5 0 0 1 17 6V7H15V6A3 3 0 0 0 9 6V7Z"),
+    (SKY, "M11 10H13V13H16V15H13V18H11V15H8V13H11Z"),
+];
+const FEEDS: &[Layer] = &[
+    (
+        PAPER,
+        "M2 2A20 20 0 0 1 22 22H18A16 16 0 0 0 2 6ZM2 9A13 13 0 0 1 15 22H11A9 9 0 0 0 2 13Z",
+    ),
+    (FOLD, "M2 19A3 3 0 1 1 8 19A3 3 0 1 1 2 19"),
+];
+const AGENT: &[Layer] = &[
+    (GOLD, "M10 3A2 2 0 1 1 14 3V7H10Z"),
+    (NAVY, "M0 11H24V17H0Z"),
+    (
+        PAPER,
+        "M2 10Q2 6 6 6H18Q22 6 22 10V17Q22 21 18 21H6Q2 21 2 17Z",
+    ),
+    (
+        NAVY,
+        "M5 12Q5 10 7 10H17Q19 10 19 12V15Q19 17 17 17H7Q5 17 5 15Z",
+    ),
+    (MINT, "M8 12H10V15H8ZM14 12H16V15H14Z"),
+];
+const INVITE: &[Layer] = &[
+    (
+        PAPER,
+        "M3 7A5 5 0 1 1 13 7A5 5 0 1 1 3 7M0 21Q0 14 8 14Q16 14 16 21Z",
+    ),
+    (GOLD, "M18 6H21V10H25V13H21V17H18V13H14V10H18Z"),
+];
+const ACTIVITY: &[Layer] = &[
+    (PAPER, "M4 5A10 10 0 1 1 2 15L5 14A7 7 0 1 0 6 8L10 11H1V2Z"),
+    (GOLD, "M11 7H13V12L17 14L16 16L11 13Z"),
+];
+const PEN: &[Layer] = &[
+    (NAVY, "M1 4L4 1L13 10L10 13Z"),
+    (PAPER, "M5 12L12 5L20 9L23 23L9 20Z"),
+    (GOLD, "M5 12L12 5L14 7L7 14Z"),
+    (INK, "M12 14A2 2 0 1 1 16 14L23 23L14 16A2 2 0 0 1 12 14Z"),
+];
+const VAULT: &[Layer] = &[
+    (FOLD, "M5 12V8A7 7 0 1 1 19 8V12H16V8A4 4 0 1 0 8 8V12Z"),
+    (
+        GOLD,
+        "M3 12Q3 10 5 10H19Q21 10 21 12V20Q21 22 19 22H5Q3 22 3 20Z",
+    ),
+    (NAVY, "M10 15A2 2 0 1 1 14 15L13 16V19H11V16Z"),
+];
+const PRINT: &[Layer] = &[
+    (PAPER, "M5 2H19V10H5Z"),
+    (NAVY, "M1 10Q1 8 3 8H21Q23 8 23 10V18H1Z"),
+    (MINT, "M17 10H21V12H17Z"),
+    (FOLD, "M5 14H19V22H5Z"),
+    (INK, "M7 16H17V17H7ZM7 19H14V20H7Z"),
+];
+const DISK: &[Layer] = &[
+    (FOLD, "M1 14L5 3H19L23 14V20H1Z"),
+    (
+        NAVY,
+        "M1 15Q1 13 3 13H21Q23 13 23 15V19Q23 21 21 21H3Q1 21 1 19Z",
+    ),
+    (MINT, "M16 17A2 2 0 1 1 20 17A2 2 0 1 1 16 17"),
+    (INK, "M6 6H18V8H6Z"),
+];
+const SHARE_SCREEN: &[Layer] = &[
+    (PAPER, "M1 6Q1 4 3 4H21Q23 4 23 6V18H1ZM7 20H17V22H7Z"),
+    (SKY, "M5 15Q5 8 13 8V5L20 10L13 15V12Q8 12 5 15Z"),
+];
+const SPEED: &[Layer] = &[
+    (FOLD, "M2 19A11 11 0 1 1 22 19Z"),
+    (NAVY, "M5 17A8 8 0 1 1 19 17Z"),
+    (CORAL, "M10 16L19 5L14 17Z"),
+    (PAPER, "M10 16A2 2 0 1 1 14 16A2 2 0 1 1 10 16"),
+];
+const KEYS: &[Layer] = &[
+    (
+        NAVY,
+        "M0 7Q0 5 2 5H22Q24 5 24 7V18Q24 20 22 20H2Q0 20 0 18Z",
+    ),
+    (
+        PAPER,
+        "M3 8H6V10H3ZM8 8H11V10H8ZM13 8H16V10H13ZM18 8H21V10H18ZM3 12H6V14H3ZM8 12H11V14H8ZM13 12H16V14H13ZM18 12H21V14H18ZM6 16H18V18H6Z",
+    ),
+];
+
 fn layers(icon: &str) -> &'static [Layer] {
     match icon {
+        "table" => SHEET,
+        "monitor" | "picture-in-picture-2" => SLIDES,
+        "bookmark" | "book-open" => READER,
+        "film" | "play" => VIDEO,
+        "file-code" | "code" => CODE,
+        "globe" => BROWSER,
+        "store" | "shopping-bag" => STORE,
+        "rss" => FEEDS,
+        "bot" => AGENT,
+        "user-plus" => INVITE,
+        "history" => ACTIVITY,
+        "pen-tool" => PEN,
+        "fingerprint" | "lock" => VAULT,
+        "printer" => PRINT,
+        "hard-drive" => DISK,
+        "screen-share" => SHARE_SCREEN,
+        "gauge" | "timer" => SPEED,
+        "command" | "keyboard" => KEYS,
         "clock" => CLOCK,
         "cloud-sun" | "cloud" => WEATHER,
         "users" => CONTACTS,
@@ -416,7 +580,7 @@ fn layers(icon: &str) -> &'static [Layer] {
         "list-checks" => TASKS,
         "music" => MUSIC,
         "image" => PHOTOS,
-        "terminal" => TERMINAL,
+        "terminal" | "square-terminal" => TERMINAL,
         "layout-grid" => LAUNCHER,
         "file-text" | "notebook" => NOTES,
         "mail" => MAIL,
@@ -481,27 +645,38 @@ mod tests {
     #[test]
     fn native_and_web_have_the_same_marks_and_leave_other_apps_their_glyph() {
         let mut scene = Scene::new();
-        for icon in [
-            Icon::LayoutGrid,
-            Icon::Mail,
-            Icon::FileText,
-            Icon::Folder,
-            Icon::MessageSquare,
-            Icon::Calendar,
-            Icon::ListChecks,
-            Icon::Music,
-            Icon::Image,
-            Icon::Terminal,
-            Icon::Settings,
-            Icon::Clock,
-            Icon::Users,
-            Icon::MapPin,
-            Icon::Camera,
-            Icon::CloudSun,
-            Icon::Hash,
-            Icon::Plus,
+        for package in [
+            "notes",
+            "file-explorer",
+            "terminal",
+            "settings",
+            "store",
+            "calendar",
+            "tasks",
+            "mail",
+            "contacts",
+            "chat",
+            "sheets",
+            "slides",
+            "code-editor",
+            "music",
+            "video",
+            "photos",
+            "camera",
+            "maps",
+            "weather",
+            "feeds",
+            "clocks",
+            "print-centre",
+            "shortcuts",
+            "browser",
         ] {
-            let illustrated = icon != Icon::Plus;
+            let icon = crate::icons::app_glyph(package, None);
+            assert!(illustrated(icon.name()), "{package} lost its artwork");
+        }
+        assert!(!illustrated("plus"));
+        for icon in Icon::ALL {
+            let illustrated = illustrated(icon.name());
             let mut svg = String::new();
             write_svg(&mut svg, icon);
             assert_eq!(svg.contains("tile-mark"), illustrated);

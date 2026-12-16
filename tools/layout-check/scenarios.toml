@@ -297,6 +297,12 @@ file = "apps/tl/files/0003-an-empty-destination.scenario.tl"
 title = "an empty destination"
 
 [[scenario]]
+name = "files/a-grid-of-files"
+app = "files"
+file = "apps/tl/files/0004-a-grid-of-files.scenario.tl"
+title = "a grid of files"
+
+[[scenario]]
 name = "gallery/basics"
 app = "gallery"
 file = "apps/tl/gallery/0001-basics.scenario.tl"

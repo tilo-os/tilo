@@ -3245,6 +3245,7 @@ view files(f: Files) {
         every 2s: sync_nearby(f)
         ui.NavShell(
             content_kind: if s.grid { .grid } else { .list },
+            sidebar_collapse: .drawer,
             title: name_of(s.here),
             sidebar_title: "Locations",
             count: if s.here == "recent" {
@@ -3285,7 +3286,9 @@ view files(f: Files) {
                 }
             }
             sidebar: {
-                places(f, s)
+                ui.Scroll(fill_height: true, reveals_focus: true) {
+                    places(f, s)
+                }
             }
             actions: {
                 ui.Button(
@@ -3330,7 +3333,7 @@ view files(f: Files) {
                 view_options(f, s, naming, name)
             }
             content: {
-                stack(gap: .tight) {
+                stack(fill, gap: .tight) {
                     path_bar(f, s, typing, typed)
                     if s.notice != "" {
                         ui.Banner(
@@ -3409,7 +3412,9 @@ view files(f: Files) {
                         } else if s.columns {
                             entry_columns(f, s, visible, naming, name)
                         } else if s.grid {
-                            entry_grid(f, s, visible)
+                            ui.Scroll(fill, reveals_focus: true) {
+                                entry_grid(f, s, visible, acted_on(f))
+                            }
                         } else {
                             entry_list(f, s, visible, naming, name)
                         }
@@ -3448,7 +3453,9 @@ view files(f: Files) {
                         } else if s.columns {
                             entry_columns(f, s, visible, naming, name)
                         } else if s.grid {
-                            entry_grid(f, s, visible)
+                            ui.Scroll(fill, reveals_focus: true) {
+                                entry_grid(f, s, visible, acted_on(f))
+                            }
                         } else {
                             entry_list(f, s, visible, naming, name)
                         }
@@ -4332,63 +4339,65 @@ view entry_list(
 
 /// A folder as cards, each opening what it stands for: a picture shows the preview the device
 /// made of it, and everything else its kind's glyph.
-view entry_grid(f: Files, s: Session, entries: List<Entry>) {
-    ui.Scroll(fill_height: true) {
-        page(full) {
-            // A card stands for a resource, and an entry of this device's disk is no resource:
-            // the card carries the entry's own words and a press names its path.
-            grid(min: if s.zoom == 0 { 8rem } else if s.zoom == 2 { 16rem } else { 12rem }) {
-                for e in entries {
-                    ui.Card(title: e.name, selected: acted_on(f).contains(e.path)) {
-                        on activate: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
-                        body: {
-                            layers {
-                                ui.ContextMenu {
-                                    ui.MenuItem("Open", icon: .external_link) {
-                                        on choose: if e.folder {
-                                            go(f, e.path)
-                                        } else { open_entry(f, e.path) }
+view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) {
+    stack(padding: .section) {
+        // A card stands for a resource, and an entry of this device's disk is no resource:
+        // the card carries the entry's own words and a press names its path.
+        grid(
+            min: if s.zoom == 0 {
+                8rem
+            } else if s.zoom == 2 { 16rem } else if space.compact { 8rem } else { 12rem },
+        ) {
+            for e in entries {
+                ui.Card(accessible_name: e.name, selected: chosen.contains(e.path)) {
+                    on activate: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
+                    body: {
+                        layers {
+                            ui.ContextMenu {
+                                ui.MenuItem("Open", icon: .external_link) {
+                                    on choose: if e.folder {
+                                        go(f, e.path)
+                                    } else { open_entry(f, e.path) }
+                                }
+                                if e.folder {
+                                    ui.MenuItem("Open in Terminal", icon: .terminal) {
+                                        on choose: open_terminal(f, e.path)
                                     }
-                                    if e.folder {
-                                        ui.MenuItem("Open in Terminal", icon: .terminal) {
-                                            on choose: open_terminal(f, e.path)
-                                        }
-                                    } else {
-                                        ui.MenuItem("Open with…", icon: .external_link) {
-                                            on choose: find_openers(f, e.path)
-                                        }
-                                    }
-                                    ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C") {
-                                        on choose: carry_row(f, e.path, false)
-                                    }
-                                    ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X") {
-                                        on choose: carry_row(f, e.path, true)
-                                    }
-                                    ui.MenuItem(
-                                        "Move to Trash",
-                                        icon: .trash_2,
-                                        destructive: true,
-                                        key: "Delete",
-                                    ) {
-                                        on choose: trash_row(f, e.path)
+                                } else {
+                                    ui.MenuItem("Open with…", icon: .external_link) {
+                                        on choose: find_openers(f, e.path)
                                     }
                                 }
-                                ui.DragSource("", files: dragged(s, e), title: e.name) {
-                                    if e.folder {
-                                        ui.DropTarget {
-                                            on drop_files(paths: List<Text>): drop_into(
-                                                f,
-                                                paths,
-                                                e.path,
-                                            )
-                                            // The card opens under a hand that rests on it too, as
-                                            // the row does.
-                                            on hover: go(f, e.path, carrying: true)
-                                            entry_card(s, e)
-                                        }
-                                    } else {
+                                ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C") {
+                                    on choose: carry_row(f, e.path, false)
+                                }
+                                ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X") {
+                                    on choose: carry_row(f, e.path, true)
+                                }
+                                ui.MenuItem(
+                                    "Move to Trash",
+                                    icon: .trash_2,
+                                    destructive: true,
+                                    key: "Delete",
+                                ) {
+                                    on choose: trash_row(f, e.path)
+                                }
+                            }
+                            ui.DragSource("", files: dragged(s, e), title: e.name) {
+                                if e.folder {
+                                    ui.DropTarget {
+                                        on drop_files(paths: List<Text>): drop_into(
+                                            f,
+                                            paths,
+                                            e.path,
+                                        )
+                                        // The card opens under a hand that rests on it too, as
+                                        // the row does.
+                                        on hover: go(f, e.path, carrying: true)
                                         entry_card(s, e)
                                     }
+                                } else {
+                                    entry_card(s, e)
                                 }
                             }
                         }
@@ -4485,23 +4494,35 @@ view nearby_row(f: Files, t: NearbyTransfer) {
 
 /// One entry's card: a picture's preview the device made, or its kind's glyph, and a file's size.
 view entry_card(s: Session, e: Entry) {
+    let picture = picture_url(s, e)
+    let height = if s.zoom == 0 { 3rem } else if s.zoom == 2 { 8rem } else { 5rem }
     stack(gap: .tight) {
-        if let drawn = preview_of(s, e.path) {
-            if let picture = drawn.file {
-                ui.Image(src: picture.url, alt: e.name, fit: .cover)
+        row(height: height, align: .center, distribute: .center) {
+            if picture != "" {
+                ui.Image(src: picture, alt: e.name, fit: .contain, fill)
             } else {
-                ui.Icon(.file_image, size: .large, secondary: true)
+                ui.Icon(
+                    if e.folder { .folder } else { .file },
+                    file_name: if not e.folder { e.name },
+                    size: .large,
+                    accent: e.folder,
+                )
             }
-        } else {
-            ui.Icon(
-                if e.folder { .folder } else { .file },
-                file_name: if not e.folder { e.name },
-                size: .large,
-                secondary: not e.folder,
-            )
         }
-        if not e.folder {
-            text(std.size(e.size, false), role: .caption, secondary: true)
+        ui.Text(e.name, role: .label, lines: 1, truncate)
+        row(gap: .related, align: .center) {
+            let ext = extension(e.name)
+            ui.Text(
+                if e.folder or ext == "" { kind_of(e) } else { ext.upper() },
+                role: .caption,
+                secondary: true,
+                lines: 1,
+                truncate,
+                fill,
+            )
+            if not e.folder {
+                text(std.size(e.size, false), role: .caption, secondary: true)
+            }
         }
     }
 }

@@ -307,7 +307,21 @@ impl Scrollable {
                     &RoundedRect::from_rect(track, radius),
                 );
             }
-            if let Some(thumb) = thumb {
+            if let Some(mut thumb) = thumb {
+                // The overlay hints at overflow with a slim line. Its
+                // entire track still takes input, expanding on approach.
+                if !expanded
+                    && !theme.colors_are_forced()
+                    && !theme.tokens.colors.palette.high_contrast
+                {
+                    let inset =
+                        (self.bar_thickness * 0.25).min(thumb.width().min(thumb.height()) * 0.25);
+                    if thumb.width() > thumb.height() {
+                        thumb = thumb.inflate(0.0, -inset);
+                    } else {
+                        thumb = thumb.inflate(-inset, 0.0);
+                    }
+                }
                 let color =
                     tilo_ui_base::scroll::scrollbar::thumb_color(theme, active || self.focused)
                         .with_alpha_factor(opacity);

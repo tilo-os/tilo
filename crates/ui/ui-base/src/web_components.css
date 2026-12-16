@@ -1076,7 +1076,16 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   min-width: 0;
 }
 .w-card.interactive { cursor: pointer; }
-.w-card.interactive:hover { background: var(--tilo-hover); }
+@media (prefers-reduced-motion: no-preference) {
+  .w-card.interactive { transition: background-color var(--tilo-fade) var(--tilo-settle); }
+}
+@media (hover: hover) {
+  .w-card.interactive:hover { background: var(--tilo-hover); }
+}
+.w-card.interactive:active {
+  background: var(--tilo-pressed, var(--tilo-selected));
+  transition-duration: 0s;
+}
 .w-card.selected { border-color: var(--tilo-accent); background: var(--tilo-selected); }
 .w-card-head { display: flex; align-items: center; gap: 8px; }
 .w-card-title { margin: 0; font-size: 14px; font-weight: 600; flex: 1 1 auto; }

@@ -1283,7 +1283,7 @@ pub struct Attention {
 impl Default for Attention {
     fn default() -> Self {
         Self {
-            amount: MotionValue::new(0.0).with_tolerance(0.05),
+            amount: MotionValue::new(0.0),
             tint: MotionValue::new(0.0),
         }
     }
@@ -1313,6 +1313,7 @@ impl Attention {
             self.flash(motion, now);
             return;
         }
+        self.amount = self.amount.with_tolerance(0.05);
         let w = Self::SHAKE.omega();
         let z = Self::SHAKE.damping;
         let wd = w * (1.0 - z * z).sqrt();
@@ -1332,7 +1333,11 @@ impl Attention {
         }
         let spring = SpringSpec::settling_within(motion.tokens().durations.base());
         // A critically damped spring kicked from rest peaks at v0 / (ω e).
-        let kick = Self::PULSE * spring.omega() * std::f64::consts::E;
+        // The shake settles in pixels. For a scale, that same threshold
+        // would cut off almost the entire return from a six percent pulse.
+        self.amount = self.amount.with_tolerance(0.0005);
+        let remaining = (Self::PULSE - self.amount.get(now)).max(0.0);
+        let kick = remaining * spring.omega() * std::f64::consts::E;
         self.amount.release(0.0, kick, Timing::Spring(spring), now);
     }
 

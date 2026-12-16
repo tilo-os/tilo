@@ -537,6 +537,15 @@ tilo_test_env::scenario! {
             .map(|t| c.scale(ms(now, t)))
             .fold(1.0_f64, f64::max);
         assert!((top - 1.06).abs() < 0.005, "pulses 6 %: {top}");
+        let rest = c.settles_at().expect("the pulse settles");
+        assert!(c.scale(rest - Duration::from_millis(1)) < 1.001,
+            "the final frame must not drop several pixels at once");
+        assert_eq!(c.scale(rest), 1.0);
+        let mut rapid = Attention::default();
+        for t in (0..240).step_by(20) {
+            rapid.pulse(on(), ms(now, t));
+            assert!(rapid.scale(ms(now, t + 10)) <= 1.061);
+        }
     }
 
     phase extents_follow_without_growing_on_first_paint;

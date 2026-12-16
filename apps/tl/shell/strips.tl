@@ -339,47 +339,65 @@ view start_cards() {
                 )
             }
             grid(min: 15rem, gap: .sibling) {
-                ui.Card(title: "Notes") {
-                    row(gap: .related, align: .center) {
+                ui.Card(accessible_name: "Notes") {
+                    row(gap: .sibling, align: .center) {
                         ui.Icon(.file_text, size: .large, tile: true)
-                        ui.Text("Write ideas down", role: .caption, secondary: true)
+                        stack(fill, gap: .tight) {
+                            ui.Text("Notes", role: .subheading)
+                            ui.Text("Write ideas down", role: .caption, secondary: true)
+                        }
                     }
                     on activate: session.launchpad(card: "notes")
                 }
-                ui.Card(title: "Tasks") {
-                    row(gap: .related, align: .center) {
+                ui.Card(accessible_name: "Tasks") {
+                    row(gap: .sibling, align: .center) {
                         ui.Icon(.list_checks, size: .large, tile: true)
-                        ui.Text("Plan what to do next", role: .caption, secondary: true)
+                        stack(fill, gap: .tight) {
+                            ui.Text("Tasks", role: .subheading)
+                            ui.Text("Plan what to do next", role: .caption, secondary: true)
+                        }
                     }
                     on activate: session.launchpad(card: "tasks")
                 }
                 // A person on their own can let an agent in: the launchpad offers this card in
                 // place of talking and calling, and the empty shell is where they start.
-                ui.Card(title: "Connect an agent") {
-                    row(gap: .related, align: .center) {
+                ui.Card(accessible_name: "Connect an agent") {
+                    row(gap: .sibling, align: .center) {
                         ui.Icon(.bot, size: .large, tile: true)
-                        ui.Text("Give an agent a task", role: .caption, secondary: true)
+                        stack(fill, gap: .tight) {
+                            ui.Text("Connect an agent", role: .subheading)
+                            ui.Text("Give an agent a task", role: .caption, secondary: true)
+                        }
                     }
                     on activate: session.launchpad(card: "agent")
                 }
-                ui.Card(title: "Invite people") {
-                    row(gap: .related, align: .center) {
+                ui.Card(accessible_name: "Invite people") {
+                    row(gap: .sibling, align: .center) {
                         ui.Icon(.user_plus, size: .large, tile: true)
-                        ui.Text("Share the workspace", role: .caption, secondary: true)
+                        stack(fill, gap: .tight) {
+                            ui.Text("Invite people", role: .subheading)
+                            ui.Text("Share the workspace", role: .caption, secondary: true)
+                        }
                     }
                     on activate: session.launchpad(card: "invite")
                 }
-                ui.Card(title: "Catch up") {
-                    row(gap: .related, align: .center) {
+                ui.Card(accessible_name: "Catch up") {
+                    row(gap: .sibling, align: .center) {
                         ui.Icon(.history, size: .large, tile: true)
-                        ui.Text("Review recent changes", role: .caption, secondary: true)
+                        stack(fill, gap: .tight) {
+                            ui.Text("Catch up", role: .subheading)
+                            ui.Text("Review recent changes", role: .caption, secondary: true)
+                        }
                     }
                     on activate: session.launchpad(card: "activity")
                 }
-                ui.Card(title: "Open an app") {
-                    row(gap: .related, align: .center) {
+                ui.Card(accessible_name: "Open an app") {
+                    row(gap: .sibling, align: .center) {
                         ui.Icon(.layout_grid, size: .large, tile: true)
-                        ui.Text("Browse all apps", role: .caption, secondary: true)
+                        stack(fill, gap: .tight) {
+                            ui.Text("Open an app", role: .subheading)
+                            ui.Text("Browse all apps", role: .caption, secondary: true)
+                        }
                     }
                     on activate: device.show_surface(device.overlays, surface: "launcher")
                 }

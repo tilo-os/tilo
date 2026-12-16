@@ -10,7 +10,9 @@ use vello::peniko::{BlendMode, Color, Fill};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
+use tilo_ui_base::motion::{Thumb, frame_now, unit_opacity};
 use tilo_ui_base::paint::PaintCtx;
+use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_base::widget::composition_parts::Parts;
 
 use tilo_ui_base::icons::Icon;
@@ -91,15 +93,30 @@ impl CardMetrics {
 
 /// A card's fill: the raised surface, lifted under a pointer over a card a press opens and
 /// further while it is pressed.
-pub(crate) fn surface_fill(theme: &Theme, interaction: Interaction, pressable: bool) -> Color {
-    let raised = theme.tokens.colors.surfaces.raised;
-    if pressable && !interaction.disabled && interaction.pressed {
-        theme.tokens.colors.lift_on(raised, 1.0)
-    } else if pressable && !interaction.disabled && interaction.hovered {
-        theme.tokens.colors.lift_on(raised, 0.5)
+fn surface_lift(interaction: Interaction, pressable: bool) -> f64 {
+    if !pressable || interaction.disabled {
+        0.0
+    } else if interaction.pressed {
+        1.0
+    } else if interaction.hovered {
+        0.5
+    } else {
+        0.0
+    }
+}
+
+fn lifted(theme: &Theme, level: f64) -> Color {
+    let colors = &theme.tokens.colors;
+    let raised = colors.surfaces.raised;
+    if level > 0.0 {
+        colors.lift_on(raised, unit_opacity(level))
     } else {
         raised
     }
+}
+
+pub(crate) fn surface_fill(theme: &Theme, interaction: Interaction, pressable: bool) -> Color {
+    lifted(theme, surface_lift(interaction, pressable))
 }
 
 pub(crate) fn paint_surface(
@@ -107,7 +124,7 @@ pub(crate) fn paint_surface(
     rect: Rect,
     stripe: Option<Tone>,
     interaction: Interaction,
-    pressable: bool,
+    fill: Color,
     selected: bool,
 ) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
@@ -115,7 +132,6 @@ pub(crate) fn paint_surface(
     }
     let theme = ctx.theme;
     let m = CardMetrics::new(theme);
-    let fill = surface_fill(theme, interaction, pressable);
     tilo_ui_base::surface::selectable_card(
         ctx.scene,
         ctx.transform,
@@ -276,7 +292,7 @@ impl<'a> CardFace<'a> {
             rect,
             self.stripe,
             self.interaction,
-            self.pressable,
+            surface_fill(ctx.theme, self.interaction, self.pressable),
             self.selected,
         );
         if !self.has_header() {
@@ -459,6 +475,8 @@ pub struct Card {
     has_footer: bool,
     stripe: Option<Tone>,
     activation: Activation,
+    lift: Thumb,
+    lift_pending: bool,
     /// What the pointer coming over the card does (`hover`): a view of what is under it, reported
     /// once each time it arrives.
     hover: tilo_ui_base::component::Event,
@@ -484,6 +502,8 @@ impl Card {
             has_footer: false,
             stripe: None,
             activation: Activation::new("card"),
+            lift: Thumb::default(),
+            lift_pending: false,
             hover: tilo_ui_base::component::Event::None,
             hovering: false,
             middle: tilo_ui_base::component::Event::None,
@@ -810,14 +830,32 @@ impl Widget for Card {
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
         if env.should_cull(self.parts.rect) {
+            self.lift_pending = false;
             return;
         }
+        // A press answers immediately. Ease into hover and back from
+        // release in paint so the contents and hit target never move.
+        let state = self.activation.state;
+        let target = surface_lift(state, self.activation.is_bound());
+        let now = frame_now();
+        if state.pressed
+            || state.disabled
+            || theme.colors_are_forced()
+            || theme.tokens.colors.palette.high_contrast
+            || theme.motion().reduced()
+        {
+            self.lift.snap(target);
+        } else if (self.lift.target() - target).abs() > f64::EPSILON {
+            self.lift
+                .go(target, theme.motion(), MotionSource::Pointer, now);
+        }
+        self.lift_pending = self.lift.is_moving(now);
         paint_surface(
             &mut PaintCtx::new(scene, transform, text, theme),
             self.parts.rect,
             self.stripe,
-            self.activation.state,
-            self.activation.is_bound(),
+            state,
+            lifted(theme, self.lift.get(now)),
             self.selected,
         );
         let inner = CardFace::content_theme(theme);
@@ -916,8 +954,16 @@ impl Widget for Card {
         }
     }
 
+    fn needs_animation_frame(&self) -> bool {
+        self.lift_pending
+            || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
+                self.for_each_child(visit)
+            })
+    }
+
     fn needs_redraw(&self) -> bool {
         self.dirty
+            || self.lift_pending
             || self
                 .parts
                 .children

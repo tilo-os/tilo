@@ -449,3 +449,27 @@ fn a_pressable_card_activates_but_its_own_actions_do_not_open_it() {
         .unwrap();
     assert_eq!(opened.get(), 2);
 }
+
+#[test]
+fn card_hover_settles_without_moving_the_target() {
+    for reduced in [false, true] {
+        let card = Card::new(Box::new(Text::new("Workshop"))).on_activate("open", || {});
+        let mut driver = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(Column::new().with_no_padding().push(Box::new(card))),
+            (400, 300),
+            Theme::light().with_reduce_motion(reduced),
+        );
+        let start = rect(find(&driver.inspection().root, "open"));
+        driver.hover_at(start.center().x, start.center().y);
+        driver.relayout();
+        assert_eq!(
+            driver.with_widget_mut(|card: &mut Card| Widget::needs_animation_frame(card)),
+            Some(!reduced)
+        );
+        assert!(driver.wait_until(Duration::from_secs(3), |driver| {
+            driver.next_frame().is_none()
+        }));
+        assert_eq!(rect(find(&driver.inspection().root, "open")), start);
+    }
+}

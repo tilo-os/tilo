@@ -366,6 +366,7 @@ retry_transfer@Files = zuqw4lb7
 run_shortcut@Files = poi7b3az
 runners_row = 6n56l6hv
 scenario "a folder with a selection" = 5kxtqyan
+scenario "a grid of files" = xukc6ldw
 scenario "a mixed selection" = 6rzkrtea
 scenario "an empty destination" = 6hms2qwe
 select_all@Files = looqx3t6
