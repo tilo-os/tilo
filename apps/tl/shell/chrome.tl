@@ -163,9 +163,9 @@ type Shell {
     dock_fit: Fit = .floating
     dock_finish: Finish = .translucent
     dock_showing: Showing = .always
-    dock_size: Size = .regular
+    dock_size: Size = .large
     dock_items: Collection<DockItem>
-    dock_scale: Float = 1.0
+    dock_scale: Float = 1.25
     dock_look: DockLook = .tiles
     docks: Collection<ExtraDock>
     minimized: Collection<MinimizedWindow>
@@ -314,8 +314,12 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
     s.preset = layout
     s.based_on = layout
     s.tuned = false
-    s.dock_scale = if layout == .macos { 1.45 } else if layout == .windows { 1.15 } else { 1.0 }
-    s.dock_look = if layout == .tilo { .plain } else { .tiles }
+    s.dock_scale = if layout == .macos {
+        1.45
+    } else if layout == .windows {
+        1.15
+    } else if layout == .tilo or layout == .windows_desktop { 1.25 } else { 1.0 }
+    s.dock_look = .tiles
     if layout != .macos and layout != .windows_desktop {
         s.bar_parts.remove_where(p -> p.kind == BarPartKind.app_menu)
     }
@@ -331,7 +335,7 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
         s.dock_fit = .floating
         s.dock_finish = .translucent
         s.dock_showing = .always
-        s.dock_size = .regular
+        s.dock_size = .large
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = false
@@ -378,7 +382,7 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
         s.dock_fit = .floating
         s.dock_finish = .translucent
         s.dock_showing = .always
-        s.dock_size = .regular
+        s.dock_size = .large
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = true

@@ -147,7 +147,6 @@ view dock_run(s: Shell, compact_width: Float) {
                         }
                     }
                 }
-                dock_grip(s, preview)
                 dock_running_tiles(
                     s,
                     running,
@@ -158,6 +157,7 @@ view dock_run(s: Shell, compact_width: Float) {
                 if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
                     minimized_windows(layout)
                 }
+                dock_grip(s, preview)
             }
         }
     } else if across {
@@ -202,9 +202,6 @@ view dock_run(s: Shell, compact_width: Float) {
                             }
                         }
                     }
-                    if s.editing != "" {
-                        dock_grip(s, preview)
-                    }
                     dock_running_tiles(
                         s,
                         running,
@@ -214,6 +211,9 @@ view dock_run(s: Shell, compact_width: Float) {
                     )
                     if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
                         minimized_windows(layout)
+                    }
+                    if s.editing != "" {
+                        dock_grip(s, preview)
                     }
                 }
             }
@@ -258,9 +258,6 @@ view dock_run(s: Shell, compact_width: Float) {
                         }
                     }
                 }
-                if not fitting {
-                    dock_grip(s, preview)
-                }
                 dock_running_tiles(
                     s,
                     running,
@@ -270,6 +267,9 @@ view dock_run(s: Shell, compact_width: Float) {
                 )
                 if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
                     minimized_windows(layout)
+                }
+                if not fitting {
+                    dock_grip(s, preview)
                 }
             }
         }
