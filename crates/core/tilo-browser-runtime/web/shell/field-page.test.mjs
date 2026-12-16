@@ -996,7 +996,7 @@ test('dock hover follows distance on both axes without moving its layout or swal
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
     '<div class="w-scroll"><div class="w-drag-run">' +
     Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
-      '" style="--grow:0.6"><button class="w-btn plain tile icon-only" data-ev="press" data-k="app' + i +
+      '" style="--grow:0.6"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
       '">' + i + '</button></div></div>').join('') + '</div></div></div>';
   const tab = await fixture(t, `
     export default function init() {}
@@ -1036,6 +1036,10 @@ test('dock hover follows distance on both axes without moving its layout or swal
       return settled();
     };
     const middle = await move(0);
+    assert.equal(await tab.evaluate(`(async () => {
+      await new Promise(resolve=>setTimeout(resolve,220));
+      return document.querySelector('.w-dock-label')?.textContent;
+    })()`), 'App 2');
     assert.ok(middle[2] > middle[1] && middle[1] > point.size, JSON.stringify(middle));
     assert.ok(Math.abs(middle[1] - middle[3]) < 0.1);
     assert.equal(await tab.evaluate(`document.elementFromPoint(${point.x},${point.y}).closest('button')?.textContent`), '2');
@@ -1066,11 +1070,20 @@ test('dock hover follows distance on both axes without moving its layout or swal
     }
     await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 2, y: 2});
     assert.deepEqual(await settled(), Array(5).fill(point.size));
+    assert.equal(await tab.evaluate("document.querySelector('.w-dock-label') === null"), true);
+    assert.equal(await tab.evaluate("document.querySelectorAll('.w-magnify button[title=Launch]').length"), 10);
     await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
     assert.deepEqual(await move(0), Array(5).fill(point.size));
     await tab.send('Emulation.setEmulatedMedia', {features: []});
     await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 2, y: 2});
   }
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  assert.equal(await tab.evaluate(`(async () => {
+    await new Promise(resolve=>setTimeout(resolve,40));
+    return document.querySelector('.w-dock-label')?.textContent;
+  })()`), 'App 0');
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  assert.equal(await tab.evaluate("document.querySelector('.w-dock-label') === null"), true);
   await tab.evaluate('pane.dispose()');
 });
 

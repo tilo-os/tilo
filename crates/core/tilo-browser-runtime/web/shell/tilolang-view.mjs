@@ -962,6 +962,63 @@ function canvasMotion(surface, send) {
 function dockMotion(surface) {
   const win = surface.ownerDocument.defaultView;
   const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+  // The label is outside the scrolling lane and the scaled tile. Measure
+  // after the wave settles so sweeping across the dock costs no extra reads.
+  const hint = surface.ownerDocument.createElement('div');
+  hint.className = 'w-dock-label';
+  hint.setAttribute('aria-hidden', 'true');
+  let target, delay, restoreTitle;
+  function hideHint() {
+    win.clearTimeout(delay);
+    hint.remove();
+    if (target && restoreTitle && !target.hasAttribute('title')) target.title = restoreTitle;
+    target = null;
+  }
+  function placeHint() {
+    if (!target || !surface.contains(target)) return hideHint();
+    const host = surface.parentElement;
+    const edge = target.closest('.w-chrome-body')?.dataset.edge;
+    const side = edge === 'leading' || edge === 'trailing';
+    const box = target.getBoundingClientRect();
+    const bounds = host.getBoundingClientRect();
+    const x = box.left - bounds.left;
+    const y = box.top - bounds.top;
+    const w = hint.offsetWidth, h = hint.offsetHeight;
+    const left = side ? (edge === 'leading' ? x + box.width + 12 : x - w - 12) : x + (box.width - w)/2;
+    const top = side ? y + (box.height - h)/2 : (edge === 'top' ? y + box.height + 12 : y - h - 12);
+    hint.style.left = host.scrollLeft + Math.max(4, Math.min(left, host.clientWidth - w - 4)) + 'px';
+    hint.style.top = host.scrollTop + Math.max(4, Math.min(top, host.clientHeight - h - 4)) + 'px';
+  }
+  function offerHint(event) {
+    const button = event.target.closest?.('.w-magnify > button.icon-only[aria-label]');
+    if (button === target) return;
+    hideHint();
+    if (!button || event.pointerType === 'touch' || event.buttons ||
+        (event.type === 'focusin' && !button.matches(':focus-visible'))) return;
+    target = button;
+    restoreTitle = button.title;
+    if (restoreTitle) button.removeAttribute('title');
+    delay = win.setTimeout(() => {
+      if (!surface.contains(button)) return hideHint();
+      hint.textContent = button.getAttribute('aria-label');
+      surface.parentElement.appendChild(hint);
+      placeHint();
+    }, event.type === 'focusin' ? 0 : 190);
+  }
+  surface.addEventListener('pointerover', offerHint);
+  surface.addEventListener('focusin', offerHint);
+  surface.addEventListener('focusout', hideHint);
+  surface.addEventListener('pointerdown', hideHint);
+  surface.addEventListener('scroll', hideHint, true);
+  surface.addEventListener('pointerout', event => {
+    if (target && !target.contains(event.relatedTarget)) hideHint();
+  });
+  surface.addEventListener('keydown', event => { if (event.key === 'Escape') hideHint(); });
+  surface.addEventListener('transitionend', event => {
+    if (hint.isConnected && event.target === target?.parentElement && event.propertyName === 'transform') placeHint();
+  });
+  win.addEventListener('blur', hideHint);
+  win.addEventListener('resize', hideHint);
   let run = null, pointer, frame;
   let previous = [];
   const clear = () => {
@@ -1039,6 +1096,15 @@ function dockMotion(surface) {
     previous = items.map(item => item.layer);
   }
   function refresh() {
+    if (target && !surface.contains(target)) hideHint();
+    if (target?.title) {
+      restoreTitle = target.title;
+      target.removeAttribute('title');
+      if (hint.isConnected) {
+        hint.textContent = target.getAttribute('aria-label');
+        placeHint();
+      }
+    }
     if (run && !frame) frame = win.requestAnimationFrame(paint);
   }
   function move(event) {
@@ -1076,6 +1142,9 @@ function dockMotion(surface) {
     refresh,
     dispose() {
       stop();
+      hideHint();
+      win.removeEventListener('blur', hideHint);
+      win.removeEventListener('resize', hideHint);
       reduced.removeEventListener('change', stop);
       win.removeEventListener('blur', stop);
     },

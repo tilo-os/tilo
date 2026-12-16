@@ -2221,6 +2221,18 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-btn.key:hover, .w-btn.role-key:hover { background: var(--tilo-selected); border-color: var(--tilo-accent); }
 
+.w-dock-label {
+  position: absolute; z-index: 1000; pointer-events: none;
+  max-width: min(22em, calc(100% - 8px)); padding: 5px 11px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 13px; font-weight: 500; line-height: 18px; color: var(--tilo-text);
+  background: var(--tilo-floating-ground, Canvas); border: 1px solid var(--tilo-border);
+  border-radius: 10px; box-shadow: 0 3px 12px #0002;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-dock-label { animation: dock-label-in var(--tilo-fade, 130ms) ease-out; }
+  @keyframes dock-label-in { from { opacity: 0; scale: .94; } }
+}
 /* Keep a common baseline as the dock grows into the workspace. */
 .w-drag-run:has(.w-magnify) { display: flex; justify-content: center; align-items: end; gap: 4px; }
 .w-chrome-body[data-edge="top"] .w-drag-run:has(.w-magnify) { align-items: start; }
