@@ -1265,7 +1265,7 @@ impl Seats {
                 else {
                     // A kernel that does not name a process apart from its pid keeps no seat
                     // between this daemon and the next: the person signs in again.
-                    if process_of(&pin).is_none() {
+                    if pin.process().is_none() {
                         return Ok(Some(json!({"error": UNNAMED_PROCESS, "sign_in": true})));
                     }
                     return refusal(
@@ -1401,7 +1401,7 @@ impl Seats {
         let Some(path) = self.seat_record(uid, pid) else {
             return Ok(());
         };
-        let process = process_of(pin);
+        let process = pin.process();
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|error| format!("the seat's link cannot be kept: {error}"))?;
@@ -1444,7 +1444,7 @@ impl Seats {
     /// The person a shell link was admitted for on the seat `(uid, pid)`, the process `pin`, when
     /// this daemon (or the one before it) admitted one for that same process, which still runs.
     fn recorded_seat(&self, uid: u32, pid: u32, pin: &peer::Pinned) -> Option<[u8; 32]> {
-        let process = process_of(pin)?;
+        let process = pin.process()?;
         let path = self.seat_record(uid, pid)?;
         let bytes = std::fs::read(path).ok()?;
         let record: Value = serde_json::from_slice(&bytes).ok()?;
@@ -1848,16 +1848,6 @@ impl Seats {
         }
         Value::Object(who)
     }
-}
-
-/// The process `pin` pins as no later process is named, kept beside its link between this daemon
-/// and the next: this boot of the computer and the pidfd's own inode, where the kernel gives each
-/// process's pidfd one of its own (pidfs, Linux 6.9 on). A pid is reused and a start time is not
-/// always readable here; neither names it. `None` where nothing does: such a seat is never kept.
-pub(crate) fn process_of(pin: &peer::Pinned) -> Option<String> {
-    let process = pin.process()?;
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-    Some(format!("{}:{process}", boot.trim()))
 }
 
 /// The shell this daemon just started as `pid`, pinned: its child, so no other process holds

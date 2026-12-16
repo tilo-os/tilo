@@ -100,16 +100,14 @@ impl Pinned {
         self.pid() == other.pid() && self.alive() && other.alive() && same_file(&self.0, &other.0)
     }
 
-    /// The pinned process as this boot's kernel names it, once and never again: the inode of its
-    /// pidfd on a kernel that keeps pidfds in their own filesystem (pidfs, Linux 6.9 on). An
-    /// older kernel gives every pidfd one inode, and other systems none, so there it is `None`
-    /// and names no process.
+    /// The pinned process as no other is ever named, to know it again after this pin is gone:
+    /// this boot, and the kernel's own number for the process in it. That is the inode of its
+    /// pidfd where pidfs keeps pidfds (Linux 6.9 on), and its pid and pid version from the
+    /// connection's audit token on macOS. `None` where the system names no process so: an
+    /// older Linux kernel gives every pidfd one inode.
     #[must_use]
-    pub fn process(&self) -> Option<u64> {
-        #[cfg(target_os = "linux")]
-        return pidfs(&self.0).then(|| inode(&self.0)).flatten();
-        #[cfg(not(target_os = "linux"))]
-        None
+    pub fn process(&self) -> Option<String> {
+        named(&self.0)
     }
 
     /// Resolves once the pinned process has ended, or at once when its end cannot be watched:
@@ -177,6 +175,23 @@ fn inode(pin: &imp::Pin) -> Option<u64> {
     // SAFETY: `fstat` fills a `stat` this owns for a live descriptor.
     (unsafe { libc::fstat(pin.pidfd.as_raw_fd(), stat.as_mut_ptr()) } == 0)
         .then(|| unsafe { stat.assume_init() }.st_ino)
+}
+
+#[cfg(target_os = "linux")]
+fn named(pin: &imp::Pin) -> Option<String> {
+    let process = pidfs(pin).then(|| inode(pin)).flatten()?;
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(format!("{}:{process}", boot.trim()))
+}
+
+#[cfg(target_os = "macos")]
+fn named(pin: &imp::Pin) -> Option<String> {
+    Some(format!("{}:{}.{}", imp::boot()?, pin.pid, pin.version?))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn named(_: &imp::Pin) -> Option<String> {
+    None
 }
 
 /// Whether a pidfd lives in pidfs, where its inode is its process's alone.
@@ -263,6 +278,9 @@ mod imp {
     pub(super) struct Pin {
         pub(super) pid: u32,
         start: u64,
+        /// The pid version the connection's audit token names: a process a later one at its pid
+        /// never shares.
+        pub(super) version: Option<u32>,
         /// A kqueue watching the process's exit: readable once it has ended.
         exit: Arc<OwnedFd>,
     }
@@ -277,6 +295,7 @@ mod imp {
                 .ok_or_else(|| io::Error::other("the system named no process for the peer"))?;
             let ended = || io::Error::other("the peer's process ended while it was pinned");
             let start = start_of(pid).ok_or_else(ended)?;
+            let version = version_of(socket, pid);
             let exit = Kqueue::new()?;
             let watch = KEvent::new(
                 usize::try_from(pid).map_err(io::Error::other)?,
@@ -295,6 +314,7 @@ mod imp {
             Ok(Self {
                 pid,
                 start,
+                version,
                 exit: Arc::new(exit.into()),
             })
         }
@@ -311,6 +331,45 @@ mod imp {
         pub(super) async fn exited(&self) {
             super::readable(&self.exit).await;
         }
+    }
+
+    /// The pid version of `socket`'s peer, from its audit token, when that names `pid`.
+    fn version_of(socket: BorrowedFd<'_>, pid: u32) -> Option<u32> {
+        use std::os::fd::AsRawFd as _;
+        let mut token = [0_u32; 8];
+        let mut size = libc::socklen_t::try_from(size_of_val(&token)).ok()?;
+        // SAFETY: an audit token is eight u32s, which `token` holds, and `size` says so.
+        let read = unsafe {
+            libc::getsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_LOCAL,
+                libc::LOCAL_PEERTOKEN,
+                token.as_mut_ptr().cast(),
+                &raw mut size,
+            )
+        };
+        // `audit_token_to_pid` reads the sixth word, `audit_token_to_pidversion` the eighth.
+        (read == 0 && token[5] == pid).then_some(token[7])
+    }
+
+    /// This boot's id (`kern.bootsessionuuid`).
+    pub(super) fn boot() -> Option<String> {
+        let mut id = [0_u8; 64];
+        let mut size = id.len();
+        // SAFETY: the name is NUL-terminated and `id` is writable for `size` bytes.
+        let read = unsafe {
+            libc::sysctlbyname(
+                c"kern.bootsessionuuid".as_ptr(),
+                id.as_mut_ptr().cast(),
+                &raw mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let id = std::ffi::CStr::from_bytes_until_nul(id.get(..size)?).ok()?;
+        (read == 0)
+            .then(|| id.to_string_lossy().into_owned())
+            .filter(|id| !id.is_empty())
     }
 
     /// The start of the process `pid` now, in microseconds since the epoch. Nothing in the

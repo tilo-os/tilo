@@ -4827,7 +4827,7 @@ fn a_shell_link_answers_why_the_persons_part_did_not_start() {
     // SAFETY: pidfd_open returned a new descriptor nothing else owns.
     let pidfd = unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(pidfd) };
     let this = tilo_socket::peer::Pinned::from_pidfd(pidfd).unwrap();
-    let process = crate::seats::process_of(&this).expect("this kernel names a process");
+    let process = this.process().expect("this kernel names a process");
     let seats = profile.join("seats");
     std::fs::create_dir_all(&seats).unwrap();
     let record = json!({"uid": uid, "pid": pid, "process": process, "person": person});
