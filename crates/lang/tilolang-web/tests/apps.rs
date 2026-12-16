@@ -1072,3 +1072,43 @@ fn chat_reactions_toggle_on_the_message_and_keep_the_other_people() {
     assert!(party(&left).contains(">2</span>"), "{}", party(&left));
     assert!(tilolang_web::app_close(h));
 }
+
+#[test]
+fn chat_compact_tools_send_formatting_to_the_draft() {
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/chat",
+        r#"{"scenario":"a team's channels","width":390,"height":844}"#,
+    );
+    let h = handle(&initial);
+    let body = initial["body"].as_str().expect("channel");
+    let tools = body
+        .split_once("aria-label=\"Message tools\"")
+        .expect("compact composer")
+        .0;
+    let key = tools
+        .rsplit_once("data-k=\"")
+        .expect("tools key")
+        .1
+        .split('"')
+        .next()
+        .expect("key");
+    let cmd = serde_json::json!({"kind":"menu_toggle","key":key});
+    let opened: Json =
+        serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("tools");
+    let bold = opened["body"]
+        .as_str()
+        .expect("channel")
+        .split("<button ")
+        .filter_map(|part| part.split_once("</button>").map(|(button, _)| button))
+        .find(|tag| tag.contains("role=\"menuitem\"") && tag.contains(">Bold<"))
+        .expect("Bold in the tools menu");
+    let changed = fire(h, bold);
+    assert!(
+        changed["body"]
+            .as_str()
+            .expect("channel")
+            .contains("data-rich-format=\"bold:")
+    );
+    assert!(tilolang_web::app_close(h));
+}

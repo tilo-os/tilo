@@ -1659,8 +1659,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   .w-popover-body,
   .w-emoji-pane,
   .w-overflow-menu[open] > .w-menu-popup,
-  .w-menu-wrap > .w-btn:not(.icon-only) { flex: 1; }
-.w-menu-wrap.open > .w-menu-popup {
+  .w-menu-wrap.open > .w-menu-popup {
     background: var(--tilo-material, var(--tilo-floating-ground));
     backdrop-filter: blur(var(--tilo-material-blur, 24px));
     -webkit-backdrop-filter: blur(var(--tilo-material-blur, 24px));
@@ -2546,8 +2545,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   box-shadow: var(--tilo-floating-lift, 0 12px 32px rgba(0, 0, 0, 0.45));
   display: flex; flex-direction: column; gap: 2px;
 }
-.tilo-web-rail .w-menu-wrap > .w-btn:not(.icon-only) { flex: 1; }
-.w-menu-wrap.open > .w-menu-popup {
+.tilo-web-rail .w-menu-wrap.open > .w-menu-popup {
   left: calc(100% + 6px); top: 0;
 }
 
