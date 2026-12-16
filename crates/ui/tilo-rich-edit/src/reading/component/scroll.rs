@@ -197,7 +197,7 @@ impl Reading {
                     };
                 }
             }
-            self.gesture = Gesture::Vertical(0.0);
+            self.gesture = Gesture::Vertical;
             self.dirty = true;
             return true;
         }

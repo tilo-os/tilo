@@ -12,6 +12,8 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 // The sheet under the moving page travels only a fraction of its width.
 const PARALLAX: f64 = 0.18;
+// Once the direction is clear, a vertical stroke is a page step.
+const AXIS_SLOP: f64 = 6.0;
 
 #[derive(Default)]
 pub(super) enum Gesture {
@@ -21,7 +23,7 @@ pub(super) enum Gesture {
         x: f64,
         y: f64,
     },
-    Vertical(f64),
+    Vertical,
     Across {
         distance: f64,
         samples: KineticSampler,
@@ -49,18 +51,35 @@ impl Reading {
         if phase == TouchPhase::Started {
             self.cancel_gesture();
         }
-        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-            if self.sample && matches!(self.gesture, Gesture::Vertical(_)) {
-                self.gesture = Gesture::Idle;
-                return false;
-            }
-            let gesture = std::mem::take(&mut self.gesture);
-            if let Gesture::Across { distance, samples } = gesture {
-                self.release_swipe(distance, samples, phase == TouchPhase::Ended);
-                return true;
-            }
-            return !matches!(gesture, Gesture::Idle);
+        let scale = scale.max(f64::EPSILON);
+        let (dx, dy) = (-position.x / scale, -position.y / scale);
+        if matches!(phase, TouchPhase::Started | TouchPhase::Moved) {
+            return self.move_wheel(dx, dy);
         }
+        // A lift can share a frame with the last motion. Never restart a
+        // consumed stroke on a delayed lift or apply motion on cancellation.
+        let released = phase == TouchPhase::Ended;
+        if released
+            && (dx != 0.0 || dy != 0.0)
+            && matches!(
+                self.gesture,
+                Gesture::Deciding { .. } | Gesture::Across { .. }
+            )
+        {
+            self.move_wheel(dx, dy);
+        }
+        match std::mem::take(&mut self.gesture) {
+            Gesture::Idle => false,
+            Gesture::Vertical => !self.sample,
+            Gesture::Across { distance, samples } => {
+                self.release_swipe(distance, samples, released);
+                true
+            }
+            Gesture::Deciding { .. } | Gesture::Consumed(_) => true,
+        }
+    }
+
+    fn move_wheel(&mut self, dx: f64, dy: f64) -> bool {
         // Some wheels report only pixel motion, with no lift between
         // notches. Suppress the tail of a flick, then accept the next one.
         let now = frame_now();
@@ -71,16 +90,14 @@ impl Reading {
             }
             self.gesture = Gesture::Idle;
         }
-        let scale = scale.max(f64::EPSILON);
-        let (dx, dy) = (-position.x / scale, -position.y / scale);
         // A preview lives inside a scrolling sheet. Leave vertical input to
         // the sheet, even when the preview has more text than it can show.
         if self.sample
-            && (matches!(self.gesture, Gesture::Vertical(_))
+            && (matches!(self.gesture, Gesture::Vertical)
                 || (!matches!(self.gesture, Gesture::Across { .. }) && dy.abs() >= dx.abs()))
         {
             if dy != 0.0 {
-                self.gesture = Gesture::Vertical(dy);
+                self.gesture = Gesture::Vertical;
             }
             return false;
         }
@@ -88,17 +105,17 @@ impl Reading {
         // change from a preview into a vertical page step halfway through.
         let (x, y) = match self.gesture {
             Gesture::Across { distance, .. } => (distance + dx, 0.0),
-            Gesture::Vertical(y) => (0.0, y + dy),
+            Gesture::Vertical => return false,
             Gesture::Deciding { x, y } => (x + dx, y + dy),
             Gesture::Idle | Gesture::Consumed(_) => (dx, dy),
         };
-        if matches!(self.gesture, Gesture::Across { .. }) || x.abs() > y.abs() && x.abs() >= 6.0 {
+        if matches!(self.gesture, Gesture::Across { .. })
+            || x.abs() > y.abs() && x.abs() >= AXIS_SLOP
+        {
             self.drag_across(x);
-        } else if y.abs() >= 8.0 {
+        } else if y.abs() >= AXIS_SLOP {
             self.gesture = Gesture::Consumed(now);
             return self.advance(y);
-        } else if y.abs() >= 6.0 || matches!(self.gesture, Gesture::Vertical(_)) {
-            self.gesture = Gesture::Vertical(y);
         } else {
             self.gesture = Gesture::Deciding { x, y };
         }

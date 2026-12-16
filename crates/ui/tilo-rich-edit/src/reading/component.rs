@@ -2470,7 +2470,15 @@ mod tests {
             (20, TouchPhase::Moved, -120.0),
             // No lift delivered. A later short scroll still turns a page.
             (400, TouchPhase::Moved, -10.0),
-            (410, TouchPhase::Ended, 0.0),
+            (410, TouchPhase::Ended, -12.0),
+            // Two short strokes in quick succession, one in each direction.
+            (430, TouchPhase::Started, -3.0),
+            (440, TouchPhase::Moved, -3.5),
+            (450, TouchPhase::Ended, 0.0),
+            (470, TouchPhase::Started, 3.0),
+            (480, TouchPhase::Ended, 4.0),
+            (500, TouchPhase::Started, -3.0),
+            (510, TouchPhase::Cancelled, -10.0),
         ] {
             let _frame = pin_frame_at(now + std::time::Duration::from_millis(ms));
             dispatch(
@@ -2482,7 +2490,7 @@ mod tests {
                 },
             );
         }
-        assert_eq!(queue.take().len(), 2);
+        assert_eq!(queue.take().len(), 4);
         assert_eq!(reading.page, 2);
     }
 
