@@ -377,7 +377,7 @@ fn the_same_pointer_position_gives_the_same_dock_from_either_direction() {
 
 // Check the actual controls. A run can fit the lane while squeezing
 // the wrappers narrower than the buttons painted inside them.
-fn check_dock_spacing(shell: &mut StagedWindow, count: usize) {
+fn check_dock_spacing(shell: &StagedWindow, count: usize) {
     let dock: Vec<_> = tiles(&shell.harness.targets(), true)
         .into_iter()
         .filter(|rect| rect.center().y > 715.)
@@ -397,7 +397,7 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
     theme.reduce_motion = false;
     let mut shell = StagedWindow::staged("the macos preset", (1280, 800), theme);
     settle(&mut shell);
-    check_dock_spacing(&mut shell, 6);
+    check_dock_spacing(&shell, 6);
     let windows = |shell: &StagedWindow| {
         shell
             .accessible()
@@ -448,7 +448,7 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
         .expect("the minimized place has a restore button on the dock");
     let out = captures();
     std::fs::create_dir_all(&out).expect("the captures' directory");
-    check_dock_spacing(&mut shell, 7);
+    check_dock_spacing(&shell, 7);
     let well = previews
         .picture("p-0")
         .expect("the dock asks for the Notes picture");
@@ -469,7 +469,7 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
         .render_png(&out.join("dock-minimized-light.png"));
     shell.harness.hover_at(target.center().x, target.center().y);
     settle(&mut shell);
-    check_dock_spacing(&mut shell, 7);
+    check_dock_spacing(&shell, 7);
     let grown = previews.picture("p-0").expect("a magnified picture");
     assert!(grown.width() > well.width(), "{well:?} -> {grown:?}");
     shell
