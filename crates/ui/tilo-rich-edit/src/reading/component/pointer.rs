@@ -22,6 +22,10 @@ impl Reading {
         if !self.rect.contains(start) {
             return false;
         }
+        if self.brake_tap() && button == MouseButton::Left {
+            return true;
+        }
+        self.stop_column();
         let word = if self.selected.is_none() {
             None
         } else if button == MouseButton::Left {

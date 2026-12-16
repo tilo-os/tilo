@@ -36,6 +36,9 @@ impl Reading {
         phase: TouchPhase,
         scale: f64,
     ) -> bool {
+        if self.mode == ReadingMode::Continuous && !self.sample {
+            return self.scroll_column(delta, phase, scale);
+        }
         let line = tilo_ui_base::widget::line_of_wheel();
         if let MouseScrollDelta::LineDelta(_, y) = delta {
             return !self.sample && *y != 0.0 && self.advance(-f64::from(*y) * line);
@@ -73,17 +76,6 @@ impl Reading {
                 self.gesture = Gesture::Vertical(dy);
             }
             return false;
-        }
-        if self.mode == ReadingMode::Continuous {
-            if dy == 0.0 {
-                return false;
-            }
-            let before = self.place;
-            let handled = self.advance(dy);
-            if handled && self.place.to_bits() == before.to_bits() {
-                self.gesture = Gesture::Consumed;
-            }
-            return handled;
         }
         // Lock the axis after the initial slop. A diagonal swipe must never
         // change from a preview into a vertical page step halfway through.

@@ -18,6 +18,7 @@ use ui::ColorCompat as _;
 
 mod pointer;
 mod sample;
+mod scroll;
 mod swipe;
 mod visible;
 use pointer::Press;
@@ -198,6 +199,7 @@ pub struct Reading {
     immersive: bool,
     animate_turns: bool,
     gesture: Gesture,
+    column: Option<Box<scroll::Column>>,
     boundary: Event,
     page: usize,
     place: f64,
@@ -461,6 +463,10 @@ impl Reading {
             && (laid.height - h).abs() < 0.5
         {
             return;
+        }
+        if self.column.is_some() {
+            self.stop_column();
+            self.note_page_start();
         }
         self.end_preview();
         // A resize moves the lines under a drag. Its source character
@@ -1012,7 +1018,8 @@ impl Reading {
     }
 
     fn offset(&self, laid: &Laid) -> f32 {
-        self.offset_at(laid, self.place)
+        self.offset_at(laid, self.column_place())
+            + tilo_ui_base::num::f32_of_f64(self.column_give())
     }
 
     fn offset_at(&self, laid: &Laid, place: f64) -> f32 {
@@ -1166,7 +1173,14 @@ impl Reading {
         if self.mode == ReadingMode::Continuous
             && let Some(turn) = &self.turn
         {
-            let pose = |position| Drill::pose(position, self.rect.width(), motion);
+            // The chapter follows the same axis as the column the reader pulled.
+            let pose = |position| {
+                let pose = Drill::pose(position, self.rect.height(), motion);
+                Pose {
+                    transform: Affine::translate((0.0, pose.transform.translation().x)),
+                    ..pose
+                }
+            };
             self.draw_spread(
                 scene,
                 transform,
@@ -1196,6 +1210,7 @@ impl Reading {
         {
             self.draw_scroll_edges(scene, transform, laid, paper);
         }
+        self.draw_pull(scene, transform, ink);
     }
 
     /// Soften only the line entering or leaving the sheet. The first and last
@@ -1372,6 +1387,7 @@ impl Described for Reading {
             immersive: false,
             animate_turns: true,
             gesture: Gesture::Idle,
+            column: None,
             boundary: Event::None,
             turned: Event::None,
             moved: Event::None,
@@ -1662,6 +1678,11 @@ impl Described for Reading {
                 .unwrap_or(0);
             Some((block, character))
         });
+        let reset_column = reveal != self.reveal
+            || text_changed
+            || mode_changed
+            || self.section != section
+            || (place.unwrap_or(0.0) - self.place).abs() > 1e-6;
         if reveal != self.reveal {
             self.shown_reveal = None;
             self.dirty = true;
@@ -1711,6 +1732,11 @@ impl Described for Reading {
         }
         if (place - self.place).abs() > 1e-6 {
             self.dirty = true;
+        }
+        // Keep the exact scroll and stretch of the outgoing column until
+        // the turn above has captured its visible position.
+        if reset_column {
+            self.column = None;
         }
         // Hand the outgoing layout to the turn above before invalidating it.
         if typeset || prepared.is_some() {
@@ -1829,6 +1855,7 @@ impl Widget for Reading {
             text,
         );
         if !self.sample {
+            self.step_column(theme.motion());
             self.present_page(text);
         }
         self.paint(scene, transform, text, theme);
@@ -1839,7 +1866,8 @@ impl Widget for Reading {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.ribbon.is_moving()
+        self.column.as_ref().is_some_and(|column| column.moving())
+            || self.ribbon.is_moving()
             || !self.excerpt.is_open()
             || self.excerpt.is_moving(tilo_ui_base::motion::frame_now())
             || self.turn.as_ref().is_some_and(|turn| {
@@ -1915,6 +1943,7 @@ impl Widget for Reading {
                 else {
                     return;
                 };
+                self.stop_column();
                 self.cancel_press();
                 self.cancel_gesture();
                 *ctx.handled |= match command {
@@ -1956,7 +1985,22 @@ impl Widget for Reading {
                     ElementState::Released => self.release_press(*button),
                 };
             }
+            WindowEvent::Touch(touch)
+                if touch.phase == winit::event::TouchPhase::Started
+                    && self.rect.contains(ctx.logical(touch.location)) =>
+            {
+                self.catch_column();
+            }
+            WindowEvent::Touch(touch)
+                if matches!(
+                    touch.phase,
+                    winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled
+                ) =>
+            {
+                self.brake_tap();
+            }
             WindowEvent::Focused(false) => {
+                self.stop_column();
                 self.cancel_gesture();
                 self.cancel_press();
             }

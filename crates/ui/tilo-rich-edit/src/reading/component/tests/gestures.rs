@@ -696,3 +696,186 @@ fn scrubbing_keeps_the_heading_still_and_shows_only_the_latest_passage() {
     assert!(settled == render(&mut book));
     assert!(queue.take().is_empty());
 }
+
+fn continuous() -> (Reading, tilo_ui_base::Intents<Fired>) {
+    let (mut book, queue) = reader(&long_text(), None);
+    book.mode = ReadingMode::Continuous;
+    book.immersive = true;
+    book.paper = Some(Color::WHITE);
+    book.moved = Event::View(Intent::new(&queue, "r", "moved"));
+    book.showing = Event::View(Intent::new(&queue, "r", "showing"));
+    book.boundary = Event::View(Intent::new(&queue, "r", "boundary"));
+    lay_out(&mut book, 390., 480.).unwrap();
+    let _ = queue.take();
+    (book, queue)
+}
+
+#[test]
+fn a_flick_coasts_then_saves_the_landing_word_once() {
+    use TouchPhase::{Ended, Moved, Started};
+    use tilo_process_services::time::testing::with_monotonic_time;
+    use tilo_ui_base::motion::{frame_now, pin_frame_at};
+    let (mut book, queue) = continuous();
+    let mut hand = TouchPointerEmulator::default();
+    let start = frame_now();
+    let _frame = pin_frame_at(start);
+    with_monotonic_time(start, || {
+        for (phase, y) in [(Started, 300.), (Moved, 240.), (Moved, 160.), (Ended, 160.)] {
+            finger(&mut book, &mut hand, phase, Point::new(192., y));
+        }
+    });
+    let released = book.column_place();
+    assert!(released > 0. && book.needs_animation_frame());
+    let mut last = released;
+    for ms in [16, 48, 96] {
+        let _later = pin_frame_at(start + std::time::Duration::from_millis(ms));
+        lay_out(&mut book, 390., 480.).unwrap();
+        assert!(book.column_place() > last);
+        assert!(queue.take().is_empty(), "a frame is not a progress edit");
+        last = book.column_place();
+    }
+    let _later = pin_frame_at(start + std::time::Duration::from_secs(2));
+    lay_out(&mut book, 390., 480.).unwrap();
+    assert!(!book.needs_animation_frame());
+    assert!(book.place > last);
+    let events = queue.take();
+    assert_eq!(
+        events
+            .iter()
+            .map(|event| event.event.as_str())
+            .collect::<Vec<_>>(),
+        ["moved", "showing"]
+    );
+    assert_eq!(events[0].value, Some(Value::Float(book.place)));
+    let (block, character) = book.location_of(0).unwrap();
+    assert_eq!(book.anchor, Some((block, character)));
+    assert!(character > 0);
+}
+
+#[test]
+fn a_finger_catches_the_column_without_toggling_the_controls() {
+    use tilo_ui_base::motion::{frame_now, pin_frame_at};
+    let (mut book, queue) = continuous();
+    let start = frame_now();
+    let _frame = pin_frame_at(start);
+    dispatch(&mut book, &cursor_moved(195., 240.));
+    dispatch(
+        &mut book,
+        &tilo_ui_base::synthetic_input::mouse_wheel(0., -1.),
+    );
+    let _later = pin_frame_at(start + std::time::Duration::from_millis(32));
+    lay_out(&mut book, 390., 480.).unwrap();
+    let caught = book.column_place();
+    assert!(book.needs_animation_frame());
+    let mut hand = TouchPointerEmulator::default();
+    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+        let touch = Touch {
+            device_id: DeviceId::dummy(),
+            phase,
+            location: winit::dpi::PhysicalPosition::new(195., 240.),
+            force: None,
+            id: 1,
+        };
+        for event in hand.events_claimed(&touch, |p| book.touch_claim(Point::new(p.x, p.y))) {
+            dispatch(&mut book, &event.window_event(touch.device_id));
+        }
+        dispatch(&mut book, &WindowEvent::Touch(touch));
+    }
+    assert!(!book.toggle_controls.get());
+    let _later = pin_frame_at(start + std::time::Duration::from_secs(1));
+    lay_out(&mut book, 390., 480.).unwrap();
+    assert!(!book.needs_animation_frame());
+    assert!((book.place - caught).abs() < 1e-6);
+    assert_eq!(
+        queue.take().iter().filter(|e| e.event == "moved").count(),
+        1
+    );
+}
+
+#[test]
+fn reaching_the_chapter_end_needs_a_fresh_deliberate_pull_to_cross() {
+    use TouchPhase::{Cancelled, Ended, Moved, Started};
+    use tilo_ui_base::motion::{frame_now, pin_frame_at};
+    let (mut book, queue) = continuous();
+    book.scroll_to(0.999);
+    let _ = queue.take();
+    let mut hand = TouchPointerEmulator::default();
+    let mut now = frame_now();
+    for (finish, y, turns) in [
+        (Ended, 90., 0),
+        (Cancelled, 90., 0),
+        (Ended, 285., 0),
+        (Ended, 90., 1),
+    ] {
+        let _frame = pin_frame_at(now);
+        finger(&mut book, &mut hand, Started, Point::new(195., 300.));
+        finger(&mut book, &mut hand, Moved, Point::new(195., 200.));
+        finger(&mut book, &mut hand, Moved, Point::new(195., y));
+        assert!(book.column_give() > 0.);
+        assert!(!queue.take().iter().any(|e| e.event == "boundary"));
+        finger(&mut book, &mut hand, finish, Point::new(195., y));
+        now += std::time::Duration::from_secs(1);
+        let _later = pin_frame_at(now);
+        lay_out(&mut book, 390., 480.).unwrap();
+        assert_eq!(
+            queue
+                .take()
+                .iter()
+                .filter(|e| e.event == "boundary")
+                .count(),
+            turns
+        );
+        assert!(book.column_give().abs() < 0.5);
+    }
+}
+
+#[test]
+fn reduced_motion_tracks_device_pixels_without_coasting_or_stretching() {
+    use winit::event::MouseScrollDelta;
+    let (mut book, _) = continuous();
+    book.step_column(
+        tilo_ui_base::theme::Theme::dark()
+            .with_reduce_motion(true)
+            .motion(),
+    );
+    let pixels = |y| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0., y));
+    book.wheel(&pixels(120.), TouchPhase::Started, 2.);
+    assert!(book.column_give().abs() < 0.5);
+    book.wheel(&pixels(-160.), TouchPhase::Moved, 2.);
+    book.wheel(&pixels(0.), TouchPhase::Ended, 2.);
+    assert!(!book.needs_animation_frame());
+    assert!((book.offset(book.laid.as_ref().unwrap()) - 80.).abs() < 0.5);
+}
+
+#[test]
+fn the_column_keeps_its_stretch_when_the_next_chapter_arrives() {
+    use TouchPhase::{Ended, Moved, Started};
+    let (mut book, queue) = continuous();
+    book.section = Some(0);
+    book.scroll_to(1.);
+    lay_out(&mut book, 480., 360.).unwrap();
+    // End the column after resizing to the renderer's width.
+    book.scroll_to(1.);
+    let mut render = page_renderer();
+    let mut hand = TouchPointerEmulator::default();
+    let _frame = tilo_ui_base::motion::pin_frame();
+    let _ = queue.take();
+    for (phase, y) in [(Started, 260.), (Moved, 150.), (Ended, 150.)] {
+        finger(&mut book, &mut hand, phase, Point::new(220., y));
+    }
+    assert!(queue.take().iter().any(|e| e.event == "boundary"));
+    assert!(book.column_give() > 0.);
+    let released = render(&mut book);
+    book.set_props(ReadingProps {
+        value: Some(sample_text(None, "The next morning.".into())),
+        section: Some(1),
+        mode: Some("continuous".into()),
+        paper: Some("#ffffff".into()),
+        ..ReadingProps::default()
+    });
+    lay_out(&mut book, 480., 360.).unwrap();
+    let arriving = render(&mut book);
+    // Compare the body away from the top and bottom edge fades.
+    let row = 480 * 4;
+    assert!(released[24 * row..336 * row] == arriving[24 * row..336 * row]);
+}

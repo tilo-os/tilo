@@ -142,6 +142,7 @@ impl Reading {
         }) else {
             return false;
         };
+        self.stop_column();
         self.cancel_press();
         self.finish_selection([band]);
         true
@@ -152,7 +153,8 @@ impl Reading {
         if !self.sample {
             if self.mode == ReadingMode::Continuous {
                 if self.scroll_extent(laid) > 0.0 {
-                    node = node.with_description(format!("{:.0}%", (self.place * 100.0).floor()));
+                    node = node
+                        .with_description(format!("{:.0}%", (self.column_place() * 100.0).floor()));
                 }
             } else if self.page_count() > 1 {
                 node = node.with_description(format!("{} / {}", self.page + 1, self.page_count()));
