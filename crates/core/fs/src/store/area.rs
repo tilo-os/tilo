@@ -57,6 +57,7 @@ use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
 use self::commit_log::{CommitLog, Logged, Write};
 use self::overlay::{Held, Layers, Overlay};
+use crate::generations::Generations;
 
 const ENTRIES: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("area_entries");
 /// Small blobs, keyed by their own hash, their bytes the value: manifests, the chunks of small
@@ -414,6 +415,8 @@ pub struct FileArea {
     /// Held while the bytes the log names are synced before it ([`Self::make_durable`]), so
     /// nothing makes a record durable while another still syncs its bytes.
     durability: Mutex<()>,
+    /// The commits to the log, and how many of them are on the disk with the bytes they name.
+    pub(crate) generations: Generations,
     /// Held across a compaction of the packs, so one runs at a time.
     compacting: Mutex<()>,
     /// How many checkpoints ended: a read of the database and then the overlay that one ended
@@ -586,7 +589,7 @@ fn check_tail(data: &Path, packs: &Path, unsure: &HashMap<AreaKey, Unsure>) -> (
 
 /// A power cut, simulated: how long each file was when it was last flushed to the disk.
 #[cfg(test)]
-mod power {
+pub(crate) mod power {
     use std::collections::HashMap;
     use std::fs::File;
     use std::os::unix::fs::MetadataExt as _;
@@ -611,7 +614,7 @@ mod power {
     }
 
     /// What a power cut leaves of the file at `path`: as many bytes as it had when last flushed.
-    pub(super) fn left_of(path: &Path) -> u64 {
+    pub(crate) fn left_of(path: &Path) -> u64 {
         let meta = std::fs::metadata(path).unwrap();
         FLUSHED
             .lock()
@@ -770,6 +773,7 @@ impl FileArea {
             }),
             checkpoints: Mutex::new(()),
             durability: Mutex::new(()),
+            generations: Generations::default(),
             compacting: Mutex::new(()),
             checkpointed: AtomicU64::new(0),
             written: Mutex::new(Vec::new()),
@@ -955,6 +959,7 @@ impl FileArea {
             self.seal(kept)?;
         }
         let logged = kept.append(write, names_unsynced)?;
+        self.generations.wrote();
         let mut inline_at = logged.inline.into_iter();
         let mut outboard_at = logged.outboards.into_iter();
         self.overlay
@@ -991,6 +996,19 @@ impl FileArea {
         Ok(())
     }
 
+    /// Make every commit up to `written` durable with the bytes it names: at once when a sync
+    /// published it, otherwise by a sync made here, which waits for any under way and then takes
+    /// what that one left or put back.
+    ///
+    /// # Errors
+    /// The bytes or the log could not be synced.
+    pub(crate) fn durable_up_to(&self, written: u64) -> io::Result<()> {
+        if self.generations.covers(written) {
+            return Ok(());
+        }
+        self.make_durable()
+    }
+
     /// Make every commit so far durable: the bytes the log names, then the log. Commits go on
     /// meanwhile; one that names bytes not yet on the disk is left to the next call.
     ///
@@ -1005,7 +1023,7 @@ impl FileArea {
     fn make_durable(&self) -> io::Result<()> {
         let _one = self.durability.lock_recover();
         self.check()?;
-        let (unsynced, current, (segments, names), marks, dir) = {
+        let (unsynced, current, (segments, names), (marks, written), dir) = {
             let mut log = self.log.lock_recover();
             let Some(kept) = log.as_mut() else {
                 return Ok(());
@@ -1022,7 +1040,8 @@ impl FileArea {
                 None
             };
             let segments = kept.take_unsynced_segments();
-            let marks = kept.take_unmarked();
+            // Every commit counted so far is in what this takes: commits count under this lock.
+            let marks = (kept.take_unmarked(), self.generations.written());
             (unsynced, current, segments, marks, kept.dir().to_path_buf())
         };
         let _syncs = tracing::trace_span!("area.sync_log").entered();
@@ -1056,8 +1075,9 @@ impl FileArea {
         }
         // Nothing it took is synced again: the next sync of the same files could answer
         // success for pages the disk dropped.
-        if let Err(error) = &synced {
-            self.fail(error);
+        match &synced {
+            Ok(()) => self.generations.synced(written),
+            Err(error) => self.fail(error),
         }
         synced
     }
@@ -3151,7 +3171,7 @@ fn copy_buffered(source: &File, from: u64, dest: &File, to: u64, len: u64) -> io
     clippy::single_range_in_vec_init,
     reason = "test fixtures record one range at a time"
 )]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn key(n: u8) -> AreaKey {
@@ -3165,7 +3185,7 @@ mod tests {
 
     /// What a power cut now leaves on disk: each log, pack and entry file as long as it was when
     /// last flushed, and the index database as its last commit, which waits for the disk, left it.
-    fn left_by_a_power_cut(from: &Path, to: &Path) {
+    pub(crate) fn left_by_a_power_cut(from: &Path, to: &Path) {
         copy_area(from, to, |path| {
             (path.file_name() != Some(INDEX_FILE.as_ref())).then(|| power::left_of(path))
         });

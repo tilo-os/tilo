@@ -75,6 +75,7 @@ pub mod file_watch;
 pub mod fs;
 #[cfg(all(feature = "filesystem", any(target_os = "linux", target_os = "macos")))]
 pub mod fuse_session;
+mod generations;
 #[cfg(feature = "filesystem")]
 pub mod hydration;
 #[cfg(feature = "filesystem")]

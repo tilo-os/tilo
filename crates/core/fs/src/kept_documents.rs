@@ -33,6 +33,7 @@ use std::sync::{Condvar, Mutex};
 use fs_protocol::TreeChunk;
 use tilo_lock::MutexRecover as _;
 
+use crate::generations::Generations;
 use crate::namespace::{Intent, Namespace};
 
 /// A document saved whole.
@@ -69,6 +70,8 @@ pub struct KeptDocuments {
     unsynced: AtomicBool,
     /// Why a sync of the journals failed, once one did ([`Self::sync`]).
     failed: std::sync::OnceLock<String>,
+    /// The frames appended, and how many of them are on the disk.
+    pub(crate) generations: Generations,
     /// The journals asked for and written, so changes made while one is written go out together
     /// in the next ([`Self::journal`]).
     group: Mutex<Group>,
@@ -154,6 +157,7 @@ impl KeptDocuments {
             keep: Mutex::default(),
             unsynced: AtomicBool::new(true),
             failed: std::sync::OnceLock::new(),
+            generations: Generations::default(),
             group: Mutex::default(),
             grouped: Condvar::new(),
             replay: Mutex::default(),
@@ -552,6 +556,7 @@ impl KeptDocuments {
         }
         for (chunk, bytes) in by_chunk {
             append_bytes(&self.dir, kept, chunk, &bytes)?;
+            self.generations.wrote();
             self.unsynced.store(true, Ordering::Release);
         }
         Ok(())
@@ -569,6 +574,7 @@ impl KeptDocuments {
                 let mut bytes = Vec::with_capacity(body.len().saturating_add(4));
                 push_frame(&mut bytes, &body, true)?;
                 append_bytes(&self.dir, kept, frame.chunk, &bytes)?;
+                self.generations.wrote();
                 self.unsynced.store(true, Ordering::Release);
             }
             kept.journaled.insert(frame.chunk, frame.heads);
@@ -578,6 +584,19 @@ impl KeptDocuments {
             };
         }
         Ok(())
+    }
+
+    /// Make every frame up to `written` durable: at once when a sync published it, otherwise by
+    /// syncing every journal here, whatever a sync under way does.
+    ///
+    /// # Errors
+    /// A journal or the directory could not be synced.
+    pub(crate) fn sync_up_to(&self, written: u64) -> io::Result<()> {
+        if self.generations.covers(written) {
+            return Ok(());
+        }
+        let _syncs = tracing::trace_span!("journal.sync").entered();
+        self.sync_all()
     }
 
     /// Make every journal frame this has appended so far durable, then the directory that names
@@ -613,6 +632,9 @@ impl KeptDocuments {
         // journals every few milliseconds, and opening each journal again to sync it would
         // cost what appending it did. A journal nothing added to here (one a killed process
         // left frames in) is still read from disk and synced.
+        // A frame is counted after it is appended, under the heads lock: every one counted by
+        // now is in a journal this syncs.
+        let written = self.generations.written();
         let held: Vec<(TreeChunk, std::sync::Arc<std::fs::File>)> = {
             let kept = self.heads.lock_recover();
             kept.journals
@@ -631,7 +653,9 @@ impl KeptDocuments {
         self.sync_listed(journals(&self.dir)?, &held)?;
         std::fs::File::open(&self.dir)
             .and_then(|dir| dir.sync_all())
-            .map_err(|error| naming(&self.dir, &error))
+            .map_err(|error| naming(&self.dir, &error))?;
+        self.generations.synced(written);
+        Ok(())
     }
 
     /// Sync the journals the directory listed, save for those in `held` (synced through the

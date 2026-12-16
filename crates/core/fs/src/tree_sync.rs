@@ -1856,6 +1856,7 @@ impl Sync {
                 chunk,
                 sent,
                 kept: Arc::clone(&self.kept),
+                content: self.content.clone(),
                 checked_root,
             })
             .collect();
@@ -1868,12 +1869,18 @@ impl Sync {
                 return;
             }
         };
+        // The records go out once the bytes they name and the frames that hold them are on the
+        // disk: the workspace never names what a power loss here takes back.
+        if let Err(error) = durable(self.content.as_ref(), &self.kept, &writes).await {
+            tracing::warn!(%error, "the workspace's tree is not on the disk; it goes out once it is");
+            return;
+        }
         let chunks = writes.len();
         waiting |= chunks < planned;
-        let carried: usize = writes.iter().map(|write| write.changes.len()).sum();
+        let carried: usize = writes.iter().map(|(write, _)| write.changes.len()).sum();
         let sending = Instant::now();
         let (mut more, mut unsent) = (false, 0_usize);
-        for write in writes {
+        for (write, _) in writes {
             // What the write carries, not what the namespace holds now: the mount keeps
             // changing it while the write goes out, and a change made meanwhile counted as
             // sent would never reach the host, which then leaves out every later write of
@@ -2246,6 +2253,7 @@ struct DueWrite {
     chunk: TreeChunk,
     sent: Vec<automerge::ChangeHash>,
     kept: Arc<KeptDocuments>,
+    content: Option<Arc<crate::ContentStore>>,
     checked_root: Option<u64>,
 }
 
@@ -2255,14 +2263,18 @@ struct DueWrite {
 /// here, and a change that left before the journal held it would be made again, by another
 /// actor, by the next start. Each document is journaled in its own turn, so a first tree of many
 /// files never holds the namespace for all of them.
+///
+/// With the write come the numbers of the content writes and journal frames made so far, read
+/// while the namespace is held: what it waits to be on the disk before it goes ([`durable`]).
 fn journaled_write(
     namespace: &mut Namespace,
     due: DueWrite,
-) -> Option<crate::namespace::ResourceWrite> {
+) -> Option<(crate::namespace::ResourceWrite, Written)> {
     let DueWrite {
         chunk,
         sent,
         kept,
+        content,
         checked_root,
     } = due;
     if let Err(error) = kept.journal_document_locked(namespace, chunk) {
@@ -2274,7 +2286,42 @@ fn journaled_write(
     if namespace.document_revision(0) != checked_root {
         return None;
     }
-    namespace.document_write(chunk, &sent, WRITE_BUDGET)
+    let bytes = content.map_or(0, |content| content.files().generations.written());
+    let written = [bytes, kept.generations.written()];
+    let write = namespace.document_write(chunk, &sent, WRITE_BUDGET)?;
+    Some((write, written))
+}
+
+/// The numbers of the content writes and the journal frames a record's write waits for.
+type Written = [u64; 2];
+
+/// Make the content writes and the journal frames `writes` wait for durable, as a mount's
+/// barrier does: the content first, then the journals that name it. Each that no sync published
+/// yet is synced here, and its own sync's answer ends the wait: a sync under way that fails, or a
+/// checkpoint that publishes nothing, never leaves the push waiting.
+async fn durable(
+    content: Option<&Arc<crate::ContentStore>>,
+    kept: &Arc<KeptDocuments>,
+    writes: &[(crate::namespace::ResourceWrite, Written)],
+) -> std::io::Result<()> {
+    let bytes = writes
+        .iter()
+        .map(|(_, [bytes, _])| *bytes)
+        .max()
+        .unwrap_or(0);
+    let frames = writes
+        .iter()
+        .map(|(_, [_, frames])| *frames)
+        .max()
+        .unwrap_or(0);
+    let (content, kept) = (content.cloned(), Arc::clone(kept));
+    tokio::task::spawn_blocking(move || {
+        if let Some(content) = &content {
+            content.files().durable_up_to(bytes)?;
+        }
+        kept.sync_up_to(frames)
+    })
+    .await?
 }
 
 /// `step` over each of `items`, `per` of them in each turn: a task of the blocking pool that holds
@@ -3043,6 +3090,78 @@ mod tests {
             });
             Box::pin(std::future::ready(Err(Refusal::Unanswered)))
         }
+    }
+
+    /// A workspace that takes every write and, as the first arrives, takes what a power cut then
+    /// would leave of this device's content area.
+    struct CutAtFirstWrite {
+        area: std::path::PathBuf,
+        image: std::path::PathBuf,
+        tell: tokio::sync::mpsc::UnboundedSender<()>,
+    }
+
+    impl TreeWriter for CutAtFirstWrite {
+        fn write<'a>(&'a mut self, _: TreeChunk, _: &'a [u8]) -> WriteFuture<'a> {
+            if !self.image.exists() {
+                crate::store::area::tests::left_by_a_power_cut(&self.area, &self.image);
+                let _ = self.tell.send(());
+            }
+            Box::pin(std::future::ready(Ok(())))
+        }
+    }
+
+    /// A record goes out only once the bytes it names are on the disk, with no mount syncing
+    /// them: a power cut as the workspace takes the record leaves this device holding the
+    /// file's bytes, never a workspace naming what the device lost.
+    #[tokio::test]
+    async fn a_record_goes_out_only_once_the_bytes_it_names_are_on_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+        let workspace = Arc::new(Empty(tell));
+        let content = Arc::new(
+            crate::ContentStore::open(dir.path().join("blobs"))
+                .await
+                .unwrap(),
+        );
+        content.set_sync_writes(false);
+        let (noted, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        let writer = CutAtFirstWrite {
+            area: dir.path().join("blobs").join("files"),
+            image: dir.path().join("cut"),
+            tell: noted,
+        };
+        let sync = TreeSync::start(Config {
+            workspace: "studio".to_owned(),
+            device: [1; 32],
+            person: Some([2; 32]),
+            kept_at: dir.path().join("tree"),
+            documents: Arc::clone(&workspace) as Arc<dyn Records>,
+            writer: Box::new(writer),
+            peer: workspace,
+            content: Some(Arc::clone(&content)),
+            wakes,
+            kept: None,
+            fill: None,
+        })
+        .await
+        .unwrap();
+        let bytes = crate::test_bytes::pseudo(4096, 7);
+        let hash = content.write_new_content_inline(&bytes).unwrap().unwrap();
+        sync.namespace
+            .lock_recover()
+            .create_file(crate::namespace::ROOT_INO, "a.txt", Some(&hash), 4096, 1)
+            .unwrap();
+        tokio::time::timeout(tilo_test_env::hang_bound(), sent.recv())
+            .await
+            .expect("the record never went out");
+        let area = crate::store::area::FileArea::open(&dir.path().join("cut"), u64::MAX);
+        let left = area
+            .ok()
+            .and_then(|area| area.read_at(hash.as_bytes(), 0, 4096).ok());
+        assert!(
+            left.as_deref() == Some(bytes.as_slice()),
+            "a power cut as a record went out left the workspace naming bytes this device lost"
+        );
     }
 
     /// A workspace two devices share: it keeps each record of the tree as the writes made it,
