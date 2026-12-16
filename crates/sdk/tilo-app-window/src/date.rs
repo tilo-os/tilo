@@ -460,6 +460,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_list_heading_signals_an_overdue_day_unless_completed_or_styled() {
+        use crate::adapter::{NodeSource, description_of};
+        use tilo_ui_base::component::{Source, Value as Prop};
+
+        let day = (tilo_ui_base::clock::today() - jiff::Span::new().days(1)).to_string();
+        let mut item = row("ListItem", &[("group", &day), ("group:as", "date")]);
+        let tone = |node: &UiNode| {
+            let mut reconciler = crate::reconcile::Reconciler::new(std::rc::Rc::default());
+            let description = description_of(node).expect("the list item is registered");
+            NodeSource::props_of(node, description, &mut reconciler, None).prop("group_tone")
+        };
+        assert!(matches!(tone(&item), Some(Prop::Choice(name)) if name == "danger"));
+        item.props.insert("group_done".to_owned(), Value::Int(1));
+        assert!(tone(&item).is_none());
+        item.props.remove("group_done");
+        item.props
+            .insert("group_tone".to_owned(), Value::text("neutral"));
+        assert!(matches!(tone(&item), Some(Prop::Choice(name)) if name == "neutral"));
+    }
+
     fn row(kind: &str, props: &[(&str, &str)]) -> UiNode {
         let mut row = node(props);
         row.kind = crate::adapter::kind(kind);

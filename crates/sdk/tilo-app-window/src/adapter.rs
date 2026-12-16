@@ -986,7 +986,12 @@ impl<'a> NodeSource<'a> {
         // The tone of a date fact is the presenter's, not the view's: a component that declares
         // `<prop>_tone` reads it off the date `<prop>` holds, so a day gone by is overdue in every
         // list, card and chip alike.
-        if let (Type::Choice { name: choice, .. }, Some(base)) = (ty, name.strip_suffix("_tone"))
+        let inner_type = match ty {
+            Type::Option(inner) => inner.as_ref(),
+            other => other,
+        };
+        if let (Type::Choice { name: choice, .. }, Some(base)) =
+            (inner_type, name.strip_suffix("_tone"))
             && choice == "Tone"
             && !self.node.props.contains_key(name)
             && let Some(tone) = crate::date::shown_tone(self.node, base, self.under.as_deref())
