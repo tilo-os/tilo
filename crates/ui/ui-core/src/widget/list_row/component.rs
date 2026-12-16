@@ -29,6 +29,8 @@ pub struct ListRowProps {
     pub title: String,
     /// Use a second line when the title does not fit its column.
     pub wrap_title: bool,
+    /// Draw the title in strong weight, as for an unread conversation.
+    pub emphasized: bool,
     /// A quiet word before the title, on the same line and in the weaker ink: where an item
     /// came from, what it answers.
     pub prefix: Option<String>,
@@ -42,6 +44,8 @@ pub struct ListRowProps {
     pub subtitle: Option<String>,
     /// The line under the title: the start of the item's content, the last message.
     pub secondary: Option<String>,
+    /// Maximum preview lines. Zero uses one line. Short previews take only the space they need.
+    pub secondary_lines: i64,
     /// Where the row stands, when it is part of something it is not drawn under: a subtask's
     /// task, said after its title in its name and drawn as the secondary line.
     pub within: Option<String>,
@@ -57,6 +61,8 @@ pub struct ListRowProps {
     /// The tone the trailing fact reads in, where the item it states has one: a day gone by
     /// is overdue.
     pub meta_tone: Tone,
+    /// The number of items grouped in this row. Omit the badge at zero.
+    pub count: i64,
     /// The item's figure among its facts, as a setting shows it.
     pub value: Option<String>,
     /// Minimum width of the trailing value in tabular digits. Rows without
@@ -135,6 +141,10 @@ pub struct ListRowProps {
 }
 
 impl ListRowProps {
+    pub(crate) fn preview_lines(&self) -> u8 {
+        u8::try_from(self.secondary_lines.clamp(1, 4)).unwrap_or(1)
+    }
+
     pub(crate) fn column_digits(&self) -> u8 {
         u8::try_from(self.value_digits.max(0)).unwrap_or(u8::MAX)
     }
@@ -158,16 +168,19 @@ impl ListRowProps {
             key: self.key.clone(),
             title: self.title.clone(),
             wrap_title: self.wrap_title,
+            emphasized: self.emphasized,
             prefix: self.prefix.clone(),
             item: self.item.clone(),
             edits: self.edits.clone(),
             subtitle: self.subtitle.clone(),
             secondary: self.secondary.clone(),
+            secondary_lines: self.secondary_lines,
             within: self.within.clone(),
             note: self.note.clone(),
             description: self.description.clone(),
             meta: self.meta.clone(),
             meta_tone: self.meta_tone,
+            count: self.count,
             value: self.value.clone(),
             value_digits: self.value_digits,
             badge: self.badge.clone(),
@@ -293,20 +306,25 @@ impl ListRow {
     fn apply(&mut self, props: ListRowProps) {
         let icon = props.glyph();
         self.value_digits = props.column_digits();
+        self.secondary_line_count = props.preview_lines();
+        self.secondary_shown = None;
         let ListRowProps {
             key: _,
             title,
             wrap_title,
+            emphasized,
             prefix,
             item: _,
             edits,
             subtitle,
             secondary,
+            secondary_lines: _,
             within,
             note,
             description,
             meta,
             meta_tone,
+            count,
             value,
             value_digits: _,
             badge,
@@ -346,6 +364,8 @@ impl ListRow {
             .map(|at| tilo_actions::logical_resource_id(&at.resource).into_owned());
         self.edits = written.map(|at| at.action);
         self.wrap_title = wrap_title;
+        self.emphasized = emphasized;
+        self.count = usize::try_from(count).ok().filter(|n| *n > 0);
         self.prefix = shown(prefix);
         self.subtitle = shown(subtitle);
         self.secondary = shown(secondary);
@@ -605,6 +625,49 @@ mod tests {
         assert_ne!(before.value, after.value);
         let expected = crate::widget::ColorSwatch::new(crate::color::parse_hex("#a8cdf5").unwrap());
         assert_eq!(after.value, Some(expected.spoken_name()));
+    }
+
+    #[test]
+    fn conversation_previews_wrap_and_shrink_on_reuse() {
+        use taffy::prelude::TaffyMaxContent;
+        use tilo_ui_base::{theme::Theme, widget::Widget};
+
+        let conversation = |preview: &str, lines| ListRowProps {
+            title: "Mia Chen".into(),
+            subtitle: Some("Floor plans".into()),
+            secondary: Some(preview.into()),
+            secondary_lines: lines,
+            meta: Some("Jun 30, 10:25 AM".into()),
+            ..ListRowProps::default()
+        };
+        let preview = "Please check the new layout before we order the desks for the studio.";
+        let mut row = ListRow::from_props("thread", conversation(preview, 2));
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut height = |row: &mut ListRow, width| {
+            row.build_layout(
+                &mut taffy::TaffyTree::new(),
+                &Theme::dark(),
+                &mut std::collections::HashMap::new(),
+            );
+            row.measure(
+                taffy::Size {
+                    width: Some(width),
+                    height: None,
+                },
+                taffy::Size::MAX_CONTENT,
+                &mut text,
+            )
+            .height
+        };
+        let compact = height(&mut row, 720.0);
+        assert!(height(&mut row, 260.0) > compact);
+        assert!(row.set_props(conversation("Thanks!", 2)));
+        assert_eq!(height(&mut row, 260.0), compact);
+        // The preview still fits under the date, even though it wouldn't fit beside it.
+        assert!(row.set_props(conversation("Please check the new layout today.", 2)));
+        assert_eq!(height(&mut row, 260.0), compact);
+        assert!(row.set_props(conversation(preview, 0)));
+        assert_eq!(height(&mut row, 260.0), compact);
     }
 
     #[test]

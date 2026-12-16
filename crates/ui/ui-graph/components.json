@@ -1822,6 +1822,11 @@
           "type": "bool"
         },
         {
+          "name": "emphasized",
+          "doc": "Draw the title in strong weight, as for an unread conversation.",
+          "type": "bool"
+        },
+        {
           "name": "prefix",
           "doc": "A quiet word before the title, on the same line and in the weaker ink: where an item came from, what it answers.",
           "type": {
@@ -1855,6 +1860,11 @@
           "type": {
             "option": "text"
           }
+        },
+        {
+          "name": "secondary_lines",
+          "doc": "Maximum preview lines. Zero uses one line. Short previews take only the space they need.",
+          "type": "int"
         },
         {
           "name": "within",
@@ -1899,6 +1909,11 @@
               ]
             }
           }
+        },
+        {
+          "name": "count",
+          "doc": "The number of items grouped in this row. Omit the badge at zero.",
+          "type": "int"
         },
         {
           "name": "value",

@@ -327,9 +327,10 @@ fn status_mark(
     out: &mut String,
     mark: Option<tilo_ui_base::icons::Icon>,
     label: Option<&str>,
+    tone: Tone,
 ) {
     let Some(icon) = mark else { return };
-    out.push_str("<span class=\"w-row-icon\"");
+    let _ = write!(out, r#"<span class="w-row-icon {}""#, tone_cls(tone));
     if let Some(label) = label.filter(|label| !label.is_empty()) {
         let _ = write!(out, " role=\"img\" aria-label=\"{}\"", escape(label));
     } else {
@@ -340,11 +341,42 @@ fn status_mark(
     out.push_str("</span>");
 }
 
+fn row_facts(props: &ListRowProps, ctx: &WebRenderCtx<'_>, out: &mut String) {
+    if let Some(meta) = props.meta.as_deref().filter(|s| !s.is_empty()) {
+        let tone = tone_cls(props.meta_tone);
+        let _ = write!(
+            out,
+            r#"<span class="w-row-meta {tone}">{}</span>"#,
+            escape(meta)
+        );
+    }
+    if props.count > 0 {
+        let _ = write!(
+            out,
+            r#"<span class="w-badge tone-neutral">{}</span>"#,
+            props.count
+        );
+    }
+    status_mark(
+        ctx,
+        out,
+        props.mark,
+        props.mark_label.as_deref(),
+        props.tone,
+    );
+}
+
 impl WebRender for ListRow {
     fn render_web(props: ListRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let digits = props.column_digits();
         let interactive = ctx.has_event("activate") || props.item.is_some();
+        let under_facts = props.subtitle.as_deref().is_some_and(|s| !s.is_empty())
+            && !props.wrap_title
+            && props.avatar.is_none();
         let mut cls = String::from("w-list-row");
+        if props.emphasized {
+            cls.push_str(" emphasized");
+        }
         if props.selected {
             cls.push_str(" selected");
         }
@@ -418,6 +450,11 @@ impl WebRender for ListRow {
                 escape(badge)
             );
         }
+        if under_facts {
+            out.push_str(r#"<span class="w-row-facts">"#);
+            row_facts(&props, ctx, out);
+            out.push_str("</span>");
+        }
         out.push_str("</div>");
         if let Some(subject) = props.subtitle.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(
@@ -427,7 +464,16 @@ impl WebRender for ListRow {
             );
         }
         if let Some(sec) = props.secondary.as_deref().filter(|s| !s.is_empty()) {
-            let _ = write!(out, "<div class=\"w-row-sub\">{}</div>", escape(sec));
+            if props.preview_lines() > 1 {
+                let _ = write!(
+                    out,
+                    r#"<div class="w-row-sub multiline" style="--lines:{}">{}</div>"#,
+                    props.preview_lines(),
+                    escape(sec)
+                );
+            } else {
+                let _ = write!(out, "<div class=\"w-row-sub\">{}</div>", escape(sec));
+            }
         }
         if let Some(note) = props.note.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(out, "<div class=\"w-row-note\">{}</div>", escape(note));
@@ -438,14 +484,8 @@ impl WebRender for ListRow {
             out.push_str("</div>");
         }
         out.push_str("</div>");
-        status_mark(ctx, out, props.mark, props.mark_label.as_deref());
-        if let Some(meta) = props.meta.as_deref().filter(|s| !s.is_empty()) {
-            let tone = tone_cls(props.meta_tone);
-            let _ = write!(
-                out,
-                "<span class=\"w-row-meta {tone}\">{}</span>",
-                escape(meta)
-            );
+        if !under_facts {
+            row_facts(&props, ctx, out);
         }
         let value = props.value.as_deref().unwrap_or_default();
         if digits > 0 {
@@ -1774,7 +1814,13 @@ impl WebRender for MediaCard {
                 }
                 out.push_str(&escape(line));
                 if index == 0 {
-                    status_mark(ctx, out, props.mark, props.mark_label.as_deref());
+                    status_mark(
+                        ctx,
+                        out,
+                        props.mark,
+                        props.mark_label.as_deref(),
+                        Tone::Neutral,
+                    );
                 }
             }
             out.push_str("</span>");

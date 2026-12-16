@@ -391,11 +391,7 @@ impl ListRowFace<'_> {
         }
         if let Some(secondary) = self.secondary {
             let secondary_line = RowMetrics::line(ctx.text, &m.secondary);
-            let right = if self.subtitle.is_some() {
-                geo.text_right
-            } else {
-                geo.second_right
-            };
+            let right = geo.second_right;
             let width = tilo_ui_base::num::f32_of_f64((right - text_x).max(0.0));
             let kept = ctx.text.clamp_to_lines(
                 secondary,
@@ -417,11 +413,7 @@ impl ListRowFace<'_> {
             }
         } else if !self.facts.is_empty() {
             let secondary_line = RowMetrics::line(ctx.text, &m.secondary);
-            let right = if self.subtitle.is_some() {
-                geo.text_right
-            } else {
-                geo.second_right
-            };
+            let right = geo.second_right;
             crate::widget::FactsFace::new(self.facts).paint(
                 ctx,
                 Rect::new(text_x, y, right.max(text_x), y + secondary_line),

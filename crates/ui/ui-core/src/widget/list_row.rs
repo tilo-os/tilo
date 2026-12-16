@@ -2318,6 +2318,9 @@ impl ListRow {
     /// lines as it needs and the row is as tall as they are, however wide the control beside it.
     fn secondary_lines_at(&self, width: f64, height: f64, text: &mut TextRenderer) -> Option<u8> {
         let secondary = self.secondary.as_deref()?;
+        if self.secondary_line_count == 1 {
+            return Some(1);
+        }
         let metrics = self.metrics.as_ref()?;
         let theme = self.theme.as_ref()?;
         let band = Rect::new(0.0, 0.0, width, height.max(1.0));

@@ -512,9 +512,16 @@ impl ListRowFace<'_> {
                 right -= meta_w + m.column_gap;
             }
         }
-        geo.text_right = right;
         geo.title_right = right;
-        geo.second_right = right;
+        // A timestamp and its marks sit on the sender's baseline. Let the
+        // subject and preview use the space below them. Keep a separate
+        // column for centred portraits, controls and wrapped titles.
+        let under_facts = self.subtitle.is_some()
+            && self.title_lines == 1
+            && self.avatar.is_none()
+            && self.author.is_none();
+        geo.text_right = right;
+        geo.second_right = if under_facts { facts_right } else { right };
         geo.change = self.said_face(rect, &geo, m, text, theme);
         geo
     }

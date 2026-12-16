@@ -380,6 +380,9 @@ fn place_header(
         &RowWidths {
             title: title_whole,
             primary: primary_words,
+            icon: main_action
+                .filter(|&i| fit.capable.get(i).copied().unwrap_or(false))
+                .and_then(|i| compact.get(i).copied()),
             switch: switch_whole,
             switch_least,
             others: &others,
@@ -1196,6 +1199,7 @@ fn forced_row_floor(
 struct RowWidths<'a> {
     title: f64,
     primary: f64,
+    icon: Option<f64>,
     switch: f64,
     /// The least width the switch shows every choice in, which a line of its own must give it.
     switch_least: f64,
@@ -1217,8 +1221,7 @@ enum SwitchPlace {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct GiveWay {
     primary_line: bool,
-    /// Whether the primary stands in the row at its icon, the line under the row holding the
-    /// switch alone.
+    /// Whether the primary stands in the row at its icon width.
     primary_icon: bool,
     switch: SwitchPlace,
 }
@@ -1229,34 +1232,37 @@ struct GiveWay {
 /// menu where the line cannot hold its whole choices beside the primary. What else the row cannot
 /// hold after that folds into its menu ([`shown_in_row`]).
 fn give_way(row: &RowWidths<'_>, avail: f64, line: f64) -> GiveWay {
-    let fits = |primary: f64| {
-        let parts = [row.title, primary, row.switch, row.menu];
-        let stands: Vec<f64> = parts
-            .iter()
-            .chain(row.others)
-            .copied()
-            .filter(|width| *width > 0.0)
-            .collect();
-        stands.iter().sum::<f64>() + row.gap * f64_of_usize(stands.len().saturating_sub(1))
-            <= avail + 0.5
+    let fits = |primary: f64, switch: f64| {
+        let mut used = 0.0;
+        for width in [row.title, primary, switch, row.menu]
+            .into_iter()
+            .chain(row.others.iter().copied())
+        {
+            if width > 0.0 {
+                if used > 0.0 {
+                    used += row.gap;
+                }
+                used += width;
+            }
+        }
+        used <= avail + 0.5
     };
-    // What the row holds once the switch has left it for the line under: its title, the primary's
-    // words and the menu. A row that holds them keeps the primary's words.
-    let holds_words = |primary: f64| {
-        let parts = [row.title, primary, row.menu];
-        let stands: Vec<f64> = parts
-            .iter()
-            .chain(row.others)
-            .copied()
-            .filter(|width| *width > 0.0)
-            .collect();
-        stands.iter().sum::<f64>() + row.gap * f64_of_usize(stands.len().saturating_sub(1))
-            <= avail + 0.5
-    };
-    let primary_line = row.primary > 0.0 && !fits(row.primary);
+    let primary_line = row.primary > 0.0 && !fits(row.primary, row.switch);
+    // With no view switch, keep the header on one line if the primary
+    // has a compact face and every control still fits at its touch size.
+    if primary_line
+        && row.switch <= 0.0
+        && row.icon.is_some_and(|icon| icon > 0.0 && fits(icon, 0.0))
+    {
+        return GiveWay {
+            primary_line: false,
+            primary_icon: true,
+            switch: SwitchPlace::Row,
+        };
+    }
     let left = if primary_line { 0.0 } else { row.primary };
     let beside = |width: f64| row.switch_least <= line - width + 0.5;
-    let (switch, primary_line, primary_icon) = if row.switch <= 0.0 || fits(left) {
+    let (switch, primary_line, primary_icon) = if row.switch <= 0.0 || fits(left, row.switch) {
         (SwitchPlace::Row, primary_line, false)
     } else if beside(if primary_line {
         row.primary + row.gap
@@ -1269,7 +1275,7 @@ fn give_way(row: &RowWidths<'_>, avail: f64, line: f64) -> GiveWay {
         // row with its words where the row holds them beside the title and the menu, and at its
         // icon only where it does not; the row's other buttons fold into its menu to leave it
         // room.
-        (SwitchPlace::Line, false, !holds_words(row.primary))
+        (SwitchPlace::Line, false, !fits(row.primary, 0.0))
     } else {
         (SwitchPlace::Menu, primary_line, false)
     };
@@ -1359,6 +1365,7 @@ mod tests {
             &RowWidths {
                 title: 46.0,
                 primary: 116.0,
+                icon: Some(48.0),
                 switch: 259.0,
                 switch_least: 259.0,
                 others: &SHELF,
@@ -1368,6 +1375,27 @@ mod tests {
             avail,
             line,
         )
+    }
+
+    #[test]
+    fn compose_keeps_one_header_line_when_the_icon_fits_beside_search() {
+        let mut inbox = RowWidths {
+            title: 40.0,
+            primary: 132.0,
+            icon: Some(48.0),
+            switch: 0.0,
+            switch_least: 0.0,
+            others: &[48.0],
+            menu: 48.0,
+            gap: 8.0,
+        };
+        let compact = give_way(&inbox, 220.0, 288.0);
+        assert!(compact.primary_icon && !compact.primary_line);
+        let wide = give_way(&inbox, 380.0, 448.0);
+        assert!(!wide.primary_icon && !wide.primary_line);
+        assert!(give_way(&inbox, 180.0, 248.0).primary_line);
+        inbox.icon = None;
+        assert!(give_way(&inbox, 220.0, 288.0).primary_line);
     }
 
     /// At 320 points the row cannot hold everything and the line under it cannot hold the
