@@ -3090,8 +3090,8 @@ pub(super) enum Restored {
     /// The store's projection held it already.
     Held,
     /// A sealed resource write this device may read, kept until the key of the epoch it was
-    /// sealed under, or the rest of a change it is a segment of, arrives: the metadata names the
-    /// epoch whose key it waits for.
+    /// sealed under, the rest of a change it is a segment of, or the version of its app that
+    /// declares its kind, arrives: the metadata names the epoch whose key it waits for.
     Waiting(collab_types::EncryptionMetadata),
     /// A sealed resource write this device may read, sealed under keys of its group that lost to
     /// another genesis: only its author can make it again, under the keys that won. The metadata
@@ -3160,6 +3160,16 @@ impl Workspaces {
             Ok(Taken::Kept) => Restored::Taken,
             // Held for the rest of its action, which the store takes with it.
             Ok(Taken::Held) => Restored::Held,
+            // A kind whose app version has not reached this copy yet is no refusal of the
+            // write: it is kept, as a write sealed under a key not here yet is, and taken in
+            // once the version the workspace runs is here, which asks for a replay as the app
+            // list moves ([`Self::follow_apps`]) or its surface arrives.
+            Ok(Taken::Refused(Some(tilo_resource_store::Refusal::Undeclared(_)))) => {
+                match envelope.encryption {
+                    Some(metadata) => Restored::Waiting(metadata),
+                    None => Restored::NotOurs,
+                }
+            }
             Ok(Taken::Refused(_)) => Restored::NotOurs,
             // Its keys are here and the key service was in a pass of its own: kept as one that
             // waits, and taken in again once the pass is over, as no change of its keys will.
