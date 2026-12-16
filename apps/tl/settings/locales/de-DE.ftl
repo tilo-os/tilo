@@ -222,14 +222,6 @@ d-d6d7ls2f = Shell-Seite
 
 d-6hknmq22 = Accessibility pane
     .w-seeing = Sehen
-    .w-speech = Sprachausgabe
-    .w-could-not-be-read = { $what } konnte nicht gelesen werden
-    .w-screen-reader = Bildschirmleser
-    .w-speak-what-is-on-the-screen = Vorlesen, was auf dem Bildschirm steht und sich ändert
-    .w-on = Ein
-    .w-off = Aus
-    .w-no-speech-engine-is-installed-on = Auf diesem Rechner ist keine Sprachausgabe installiert
-    .w-install-speech-dispatcher-or-espeak-ng = Installiere speech-dispatcher oder espeak-ng, damit der Bildschirm vorgelesen wird; die Einstellung erscheint, sobald eine Sprachausgabe da ist.
     .w-speaking-pace = Sprechtempo
     .w-words-a-minute-before-the-voice = Wörter pro Minute, vor der Vorgabe der Stimme
     .w-words-a-minute = Wörter pro Minute
@@ -273,9 +265,6 @@ d-6hknmq22 = Accessibility pane
     .w-dictation-s-language = Sprache der Diktierfunktion
     .w-a-language-tag-such-as-de = Ein Sprachkürzel wie de-DE; leer folgt der Sprache des Arbeitsbereichs
     .w-the-workspace-s-language = Die Sprache des Arbeitsbereichs
-    .w-its-language-by-name = Die Sprache, mit Namen
-    .w-the-language-the-person-speaks-as = Die Sprache, die die Person spricht, wie dieser Desktop sie nennt
-    .w-automatic-detection = Automatische Erkennung
     .w-key-feedback = Tastenrückmeldung
     .w-bounce-keys = Tastenprellung
     .w-a-key-pressed-again-too-soon = Eine zu schnell erneut gedrückte Taste wird ignoriert
@@ -293,18 +282,41 @@ d-6hknmq22 = Accessibility pane
     .w-switch-keys = Schaltertasten
     .w-how-long-each-stops = Wie lange jede Station verweilt
     .w-milliseconds-the-highlight-rests-on-each = Millisekunden, die die Markierung auf jeder Wahl verweilt
+
+d-6m57rwop = Sprache für das Diktat
+    .w-its-language-by-name = Die Sprache, mit Namen
+    .w-the-language-the-person-speaks-as = Die Sprache, die die Person spricht, wie dieser Desktop sie nennt
+    .w-automatic-detection = Automatische Erkennung
+
+d-d3rjewgp = Hinweise
     .w-learning-the-desktop = Den Desktop kennenlernen
     .w-show-hints = Hinweise zeigen
     .w-teach-each-control-once-the-first = Jedes Bedienelement einmal erklären, wenn du es zum ersten Mal triffst
     .w-teach-me-again = Noch einmal erklären
+
+d-a4i6kxvx = Barrierefreiheit bei der Anmeldung
+    .w-at-the-sign-in-screen = Anmeldebildschirm
+    .w-use-these-settings-there = Diese Einstellungen dort verwenden
+    .w-the-screen-reader-its-voice-and = Die Vorlesehilfe, ihre Stimme und ihr Tempo, die Textgröße, der Kontrast, die Sprache und die Tastaturbelegung erscheinen, bevor sich jemand anmeldet
+
+d-5a4yqblh = Bildschirmleser
+    .w-speech = Sprachausgabe
+    .w-could-not-be-read = { $what } konnte nicht gelesen werden
+    .w-screen-reader = Bildschirmleser
+    .w-speak-what-is-on-the-screen = Vorlesen, was auf dem Bildschirm steht und sich ändert
+    .w-on = Ein
+    .w-off = Aus
+    .w-no-speech-engine-is-installed-on = Auf diesem Rechner ist keine Sprachausgabe installiert
+    .w-install-speech-dispatcher-or-espeak-ng = Installiere speech-dispatcher oder espeak-ng, damit der Bildschirm vorgelesen wird; die Einstellung erscheint, sobald eine Sprachausgabe da ist.
+
+d-c2mll72t = Zwischenablage
+    .w-on = Ein
+    .w-off = Aus
     .w-copied-things = Kopiertes
     .w-keep-what-i-copy = Behalten, was ich kopiere
     .w-keep-what-you-copy-here-to = Was du hier kopierst, aufbewahren, um es später auf diesem Gerät wieder einzufügen
     .w-forget-what-i-copied = Vergessen, was ich kopiert habe
     .w-turning-this-off-leaves-what-is = Wenn du das ausschaltest, bleibt, was schon aufbewahrt ist.
-    .w-at-the-sign-in-screen = Anmeldebildschirm
-    .w-use-these-settings-there = Diese Einstellungen dort verwenden
-    .w-the-screen-reader-its-voice-and = Die Vorlesehilfe, ihre Stimme und ihr Tempo, die Textgröße, der Kontrast, die Sprache und die Tastaturbelegung erscheinen, bevor sich jemand anmeldet
 
 d-epn7dy5e = Agent models pane
     .w-agents-answer-with = Agenten antworten mit

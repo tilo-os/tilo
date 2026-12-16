@@ -2,35 +2,8 @@
 /// reader easier to follow on this device and, when asked, at its sign-in screen.
 view accessibility_pane() {
     let a = settings.accessibility
-    let on_device = settings.accessibility_device
     ui.Section("Seeing") {
-        read_pane(of: settings.speech, what: "Speech") {
-            let speech = settings.speech
-            if speech.available {
-                setting("Screen reader", "Speak what is on the screen and what it changes") {
-                    ui.Button(
-                        if a.screen_reader { "On" } else { "Off" },
-                        toggled: a.screen_reader,
-                    ) {
-                        on press: settings.set_screen_reader(
-                            settings.accessibility,
-                            on: not a.screen_reader,
-                        )
-                    }
-                }
-            } else {
-                ui.ListRow(
-                    "Screen reader",
-                    secondary: "No speech engine is installed on this computer",
-                    icon: .volume_x,
-                )
-                ui.Text(
-                    "Install speech-dispatcher or espeak-ng to have the screen read aloud; the setting turns on when one is here.",
-                    role: .caption,
-                    secondary: true,
-                )
-            }
-        }
+        screen_reader_controls()
         setting("Speaking pace", "Words a minute, before the voice's own") {
             ui.NumberInput(
                 bind: a.screen_reader_rate,
@@ -121,27 +94,7 @@ view accessibility_pane() {
         ) {
             ui.TextInput(bind: a.dictation_language, placeholder: "The workspace's language")
         }
-        setting(
-            "Its language, by name",
-            "The language the person speaks, as this desktop names it",
-        ) {
-            ui.MenuButton("Automatic detection", icon: .globe) {
-                ui.MenuItem("Automatic detection", checked: a.dictation_language == "auto") {
-                    on choose: settings.set_dictation_language(
-                        settings.accessibility,
-                        value: "auto",
-                    )
-                }
-                for language in settings.languages.languages {
-                    ui.MenuItem(language.name, checked: a.dictation_language == language.tag) {
-                        on choose: settings.set_dictation_language(
-                            settings.accessibility,
-                            value: language.tag,
-                        )
-                    }
-                }
-            }
-        }
+        dictation_language_menu()
     }
     ui.Section("Key feedback") {
         setting("Bounce keys", "A key pressed again too soon is ignored") {
@@ -180,6 +133,33 @@ view accessibility_pane() {
             )
         }
     }
+    control_hint_settings()
+    clipboard_settings()
+    sign_in_accessibility()
+}
+
+// The person's settings can arrive before these services. A separate view for each
+// lets the other controls work while any one of them is still loading.
+view dictation_language_menu() {
+    let a = settings.accessibility
+    setting("Its language, by name", "The language the person speaks, as this desktop names it") {
+        ui.MenuButton("Automatic detection", icon: .globe) {
+            ui.MenuItem("Automatic detection", checked: a.dictation_language == "auto") {
+                on choose: settings.set_dictation_language(settings.accessibility, value: "auto")
+            }
+            for language in settings.languages.languages {
+                ui.MenuItem(language.name, checked: a.dictation_language == language.tag) {
+                    on choose: settings.set_dictation_language(
+                        settings.accessibility,
+                        value: language.tag,
+                    )
+                }
+            }
+        }
+    }
+}
+
+view control_hint_settings() {
     ui.Section("Learning the desktop") {
         let hints = settings.control_hints
         setting("Show hints", "Teach each control once, the first time you meet it") {
@@ -191,6 +171,49 @@ view accessibility_pane() {
             }
         }
     }
+}
+
+view sign_in_accessibility() {
+    let on_device = settings.accessibility_device
+    ui.Section("At the sign-in screen") {
+        setting(
+            "Use these settings there",
+            "The screen reader, its voice and pace, the text size, contrast, language and keyboard layout show before anyone signs in",
+        ) {
+            ui.Toggle(bind: on_device.apply_to_sign_in)
+        }
+    }
+}
+
+view screen_reader_controls() {
+    let a = settings.accessibility
+    read_pane(of: settings.speech, what: "Speech") {
+        let speech = settings.speech
+        if speech.available {
+            setting("Screen reader", "Speak what is on the screen and what it changes") {
+                ui.Button(if a.screen_reader { "On" } else { "Off" }, toggled: a.screen_reader) {
+                    on press: settings.set_screen_reader(
+                        settings.accessibility,
+                        on: not a.screen_reader,
+                    )
+                }
+            }
+        } else {
+            ui.ListRow(
+                "Screen reader",
+                secondary: "No speech engine is installed on this computer",
+                icon: .volume_x,
+            )
+            ui.Text(
+                "Install speech-dispatcher or espeak-ng to have the screen read aloud; the setting turns on when one is here.",
+                role: .caption,
+                secondary: true,
+            )
+        }
+    }
+}
+
+view clipboard_settings() {
     ui.Section("Copied things") {
         let clip = device.clipboard
         setting(
@@ -207,13 +230,5 @@ view accessibility_pane() {
             }
         }
         ui.Text("Turning this off leaves what is already kept.", role: .caption, secondary: true)
-    }
-    ui.Section("At the sign-in screen") {
-        setting(
-            "Use these settings there",
-            "The screen reader, its voice and pace, the text size, contrast, language and keyboard layout show before anyone signs in",
-        ) {
-            ui.Toggle(bind: on_device.apply_to_sign_in)
-        }
     }
 }

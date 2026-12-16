@@ -25,6 +25,13 @@ pub(crate) fn settings() -> (Host, tilolang::Compiled) {
 /// [`settings`], the person at the window deciding by `access` (an owner's, say): what a pane
 /// offers them and what its verbs reach.
 fn settings_with(access: Option<MemberAccess>) -> (Host, tilolang::Compiled) {
+    let (host, compiled) = before_settings_arrive(access);
+    crate::fixtures::settings_sections(&host);
+    (host, compiled)
+}
+
+/// A newly opened window, before the device and the person publish their settings.
+fn before_settings_arrive(access: Option<MemberAccess>) -> (Host, tilolang::Compiled) {
     let compiled = crate::common::compile_settings_package();
     let policy = access
         .as_ref()
@@ -43,7 +50,6 @@ fn settings_with(access: Option<MemberAccess>) -> (Host, tilolang::Compiled) {
     // The platform's packages it uses, as a window's process loads them: what a pane reads of the
     // workspace or the device is a resource their readings and actions come from.
     tilolang_tilo::platform::load(host.runtime(), &compiled.meta.uses);
-    crate::fixtures::settings_sections(&host);
     (host, compiled)
 }
 
@@ -1749,6 +1755,31 @@ fn dictation_language_is_chosen_by_name() {
         Some(Value::Opt(Some(Box::new(Value::text("de"))))),
         "the setter takes the optional the field holds"
     );
+}
+
+/// The speech service can be slower than the person's own settings on a fresh install.
+#[test]
+fn the_screen_reader_arrives_without_blocking_the_pointer_settings() {
+    let (host, _) = before_settings_arrive(None);
+    crate::fixtures::set_reading(&host, "settings/accessibility", &serde_json::json!({}));
+    invoke(&host, "open_pane", vec![Value::text("accessibility")]);
+    let mut view = open_window(&host);
+    let shown = texts(&view);
+    assert!(shown.iter().any(|text| text == "The pointer"), "{shown:?}");
+    assert!(
+        !shown.iter().any(|text| text == "Screen reader"),
+        "{shown:?}"
+    );
+
+    crate::fixtures::set_reading(
+        &host,
+        "settings/speech",
+        &serde_json::json!({"available": true, "engine": "speech-dispatcher"}),
+    );
+    view.poll_patches().expect("the speech service answers");
+    let shown = texts(&view);
+    assert!(shown.iter().any(|text| text == "The pointer"));
+    assert!(shown.iter().any(|text| text == "Screen reader"));
 }
 
 /// The screen reader is offered where a speech engine is installed, and says why not where none
