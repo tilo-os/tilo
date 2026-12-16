@@ -630,3 +630,81 @@ fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
     shell.press("4:28 PM");
     assert!(shell.shows("Notifications"), "{:?}", shell.said());
 }
+
+/// Input, layout and scene preparation for a sweep across the running shell.
+/// Sample one frame per input, like a host presenting on its display clock.
+/// Assert geometry and work, never a wall-clock threshold on a shared worker.
+#[test]
+fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
+    use tilo_process_services::time::{Duration, now};
+    use ui::headless::Painted;
+
+    let mut shell = StagedWindow::staged(
+        "the macos preset",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    shell.harness.draws_only_damage(true);
+    shell.harness.hover_at(4., 4.);
+    settle(&mut shell);
+    let resting = dock(&shell);
+    let left = resting[0].center();
+    let right = resting.last().unwrap().center();
+    shell.harness.hover_at(left.x, left.y);
+    settle(&mut shell);
+    let _ = shell.harness.take_painted_damage();
+
+    let mut samples = Vec::new();
+    let mut regions = Vec::new();
+    let mut missed = 0_usize;
+    shell.harness.begin_profiling();
+    for (from, to) in [(left, right), (right, left)] {
+        for step in 0..=48 {
+            let at = from.lerp(to, f64::from(step) / 48.);
+            let start = now();
+            tilo_ui_base::motion::note_pointer(at);
+            shell
+                .harness
+                .dispatch_to_root(&tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y));
+            shell.harness.profile_frame();
+            samples.push(now().duration_since(start).as_micros());
+            let layout = shell.harness.last_relayout();
+            assert!(!layout.rebuilt && !layout.remounted, "{layout:?}");
+            match shell.harness.take_painted_damage() {
+                Painted::Whole => panic!("hover repainted the whole desktop"),
+                Painted::Damage(rects) => regions.push(rects.len()),
+                Painted::Nothing => {}
+            }
+            let items = dock(&shell);
+            assert_eq!(items.len(), resting.len());
+            assert!(
+                items.windows(2).all(|pair| pair[0].x1 <= pair[1].x0 + 0.5),
+                "{items:?}"
+            );
+            let peak = items
+                .iter()
+                .max_by(|a, b| a.width().total_cmp(&b.width()))
+                .unwrap();
+            missed = missed.saturating_add(usize::from(at.x < peak.x0 || at.x > peak.x1));
+            let bg = tilo_process_services::background::Background::current();
+            bg.park(start.checked_add(Duration::from_millis(16)).unwrap());
+        }
+        settle(&mut shell);
+        assert!(grew_in_place(&dock(&shell), to));
+        let _ = shell.harness.take_painted_damage();
+    }
+    samples.sort_unstable();
+    regions.sort_unstable();
+    let median = regions[regions.len() / 2];
+    assert!(
+        median <= resting.len().saturating_mul(2),
+        "repeated damage for {} tiles: {median}",
+        resting.len()
+    );
+    eprintln!(
+        "Dock sweep over {} frames, CPU median {} µs, p95 {} µs, median regions {median}, pointer outside widest tile {missed} times",
+        samples.len(),
+        samples[samples.len() / 2],
+        samples[samples.len().saturating_mul(95) / 100]
+    );
+}
