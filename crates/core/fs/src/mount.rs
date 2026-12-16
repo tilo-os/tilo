@@ -353,7 +353,8 @@ pub(super) async fn run_mount(
         .and_then(|args| args.native_owner.as_deref())
     {
         Some(spec) => Some(parse_owner(spec)?),
-        None => mount_point_owner(&mount_point),
+        // A mount point that cannot be read names root: the mount then answers nobody.
+        None => Some(mount_point_owner(&mount_point).unwrap_or((0, 0))),
     };
     let fs = fs.with_owner(owner);
     // Only the account the files are presented as owned by asks anything of the mount.

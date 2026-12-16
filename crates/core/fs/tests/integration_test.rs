@@ -47,7 +47,11 @@ async fn wait_for_mount(mount: impl AsRef<std::path::Path>) {
         let parent = mount.parent().expect("a mount point has a parent");
         let outside = std::fs::metadata(parent).expect("stat mount parent").dev();
         let deadline = tilo_test_env::hang_deadline();
-        while !std::fs::metadata(&mount).is_ok_and(|meta| meta.dev() != outside) {
+        // A mount that answers another account than this one's answers it with a refusal.
+        while !std::fs::metadata(&mount).map_or_else(
+            |error| error.kind() == std::io::ErrorKind::PermissionDenied,
+            |meta| meta.dev() != outside,
+        ) {
             assert!(
                 std::time::Instant::now() < deadline,
                 "FUSE mount at {} did not start answering",
@@ -1852,8 +1856,11 @@ async fn mount_owned_by(
     (dir, session, store)
 }
 
+/// The mount answers one account, as the owner of every file: without an owner named, the
+/// account serving it; with the person named, the person alone. Every other account, root
+/// included, is refused before anything of the files is shown.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_workspace_is_presented_as_the_persons_or_the_callers() {
+async fn the_workspace_answers_only_the_account_it_is_presented_as() {
     require_fuse!();
     tilo_test_env::within("workspace ownership is presented", async {
         let me = tempdir().unwrap();
@@ -1861,80 +1868,85 @@ async fn the_workspace_is_presented_as_the_persons_or_the_callers() {
             let meta = std::fs::metadata(me.path()).unwrap();
             (meta.uid(), meta.gid())
         };
-        let root = uid == 0;
 
-        let (dir, session, store) = mount_owned_by(None, root).await;
+        let (dir, session, store) = mount_owned_by(None, false).await;
         let home = dir.path();
-        if root {
-            if std::path::Path::new("/usr/bin/setpriv").is_file() {
-                let stat_as = |id: u32| {
-                    let out = std::process::Command::new("/usr/bin/setpriv")
-                        .args(["--reuid", &id.to_string(), "--regid", &id.to_string()])
-                        .args(["--clear-groups", "stat", "-c", "%u:%g"])
-                        .arg(home)
-                        .arg(home.join(".config"))
-                        .output_locked()
-                        .expect("setpriv runs");
-                    assert!(
-                        out.status.success(),
-                        "{}",
-                        String::from_utf8_lossy(&out.stderr)
-                    );
-                    String::from_utf8_lossy(&out.stdout).into_owned()
-                };
-                for id in [65534, 65533, 0, 65534] {
-                    assert_eq!(
-                        stat_as(id),
-                        format!("{id}:{id}\n{id}:{id}\n"),
-                        "caller {id}"
-                    );
-                }
-            }
-        } else {
-            if let Some(bwrap) = ["/usr/bin/bwrap", "/bin/bwrap"]
-                .into_iter()
-                .find(|p| std::path::Path::new(p).is_file())
-            {
-                let out = std::process::Command::new(bwrap)
-                    .args([
-                        "--unshare-user",
-                        "--uid",
-                        &uid.to_string(),
-                        "--gid",
-                        &gid.to_string(),
-                    ])
-                    .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"])
-                    .arg("--bind")
-                    .arg(home)
-                    .arg("/var/workspace")
-                    .args(["--setenv", "HOME", "/var/workspace", "--chdir", "/"])
-                    .args(["sh", "-c", r#"stat -c %U "$HOME" "$HOME/.config"; id -un"#])
+        if let Some(bwrap) = ["/usr/bin/bwrap", "/bin/bwrap"]
+            .into_iter()
+            .find(|p| uid != 0 && std::path::Path::new(p).is_file())
+        {
+            let out = std::process::Command::new(bwrap)
+                .args([
+                    "--unshare-user",
+                    "--uid",
+                    &uid.to_string(),
+                    "--gid",
+                    &gid.to_string(),
+                ])
+                .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"])
+                .arg("--bind")
+                .arg(home)
+                .arg("/var/workspace")
+                .args(["--setenv", "HOME", "/var/workspace", "--chdir", "/"])
+                .args(["sh", "-c", r#"stat -c %U "$HOME" "$HOME/.config"; id -un"#])
+                .output_locked()
+                .expect("bwrap runs");
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success(),
+                "{text}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.len(), 3, "{text}");
+            assert_eq!(lines[0], lines[2], "~ is the guest user's: {text}");
+            assert_eq!(lines[1], lines[2], "~/.config is the guest user's: {text}");
+        }
+        for path in [home.to_path_buf(), home.join(".config")] {
+            let meta = std::fs::metadata(&path).unwrap();
+            assert_eq!((meta.uid(), meta.gid()), (uid, gid), "{}", path.display());
+        }
+        shutdown_fuse_fixture(session, dir.path(), store).await;
+
+        if uid == 0 && std::path::Path::new("/usr/bin/setpriv").is_file() {
+            let person = 65534;
+            let (dir, session, store) = mount_owned_by(Some((person, person)), true).await;
+            let stat_as = |id: u32| {
+                std::process::Command::new("/usr/bin/setpriv")
+                    .args(["--reuid", &id.to_string(), "--regid", &id.to_string()])
+                    .args(["--clear-groups", "stat", "-c", "%u:%g"])
+                    .arg(dir.path())
+                    .arg(dir.path().join(".config"))
                     .output_locked()
-                    .expect("bwrap runs");
-                let text = String::from_utf8_lossy(&out.stdout);
+                    .expect("setpriv runs")
+            };
+            let out = stat_as(person);
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                format!("{person}:{person}\n{person}:{person}\n")
+            );
+            for id in [65533, 0] {
+                let out = stat_as(id);
+                assert!(!out.status.success(), "account {id} is answered");
+                assert!(out.stdout.is_empty(), "account {id} is shown the files");
                 assert!(
-                    out.status.success(),
-                    "{text}{}",
+                    String::from_utf8_lossy(&out.stderr).contains("Permission denied"),
+                    "{}",
                     String::from_utf8_lossy(&out.stderr)
                 );
-                let lines: Vec<&str> = text.lines().collect();
-                assert_eq!(lines.len(), 3, "{text}");
-                assert_eq!(lines[0], lines[2], "~ is the guest user's: {text}");
-                assert_eq!(lines[1], lines[2], "~/.config is the guest user's: {text}");
             }
-            for path in [home.to_path_buf(), home.join(".config")] {
-                let meta = std::fs::metadata(&path).unwrap();
-                assert_eq!((meta.uid(), meta.gid()), (uid, gid), "{}", path.display());
-            }
+            shutdown_fuse_fixture(session, dir.path(), store).await;
+        } else {
+            let (dir, session, store) = mount_owned_by(Some((4242, 4343)), false).await;
+            let refused = std::fs::metadata(dir.path().join(".config")).unwrap_err();
+            assert_eq!(refused.kind(), std::io::ErrorKind::PermissionDenied);
+            shutdown_fuse_fixture(session, dir.path(), store).await;
         }
-        shutdown_fuse_fixture(session, dir.path(), store).await;
-
-        let (dir, session, store) = mount_owned_by(Some((4242, 4343)), false).await;
-        for path in [dir.path().to_path_buf(), dir.path().join(".config")] {
-            let meta = std::fs::metadata(&path).unwrap();
-            assert_eq!((meta.uid(), meta.gid()), (4242, 4343), "{}", path.display());
-        }
-        shutdown_fuse_fixture(session, dir.path(), store).await;
     })
     .await;
 }
@@ -1987,11 +1999,12 @@ async fn a_write_through_the_mount_is_named_for_the_program_that_made_it() {
     tokio::task::spawn_blocking(move || {
         // FUSE names the thread that asks; the resolver finds its process.
         let tid = rustix::thread::gettid().as_raw_nonzero().get();
+        let uid = rustix::process::geteuid().as_raw();
         let thread = threads.join(tid.to_string());
         std::fs::create_dir_all(&thread).unwrap();
         std::fs::write(
             thread.join("status"),
-            format!("Name:\ttest\nTgid:\t{pid}\n"),
+            format!("Name:\ttest\nTgid:\t{pid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
         )
         .unwrap();
         std::fs::write(&written, b"# Notes\n").unwrap();

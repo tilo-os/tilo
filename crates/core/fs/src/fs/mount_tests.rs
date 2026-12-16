@@ -242,12 +242,13 @@ fn editor_procs(dir: &Path) -> crate::writer::WriterResolver {
         .as_raw_nonzero()
         .get()
         .unsigned_abs();
+    let uid = rustix::process::geteuid().as_raw();
     std::fs::create_dir_all(proc.join(pid.to_string())).unwrap();
     std::fs::create_dir_all(proc.join(tid.to_string())).unwrap();
     std::fs::write(proc.join("stat"), "cpu 1 2 3\nbtime 1700000000\n").unwrap();
     std::fs::write(
         proc.join(tid.to_string()).join("status"),
-        format!("Tgid:\t{pid}\n"),
+        format!("Tgid:\t{pid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
     )
     .unwrap();
     std::fs::write(

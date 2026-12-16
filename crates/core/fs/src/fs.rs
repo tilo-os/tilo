@@ -1689,9 +1689,10 @@ impl QuickFS {
     }
 
     /// Present every file on the mount as owned by `uid:gid`, the local person whose files
-    /// they are. Without one, each caller sees the files as their own: the mount acts for
-    /// every caller as the one actor it serves. Ownership is only presented: it is not
-    /// replicated, nothing is chowned, and access is the capability list's to decide.
+    /// they are, and answer only that account ([`Self::account`]); root named answers nobody.
+    /// Without one, the mount answers only the account serving it, and shows it the files as
+    /// its own. Ownership is only presented: it is not replicated, nothing is chowned, and
+    /// access is the capability list's to decide.
     #[must_use]
     pub fn with_owner(mut self, owner: Option<(u32, u32)>) -> Self {
         self.owner = owner;
@@ -2137,10 +2138,14 @@ impl QuickFS {
         }
     }
 
-    /// The one account this mount answers: the account its files are presented as owned by,
-    /// never root. `None` answers nobody.
+    /// The one account this mount answers. With an owner named, the account its files are
+    /// presented as owned by, never root: `None` answers nobody. Without one, the account
+    /// serving the mount, which mounts it for itself alone (a person's own runtime).
     pub fn account(&self) -> Option<u32> {
-        self.owner.map(|(uid, _)| uid).filter(|&uid| uid != 0)
+        match self.owner {
+            Some((uid, _)) => Some(uid).filter(|&uid| uid != 0),
+            None => Some(rustix::process::geteuid().as_raw()),
+        }
     }
 
     /// Who process `pid` writes for.

@@ -132,7 +132,7 @@ fn a_process_that_does_not_read_never_holds_up_a_request() {
         std::io::Write::write_all(&mut fifo, text.as_bytes()).unwrap();
         drop(fifo);
         tilo_test_env::wait_until("the waiting read to end", || {
-            !*resolver.procs.reading.0.lock().unwrap()
+            resolver.procs.reading.0.lock().unwrap().is_none()
         });
         std::fs::remove_file(file).unwrap();
         std::fs::write(file, text).unwrap();

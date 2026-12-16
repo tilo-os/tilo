@@ -988,7 +988,7 @@ impl Filesystem for QuickFS {
 impl QuickFS {
     /// Whether this mount answers a request of a process of the account `uid`: only the account
     /// whose files these are ([`Self::account`]). Root and the system's service accounts are no
-    /// such account, and a mount that names none answers nobody.
+    /// such account, and a mount that names root as its owner answers nobody.
     ///
     /// # Errors
     /// `EACCES` for any other account.

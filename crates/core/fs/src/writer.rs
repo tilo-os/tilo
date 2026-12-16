@@ -273,8 +273,8 @@ fn parse_stat(text: &str) -> Option<Stat> {
 #[derive(Debug, Default)]
 struct ProcReader {
     requests: Mutex<Option<mpsc::SyncSender<ProcRequest>>>,
-    /// Whether a read is under way, and the signal that it ended.
-    reading: Arc<(Mutex<bool>, Condvar)>,
+    /// When the read under way started, if one is, and the signal that it ended.
+    reading: Arc<(Mutex<Option<Instant>>, Condvar)>,
 }
 
 type ProcRequest = (PathBuf, mpsc::SyncSender<Option<Vec<u8>>>);
@@ -310,14 +310,17 @@ impl ProcReader {
         }
     }
 
-    /// Wait until no read is under way, up to `until`, and start one: whether it started.
+    /// Wait until no read is under way, up to `until`, and start one: whether it started. A read
+    /// already waiting longer than [`PROC_WAIT`] waits on a process held up, maybe for long:
+    /// nobody waits behind it.
     fn take_turn(&self, until: Instant) -> bool {
         let (reading, ended) = &*self.reading;
         let mut busy = reading
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *busy {
-            let left = until.saturating_duration_since(Instant::now());
+        while let Some(started) = *busy {
+            let held_up = started.checked_add(PROC_WAIT).unwrap_or(started);
+            let left = until.min(held_up).saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
             }
@@ -326,7 +329,7 @@ impl ProcReader {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
-        *busy = true;
+        *busy = Some(Instant::now());
         true
     }
 
@@ -356,11 +359,11 @@ impl ProcReader {
 }
 
 /// The read under way has ended: the next may start.
-fn end_read(reading: &(Mutex<bool>, Condvar)) {
+fn end_read(reading: &(Mutex<Option<Instant>>, Condvar)) {
     *reading
         .0
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     reading.1.notify_one();
 }
 

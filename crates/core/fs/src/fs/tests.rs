@@ -2946,8 +2946,8 @@ mod one_account {
 
     /// Every request a process makes of the mount is first asked whether its account is the
     /// person's: another account's lookup, listing, open or read of the person's file is
-    /// refused before any of it is answered, and so is root's. A mount that names no account
-    /// answers nobody.
+    /// refused before any of it is answered, and so is root's. A mount whose files are root's
+    /// answers nobody; one that names no owner answers only the account serving it.
     #[tokio::test]
     async fn another_account_reads_nothing_of_the_persons_folder() {
         let procs = processes(&[(4710, PERSON_ACCOUNT)]);
@@ -2967,6 +2967,16 @@ mod one_account {
         let unowned = unowned.with_owner(Some((0, 0)));
         assert_eq!(unowned.answers(0), Err(libc::EACCES));
         assert_eq!(unowned.answers(PERSON_ACCOUNT), Err(libc::EACCES));
+
+        let (_, own) = folder(&procs);
+        let own = own.with_owner(None);
+        let serving = rustix::process::geteuid().as_raw();
+        assert_eq!(
+            own.answers(serving),
+            Ok(()),
+            "a mount serves its own account"
+        );
+        assert_eq!(own.answers(serving ^ 1), Err(libc::EACCES));
     }
 
     /// A process the mount cannot name (it ended before its request was read, or its process
