@@ -3504,36 +3504,38 @@ view annotations_panel(
 }
 
 view book_page(b: Book) {
-    state chapter: Int = my_chapter(b, invoker)
-    state page: Int = my_page(b, invoker)
-    state place: Float = my_place(b, invoker)
-    state reveal: List<Int> = []
+    // Progress is the shared resume point. Window measurements and navigation
+    // belong to this reading session, including while another window reflows.
+    state chapter: Int = my_chapter(b, invoker) kept
+    state page: Int = my_page(b, invoker) kept
+    state place: Float = my_place(b, invoker) kept
+    state reveal: List<Int> = [] kept
     // The other window of this book can move the synced resume point independently.
-    state visible: List<Int> = []
-    state end_chapter: Int = -1
-    state visible_chapter: Int = -1
+    state visible: List<Int> = [] kept
+    state end_chapter: Int = -1 kept
+    state visible_chapter: Int = -1 kept
     // Hold one chapter, block and character through a detour, even as the book reflows.
-    state origin: List<Int> = []
-    state pages: Int = 1
-    state seeking: Bool = false
-    state destination: Int = 0
-    state draft_page: Int = 0
-    state draft_place: Float = 0.0
-    state inspected: List<Int> = []
+    state origin: List<Int> = [] kept
+    state pages: Int = 1 kept
+    state seeking: Bool = false kept
+    state destination: Int = 0 kept
+    state draft_page: Int = 0 kept
+    state draft_place: Float = 0.0 kept
+    state inspected: List<Int> = [] kept
     // Keep a separate draft for the chapter being explored. Swiping back
     // restores the open chapter's slider without moving the live bookmark.
-    state away: List<Int> = []
-    state other: List<Int> = []
+    state away: List<Int> = [] kept
+    state other: List<Int> = [] kept
     // In-reader quick settings and annotations panels.
-    state show_settings: Bool = false
-    state show_marks: Bool = false
+    state show_settings: Bool = false kept
+    state show_marks: Bool = false kept
     state marks_filter: Int = 0
     // The words the window's search holds, and which of the passages they were found in the
     // person stands at.
-    state find: Text = ""
-    state hit: Int = 0
-    state counts: List<Int> = []
-    state found: List<Int> = []
+    state find: Text = "" kept
+    state hit: Int = 0 kept
+    state counts: List<Int> = [] kept
+    state found: List<Int> = [] kept
     // The passage selected: each range's block, first and last character, in threes.
     state picked: List<Int> = []
     state pick_color: Text = "#f5d76e"
