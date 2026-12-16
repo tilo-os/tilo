@@ -391,9 +391,7 @@ if ! wait "$page_check"; then
 fi
 cat "$page_log"
 
-# Tabs are the desktop's. Ctrl+T on the real keyboard in an app opens another
-# instance of it as a tab beside the first: one window group gains exactly one
-# tab and a second process of the app joins the bus.
+# Super+T duplicates the active window. A single window gains a two-tab strip.
 new_tab_check() {
   local app=$1 log check status=0
   log="$TILO_RUN/new-tab-$app.log"
@@ -407,12 +405,12 @@ new_tab_check() {
   if ! grep -q '^READY' "$log"; then
     wait "$check" || true
     cat "$log"
-    die "$app did not open for the Ctrl+T check"
+    die "$app did not open for the Super+T check"
   fi
-  "$vm" keys ctrl-t
+  "$vm" keys meta_l-t
   wait "$check" || status=$?
   cat "$log"
-  [ "$status" = 0 ] || die "Ctrl+T in $app did not open it as a desktop tab"
+  [ "$status" = 0 ] || die "Super+T in $app did not open it as a desktop tab"
 }
 new_tab_check Files
 new_tab_check Browser

@@ -36,10 +36,8 @@ wired link, NetworkManager's connectivity verdict, and no read error.
 
 ``new-tab APP_NAME`` proves tabs are the desktop's: it opens the app, prints
 ``READY``, and waits for the person (the check's real keyboard) to press
-Ctrl+T. The app must answer with another window of itself, in a new desktop
-tab beside the first — one window group grows by exactly one tab and a second
-process of the app joins the session's export. Apps have no tab strips of
-their own.
+Super+T. The app must answer with another window of itself, in a new desktop
+tab beside the first. The shell exposes both windows and a single tab strip.
 
 ``osk-search FIFO`` proves the on-screen keyboard on a touchscreen: it opens
 the app palette, taps its search field through the root touchscreen helper
@@ -732,7 +730,8 @@ def tab_lists(shell: AtspiClient) -> list[list[str]]:
                 tabs = []
                 for child in PATH_RE.findall(children):
                     if shell.role(child) == ROLE_PAGE_TAB:
-                        tabs.append(tree.get(child, shell.property(child, "Name")).strip())
+                        name = tree.get(child) or shell.property(child, "Name")
+                        tabs.append(property_text(name) or "")
                 lists.append(tabs)
             return lists
         except CheckError:
@@ -741,56 +740,60 @@ def tab_lists(shell: AtspiClient) -> list[list[str]]:
             time.sleep(POLL_SECONDS)
 
 
+def single_window_chrome(client: AtspiClient) -> tuple[AtspiClient, AtspiClient]:
+    """Find the desktop controls outside the only app window."""
+    shell = AtspiClient(client.address, client.bus_name)
+    windows = session_windows(shell)
+    if client.root not in windows or len(windows) != 2:
+        raise CheckError(f"expected just the desktop and {client.root}, found {sorted(windows)}")
+    (desktop,) = windows - {client.root}
+    return shell, AtspiClient(client.address, f"{client.bus_name}@{desktop}")
+
+
+def close_front(shell: AtspiClient, chrome: AtspiClient, remaining: set[str]) -> None:
+    """Close the active tab through the shell and wait for the expected windows."""
+    tree = shell_tree(chrome)
+    if len(chrome.clickable(tree, "Close")) != 1:
+        raise CheckError("the shell did not expose one Close control for the open app")
+    chrome.click(tree, "Close")
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if session_windows(shell) == remaining:
+            return
+        time.sleep(POLL_SECONDS)
+    raise CheckError(f"after Close, expected {remaining}, found {session_windows(shell)}")
+
+
 def new_tab(address: str, app_name: str) -> None:
-    """Open APP_NAME, then require that the Ctrl+T the check presses opens a
-    second instance of it as a tab beside the first, in the same group."""
-    _bus, first = open_in_session(address, app_name)
-    pids = [first]
-    try:
-        shell = shell_client(address)
-        before_tabs = tab_lists(shell)
-        before_windows = session_windows(shell)
-        before_pids = set(all_pids())
-        print("READY", flush=True)
-        # The second tab is another window the session exports, and another
-        # process of the app behind it.
-        deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
-        second = 0
-        while time.monotonic() < deadline:
-            if session_windows(shell) - before_windows:
-                second = new_app_process(before_pids, app_name)
-                break
-            time.sleep(POLL_SECONDS * 4)
-        if not second:
-            raise CheckError(f"Ctrl+T in {app_name} opened no second window")
-        pids.append(second)
-        if app_name.lower() not in process_command(second).lower():
-            raise CheckError(
-                f"Ctrl+T in {app_name} started {process_command(second)}, not another {app_name}"
-            )
-        deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
-        after_tabs = tab_lists(shell)
-        while time.monotonic() < deadline:
-            grown = [
-                (old, new) for old, new in zip(before_tabs, after_tabs)
-                if len(new) == len(old) + 1
-            ]
-            if len(after_tabs) == len(before_tabs) and len(grown) == 1:
-                old, new = grown[0]
-                print(
-                    f"AT-SPI external client passed: Ctrl+T in {app_name} opened a desktop tab "
-                    f"beside it ({old} -> {new})"
-                )
-                return
-            time.sleep(POLL_SECONDS * 4)
-            after_tabs = tab_lists(shell)
+    """Duplicate the only window with the desktop shortcut, then close both tabs."""
+    bus, _ = open_in_session(address, app_name)
+    first = AtspiClient(address, bus)
+    shell, chrome = single_window_chrome(first)
+    before = {chrome.root, first.root}
+    # A single window has no visible strip. Wait until its bar accepts commands.
+    wait_for_shell_node(chrome, "New tab of this window")
+    if app_name == "Browser":
+        wait_for_keyboard_focus(first, ADDRESS_FIELD, START_TIMEOUT_SECONDS * 3)
+    print("READY", flush=True)
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    tabs = []
+    while time.monotonic() < deadline:
+        windows = session_windows(shell)
+        if before < windows and len(windows - before) == 1:
+            tabs = tab_lists(chrome)
+            if len(tabs) == 1 and len(tabs[0]) == 2:
+                left, right = tabs[0]
+                if left and left == right:
+                    break
+        time.sleep(POLL_SECONDS * 4)
+    else:
         raise CheckError(
-            f"Ctrl+T in {app_name} started a second instance, but no window group gained "
-            f"exactly one tab: before {before_tabs}, after {after_tabs}"
+            f"Super+T in {app_name} did not produce two tabs of the app in one strip: "
+            f"windows {session_windows(shell)}, tabs {tabs}"
         )
-    finally:
-        for pid in pids:
-            close_app(pid)
+    close_front(shell, chrome, before)
+    close_front(shell, chrome, {chrome.root})
+    print(f"AT-SPI external client passed: Super+T in {app_name} opened a second tab")
 
 
 def close_window(client: AtspiClient, pid: int) -> None:
@@ -798,24 +801,9 @@ def close_window(client: AtspiClient, pid: int) -> None:
     if client.root == ROOT_PATH:
         close_app(pid)
         return
-    # A hosted app can reuse a spare process. Its PID need not identify the
-    # open window. Chrome belongs to the shell, outside the app's subtree.
-    shell = AtspiClient(client.address, client.bus_name)
-    windows = session_windows(shell)
-    if client.root not in windows or len(windows) != 2:
-        raise CheckError(f"expected just the desktop and {client.root}, found {sorted(windows)}")
-    (desktop,) = windows - {client.root}
-    chrome = AtspiClient(client.address, f"{client.bus_name}@{desktop}")
-    tree = shell_tree(chrome)
-    if len(chrome.clickable(tree, "Close")) != 1:
-        raise CheckError("the shell did not expose one Close control for the open app")
-    chrome.click(tree, "Close")
-    deadline = time.monotonic() + START_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        if session_windows(shell) == {desktop}:
-            return
-        time.sleep(POLL_SECONDS)
-    raise CheckError(f"the shell did not close {client.root}")
+    # Hosted apps reuse spare processes. Their PIDs need not identify the window.
+    shell, chrome = single_window_chrome(client)
+    close_front(shell, chrome, {chrome.root})
 
 
 def close_app(pid: int) -> None:
@@ -968,8 +956,8 @@ def load_page(address: str, title: str) -> str:
     server, url, requests = serve_page(title)
     try:
         bus_name, pid = open_in_session(address, "Browser")
+        client = AtspiClient(address, bus_name)
         try:
-            client = AtspiClient(address, bus_name)
             wait_for_names(client, (ADDRESS_FIELD,), START_TIMEOUT_SECONDS * 3)
             wait_for_keyboard_focus(client, ADDRESS_FIELD, START_TIMEOUT_SECONDS * 3)
             print(f"ready {url}", flush=True)
@@ -984,7 +972,7 @@ def load_page(address: str, title: str) -> str:
                 raise CheckError(f"Browser showed {title!r} without fetching {url}")
             return url
         finally:
-            close_app(pid)
+            close_window(client, pid)
     finally:
         server.shutdown()
 
@@ -1703,7 +1691,7 @@ def main() -> int:
     page.add_argument("--title", default=PAGE_TITLE)
     tab = sub.add_parser(
         "new-tab",
-        help="open an app, print READY, and require that the Ctrl+T pressed next opens it "
+        help="open an app, print READY, and require that the Super+T pressed next opens it "
         "again as a desktop tab beside the first",
     )
     tab.add_argument("app_name")
