@@ -1829,6 +1829,13 @@
           }
         },
         {
+          "name": "subtitle",
+          "doc": "An optional body line between the title and preview, such as a subject under its sender.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "secondary",
           "doc": "The line under the title: the start of the item's content, the last message.",
           "type": {

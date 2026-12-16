@@ -690,7 +690,7 @@ impl MonthMetrics {
     }
 }
 
-/// The month grid: weekday heads, six weeks of day cells, and the events in each cell, with
+/// The month grid: weekday heads, complete weeks of day cells, and the events in each cell, with
 /// multi-day events drawn as one bar across the days they cover.
 pub struct MonthFace<'a> {
     pub anchor: Date,
@@ -713,7 +713,8 @@ impl MonthFace<'_> {
         let mut painted = 0;
         let m = MonthMetrics::new(ctx);
         let cols = 7;
-        let rows = 6;
+        let grid = super::month_grid(self.anchor);
+        let rows = grid.len() / 7;
         let cell_w = area.width() / f64::from(cols);
         let grid_top = area.y0 + m.header_h;
         let cell_h = (area.height() - m.header_h) / rows as f64;
@@ -733,17 +734,27 @@ impl MonthFace<'_> {
             );
         }
 
-        let grid = super::month_grid(self.anchor);
+        // Bucket once. Recurrences can arrive after later appointments.
+        let mut by_day = std::collections::BTreeMap::<Date, Vec<&TimelineItem>>::new();
+        let mut spans = Vec::new();
+        for item in self.items {
+            if item.spans_days() {
+                spans.push(item);
+            } else {
+                by_day.entry(item.day).or_default().push(item);
+            }
+        }
+        for items in by_day.values_mut() {
+            items.sort_by_key(|item| (!item.all_day, item.start_min, &item.id));
+        }
         for row in 0..rows {
             let week = &grid[row * 7..row * 7 + 7];
             // The multi-day events that cross this week, laid in lanes across the days they cover.
-            let mut spanning: Vec<&TimelineItem> = self
-                .items
+            let mut spanning: Vec<&TimelineItem> = spans
                 .iter()
+                .copied()
                 .filter(|item| {
-                    item.spans_days()
-                        && item.day < week[6] + jiff::Span::new().days(1)
-                        && item.end_day >= week[0]
+                    item.day < week[6] + jiff::Span::new().days(1) && item.end_day >= week[0]
                 })
                 .collect();
             spanning.sort_by_key(|item| (item.day, std::cmp::Reverse(item.nights())));
@@ -768,11 +779,36 @@ impl MonthFace<'_> {
                 lanes[free] = i64::try_from(end).unwrap_or(0);
                 let x0 = area.x0 + cell_w * start as f64 + m.inset;
                 let x1 = area.x0 + cell_w * (end + 1) as f64 - m.inset;
-                let top = grid_top + cell_h * row as f64 + m.inset + free as f64 * m.chip_pitch;
+                let top = grid_top + cell_h * row as f64 + m.chips_top + free as f64 * m.chip_pitch;
                 bars.push((Rect::new(x0, top, x1, top + m.chip_h), item));
             }
             let lane_rows = lanes.len();
+            let row_top = grid_top + cell_h * row as f64;
+            let chips_top = m.chips_top + lane_rows as f64 * m.chip_pitch;
+            for col in 0..7 {
+                let day = week[col];
+                let cell = Rect::new(
+                    area.x0 + cell_w * col as f64,
+                    row_top,
+                    area.x0 + cell_w * (col as f64 + 1.0),
+                    row_top + cell_h,
+                );
+                let day_items = by_day.get(&day).map_or(&[][..], Vec::as_slice);
+                let month_cell = MonthCell {
+                    rect: cell,
+                    day,
+                    chips_top,
+                    items: day_items,
+                };
+                let count = self.draw_month_cell(ctx, &m, month_cell, dropped_on, &mut hits);
+                painted += count;
+            }
+            // Paint spans over the selection wash, below the dates. A busy
+            // week must never paint or accept a hit inside the following row.
             for (bar, item) in &bars {
+                if bar.y1 > row_top + cell_h {
+                    break;
+                }
                 let tinted = theme.tokens.colors.tinted_chip_on(
                     ground,
                     item.color,
@@ -797,30 +833,6 @@ impl MonthFace<'_> {
                 );
                 hits.push((*bar, MonthTarget::OpenEvent(item.id.clone())));
                 painted += 1;
-            }
-            let row_top = grid_top + cell_h * row as f64;
-            let chips_top = m.chips_top + lane_rows as f64 * m.chip_pitch;
-            for col in 0..7 {
-                let day = week[col];
-                let cell = Rect::new(
-                    area.x0 + cell_w * col as f64,
-                    row_top,
-                    area.x0 + cell_w * (col as f64 + 1.0),
-                    row_top + cell_h,
-                );
-                let day_items: Vec<&TimelineItem> = self
-                    .items
-                    .iter()
-                    .filter(|item| item.day == day && !item.spans_days())
-                    .collect();
-                let month_cell = MonthCell {
-                    rect: cell,
-                    day,
-                    chips_top,
-                    items: &day_items,
-                };
-                let count = self.draw_month_cell(ctx, &m, month_cell, dropped_on, &mut hits);
-                painted += count;
             }
         }
 
@@ -874,7 +886,7 @@ impl MonthFace<'_> {
         let c = &theme.tokens.colors;
         hits.push((cell, MonthTarget::PickDate(day)));
         hits.push((
-            Rect::new(cell.x0, cell.y0, cell.x1, cell.y0 + chips_top),
+            Rect::new(cell.x0, cell.y0, cell.x1, cell.y0 + m.chips_top),
             MonthTarget::OpenDay(day),
         ));
         let in_month = day.month() == self.anchor.month();
@@ -970,6 +982,9 @@ impl MonthFace<'_> {
         let mut painted = 0;
         for (i, item) in items.iter().enumerate() {
             let chip = Rect::new(cell.x0 + m.inset, y, cell.x1 - m.inset, y + m.chip_h);
+            if chip.y1 > cell.y1 {
+                break;
+            }
             if i >= max_chips {
                 let more = format!("+{} more", items.len() - i);
                 text_in_band(

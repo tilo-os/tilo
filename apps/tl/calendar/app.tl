@@ -2826,7 +2826,7 @@ view window(c: Calendars) {
             }
         }
         actions: {
-            ui.Button("New event", icon: .calendar_plus, key: "N") {
+            ui.Button("New event", icon: .calendar_plus, key: "N", role: .primary) {
                 on press: new_event(c)
             }
             ui.Button(
@@ -2871,17 +2871,18 @@ view window(c: Calendars) {
             ) {
                 on press: sync(c)
             }
-            ui.SearchButton()
         }
         sidebar: {
             ui.Scroll(fill_height: true) {
                 stack(gap: .related) {
-                    ui.DatePicker(
-                        bind: picked,
-                        label: std.say("Mini month"),
-                        marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
-                    ) {
-                        on change(at): go_to_day(c, at)
+                    stack(align: .center, padding: .related) {
+                        ui.DatePicker(
+                            bind: picked,
+                            label: std.say("Mini month"),
+                            marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
+                        ) {
+                            on change(at): go_to_day(c, at)
+                        }
                     }
                     ui.NavList(selected: place) {
                         ui.NavItem("day", std.say("Day"), icon: .calendar) {
@@ -2963,17 +2964,17 @@ view window(c: Calendars) {
                             ui.NavSection(
                                 account_heading(a),
                                 tone: if first_color == "emerald" {
-                                    .second
-                                } else if first_color == "amber" {
                                     .third
+                                } else if first_color == "amber" {
+                                    .second
                                 } else if first_color == "red" {
-                                    .fourth
-                                } else if first_color == "blue" {
-                                    .fifth
-                                } else if first_color == "violet" {
                                     .sixth
-                                } else if first_color == "slate" {
+                                } else if first_color == "blue" {
                                     .seventh
+                                } else if first_color == "violet" {
+                                    .fourth
+                                } else if first_color == "slate" {
+                                    .neutral
                                 } else if first_color == "indigo" { .first } else { .neutral },
                             ) {
                                 for k in c.calendars.filter(k -> k.account == a.key) {
@@ -3045,17 +3046,17 @@ template view calendar_place(
         icon: .calendar,
         item: k,
         tone: if k.color == "emerald" {
-            .second
-        } else if k.color == "amber" {
             .third
+        } else if k.color == "amber" {
+            .second
         } else if k.color == "red" {
-            .fourth
-        } else if k.color == "blue" {
-            .fifth
-        } else if k.color == "violet" {
             .sixth
-        } else if k.color == "slate" {
+        } else if k.color == "blue" {
             .seventh
+        } else if k.color == "violet" {
+            .fourth
+        } else if k.color == "slate" {
+            .neutral
         } else if k.color == "indigo" { .first } else { .neutral },
         secondary: if hidden_list(hidden).contains(k.id()) { std.say("Hidden") } else { "" },
     ) {
@@ -3208,7 +3209,7 @@ fn fetched_clock(a: Account) -> Text {
 /// stands on, the weeks by key, and the day a person picks. A phone's line is one line, so the
 /// arrows stand for the two week commands there.
 template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<Date>>) {
-    row(gap: .tight, wrap: true) {
+    row(gap: .tight, align: .center, wrap: true) {
         if place == "day" {
             ui.Button(
                 "",
@@ -3219,7 +3220,7 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
             ) {
                 on press: previous_day(c)
             }
-            ui.Button(std.say("Today"), icon: .calendar) {
+            ui.Button(std.say("Today"), role: .plain) {
                 on press: show_today(c)
             }
             ui.Button(
@@ -3241,7 +3242,7 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
             ) {
                 on press: previous_month(c)
             }
-            ui.Button(std.say("Today"), icon: .calendar) {
+            ui.Button(std.say("Today"), role: .plain) {
                 on press: show_today(c)
             }
             ui.Button(
@@ -3263,7 +3264,7 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
             ) {
                 on press: previous_week(c)
             }
-            ui.Button(std.say("Today"), icon: .calendar) {
+            ui.Button(std.say("Today"), role: .plain) {
                 on press: show_today(c)
             }
             ui.Button(
@@ -3280,7 +3281,7 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
         // while the menu is shut, as a control's offered commands do. A phone's week holds its
         // line with the arrows alone, which are the two commands.
         if not (space.compact and place == "week") {
-            ui.MenuButton(std.say("Jump"), icon: .arrow_up_down) {
+            ui.MenuButton(std.say("Jump"), icon: .arrow_up_down, role: .plain) {
                 ui.MenuItem(std.say("Previous week"), key: "ArrowUp") {
                     on choose: previous_week(c)
                 }
@@ -3289,28 +3290,18 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
                 }
             }
         }
-        ui.PopoverButton(std.say("Pick a day"), icon: .calendar_days, side: .below) {
+        ui.PopoverButton(
+            std.say("Pick a day"),
+            icon: .calendar_days,
+            icon_only: true,
+            side: .below,
+        ) {
             ui.DatePicker(
                 bind: picked,
                 label: std.say("Pick a day"),
                 marked: c.events.filter(e -> not e.cancelled).map(e -> e.day.iso()),
             ) {
                 on change(at): go_to_day(c, at)
-            }
-        }
-        if not space.compact {
-            spacer()
-            ui.Chip(std.say("Day"), selected: place == "day") {
-                on press: set(place, "day")
-            }
-            ui.Chip(std.say("Week"), selected: place == "week") {
-                on press: set(place, "week")
-            }
-            ui.Chip(std.say("Month"), selected: place == "month") {
-                on press: set(place, "month")
-            }
-            ui.Chip(std.say("Agenda"), selected: place == "agenda") {
-                on press: set(place, "agenda")
             }
         }
     }
@@ -3347,14 +3338,17 @@ view timeline(
     } else { day.start_of_week() + 6d }
     let shown = between(c, chosen, first, last, hidden).filter(e -> named(e, searched))
     let repeats = repeating_in(c, chosen, hidden).filter(e -> named(e, searched))
-    stack(gap: .group, fill: true) {
-        period_bar(c, place, picked)
-        // A line typed here becomes an event where the window stands: "Lunch with Sam Friday
-        // 1pm" names the day and the hour, and the words nothing else takes are its title. It
-        // stands on the page's gutter, the edge the grid's days begin at, with the days' names
-        // right under it: the line belongs to the grid it makes events on.
-        stack(padding: .related) {
-            std.add_entry(std.say("New event, such as Lunch with Sam Friday at 1pm"), quick_add(c))
+    stack(gap: .related, fill: true) {
+        // The sidebar already switches between periods. Keep the navigation
+        // beside quick entry on wide windows, with a full line each on phones.
+        row(gap: .related, padding: .related, align: .center, wrap: true) {
+            period_bar(c, place, picked)
+            stack(fill, min: 14rem) {
+                std.add_entry(
+                    std.say("New event, such as Lunch with Sam Friday at 1pm"),
+                    quick_add(c),
+                )
+            }
         }
         // The timeline draws the hours, the all-day lane, the month's bars and the now line; in a
         // window too short for all its hours it scrolls under the bar that keeps it there.
@@ -3424,16 +3418,14 @@ template view timeline_item(
         tone: if colour == "indigo" {
             .first
         } else if colour == "emerald" {
-            .second
-        } else if colour == "amber" {
             .third
+        } else if colour == "amber" {
+            .second
         } else if colour == "red" {
-            .fourth
-        } else if colour == "blue" {
-            .fifth
-        } else if colour == "violet" {
             .sixth
-        } else if colour == "slate" { .seventh } else { .neutral },
+        } else if colour == "blue" {
+            .seventh
+        } else if colour == "violet" { .fourth } else { .neutral },
     ) {
         on pressed(item: Event): open(item)
         on moved(item: Event, start: Time): dropped(item, start, place)
@@ -3491,16 +3483,14 @@ template view timeline_occurrence(
         tone: if colour == "indigo" {
             .first
         } else if colour == "emerald" {
-            .second
-        } else if colour == "amber" {
             .third
+        } else if colour == "amber" {
+            .second
         } else if colour == "red" {
-            .fourth
-        } else if colour == "blue" {
-            .fifth
-        } else if colour == "violet" {
             .sixth
-        } else if colour == "slate" { .seventh } else { .neutral },
+        } else if colour == "blue" {
+            .seventh
+        } else if colour == "violet" { .fourth } else { .neutral },
     ) {
         on pressed(item: Event): open(item)
         on moved(item: Event, start: Time): set(asked, item)

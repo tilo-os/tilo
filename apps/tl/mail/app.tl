@@ -2158,47 +2158,64 @@ view mail(m: Mail) {
 /// account, and the mail kept from the last account before it went. What sends a message is an
 /// account, so the window says where one is added.
 view without_accounts(m: Mail) {
-    state place: Text = "drafts"
+    state place: Text = ""
     let drafts = m.drafts.matching("is:drafts")
-    let recovered = place == "recovered"
-    ui.NavShell(
-        content_kind: .document,
-        title: if recovered { "Recovered mail" } else { "Drafts" },
-        sidebar_title: "Mail",
-        overview_title: if recovered { "Recovered mail" } else { "Drafts" },
-        overview_count: if recovered { m.recovered_mail.len() } else { drafts.len() },
-        actions: [new_draft],
-    ) {
-        sidebar: {
-            ui.NavList(selected: place) {
-                ui.NavItem("drafts", "Drafts", icon: .pencil, count: drafts.len()) {
-                    on select: set(place, "drafts")
-                }
-                if not m.recovered_mail.is_empty() {
-                    ui.NavItem("recovered", "Recovered mail", icon: .archive) {
-                        on select: set(place, "recovered")
+    let recovered = not m.recovered_mail.is_empty()
+        and (place == "recovered" or place == "" and drafts.is_empty())
+    if drafts.is_empty() and m.recovered_mail.is_empty() {
+        ui.NavShell(content_kind: .document, title: "Mail", actions: [new_draft]) {
+            content: {
+                mail_setup()
+            }
+        }
+    } else {
+        ui.NavShell(
+            content_kind: .document,
+            title: "Mail",
+            sidebar_title: "Mail",
+            overview_title: if recovered { "Recovered mail" } else { "Drafts" },
+            overview_count: if recovered { m.recovered_mail.len() } else { drafts.len() },
+            actions: [new_draft],
+        ) {
+            sidebar: {
+                ui.NavList(selected: if recovered { "recovered" } else { "drafts" }) {
+                    ui.NavItem("drafts", "Drafts", icon: .pencil, count: drafts.len()) {
+                        on select: set(place, "drafts")
+                    }
+                    if not m.recovered_mail.is_empty() {
+                        ui.NavItem("recovered", "Recovered mail", icon: .archive) {
+                            on select: set(place, "recovered")
+                        }
                     }
                 }
             }
-        }
-        overview: {
-            // A conversation recovered from the last account stands in the window's overview,
-            // so one a person opens stands in the content beside it rather than over a page
-            // with nothing left to show.
-            if recovered {
-                recovered_mail(m)
-            } else {
-                draft_list(drafts)
+            overview: {
+                // A conversation recovered from the last account stands in the window's overview,
+                // so one a person opens stands in the content beside it rather than over a page
+                // with nothing left to show.
+                if recovered {
+                    recovered_mail(m)
+                } else {
+                    draft_list(drafts)
+                }
+            }
+            content: {
+                mail_setup()
             }
         }
-        content: {
-            stack(gap: .group, padding: .group, align: .center, fill) {
-                spacer()
-                ui.EmptyState("Add a mail account in Settings", icon: .mail, inline: true)
-                ui.Link("settings://external_accounts", label: "Add an account in Settings")
-                spacer()
-            }
-        }
+    }
+}
+
+/// The same setup action in a window and on the canvas. A draft can be
+/// written before the workspace has an account to send it from.
+view mail_setup() {
+    ui.EmptyState(
+        "Connect your email",
+        message: "Add an account to read and send mail. You can write a draft now.",
+        icon: .mail,
+        action: "Add an account in Settings",
+    ) {
+        on act: open_account_settings()
     }
 }
 
@@ -2497,7 +2514,7 @@ template view trash_bar(a: Account) {
 /// mail window shows the same list under its places (`unified`).
 view all_inboxes(m: Mail) {
     if m.accounts.is_empty() {
-        ui.EmptyState("Add a mail account in Settings", icon: .mail)
+        mail_setup()
     } else {
         accounts_threads(m, everywhere(m, "is:inbox"), "is:inbox")
     }
@@ -2764,10 +2781,11 @@ view thread_list(shown: List<Thread>, end: Action, nothing: Text) {
 /// One conversation in a list: who wrote, the subject, the start of the newest message and
 /// when it came; flagged, unread, or carrying files.
 view thread_row(t: Thread) {
-    row(
+    ui.ListRow(
         t.senders,
-        secondary: if t.snippet == "" { t.subject } else { "{t.subject} – {t.snippet}" },
-        meta: t.latest,
+        subtitle: t.subject,
+        secondary: t.snippet,
+        meta: "{t.latest}",
         mark: if t.flagged {
             .flag
         } else if t.unread {
@@ -3174,7 +3192,7 @@ view conversation_messages(t: Thread) {
     ui.VirtualList(page_column: true, at_measure: true) {
         for m in t.messages {
             ui.ListItem(item: m) {
-                message(m)
+                message(m, true)
             }
         }
     }
@@ -3184,15 +3202,18 @@ view conversation_messages(t: Thread) {
 /// and expand on click, while the newest message starts expanded.
 template view expandable_messages(t: Thread, all_expanded: Bool) {
     let newest = t.messages.last()
-    let collapsible = t.messages.len() > 1
-    ui.VirtualList(page_column: true, at_measure: true) {
-        for m in t.messages {
-            let start_open = not collapsible or newest == .some(m)
-            ui.ListItem(item: m) {
-                if collapsible {
-                    foldable_message(m, start_open, all_expanded)
-                } else {
-                    message(m)
+    if t.messages.len() == 1 {
+        // One letter takes its natural page height, including wrapped attachments.
+        if let m = newest {
+            page {
+                message(m, false)
+            }
+        }
+    } else {
+        ui.VirtualList(page_column: true, at_measure: true) {
+            for m in t.messages {
+                ui.ListItem(item: m) {
+                    foldable_message(m, newest == .some(m), all_expanded)
                 }
             }
         }
@@ -3211,7 +3232,7 @@ view foldable_message(m: Message, initially_open: Bool, force_open: Bool) {
                     on press: set(toggled, not toggled)
                 }
             }
-            message(m)
+            message(m, true)
         }
     } else {
         let who = contacts.for_address(contacts.book, sender_address(m.from))
@@ -3242,7 +3263,7 @@ view foldable_message(m: Message, initially_open: Bool, force_open: Bool) {
 /// the message it quotes, as Gmail and Apple Mail fold a quotation; and what came with it. The
 /// hover toolbar and the menu are the list item's: wherever the message's layout places them,
 /// the list runs them.
-view message(m: Message) {
+view message(m: Message, listed: Bool) {
     state quoting: Bool
     // A message its sender formatted is shown as they wrote it, and as words at the press that
     // asks for it.
@@ -3254,54 +3275,55 @@ view message(m: Message) {
     // Who wrote it, when the workspace's address book knows them: their picture stands in their
     // avatar, and the person opens in Contacts, where their numbers and groups are.
     let who = contacts.for_address(contacts.book, sender_address(m.from))
-    // The card of what the message says stands a section's gap under the line naming who wrote
-    // it: close enough to belong to it, far enough to be a card of its own.
     stack(gap: .section) {
         row(gap: .related, align: .center) {
             ui.Avatar(
                 name: if m.from_name == "" { m.from } else { m.from_name },
                 picture: who?.photo ?? "",
             )
-            ui.Text(if m.from_name == "" { m.from } else { m.from_name }, role: .subheading)
-            ui.Time(m.received, role: .caption, past: true, secondary: true)
-            spacer()
-            ui.HoverToolbar {
-                if let person = who {
-                    ui.Button("Open contact", icon: .user, icon_only: true) {
-                        on press: open(person)
+            stack(gap: .tight, fill) {
+                ui.Text(if m.from_name == "" { m.from } else { m.from_name }, role: .subheading)
+                if space.compact {
+                    ui.Time(m.received, role: .caption, past: true, secondary: true)
+                } else {
+                    ui.Text("to {m.to}", role: .caption, secondary: true)
+                }
+            }
+            if not space.compact {
+                ui.Time(m.received, role: .caption, past: true, secondary: true)
+            }
+            if listed {
+                ui.HoverToolbar {
+                    if let person = who {
+                        ui.Button("Open contact", icon: .user, icon_only: true) {
+                            on press: open(person)
+                        }
+                    }
+                    ui.Button("Reply", icon: .reply, icon_only: true) {
+                        on press: reply_to(m)
+                    }
+                    ui.Button("Reply all", icon: .reply_all, icon_only: true) {
+                        on press: reply_all_to(m)
+                    }
+                    ui.Button("Forward", icon: .forward, icon_only: true) {
+                        on press: forward_message(m)
                     }
                 }
-                ui.Button("Reply", icon: .reply, icon_only: true) {
-                    on press: reply_to(m)
-                }
-                ui.Button("Reply all", icon: .reply_all, icon_only: true) {
-                    on press: reply_all_to(m)
-                }
-                ui.Button("Forward", icon: .forward, icon_only: true) {
-                    on press: forward_message(m)
+            } else {
+                ui.MenuButton("Message actions", icon: .ellipsis, icon_only: true, role: .plain) {
+                    message_actions(m)
                 }
             }
         }
-        ui.ContextMenu {
-            if let person = who {
-                ui.MenuItem("Open contact", icon: .user) {
-                    on choose: open(person)
-                }
-            }
-            ui.MenuItem("Reply", icon: .reply) {
-                on choose: reply_to(m)
-            }
-            ui.MenuItem("Reply all", icon: .reply_all) {
-                on choose: reply_all_to(m)
-            }
-            ui.MenuItem("Forward", icon: .forward) {
-                on choose: forward_message(m)
+        if space.compact {
+            ui.Text("to {m.to}", role: .caption, secondary: true)
+        }
+        if listed {
+            ui.ContextMenu {
+                message_actions(m)
             }
         }
-        // Who it went to reads on the message's own line, on the row's whole column: an
-        // address is a word of its own and the card's padding would cut it.
-        ui.Text("to {m.to}", role: .caption, secondary: true)
-        ui.Card {
+        stack(gap: .sibling) {
             if m.html != "" and formatted {
                 // What its sender formatted, read the one way every app reads a document: its
                 // paragraphs, lists, quotes, tables and links, and no script or style of it.
@@ -3398,9 +3420,11 @@ view message(m: Message) {
                 }
             }
             if not m.attachments.is_empty() {
-                row(gap: .tight, wrap: true) {
+                row(gap: .related, wrap: true, align: .center) {
                     for f in m.attachments {
-                        attachment_chip(m, f)
+                        row(gap: .tight, align: .center) {
+                            attachment_chip(m, f)
+                        }
                     }
                 }
             }
@@ -3452,24 +3476,7 @@ view inspect(m: Message) {
                                 kind: .info,
                             )
                         }
-                        row(gap: .related, align: .center) {
-                            ui.Text(
-                                if m.from_name == "" { m.from } else { m.from_name },
-                                role: .subheading,
-                            )
-                            ui.Time(m.received, role: .caption, past: true, secondary: true)
-                        }
-                        ui.Text("to {m.to}", role: .caption, secondary: true)
-                        ui.Card {
-                            ui.Text(as_lines(m.body), role: .body)
-                            if not m.attachments.is_empty() {
-                                row(gap: .tight) {
-                                    for f in m.attachments {
-                                        attachment_chip(m, f)
-                                    }
-                                }
-                            }
-                        }
+                        message(m, false)
                     }
                 }
             }
@@ -3817,5 +3824,23 @@ template view send_row(mail: Mail, d: Draft) {
                 on press: send(d)
             }
         }
+    }
+}
+
+template view message_actions(m: Message) {
+    let who = contacts.for_address(contacts.book, sender_address(m.from))
+    if let person = who {
+        ui.MenuItem("Open contact", icon: .user) {
+            on choose: open(person)
+        }
+    }
+    ui.MenuItem("Reply", icon: .reply) {
+        on choose: reply_to(m)
+    }
+    ui.MenuItem("Reply all", icon: .reply_all) {
+        on choose: reply_all_to(m)
+    }
+    ui.MenuItem("Forward", icon: .forward) {
+        on choose: forward_message(m)
     }
 }

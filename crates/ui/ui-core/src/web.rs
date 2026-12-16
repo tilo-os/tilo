@@ -414,6 +414,13 @@ impl WebRender for ListRow {
             );
         }
         out.push_str("</div>");
+        if let Some(subject) = props.subtitle.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(
+                out,
+                "<div class=\"w-row-subtitle\">{}</div>",
+                escape(subject)
+            );
+        }
         if let Some(sec) = props.secondary.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(out, "<div class=\"w-row-sub\">{}</div>", escape(sec));
         }

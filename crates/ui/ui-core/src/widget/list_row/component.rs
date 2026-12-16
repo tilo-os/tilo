@@ -38,6 +38,8 @@ pub struct ListRowProps {
     /// and the field's, as an action on it is addressed. An agent's rename there is drawn on the
     /// title, as on the field that edits it.
     pub edits: Option<String>,
+    /// An optional body line between the title and preview, such as a subject under its sender.
+    pub subtitle: Option<String>,
     /// The line under the title: the start of the item's content, the last message.
     pub secondary: Option<String>,
     /// Where the row stands, when it is part of something it is not drawn under: a subtask's
@@ -142,6 +144,7 @@ impl ListRowProps {
             prefix: self.prefix.clone(),
             item: self.item.clone(),
             edits: self.edits.clone(),
+            subtitle: self.subtitle.clone(),
             secondary: self.secondary.clone(),
             within: self.within.clone(),
             note: self.note.clone(),
@@ -276,6 +279,7 @@ impl ListRow {
             prefix,
             item: _,
             edits,
+            subtitle,
             secondary,
             within,
             note,
@@ -320,6 +324,7 @@ impl ListRow {
         self.edits = written.map(|at| at.action);
         self.wrap_title = wrap_title;
         self.prefix = shown(prefix);
+        self.subtitle = shown(subtitle);
         self.secondary = shown(secondary);
         self.within = shown(within);
         self.note = shown(note);

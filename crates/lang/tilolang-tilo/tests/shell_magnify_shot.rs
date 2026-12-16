@@ -313,3 +313,47 @@ fn the_docks_items_keep_its_floor_while_one_magnifies() {
         }
     }
 }
+
+/// A tile pushed aside by a growing neighbour keeps its original hover
+/// centre. Sweeping back across the dock must give the same lens shape.
+#[test]
+fn the_same_pointer_position_gives_the_same_dock_from_either_direction() {
+    let mut shell = StagedWindow::staged(
+        "the macos preset",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    shell.harness.hover_at(4.0, 4.0);
+    settle(&mut shell);
+    // A background window may also have a square control below 600px.
+    // This preset's dock is anchored just above the bottom of the display.
+    let dock = |shell: &StagedWindow| {
+        tiles(&shell.harness.targets(), true)
+            .into_iter()
+            .filter(|r| r.y1 > 760.0)
+            .collect::<Vec<_>>()
+    };
+    let resting = dock(&shell);
+    assert!(resting.len() >= 5, "{resting:?}");
+    let centre = resting[resting.len() / 2].center();
+    let mut approach = |from: Point| {
+        shell.harness.hover_at(from.x, from.y);
+        settle(&mut shell);
+        shell.harness.hover_at(centre.x, centre.y);
+        settle(&mut shell);
+        dock(&shell)
+    };
+    let left = approach(resting[0].center());
+    let right = approach(resting.last().unwrap().center());
+    assert!(grew_in_place(&left, centre), "{left:?}");
+    assert_eq!(left.len(), right.len());
+    for (a, b) in left.iter().zip(right.iter()) {
+        assert!(
+            (a.width() - b.width()).abs() < 1.5 && a.center().distance(b.center()) < 1.5,
+            "the hover depends on where the pointer came from: {left:?} vs {right:?}"
+        );
+    }
+    shell.harness.hover_at(4.0, 4.0);
+    settle(&mut shell);
+    assert_eq!(dock(&shell), resting);
+}

@@ -11,14 +11,11 @@ use crate::{
 
 fn tone_class(tone: TimelineTone) -> &'static str {
     match tone {
-        TimelineTone::First
-        | TimelineTone::Sixth
-        | TimelineTone::Seventh
-        | TimelineTone::Eighth => "tone-accent",
-        TimelineTone::Second => "tone-success",
-        TimelineTone::Third => "tone-warning",
-        TimelineTone::Fourth => "tone-danger",
-        TimelineTone::Fifth => "tone-info",
+        TimelineTone::First | TimelineTone::Fourth | TimelineTone::Eighth => "tone-accent",
+        TimelineTone::Second => "tone-warning",
+        TimelineTone::Third => "tone-success",
+        TimelineTone::Sixth => "tone-danger",
+        TimelineTone::Fifth | TimelineTone::Seventh => "tone-info",
         TimelineTone::Neutral => "tone-neutral",
     }
 }
@@ -32,6 +29,69 @@ fn format_hm(secs: i64) -> String {
 
 fn format_tc(secs: f64) -> String {
     tilo_ui_base::format::timecode(secs.max(0.0).round() as u64)
+}
+
+fn render_month(props: &TimelineProps, out: &mut String) {
+    out.push_str("<div class=\"w-timeline-month\">");
+    for day in tilo_ui_base::format::week() {
+        let label = tilo_ui_base::format::weekday_short(day);
+        let _ = write!(
+            out,
+            "<div class=\"w-timeline-dow\">{}</div>",
+            escape(&label)
+        );
+    }
+    let (anchor, _) = crate::timeline::local_day_minute(props.start);
+    let today = tilo_ui_base::clock::today();
+    let grid = crate::timeline::month_grid(anchor);
+    let mut events = vec![Vec::new(); grid.len()];
+    for item in &props.items {
+        let (start, minute) = crate::timeline::local_day_minute(item.start);
+        let end = item
+            .end
+            .map_or(start, |at| crate::timeline::local_day_minute(at).0);
+        let first = grid.partition_point(|day| *day < start);
+        let after = grid.partition_point(|day| *day <= end);
+        for bucket in &mut events[first..after.max(first)] {
+            bucket.push((minute, item));
+        }
+    }
+    for (day, mut bucket) in grid.into_iter().zip(events) {
+        bucket.sort_by_key(|(minute, item)| (!item.all_day, *minute, &item.key));
+        let outside = if day.month() == anchor.month() {
+            ""
+        } else {
+            " outside"
+        };
+        let selected = if day == anchor { " selected" } else { "" };
+        let current = if day == today {
+            " aria-current=\"date\""
+        } else {
+            ""
+        };
+        let _ = write!(
+            out,
+            "<div class=\"w-timeline-cell{outside}{selected}\"><time datetime=\"{day}\" class=\"w-timeline-daynum\"{current}>{}</time>",
+            day.day()
+        );
+        for (minute, item) in bucket {
+            let title = item.title.as_deref().unwrap_or("Event");
+            let label = if item.all_day {
+                title.to_owned()
+            } else {
+                format!("{} {title}", crate::timeline::minute_text(minute))
+            };
+            let tone = tone_class(item.tone);
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"w-timeline-chip {tone}\" data-a=\"fire\" data-ev=\"pressed\" data-k=\"{}\">{}</button>",
+                escape(&item.key),
+                escape(&label)
+            );
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</div>");
 }
 
 impl WebRender for Timeline {
@@ -55,7 +115,7 @@ impl WebRender for Timeline {
 
         // All-day strip
         let all_day_items: Vec<_> = props.items.iter().filter(|i| i.all_day).collect();
-        if !all_day_items.is_empty() {
+        if props.range != TimelineMode::Month && !all_day_items.is_empty() {
             out.push_str("<div class=\"w-timeline-allday\"><span class=\"w-timeline-gutter-lbl\">All day</span><div class=\"w-timeline-allday-lane\">");
             for item in all_day_items {
                 let title = item.title.as_deref().unwrap_or("Untitled event");
@@ -73,41 +133,7 @@ impl WebRender for Timeline {
         let timed: Vec<_> = props.items.iter().filter(|i| !i.all_day).collect();
         match props.range {
             TimelineMode::Month => {
-                out.push_str("<div class=\"w-timeline-month\">");
-                for day in tilo_ui_base::format::week() {
-                    let label = tilo_ui_base::format::weekday_short(day);
-                    let _ = write!(
-                        out,
-                        "<div class=\"w-timeline-dow\">{}</div>",
-                        escape(&label)
-                    );
-                }
-                for cell in 0..35 {
-                    let day_start = props.start.0 - (props.start.0.rem_euclid(86_400))
-                        + i64::from(cell) * 86_400;
-                    let day_end = day_start + 86_400;
-                    let _ = write!(
-                        out,
-                        "<div class=\"w-timeline-cell\"><span class=\"w-timeline-daynum\">{}</span>",
-                        (cell % 31) + 1
-                    );
-                    for item in props
-                        .items
-                        .iter()
-                        .filter(|i| i.start.0 >= day_start && i.start.0 < day_end)
-                    {
-                        let title = item.title.as_deref().unwrap_or("Event");
-                        let tone = tone_class(item.tone);
-                        let _ = write!(
-                            out,
-                            "<button type=\"button\" class=\"w-timeline-chip {tone}\" data-a=\"fire\" data-ev=\"pressed\" data-k=\"{}\">{}</button>",
-                            escape(&item.key),
-                            escape(title)
-                        );
-                    }
-                    out.push_str("</div>");
-                }
-                out.push_str("</div>");
+                render_month(&props, out);
             }
             TimelineMode::Day | TimelineMode::Week => {
                 let cols = if matches!(props.range, TimelineMode::Week) {
@@ -253,5 +279,49 @@ impl WebRender for TrackTimeline {
             );
         }
         out.push_str("</div>");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_ui_base::component::Moment;
+
+    #[test]
+    fn web_month_shows_the_whole_leap_month_and_keeps_an_event_on_its_date() {
+        let at = Moment(
+            "2024-02-15T12:00:00Z"
+                .parse::<jiff::Timestamp>()
+                .unwrap()
+                .as_second(),
+        );
+        let day = crate::timeline::local_day_minute(at).0;
+        let mut html = String::new();
+        render_month(
+            &TimelineProps {
+                range: TimelineMode::Month,
+                start: at,
+                items: vec![crate::TimelineItemProps {
+                    start: at,
+                    title: Some("Review <draft>".into()),
+                    key: "meeting".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            &mut html,
+        );
+        assert!(html.contains("datetime=\"2024-02-01\""));
+        assert!(html.contains("datetime=\"2024-02-29\""));
+        assert!(!html.contains("2024-02-30"));
+        let before = html.split("Review &lt;draft&gt;").next().unwrap();
+        assert!(
+            before
+                .rsplit("<time ")
+                .next()
+                .unwrap()
+                .contains(&day.to_string())
+        );
+        assert_eq!(html.matches("data-k=\"meeting\"").count(), 1);
     }
 }

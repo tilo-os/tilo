@@ -675,7 +675,6 @@ d-3k7hkyhl = Übernommene Mail
     .w-nothing-here = Nichts hier
 
 d-m5y6nl2m = Alle Posteingänge
-    .w-add-a-mail-account-in-settings = Füge in den Einstellungen ein Mailkonto hinzu
     .w-is-inbox = is:inbox
 
 d-s7tarqlp = Unterhaltungen der Konten
@@ -774,6 +773,7 @@ d-bbuecgsi = Unterhaltung
 d-krn2y5tw = Nachrichten der Unterhaltung
 
 d-n2xgxnbw = Nachricht
+    .w-message-actions = Nachrichtenaktionen
     .w-open-contact = Kontakt öffnen
     .w-reply = Antworten
     .w-reply-all = Allen antworten
@@ -892,7 +892,6 @@ d-u5uuebo4 = Inspizieren
     .w-no-subject = Kein Betreff
     .w-unread = Ungelesen
     .w-it-stays-unread-until-its-conversation = Sie bleibt ungelesen, bis ihre Unterhaltung geöffnet wird.
-    .w-to = an { $to }
 
 d-ypxqazxd = Angekommen
     .doc = Wann zuletzt Mail im Posteingang dieser Unterhaltung ankam, während die Menschen, die sie lesen, noch nicht davon erfahren haben: der Zeitpunkt, für den die Ankündigung läuft, und nichts, wenn es keine gibt.
@@ -932,8 +931,6 @@ d-jasftdqa = Ohne Konten
     .w-recovered-mail = Übernommene Mail
     .w-drafts = Entwürfe
     .w-mail = Mail
-    .w-add-a-mail-account-in-settings = Füge in den Einstellungen ein Mailkonto hinzu
-    .w-add-an-account-in-settings = Mailkonto in den Einstellungen hinzufügen
 
 d-dbquqaba = Postausgangsliste
     .w-nothing-is-waiting-to-be-sent = Nichts wartet darauf, gesendet zu werden
@@ -1114,3 +1111,8 @@ d-ddkoe3c5 = Neues Label~present
 d-tucm6dnb = Einklappbare Nachricht
     .w-collapse-message = Nachricht einklappen
     .w-expand-message = Nachricht aufklappen
+
+d-4uut333x = Mail einrichten
+    .w-connect-your-email = E-Mail-Konto verbinden
+    .w-add-an-account-to-read-and = Füge ein Konto hinzu, um E-Mails zu lesen und zu senden. Einen Entwurf kannst du schon jetzt schreiben.
+    .w-add-an-account-in-settings = Mailkonto in den Einstellungen hinzufügen

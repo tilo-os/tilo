@@ -17,6 +17,24 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 
+thread_local! {
+    // A neighbour can push an unscaled tile sideways. Only a fully
+    // rested run gives us new pointer anchors for its children.
+    static RUN_GROWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Scope the dock's layout pass, restoring the enclosing dock even on unwind.
+pub(crate) fn layout_run(growing: bool, layout: impl FnOnce()) {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RUN_GROWING.set(self.0);
+        }
+    }
+    let _restore = Restore(RUN_GROWING.replace(growing));
+    layout();
+}
+
 /// How far past an item's own box the pointer may stand and still grow it: the gap to the next
 /// item, so a pointer in the gap grows both, and no further, so an edge's reveal grows none.
 const REACH: f64 = 6.0;
@@ -176,7 +194,7 @@ impl Magnify {
         let timing = ControlChange::magnify(self.motion);
         self.extra.set(self.target(), timing, now);
         let scale = self.extra.get(now);
-        if (scale - self.applied).abs() > 1e-4 {
+        if (scale - self.applied).abs() > 1e-4 || (scale == 0.0 && self.applied > 0.0) {
             self.applied = scale;
             self.child.set_visual_scale(self.scale * (1.0 + scale));
             self.dirty = true;
@@ -209,7 +227,8 @@ impl Described for Magnify {
 
     fn set_props(&mut self, props: MagnifyProps) -> bool {
         let scale = props.scale.unwrap_or(1.0).clamp(0.75, 2.5);
-        if (self.scale - scale).abs() > 1e-4 || self.tile != props.tile {
+        let axis = props.axis.unwrap_or_default();
+        if (self.scale - scale).abs() > 1e-4 || self.tile != props.tile || axis != self.axis {
             self.scale = scale;
             self.tile = props.tile;
             self.rest = Rect::ZERO;
@@ -218,7 +237,7 @@ impl Described for Magnify {
             tilo_ui_base::widget::note_layout_moved();
         }
         self.zoom = props.zoom.clamp(0.0, 3.0);
-        self.axis = props.axis.unwrap_or_default();
+        self.axis = axis;
         true
     }
 
@@ -284,9 +303,8 @@ impl Widget for Magnify {
         self.motion = theme.motion();
         let now = frame_now();
         self.follow(now);
-        let scale = 1.0 + self.extra.get(now);
-        self.applied = self.extra.get(now);
-        self.child.set_visual_scale(self.scale * scale);
+        self.child
+            .set_visual_scale(self.scale * (1.0 + self.applied));
         self.child.build_layout(taffy, theme, node_map)
     }
 
@@ -299,7 +317,7 @@ impl Widget for Magnify {
         }
         // Laid at its own size, this is where the item rests: every pointer is measured from
         // here, so the item's growth never moves the place it is measured against.
-        if self.applied <= 1e-4 {
+        if self.applied <= 1e-4 && (!RUN_GROWING.get() || self.rest.is_zero_area()) {
             self.rest = rect;
         }
     }
@@ -404,7 +422,7 @@ impl Widget for Magnify {
     }
 
     fn magnification(&self) -> f64 {
-        1.0 + self.extra.get(frame_now())
+        1.0 + self.applied
     }
 
     fn needs_animation_frame(&self) -> bool {

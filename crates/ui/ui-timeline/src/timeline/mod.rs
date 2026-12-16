@@ -544,14 +544,18 @@ pub fn hour_label(hour: u32) -> String {
         .unwrap_or_default()
 }
 
-/// The 42 days a month grid shows, starting on the first day of the week the person's calendar uses.
+/// The complete weeks intersecting the month, aligned to the person's first weekday.
 #[must_use]
 pub fn month_grid(anchor: Date) -> Vec<Date> {
     let first = anchor.first_of_month();
     let first_weekday = tilo_ui_base::format::first_weekday();
     let into_week = i64::from(first.weekday().since(first_weekday));
     let start = first - jiff::Span::new().days(into_week);
-    (0..42).map(|i| start + jiff::Span::new().days(i)).collect()
+    let occupied = into_week + i64::from(first.days_in_month());
+    let weeks = (occupied + 6) / 7;
+    (0..weeks * 7)
+        .map(|i| start + jiff::Span::new().days(i))
+        .collect()
 }
 
 /// How many rows the all-day lane needs for these items: one for each week's worth of days that

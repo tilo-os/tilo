@@ -1067,6 +1067,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-row-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .w-row-title { font-size: 13.5px; font-weight: 500; color: var(--tilo-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-row-prefix { font-size: 12px; color: var(--tilo-text-dim); }
+.w-row-subtitle { font-size: 13px; color: var(--tilo-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-row-sub, .w-row-note { font-size: 12px; color: var(--tilo-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-row-val, .w-row-meta { font-size: 12px; color: var(--tilo-text-dim); white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
 .w-row-trail { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
@@ -1609,15 +1610,27 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   position: absolute; left: 0; right: 0; height: 2px; background: var(--tilo-danger); pointer-events: none;
 }
 .w-timeline-month {
-  display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px;
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px;
   background: var(--tilo-border); border: 1px solid var(--tilo-border); border-radius: var(--tilo-radius, 10px); overflow: hidden;
 }
 .w-timeline-dow { background: var(--tilo-raised); padding: 6px; font-size: 11px; font-weight: 600; color: var(--tilo-text-dim); text-align: center; }
 .w-timeline-cell { background: var(--tilo-ground); min-height: 76px; padding: 4px; display: flex; flex-direction: column; gap: 3px; }
-.w-timeline-daynum { font-size: 11px; color: var(--tilo-text-dim); }
+.w-timeline-cell.selected { background: var(--tilo-selected); }
+.w-timeline-cell.outside .w-timeline-daynum { color: var(--tilo-text-dim); }
+.w-timeline-daynum { display: grid; place-items: center; align-self: start; font-size: 12px; width: 22px; height: 22px; font-variant-numeric: tabular-nums; }
+.w-timeline-daynum[aria-current] { background: var(--tilo-accent); color: var(--tilo-on-accent); border-radius: 50%; font-weight: 600; }
+.w-timeline-cell .w-timeline-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-timeline-chip.tone-success { --event-color: var(--tilo-success); }
+.w-timeline-chip.tone-warning { --event-color: var(--tilo-warning); }
+.w-timeline-chip.tone-danger { --event-color: var(--tilo-danger); }
+.w-timeline-chip.tone-info { --event-color: var(--tilo-info); }
+.w-timeline-chip.tone-neutral { --event-color: var(--tilo-text-dim); }
+.w-timeline-chip:hover { --event-tint: 24%; }
 .w-timeline-chip {
   padding: 2px 6px; border-radius: 4px; border: none; font-size: 11px; text-align: left;
-  background: var(--tilo-selected); color: var(--tilo-text); cursor: pointer;
+  border-inline-start: 3px solid var(--event-color, var(--tilo-accent));
+  background: color-mix(in srgb, var(--event-color, var(--tilo-accent)) var(--event-tint, 13%), var(--tilo-ground));
+  color: var(--tilo-text); cursor: pointer;
 }
 
 .w-track-timeline { display: flex; flex-direction: column; border: 1px solid var(--tilo-border); border-radius: var(--tilo-radius, 10px); background: var(--tilo-ground); overflow: hidden; }

@@ -24,6 +24,7 @@ use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
 
 use super::Ghost;
+use super::MonthTarget;
 use super::face::{MonthFace, TimelineFace};
 use super::{
     MINUTES_PER_DAY, Split, TimelineGeom, TimelineItem, TimelineMode, TimelineTokens, block_rect,
@@ -64,6 +65,10 @@ pub struct Timeline {
     slide_pending: Option<f64>,
     /// The events last painted, so a view's own interests and a test can read them.
     last_painted: usize,
+    // The rectangles the person saw, including spanning and overflow rows.
+    month_hits: Vec<(Rect, MonthTarget)>,
+    pressed_month: Option<MonthTarget>,
+    painted_offset: f64,
     /// The y the now line was last drawn at, so a wake repaints only when it crosses a pixel row.
     now_y: Option<f64>,
     color_theme: Option<String>,
@@ -155,6 +160,9 @@ impl Timeline {
             slide: MotionValue::new(0.0),
             slide_pending: None,
             last_painted: 0,
+            month_hits: Vec::new(),
+            pressed_month: None,
+            painted_offset: 0.0,
             now_y: None,
             color_theme: None,
             scroll: Scrollable::new_vertical().always_visible(),
@@ -172,6 +180,8 @@ impl Timeline {
     ) {
         let days = period_days(mode, anchor);
         if mode != self.mode || self.days != days {
+            self.pressed_month = None;
+            self.month_hits.clear();
             self.slide_pending = Some(if forward { 1.0 } else { -1.0 });
         }
         self.mode = mode;
@@ -200,7 +210,10 @@ impl Timeline {
 
     fn start_slide(&mut self, theme: &Theme) {
         if let Some(sign) = self.slide_pending.take() {
-            self.slide.snap(sign);
+            // Keep the calendar in view throughout navigation. A full-width
+            // translation exposed an empty viewport on the first frame.
+            self.slide
+                .snap(if theme.motion().reduced() { 0.0 } else { sign });
             let timing = tilo_ui_base::motion::CROSS_FADE.timing(
                 Direction::Enter,
                 theme.motion(),
@@ -352,7 +365,10 @@ impl Timeline {
 
     fn item_at(&self, point: Point) -> Option<(usize, Rect)> {
         if self.mode == TimelineMode::Month {
-            return None;
+            let (rect, MonthTarget::OpenEvent(key)) = self.month_hit(point)? else {
+                return None;
+            };
+            return Some((self.items.iter().position(|item| item.id == *key)?, *rect));
         }
         let geom = self.geom();
         if point.x < self.rect.x0 + geom.gutter || point.x > self.rect.x1 {
@@ -377,19 +393,38 @@ impl Timeline {
         rect.height() >= 3.0 * grip && point.y >= rect.y1 - grip && point.y <= rect.y1
     }
 
-    fn month_day_at(&self, point: Point) -> Option<Date> {
+    fn month_hit(&self, mut point: Point) -> Option<&(Rect, MonthTarget)> {
         if !self.rect.contains(point) {
             return None;
         }
-        let (head, cell_w, cell_h) = self.month_metrics();
-        let grid_top = self.rect.y0 + head;
-        if cell_w <= 0.0 || cell_h <= 0.0 || point.y < grid_top {
-            return None;
+        point.x -= self.painted_offset;
+        self.month_hits
+            .iter()
+            .rev()
+            .find(|(rect, _)| rect.contains(point))
+    }
+
+    fn release_month(&mut self) -> bool {
+        let Some(target) = self.pressed_month.take() else {
+            return false;
+        };
+        if self
+            .month_hit(self.pointer)
+            .is_some_and(|(_, hit)| *hit == target)
+        {
+            match target {
+                MonthTarget::OpenEvent(key) => {
+                    if let Some(index) = self.items.iter().position(|item| item.id == key) {
+                        self.focus = Some(index);
+                        self.fire_item(index, "press");
+                    }
+                }
+                MonthTarget::PickDate(day) | MonthTarget::OpenDay(day) => {
+                    self.open_day.fire(Some(Value::Text(day.to_string())));
+                }
+            }
         }
-        let col = ((point.x - self.rect.x0) / cell_w).floor().clamp(0.0, 6.0);
-        let row = ((point.y - grid_top) / cell_h).floor().clamp(0.0, 5.0);
-        let index = (row * 7.0 + col) as usize;
-        self.days.get(index).copied()
+        true
     }
 
     fn day_at(&self, point: Point) -> Option<Date> {
@@ -668,7 +703,7 @@ impl Timeline {
     fn month_height(&self, tokens: &TimelineTokens, width: f64) -> f64 {
         let row = (width.max(320.0) / 7.0 * 0.75).max(64.0);
         let head = (tokens.weekday_h + 2.0 * tokens.s2).ceil();
-        head + 6.0 * row
+        head + (self.days.len() / 7) as f64 * row
     }
 
     /// How the month grid divides its box: the weekday head's height and a cell's size.
@@ -678,7 +713,7 @@ impl Timeline {
         (
             head,
             self.rect.width() / 7.0,
-            (self.rect.height() - head) / 6.0,
+            (self.rect.height() - head) / (self.days.len() / 7) as f64,
         )
     }
 
@@ -899,7 +934,13 @@ impl Widget for Timeline {
             },
             min_size: Size {
                 width: length(0.0_f32),
-                height: auto(),
+                // Keep a short month flush with the viewport while longer
+                // months retain their natural height in the outer scroller.
+                height: if self.mode == TimelineMode::Month {
+                    percent(1.0_f32)
+                } else {
+                    auto()
+                },
             },
             flex_shrink: 0.0,
             ..Default::default()
@@ -980,7 +1021,8 @@ impl Widget for Timeline {
         tokens.zoom = self.zoom;
         self.tokens = Some(tokens.clone());
         let now = tilo_ui_base::motion::frame_now();
-        let slide = self.slide.get(now) * self.rect.width();
+        let slide = self.slide.get(now) * (self.rect.width() * 0.05).min(2.0 * tokens.s2);
+        self.painted_offset = slide;
         let mut ctx = PaintCtx::new(scene, transform, text_renderer, theme);
         let moved = transform * Affine::translate((slide, 0.0));
         let mut ctx = ctx.with_transform(moved);
@@ -1000,6 +1042,7 @@ impl Widget for Timeline {
                     untitled: "",
                 };
                 let report = face.paint(&mut ctx, self.rect, None);
+                self.month_hits = report.hits;
                 self.last_painted = report.painted;
             }
             TimelineMode::Day | TimelineMode::Week => {
@@ -1070,7 +1113,12 @@ impl Widget for Timeline {
                 button: MouseButton::Left,
                 ..
             } => {
-                if self.begin(self.pointer) {
+                if self.mode == TimelineMode::Month {
+                    self.pressed_month = self.month_hit(self.pointer).map(|(_, hit)| hit.clone());
+                    if self.pressed_month.is_some() {
+                        *ctx.handled = true;
+                    }
+                } else if self.begin(self.pointer) {
                     *ctx.handled = true;
                 }
             }
@@ -1080,14 +1128,16 @@ impl Widget for Timeline {
                 ..
             } => {
                 if self.mode == TimelineMode::Month {
-                    if let Some(day) = self.month_day_at(self.pointer) {
-                        self.open_day.fire(Some(Value::Text(day.to_string())));
+                    if self.release_month() {
                         *ctx.handled = true;
                     }
                 } else if self.drag.is_some() {
                     self.finish(self.pointer);
                     *ctx.handled = true;
                 }
+            }
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.pressed_month = None;
             }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed && self.focus.is_some() =>
@@ -1109,6 +1159,7 @@ impl Widget for Timeline {
                     }
                     Key::Named(NamedKey::Escape) => {
                         self.drag = None;
+                        self.pressed_month = None;
                         self.dirty = true;
                         *ctx.handled = true;
                     }
@@ -1178,7 +1229,9 @@ impl Widget for Timeline {
 
     fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
         if self.mode == TimelineMode::Month {
-            return Some(winit::window::CursorIcon::Default);
+            return self
+                .month_hit(point)
+                .map(|_| winit::window::CursorIcon::Pointer);
         }
         if let Some((_, rect)) = self.item_at(point) {
             if self.on_resize_grip(rect, point) {
@@ -1215,6 +1268,12 @@ impl Widget for Timeline {
         } else {
             self.item_splits()
         };
+        let mut painted = HashMap::new();
+        for (rect, target) in &self.month_hits {
+            if let MonthTarget::OpenEvent(key) = target {
+                painted.entry(key.as_str()).or_insert(*rect);
+            }
+        }
         let mut days = Vec::new();
         for (col, day) in self.days.iter().enumerate() {
             let Some(on_day) = on_day.get(col) else {
@@ -1226,9 +1285,15 @@ impl Widget for Timeline {
                 };
                 let mut items = Vec::new();
                 let mut on_cell: Vec<(usize, &TimelineItem)> = on_day.clone();
-                on_cell.sort_by_key(|(_, item)| item.start_min);
+                on_cell.sort_by_key(|(_, item)| (!item.all_day, item.start_min, &item.id));
                 for (slot, (at, _)) in on_cell.into_iter().enumerate() {
-                    let rect = self.month_chip_rect(cell, slot);
+                    let rect = if self.month_hits.is_empty() {
+                        self.month_chip_rect(cell, slot)
+                    } else if let Some(rect) = painted.get(self.items[at].id.as_str()) {
+                        *rect + vello::kurbo::Vec2::new(self.painted_offset, 0.0)
+                    } else {
+                        continue;
+                    };
                     // A cell shows the chips it has room for; the rest are its "more" row.
                     if rect.y0 >= cell.y1 {
                         continue;

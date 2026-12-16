@@ -310,3 +310,48 @@ fn a_hour_label_the_scroll_carried_up_reads_under_the_header() {
         "a line whose label is gone above the body says nothing"
     );
 }
+
+#[test]
+fn month_opens_the_painted_appointment_and_cancels_a_cross_cell_press() {
+    let day = Date::new(2026, 6, 30).unwrap();
+    let queue = tilo_ui_base::Intents::<Fired>::default();
+    let mut timeline = Timeline::new(
+        TimelineMode::Month,
+        day,
+        vec![
+            item(0, day, 14 * 60, 15 * 60),
+            item(1, day, 9 * 60, 10 * 60),
+        ],
+    );
+    timeline.set_events_for_test(grid_events(&queue));
+    timeline.set_item_events_for_test(vec![item_events(&queue), item_events(&queue)]);
+    let theme = Theme::light();
+    timeline.layout_for(Rect::new(0.0, 0.0, 980.0, 760.0), &theme);
+    let mut scene = vello::Scene::new();
+    let mut text = TextRenderer::new();
+    timeline.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+        &mut scene,
+        Affine::IDENTITY,
+        &mut text,
+        &theme,
+        tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+    ));
+    let morning = item_bounds(&timeline, "Event 1").to_rect().center();
+    let afternoon = item_bounds(&timeline, "Event 0").to_rect().center();
+    assert!(morning.y < afternoon.y);
+    gesture(&mut timeline, morning, afternoon);
+    assert!(
+        queue.take().is_empty(),
+        "releasing on a different event cancels"
+    );
+    press(&mut timeline, morning);
+    let fired = queue.take();
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].event, "pressed");
+    assert_eq!(fired[0].value, Some(Value::Resource("resource-1".into())));
+    press(&mut timeline, Point::new(morning.x, morning.y - 24.0));
+    let fired = queue.take();
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].event, "open_day");
+    assert_eq!(fired[0].value, Some(Value::Text(day.to_string())));
+}
