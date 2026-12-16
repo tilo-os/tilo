@@ -7494,6 +7494,25 @@ dispatch_inputs = { tracks = "devices desktop splash" }
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# Iterate on the same guest journeys without rebuilding a commit-stamped disk
+# and local model catalog. Only the full check above qualifies a disk for publication.
+[[check]]
+name = "os-acceptance-lean-{arch}"
+# The desktop track installs an app from Flathub.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/os-acceptance.sh {arch} /target/os/{arch}/image /target/publish/os-dev-disk/{arch} /target/publish/os-acceptance-lean/{arch}"
+needs = ["os-image-{arch}", "os-dev-disk-lean-{arch}", "tilo-vm-binary-{arch}", "signing-tools"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm" }
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+isolation = "nested"
+outputs = ["/target/publish/os-acceptance-lean/{arch}/**"]
+timeout_secs = 10800
+default = false
+dispatch_inputs = { tracks = "devices desktop" }
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 # os-acceptance-{arch}'s desktop track alone, every four hours.
 [[check]]
 name = "os-acceptance-desktop-{arch}"

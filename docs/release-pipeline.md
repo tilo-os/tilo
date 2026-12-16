@@ -415,6 +415,14 @@ alone.
 
 ## Dev VM disks
 
+For first use and joining a second device, run
+`t test os-acceptance-lean-aarch64 --input tracks=devices`. Use
+`tracks=desktop` for the installed session, or omit the input to run both.
+The same checks run on x86 with `os-acceptance-lean-x86_64`. Each run
+boots fresh overlays. The underlying disk can be reused across commits
+when its inputs are unchanged. It keeps the base image's model catalog.
+Only `os-acceptance-{arch}` checks the commit-stamped disk for publication.
+
 Run `t test os-dev-baseline-aarch64 os-dev-baseline-x86_64` to check which
 published disks the update tests will boot. Each lookup checks the latest
 main packages for a matching architecture and a qcow2 download. It runs
