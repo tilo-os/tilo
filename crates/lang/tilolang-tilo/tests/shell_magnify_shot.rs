@@ -375,12 +375,29 @@ fn the_same_pointer_position_gives_the_same_dock_from_either_direction() {
     assert_eq!(dock(&shell), resting);
 }
 
+// Check the actual controls. A run can fit the lane while squeezing
+// the wrappers narrower than the buttons painted inside them.
+fn check_dock_spacing(shell: &mut StagedWindow, count: usize) {
+    let dock: Vec<_> = tiles(&shell.harness.targets(), true)
+        .into_iter()
+        .filter(|rect| rect.center().y > 715.)
+        .collect();
+    assert!(dock.len() >= count, "missing a dock item: {dock:?}");
+    assert!(
+        dock.windows(2).all(|pair| pair[0].x1 <= pair[1].x0 + 0.5),
+        "dock hit targets overlap: {dock:?}"
+    );
+}
+
 #[test]
 fn a_minimized_window_returns_from_its_own_dock_item() {
+    let previews = tilo_ui_window_widgets::Previews::new();
+    let _preview_host = tilo_ui_window_widgets::window_preview::install(previews.clone());
     let mut theme = tilo_ui_base::Theme::light();
     theme.reduce_motion = false;
     let mut shell = StagedWindow::staged("the macos preset", (1280, 800), theme);
     settle(&mut shell);
+    check_dock_spacing(&mut shell, 6);
     let windows = |shell: &StagedWindow| {
         shell
             .accessible()
@@ -429,7 +446,48 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
             (name.starts_with("Restore ") && rect.y0 > 650.).then_some(name)
         })
         .expect("the minimized place has a restore button on the dock");
+    let out = captures();
+    std::fs::create_dir_all(&out).expect("the captures' directory");
+    check_dock_spacing(&mut shell, 7);
+    let well = previews
+        .picture("p-0")
+        .expect("the dock asks for the Notes picture");
+    assert!(previews.follows_tile("p-0"));
+    let target = shell
+        .accessible()
+        .into_iter()
+        .find_map(|node| {
+            (node.name.as_ref() == Some(&item))
+                .then_some(node.bounds)
+                .flatten()
+        })
+        .unwrap();
+    let target = Rect::new(target.x0, target.y0, target.x1, target.y1);
+    assert_eq!(target.intersect(well), well);
+    shell
+        .harness
+        .render_png(&out.join("dock-minimized-light.png"));
+    shell.harness.hover_at(target.center().x, target.center().y);
+    settle(&mut shell);
+    check_dock_spacing(&mut shell, 7);
+    let grown = previews.picture("p-0").expect("a magnified picture");
+    assert!(grown.width() > well.width(), "{well:?} -> {grown:?}");
+    shell
+        .harness
+        .render_png(&out.join("dock-minimized-hover-light.png"));
+    // The switcher's larger preview can temporarily take over this
+    // same window without losing the current position of the dock.
+    let switcher = Rect::new(250., 300., 570., 500.);
+    previews.place("p-0", switcher);
+    assert!(!previews.follows_tile("p-0"));
+    assert_eq!(previews.pictures()["p-0"], switcher);
+    previews.remove("p-0");
+    assert_eq!(previews.picture("p-0"), Some(grown));
     shell.press(&item);
+    assert!(
+        previews.picture("p-0").is_none(),
+        "restoring removes the miniature"
+    );
     assert_eq!(windows(&shell), before);
     assert!(
         !shell

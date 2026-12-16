@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use crate::ChromeEdge;
+use crate::window_preview::DockPicture;
 
 use taffy::{NodeId, TaffyTree};
 use vello::kurbo::{Point, Rect};
@@ -80,6 +81,10 @@ pub struct MagnifyProps {
     pub tile: Option<String>,
     /// Link a window flight to the measured centre of this item.
     pub destination: Option<String>,
+    /// A minimized window's live picture, when the session offers one.
+    /// The compositor decides whether this window can still be shown.
+    #[component(data)]
+    pub preview: Option<String>,
     /// The direction the run lies in: `horizontal` for a dock along the foot, `vertical` for one
     /// up an edge.
     pub axis: Option<MagnifyAxis>,
@@ -93,6 +98,7 @@ pub struct Magnify {
     scale: f64,
     tile: Option<String>,
     destination: Option<tilo_ui_base::motion::Destination>,
+    preview: Option<Box<DockPicture>>,
     axis: MagnifyAxis,
     edge: ChromeEdge,
     child: Element,
@@ -128,6 +134,7 @@ impl Magnify {
             scale: 1.0,
             tile: None,
             destination: None,
+            preview: None,
             child,
             extra: MotionValue::new(0.0),
             release: tilo_ui_base::motion::Attention::default(),
@@ -227,6 +234,7 @@ impl Described for Magnify {
             scale,
             tile,
             destination,
+            preview,
         } = props;
         let child = body.unwrap_or_else(|| {
             Box::new(Spacer::token(tilo_ui_base::tokens::SpacingStep::S0)) as Element
@@ -235,6 +243,7 @@ impl Described for Magnify {
         magnify.axis = axis.unwrap_or_default();
         magnify.scale = scale.unwrap_or(1.0).clamp(0.75, 2.5);
         magnify.tile = tile;
+        magnify.preview = preview.map(|key| Box::new(DockPicture::new(key)));
         magnify.destination = destination.map(tilo_ui_base::motion::Destination::new);
         magnify
     }
@@ -247,6 +256,11 @@ impl Described for Magnify {
             != props.destination.as_deref()
         {
             return false;
+        }
+        if self.preview.as_ref().map(|p| p.key()) != props.preview.as_deref() {
+            self.preview = props.preview.map(|key| Box::new(DockPicture::new(key)));
+            self.dirty = true;
+            tilo_ui_base::widget::note_layout_moved();
         }
         let scale = props.scale.unwrap_or(1.0).clamp(0.75, 2.5);
         let axis = props.axis.unwrap_or_default();
@@ -341,6 +355,16 @@ impl Widget for Magnify {
         let (growing, edge) = RUN.get();
         let scroll = tilo_ui_base::widget::layout::scroll_translation();
         self.clip = tilo_ui_base::widget::layout_clip();
+        if let Some(picture) = &mut self.preview {
+            let well = Miniature::new(rect).well;
+            // A live picture is composited above the shell. Never let it
+            // escape the scrolling lane and cover a clock or another control.
+            let visible = self.destination.is_some()
+                && self.tile.is_some()
+                && well.area() > 0.0
+                && self.clip.is_none_or(|clip| clip.intersect(well) == well);
+            picture.place(visible.then_some(well));
+        }
         if !self.rest.is_zero_area() {
             self.rest = self.rest + (scroll - self.scroll);
         }
@@ -381,6 +405,30 @@ impl Widget for Magnify {
             self.release.scale(now) - 1.0
         };
         self.painted_compression = self.compression.get(now) - pulse;
+        if let Some(identity) = &self.tile
+            && self.destination.is_some()
+        {
+            let mini = Miniature::new(self.rect);
+            mini.paint(scene, transform, theme);
+            // The full button still handles input. Only its badge compresses,
+            // leaving the compositor picture registered to the window frame.
+            let badge = transform
+                * vello::kurbo::Affine::translate(mini.badge - self.rect.center())
+                * vello::kurbo::Affine::scale_about(
+                    0.48 * (1.0 - self.painted_compression),
+                    self.rect.center(),
+                );
+            tilo_ui_base::icons::tile::background(
+                scene,
+                badge,
+                self.rect,
+                theme,
+                identity,
+                self.applied,
+            );
+            self.child.draw_child(scene, badge, text, theme, &env);
+            return;
+        }
         let transform = transform
             * vello::kurbo::Affine::scale_about(1.0 - self.painted_compression, self.rect.center());
         let mut ink = transform;
@@ -505,5 +553,90 @@ impl Widget for Magnify {
 
     fn name(&self) -> &'static str {
         "Magnify"
+    }
+}
+
+/// Paint and compositor placement share one 16:10 picture area. The badge
+/// is below it so the compositor can never obscure the app identity.
+struct Miniature {
+    well: Rect,
+    badge: Point,
+    side: f64,
+}
+
+impl Miniature {
+    fn new(rect: Rect) -> Self {
+        let side = rect.width().min(rect.height()).max(0.0);
+        let center = rect.center();
+        Self {
+            well: Rect::from_center_size(center + (0., -0.126 * side), (side * 0.72, side * 0.45)),
+            badge: center + (0.23 * side, 0.30 * side),
+            side,
+        }
+    }
+
+    fn paint(&self, scene: &mut vello::Scene, transform: vello::kurbo::Affine, theme: &Theme) {
+        use vello::kurbo::{Circle, RoundedRect, Stroke};
+        use vello::peniko::Fill;
+        let colors = &theme.tokens.colors;
+        let unit = self.side / 100.;
+        if unit <= 0.0 {
+            return;
+        }
+        let frame = self.well.inflate(5. * unit, 12. * unit);
+        let radius = unit * 10.;
+        let body = RoundedRect::from_rect(frame, radius);
+        if !theme.colors_are_forced() && !colors.palette.high_contrast {
+            tilo_ui_base::surface::shadow(
+                scene,
+                transform,
+                frame,
+                radius,
+                &theme.tokens.elevation.contact,
+            );
+        }
+        scene.fill(
+            Fill::NonZero,
+            transform,
+            colors.surfaces.raised,
+            None,
+            &body,
+        );
+        scene.stroke(
+            &Stroke::new(1.),
+            transform,
+            colors.border_standard,
+            None,
+            &body,
+        );
+        let fill = colors.surfaces.content;
+        scene.fill(Fill::NonZero, transform, fill, None, &self.well);
+        for index in 0..3 {
+            let x = self.well.x0 + (6. + 7. * f64::from(index)) * unit;
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colors.text_dim,
+                None,
+                &Circle::new((x, self.well.y0 - 6. * unit), unit * 2.),
+            );
+        }
+        // Quiet fallback when the window has no shareable picture.
+        for (index, length) in (0..3).zip([0.61, 0.82, 0.43]) {
+            let y = self.well.y0 + (9. + 11. * f64::from(index)) * unit;
+            let line = Rect::new(
+                self.well.x0 + 6. * unit,
+                y,
+                self.well.x0 + length * self.well.width(),
+                y + 5. * unit,
+            );
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colors.border_standard,
+                None,
+                &RoundedRect::from_rect(line, 2.5 * unit),
+            );
+        }
     }
 }

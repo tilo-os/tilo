@@ -516,6 +516,19 @@ impl super::ShellPart {
             if rest.width() <= 0.0 || rest.height() <= 0.0 {
                 continue;
             }
+            if previews.follows_tile(&key) {
+                // WindowFrame owns the departure. The dock is already moving
+                // each frame and the compositor must follow its exact bounds.
+                flights.remove(&key);
+                out.push(Posed {
+                    key,
+                    source,
+                    rect: (rest.x0, rest.y0, rest.width(), rest.height()),
+                    opacity: 1.0,
+                    clip: Some(display),
+                });
+                continue;
+            }
             let flight = flights.entry(key.clone()).or_insert_with(|| {
                 // It comes from where its window stands on the display, in the compositor's own
                 // coordinates, as the place it rests at is too. A window with no place on screen

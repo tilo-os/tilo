@@ -11733,6 +11733,14 @@
           }
         },
         {
+          "name": "preview",
+          "doc": "A minimized window's live picture, when the session offers one. The compositor decides whether this window can still be shown.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
+        },
+        {
           "name": "axis",
           "doc": "The direction the run lies in: `horizontal` for a dock along the foot, `vertical` for one up an edge.",
           "type": {

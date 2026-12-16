@@ -45,6 +45,9 @@ const WINDOW_SHAPE: f32 = 16.0 / 10.0;
 #[derive(Clone, Default)]
 pub struct Previews {
     rects: Wells,
+    // A switcher or overview may show the same window as a dock. Give
+    // that foreground preview priority until it leaves the screen.
+    dock: Wells,
 }
 
 impl Previews {
@@ -58,26 +61,41 @@ impl Previews {
     /// the last layout that placed it.
     #[must_use]
     pub fn picture(&self, window: &str) -> Option<Rect> {
-        self.rects.well(window)
+        self.rects.well(window).or_else(|| self.dock.well(window))
     }
 
     /// Every preview on screen, by window, as of the last layout.
     #[must_use]
     pub fn pictures(&self) -> BTreeMap<String, Rect> {
-        self.rects.wells()
+        let mut pictures = self.rects.wells();
+        if !self.dock.is_empty() {
+            for (key, rect) in self.dock.wells() {
+                pictures.entry(key).or_insert(rect);
+            }
+        }
+        pictures
+    }
+
+    /// Its host already moves the picture with the pointer. Starting a second
+    /// flight would draw a duplicate window and trail behind the moving icon.
+    #[must_use]
+    pub fn follows_tile(&self, window: &str) -> bool {
+        !self.dock.is_empty()
+            && self.rects.well(window).is_none()
+            && self.dock.well(window).is_some()
     }
 
     /// Whether any preview stands on a tree at all: empty after a layout that placed none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.rects.is_empty()
+        self.rects.is_empty() && self.dock.is_empty()
     }
 
     /// Moves with every layout that placed a preview, so a reader knows whether its last
     /// answer still stands.
     #[must_use]
     pub fn generation(&self) -> u64 {
-        self.rects.generation()
+        self.rects.generation().wrapping_add(self.dock.generation())
     }
 
     /// Record `rect` as the preview of window `window`.
@@ -93,6 +111,7 @@ impl Previews {
     /// Forget every preview: a layout that placed none leaves none on screen.
     pub fn clear(&self) {
         self.rects.clear();
+        self.dock.clear();
     }
 }
 
@@ -139,6 +158,53 @@ fn forget(window: &str) {
             previews.remove(window);
         }
     });
+}
+
+/// A compositor preview can be removed outside the layout pass (restore,
+/// loss of permission, or the dock being hidden). Keep its reporting handle.
+pub(super) struct DockPicture {
+    key: String,
+    reported: Option<Wells>,
+}
+
+impl DockPicture {
+    pub(super) fn new(key: String) -> Self {
+        Self {
+            key,
+            reported: None,
+        }
+    }
+
+    pub(super) fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub(super) fn place(&mut self, rect: Option<Rect>) {
+        let Some(rect) = rect else {
+            self.hide();
+            return;
+        };
+        CURRENT.with_borrow(|current| {
+            if let Some(previews) = current {
+                previews.dock.place(&self.key, rect);
+                self.reported = Some(previews.dock.clone());
+            } else {
+                self.hide();
+            }
+        });
+    }
+
+    fn hide(&mut self) {
+        if let Some(host) = self.reported.take() {
+            host.remove(&self.key);
+        }
+    }
+}
+
+impl Drop for DockPicture {
+    fn drop(&mut self) {
+        self.hide();
+    }
 }
 
 /// A window's live picture, at the rectangle the preview stands at: the compositor draws the

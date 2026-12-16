@@ -2390,6 +2390,29 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     transition-duration: var(--tilo-fade);
   }
 }
+/* Restore targets follow the same wave as the other tiles. Keep a full
+   button over the miniature and badge it with the application's own art. */
+.w-magnify.tiled[data-landing] { background: none; }
+.w-magnify.tiled[data-landing]::after {
+  content: ""; position: absolute; pointer-events: none; z-index: -2;
+  inset: 5% 9% 26%; border-radius: 18% / 21%;
+  background:
+    radial-gradient(circle at 13% 9%, currentColor 1px, transparent 1.2px),
+    radial-gradient(circle at 22% 9%, currentColor 1px, transparent 1.2px),
+    radial-gradient(circle at 31% 9%, currentColor 1px, transparent 1.2px),
+    linear-gradient(var(--tilo-border) 0 0) 24% 32% / 49% 7% no-repeat,
+    linear-gradient(var(--tilo-border) 0 0) 35% 53% / 65% 7% no-repeat,
+    linear-gradient(var(--tilo-border) 0 0) 19% 74% / 35% 7% no-repeat,
+    var(--tilo-raised);
+  border: 1px solid var(--tilo-border); box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
+}
+.w-magnify.tiled[data-landing]::before {
+  inset: 60% 8% 2% 54%;
+}
+.w-magnify.tiled[data-landing] > .w-btn.tile > :is(.tile-mark,.tilo-glyph) {
+  position: absolute; width: 35%; height: 35%; left: 61%; top: 70%;
+}
+.w-magnify.tiled[data-landing] > .w-btn.tile { overflow: visible; }
 /* Keep the running indicator with its icon. Neither moves the rest box
    that the pointer wave measures. */
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer:has(> .w-magnify) {

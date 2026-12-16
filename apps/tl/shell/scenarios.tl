@@ -373,6 +373,38 @@ fn desktop_windows() -> device.Windows {
     )
 }
 
+/// The same places the two desktop presets lay out, in the session's window order.
+fn writing_windows() -> device.Windows {
+    device.Windows(
+        all: [
+            device.Window(
+                key: "p-0",
+                title: "Q3 plan",
+                origin_app: "Notes",
+                app_key: "so.tilo.notes",
+                icon: "notebook",
+                strip: "Writing",
+                workspace: "Main",
+                recency: 1,
+                focused: true,
+                preview: "live",
+            ),
+            device.Window(
+                key: "tasks",
+                title: "Tasks",
+                origin_app: "Tasks",
+                app_key: "so.tilo.tasks",
+                icon: "list-checks",
+                strip: "Tasks",
+                workspace: "Main",
+                recency: 2,
+                focused: false,
+                preview: "live",
+            ),
+        ],
+    )
+}
+
 /// The people here, as the roster stages them, with someone just arrived: the bar says so beside
 /// the faces for a moment.
 fn people_here() -> device.People {
