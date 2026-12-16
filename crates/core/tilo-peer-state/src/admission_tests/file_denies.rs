@@ -8,6 +8,8 @@ use automerge::{ObjType, ScalarValue};
 use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
 use tilo_actions::{ActionContext, ActionInvoker, ActionKey, Described, Did, VerbCall};
 
+mod whole_records;
+
 const WORKSPACE: &str = crate::fixture::WORKSPACE;
 /// The app whose records the workspace's folder is.
 const FILES: &str = tilo_app_id::apps::FILE_EXPLORER;
@@ -52,9 +54,15 @@ fn chunk_bytes(owner: &DeviceCert) -> Vec<u8> {
     doc.save()
 }
 
-/// The owner's peer holding the tree's chunk, a member let into the folder and kept from
-/// `secret.md` alone: the member's device key and certificate.
-fn kept_from_secret() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
+/// The owner's peer holding the tree's chunk and a member let into the folder: the owner's
+/// device, and the member's device key and certificate.
+fn member_of_the_folder() -> (
+    StatePeer,
+    (SigningKey, DeviceCert),
+    SigningKey,
+    DeviceCert,
+    SystemTime,
+) {
     let owner = crate::fixture::device(1, 2);
     let now = crate::fixture::at();
     let mut peer = crate::fixture::Founding::by(&owner).empty();
@@ -70,12 +78,22 @@ fn kept_from_secret() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
         )],
         now,
     );
-    let (key, cert, person) = add_member_with(&mut peer, &owner.0, now, 5, 6);
+    let (key, cert, _) = add_member_with(&mut peer, &owner.0, now, 5, 6);
+    (peer, owner, key, cert, now)
+}
+
+/// The owner keeps the member `cert` names from `secret.md` at `now`.
+fn keep_from_secret(
+    peer: &mut StatePeer,
+    owner: &(SigningKey, DeviceCert),
+    cert: &DeviceCert,
+    now: SystemTime,
+) {
     peer.governance_mut()
         .put_member_grants(
             &[Grant::new(
                 "kept-from-secret",
-                Grantee::person(hex::encode(person)),
+                Grantee::person(hex::encode(cert.user_public_key)),
                 node_scope(SECRET),
                 tilo_action_types::KindSet::READ_UNDOABLE,
                 Answer::Deny,
@@ -85,6 +103,13 @@ fn kept_from_secret() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
             now,
         )
         .unwrap();
+}
+
+/// The owner's peer holding the tree's chunk, a member let into the folder and kept from
+/// `secret.md` alone: the member's device key and certificate.
+fn kept_from_secret() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
+    let (mut peer, owner, key, cert, now) = member_of_the_folder();
+    keep_from_secret(&mut peer, &owner, &cert, now);
     // The workspace keeps the member from the one file and lets them write the one beside it.
     let access = peer
         .governance()
