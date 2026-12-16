@@ -106,7 +106,7 @@ impl ListRowFace<'_> {
             // A face holds one size down a column, whether its row runs to a second line or not:
             // the names after the faces then start at one edge, and a person's face is the same
             // whether the row beside it says one thing or three.
-            Some(RowLeading::Face(_)) => {
+            Some(RowLeading::Face(_) | RowLeading::Avatar(_)) => {
                 let face = RowMetrics::avatar(theme, true);
                 (face, face)
             }
@@ -115,9 +115,7 @@ impl ListRowFace<'_> {
                 None if self.glyph_column => (2.0 * m.icon + m.column_gap, m.icon),
                 None => (m.icon, m.icon),
             },
-            Some(RowLeading::Avatar(_) | RowLeading::Thumbnail(_) | RowLeading::Paint(_)) => {
-                (avatar, avatar)
-            }
+            Some(RowLeading::Thumbnail(_) | RowLeading::Paint(_)) => (avatar, avatar),
             // Size a cover by its short edge, just as a landscape preview is
             // sized by its height. Keep the same spine width down the list
             // when only some items have a byline.
@@ -879,6 +877,13 @@ mod tests {
         let with_line = ListRowFace::new("Bob Builder")
             .secondary("Following you")
             .leading(RowLeading::Face(face()));
+        let contact = ListRowFace::new("Grace Hopper")
+            .leading(RowLeading::Avatar(AvatarFace::new("Grace Hopper", "grace")));
+        assert_eq!(
+            contact.leading_extent(&m, &mut text, &theme),
+            with_line.leading_extent(&m, &mut text, &theme),
+            "a contact without a second line aligns with a member with one"
+        );
         let (plain_width, plain_height) = plain.leading_extent(&m, &mut text, &theme);
         let (line_width, line_height) = with_line.leading_extent(&m, &mut text, &theme);
         assert_eq!(

@@ -227,7 +227,7 @@ fn leading_kind(leading: Option<&Leading>) -> Kind {
         Some(Leading::Swatch(_)) => Kind::Swatch,
         Some(Leading::Badge(_)) => Kind::Badge,
         Some(Leading::Checkbox { .. }) => Kind::Checkbox,
-        Some(Leading::Face { .. }) => Kind::Face,
+        Some(Leading::Face { .. } | Leading::Avatar { .. }) => Kind::Face,
         Some(Leading::Media { .. }) => Kind::Picture,
         Some(_) => Kind::Other,
     }
@@ -338,6 +338,17 @@ impl ListRow {
         self.mark = mark;
         self.mark_label = mark.and(shown(mark_label));
         self.mark_tone = tone;
+        let portrait = |face: &AvatarProps| {
+            face.portrait().map(|src| crate::widget::PictureSource {
+                src: src.to_owned(),
+            })
+        };
+        let pending = super::PendingPortraits {
+            leading: leading.as_ref().and_then(portrait),
+            fact: avatar.as_ref().and_then(portrait),
+        };
+        self.portraits =
+            (pending.leading.is_some() || pending.fact.is_some()).then(|| Box::new(pending));
         self.avatar = avatar.map(|avatar| {
             let (name, identity) = avatar.name_and_identity();
             super::FactAvatar {
@@ -496,6 +507,35 @@ impl SwipeActionProps {
 mod tests {
     use super::{ListRow, ListRowProps};
     use tilo_ui_base::component::Described;
+
+    #[test]
+    fn a_reused_contact_row_does_not_keep_the_previous_portrait() {
+        use super::{AvatarProps, Leading};
+        let contact = |name: &str, picture: Option<&str>| ListRowProps {
+            title: name.into(),
+            leading: Some(AvatarProps {
+                name: Some(name.into()),
+                picture: picture.map(str::to_owned),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut row = ListRow::from_props(
+            "person",
+            contact("Ada", Some(crate::pictures::FIXTURE_PICTURE)),
+        );
+        row.follow_portraits();
+        assert!(matches!(
+            row.leading,
+            Some(Leading::Avatar { image: Some(_), .. })
+        ));
+        assert!(row.set_props(contact("Grace", None)));
+        row.follow_portraits();
+        assert!(matches!(
+            row.leading,
+            Some(Leading::Avatar { image: None, .. })
+        ));
+    }
 
     fn row(disclosure: bool) -> ListRowProps {
         ListRowProps {

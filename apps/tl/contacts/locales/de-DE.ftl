@@ -344,6 +344,7 @@ d-6o6vmpkz = Adressbuchfenster
     .w-import-vcards = vCards importieren…
     .w-new-contact = Neuer Kontakt
     .w-no-contacts-yet = Noch keine Kontakte
+    .w-create-a-contact-or-import-a = Erstelle einen Kontakt oder importiere eine vCard-Datei aus einem anderen Adressbuch.
     .w-nobody-here = Niemand hier
     .w-other = Sonstige
 
@@ -609,7 +610,7 @@ d-26oqffl5 = Karten prüfen
     .w-these-cards-name-a-contact-the = Diese Karten nennen einen Kontakt, den das Buch führt, und sagen etwas anderes über ihn. Übernimm eine Karte als eigenen Kontakt, oder lass die Karte des Buchs, wie sie ist.
 
 d-feo5aoss = Zu prüfende Karte
-    .w-the-book-keeps-under-the-same = Das Buch führt { $other_name } unter derselben Kennung.
+    .w-the-book-keeps-under-the-same = Das Buch führt { $name } unter derselben Kennung.
     .w-name = Name
     .w-organization = Organisation
     .w-job-title = Position

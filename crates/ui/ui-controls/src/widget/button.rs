@@ -554,9 +554,12 @@ impl Button {
             return None;
         }
         let icon = self.metrics_now().icon.min(self.rect.height());
+        // On enlarged controls use the room around the glyph. The badge
+        // stays inside the button without covering the icon's top corner.
+        let offset = (self.visual_scale - 1.0).clamp(0.0, 1.0) * self.count_size.height * 0.5;
         let corner = Point::new(
-            self.rect.center().x + icon / 2.0,
-            self.rect.center().y - icon / 2.0,
+            self.rect.center().x + icon / 2.0 + offset,
+            self.rect.center().y - icon / 2.0 - offset,
         );
         let count = Rect::from_center_size(corner, self.count_size);
         // The face is what paints and presses the control, so the count stands on the icon's

@@ -73,6 +73,20 @@ fn status_of(status: &str) -> Option<PresenceStatus> {
 }
 
 impl AvatarProps {
+    /// An explicit portrait overrides the member's own picture.
+    pub(crate) fn portrait(&self) -> Option<&str> {
+        self.picture
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.who
+                    .as_ref()?
+                    .picture
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+            })
+    }
+
     /// What it is called, and the identity its colour comes from.
     #[must_use]
     pub fn name_and_identity(&self) -> (String, String) {

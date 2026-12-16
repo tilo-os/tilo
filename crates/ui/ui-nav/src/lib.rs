@@ -2973,8 +2973,16 @@ impl NavShell {
             // and none of it reads as content cut by the panel's edge. The inspector's own
             // drawer keeps no scrim.
             if matches!(g.open_drawer(), Some(Column::Sidebar)) {
-                let under_header =
-                    Rect::new(self.rect.x0, g.header_height, self.rect.x1, self.rect.y1);
+                let under_header = Rect::new(
+                    self.rect.x0,
+                    g.header(Column::Overview)
+                        .y1
+                        .max(g.header(Column::Content).y1)
+                        .max(self.rect.y0 + g.header_height)
+                        .min(self.rect.y1),
+                    self.rect.x1,
+                    self.rect.y1,
+                );
                 tilo_ui_base::overlay::scrim::modal(
                     f.scene,
                     f.transform,

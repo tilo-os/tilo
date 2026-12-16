@@ -1054,6 +1054,11 @@ enum Leading {
     },
 }
 
+struct PendingPortraits {
+    leading: Option<crate::widget::PictureSource>,
+    fact: Option<crate::widget::PictureSource>,
+}
+
 struct FactAvatar {
     name: String,
     identity: String,
@@ -1205,6 +1210,8 @@ pub struct ListRow {
     tags: Vec<(String, ChipStyle)>,
     count: Option<usize>,
     avatar: Option<FactAvatar>,
+    // Only rows awaiting a portrait hold addresses. Rebinding drops both old requests.
+    portraits: Option<Box<PendingPortraits>>,
     /// Who made it, as the cell ([`ListRow::author_cell`]).
     author: Option<AuthorCell>,
     leading: Option<Leading>,
@@ -1284,6 +1291,34 @@ pub struct ListRow {
 }
 
 impl ListRow {
+    fn follow_portraits(&mut self) {
+        let Some(pending) = &mut self.portraits else {
+            return;
+        };
+        let pictures = crate::pictures::Pictures::window();
+        let mut load = |address: &mut Option<crate::widget::PictureSource>,
+                        slot: &mut Option<ImageData>| {
+            let Some(source) = address else { return };
+            if let Some(image) = pictures.get(source) {
+                *slot = Some(image);
+                *address = None;
+                self.dirty = true;
+            } else if pictures.failed(source) {
+                *address = None;
+            }
+        };
+        if let Some(Leading::Avatar { image, .. } | Leading::Face { image, .. }) = &mut self.leading
+        {
+            load(&mut pending.leading, image);
+        }
+        if let Some(fact) = &mut self.avatar {
+            load(&mut pending.fact, &mut fact.image);
+        }
+        if pending.leading.is_none() && pending.fact.is_none() {
+            self.portraits = None;
+        }
+    }
+
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
         Self::new_owned(id.into(), title.into())
     }
@@ -1313,6 +1348,7 @@ impl ListRow {
             mark_tone: Tone::Neutral,
             tags: Vec::new(),
             count: None,
+            portraits: None,
             avatar: None,
             author: None,
             leading: None,
@@ -2899,6 +2935,7 @@ impl Widget for ListRow {
         state: &tilo_ui_base::widget::AppModel,
         path: &tilo_ui_base::widget::ModelPath,
     ) {
+        self.follow_portraits();
         if let Some(binding) = &mut self.check_binding
             && let tilo_ui_base::widget::binding::Pulled::Value(checked) = binding.pull(state, path)
             && let Some(Leading::Checkbox { checked: shown, .. }) = &mut self.leading
@@ -3235,6 +3272,7 @@ impl Widget for ListRow {
         if env.should_cull(self.outer()) {
             return;
         }
+        self.follow_portraits();
         let band = self.text_band();
         let checked = match (&self.leading, self.checked) {
             (Some(Leading::Checkbox { checked, .. }), _) => Some(*checked),

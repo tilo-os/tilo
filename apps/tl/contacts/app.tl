@@ -1696,6 +1696,8 @@ view book_window(book: Book) {
     let all = listed(book, order)
     let here = if place.is_empty() { all } else { all.matching(place) }
     let found = if searched.is_empty() { here } else { here.matching(searched) }
+    // A short list fits in one glance. Longer lists get headings and a jump rail.
+    let indexed = found.len() > 8 and order == .name
     ui.NavShell(
         content_kind: .document,
         sidebar_title: "Contacts",
@@ -1767,7 +1769,7 @@ view book_window(book: Book) {
         overview: {
             ui.Docked {
                 foot: {
-                    if not reviewing {
+                    if not reviewing and not all.is_empty() {
                         stack {
                             std.add_entry("New contact", new_contact(book))
                         }
@@ -1821,12 +1823,20 @@ view book_window(book: Book) {
                                 review_cards(book)
                             }
                         }
-                    } else if found.is_empty() {
+                    } else if all.is_empty() {
                         ui.EmptyState(
-                            if all.is_empty() { "No contacts yet" } else { "Nobody here" },
+                            "No contacts yet",
+                            message: "Create a contact or import a vCard file from another address book.",
                             icon: .users,
-                            inline: true,
-                        )
+                            action: "Import vCards…",
+                        ) {
+                            on act: file.choose(
+                                begin_import(book),
+                                accept: ["text/vcard", "text/x-vcard"],
+                            )
+                        }
+                    } else if found.is_empty() {
+                        ui.EmptyState("Nobody here", icon: .users)
                     } else {
                         // The cards and, beside them, the letters they stand under: a press brings
                         // the first card under its letter up, at the list's own motion.
@@ -1840,7 +1850,9 @@ view book_window(book: Book) {
                                 std.list(
                                     found,
                                     opened,
-                                    ungrouped: .some("Other"),
+                                    ungrouped: if indexed or order == .organization {
+                                        .some("Other")
+                                    } else { .none },
                                     reveal: if revealing.is_empty() {
                                         .none
                                     } else { .some(revealing) },
@@ -1848,12 +1860,19 @@ view book_window(book: Book) {
                                     ui.ListItem(
                                         item: c,
                                         presence: at,
-                                        group: first_letter(c.name),
+                                        group: if indexed {
+                                            first_letter(c.name)
+                                        } else if order == .organization
+                                            and not c.org.trim().is_empty() {
+                                            .some(c.org.trim())
+                                        } else { .none },
                                     ) {
                                         contact_row(c)
                                     }
                                 }
-                                letter_rail(found, revealing)
+                                if indexed {
+                                    letter_rail(found, revealing)
+                                }
                             }
                         }
                     }
@@ -2031,7 +2050,7 @@ fn card_mail_words(lines: List<Text>) -> Text {
 /// favorite. A contact nobody named reads by the words the type gives one, as everywhere else.
 view contact_row(c: Contact) {
     ui.ListRow(title: c.name, secondary: about(c), item: c, mark: if c.favorite { .star }) {
-        avatar: {
+        leading: {
             ui.Avatar(name: c.name, picture: c.photo)
         }
     }
@@ -2054,7 +2073,11 @@ view contact_page_body(c: Contact) {
     stack(gap: .group) {
         stack(gap: .related) {
             row(gap: .related, align: .center) {
-                ui.Avatar(name: c.name, picture: c.photo)
+                ui.Avatar(
+                    name: c.name,
+                    picture: c.photo,
+                    size: if space.compact { .regular } else { .large },
+                )
                 ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill) {
                     on blur: refresh_priority(root Book, c)
                     on submit: refresh_priority(root Book, c)
@@ -2088,8 +2111,14 @@ view contact_page_body(c: Contact) {
                     }
                 }
             }
+            section("Phones") {
+                phones(c)
+            }
+            section("Email") {
+                emails(c)
+            }
             field("Birthday") {
-                ui.DatePicker(bind: c.birthday)
+                ui.DateField(bind: c.birthday, optional: true, label: std.say("Birthday"))
             }
             // A birthday many address books keep without its year: the day is the person's,
             // and it falls on that day every year.
@@ -2115,12 +2144,6 @@ view contact_page_body(c: Contact) {
                         }
                     }
                 }
-            }
-            section("Phones") {
-                phones(c)
-            }
-            section("Email") {
-                emails(c)
             }
             section("Addresses") {
                 addresses(c)

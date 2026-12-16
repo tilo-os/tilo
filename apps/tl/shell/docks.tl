@@ -354,55 +354,55 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
     let scale = if preview > 0.0 { preview } else { extra?.scale ?? s.dock_scale }
     let element = if let d = extra { d.id() } else { "dock" }
     let zoom = extra?.zoom ?? if s.dock_zoom { s.dock_zoom_amount } else { 0.0 }
-    ui.Magnify(
-        scale: scale,
-        tile: if look == .tiles {
-            if item.icon == "" { item.key } else { item.icon }
-        },
-        zoom: zoom,
-        axis: if access { .vertical } else { .horizontal },
-    ) {
-        layers {
-            ui.ContextMenu {
-                if item.key != "launcher" {
-                    ui.MenuItem("New window", icon: .plus) {
-                        on choose: session.open_app(app: item.key)
+    layers {
+        ui.ContextMenu {
+            if item.key != "launcher" {
+                ui.MenuItem("New window", icon: .plus) {
+                    on choose: session.open_app(app: item.key)
+                }
+                if let d = extra {
+                    ui.MenuItem("Remove shortcut", icon: .x) {
+                        on choose: remove_shortcut(d, item)
                     }
-                    if let d = extra {
-                        ui.MenuItem("Remove shortcut", icon: .x) {
-                            on choose: remove_shortcut(d, item)
-                        }
-                    } else if let held = s.dock_items.find(i -> i.key == item.key) {
-                        ui.MenuItem("Remove from the dock", icon: .pin) {
-                            on choose: unpin(s, held)
-                        }
-                    } else {
-                        ui.MenuItem("Pin to the dock", icon: .pin) {
-                            on choose: pin(s, key: item.key, title: item.title, icon: item.icon)
-                        }
+                } else if let held = s.dock_items.find(i -> i.key == item.key) {
+                    ui.MenuItem("Remove from the dock", icon: .pin) {
+                        on choose: unpin(s, held)
                     }
-                    if windows.len() > 1 {
-                        ui.MenuSeparator()
-                        for w in windows.sort_by(w -> w.recency) {
-                            ui.MenuItem(w.title, checked: w.focused) {
-                                on choose: restore_window(s, w.key)
-                            }
-                        }
+                } else {
+                    ui.MenuItem("Pin to the dock", icon: .pin) {
+                        on choose: pin(s, key: item.key, title: item.title, icon: item.icon)
                     }
-                    if let w = windows.sort_by(w -> w.recency).first() {
-                        ui.MenuSeparator()
-                        ui.MenuItem("Close", icon: .x) {
-                            on choose: session.close(place: the_place(w.key))
+                }
+                if windows.len() > 1 {
+                    ui.MenuSeparator()
+                    for w in windows.sort_by(w -> w.recency) {
+                        ui.MenuItem(w.title, checked: w.focused) {
+                            on choose: restore_window(s, w.key)
                         }
                     }
                 }
-                ui.MenuItem("Edit desktop", icon: .settings) {
-                    on choose: edit_desktop(s, element)
-                }
-                ui.MenuItem("Style settings", icon: .settings) {
-                    on choose: open_style_settings(s)
+                if let w = windows.sort_by(w -> w.recency).first() {
+                    ui.MenuSeparator()
+                    ui.MenuItem("Close", icon: .x) {
+                        on choose: session.close(place: the_place(w.key))
+                    }
                 }
             }
+            ui.MenuItem("Edit desktop", icon: .settings) {
+                on choose: edit_desktop(s, element)
+            }
+            ui.MenuItem("Style settings", icon: .settings) {
+                on choose: open_style_settings(s)
+            }
+        }
+        ui.Magnify(
+            scale: scale,
+            tile: if look == .tiles {
+                if item.icon == "" { item.key } else { item.icon }
+            },
+            zoom: zoom,
+            axis: if access { .vertical } else { .horizontal },
+        ) {
             ui.Button(
                 name,
                 icon: item.icon,
@@ -423,10 +423,10 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
                     device.show_surface(device.overlays, surface: "launcher")
                 } else { open_item(s, item.key) }
             }
-            if is_running {
-                row(at: .bottom, distribute: .center) {
-                    ui.Badge(dot: true, tone: if focused { .info } else { .neutral })
-                }
+        }
+        if is_running {
+            row(at: .bottom, distribute: .center) {
+                ui.Badge(dot: true, tone: if focused { .info } else { .neutral })
             }
         }
     }

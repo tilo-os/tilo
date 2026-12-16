@@ -1873,6 +1873,46 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-btn.key:hover, .w-btn.role-key:hover { background: var(--tilo-selected); border-color: var(--tilo-accent); }
 
+/* Keep a common baseline as the dock grows into the workspace. */
+.w-drag-run:has(.w-magnify) { display: flex; justify-content: center; align-items: end; gap: 4px; }
+.w-chrome-body[data-edge="top"] .w-drag-run:has(.w-magnify) { align-items: start; }
+.w-chrome-body:is([data-edge="leading"], [data-edge="trailing"]) .w-drag-run:has(.w-magnify) { flex-direction: column; }
+.w-chrome-body[data-edge="leading"] .w-drag-run:has(.w-magnify) { align-items: start; }
+.w-chrome-body[data-edge="top"] { --dock-origin: center top; }
+.w-chrome-body[data-edge="leading"] { --dock-origin: left center; }
+.w-chrome-body[data-edge="trailing"] { --dock-origin: right center; }
+.w-chrome-body.rounded:has(.w-magnify) {
+  background: var(--tilo-raised); border: 1px solid var(--tilo-border); border-radius: 20px;
+  padding: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 14%);
+}
+.w-layer:has(> .w-magnify) { flex: none; height: auto; overflow: visible; }
+.w-layer > .w-magnify:first-child { flex: none; width: auto; height: auto; align-self: center; }
+.w-layer:has(> .w-magnify) > [data-at="bottom"] { inset: auto 0 0; justify-content: center; pointer-events: none; }
+.w-magnify {
+  display: inline-flex; position: relative; isolation: isolate; align-items: center; justify-content: center;
+  transform-origin: var(--dock-origin, center bottom);
+  --half: 16px; --lift: 0;
+  transform: scale(calc(1 + var(--lift)));
+  margin-inline: calc(var(--half) * var(--lift));
+  transition: transform var(--tilo-move) var(--tilo-settle), margin var(--tilo-move) var(--tilo-settle);
+}
+.w-magnify.tiled { padding: 4px 6px 8px; --half: 22px; }
+.w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
+.w-magnify.tiled::before {
+  content: ""; position: absolute; z-index: -1; inset: 4px 4px 8px; border-radius: 25%;
+  background: linear-gradient(165deg, var(--tile-0), var(--tile-1), var(--tile-2));
+  box-shadow: inset 0 1px rgb(255 255 255 / 40%), 0 1px 3px rgb(0 0 0 / 18%);
+}
+@media not (pointer: coarse) {
+  .w-magnify:hover { z-index: 2; --lift: var(--grow); }
+  .w-layer:has(> .w-magnify:hover) { z-index: 2; }
+  .w-layer:has(+ .w-layer > .w-magnify:hover) > .w-magnify,
+  .w-layer:has(> .w-magnify:hover) + .w-layer > .w-magnify { --lift: calc(var(--grow) * .35); }
+}
+@media (forced-colors: active) {
+  .w-magnify.tiled::before { background: Canvas; border: 1px solid ButtonText; }
+}
+
 .w-layer { position: relative; flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 .w-layer > :first-child { flex: 1; min-height: 0; width: 100%; height: 100%; }
 .w-layer > :not(:first-child) { position: absolute; z-index: 10; height: auto; pointer-events: none; }

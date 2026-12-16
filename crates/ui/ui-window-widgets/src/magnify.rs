@@ -65,9 +65,21 @@ tilo_ui_base::choice!(MagnifyAxis, "MagnifyAxis", {
     Vertical => "vertical",
 });
 
+pub(crate) fn tile_hue(identity: &str) -> tilo_ui_base::tokens::colors::PresenceHue {
+    use tilo_ui_base::tokens::colors::PresenceHue;
+    match identity {
+        "layout-grid" => PresenceHue::Violet,
+        "folder" | "folder-open" => PresenceHue::Sky,
+        "file-text" | "notebook" => PresenceHue::Amber,
+        "mail" | "inbox" => PresenceHue::Blue,
+        "message-square" | "messages-square" => PresenceHue::Green,
+        _ => PresenceHue::of_identity(identity),
+    }
+}
+
 /// Gamut mapping each colour is expensive. Share the palette between
 /// docks and frames, including while the pointer moves along the run.
-fn tile_stops(
+pub(crate) fn tile_stops(
     hue: tilo_ui_base::tokens::colors::PresenceHue,
     dark: bool,
 ) -> [vello::peniko::Color; 3] {
@@ -329,18 +341,11 @@ impl Widget for Magnify {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text, theme, env) = ctx.parts();
+        let mut ink = transform;
         if let Some(identity) = &self.tile {
-            use tilo_ui_base::tokens::colors::PresenceHue;
             let colors = &theme.tokens.colors;
             let ground = colors.surfaces.base;
-            let hue = match identity.as_str() {
-                "layout-grid" => PresenceHue::Violet,
-                "folder" | "folder-open" => PresenceHue::Sky,
-                "file-text" | "notebook" => PresenceHue::Amber,
-                "mail" | "inbox" => PresenceHue::Blue,
-                "message-square" | "messages-square" => PresenceHue::Green,
-                _ => PresenceHue::of_identity(identity),
-            };
+            let hue = tile_hue(identity);
             // Leave the full hit box in place. The optical inset separates
             // the app surface from its badge, and leaves room for contact light.
             let side = self.rect.width().min(self.rect.height());
@@ -349,6 +354,9 @@ impl Widget for Magnify {
             // Reserve the baseline for the running mark, even when inactive.
             let clearance = (side * 0.10).min(6.0);
             face.y1 -= clearance;
+            // Centre the glyph on the optical face. The running mark lives outside
+            // this transform, on the dock floor, and the full tile remains a target.
+            ink *= vello::kurbo::Affine::translate((0.0, -clearance * 0.5));
             face.x0 += clearance * 0.5;
             face.x1 -= clearance * 0.5;
             let radius = face.width().min(face.height()) * 0.255;
@@ -402,7 +410,7 @@ impl Widget for Magnify {
                 );
             }
         }
-        self.child.draw_child(scene, transform, text, theme, &env);
+        self.child.draw_child(scene, ink, text, theme, &env);
     }
 
     fn handle_event(

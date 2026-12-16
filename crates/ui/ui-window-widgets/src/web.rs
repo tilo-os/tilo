@@ -41,7 +41,21 @@ impl WebRender for Board {
 
 impl WebRender for ChromeBody {
     fn render_web(props: ChromeProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-chrome-body\"");
+        let edge = match props.edge.unwrap_or_default() {
+            crate::ChromeEdge::Top => "top",
+            crate::ChromeEdge::Bottom => "bottom",
+            crate::ChromeEdge::Leading => "leading",
+            crate::ChromeEdge::Trailing => "trailing",
+        };
+        let shape = if props.shape == Some(crate::ChromeShape::Rounded) {
+            " rounded"
+        } else {
+            ""
+        };
+        let _ = write!(
+            out,
+            "<div class=\"w-chrome-body{shape}\" data-edge=\"{edge}\""
+        );
         ctx.write_key_attr(out);
         if let Some(n) = props.name.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(n));
@@ -119,8 +133,31 @@ impl WebRender for Fullscreen {
 
 impl WebRender for Magnify {
     fn render_web(props: MagnifyProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let zoom = props.zoom.clamp(0.25, 4.0);
-        let _ = write!(out, "<div class=\"w-magnify\" style=\"zoom:{zoom:.2}\"");
+        let scale = props.scale.unwrap_or(1.0).clamp(0.75, 2.5);
+        let zoom = props.zoom.clamp(0.0, 3.0);
+        let axis = if props.axis == Some(crate::magnify::MagnifyAxis::Vertical) {
+            " vertical"
+        } else {
+            ""
+        };
+        let tiled = if props.tile.is_some() { " tiled" } else { "" };
+        let _ = write!(
+            out,
+            "<div class=\"w-magnify{tiled}{axis}\" style=\"zoom:{scale};--grow:{zoom};"
+        );
+        if let Some(identity) = &props.tile {
+            let hue = crate::magnify::tile_hue(identity);
+            let stops = |dark| {
+                crate::magnify::tile_stops(hue, dark).map(|color| {
+                    let c = color.to_rgba8();
+                    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+                })
+            };
+            for (i, (light, dark)) in stops(false).into_iter().zip(stops(true)).enumerate() {
+                let _ = write!(out, "--tile-{i}:light-dark({light},{dark});");
+            }
+        }
+        out.push('"');
         ctx.write_key_attr(out);
         out.push('>');
         ctx.render_part("body", out);

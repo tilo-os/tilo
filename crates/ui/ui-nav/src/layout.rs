@@ -913,6 +913,34 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
             );
         }
     }
+    // A wrapped action is still part of the live window header. Both edge drawers
+    // start below its last line, even while sliding in or back out.
+    let top = g
+        .header(Column::Overview)
+        .y1
+        .max(g.header(Column::Content).y1)
+        + m.gap;
+    if top > drawer_top {
+        for (column, drawer, panel) in [
+            (
+                Column::Sidebar,
+                g.sidebar == SidebarPlacement::Drawer,
+                &mut g.sidebar_column,
+            ),
+            (
+                Column::Inspector,
+                g.inspector == InspectorPlacement::Drawer,
+                &mut g.inspector_column,
+            ),
+        ] {
+            if drawer && panel.width() > 0.0 {
+                panel.y0 = top.min(panel.y1);
+                let i = column.index();
+                (g.headers[i], g.bodies[i]) =
+                    drawer_split(*panel, drawer_hh, inputs.header_wanted(column), m.inset);
+            }
+        }
+    }
     g
 }
 
