@@ -33,6 +33,20 @@ fn long_list(count: usize) -> Box<dyn Widget> {
     Box::new(Scrollable::new_vertical().with_child(Box::new(rows(count))))
 }
 
+#[test]
+fn opening_a_form_only_hands_the_keyboard_to_a_visible_field() {
+    for (preceding_rows, visible) in [(1, true), (40, false)] {
+        let form = rows(preceding_rows).push(Box::new(crate::widget::TextInput::local()));
+        let scroll = Scrollable::new_vertical().with_child(Box::new(form));
+        let mut driver = Driver::new(State::new(), Box::new(scroll), VIEWPORT);
+        driver.app_mut().took_keyboard();
+        assert_eq!(driver.focused().is_some(), visible);
+        if !visible {
+            assert!(driver.tab(false).is_some(), "Tab still reaches the field");
+        }
+    }
+}
+
 /// An app of its own showing a list and a button, as a component mounts it.
 struct ListApp {
     content: Column,

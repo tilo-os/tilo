@@ -494,7 +494,11 @@ impl App {
             tree.focus_order_under(root, &tree.focus_restrictions())
         };
         self.focusable_order = order;
-        let entry = self.keyboard_entry(&self.focusable_order);
+        let entry = if trap_active {
+            self.keyboard_entry(&self.focusable_order)
+        } else {
+            None
+        };
         // A rebuild can remove the old control before the trap opens.
         // Keep its identity, and find it in the new order when the trap
         // closes. A missing or ambiguous control has no successor.

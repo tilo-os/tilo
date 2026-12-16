@@ -311,19 +311,41 @@ impl crate::app::App {
         let tree = self.tree();
         let mut sweep =
             tilo_ui_base::widget::bound_nodes::NodeSweep::new(tree.bindings, tree.node_map);
-        order
-            .iter()
-            .copied()
-            .filter_map(|node| {
-                // SAFETY: the host owns this stable tree; no target reference escapes.
-                let rank =
-                    unsafe { sweep.inspect(node, tilo_ui_base::widget::keyboard_entry_rank) }
-                        .ok()
-                        .flatten()?;
-                Some((rank, node))
-            })
-            .min_by_key(|(rank, _)| *rank)
-            .map(|(_, node)| node)
+        let mut automatic = None;
+        'controls: for &node in order {
+            // SAFETY: the host owns this stable tree; only the rank and bounds leave the visit.
+            let Ok(Some((rank, mut bounds))) = (unsafe {
+                sweep.inspect(node, |widget| {
+                    tilo_ui_base::widget::keyboard_entry_rank(widget)
+                        .map(|rank| (rank, widget.get_rect()))
+                })
+            }) else {
+                continue;
+            };
+            if rank == 0 {
+                return Some(node);
+            }
+            if automatic.is_some() {
+                continue;
+            }
+            // Opening a pane must not scroll past its first controls to reach a field.
+            // Explicit defaults above and deliberate Tab travel can still reveal it.
+            let mut parent = tree.taffy.parent(node);
+            while let Some(id) = parent {
+                // SAFETY: same stable tree, with no reference held from the previous visit.
+                if let Ok(Some(clip)) =
+                    unsafe { sweep.inspect(id, |widget| widget.child_clip_rect()) }
+                {
+                    bounds = bounds.intersect(clip);
+                    if bounds.is_zero_area() {
+                        continue 'controls;
+                    }
+                }
+                parent = tree.taffy.parent(id);
+            }
+            automatic = Some(node);
+        }
+        automatic
     }
 
     /// The window took the keyboard (it opened, was brought forward, or the person pressed one of the
