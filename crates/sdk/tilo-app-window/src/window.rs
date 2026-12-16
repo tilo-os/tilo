@@ -6638,9 +6638,19 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // A field the keyboard is in takes the keys it uses, and says which they are by taking
         // them: the rest are the app's.
         let typing = self.typing();
-        // A chord the window or its app declares is a command, never the field's to swallow.
+        // A command such as New can still open another item while typing.
+        // Selection and clipboard keys belong to the editor first, even
+        // when a menu offers the same operation on the containing folder.
+        let field_edit = typing
+            && self.held.command
+            && !self.held.shift
+            && !self.held.alt
+            && matches!(event, WindowEvent::KeyboardInput { event: key, .. }
+                if key.logical_key.to_text().is_some_and(|text|
+                    ["a", "c", "x", "v"].iter().any(|k| text.eq_ignore_ascii_case(k))));
         let command = typing
-            && tilo_ui_base::PlatformConventions::default().command_modifier_down(modifiers)
+            && self.held.command
+            && !field_edit
             && self.declared_shortcut(event, modifiers).is_some();
         if typing && !command {
             {

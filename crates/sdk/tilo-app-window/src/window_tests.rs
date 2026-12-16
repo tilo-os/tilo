@@ -1891,6 +1891,14 @@ fn a_fields_own_keys_edit_its_text_before_a_menus_key_runs() {
         .events
         .insert("choose".to_owned(), wire::Event::default());
     menu.children.push(item);
+    for key in ["Ctrl+A", "Ctrl+C", "Ctrl+X", "Ctrl+V"] {
+        let mut edit = UiNode::empty(&kind("MenuItem"), &format!("file#{key}"));
+        edit.props.insert("label".to_owned(), Value::text(key));
+        edit.props.insert("key".to_owned(), Value::text(key));
+        edit.events
+            .insert("choose".to_owned(), wire::Event::default());
+        menu.children.push(edit);
+    }
     menu.children.push(chord);
     let mut field = UiNode::empty("ui.TextInput", "field");
     field.binding = Some(crate::Binding {
@@ -1924,6 +1932,17 @@ fn a_fields_own_keys_edit_its_text_before_a_menus_key_runs() {
     assert!(
         fired(&mut app).is_empty(),
         "the menu's plain key ran no command while the field holds it"
+    );
+    press(&mut harness, &["command"], "a");
+    harness.type_text("Archive");
+    harness.relayout();
+    assert_eq!(shown_value(&harness, "Field").as_deref(), Some("Archive"));
+    for key in ["c", "x", "v"] {
+        press(&mut harness, &["command"], key);
+    }
+    assert!(
+        fired(&mut app).is_empty(),
+        "field edits must not act on files"
     );
     press(&mut harness, &["command", "shift"], "S");
     assert_eq!(
