@@ -385,6 +385,8 @@ pub(super) fn person_reads(document: &str, named: Option<&str>, person: [u8; 32]
         Some(
             collab_types::Readers::People(people) | collab_types::Readers::Role { people, .. },
         ) => people.contains(&person),
+        // A set of everyone but some people names the ones kept out.
+        Some(collab_types::Readers::EveryoneBut(kept_out)) => !kept_out.contains(&person),
         Some(collab_types::Readers::Device(_)) | None => false,
     }
 }

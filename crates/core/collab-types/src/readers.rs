@@ -34,6 +34,11 @@ pub const ROLE_READERS: &str = "@role:";
 /// What begins a reader set that stays on the device it was written on: `@device:<person>`.
 pub const DEVICE_READERS: &str = "@device:";
 
+/// What begins a reader set every member reads but these people: `*!<people>`. A set of people
+/// is fixed when it is written, so someone who joins the workspace later is not in it; this one
+/// names who is out, and everyone else, whoever joins, reads it.
+pub const EXCEPT_READERS: &str = "*!";
+
 /// What begins the name a document id gives a set that stays on its device ([`reader_set_name`]).
 const DEVICE_NAME: char = '@';
 
@@ -56,6 +61,9 @@ pub enum Readers {
     /// This person, on the device the record was written on, and no other device of theirs or
     /// anyone's.
     Device([u8; 32]),
+    /// Every member of the workspace but these people, by their root keys, and every one who
+    /// joins later.
+    EveryoneBut(BTreeSet<[u8; 32]>),
 }
 
 /// Who a reader set other than every member's names: its people, and the role whose holders
@@ -64,19 +72,25 @@ pub enum Readers {
 pub struct NamedReaders {
     pub role: Option<Role>,
     pub people: BTreeSet<[u8; 32]>,
+    /// Whether every member reads it ([`Readers::EveryoneBut`]): its `people` are then the ones
+    /// kept out.
+    pub every: bool,
 }
 
 impl NamedReaders {
     /// Whether the person of root key `person`, whose role in the workspace is `role` (none
-    /// for one who is no member), reads the set: they are one of its people, or a member whose
-    /// role includes the set's.
+    /// for one who is no member), reads the set: they are one of its people, every member is
+    /// when it keeps no one out but `people`, or a member whose role includes the set's.
     #[must_use]
     pub fn includes(&self, person: &[u8; 32], role: Option<Role>) -> bool {
-        self.people.contains(person)
-            || self
-                .role
-                .zip(role)
-                .is_some_and(|(wanted, held)| held.includes(wanted))
+        let kept_out = self.every && self.people.contains(person);
+        !kept_out
+            && (self.every
+                || self.people.contains(person)
+                || self
+                    .role
+                    .zip(role)
+                    .is_some_and(|(wanted, held)| held.includes(wanted)))
     }
 }
 
@@ -88,6 +102,12 @@ impl Readers {
     pub fn parse(text: &str) -> Option<Self> {
         if text == EVERY_MEMBER {
             return Some(Self::EveryMember);
+        }
+        if let Some(kept_out) = text.strip_prefix(EXCEPT_READERS) {
+            return match Self::parse_people(kept_out)? {
+                Self::People(kept_out) => Some(Self::EveryoneBut(kept_out)),
+                _ => None,
+            };
         }
         if let Some(person) = text.strip_prefix(DEVICE_READERS) {
             return match Self::parse_people(person)? {
@@ -156,6 +176,7 @@ impl Readers {
         };
         match self {
             Self::EveryMember => EVERY_MEMBER.to_owned(),
+            Self::EveryoneBut(kept_out) => format!("{EXCEPT_READERS}{}", people(kept_out)),
             Self::People(named) => people(named),
             Self::Device(person) => format!("{DEVICE_READERS}{}", hex::encode(person)),
             Self::Role {
@@ -178,17 +199,25 @@ impl Readers {
     pub fn named(&self) -> Option<NamedReaders> {
         match self {
             Self::EveryMember => None,
+            Self::EveryoneBut(kept_out) => Some(NamedReaders {
+                role: None,
+                people: kept_out.clone(),
+                every: true,
+            }),
             Self::People(people) => Some(NamedReaders {
                 role: None,
                 people: people.clone(),
+                every: false,
             }),
             Self::Role { role, people } => Some(NamedReaders {
                 role: Some(*role),
                 people: people.clone(),
+                every: false,
             }),
             Self::Device(person) => Some(NamedReaders {
                 role: None,
                 people: BTreeSet::from([*person]),
+                every: false,
             }),
         }
     }
@@ -202,10 +231,12 @@ pub fn reader_group(workspace: WorkspaceId, readers: &str) -> Option<WorkspaceId
     match Readers::parse(readers)? {
         Readers::EveryMember => Some(workspace),
         Readers::Device(_) => None,
-        Readers::People(_) | Readers::Role { .. } => Some(WorkspaceId::from_uuid(derived_uuid(
-            READER_GROUP_DOMAIN,
-            &[&workspace.to_string(), readers],
-        ))),
+        Readers::People(_) | Readers::Role { .. } | Readers::EveryoneBut(_) => {
+            Some(WorkspaceId::from_uuid(derived_uuid(
+                READER_GROUP_DOMAIN,
+                &[&workspace.to_string(), readers],
+            )))
+        }
     }
 }
 
@@ -316,6 +347,37 @@ mod tests {
         assert!(!stays_on_device(&shared));
         assert!(!stays_on_device("*/browser.Page#0"));
         assert_eq!(Readers::parse("@device:ab"), None);
+    }
+
+    #[test]
+    fn a_set_of_everyone_but_some_people_keeps_them_out_and_no_one_else() {
+        let (ada, bob) = ([0xaa_u8; 32], [0xbb_u8; 32]);
+        let without_bob = Readers::EveryoneBut(BTreeSet::from([bob]));
+        let text = without_bob.text();
+        assert_eq!(text, format!("*!{}", hex::encode(bob)));
+        assert_eq!(Readers::parse(&text), Some(without_bob));
+        assert_eq!(Readers::parse("*!"), None, "a set of everyone reads as one");
+        assert_eq!(
+            Readers::parse(&format!("*!{}", hex::encode(bob).to_uppercase())),
+            None
+        );
+        let named = Readers::parse(&text).and_then(|set| set.named()).unwrap();
+        assert!(!named.includes(&bob, Some(Role::Editor)), "kept out");
+        assert!(named.includes(&ada, Some(Role::Editor)), "no one else");
+        assert!(
+            named.includes(&ada, None),
+            "a member joining later reads it"
+        );
+
+        let workspace = WorkspaceId::new();
+        let group = reader_group(workspace, &text).unwrap();
+        assert_ne!(group, workspace, "a set of its own is its own group");
+        assert_ne!(reader_group(workspace, EVERY_MEMBER), Some(group));
+        assert_ne!(reader_set_name(&text), reader_set_name(EVERY_MEMBER));
+        assert!(is_store_document(&format!(
+            "{}/files.tree/x~0",
+            reader_set_name(&text)
+        )));
     }
 
     #[test]

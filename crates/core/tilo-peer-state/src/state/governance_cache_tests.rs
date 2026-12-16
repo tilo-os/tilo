@@ -97,6 +97,7 @@ fn a_reader_sets_keys_are_held_by_its_peoples_devices_alone() {
     let readers = collab_types::NamedReaders {
         role: None,
         people: readers,
+        every: false,
     };
     let holders = peer.governance().reader_key_holders(&readers, now).unwrap();
     let theirs: std::collections::BTreeSet<[u8; 32]> = people[..2]
@@ -121,6 +122,7 @@ fn a_role_reader_holds_the_keys_and_reads_without_being_named() {
     let readers = collab_types::NamedReaders {
         role: Some(Role::Moderator),
         people: std::collections::BTreeSet::from([people[0].user_public_key]),
+        every: false,
     };
     let holders = peer.governance().reader_key_holders(&readers, now).unwrap();
     assert_eq!(
