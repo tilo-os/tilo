@@ -375,6 +375,50 @@ fn the_same_pointer_position_gives_the_same_dock_from_either_direction() {
     assert_eq!(dock(&shell), resting);
 }
 
+/// A window resize moves the dock without a cursor event. The lens should
+/// arrive where a fresh hover on the new desktop would put it.
+#[test]
+fn resizing_the_desktop_moves_the_dock_under_a_still_pointer() {
+    let mut shell = StagedWindow::staged(
+        "the macos preset",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    shell.harness.hover_at(4.0, 4.0);
+    settle(&mut shell);
+    let resting = dock(&shell);
+    let pointer = resting[2].center();
+    shell.harness.hover_at(pointer.x, pointer.y);
+    settle(&mut shell);
+    assert!(grew_in_place(&dock(&shell), pointer));
+    shell.harness.resize((1080, 800)).unwrap();
+    settle(&mut shell);
+    let moved = dock(&shell);
+    shell.harness.hover_at(4.0, 4.0);
+    settle(&mut shell);
+    let resized = dock(&shell);
+    assert!(resized[2].center().distance(pointer) > resting[2].width());
+    shell.harness.hover_at(pointer.x, pointer.y);
+    settle(&mut shell);
+    let fresh = dock(&shell);
+    assert!(grew_in_place(&fresh, pointer), "{fresh:?}");
+    assert_eq!(moved.len(), fresh.len());
+    for (a, b) in moved.iter().zip(&fresh) {
+        assert!(
+            (a.width() - b.width()).abs() < 1.5 && a.center().distance(b.center()) < 1.5,
+            "resize retained old hover targets: {moved:?} vs {fresh:?}"
+        );
+    }
+    shell.harness.resize((1080, 720)).unwrap();
+    settle(&mut shell);
+    let mut off = tiles(&shell.harness.targets(), true);
+    off.retain(|rect| rect.y1 > 680.0);
+    assert_eq!(off.len(), resized.len(), "{off:?}");
+    for (tile, original) in off.iter().zip(&resized) {
+        assert!((tile.width() - original.width()).abs() < 1.5, "{off:?}");
+    }
+}
+
 // Check the actual controls. A run can fit the lane while squeezing
 // the wrappers narrower than the buttons painted inside them.
 fn check_dock_spacing(shell: &StagedWindow, count: usize) {
@@ -657,6 +701,7 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
     let mut samples = Vec::new();
     let mut regions = Vec::new();
     let mut missed = 0_usize;
+    let mut lagged = 0_usize;
     shell.harness.begin_profiling();
     for (from, to) in [(left, right), (right, left)] {
         for step in 0..=48 {
@@ -686,6 +731,13 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
                 .max_by(|a, b| a.width().total_cmp(&b.width()))
                 .unwrap();
             missed = missed.saturating_add(usize::from(at.x < peak.x0 || at.x > peak.x1));
+            // Gaps and the divider have no target. Allow one pixel for rounding.
+            if items
+                .iter()
+                .any(|tile| tile.contains(at) && peak.width() - tile.width() > 1.0)
+            {
+                lagged = lagged.saturating_add(1);
+            }
             let bg = tilo_process_services::background::Background::current();
             bg.park(start.checked_add(Duration::from_millis(16)).unwrap());
         }
@@ -702,7 +754,7 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
         resting.len()
     );
     eprintln!(
-        "Dock sweep over {} frames, CPU median {} µs, p95 {} µs, median regions {median}, pointer outside widest tile {missed} times",
+        "Dock sweep over {} frames, CPU median {} µs, p95 {} µs, median regions {median}, pointer outside widest tile {missed} times, hovered tile behind by over a pixel {lagged} times",
         samples.len(),
         samples[samples.len() / 2],
         samples[samples.len().saturating_mul(95) / 100]

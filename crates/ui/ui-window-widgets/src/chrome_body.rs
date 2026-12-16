@@ -92,6 +92,8 @@ pub struct ChromeBody {
     /// a top or foot edge, width up a side).
     reserve: bool,
     rest_across: Option<f64>,
+    /// The fixed point on the dock's outer edge, independent of tile growth.
+    anchor: Option<Point>,
     /// The style the container was built with, kept while the band is held so it comes back when
     /// the growth settles.
     resting_style: Option<taffy::Style>,
@@ -135,6 +137,7 @@ impl Described for ChromeBody {
             over: over.unwrap_or_default(),
             reserve,
             rest_across: None,
+            anchor: None,
             resting_style: None,
             container,
             rect: Rect::ZERO,
@@ -166,6 +169,11 @@ impl Described for ChromeBody {
         // another material, standing on another edge or over another ground repaints its band.
         if edge != self.edge || material != self.material || over != self.over {
             self.dirty = true;
+        }
+        if self.edge != edge {
+            self.anchor = None;
+            self.rest_across = None;
+            self.resting_style = None;
         }
         self.name = props.name;
         self.edge = edge;
@@ -210,6 +218,20 @@ impl ChromeBody {
         match self.edge {
             ChromeEdge::Top | ChromeEdge::Bottom => rect.height(),
             ChromeEdge::Leading | ChromeEdge::Trailing => rect.width(),
+        }
+    }
+
+    // Floating docks grow on both sides of their centre. A full taskbar
+    // keeps its leading edge. Neither should move the hover lens as it grows.
+    fn dock_anchor(&self, rect: Rect) -> Point {
+        let floating = self.shape == ChromeShape::Rounded;
+        let x = if floating { rect.center().x } else { rect.x0 };
+        let y = if floating { rect.center().y } else { rect.y0 };
+        match self.edge {
+            ChromeEdge::Top => Point::new(x, rect.y0),
+            ChromeEdge::Bottom => Point::new(x, rect.y1),
+            ChromeEdge::Leading => Point::new(rect.x0, y),
+            ChromeEdge::Trailing => Point::new(rect.x1, y),
         }
     }
 
@@ -418,7 +440,21 @@ impl Decorator for ChromeBody {
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         let growing = self.container.magnification() > 1.0 + 1e-4;
-        crate::magnify::layout_run(growing, self.edge, || {
+        let shift = if self.reserve {
+            let anchor = self.dock_anchor(tilo_ui_base::widget::layout_rect(taffy, node, origin));
+            let previous = self.anchor.unwrap_or(anchor);
+            // Rounded layout can move the midpoint half a pixel as a tile
+            // grows. Accumulate small moves until the dock actually travels.
+            if growing && anchor.distance(previous) < 1.0 {
+                vello::kurbo::Vec2::ZERO
+            } else {
+                self.anchor = Some(anchor);
+                anchor - previous
+            }
+        } else {
+            vello::kurbo::Vec2::ZERO
+        };
+        crate::magnify::layout_run(growing, self.edge, shift, || {
             self.container.apply_layout(taffy, node, origin);
         });
         self.rect = self.container.get_rect();

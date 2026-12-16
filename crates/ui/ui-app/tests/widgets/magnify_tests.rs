@@ -153,8 +153,8 @@ fn sweeping_toward_the_next_tile_moves_it_on_the_input_frame() {
     driver.hover_at(centre.x, centre.y);
     assert!(settle(&mut driver, &mut Vec::new()));
     let before = driver.targets()["t3"].height();
-    // Take one small step along the wave. The spring still has further to
-    // travel, but waiting for another event to see it start feels sticky.
+    // Take one small step along the wave. The neighbour should follow the
+    // pointer within a pixel without waiting for a later animation frame.
     driver.hover_at(centre.x + (next.x - centre.x) * 0.15, centre.y);
     let first = driver.targets()["t3"].height();
     assert!(
@@ -162,7 +162,7 @@ fn sweeping_toward_the_next_tile_moves_it_on_the_input_frame() {
         "neighbour stayed at {before} on the input frame"
     );
     assert!(settle(&mut driver, &mut Vec::new()));
-    assert!(driver.targets()["t3"].height() >= first);
+    assert!((driver.targets()["t3"].height() - first).abs() <= 1.0);
 }
 
 #[test]

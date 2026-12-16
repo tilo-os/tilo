@@ -11,7 +11,7 @@ use crate::ChromeEdge;
 use crate::window_preview::DockPicture;
 
 use taffy::{NodeId, TaffyTree};
-use vello::kurbo::{Point, Rect};
+use vello::kurbo::{Point, Rect, Vec2};
 
 use tilo_ui_base::component::{Component, Described, PartViews};
 use tilo_ui_base::motion::{ControlChange, MotionValue, frame_now, last_pointer};
@@ -22,18 +22,18 @@ use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 thread_local! {
     // A neighbour can push an unscaled tile sideways. Only a fully
     // rested run gives us new pointer anchors for its children.
-    static RUN: std::cell::Cell<(bool, ChromeEdge)> = const { std::cell::Cell::new((false, ChromeEdge::Bottom)) };
+    static RUN: std::cell::Cell<(bool, ChromeEdge, Vec2)> = const { std::cell::Cell::new((false, ChromeEdge::Bottom, Vec2::ZERO)) };
 }
 
 /// Scope the dock's layout pass, restoring the enclosing dock even on unwind.
-pub(crate) fn layout_run(growing: bool, edge: ChromeEdge, layout: impl FnOnce()) {
-    struct Restore((bool, ChromeEdge));
+pub(crate) fn layout_run(growing: bool, edge: ChromeEdge, shift: Vec2, layout: impl FnOnce()) {
+    struct Restore((bool, ChromeEdge, Vec2));
     impl Drop for Restore {
         fn drop(&mut self) {
             RUN.set(self.0);
         }
     }
-    let _restore = Restore(RUN.replace((growing, edge)));
+    let _restore = Restore(RUN.replace((growing, edge, shift)));
     layout();
 }
 
@@ -115,7 +115,9 @@ pub struct Magnify {
     /// Where the item rests: the pointer's distance is measured to this, not to the grown item,
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
-    scroll: vello::kurbo::Vec2,
+    scroll: Vec2,
+    /// Layout moved the dock under a still pointer after this frame's update.
+    retarget: bool,
     clip: Option<Rect>,
     /// The pointer left the window since it was last seen: nothing magnifies until it is back.
     away: bool,
@@ -142,7 +144,8 @@ impl Magnify {
             painted_compression: 0.0,
             applied: 0.0,
             rest: Rect::ZERO,
-            scroll: vello::kurbo::Vec2::ZERO,
+            scroll: Vec2::ZERO,
+            retarget: false,
             clip: None,
             away: false,
             motion: EffectiveMotion::default(),
@@ -208,6 +211,7 @@ impl Magnify {
 
     /// Follow the pointer: set the growth's target and lay the child at what that is now.
     fn follow(&mut self, now: tilo_clock::time::Instant) -> bool {
+        self.retarget = false;
         let target = self.target();
         let timing = ControlChange::magnify(self.motion);
         let previous = self.extra.target();
@@ -220,7 +224,10 @@ impl Magnify {
             let step = target - previous;
             let remaining = target - self.extra.get(now);
             if step * remaining > 0.0 {
-                let direct = 0.8 * falloff(step.abs() / (self.zoom * 0.35));
+                // Track ordinary sweeps directly (about a sixth of a tile
+                // per frame at the steepest part of the curve). Blend back
+                // to spring motion for jumps approaching half the zoom range.
+                let direct = falloff((step.abs() / self.zoom - 0.16) / 0.34);
                 self.extra
                     .shift_by(step.signum() * step.abs().min(remaining.abs()) * direct);
             }
@@ -368,7 +375,7 @@ impl Widget for Magnify {
         {
             target.place(taffy, rect.center());
         }
-        let (growing, edge) = RUN.get();
+        let (growing, edge, shift) = RUN.get();
         let scroll = tilo_ui_base::widget::layout::scroll_translation();
         self.clip = tilo_ui_base::widget::layout_clip();
         if let Some(picture) = &mut self.preview {
@@ -381,8 +388,9 @@ impl Widget for Magnify {
                 && self.clip.is_none_or(|clip| clip.intersect(well) == well);
             picture.place(visible.then_some(well));
         }
+        let movement = shift + (scroll - self.scroll);
         if !self.rest.is_zero_area() {
-            self.rest = self.rest + (scroll - self.scroll);
+            self.rest = self.rest + movement;
         }
         self.scroll = scroll;
         if rect != self.rect || edge != self.edge {
@@ -394,6 +402,9 @@ impl Widget for Magnify {
         // here, so the item's growth never moves the place it is measured against.
         if self.applied <= 1e-4 && (!growing || self.rest.is_zero_area()) {
             self.rest = rect;
+        }
+        if movement != Vec2::ZERO {
+            self.retarget = (self.target() - self.extra.target()).abs() > 1e-4;
         }
     }
 
@@ -527,7 +538,8 @@ impl Widget for Magnify {
     fn needs_animation_frame(&self) -> bool {
         // The spring can expire between two frames. Keep the last layout owed
         // until the scale actually applied to the button reaches its destination.
-        self.release.is_moving(frame_now())
+        self.retarget
+            || self.release.is_moving(frame_now())
             || self.compression.is_moving(frame_now())
             || (self.painted_compression - self.compression.target()).abs() > f64::EPSILON
             || self.extra.is_moving(frame_now())
