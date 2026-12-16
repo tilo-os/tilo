@@ -23,13 +23,8 @@ target="$(jq -er '.repository' "$medium/target.json")@$(jq -er '.target_digest' 
 rm -rf "$out"
 mkdir -p "$out/cycle"
 
-encoder_dir="$CARGO_TARGET_DIR/imager-profile"
-cargo build --release --locked \
-  --manifest-path tools/imager-profile/Cargo.toml --target-dir "$encoder_dir" >/dev/null
-encoder="$encoder_dir/release/tilo-imager-profile"
-test -f "$encoder" && test ! -L "$encoder" && test -x "$encoder"
-export TILO_PROFILE_ENCODER="$encoder"
-export TILO_PROFILE_ENCODER_SHA256="$(sha256sum "$encoder" | awk '{print $1}')"
+: "${TILO_PROFILE_ENCODER:?run through installer-cycle-host.sh}"
+: "${TILO_PROFILE_ENCODER_SHA256:?missing profile encoder digest}"
 
 export TILO_VM_DISPLAY=2d TILO_ACCEL=kvm TILO_DISTROBOX= TILO_MEM="${TILO_MEM:-8192}"
 export TILO_BOOT_WAIT_SECS="${TILO_BOOT_WAIT_SECS:-1800}"

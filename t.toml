@@ -7211,9 +7211,9 @@ name = "medium/whpx-medium-aarch64"
 # Takes an identity token from t for the registry and reads the public release hosts; the
 # private board child needs the stored registry token.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "[[ -n $T_INPUT_TARGET_IMAGE && -n $T_INPUT_LIVE_BASE_IMAGE && -n $T_INPUT_SOURCE_REVISION ]] || { echo 'medium/whpx-medium-aarch64 needs --input target_image=...,live_base_image=...,source_revision=... from a published, signed release' >&2; exit 2; }\nbash tools/ci/install-packages.sh tools/ci/packages/os-vm.txt\nbash tools/ci/publish/installer-whpx-medium.sh $T_INPUT_TARGET_PROFILE \"$T_INPUT_TARGET_IMAGE\" \"$T_INPUT_LIVE_BASE_IMAGE\" \"$T_INPUT_SOURCE_REVISION\" /target/imager-whpx-medium\n"
+run = "[[ -n $T_INPUT_TARGET_IMAGE && -n $T_INPUT_LIVE_BASE_IMAGE && -n $T_INPUT_SOURCE_REVISION ]] || { echo 'medium/whpx-medium-aarch64 needs --input target_image=...,live_base_image=...,source_revision=... from a published, signed release' >&2; exit 2; }\nbash tools/ci/publish/installer-whpx-medium.sh $T_INPUT_TARGET_PROFILE \"$T_INPUT_TARGET_IMAGE\" \"$T_INPUT_LIVE_BASE_IMAGE\" \"$T_INPUT_SOURCE_REVISION\" /target/imager-whpx-medium\n"
 needs = ["bootc-alongside-aarch64", "signing-tools"]
-image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
+image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
 env = { TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/aarch64/bootc" }
 secrets = ["REGISTRY_TOKEN"]
 requires = ["arch=aarch64", "disk-100g"]
@@ -7229,11 +7229,12 @@ dispatch_inputs = { target_image = "", live_base_image = "", source_revision = "
 
 [[check]]
 name = "medium/whpx-aarch64"
-# dnf installs from Fedora's mirrors, which are no fixed host list.
+# Use the same prepared tools as the ARM installer cycle. Signing still requires KMS.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "bash tools/ci/install-packages.sh tools/ci/packages/os-vm.txt tools/ci/packages/qemu-aarch64.txt tools/ci/packages/installer-cycle.txt\n[[ -n $T_INPUT_LIVE_BASE_IMAGE ]] || { echo 'medium/whpx-aarch64 needs --input live_base_image=... from a published, signed release' >&2; exit 2; }\nTILO_INSTALLER_CYCLE_STORAGE=/var/tmp/tilo-installer-whpx bash tools/ci/installer-whpx-cycle.sh /target/imager-whpx-medium \"$T_INPUT_LIVE_BASE_IMAGE\" /target/imager-whpx\n"
-needs = ["medium/whpx-medium-aarch64", "tilo-vm-binary-aarch64", "signing-tools"]
-env = { TILO_VM_BIN = "/target/tilo-vm-bin/tilo-vm", COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-release-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner" }
+run = "[[ -n $T_INPUT_LIVE_BASE_IMAGE ]] || { echo 'medium/whpx-aarch64 needs --input live_base_image=... from a published, signed release' >&2; exit 2; }\nbash tools/ci/installer-cycle-host.sh bash tools/ci/installer-whpx-cycle.sh /target/imager-whpx-medium \"$T_INPUT_LIVE_BASE_IMAGE\" /target/imager-whpx\n"
+needs = ["medium/whpx-medium-aarch64", "tilo-vm-tool-aarch64", "installer-cycle-tools-aarch64", "installer-efi-aarch64", "signing-tools"]
+image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-release-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner" }
 requires = ["arch=aarch64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/imager-whpx/**"]
