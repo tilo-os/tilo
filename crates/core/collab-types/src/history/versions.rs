@@ -81,6 +81,8 @@ pub struct Touches {
     by_newest: std::collections::BTreeSet<(std::cmp::Reverse<(u64, u64)>, String)>,
     /// The steps of whoever invoked them, in the order they were read ([`Self::invoked`]).
     invoked: Vec<InvokedStep>,
+    // Undo can be queried before anyone asks for individual resource versions.
+    invoked_heads: Vec<automerge::ChangeHash>,
 }
 
 /// A change an invocation made, as one step of its invoker's: what an undo of theirs takes
@@ -103,10 +105,9 @@ pub struct InvokedStep {
 }
 
 impl InvokedStep {
-    /// The step `change` is; `None` for a change that is no one's step: what makes a record,
+    /// The step a stamp names, or `None` for a change that is no one's step: what makes a record,
     /// housekeeping and content from outside, and a change no call names.
-    fn of(change: &automerge::Change) -> Option<Self> {
-        let stamp = Stamp::of(change)?;
+    fn of(stamp: Stamp, op: u64) -> Option<Self> {
         // What makes a record is the platform's, not the step of a person naming the record's
         // kind: a root made at a host's start names the person it made it for, and undo would
         // otherwise take that making back instead of their last edit.
@@ -124,7 +125,7 @@ impl InvokedStep {
         Some(Self {
             by: stamp.invoked_by()?,
             moment: stamp.moment,
-            op: change.start_op().get(),
+            op,
             gesture: stamp
                 .context
                 .as_ref()
@@ -278,11 +279,30 @@ impl Touches {
         self.by_id.get(id)
     }
 
-    /// Each step of whoever invoked it the document's changes hold, as last read
-    /// ([`Self::read`]), in the order they were read: read with the rest of each change, so what a
-    /// window's Undo and Redo would do costs no read of the document's history of its own.
+    /// The invocation steps as last read by [`Self::read`] or [`Self::read_invoked`].
     pub fn invoked(&self) -> &[InvokedStep] {
         &self.invoked
+    }
+
+    /// Undo and Redo only need the labels and operation numbers. On a cold
+    /// start leave decoding edits and finding their paths to a version read.
+    pub fn read_invoked(&mut self, doc: &Automerge) -> &[InvokedStep] {
+        let heads = doc.get_heads();
+        if self.invoked_heads != heads {
+            if self.invoked_heads.iter().any(|head| !doc.has_change(head)) {
+                self.invoked.clear();
+                self.invoked_heads.clear();
+            }
+            self.invoked.extend(
+                doc.get_changes_meta(&self.invoked_heads)
+                    .into_iter()
+                    .filter_map(|meta| {
+                        InvokedStep::of(Stamp::of_message(meta.message.as_deref()?)?, meta.start_op)
+                    }),
+            );
+            self.invoked_heads = heads;
+        }
+        self.invoked()
     }
 
     /// Read the changes the document took since the last read. Versions read from changes the
@@ -296,6 +316,9 @@ impl Touches {
         if heads != self.heads {
             let changes = doc.get_changes(&self.heads);
             self.take(doc, doc_id, &changes, heads);
+        } else if self.invoked_heads != heads {
+            // A steps-only read may have seen a draft that was abandoned.
+            self.read_invoked(doc);
         }
     }
 
@@ -315,9 +338,20 @@ impl Touches {
         changes: &[automerge::Change],
         heads: Vec<automerge::ChangeHash>,
     ) {
+        // When the two readings are in step, reuse the changes already
+        // fetched for versions. Otherwise catch up from the labels alone.
+        let together = self.invoked_heads == self.heads;
+        if together {
+            self.invoked_heads.clone_from(&heads);
+        } else {
+            self.read_invoked(doc);
+        }
         for change in changes {
             tilo_actions::profiling::measure("history.change.read", || ());
-            if let Some(step) = InvokedStep::of(change) {
+            if together
+                && let Some(step) = Stamp::of(change)
+                    .and_then(|stamp| InvokedStep::of(stamp, change.start_op().get()))
+            {
                 self.invoked.push(step);
             }
             if let Some((id, version)) = checkpoint(change) {
@@ -501,6 +535,8 @@ mod tests {
         invoked(&mut draft, "drafted", 2);
 
         let mut touches = Touches::default();
+        touches.read_invoked(draft.document());
+        assert_eq!(invocations(&touches), ["first", "drafted"]);
         touches.read(draft.document(), "store");
         assert_eq!(invocations(&touches), ["first", "drafted"]);
 
@@ -512,6 +548,7 @@ mod tests {
         );
 
         invoked(&mut doc, "second", 3);
+        touches.read_invoked(doc.document());
         touches.read(doc.document(), "store");
         assert_eq!(
             invocations(&touches),

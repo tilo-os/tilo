@@ -2080,8 +2080,7 @@ impl Store {
                 documents.push(document);
             }
         }
-        // Each document's steps are read with the rest of its history, as its changes are taken
-        // in ([`collab_types::history::Touches`]): only what it took since is read here.
+        // Reuse any history already indexed and read only the missing change labels.
         let touches = Arc::clone(&self.touches);
         let mut all = Vec::new();
         for document in documents {
@@ -2092,25 +2091,29 @@ impl Store {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let read = touches.entry(document.clone()).or_default();
-            read.read(doc, &document);
-            all.extend(read.invoked().iter().filter(|step| step.by == by).cloned());
+            all.extend(
+                read.read_invoked(doc)
+                    .iter()
+                    .filter(|step| step.by == by)
+                    .cloned(),
+            );
             drop(touches);
         }
         latest_steps(all, steps)
     }
 
-    /// The document `doc` when it exists, in memory or at the source; `None` for one never
-    /// written.
-    fn existing(&mut self, doc: &str) -> Result<Option<&mut Automerge>, StoreError> {
+    /// Load a missing document without detaching it from other readers. Only
+    /// a writer ([`Self::doc`]) needs a private copy of a shared change graph.
+    fn existing(&mut self, doc: &str) -> Result<Option<&Automerge>, StoreError> {
         if !self.docs.contains_key(doc) {
             let Some(bytes) = self.source.as_mut().and_then(|source| source(doc)) else {
                 return Ok(None);
             };
             self.docs
                 .insert(doc.to_owned(), Arc::new(Automerge::load(&bytes)?));
+            self.written(doc);
         }
-        self.written(doc);
-        Ok(self.docs.get_mut(doc).map(Arc::make_mut))
+        Ok(self.document(doc))
     }
 
     /// The heads of the document `doc`, in memory or at the source; none for one never written.
@@ -2220,7 +2223,6 @@ impl Store {
         let Some(doc) = self.existing(&doc_id)? else {
             return Ok(None);
         };
-        let doc: &Automerge = doc;
         Ok((doc.length(ROOT) > 0).then_some((doc, ROOT)))
     }
 
@@ -2236,7 +2238,7 @@ impl Store {
         id: &str,
     ) -> Result<Option<&Automerge>, StoreError> {
         let (doc_id, _) = self.content_of(kind, id)?;
-        Ok(self.existing(&doc_id)?.map(|doc| &*doc))
+        self.existing(&doc_id)
     }
 
     /// [`Self::content_document`] as a copy that shares the document until either changes: what
@@ -2416,6 +2418,7 @@ impl Store {
             return Ok(Vec::new());
         }
         let copy = old.fork();
+        let old = self.doc(&old_id)?;
         if let Some((actor, _)) = &under {
             old.set_actor(actor.clone());
         }
@@ -5447,14 +5450,14 @@ fn latest_steps(
 ) -> (Vec<String>, Vec<String>) {
     // An undo stands while nothing has taken it back since: the newest changes decide which
     // steps are in effect.
-    let undos: Vec<(String, String)> = all
+    let targets: std::collections::HashSet<&str> = all
         .iter()
-        .filter_map(|step| Some((step.invocation.clone(), step.undoes.clone()?)))
+        .filter_map(|step| step.undoes.as_deref())
         .collect();
-    let mut undone: std::collections::HashSet<&str> = undos
+    let mut undone: std::collections::HashSet<&str> = all
         .iter()
-        .filter(|(undo, _)| !undos.iter().any(|(_, taken)| taken == undo))
-        .map(|(_, taken)| taken.as_str())
+        .filter(|step| !targets.contains(step.invocation.as_str()))
+        .filter_map(|step| step.undoes.as_deref())
         .collect();
     // An undo of one call of a gesture took the whole gesture back ([`Store::undo`]).
     let gone: std::collections::HashSet<&str> = all

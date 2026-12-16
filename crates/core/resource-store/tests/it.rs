@@ -3311,6 +3311,11 @@ mod store {
         use automerge::ReadDoc as _;
         use automerge::transaction::Transactable as _;
 
+        let person = "09".repeat(32);
+        let stamp = |verb: &str, id: &str| Stamp {
+            invoker: person.clone(),
+            ..stamp(verb, id)
+        };
         let all = |_: &str| true;
         let mut store = issues();
         store
@@ -3359,6 +3364,15 @@ mod store {
             )
             .unwrap();
 
+        // A second view keeps the same document while the window checks Undo.
+        let before = store.content_shared(ISSUE, "a").unwrap().unwrap();
+        let (steps, _) = store.steps(3, &person, &[ISSUE.to_owned()]);
+        assert!(steps.iter().any(|id| id == "i2"));
+        assert!(std::sync::Arc::ptr_eq(
+            &before,
+            &store.content_shared(ISSUE, "a").unwrap().unwrap()
+        ));
+
         let undo = Stamp {
             undoes: Some("i2".to_owned()),
             ..stamp("rename", "i4")
@@ -3379,6 +3393,10 @@ mod store {
         assert!(store.get(ISSUE, "b", &all).is_none());
         let (doc, root) = store.content(ISSUE, "a").unwrap().unwrap();
         let note = doc.get(&root, "note").unwrap().unwrap().0.to_string();
+        assert_eq!(
+            before.get(&root, "note").unwrap().unwrap().0.to_string(),
+            "\"second\""
+        );
         assert_eq!(note, "\"first\"");
         // Each is stamped as the undo, one invocation per change.
         for write in &written {
