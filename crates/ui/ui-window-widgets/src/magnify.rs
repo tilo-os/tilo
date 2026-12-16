@@ -202,7 +202,7 @@ impl Magnify {
     }
 
     /// Follow the pointer: set the growth's target and lay the child at what that is now.
-    fn follow(&mut self, now: tilo_clock::time::Instant) {
+    fn follow(&mut self, now: tilo_clock::time::Instant) -> bool {
         let timing = ControlChange::magnify(self.motion);
         self.extra.set(self.target(), timing, now);
         let scale = self.extra.get(now);
@@ -212,7 +212,9 @@ impl Magnify {
             self.dirty = true;
             // The item's own size follows the growth, so the run it stands in makes room for it.
             tilo_ui_base::widget::note_layout_moved();
+            return true;
         }
+        false
     }
 }
 
@@ -300,8 +302,8 @@ impl Widget for Magnify {
         path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
         let now = frame_now();
-        self.follow(now);
-        let moving = self.extra.is_moving(now);
+        let changed = self.follow(now);
+        let moving = changed || self.extra.is_moving(now);
         let child = self.child.update(state, path);
         moving || child
     }
@@ -434,7 +436,12 @@ impl Widget for Magnify {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.extra.is_moving(frame_now()) || self.child.needs_animation_frame()
+        // The spring can expire between two frames. Keep the last layout owed
+        // until the scale actually applied to the button reaches its destination.
+        self.extra.is_moving(frame_now())
+            || (self.extra.target() - self.applied).abs() > 1e-4
+            || (self.extra.target() == 0.0 && self.applied > 0.0)
+            || self.child.needs_animation_frame()
     }
 
     fn needs_redraw(&self) -> bool {
