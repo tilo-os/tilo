@@ -91,6 +91,7 @@ APP_QUERY = "Search apps, windows, actions and files"
 # AT-SPI role numbers (AtspiRole) the check tells apart.
 ROLE_PAGE_TAB = 37
 ROLE_PAGE_TAB_LIST = 38
+ROLE_TREE_ITEM = 91
 # Document frame, spreadsheet, presentation, text, web and email.
 DOCUMENT_ROLES = frozenset({82, 92, 93, 94, 95, 96})
 LAUNCH_TIMEOUT_SECONDS = 120
@@ -290,12 +291,20 @@ class AtspiClient:
         ]
 
     def click(self, tree: dict[str, str], expected: str) -> None:
-        for path in self.clickable(tree, expected):
-            result = self.call(path, "org.a11y.atspi.Action.DoAction", "0")
-            if "true" not in result:
-                raise CheckError(f"AT-SPI action {expected!r} was rejected: {result.strip()}")
-            return
-        raise CheckError(f"AT-SPI tree has no click-capable node named {expected!r}")
+        paths = self.clickable(tree, expected)
+        if not paths:
+            raise CheckError(f"AT-SPI tree has no click-capable node named {expected!r}")
+        path = paths[0]
+        if len(paths) > 1:
+            # A sidebar destination and its published command can share a
+            # name. The command can open a permission prompt instead of
+            # navigating, so prefer a unique sidebar item in either tree order.
+            navigation = [item for item in paths if self.role(item) == ROLE_TREE_ITEM]
+            if len(navigation) == 1:
+                path = navigation[0]
+        result = self.call(path, "org.a11y.atspi.Action.DoAction", "0")
+        if "true" not in result:
+            raise CheckError(f"AT-SPI action {expected!r} was rejected: {result.strip()}")
 
 
 # Below its breakpoint an app built on the shared shell shows one screen at a
