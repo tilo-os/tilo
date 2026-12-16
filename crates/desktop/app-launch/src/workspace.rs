@@ -141,7 +141,7 @@ impl Workspace {
 
     /// The folders a launch of `app` binds, and whether it may write each, as of `now`: the
     /// filesystem half of the sandbox [`Self::write_grants`] has the launcher build, which the
-    /// session follows while the app runs ([`crate::workspace`]).
+    /// session reads again while the app runs to follow a grant the workspace takes back.
     #[must_use]
     pub fn granted_folders(&self, app: &str, now: Option<u64>) -> Vec<Folder> {
         launcher::capabilities::granted_folders(app, &self.grants_for_launch(app).sandbox, now)

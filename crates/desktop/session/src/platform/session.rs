@@ -286,6 +286,11 @@ impl Session {
                 .borrow()
                 .name_this_device(identity.device_cert.device_label);
         }
+        // An app that closed and opened again because the workspace refused it a folder says so
+        // where every notice of the session's is told, naming the app and the folder.
+        if let Some(launch) = &options.launch {
+            launch.answer_notices_with(crate::notifications::RoleNotices::of(&notifications));
+        }
         // The pictures the shell shows are this device's: a change of the person's reaches them too.
         let wallpapers = std::sync::Arc::new(crate::wallpapers::Wallpapers::new(
             options.records.as_ref(),

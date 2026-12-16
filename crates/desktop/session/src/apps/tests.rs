@@ -1023,8 +1023,20 @@ fn a_decision_made_ahead_wakes_no_pass_and_the_open_takes_it() {
     );
 }
 
-/// Install [`READER`] in `home`'s own app store, as the device's daemon installs a package: the
-/// store the environment names holds one entry, whose payload the launcher would start.
+/// The notices a session told, as a test reads them back.
+#[derive(Clone, Default)]
+struct Told(std::rc::Rc<std::cell::RefCell<Vec<crate::platform::notice::Notice>>>);
+
+impl crate::platform::notice::Notices for Told {
+    fn show(&self, notice: &crate::platform::notice::Notice) {
+        self.0.borrow_mut().push(notice.clone());
+    }
+
+    fn withdraw(&self, _tag: &str) {}
+}
+
+/// Install the package `app` in `home`'s own app store, as the device's daemon installs one: the
+/// store the environment names holds a single entry, whose payload the launcher would start.
 fn install_reader(home: &mut tilo_test_env::TestHome, app: &str) {
     use std::fmt::Write as _;
     let store = home.data().join("tilo-apps");
@@ -1117,6 +1129,10 @@ fn grant_folders(
 /// lose a bind it was started with, so the app closes and starts again from the grants the
 /// workspace holds now, and the person is told which folder it was.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one app's whole flow, from its start to what follows the workspace taking a folder"
+)]
 fn a_folder_the_workspace_stops_granting_takes_the_running_app_with_it() {
     const APP: &str = "so.tilo.reader";
     let mut home = tilo_test_env::TestHome::new().expect("a home");
@@ -1135,6 +1151,8 @@ fn a_folder_the_workspace_stops_granting_takes_the_running_app_with_it() {
         None,
         Some(launcher.path().to_owned()),
     );
+    let told = Told::default();
+    apps.answer_notices_with(std::rc::Rc::new(told.clone()));
     let workspace_id = tilo_desktop_model::WorkspaceId::from_u128(1);
     let workspace = workspace_id.to_string();
     let desktop = crate::platform::surfaces::desktop(workspace_id, 7);
@@ -1239,5 +1257,18 @@ fn a_folder_the_workspace_stops_granting_takes_the_running_app_with_it() {
             .values()
             .any(|launch| launch.app == APP),
         "the app is running again"
+    );
+
+    let told = told.0.borrow();
+    assert_eq!(told.len(), 1, "the person is told once why it restarted");
+    assert!(
+        told[0].title.contains("Reader"),
+        "the notice names the app: {:?}",
+        told[0]
+    );
+    assert!(
+        told[0].body.contains(&granted.display().to_string()),
+        "the notice names the folder the workspace took: {:?}",
+        told[0]
     );
 }

@@ -642,6 +642,19 @@ pub(crate) fn went_back_notice(fallback: &update::Fallback) -> Notice {
     )
 }
 
+/// The notice that `app` was restarted because the workspace no longer lets it use `folders`: a
+/// sandbox cannot lose a folder it was started with, so the app closed and opened again without
+/// them, and the person is told which they were.
+pub(crate) fn app_folder_refused_notice(app: &str, folders: &[String]) -> Notice {
+    let folders = folders.join(", ");
+    Notice::new(
+        t("app-folder-refused-app"),
+        1,
+        t_args("app-folder-refused-title", &[("app", app.into())]),
+        t_args("app-folder-refused-body", &[("folder", folders.into())]),
+    )
+}
+
 /// The notice that a workspace this session made is not on this computer's workspace service yet:
 /// founding it there is asked for again, and until it lands the workspace exists only here.
 pub(crate) fn workspace_not_founded_notice(name: &str, reason: &str) -> Notice {

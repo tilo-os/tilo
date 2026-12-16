@@ -1,7 +1,7 @@
 //! What becomes of a launch this session started: the windows the desktop gives a place, the
 //! launches those windows belong to, and how a launch that ended is read.
 
-use tilo_app_launch::{Event, HeldLink, Planned};
+use tilo_app_launch::{Event, HeldLink, Kind, Launch, Planned};
 
 use super::{ApiError, Apps, Cause, Closed, Got, LaunchState, Launching, not_opened};
 
@@ -52,8 +52,14 @@ impl Apps {
         // whoever asked is told why at once.
         self.admitted(workspace)?;
         let launches = self.state.borrow().launches.clone();
-        let mut state = self.state.borrow_mut();
         let windowless = planned.env.contains_key(ui::window_link::NO_WINDOW_ENV);
+        // A package runs in a sandbox that binds the workspace's folders as they are at its start:
+        // what this launch is bound with is noted once it is written down, and the session follows
+        // those grants while it runs ([`super::folders`]).
+        let bound = (planned.kind == Kind::Package && !windowless)
+            .then(|| asked.and_then(Launch::parse))
+            .flatten();
+        let mut state = self.state.borrow_mut();
         // The launch's share in the launch-latency log runs from the request to the first presented
         // frame: the launcher's and the app's in this log, the surface's in the compositor's. A
         // launch with no window presents none.
@@ -128,6 +134,9 @@ impl Apps {
             state.tickets.insert(started.id, ticket);
         }
         drop(state);
+        if let Some(launch) = bound {
+            self.note_bound(started.id, launch, workspace, instance);
+        }
         tracing::info!(
             app = %planned.app,
             pid = started.pid,
@@ -159,7 +168,13 @@ impl Apps {
             // The launch is over: its link retires with it, so the app's next window there starts a
             // process again, and its record keeps how far it got, for whoever reads it later.
             self.state.borrow_mut().held.remove(&event.id);
+            self.forget_bound(event.id);
             self.tell_daemon_ended(&event);
+            // The workspace took a folder from this launch: it ended here, and starts again with
+            // the grants as they are now, in the tab its window stood in.
+            if self.refused_ended(&event) {
+                continue;
+            }
             let launch = self.state.borrow().launched.get(&event.id).cloned();
             // A keeper killed while no desktop was there took its app with it: this session never
             // started the app, and the tab it stood in says it stopped working once the saved
@@ -418,7 +433,7 @@ impl Apps {
 
     /// Write down that launch `id` ended with `got`: what the launch's window is read as having
     /// done, for whoever asks after it.
-    fn end_launch(&self, id: u64, got: Got) {
+    pub(super) fn end_launch(&self, id: u64, got: Got) {
         let mut state = self.state.borrow_mut();
         if let Some(launch) = state.launched.get_mut(&id) {
             launch.got = got;

@@ -29,6 +29,7 @@ use tilo_desktop_search::providers::PublishedActions;
 use tilo_desktop_search::providers::jobs::JobEntry;
 use tilo_session_core::desktop::outcome::{Closed, Outcome};
 
+mod folders;
 mod items;
 mod launch;
 mod native;
@@ -130,6 +131,9 @@ pub struct Apps {
     /// ([`Self::lend_link_home`]): what a tilolang window's host mints a resource's `share-link`
     /// under ([`Self::link_home`]).
     link_home: RefCell<Option<LinkHomeOf>>,
+    /// The folders each running app's sandbox was bound with, followed while it runs: what the
+    /// workspace's grants take from it ([`folders`]).
+    folders: folders::Folders,
     /// What the person is asked about an app's network before it first starts ([`reach`]).
     reach: reach::Reach,
     /// The packages' native parts this session asked about and runs ([`native`]).
@@ -482,6 +486,7 @@ impl Apps {
             device_answers: RefCell::new(None),
             admission: RefCell::new(None),
             link_home: RefCell::new(None),
+            folders: folders::Folders::default(),
             reach: reach::Reach::default(),
             native: native::NativeParts::default(),
             items: items::Items::default(),
@@ -1338,6 +1343,7 @@ impl Apps {
         self.move_instances();
         self.start_asked_now();
         self.follow_items();
+        self.follow_folders();
         self.follow_ended();
         self.follow_workspaces();
         self.forget_closed_content();
