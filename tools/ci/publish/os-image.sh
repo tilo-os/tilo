@@ -325,7 +325,7 @@ case ${1:-} in
     phase load
     load_image "$in" localhost/tilo-vm:ci "$revision"
     phase firmware
-    stage_board_firmware "$board"
+    bash "$repo_root/tools/ci/publish/board-firmware.sh" "$board"
     # The snapshot the OS image was built from, as the dev image takes it.
     rpms_snapshot "$arch"
     # The board image's update origin: the tag os-board-publish.sh pushes it under.

@@ -252,7 +252,7 @@ build_env() {
 # What a board layer builds with besides: the board's firmware, staged where the pieces bind it
 # from, its profile, its update origin and the generation of its own series.
 board_env() {
-  stage_board_firmware "$board"
+  bash "$repo_root/tools/ci/publish/board-firmware.sh" "$board"
   TILO_TARGET_IMGREF=code.tilo.so/tilo/tilo:$board-$(git rev-parse --verify HEAD) \
     || die 'a board release names its commit: git = true'
   export TILO_HARDWARE_PROFILE=$board TILO_TARGET_IMGREF

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Stage rootfs firmware under os/hardware/firmware/BOARD. Only board builds
+# read this file. Changes to build-lib.sh date every OCI build in source-date.sh.
+set -euo pipefail
+. "$(dirname -- "${BASH_SOURCE[0]}")/build-lib.sh"
+
+case ${1:?usage: board-firmware.sh BOARD} in
+  lenovo-83ed)
+    python3 "$repo_root/os/dev/hardware-firmware-artifact.py" import \
+      --reference "$(publication TILO_LENOVO_FIRMWARE_REF)" \
+      --manifest-sha256 "$(publication TILO_LENOVO_FIRMWARE_MANIFEST_SHA256)" \
+      --profile lenovo-83ed --architecture aarch64 --repo "$repo_root" >/dev/null ;;
+  orangepi-3b-v2-1)
+    TILO_ASSET_OFFLINE=1 bash "$repo_root/os/dev/fetch-orangepi-wifi-firmware.sh" ;;
+  raspberry-pi-4b|raspberry-pi-400|raspberry-pi-5)
+    # No OEM files in the rootfs. The Pi firmware goes on the ESP.
+    mkdir -p "$repo_root/os/hardware/firmware/$1" ;;
+  *) die "no firmware source for the board $1" ;;
+esac
