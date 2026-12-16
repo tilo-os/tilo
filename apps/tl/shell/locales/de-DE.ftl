@@ -316,6 +316,9 @@ d-vglzmkiy = Das Ein/Aus-Teil entfernen
 d-g7yuomid = Das Aufgaben-Teil entfernen
     .doc = Eine Shell, die das zurückgezogene Teil `tasks` behielt, verliert es: was ein Agent tut, ist der Zug einer Unterhaltung, den Chat zeigt, also hat die Leiste keinen Haufen laufender Aufgaben.
 
+d-gqoxv77q = Notizbuchsymbol für Notizen
+    .doc = Angeheftete Verknüpfungen zu Notizen erhalten das neue Notizbuchsymbol, wenn sie noch das alte Standardsymbol verwenden.
+
 d-eanbdi6l = Dieses Layout verwenden
     .doc = Verwendet die Vorgabe `layout`: jede Einstellung, die sie nennt, auf einmal.
 

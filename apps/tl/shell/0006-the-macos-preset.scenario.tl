@@ -5,7 +5,7 @@ scenario "the macos preset" {
     stage(device.overlays, device.Overlays(here: "none"))
     d.people.insert(LayoutPerson(key: "mia", name: "Mia"))
     let s = shell
-    s.dock_items.insert(DockItem(key: "notes", title: "Notes", icon: "file-text"))
+    s.dock_items.insert(DockItem(key: "notes", title: "Notes", icon: "notebook"))
     s.dock_items.insert(DockItem(key: "mail", title: "Mail", icon: "mail", badge: 3))
     s.dock_items.insert(DockItem(key: "chat", title: "Chat", icon: "message-square", running: true))
     s.dock_items.insert(DockItem(key: "files", title: "Files", icon: "folder"))

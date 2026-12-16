@@ -25,7 +25,8 @@ fn named(name: &str) -> Option<Icon> {
     Some(match name {
         "browser" => Icon::Globe,
         "file-explorer" => Icon::Folder,
-        "notes" | "word-processor" | "scratchpad" => Icon::FileText,
+        "notes" => Icon::Notebook,
+        "word-processor" | "scratchpad" => Icon::FileText,
         "terminal" => Icon::SquareTerminal,
         "settings" => Icon::Settings,
         "store" => Icon::ShoppingBag,
@@ -87,7 +88,7 @@ mod tests {
 
         phase known_apps_get_their_own_glyph_whatever_the_build_prefix;
         {
-            assert_eq!(app_glyph("so.tilo.notes", Some("Office")), Icon::FileText);
+            assert_eq!(app_glyph("so.tilo.notes", Some("Office")), Icon::Notebook);
             assert_eq!(app_glyph("dev.tilo.terminal", None), Icon::SquareTerminal);
             assert_eq!(app_glyph("so.tilo.browser", None), Icon::Globe);
             assert_eq!(app_glyph("so.tilo.file-explorer", None), Icon::Folder);
@@ -104,7 +105,7 @@ mod tests {
         {
             assert_eq!(
                 app_glyph("host:so.tilo.notes", None),
-                Icon::FileText,
+                Icon::Notebook,
                 "a window of an app the machine installed shows that app's glyph"
             );
             assert_eq!(

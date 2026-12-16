@@ -17,7 +17,7 @@ scenario "the dock at the top" {
     s.dock_fit = .floating
     s.dock_zoom = true
     s.bar_edge = .bottom
-    s.dock_items.insert(DockItem(key: "so.tilo.notes", title: "Notes", icon: "file-text"))
+    s.dock_items.insert(DockItem(key: "so.tilo.notes", title: "Notes", icon: "notebook"))
     s.dock_items.insert(DockItem(key: "so.tilo.mail", title: "Mail", icon: "mail", badge: 12))
     s.dock_items.insert(DockItem(key: "so.tilo.files", title: "Files", icon: "folder"))
 }

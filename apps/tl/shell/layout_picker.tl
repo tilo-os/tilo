@@ -193,7 +193,7 @@ view preview_dock(preset: ChromePreset) {
         fill: if preset == .windows { 1 } else { 0 },
     ) {
         ui.Icon(.layout_grid, size: if preset == .macos { .large } else { .regular }, tile: tiled)
-        ui.Icon(.file_text, size: if preset == .macos { .large } else { .regular }, tile: tiled)
+        ui.Icon(.notebook, size: if preset == .macos { .large } else { .regular }, tile: tiled)
         ui.Icon(.mail, size: if preset == .macos { .large } else { .regular }, tile: tiled)
         ui.Icon(
             .message_square,

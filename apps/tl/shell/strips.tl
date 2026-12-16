@@ -341,7 +341,7 @@ view start_cards() {
             grid(min: 15rem, gap: .sibling) {
                 ui.Card(accessible_name: "Notes") {
                     row(gap: .sibling, align: .center) {
-                        ui.Icon(.file_text, size: .large, tile: true)
+                        ui.Icon(.notebook, size: .large, tile: true)
                         stack(fill, gap: .tight) {
                             ui.Text("Notes", role: .subheading)
                             ui.Text("Write ideas down", role: .caption, secondary: true)

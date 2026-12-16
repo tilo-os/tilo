@@ -743,11 +743,11 @@ html, body {
 .w-btn.tile .w-badge { min-width: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; }
 .w-btn.tile:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
 .w-btn.tile:active:not(:disabled) { background: rgb(0 0 0 / 14%); }
-:is(.w-btn.tile,.w-icon.app-tile) .tile-mark { width: 75%; height: 75%; flex: none; }
-:is(.w-btn.tile,.w-icon.app-tile) .tile-mark + .tilo-glyph { display: none; }
+:is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark { width: 75%; height: 75%; flex: none; }
+:is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark + .tilo-glyph { display: none; }
 @media (forced-colors: active), (prefers-contrast: more) {
-  :is(.w-btn.tile,.w-icon.app-tile) .tile-mark { display: none; }
-  :is(.w-btn.tile,.w-icon.app-tile) .tile-mark + .tilo-glyph { display: block; }
+  :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark { display: none; }
+  :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark + .tilo-glyph { display: block; }
 }
 .w-btn:disabled { opacity: 0.45; cursor: default; }
 
@@ -2334,6 +2334,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-magnify.tiled > .w-btn.tile.small { width: 30px; height: 30px; }
 .w-magnify.tiled > .w-btn.tile.large { width: 42px; height: 42px; }
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
+.w-icon.file-preview { display: inline-flex; width: 48px; height: 48px; flex: none; }
+.w-icon.file-preview > :is(.tile-mark,.tilo-glyph) { width: 100%; height: 100%; }
 .w-icon.app-tile {
   display: inline-grid; place-items: center; width: var(--tile-size); height: var(--tile-size);
   flex: none; border-radius: 25%;

@@ -3166,6 +3166,7 @@ view selection_preview(f: Files) {
                         on press: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
                     }
                 }
+                let thumbnail = picture_url(s, e)
                 ui.Swapped(shown: e.path, fill) {
                     if s.previewed == e.path and s.preview != .none {
                         if let picture = s.preview {
@@ -3175,17 +3176,12 @@ view selection_preview(f: Files) {
                         scroll(fill) {
                             ui.Text(s.words)
                         }
-                    } else if let cached = preview_of(s, e.path), picture = cached.file {
-                        if cached.modified == e.modified {
-                            ui.Image(src: picture.url, alt: e.name, fit: .contain, fill)
-                        }
+                    } else if thumbnail != "" {
+                        ui.Image(src: thumbnail, alt: e.name, fit: .contain, fill)
                     } else {
-                        ui.Icon(
-                            if e.folder { .folder } else { .file },
-                            file_name: if not e.folder { e.name },
-                            size: .large,
-                            secondary: true,
-                        )
+                        row(fill, align: .center, distribute: .center) {
+                            entry_art(e, false)
+                        }
                     }
                 }
                 row(gap: .related, align: .center) {
@@ -4492,6 +4488,17 @@ view nearby_row(f: Files, t: NearbyTransfer) {
     }
 }
 
+/// Use the same kind artwork while the thumbnail is being made and when
+/// the device cannot preview the file. Compact cards have one line of space.
+view entry_art(e: Entry, compact: Bool) {
+    ui.Icon(
+        if e.folder { .folder } else { .file },
+        file_name: if not e.folder { e.name },
+        size: if compact { .large } else { .preview },
+        accent: e.folder,
+    )
+}
+
 /// One entry's card: a picture's preview the device made, or its kind's glyph, and a file's size.
 view entry_card(s: Session, e: Entry) {
     let picture = picture_url(s, e)
@@ -4501,12 +4508,7 @@ view entry_card(s: Session, e: Entry) {
             if picture != "" {
                 ui.Image(src: picture, alt: e.name, fit: .contain, fill)
             } else {
-                ui.Icon(
-                    if e.folder { .folder } else { .file },
-                    file_name: if not e.folder { e.name },
-                    size: .large,
-                    accent: e.folder,
-                )
+                entry_art(e, s.zoom == 0)
             }
         }
         ui.Text(e.name, role: .label, lines: 1, truncate)

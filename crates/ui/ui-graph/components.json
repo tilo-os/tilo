@@ -653,7 +653,8 @@
                 "cases": [
                   "small",
                   "regular",
-                  "large"
+                  "large",
+                  "preview"
                 ]
               }
             }
@@ -1566,7 +1567,7 @@
         },
         {
           "name": "size",
-          "doc": "How large it is: `regular` unless said, `small` beside a caption, `large` beside a title.",
+          "doc": "How large it is: `regular` unless said, `small` beside a caption, `large` beside a title, or `preview` to stand in for a file thumbnail.",
           "type": {
             "option": {
               "choice": {
@@ -1574,7 +1575,8 @@
                 "cases": [
                   "small",
                   "regular",
-                  "large"
+                  "large",
+                  "preview"
                 ]
               }
             }

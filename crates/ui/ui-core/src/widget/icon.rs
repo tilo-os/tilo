@@ -1,5 +1,5 @@
 //! `IconWidget` — a leaf that paints one themed vector glyph from the shared
-//! [`tilo_ui_base::icons::Icon`] set, at one of the theme's three icon sizes ([`IconSize`]).
+//! [`tilo_ui_base::icons::Icon`] set, at one of the theme's icon sizes ([`IconSize`]).
 
 use std::collections::HashMap;
 use taffy::{NodeId, Size, Style, TaffyTree};
@@ -38,14 +38,16 @@ enum Tint {
     Fixed(Color),
 }
 
-/// Which of the theme's icon sizes a glyph takes: `metrics.icon_sm`, `icon_md` or `icon_lg`
-/// (14, 20 and 24 by default).
+/// A glyph at caption, control, title or preview size
+/// (14, 20, 24 and 48 by default).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IconSize {
     Small,
     #[default]
     Regular,
     Large,
+    /// A file without a thumbnail. Twice the title glyph, with room for detail.
+    Preview,
 }
 
 impl IconSize {
@@ -57,6 +59,7 @@ impl IconSize {
             Self::Small => metrics.icon_sm,
             Self::Regular => metrics.icon_md,
             Self::Large => metrics.icon_lg,
+            Self::Preview => metrics.icon_lg * 2.0,
         }
     }
 }
@@ -213,6 +216,18 @@ impl Widget for IconWidget {
                     color,
                 );
             }
+            return;
+        }
+        if self.props.size == Some(IconSize::Preview)
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
+            && tilo_ui_base::icons::tile::preview::paint(
+                scene,
+                transform,
+                self.rect,
+                self.props.icon,
+            )
+        {
             return;
         }
         if self.props.icon.is_brand() {

@@ -26,7 +26,7 @@ scenario "the traditional desktop, a terminal in front" {
         ),
     )
     let s = shell
-    s.dock_items.insert(DockItem(key: "notes", title: "Notes", icon: "file-text"))
+    s.dock_items.insert(DockItem(key: "notes", title: "Notes", icon: "notebook"))
     s.dock_items.insert(DockItem(key: "files", title: "Files", icon: "folder"))
     apply(s, .windows_desktop)
     let v = viewing

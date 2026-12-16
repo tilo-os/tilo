@@ -11,6 +11,7 @@ tilo_ui_base::choice!(IconSize, "IconSize", {
     Small => "small",
     Regular => "regular",
     Large => "large",
+    Preview => "preview",
 });
 
 /// One glyph from the icon set, in the theme's ink.
@@ -28,7 +29,8 @@ pub struct IconProps {
     /// For a file, show its kind from the name. The supplied glyph is the fallback.
     #[builders(no_builder, no_set)]
     pub file_name: Option<String>,
-    /// How large it is: `regular` unless said, `small` beside a caption, `large` beside a title.
+    /// How large it is: `regular` unless said, `small` beside a caption, `large` beside a title,
+    /// or `preview` to stand in for a file thumbnail.
     #[builders(setter = "sized", into, clear)]
     pub size: Option<IconSize>,
     /// Recede beside its label, in secondary ink.

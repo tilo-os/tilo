@@ -294,6 +294,22 @@ migration action drop_the_tasks_part(s: Shell) {
     s.bar_parts.remove_where(p -> p.kind == BarPartKind.tasks)
 }
 
+/// Give pinned Notes shortcuts the new notebook icon if they still use the old default.
+migration action notes_notebook(s: Shell) {
+    for item in s.dock_items {
+        if item.key == "so.tilo.notes" and item.icon == "file-text" {
+            item.icon = "notebook"
+        }
+    }
+    for dock in s.docks {
+        for item in dock.items {
+            if item.key == "so.tilo.notes" and item.icon == "file-text" {
+                item.icon = "notebook"
+            }
+        }
+    }
+}
+
 /// Uses the preset `layout`: every setting it names at once. The result is exactly that preset,
 /// so the picker shows it chosen and "custom" is off.
 action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use this layout") {

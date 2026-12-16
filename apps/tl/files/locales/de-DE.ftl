@@ -779,6 +779,8 @@ d-7qxtagjs-paths = Pfade
 
 d-7qxtagjs-folder = Ordner
 
+d-2bx4kly2 = Dateisymbol
+
 d-456rxelx = Eintragskarte
 
 d-qs2kdhod = Eintragszeile

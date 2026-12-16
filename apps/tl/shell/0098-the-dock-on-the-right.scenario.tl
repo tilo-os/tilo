@@ -12,7 +12,7 @@ scenario "the dock on the right" {
     stage(device.windows, desktop_windows())
     let s = shell
     s.dock_edge = .right
-    s.dock_items.insert(DockItem(key: "so.tilo.notes", title: "Notes", icon: "file-text"))
+    s.dock_items.insert(DockItem(key: "so.tilo.notes", title: "Notes", icon: "notebook"))
     s.dock_items.insert(DockItem(key: "so.tilo.mail", title: "Mail", icon: "mail", badge: 3))
     s.dock_items.insert(DockItem(key: "so.tilo.files", title: "Files", icon: "folder"))
     let v = viewing

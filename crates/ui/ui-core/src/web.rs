@@ -1018,13 +1018,21 @@ impl WebRender for IconWidget {
         let sec = if props.secondary { " secondary" } else { "" };
         let acc = if props.accent { " tone-accent" } else { "" };
         let icon = props.glyph();
-        let tile = if props.tile { " app-tile" } else { "" };
+        let preview = props.size == Some(crate::widget::IconSize::Preview);
+        let tile = if props.tile {
+            " app-tile"
+        } else if preview {
+            " file-preview"
+        } else {
+            ""
+        };
         let _ = write!(out, "<span class=\"w-icon {tone}{sec}{acc}{tile}\"");
         if props.tile {
             let size = match props.size.unwrap_or_default() {
                 crate::widget::IconSize::Small => 14,
                 crate::widget::IconSize::Regular => 20,
                 crate::widget::IconSize::Large => 24,
+                crate::widget::IconSize::Preview => 48,
             };
             let _ = write!(out, " style=\"--tile-size:{size}px;");
             tilo_ui_base::icons::tile::write_stops(out, icon.name());
@@ -1037,6 +1045,8 @@ impl WebRender for IconWidget {
         out.push('>');
         if props.tile {
             tilo_ui_base::icons::tile::write_svg(out, icon);
+        } else if preview {
+            tilo_ui_base::icons::tile::preview::write_svg(out, icon);
         }
         out.push_str(&ctx.icon_svg(icon));
         out.push_str("</span>");

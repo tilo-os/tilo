@@ -10,7 +10,7 @@ scenario "a full dock" {
     d.workspaces.insert(LayoutWorkspace(key: "studio", name: "Studio", current: true))
     d.people.insert(LayoutPerson(key: "mia", name: "Mia"))
     let s = shell
-    s.dock_items.insert(DockItem(key: "a01", title: "Notes", icon: "file-text"))
+    s.dock_items.insert(DockItem(key: "a01", title: "Notes", icon: "notebook"))
     s.dock_items.insert(DockItem(key: "a02", title: "Mail", icon: "mail", badge: 12))
     s.dock_items.insert(
         DockItem(key: "a03", title: "Chat", icon: "message-square", running: true, attention: true),

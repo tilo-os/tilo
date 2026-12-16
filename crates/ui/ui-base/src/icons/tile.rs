@@ -1,5 +1,7 @@
 //! Layered application marks on a dock tile. Shared by dock buttons and app previews.
 //! Native and web use the same paths. A regular toolbar keeps its line icons.
+pub mod preview;
+
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
@@ -15,9 +17,9 @@ fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
         "folder" | "folder-open" | "cloud-sun" | "cloud" | "globe" | "printer" => PresenceHue::Sky,
         "users" | "monitor" | "picture-in-picture-2" | "rss" | "pen-tool" => PresenceHue::Orange,
         "map-pin" | "bot" | "fingerprint" | "lock" | "screen-share" => PresenceHue::Teal,
-        "file-text" | "notebook" => PresenceHue::Amber,
-        "mail" | "inbox" | "file-code" | "code" | "store" | "shopping-bag" | "history"
-        | "hard-drive" | "gauge" | "timer" => PresenceHue::Blue,
+        "notebook" => PresenceHue::Amber,
+        "file-text" | "mail" | "inbox" | "file-code" | "code" | "store" | "shopping-bag"
+        | "history" | "hard-drive" | "gauge" | "timer" => PresenceHue::Blue,
         "message-square" | "messages-square" | "table" => PresenceHue::Green,
         _ => PresenceHue::of_identity(identity),
     }
@@ -37,7 +39,7 @@ fn tile_stops(
     static DARK: OnceLock<[PresencePalette; 3]> = OnceLock::new();
     // Paper illustrations keep their colour at night. A small amber tile
     // needs a warm shadow: mapping yellow to low lightness turns it brown.
-    if matches!(identity, "file-text" | "notebook") {
+    if identity == "notebook" {
         return if dark {
             [(255, 201, 61), (244, 153, 27), (202, 96, 19)]
         } else {
@@ -179,6 +181,16 @@ const LAUNCHER: &[Layer] = &[
         PAPER,
         "M13 13H19Q22 13 22 16V19Q22 22 19 22H16Q13 22 13 19Z",
     ),
+];
+const WRITER: &[Layer] = &[
+    (SHADE, "M3 3H18V23H3Z"),
+    (PAPER, "M3 3Q3 1 5 1H14L18 5V20Q18 22 16 22H5Q3 22 3 20Z"),
+    (FOLD, "M14 1L18 5H14Z"),
+    (INK, "M6 6H11V8H6ZM6 10H15V11H6ZM6 13H12V14H6ZM6 16H9V17H6Z"),
+    (SHADE, "M10 22L11 17L20 8L23 11L14 21Z"),
+    ([255, 185, 58, 255], "M11 16L19 8L22 11L14 19L10 20Z"),
+    (INK, "M10 20L10.6 17.5L12.5 19.4Z"),
+    (PAPER, "M19 8L20 7Q21 6 22 7L23 8Q24 9 23 10L22 11Z"),
 ];
 const NOTES: &[Layer] = &[
     (
@@ -582,7 +594,8 @@ fn layers(icon: &str) -> &'static [Layer] {
         "image" => PHOTOS,
         "terminal" | "square-terminal" => TERMINAL,
         "layout-grid" => LAUNCHER,
-        "file-text" | "notebook" => NOTES,
+        "notebook" => NOTES,
+        "file-text" => WRITER,
         "mail" => MAIL,
         "message-square" | "messages-square" => CHAT,
         "folder" | "folder-open" => FOLDER,
@@ -601,26 +614,40 @@ pub fn paint(scene: &mut Scene, transform: Affine, rect: Rect, icon: Icon) -> bo
     if mark.is_empty() {
         return false;
     }
-    static PATHS: [OnceLock<Vec<BezPath>>; Icon::ALL.len()] =
-        [const { OnceLock::new() }; Icon::ALL.len()];
-    let paths =
-        PATHS[icon as usize].get_or_init(|| mark.iter().map(|(_, d)| path_from_d(d)).collect());
-    let scale = surface(rect).rect().width() / 32.0;
+    paint_layers(scene, transform, rect, icon, mark.iter(), false);
+    true
+}
+
+fn paint_layers(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    icon: Icon,
+    mark: impl Iterator<Item = &'static Layer>,
+    preview: bool,
+) {
+    // Parse only the marks we paint, once. The same glyph can be a dock
+    // shortcut and a thumbnail in a document at the same time.
+    type Shapes = Vec<(Color, BezPath)>;
+    static PATHS: [[OnceLock<Shapes>; Icon::ALL.len()]; 2] =
+        [const { [const { OnceLock::new() }; Icon::ALL.len()] }; 2];
+    let paths = PATHS[usize::from(preview)][icon as usize].get_or_init(|| {
+        mark.map(|([r, g, b, a], d)| (Color::from_rgba8(*r, *g, *b, *a), path_from_d(d)))
+            .collect()
+    });
+    let scale = if preview {
+        rect.width().min(rect.height()) / 24.0
+    } else {
+        surface(rect).rect().width() / 32.0
+    };
     let center = rect.center();
     let local = transform
         .pre_translate(center.to_vec2())
         .pre_scale(scale)
         .pre_translate((-12., -12.).into());
-    for (([r, g, b, a], _), path) in mark.iter().zip(paths) {
-        scene.fill(
-            Fill::NonZero,
-            local,
-            Color::from_rgba8(*r, *g, *b, *a),
-            None,
-            path,
-        );
+    for (color, path) in paths {
+        scene.fill(Fill::NonZero, local, *color, None, path);
     }
-    true
 }
 
 /// The button still supplies its accessible name and its high-contrast glyph.
@@ -629,6 +656,10 @@ pub fn write_svg(out: &mut String, icon: Icon) {
     if mark.is_empty() {
         return;
     }
+    write_layers(out, mark.iter());
+}
+
+fn write_layers(out: &mut String, mark: impl Iterator<Item = &'static Layer>) {
     out.push_str(r#"<svg class="tile-mark" viewBox="0 0 24 24" aria-hidden="true">"#);
     for ([r, g, b, a], d) in mark {
         let _ = write!(
@@ -647,6 +678,7 @@ mod tests {
         let mut scene = Scene::new();
         for package in [
             "notes",
+            "word-processor",
             "file-explorer",
             "terminal",
             "settings",
