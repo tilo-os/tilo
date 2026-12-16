@@ -107,6 +107,16 @@ pub fn sockets(login: &Path) -> Result<(PathBuf, bool), String> {
     Ok((sockets, system))
 }
 
+/// Locate this account's daemon sockets without creating a login. System
+/// services can reach the device daemon even with a read-only home.
+///
+/// # Errors
+/// The account has no state directory or [`sockets`] cannot resolve its sockets.
+pub fn sockets_here() -> Result<PathBuf, String> {
+    let login = super::kept::this_account_dir().map_err(|error| format!("{error:#}"))?;
+    sockets(&login).map(|(dir, _)| dir)
+}
+
 /// The profile this environment names its daemon apart with, when it names one
 /// (`TILO_RUNTIME_PROFILE`): a host's, a stack's, a test's. Such a daemon is started by whoever
 /// named the profile, and no command starts a service for it; a client waits for that daemon. The
@@ -356,9 +366,7 @@ impl DeviceActions {
         if let Some(shells) = tilo_machine::named_daemon_native() {
             return Ok(Self::at(shells));
         }
-        let login = super::kept::this_account_dir().map_err(|error| format!("{error:#}"))?;
-        let (sockets, _) = sockets(&login)?;
-        Ok(Self::at(native_in(&sockets)))
+        Ok(Self::at(native_in(&sockets_here()?)))
     }
 
     /// The daemon's native endpoint these actions are asked at.

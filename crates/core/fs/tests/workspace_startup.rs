@@ -34,6 +34,8 @@ tilo_test_env::scenario! {
         let cache = dir.path().join("cache");
         let output = Command::new(tilo_test_env::package_binary!("fs"))
             .env("TILO_IDENTITY_ROOT", dir.path().join("identity"))
+            .env("XDG_STATE_HOME", dir.path().join("state"))
+            .env("XDG_RUNTIME_DIR", dir.path().join("run"))
             .args(["workspace-status", "--cache-dir"])
             .arg(&cache)
             .output_locked()
@@ -50,6 +52,7 @@ tilo_test_env::scenario! {
         assert_eq!(status["saved_namespace"], false);
         assert!(!cache.exists());
         assert!(!dir.path().join("identity").exists());
+        assert!(!dir.path().join("state").exists());
     }
 }
 
@@ -146,18 +149,15 @@ impl Profile {
             .collect()
     }
 
-    fn launch(&self, overrides: &[(&str, &str)]) -> std::process::Output {
-        // The launch asks its device's daemon where every client of the profile does: among this
-        // account's sockets in its runtime directory.
-        let sockets = {
-            let mut scoped = tilo_test_env::ScopedEnv::new();
-            scoped.set("XDG_RUNTIME_DIR", self.runtime());
-            tilo_device_identity::login::daemon::profile_sockets(
-                self.dir.path(),
-                &self.path("daemon"),
-            )
+    fn sockets(&self) -> std::path::PathBuf {
+        let mut scoped = tilo_test_env::ScopedEnv::new();
+        scoped.set("XDG_RUNTIME_DIR", self.runtime());
+        tilo_device_identity::login::daemon::profile_sockets(self.dir.path(), &self.path("daemon"))
             .expect("the daemon's sockets")
-        };
+    }
+
+    fn launch(&self, overrides: &[(&str, &str)]) -> std::process::Output {
+        let sockets = self.sockets();
         let daemon = DeviceDaemon::start(tilo_device_identity::login::daemon::native_in(&sockets));
         let mut command = Command::new(tilo_test_env::package_binary!("fs"));
         command
@@ -267,19 +267,11 @@ tilo_test_env::scenario! {
     {
         let profile = Profile::new();
         profile.identity();
-        // The device's daemon serves the trees at `files_tree_socket` of the account: among its
-        // sockets, `$XDG_RUNTIME_DIR/tilo` ([`tilo_machine::daemon_sockets`]).
-        {
-            use std::os::unix::fs::DirBuilderExt as _;
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(profile.path("run/tilo"))
-                .expect("create the daemon's sockets dir");
-        }
-        let _service =
-            std::os::unix::net::UnixListener::bind(profile.path("run/tilo/files-tree.sock"))
-                .expect("stand in for the workspace service");
+        // This launch names a profile. Its tree and action sockets live together.
+        let _service = std::os::unix::net::UnixListener::bind(
+            profile.sockets().join(tilo_device_identity::login::FILES_TREE_SOCKET),
+        )
+        .expect("stand in for the workspace service");
         let output = profile.launch(&[]);
         assert!(
             output.status.success(),

@@ -886,16 +886,12 @@ const TREE_STOPS_WITHIN: Duration = Duration::from_secs(10);
 /// its sockets beside the account's own under that profile's name, as every client of it
 /// computes them.
 fn tree_socket(owner: Option<&str>) -> Result<PathBuf> {
-    let sockets = if let Some(spec) = owner {
+    if let Some(spec) = owner {
         return tilo_device_identity::login::files_tree_socket(parse_owner(spec)?.0)
             .map_err(anyhow::Error::msg);
-    } else {
-        let login = tilo_device_identity::login::Place::here(identity_paths())
-            .map_err(|error| anyhow::anyhow!("{error:#}"))?;
-        tilo_device_identity::login::daemon::sockets(login.dir())
-            .map_err(anyhow::Error::msg)?
-            .0
-    };
+    }
+    let sockets =
+        tilo_device_identity::login::daemon::sockets_here().map_err(anyhow::Error::msg)?;
     Ok(sockets.join(tilo_device_identity::login::FILES_TREE_SOCKET))
 }
 
