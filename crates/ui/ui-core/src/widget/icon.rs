@@ -15,6 +15,20 @@ use tilo_ui_base::{icons::Icon, icons::LUCIDE_DEFAULT_STROKE_PX};
 mod component;
 pub use component::IconProps;
 
+/// A status already applied to an item. Keep its silhouette the same when
+/// switching between the item's list row and media card.
+pub(crate) fn paint_status_mark(
+    ctx: &mut tilo_ui_base::paint::PaintCtx<'_>,
+    icon: Icon,
+    rect: Rect,
+    ink: Color,
+) {
+    match icon {
+        Icon::Star | Icon::Pin => icon.draw_filled(ctx.scene, ctx.transform, rect, ink),
+        _ => icon.draw(ctx.scene, ctx.transform, rect, ink),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tint {
     Primary,

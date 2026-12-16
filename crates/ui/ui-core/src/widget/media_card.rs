@@ -169,6 +169,7 @@ pub struct MediaCardFace<'a> {
     seed: Option<&'a str>,
     meta: [Option<&'a str>; 2],
     meta_mark: Option<Icon>,
+    mark_label: Option<&'a str>,
     creator: Option<tilo_ui_base::widget::AvatarFace<'a>>,
     badges: &'a [MediaBadge<'a>],
     hover_action: Option<Icon>,
@@ -190,6 +191,7 @@ impl<'a> MediaCardFace<'a> {
             seed: None,
             meta: [None, None],
             meta_mark: None,
+            mark_label: None,
             creator: None,
             badges: &[],
             hover_action: None,
@@ -630,7 +632,7 @@ impl<'a> MediaCardFace<'a> {
                         x + f64::from(w) + m.mark_gap + m.mark,
                         y + (meta_line + m.mark) / 2.0,
                     );
-                    icon.draw(ctx.scene, ctx.transform, glyph, theme.text_dim);
+                    crate::widget::icon::paint_status_mark(ctx, icon, glyph, theme.text_dim);
                 }
                 y += meta_line;
             }
@@ -655,6 +657,7 @@ impl<'a> MediaCardFace<'a> {
             .flatten()
             .map(|s| (*s).to_owned())
             .collect();
+        value.extend(self.mark_label.map(str::to_owned));
         for badge in self.badges {
             match badge {
                 MediaBadge::Duration(d) => value.push((*d).to_owned()),
@@ -1169,6 +1172,7 @@ pub struct MediaCard {
     seed: Option<String>,
     meta: Vec<String>,
     meta_mark: Option<Icon>,
+    pub(crate) mark_label: Option<String>,
     creator: Option<MediaCreator>,
     creator_title_height: f64,
     creator_rect: Rect,
@@ -1288,6 +1292,7 @@ impl MediaCard {
             seed: None,
             meta: Vec::new(),
             meta_mark: None,
+            mark_label: None,
             creator: None,
             creator_title_height: 0.0,
             creator_rect: Rect::ZERO,
@@ -1511,6 +1516,7 @@ impl MediaCard {
         }
         if let Some(mark) = self.meta_mark {
             face = face.meta_mark(mark);
+            face.mark_label = self.mark_label.as_deref();
         }
         if let Some(creator) = &self.creator {
             face = face.creator(

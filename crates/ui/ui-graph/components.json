@@ -1901,6 +1901,13 @@
           }
         },
         {
+          "name": "mark_label",
+          "doc": "Spoken meaning of the mark when present, such as “Favorite”.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "tone",
           "doc": "The tone the mark and the row's checkbox ring read in: the item's priority, a theme role rather than a colour.",
           "type": {
@@ -2132,6 +2139,20 @@
           "doc": "One line under the title (an artist, a channel, an author). Give two for two lines.",
           "type": {
             "list": "text"
+          }
+        },
+        {
+          "name": "mark",
+          "doc": "Status icon beside the first line under the title.",
+          "type": {
+            "option": "icon"
+          }
+        },
+        {
+          "name": "mark_label",
+          "doc": "Spoken meaning of the mark when present, such as “Favorite”.",
+          "type": {
+            "option": "text"
           }
         },
         {

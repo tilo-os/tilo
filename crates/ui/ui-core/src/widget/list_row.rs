@@ -253,6 +253,7 @@ pub struct ListRowFace<'a> {
     /// Who made it, as its own cell: the person's face and name, and the writer's
     /// chip ([`ListRow::author_cell`]).
     author: Option<RowAuthor<'a>>,
+    mark_label: Option<&'a str>,
     marks: [Option<RowMark>; MAX_MARKS],
     mark_tone: Tone,
     tags: &'a [(&'a str, ChipStyle)],
@@ -358,6 +359,7 @@ impl<'a> ListRowFace<'a> {
             value: None,
             avatar: None,
             author: None,
+            mark_label: None,
             marks: [None; MAX_MARKS],
             mark_tone: Tone::Neutral,
             tags: &[],
@@ -939,6 +941,7 @@ impl<'a> ListRowFace<'a> {
                 (!spans.is_empty()).then_some(spans.as_str()),
                 self.value.map(|(value, _)| value),
                 count.as_deref(),
+                self.mark_label,
                 self.status.and_then(RowStatus::spoken),
                 self.change.map(|change| change.spoken),
             ]
@@ -1197,6 +1200,7 @@ pub struct ListRow {
     meta_spans: Vec<(String, Tone)>,
     value: Option<(String, RowValue)>,
     mark: Option<Icon>,
+    mark_label: Option<String>,
     mark_tone: Tone,
     tags: Vec<(String, ChipStyle)>,
     count: Option<usize>,
@@ -1305,6 +1309,7 @@ impl ListRow {
             meta_spans: Vec::new(),
             value: None,
             mark: None,
+            mark_label: None,
             mark_tone: Tone::Neutral,
             tags: Vec::new(),
             count: None,
@@ -2426,6 +2431,7 @@ impl ListRow {
         }
         if let Some(mark) = self.mark {
             face = face.mark(mark).mark_tone(self.mark_tone);
+            face.mark_label = self.mark_label.as_deref();
         }
         if let Some(count) = self.count {
             face = face.count(count);

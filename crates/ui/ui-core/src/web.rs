@@ -319,6 +319,24 @@ impl WebRender for Scrollable {
 
 // ── ListRow, ControlRow, VirtualList, DataTable, TreeView, NavList ──────────
 
+fn status_mark(
+    ctx: &WebRenderCtx<'_>,
+    out: &mut String,
+    mark: Option<tilo_ui_base::icons::Icon>,
+    label: Option<&str>,
+) {
+    let Some(icon) = mark else { return };
+    out.push_str("<span class=\"w-row-icon\"");
+    if let Some(label) = label.filter(|label| !label.is_empty()) {
+        let _ = write!(out, " role=\"img\" aria-label=\"{}\"", escape(label));
+    } else {
+        out.push_str(" aria-hidden=\"true\"");
+    }
+    out.push('>');
+    out.push_str(&ctx.icon_svg(icon));
+    out.push_str("</span>");
+}
+
 impl WebRender for ListRow {
     fn render_web(props: ListRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let interactive = ctx.has_event("activate") || props.item.is_some();
@@ -408,6 +426,7 @@ impl WebRender for ListRow {
             out.push_str("</div>");
         }
         out.push_str("</div>");
+        status_mark(ctx, out, props.mark, props.mark_label.as_deref());
         if let Some(val) = props.value.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(out, "<span class=\"w-row-val\">{}</span>", escape(val));
         }
@@ -1422,11 +1441,17 @@ impl WebRender for MediaCard {
             let _ = write!(out, "<div class=\"w-row-title\">{}</div>", escape(title));
         }
         if !props.meta.is_empty() {
-            let _ = write!(
-                out,
-                "<div class=\"w-row-sub\">{}</div>",
-                escape(&props.meta.join(" · "))
-            );
+            out.push_str("<div class=\"w-row-sub\">");
+            for (index, line) in props.meta.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(" · ");
+                }
+                out.push_str(&escape(line));
+                if index == 0 {
+                    status_mark(ctx, out, props.mark, props.mark_label.as_deref());
+                }
+            }
+            out.push_str("</div>");
         }
         out.push_str("</div>");
     }

@@ -232,6 +232,10 @@ pub struct MediaCardProps {
     pub icon: Option<Icon>,
     /// One line under the title (an artist, a channel, an author). Give two for two lines.
     pub meta: Vec<String>,
+    /// Status icon beside the first line under the title.
+    pub mark: Option<Icon>,
+    /// Spoken meaning of the mark when present, such as “Favorite”.
+    pub mark_label: Option<String>,
     /// Fraction read or played, from zero to one. Omit for an unstarted item.
     pub progress: Option<f64>,
     /// The shape of its art, `square` unless said.
@@ -262,6 +266,8 @@ fn card(props: MediaCardProps, selectable: bool) -> MediaCard {
         picture,
         icon,
         meta,
+        mark,
+        mark_label,
         progress,
         aspect,
         compact,
@@ -276,6 +282,10 @@ fn card(props: MediaCardProps, selectable: bool) -> MediaCard {
     card.menu = menu;
     if let Some(title) = title {
         card = card.title(title);
+    }
+    if let Some(icon) = mark {
+        card = card.meta_mark(icon);
+        card.mark_label = mark_label.filter(|label| !label.is_empty());
     }
     for line in meta {
         card = card.meta(line);
@@ -462,6 +472,43 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use tilo_ui_base::component::RowSource;
+
+    #[test]
+    fn favorite_is_spoken_in_both_layouts_and_removed_on_update() {
+        use crate::widget::{ListRow, ListRowProps};
+        use tilo_ui_base::widget::Widget;
+
+        let cover = |mark| MediaCardProps {
+            title: Some("Snow".into()),
+            meta: vec!["Sofia Ahn".into()],
+            aspect: Some(MediaAspect::Portrait),
+            progress: Some(0.5),
+            mark,
+            mark_label: Some("Favorite".into()),
+            ..MediaCardProps::default()
+        };
+        let row = |mark| ListRowProps {
+            title: "Snow".into(),
+            secondary: Some("Sofia Ahn".into()),
+            value: Some("50%".into()),
+            mark,
+            mark_label: Some("Favorite".into()),
+            ..ListRowProps::default()
+        };
+        let mut card = MediaCard::from_props("snow", cover(None));
+        let mut list = ListRow::from_props("snow", row(None));
+        for mark in [Some(Icon::Star), None] {
+            assert!(card.set_props(cover(mark)));
+            assert!(list.set_props(row(mark)));
+            for node in [card.accessibility().unwrap(), list.accessibility().unwrap()] {
+                assert_eq!(node.name.as_deref(), Some("Snow"));
+                let value = node.value.unwrap();
+                assert!(value.contains("50%"));
+                assert_eq!(value.contains("Favorite"), mark.is_some());
+                assert_eq!(node.state.checked, None);
+            }
+        }
+    }
 
     /// A host rendering ten thousand cards, recording which cards it is asked for: the grid's
     /// rows are what it renders, so the cards it is asked for are the cards laid out.

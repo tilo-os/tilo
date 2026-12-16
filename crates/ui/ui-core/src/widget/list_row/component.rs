@@ -61,6 +61,8 @@ pub struct ListRowProps {
     pub badge: Option<String>,
     /// A mark on the row's edge, after every other fact: pinned, starred, an item's priority.
     pub mark: Option<Icon>,
+    /// Spoken meaning of the mark when present, such as “Favorite”.
+    pub mark_label: Option<String>,
     /// The tone the mark and the row's checkbox ring read in: the item's priority, a theme
     /// role rather than a colour.
     pub tone: Tone,
@@ -149,6 +151,7 @@ impl ListRowProps {
             value: self.value.clone(),
             badge: self.badge.clone(),
             mark: self.mark,
+            mark_label: self.mark_label.clone(),
             tone: self.tone,
             icon: self.icon,
             swatch: self.swatch.clone(),
@@ -282,6 +285,7 @@ impl ListRow {
             value,
             badge,
             mark,
+            mark_label,
             tone,
             icon,
             swatch,
@@ -327,6 +331,7 @@ impl ListRow {
         };
         self.value = shown(value).map(|value| (value, super::RowValue::Body));
         self.mark = mark;
+        self.mark_label = mark.and(shown(mark_label));
         self.mark_tone = tone;
         self.avatar = avatar.map(|avatar| {
             let (name, identity) = avatar.name_and_identity();

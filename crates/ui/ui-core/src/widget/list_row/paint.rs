@@ -640,10 +640,7 @@ impl ListRowFace<'_> {
         for mark in self.marks.iter().flatten().copied() {
             let r = Rect::new(x, cy - m.mark / 2.0, x + m.mark, cy + m.mark / 2.0);
             match mark {
-                RowMark::Icon(icon @ (Icon::Star | Icon::Pin)) => {
-                    icon.draw_filled(ctx.scene, ctx.transform, r, ink);
-                }
-                RowMark::Icon(icon) => icon.draw(ctx.scene, ctx.transform, r, ink),
+                RowMark::Icon(icon) => crate::widget::icon::paint_status_mark(ctx, icon, r, ink),
                 RowMark::Swatch(color) => {
                     let swatch = r.inset(-(m.mark * 0.1));
                     let radius = swatch.width() * 0.25;
