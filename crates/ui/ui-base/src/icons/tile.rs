@@ -176,10 +176,24 @@ pub fn background(
             None,
             &body,
         );
+        // As the tile lifts, catch light on its upper shoulder. The
+        // illustration sits above this pass so its ink stays saturated.
+        if lift > 0.0 && !theme.reduce_transparency {
+            let light = colors.media.ink;
+            let gleam = vello::peniko::Gradient::new_radial(
+                (face.x0 + face.width() * 0.32, face.y0),
+                crate::num::f32_of_f64(face.width() * 0.76),
+            )
+            .with_stops([light.with_alpha(0.33 * lift), light.with_alpha(0.0)].as_slice());
+            scene.fill(Fill::NonZero, transform, &gleam, None, &body);
+        }
         let rim = vello::peniko::Gradient::new_linear((face.x0, face.y0), (face.x0, face.y1))
             .with_stops(
                 [
-                    elevation.glass_inner.color.with_alpha_factor(2.0),
+                    elevation
+                        .glass_inner
+                        .color
+                        .with_alpha_factor(2.0 + 3.0 * lift),
                     colors.overlay_border_subtle,
                 ]
                 .as_slice(),

@@ -452,7 +452,12 @@ impl Widget for Magnify {
             // Leave the full hit box in place. The optical inset separates
             // the app surface from its badge, and leaves room for contact light.
             let side = self.rect.width().min(self.rect.height());
-            let offset = (side * 0.05).min(3.0);
+            // At high zoom the face used to grow to the edge of the target,
+            // nearly touching the neighbouring artwork. Spend some of the
+            // magnification on clearance and lift. This transform includes the
+            // badge and press feedback, but never moves the hit box.
+            let rise = self.applied.clamp(0.0, 1.0);
+            let offset = (side * 0.05).min(3.0) + rise * side * 0.06;
             // The running mark stays on the screen edge. Lift the artwork
             // towards the workspace without changing its hit target.
             let outward = vello::kurbo::Vec2::from(match self.edge {
@@ -471,11 +476,12 @@ impl Widget for Magnify {
                 self.applied,
             );
             let lift = outward * -offset;
-            ink *= vello::kurbo::Affine::translate(lift);
+            ink *= vello::kurbo::Affine::translate(lift)
+                * vello::kurbo::Affine::scale_about(1.0 - 0.12 * rise, self.rect.center());
             tilo_ui_base::icons::tile::background(
                 scene,
-                transform,
-                self.rect + lift,
+                ink,
+                self.rect,
                 theme,
                 identity,
                 self.applied,

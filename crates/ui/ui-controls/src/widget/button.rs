@@ -1223,7 +1223,7 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             let wash = if interact.pressed {
                 Color::from_rgba8(0, 0, 0, 36)
             } else if interact.hovered {
-                Color::from_rgba8(255, 255, 255, 32)
+                Color::from_rgba8(255, 255, 255, 12)
             } else {
                 Color::TRANSPARENT
             };
@@ -2581,6 +2581,13 @@ impl Button {
         // counter on that face, without changing the button's layout.
         let scale = self.current_scale();
         let tile = self.role == ButtonRole::Tile;
+        // Above the normal dock size let the art grow faster than the
+        // counter. Keep the digit legible without covering the app mark.
+        let scale = if tile && scale > 1.5 {
+            1.5 + (scale - 1.5) * 0.45
+        } else {
+            scale
+        };
         self.count_size = self
             .count
             .as_mut()
