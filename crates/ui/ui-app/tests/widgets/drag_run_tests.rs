@@ -324,3 +324,22 @@ fn a_run_that_holds_nothing_takes_no_room() {
         "the item keeps its own width: {rects:?}"
     );
 }
+
+#[test]
+fn cancelling_before_lift_disarms_the_button_and_the_next_click_still_works() {
+    let clicks = Rc::new(Cell::new(0));
+    let count = clicks.clone();
+    let mut tile = item("notes", 48.0);
+    tile.view =
+        Box::new(Button::new("notes", "Notes").on_click(move || count.set(count.get() + 1)));
+    let mut host = harness(DragRun::new("dock").push(tile));
+    let at = host.root::<DragRun>().item_rects_for_tests()[0].center();
+    host.press_and_hold_at(at.x, at.y);
+    assert!(host.root_widget().has_held_press());
+    host.key("Escape");
+    assert!(!host.root_widget().has_held_press());
+    host.release_here();
+    assert_eq!(clicks.get(), 0);
+    host.click_at(at.x, at.y);
+    assert_eq!(clicks.get(), 1);
+}

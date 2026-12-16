@@ -2481,6 +2481,10 @@ impl Widget for Button {
         }
     }
 
+    fn has_held_press(&self) -> bool {
+        self.press.is_held() && self.is_hovered && self.effectively_enabled()
+    }
+
     fn set_visual_scale(&mut self, scale: f64) {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale

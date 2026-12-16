@@ -96,6 +96,10 @@ pub struct Magnify {
     /// How much larger than its own size the item stands this frame, and the motion taking it
     /// there.
     extra: MotionValue<f64>,
+    // A press changes paint only. It never changes the dock's measured
+    // pitch, the hit target or the destination of a minimizing window.
+    compression: MotionValue<f64>,
+    painted_compression: f64,
     /// What the child was last laid at, so a frame that moved it is laid out again.
     applied: f64,
     /// Where the item rests: the pointer's distance is measured to this, not to the grown item,
@@ -119,6 +123,8 @@ impl Magnify {
             destination: None,
             child,
             extra: MotionValue::new(0.0),
+            compression: MotionValue::new(0.0),
+            painted_compression: 0.0,
             applied: 0.0,
             rest: Rect::ZERO,
             away: false,
@@ -331,6 +337,18 @@ impl Widget for Magnify {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text, theme, env) = ctx.parts();
+        let now = frame_now();
+        let held = !theme.motion().reduced() && self.child.has_held_press();
+        let timing = if held {
+            ControlChange::magnify(theme.motion())
+        } else {
+            ControlChange::grow(theme.motion())
+        };
+        self.compression
+            .set(if held { 0.09 } else { 0.0 }, timing, now);
+        self.painted_compression = self.compression.get(now);
+        let transform = transform
+            * vello::kurbo::Affine::scale_about(1.0 - self.painted_compression, self.rect.center());
         let mut ink = transform;
         if let Some(identity) = &self.tile {
             // Leave the full hit box in place. The optical inset separates
@@ -375,7 +393,9 @@ impl Widget for Magnify {
     fn needs_animation_frame(&self) -> bool {
         // The spring can expire between two frames. Keep the last layout owed
         // until the scale actually applied to the button reaches its destination.
-        self.extra.is_moving(frame_now())
+        self.compression.is_moving(frame_now())
+            || (self.painted_compression - self.compression.target()).abs() > f64::EPSILON
+            || self.extra.is_moving(frame_now())
             || (self.extra.target() - self.applied).abs() > 1e-4
             || (self.extra.target() == 0.0 && self.applied > 0.0)
             || self.child.needs_animation_frame()

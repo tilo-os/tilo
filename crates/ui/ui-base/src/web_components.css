@@ -1931,6 +1931,17 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   background: linear-gradient(165deg, var(--tile-0), var(--tile-1), var(--tile-2));
   box-shadow: inset 0 1px rgb(255 255 255 / 40%), 0 1px 3px rgb(0 0 0 / 18%);
 }
+/* Keep the pointer target and the layout pitch fixed during a press. */
+@media (prefers-reduced-motion: no-preference) {
+  .w-magnify.tiled::before, .w-magnify .w-btn > :is(.tile-mark, .tilo-glyph) {
+    transition: scale var(--tilo-move) var(--tilo-settle);
+  }
+  .w-magnify.tiled:has(.w-btn:active:enabled)::before,
+  .w-magnify .w-btn:active:enabled > :is(.tile-mark, .tilo-glyph) {
+    scale: .91;
+    transition-duration: var(--tilo-fade);
+  }
+}
 @media not (pointer: coarse) {
   .w-magnify:hover { z-index: 2; --lift: var(--grow); }
   .w-layer:has(> .w-magnify:hover) { z-index: 2; }

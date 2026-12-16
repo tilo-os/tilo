@@ -620,6 +620,14 @@ pub trait Widget {
         defaults::set_visual_scale(self.children_mut(), scale);
     }
 
+    /// Whether a control inside this face is holding a pointer press. Decorations
+    /// follow the control's own hit testing, denial and cancellation decisions.
+    fn has_held_press(&self) -> bool {
+        let mut held = false;
+        self.for_each_child(&mut |child| held = held || child.has_held_press());
+        held
+    }
+
     /// How much this widget, or what it holds, is magnified now: 1 at rest, more while it grows
     /// under the pointer ([`Widget::set_visual_scale`]). A body that keeps its own room for the
     /// layout reads it to tell its rested size from a magnified one.

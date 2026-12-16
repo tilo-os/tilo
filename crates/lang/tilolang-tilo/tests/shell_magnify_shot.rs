@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use tilo_ui_base::num::usize_of_f64;
 use ui::vello::kurbo::{Point, Rect};
 
 use crate::shell_staged::StagedWindow;
@@ -329,6 +330,15 @@ fn the_docks_items_keep_its_floor_while_one_magnifies() {
     }
 }
 
+// A background window may also have a square control below 600px.
+// The macOS preset's dock rests just above the bottom of the display.
+fn dock(shell: &StagedWindow) -> Vec<Rect> {
+    tiles(&shell.harness.targets(), true)
+        .into_iter()
+        .filter(|r| r.y1 > 760.0)
+        .collect()
+}
+
 /// A tile pushed aside by a growing neighbour keeps its original hover
 /// centre. Sweeping back across the dock must give the same lens shape.
 #[test]
@@ -340,14 +350,6 @@ fn the_same_pointer_position_gives_the_same_dock_from_either_direction() {
     );
     shell.harness.hover_at(4.0, 4.0);
     settle(&mut shell);
-    // A background window may also have a square control below 600px.
-    // This preset's dock is anchored just above the bottom of the display.
-    let dock = |shell: &StagedWindow| {
-        tiles(&shell.harness.targets(), true)
-            .into_iter()
-            .filter(|r| r.y1 > 760.0)
-            .collect::<Vec<_>>()
-    };
     let resting = dock(&shell);
     assert!(resting.len() >= 5, "{resting:?}");
     let centre = resting[resting.len() / 2].center();
@@ -412,4 +414,56 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
             .iter()
             .any(|node| node.name.as_ref() == Some(&item))
     );
+}
+
+#[test]
+fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
+    let mut theme = tilo_ui_base::Theme::light();
+    theme.reduce_motion = false;
+    let mut shell = StagedWindow::staged("the macos preset", (1280, 800), theme);
+    shell.harness.hover_at(4.0, 4.0);
+    settle(&mut shell);
+    let resting = dock(&shell);
+    let centre = resting[resting.len() / 2].center();
+    shell.harness.hover_at(centre.x, centre.y);
+    settle(&mut shell);
+    let grown = dock(&shell);
+    assert!(grew_in_place(&grown, centre), "{grown:?}");
+    let hovered = shell.harness.render_rgba();
+    shell.harness.press_and_hold_at(centre.x, centre.y);
+    settle(&mut shell);
+    assert_eq!(dock(&shell), grown);
+    let pressed = shell.harness.render_rgba();
+    let tile = nearest(&grown, centre).expect("the pressed item");
+    // Measure the coloured silhouette across the centre of the artwork.
+    // Darkening just the pressed button must not satisfy this check.
+    let width = |pixels: &[u8]| {
+        let y = usize_of_f64(tile.center().y);
+        let row = (y * 1280 + usize_of_f64(tile.x0)) * 4..(y * 1280 + usize_of_f64(tile.x1)) * 4;
+        let mut colour = pixels[row]
+            .chunks_exact(4)
+            .enumerate()
+            .filter_map(|(x, p)| {
+                let [r, g, b] = [p[0], p[1], p[2]];
+                (r.max(g).max(b) - r.min(g).min(b) > 40).then_some(x)
+            });
+        let start = colour.next().unwrap_or_else(|| {
+            panic!(
+                "missing icon at {tile:?} in {grown:?}, middle {:?}",
+                &pixels[(y * 1280 + usize_of_f64(tile.center().x)) * 4..][..4]
+            )
+        });
+        colour.next_back().expect("the far edge of the icon") - start
+    };
+    let before = width(&hovered);
+    let during = width(&pressed);
+    assert!(
+        during < before,
+        "tile at {centre:?} should compress from {before}px, got {during}px, held {}, targets {grown:?}",
+        shell.harness.root_widget().has_held_press()
+    );
+    shell.harness.key("Escape");
+    shell.harness.release_here();
+    settle(&mut shell);
+    assert_eq!(width(&shell.harness.render_rgba()), before);
 }

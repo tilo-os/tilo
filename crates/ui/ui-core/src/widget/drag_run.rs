@@ -1122,7 +1122,10 @@ impl Widget for DragRun {
                 if self.press(self.cursor) {
                     *ctx.focus_target = Some(ctx.node_id);
                 }
+                // The child already received this press above.
+                return;
             }
+            WindowEvent::Focused(false) if self.lift.is_some() => self.cancel(),
             WindowEvent::MouseInput {
                 state: ElementState::Released,
                 button: MouseButton::Left,
@@ -1143,6 +1146,14 @@ impl Widget for DragRun {
                     && self.lift.is_some() =>
             {
                 self.cancel();
+                // Escape can precede the drag threshold. Disarm the original
+                // button before the eventual pointer release reaches it.
+                if let Some(items) = &mut self.items {
+                    let away = WindowEvent::CursorLeft {
+                        device_id: winit::event::DeviceId::dummy(),
+                    };
+                    items.handle_event(&away, ctx);
+                }
                 *ctx.handled = true;
                 return;
             }
