@@ -3877,10 +3877,7 @@ impl Widget for NavShell {
         // owned part.
         self.animating
             || self.settling
-            || self
-                .reading
-                .hidden
-                .is_moving(tilo_ui_base::motion::frame_now())
+            || self.reading.needs_frame
             || self.fade.is_moving(tilo_ui_base::motion::frame_now())
             || self
                 .content_fade
@@ -3909,10 +3906,7 @@ impl Widget for NavShell {
             || self.status_dirty
             || self.animating
             || self.settling
-            || self
-                .reading
-                .hidden
-                .is_moving(tilo_ui_base::motion::frame_now())
+            || self.reading.needs_frame
             || self.fade.is_moving(tilo_ui_base::motion::frame_now())
             || self.painted_parts().any(Widget::needs_redraw)
     }
@@ -3932,10 +3926,7 @@ impl Widget for NavShell {
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         if self.paint_dirty
             || self.animating
-            || self
-                .reading
-                .hidden
-                .is_moving(tilo_ui_base::motion::frame_now())
+            || self.reading.needs_frame
             || self.fade.is_moving(tilo_ui_base::motion::frame_now())
         {
             regions.push(self.rect);

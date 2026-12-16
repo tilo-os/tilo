@@ -15,6 +15,9 @@ pub(super) struct ReadingControls {
     page: Option<Rect>,
     pub(super) deadline: Option<Instant>,
     pub(super) hidden: Presence,
+    // Keep asking for a frame until paint itself has sampled the resting
+    // opacity. The fade can finish between two frames on a busy window.
+    pub(super) needs_frame: bool,
     hovering: bool,
     revealing: bool,
 }
@@ -25,6 +28,7 @@ impl Default for ReadingControls {
             page: None,
             deadline: None,
             hidden: Presence::closed(),
+            needs_frame: false,
             hovering: false,
             revealing: false,
         }
@@ -47,6 +51,7 @@ fn surface(widget: &dyn Widget) -> Option<(Rect, Color, bool)> {
 
 impl NavShell {
     pub(super) fn paint_reading(&mut self, f: &mut Frame<'_>) {
+        self.paint_dirty |= self.reading.needs_frame;
         let reading = self.inputs.borrow().kind == super::ContentKind::Reading
             && self.geometry.open_drawer().is_none()
             && self.modal_capture().is_none()
@@ -61,6 +66,7 @@ impl NavShell {
         };
         let now = frame_now();
         self.reading_page(page, toggle, now);
+        self.reading.needs_frame = self.reading.hidden.is_moving(now);
         let opacity = super::unit_f32(self.reading.hidden.progress(now));
         if opacity <= 0.0 {
             return;
@@ -109,7 +115,7 @@ impl NavShell {
                 MotionSource::Pointer,
                 now,
             );
-            self.paint_dirty = true;
+            controls.needs_frame = true;
         }
     }
 
