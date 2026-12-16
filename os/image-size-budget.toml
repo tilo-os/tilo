@@ -52,6 +52,9 @@ usr_bytes = 8_800_000_000
 [flavour.board-raspberry-pi-4b]
 usr_bytes = 8_800_000_000
 
+[flavour.board-raspberry-pi-400]
+usr_bytes = 8_800_000_000
+
 [flavour.board-raspberry-pi-5]
 usr_bytes = 8_800_000_000
 

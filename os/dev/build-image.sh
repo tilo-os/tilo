@@ -837,7 +837,7 @@ if [ -n "${TILO_DISK_RASPBERRY_PI:-}" ]; then
   disk_args+=(--raspberry-pi "$TILO_DISK_RASPBERRY_PI")
 else
   case "$TILO_HARDWARE_PROFILE" in
-    raspberry-pi-4b|raspberry-pi-5) disk_args+=(--raspberry-pi "$TILO_HARDWARE_PROFILE") ;;
+    raspberry-pi-*) disk_args+=(--raspberry-pi "$TILO_HARDWARE_PROFILE") ;;
   esac
 fi
 # Rockchip boards: the mask ROM loads U-Boot from fixed LBAs in front of the

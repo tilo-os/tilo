@@ -609,15 +609,28 @@ keyboard appearing for a text field, suspend and resume from the power button,
 and the modem and audio paths (which need `pd-mapper`, `rmtfs`,
 `ModemManager` and `callaudiod`, none of which the image installs today).
 
-## Raspberry Pi 4 and 5
+## Raspberry Pi 4B, 400 and 5
 
-The SD disk builder targets Raspberry Pi 4 Model B (`raspberry-pi-4b`)
-and Raspberry Pi 5 (`raspberry-pi-5`). Pi 400, Pi 500 and Compute Modules
-need their own board checks and device trees. The two profiles target
-BCM2711 and BCM2712 respectively. They embed `broadcom/bcm2711-rpi-4-b.dtb` and
-`broadcom/bcm2712-rpi-5-b.dtb`: the self-contained device trees, not the
-`-ovl-rp1` variants, because the RP1 nodes are already resolved in the image
-rather than loaded as an overlay at runtime.
+Choose the exact model for a development SD disk. The firmware loads a tree
+from the EFI system partition for U-Boot. Linux uses the separate device tree
+embedded in the unified kernel image (UKI).
+
+| Model | Hardware profile | Kernel tree under `broadcom/` |
+| --- | --- | --- |
+| Raspberry Pi 4 Model B | `raspberry-pi-4b` | `bcm2711-rpi-4-b.dtb` |
+| Raspberry Pi 400 | `raspberry-pi-400` | `bcm2711-rpi-400.dtb` |
+| Raspberry Pi 5 | `raspberry-pi-5` | `bcm2712-rpi-5-b.dtb` |
+
+The 4B and 400 share a BCM2711 and use the same
+[U-Boot build](https://docs.u-boot.org/en/latest/board/broadcom/raspberrypi.html).
+The [400 device tree](https://github.com/torvalds/linux/blob/master/arch/arm/boot/dts/broadcom/bcm2711-rpi-400.dts)
+describes its own power controls. On a physical 400, check shutdown and
+power-on, keyboard input at disk unlock, Wi-Fi and recovery from a spare
+card before relying on the image. Physical qualification is outstanding.
+Pi 500 and Compute Modules need separate profiles and device checks.
+
+The Pi 5 tree includes the RP1 nodes. The builder uses the self-contained
+tree so no RP1 overlay is needed at runtime.
 
 The hardware profile names kernel objects. For example, the Pi 5 RP1
 controller is `rp1_pci` in the kernel's module inventory. The corresponding
@@ -655,35 +668,34 @@ line makes a stuck CPU panic.
 
 ### Development SD images
 
-Run `t test os-raspberry-pi-boot` for a quick check of both boards. It stages
+Run `t test os-raspberry-pi-boot` for a quick check of all three models. It stages
 the pinned boot files with an ARM64 EFI test application, rejects mismatched
 models and architectures, and reads the files back from a disposable FAT32
 image. It does not boot the board.
 
-To build the development system and check its size, run
-`t test os-board-size-raspberry-pi-4b` or `t test os-board-size-raspberry-pi-5`.
+To build a development system and check its size, use the profile from the
+table, for example `t test os-board-size-raspberry-pi-400`.
 The matching `os-board-<model>` job produces a compressed QCOW2 disk under
 `target/publish/os-board/<model>/disk/disk.qcow2`. Convert it to a raw file
 with `qemu-img convert -f qcow2 -O raw disk.qcow2 disk.raw` before writing
 it to a spare card. A 32 GB or larger card accommodates the 16 GiB disk.
 These jobs do not publish images or provide a signed update channel.
 
-On an ARM64 builder, select `TILO_HARDWARE_PROFILE=raspberry-pi-4b` or
-`TILO_HARDWARE_PROFILE=raspberry-pi-5` for the normal `./os/build.sh` disk
-build. Set `TILO_DISK_RAW=1` to keep the raw disk. The host needs
+On an ARM64 builder, set `TILO_HARDWARE_PROFILE` to the profile from the
+table when running `./os/build.sh`. Set `TILO_DISK_RAW=1` to keep the raw disk. The host needs
 `rpm2archive` and GNU tar. The shared asset cache holds the pinned
 [Raspberry Pi firmware](https://github.com/raspberrypi/firmware/tree/12eeaa12865869b07db760f4bbb7507ec6f1976c/boot)
 and Fedora 44's `uboot-images-armv8` RPM.
 
 The disk step adds `config.txt`, the board's firmware device trees and
-Fedora's `rpi_arm64` U-Boot to the EFI system partition. Pi 4B also gets
+Fedora's `rpi_arm64` U-Boot to the EFI system partition. The 4B and 400 also get
 `start4.elf` and `fixup4.dat`. U-Boot starts the existing
 `EFI/BOOT/BOOTAA64.EFI` loader. The kernel device tree embedded in the UKI
 remains separate. The script verifies the staged files again before writing
 and refuses to replace existing firmware.
 
 Run `bash os/tests/raspberry_pi_boot.sh /path/to/systemd-bootaa64.efi` with
-mtools to exercise both firmware sets on disposable FAT32 images. The test
+mtools to exercise all three firmware sets on disposable FAT32 images. The test
 also rejects damaged firmware, a conflicting configuration and a loader
 for another CPU. It needs no physical disk.
 

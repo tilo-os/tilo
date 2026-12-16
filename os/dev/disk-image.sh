@@ -18,7 +18,7 @@
 #                            signed command line cannot carry rd.luks.uuid
 #     --esp 2G                ESP size
 #     --boot-gap 16M          free space before the ESP (Rockchip loader gap)
-#     --raspberry-pi PROFILE  add Pi 4B or Pi 5 firmware and ARM64 U-Boot to the ESP
+#     --raspberry-pi PROFILE  add Pi 4B, 400 or 5 firmware and ARM64 U-Boot to the ESP
 #     --rockchip-loader DIR   idbloader.img + u-boot.itb written into that gap
 #     --retain 3              rollback generations the ESP must hold (see below)
 #     --uki-budget 160M       per-generation kernel budget used by that check
@@ -155,8 +155,8 @@ while [ $# -gt 0 ]; do
     --boot-gap) BOOT_GAP="$2"; shift ;;
     --raspberry-pi)
       case "${2:-}" in
-        raspberry-pi-4b|raspberry-pi-5) PI_PROFILE="$2"; shift ;;
-        *) die "--raspberry-pi requires raspberry-pi-4b or raspberry-pi-5" ;;
+        raspberry-pi-4b|raspberry-pi-400|raspberry-pi-5) PI_PROFILE="$2"; shift ;;
+        *) die "--raspberry-pi requires raspberry-pi-4b, raspberry-pi-400 or raspberry-pi-5" ;;
       esac ;;
     --rockchip-loader) ROCKCHIP_LOADER="$2"; shift ;;
     --retain) RETAIN="$2"; shift ;;

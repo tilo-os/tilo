@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exercise both SD firmware sets against an ARM64 EFI application.
+# Exercise the SD firmware sets against an ARM64 EFI application.
 # No mounts, sudo or block devices. The shared asset cache can be read-only.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -7,7 +7,7 @@ helper="$repo/os/dev/raspberry-pi-boot.py"
 loader="${1:?supply an ARM64 EFI application}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for board in raspberry-pi-4b raspberry-pi-5; do
+for board in raspberry-pi-4b raspberry-pi-400 raspberry-pi-5; do
   dir="$work/$board"
   stage="$dir/stage"
   esp="$dir/esp"
@@ -18,7 +18,7 @@ for board in raspberry-pi-4b raspberry-pi-5; do
       python3 -I "$helper" "$board" "$stage" --check-profile
   }
   other=raspberry-pi-4b
-  if [ "$board" = "$other" ]; then other=raspberry-pi-5; fi
+  if [ "$board" = "$other" ]; then other=raspberry-pi-400; fi
   if profile "$other" aarch64 2>"$dir/log" || profile "$board" x86_64 2>>"$dir/log"; then
     echo "accepted firmware for a different model or architecture" >&2
     exit 1
@@ -52,6 +52,14 @@ PY
   printf 'tampered' >> "$stage/u-boot.bin"
   refuse "checksum mismatch"
   mv "$dir/good" "$stage/u-boot.bin"
+  # Same SoC and U-Boot, different device trees. Reject a renamed 4B tree.
+  if [ "$board" = raspberry-pi-400 ]; then
+    tree="$stage/bcm2711-rpi-400.dtb"
+    mv "$tree" "$dir/400.dtb"
+    cp "$work/raspberry-pi-4b/stage/bcm2711-rpi-4-b.dtb" "$tree"
+    refuse "checksum mismatch for bcm2711-rpi-400.dtb"
+    mv "$dir/400.dtb" "$tree"
+  fi
   "${install[@]}"
   truncate -s 96M "$dir/fat.img"
   mformat -F -i "$dir/fat.img" ::
@@ -60,8 +68,14 @@ PY
   diff -r "$esp" "$dir/readback"
   cmp "$loader" "$boot"
   grep -Fxq 'kernel=u-boot.bin' "$esp/config.txt"
-  if [ "$board" = raspberry-pi-4b ]; then
-    test -s "$esp/bcm2711-rpi-4-b.dtb"
+  if [ "$board" != raspberry-pi-5 ]; then
+    if [ "$board" = raspberry-pi-400 ]; then
+      test -s "$esp/bcm2711-rpi-400.dtb"
+      test ! -e "$esp/bcm2711-rpi-4-b.dtb"
+    else
+      test -s "$esp/bcm2711-rpi-4-b.dtb"
+      test ! -e "$esp/bcm2711-rpi-400.dtb"
+    fi
     test -s "$esp/start4.elf"
     test -s "$esp/fixup4.dat"
     test ! -e "$esp/bcm2712-rpi-5-b.dtb"

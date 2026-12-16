@@ -162,7 +162,7 @@ rpms_snapshot() {
 install_board_disk() {
   local board=$1 name=$2 dir=$3 id size=64G loader= pi=
   id=$(podman image inspect --format '{{.Id}}' "$name")
-  if [[ $board == raspberry-pi-4b || $board == raspberry-pi-5 ]]; then
+  if [[ $board == raspberry-pi-* ]]; then
     size=16G pi=$board
     export TILO_ASSET_OFFLINE=1
     command -v rpm2archive >/dev/null || dnf install -y --setopt=install_weak_deps=False /usr/bin/rpm2archive

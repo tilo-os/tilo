@@ -7781,7 +7781,7 @@ requires = ["arch=aarch64"]
 timeout_secs = 180
 default = false
 
-# The four hardware images share the dev toolchain without VM test clients.
+# The hardware images share the dev toolchain without VM test clients.
 [[check]]
 name = "os-board-packages-aarch64"
 # Pinned: it installs from the RPM snapshot rpm-snapshot-ARCH names (image-rpms-ARCH's copy of
@@ -7828,7 +7828,7 @@ git = true
 timeout_secs = 10800
 default = false
 [check.matrix]
-board = ["lenovo-83ed", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-5"]
+board = ["lenovo-83ed", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-5"]
 
 [[check]]
 name = "os-board-size-{board}"
@@ -7841,7 +7841,7 @@ requires = ["arch=x86_64"]
 outputs = ["/target/publish/os-board-size/{board}/**"]
 default = false
 [check.matrix]
-board = ["lenovo-83ed", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-5"]
+board = ["lenovo-83ed", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-5"]
 
 [[check]]
 name = "sign-dev-os-board-{board}"

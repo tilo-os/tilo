@@ -17,6 +17,7 @@ RPM = "uboot-images-armv8-2026.04-2.fc44.noarch.rpm"
 PREFIX = "rpi-12eeaa1-"
 BOARD_FILES = {
     "raspberry-pi-4b": ("start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"),
+    "raspberry-pi-400": ("start4.elf", "fixup4.dat", "bcm2711-rpi-400.dtb"),
     "raspberry-pi-5": ("bcm2712-rpi-5-b.dtb", "bcm2712-d-rpi-5-b.dtb"),
 }
 # Pin the actual extracted bytes again at the privilege boundary.

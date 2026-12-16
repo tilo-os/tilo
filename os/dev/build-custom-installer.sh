@@ -331,7 +331,7 @@ seal_image_for_install "$TILO_INSTALLER_IMAGE"
 provenance="$TILO_REPO/apps/imager/packaging/media-provenance.py"
 media_profile="$(python3 "$provenance" profile "$TILO_INSTALLER_IMAGE")"
 case "$media_profile" in
-  raspberry-pi-4b|raspberry-pi-5) DISK_ARGS+=(--raspberry-pi "$media_profile") ;;
+  raspberry-pi-*) DISK_ARGS+=(--raspberry-pi "$media_profile") ;;
 esac
 "$TILO_OS_DIR/dev/disk-image.sh" "${DISK_ARGS[@]}" \
   || die "the installer disk-image step failed; see the message above and $INSTALL_LOG"

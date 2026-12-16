@@ -91,7 +91,7 @@ stage_board_firmware() {
         --profile lenovo-83ed --architecture aarch64 --repo "$repo_root" >/dev/null ;;
     orangepi-3b-v2-1)
       TILO_ASSET_OFFLINE=1 bash "$repo_root/os/dev/fetch-orangepi-wifi-firmware.sh" ;;
-    raspberry-pi-4b|raspberry-pi-5)
+    raspberry-pi-4b|raspberry-pi-400|raspberry-pi-5)
       # No OEM files in the rootfs. The Pi firmware goes on the ESP.
       mkdir -p "$repo_root/os/hardware/firmware/$1" ;;
     *) die "no firmware source for the board $1" ;;
