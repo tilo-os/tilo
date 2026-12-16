@@ -158,12 +158,25 @@ fn ready_desktop_flow() -> DesktopFlow {
     }))
 }
 
+/// These routes exercise the Linux host even when running the Windows binary.
+fn guided_linux_setup() -> TestHost {
+    let mut app = TestHost::launched(&["--setup"]);
+    app.with_widget::<InstallerPreview, _>(|preview| {
+        preview.linux = true;
+        preview.full_os_host = false;
+        preview.capabilities.prepared_installation = true;
+        preview.dirty = true;
+    })
+    .unwrap();
+    app
+}
+
 // Tilo Desktop packages onto this Linux.
 #[test]
 fn the_desktop_route_offers_the_desktop_choice_and_hands_the_review_to_its_setup() {
     let (_state, mut environment) = private_state();
     environment.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "0");
-    let mut app = TestHost::launched(&["--setup"]);
+    let mut app = guided_linux_setup();
 
     // The first page: two install paths for this computer, and the desktop.
     assert_offered(
@@ -306,7 +319,7 @@ fn the_desktop_route_offers_the_desktop_choice_and_hands_the_review_to_its_setup
 fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_release_is_offered() {
     let (_state, mut environment) = private_state();
     environment.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "1");
-    let mut app = TestHost::launched(&["--setup"]);
+    let mut app = guided_linux_setup();
     // This computer's disk as the read-only inspection reports it: a
     // partitioned disk the planner can place Tilo beside.
     app.with_widget::<InstallerPreview, _>(|preview| preview.storage.stage())
@@ -597,11 +610,12 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
 
 // Writing to a drive: this computer's installer, when direct staging is left
 // out of the build.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_drive_route_makes_a_usb_installer_and_hands_the_page_to_the_writer() {
     let (_state, mut environment) = private_state();
     environment.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "0");
-    let mut app = TestHost::launched(&["--setup"]);
+    let mut app = guided_linux_setup();
     assert_shows(&mut app, &[t("installer-preview-computer-usb-body")]);
 
     app.effect(&InstallerPreviewEffect::ChooseAndContinuePreview {
@@ -649,9 +663,12 @@ fn the_drive_route_makes_a_usb_installer_and_hands_the_page_to_the_writer() {
         .unwrap();
     assert_eq!(written["page"], "review");
 
-    // The media writer takes the page over, with the drive choice its own.
-    assert!(offered(&mut app, InstallerPreviewEffect::OPERATION).is_empty());
-    let writer = offered(&mut app, ImagerEffect::OPERATION);
+    assert_writer_open(&mut app);
+}
+
+fn assert_writer_open(app: &mut TestHost) {
+    assert!(offered(app, InstallerPreviewEffect::OPERATION).is_empty());
+    let writer = offered(app, ImagerEffect::OPERATION);
     for id in ["choose-image", "rescan"] {
         assert!(
             writer.iter().any(|offered| offered == id),
@@ -659,7 +676,7 @@ fn the_drive_route_makes_a_usb_installer_and_hands_the_page_to_the_writer() {
         );
     }
     assert_shows(
-        &mut app,
+        app,
         &[
             "Source".to_owned(),
             "Choose an image".to_owned(),
@@ -676,8 +693,10 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
     let (_state, mut environment) = private_state();
     environment.set(crate::setup::internal_install_flow::RUNTIME_ALLOW_VAR, "0");
     let mut app = TestHost::launched(&["--setup"]);
-    // A Windows host, which this build of the test is not.
+    // Exercise the Windows route on every build.
     app.with_widget::<InstallerPreview, _>(|preview| {
+        preview.linux = false;
+        preview.capabilities.prepared_installation = false;
         preview.full_os_host = true;
         preview.dirty = true;
     })
@@ -700,7 +719,8 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
         &[
             t("installer-preview-destination-heading"),
             t("installer-preview-computer-title"),
-            t("installer-preview-another-title"),
+            t("installer-preview-prepare-usb"),
+            t("installer-preview-usb-body"),
             t("imager-setup-internal-not-enabled"),
             t("installer-preview-continue"),
         ],
@@ -712,15 +732,27 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
         &t("installer-preview-choose-first"),
     );
 
-    // A card chooses its path and continues in one press, and Continue hands
-    // the review to the native Full Tilo setup.
+    // Choosing this computer opens the native Full Tilo setup.
     app.effect(&InstallerPreviewEffect::ChooseAndContinuePreview {
         choice: "computer".into(),
     })
     .unwrap();
+    // The host check may have finished before the first frame. Once it
+    // settles, Back is available and Continue still requires a release.
+    tilo_test_env::wait_for_within(
+        "the native setup's check to finish",
+        std::time::Duration::from_secs(30),
+        || {
+            app.settle();
+            offered(&mut app, InstallerPreviewEffect::OPERATION)
+                .iter()
+                .any(|id| id == "back-in-preview")
+                .then_some(())
+        },
+    );
     assert_eq!(
         offered(&mut app, InstallerPreviewEffect::OPERATION),
-        ["read-preview"]
+        ["back-in-preview", "read-preview"]
     );
     assert_shows(
         &mut app,
@@ -756,19 +788,6 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
     assert_eq!(status["next"], false);
     assert_eq!(status["internal"]["on_review"], true);
 
-    // Back waits for the check the native page runs, then returns to the
-    // choice with nothing installed.
-    tilo_test_env::wait_for_within(
-        "the native setup's check to finish",
-        std::time::Duration::from_secs(30),
-        || {
-            app.settle();
-            offered(&mut app, InstallerPreviewEffect::OPERATION)
-                .iter()
-                .any(|id| id == "back-in-preview")
-                .then_some(())
-        },
-    );
     let back = app
         .effect(&InstallerPreviewEffect::BackInPreview)
         .unwrap()
@@ -784,6 +803,14 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
             t("installer-preview-computer-title"),
         ],
     );
+
+    // Windows hands off directly to the raw writer. The person still
+    // chooses the source and drive there.
+    app.effect(&InstallerPreviewEffect::ChooseAndContinuePreview {
+        choice: "another".into(),
+    })
+    .unwrap();
+    assert_writer_open(&mut app);
 }
 
 // The preview and its screenshot paths: every page walked without a disk.

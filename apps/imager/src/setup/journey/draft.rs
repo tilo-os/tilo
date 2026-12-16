@@ -344,6 +344,7 @@ mod tests {
         let store = crate::hosting::Store::open();
         let mut preview = InstallerPreview {
             live: true,
+            full_os_host: false,
             capabilities: guided(),
             port: crate::hosting::Port::new(store, tilo_process_services::wake::WakeHandle::new()),
             ..InstallerPreview::default()
@@ -373,6 +374,7 @@ mod tests {
 
         let mut reopened = InstallerPreview {
             live: true,
+            full_os_host: false,
             capabilities: guided(),
             port: crate::hosting::Port::new(
                 crate::hosting::Store::open(),
@@ -408,6 +410,7 @@ mod tests {
         let _home = tilo_test_env::TestHome::new().unwrap();
         let mut preview = InstallerPreview {
             live: true,
+            full_os_host: false,
             capabilities: guided(),
             ..InstallerPreview::default()
         };

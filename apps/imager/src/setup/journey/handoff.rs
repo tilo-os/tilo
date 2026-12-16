@@ -163,8 +163,10 @@ impl InstallerPreview {
                 "computer",
                 self.journey.destination == Some(Destination::Computer),
             )))
-            .push(Box::new(self.choice(
+            .push(Box::new(self.labelled_option(
                 "another",
+                t("installer-preview-prepare-usb"),
+                t("installer-preview-usb-body"),
                 self.journey.destination == Some(Destination::Another),
             )));
         if let Some(error) = self.error {
