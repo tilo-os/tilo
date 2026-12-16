@@ -184,6 +184,14 @@ impl OverlayScrollbar {
             return;
         }
         if let Some(thumb) = self.bar.thumb_rect(self.track(area), metrics) {
+            // The thumb floats over text. Keep its full track for grabbing,
+            // but paint a narrow stroke so trailing labels stay readable.
+            let thumb = if theme.colors_are_forced() || theme.tokens.colors.palette.high_contrast {
+                thumb
+            } else {
+                let inset = (thumb.width() - 4.0).max(0.0) / 2.0;
+                thumb.inflate(-inset, 0.0)
+            };
             let radius = thumb.width().min(thumb.height()) / 2.0;
             let colour = thumb_color(theme, self.bar.is_active()).with_alpha_factor(opacity);
             scene.fill(

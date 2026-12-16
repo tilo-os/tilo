@@ -1893,6 +1893,9 @@ impl Described for DescribedList {
                 message_of(rows, key, unread.as_deref(), feel, measure)
             })
             .flush()
+            // Messages use the full column between scrolls. The shared
+            // overlay keeps its gutter when motion is reduced.
+            .overlay_scrollbar()
             .with_edges(TranscriptEdges::new(RUN_GAP))
             .filling()
             .with_id(key)
