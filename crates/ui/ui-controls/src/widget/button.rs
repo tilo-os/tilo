@@ -153,6 +153,9 @@ pub struct Button {
     /// that keeps the layout (dark to light, a new emphasis) repaints it.
     last_theme: Option<ThemeKey>,
     motion: tilo_ui_base::part_paint::PartMotion,
+    /// When the pointer changed the face. A navigation button may leave the
+    /// screen before its first paint and return after the feedback is over.
+    feedback_at: Option<tilo_process_services::time::Instant>,
     /// The fill actually shown, so reversing mid-fade starts on that frame.
     shown_fill: vello::peniko::Color,
     /// Also keeps the last, settled repaint pending until it reaches the cache.
@@ -268,6 +271,7 @@ impl Button {
                 tilo_ui_base::part_paint::States::REST,
             ),
             shown_fill: vello::peniko::Color::TRANSPARENT,
+            feedback_at: None,
             fade_from: None,
             painted_hit: None,
         }
@@ -2906,6 +2910,7 @@ impl Widget for Button {
         let states = container_states(interact, on);
         let previous = self.motion.target();
         let moving = self.fade_from.is_some();
+        let feedback_at = self.feedback_at.take().unwrap_or(now);
         if !same_theme || theme.motion().reduced() || theme.colors_are_forced() {
             self.motion = PartMotion::new(states);
         } else if previous != states {
@@ -2934,7 +2939,7 @@ impl Widget for Button {
                 (Some(set), Part::ButtonContainer),
                 inherit,
                 false,
-                now,
+                if fade { feedback_at } else { now },
             );
         }
         let moment = self.motion.at(now);
@@ -3152,9 +3157,15 @@ impl Widget for Button {
                 // widget the pointer actually went to. Marking the move
                 // that *left* a button as handled starved the file list of
                 // the press position that followed it.
-                self.is_hovered = hover;
+                if self.is_hovered != hover {
+                    self.feedback_at = Some(tilo_ui_base::motion::frame_now());
+                    self.is_hovered = hover;
+                }
             }
             WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                if self.is_hovered || self.press.is_held() {
+                    self.feedback_at = Some(tilo_ui_base::motion::frame_now());
+                }
                 self.is_hovered = false;
                 self.press.cancel();
             }
@@ -3182,6 +3193,9 @@ impl Widget for Button {
                         }
                     }
                     ElementState::Released => {
+                        if self.press.is_held() {
+                            self.feedback_at = Some(tilo_ui_base::motion::frame_now());
+                        }
                         match self.press.release(self.is_hovered.then_some(at)) {
                             Release::Click(()) if refused => {
                                 *ctx.handled = true;

@@ -1227,3 +1227,45 @@ fn pointer_feedback_reverses_from_the_drawn_frame_and_repaints_its_landing() {
         assert!(!button.needs_animation_frame());
     });
 }
+
+#[test]
+fn returning_to_a_toolbar_does_not_replay_the_click_that_hid_it() {
+    use crate::testing::dispatch;
+    use tilo_process_services::time::{now, testing::with_monotonic_time};
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+
+    let theme = Theme::light().with_reduce_motion(false);
+    let mut back = Button::icon_only("back", tilo_ui_base::icons::Icon::ChevronLeft, "Back")
+        .role(ButtonRole::Plain)
+        .on_click(|| {});
+    back.apply_layout_external(Rect::new(0., 0., 40., 40.));
+    let mut text = TextRenderer::new();
+    let mut paint = |button: &mut Button| {
+        button.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+            &mut Scene::new(),
+            Affine::IDENTITY,
+            &mut text,
+            &theme,
+            tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+        ));
+        button.mark_drawn();
+        button.shown_fill
+    };
+    let start = now();
+    let rest = paint(&mut back);
+    with_monotonic_time(start, || {
+        // A single input batch closes the page before its next paint.
+        dispatch(&mut back, &cursor_moved(20., 20.));
+        dispatch(&mut back, &mouse_press());
+        dispatch(&mut back, &mouse_release());
+    });
+    with_monotonic_time(start + theme.motion().fast() * 2, || {
+        // A frame can replay the pointer at the same location after navigation.
+        dispatch(&mut back, &cursor_moved(20., 20.));
+        assert_ne!(paint(&mut back), rest);
+        assert!(!back.needs_animation_frame() && !back.needs_redraw());
+        dispatch(&mut back, &cursor_moved(80., 20.));
+        paint(&mut back);
+        assert!(back.needs_animation_frame(), "a fresh movement still fades");
+    });
+}
