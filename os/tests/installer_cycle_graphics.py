@@ -82,11 +82,11 @@ unlock_target_to_greeter dummy-secret result
     def test_reboot_only_types_into_the_installed_accounts_sign_in(self):
         dev = Path(__file__).resolve().parents[1] / 'dev'
         start = SCRIPT.index('signin="$(wait_screen 19-')
-        reboot = SCRIPT[start:SCRIPT.index('wait_screen 20-reboot-desktop', start)]
+        reboot = SCRIPT[start:SCRIPT.index('cycle_step terminal-after-reboot', start)]
         script = r'''
 set -euo pipefail
 dev_dir="$1"; run="$2"; out="$2"; vm=fixture; TILO_PASS=dummy-secret; TILO_USER=cycleuser
-source "$dev_dir/installer-screen.sh"
+source "$dev_dir/installer-cycle-lib.sh"
 target_reboot_started=$(date +%s)
 die() { echo "$*" >&2; exit 1; }
 sleep() { :; }
@@ -104,6 +104,8 @@ fixture() {
         4) printf "Cycle User\nPassword\nCan't sign in" ;;
         5) printf "Cycle User\notheruser\nPassword\nCan't sign in" ;;
         6) printf "Cycle User\ncycleuser\nPassword\nCan't sign in" ;;
+        7)
+          if [[ $PORT == open ]]; then echo 'Strip1'; else echo 'ShowingStrips CycleUser > Strip'; fi ;;
         *) return 1 ;;
       esac > "$run/$2.png" ;;
     console-port)

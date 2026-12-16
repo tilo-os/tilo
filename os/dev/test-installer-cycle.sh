@@ -896,8 +896,12 @@ case "$signin" in
   greeter) "$vm" login --passcode-only ;;
   *) die "unknown sign-in screen after reboot" ;;
 esac
-wait_screen 20-reboot-desktop 'Start[[:space:]]+something|Strip[[:space:]]+1|cycle.?tilo' 120 2 \
-  || die "password authentication did not reopen the completed account"
+# OCR can join "Strip 1" or lose the number. The shell also names the
+# active person next to Showing Strips. Capture a timeout before idle lock
+# replaces the desktop, and still verify the hostname in a new terminal.
+wait_app_screen 20-reboot-desktop \
+  'Start[[:space:]]+something|Strip[[:space:]]*1|Showing[[:space:]]*Strips[[:space:]]+Cycle[[:space:]]*User' 60 2 \
+  || die "the desktop was not observed after sign-in"
 cycle_step terminal-after-reboot
 check_hostname 20-reboot-login
 
