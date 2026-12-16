@@ -36,7 +36,6 @@ pub(super) fn place_status_action(
         .chain([Part::More(column)])
         .filter_map(at)
         .chain([g.history, g.inspector_toggle, g.window_controls])
-        .chain(g.toggle_trailing.then_some(g.toggle))
         .filter(in_row)
         .map(|rect| rect.x0)
         .fold(row.x1, f64::min)
@@ -44,8 +43,7 @@ pub(super) fn place_status_action(
     let x0 = [Part::Title(column), Part::Leading(column)]
         .into_iter()
         .filter_map(at)
-        .chain([g.back])
-        .chain((!g.toggle_trailing).then_some(g.toggle))
+        .chain([g.back, g.toggle])
         .filter(in_row)
         .map(|rect| rect.x1)
         .fold(row.x0, f64::max)

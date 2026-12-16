@@ -1,8 +1,7 @@
 //! A still pointer over a rebuilt tree. Controls learn that the pointer is over them from its moves. A
 //! rebuild (a worker result, a model refresh) or a relayout can put a fresh or moved control under a
-//! pointer that has not moved since, and that control never saw it arrive: a press there would be lost,
-//! and a release after a rebuild that happened while the button was held would reach a control that
-//! never saw the press.
+//! pointer that has not moved since. Button and wheel events carry no coordinates, so the new
+//! control needs to see the last position before either can land.
 
 use std::cell::RefCell;
 
@@ -36,8 +35,8 @@ impl PointerReplay {
     }
 
     /// Observe `event` before the host dispatches it. Returns the move to dispatch first when `event`
-    /// is a pointer button and the widgets changed since the pointer last moved. A press starts afresh:
-    /// a press whose release never came (the window lost the pointer) is forgotten.
+    /// needs a position and the widgets changed since the pointer last moved. A fresh press forgets
+    /// any press whose release never came when the window lost the pointer.
     pub fn before(&mut self, event: &WindowEvent) -> Option<WindowEvent> {
         if matches!(
             event,
@@ -58,7 +57,10 @@ impl PointerReplay {
                 self.last = None;
                 None
             }
-            WindowEvent::MouseInput { device_id, .. } if self.unsettled => {
+            WindowEvent::MouseInput { device_id, .. }
+            | WindowEvent::MouseWheel { device_id, .. }
+                if self.unsettled =>
+            {
                 self.unsettled = false;
                 self.last.map(|position| WindowEvent::CursorMoved {
                     device_id: *device_id,
