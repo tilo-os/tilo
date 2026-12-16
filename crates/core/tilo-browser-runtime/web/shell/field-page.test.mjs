@@ -37,6 +37,8 @@ async function fixture(t, engineModule, files = {}) {
   browser = await launch();
   const tab = await browser.tab();
   await tab.navigate(server.url + '/index.html');
+  // Navigation can commit before the parser creates the fixture's head and body.
+  await tab.waitFor('location.pathname === "/index.html" && !!document.head && !!document.body');
   return tab;
 }
 
