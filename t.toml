@@ -566,8 +566,10 @@ timed = true
 on = ["idle:120m"]
 
 # What a grid of ten thousand cards costs to scroll: the frame that first stands it and each
-# frame of a scroll through it, printed as metrics a paired run sets side by side on one node.
-# Its test is `#[ignore]`d, so every other run leaves it out; the `test` family builds its binary.
+# frame of a scroll through it, printed as metrics a paired run sets side by side on one node; and
+# the same library in a page, whose first frame and slowest page turn it prints beside them. The
+# library's own test is `#[ignore]`d, so every other run leaves it out; the `test` family builds
+# its binary.
 [[cargo]]
 name = "grid-scroll"
 egress = { to = ["code.tilo.so:443"], pinned = true }
@@ -575,7 +577,7 @@ tool = "nextest"
 requires = ["arch=x86_64"]
 unify = "workspace-unify"
 packages = ["tilo-ui-app"]
-args = ["--locked", "--profile", "ci", "--tests", "--run-ignored", "only", "-E", "(package(tilo-ui-app) and binary(it) and test(=widgets::media_grid_tests::ten_thousand_cards_scroll_from_top_to_bottom_within_a_frame))"]
+args = ["--locked", "--profile", "ci", "--tests", "--run-ignored", "all", "-E", "(package(tilo-ui-app) and binary(it) and (test(=widgets::media_grid_tests::ten_thousand_cards_scroll_from_top_to_bottom_within_a_frame) or test(=widgets::media_grid_tests::a_ten_thousand_card_grid_in_a_page_mounts_its_window_and_the_page_scrolls_to_its_end)))"]
 timed = true
 on = ["idle:120m"]
 

@@ -321,9 +321,10 @@ filter = 'package(tilo-session) and binary(it) and test(idle_pass::)'
 success-output = "final"
 slow-timeout = { period = "60s", terminate-after = 10 }
 
-# A grid's first frame and scroll frames, printed on a pass too: what a paired run compares.
+# A grid's first frame and scroll frames, alone and in a page, printed on a pass too: what a
+# paired run compares.
 [[profile.default.overrides]]
-filter = 'package(tilo-ui-app) and binary(it) and test(=widgets::media_grid_tests::ten_thousand_cards_scroll_from_top_to_bottom_within_a_frame)'
+filter = 'package(tilo-ui-app) and binary(it) and (test(=widgets::media_grid_tests::ten_thousand_cards_scroll_from_top_to_bottom_within_a_frame) or test(=widgets::media_grid_tests::a_ten_thousand_card_grid_in_a_page_mounts_its_window_and_the_page_scrolls_to_its_end))'
 success-output = "final"
 
 # How fast a workspace takes records and files at each size it is filled to:

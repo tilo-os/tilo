@@ -57,3 +57,36 @@ fn placing_every_widget_again_keeps_the_frames_device_pixels() {
         }
     }
 }
+
+/// A frame that failed leaves no window size to place in: what an earlier frame placed only
+/// partly stays owed through it, and placing every widget after the next good frame lays it
+/// out where that frame put it.
+#[test]
+fn what_a_failed_frame_could_not_place_is_placed_after_the_next_good_one() {
+    let root: Box<dyn Widget> =
+        Box::new(Column::new().push(Box::new(Button::new("sync.retry", "Retry"))));
+    let mut app = App::new_with_controlled_inputs(State::new(), root);
+    app.init_layout();
+    app.layout.layout_dirty = true;
+    let root = app.layout.root_node.unwrap();
+    run_layout_pass(&mut app, root, 390, 844, 1.0, false, None).unwrap();
+    let framed = rect_of(&app, "sync.retry");
+    // A frame placed the tree only partly: here, everything a long way from where it stands.
+    app.root_widget.apply_layout(
+        &app.layout.taffy,
+        root,
+        vello::kurbo::Point::new(0.0, 1_000.0),
+    );
+    app.layout.placed_partly = true;
+    // The next frame fails, as `run_layout_pass` records a failure: no window size to place in.
+    let logical = app.layout.last_layout_logical.take();
+    app.place_all();
+    // The frame after it lays the window out again.
+    app.layout.last_layout_logical = logical;
+    app.place_all();
+    assert_eq!(
+        rect_of(&app, "sync.retry"),
+        framed,
+        "placed after the good frame, the action stands where the frame put it"
+    );
+}

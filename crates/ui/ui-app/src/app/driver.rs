@@ -38,6 +38,8 @@ mod palette;
 #[cfg(feature = "model")]
 mod peer;
 mod pictures;
+#[cfg(test)]
+mod placement_tests;
 mod session;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -681,17 +683,8 @@ impl Driver {
             // offset snapped to another grid stands its rows between pixels.
             let _grid = tilo_ui_base::widget::layout::enter_device_scale(self.surface.scale.get());
             let tree = tilo_ui_base::widget::layout::TreeId::of(&self.app.layout.taffy);
-            // The surface shows the app through its content rect: the rows a list as tall as its
-            // rows mounts are the ones the surface shows.
-            let clip = App::window_content_clip(logical, self.app.layout.content_origin);
             tilo_ui_base::widget::layout::placing_again_in(tree, || {
-                tilo_ui_base::widget::with_layout_clip_replacing(clip, || {
-                    self.app.root_widget.apply_layout(
-                        &self.app.layout.taffy,
-                        root,
-                        self.app.layout.content_origin,
-                    );
-                });
+                self.app.place_root(root, logical);
             });
             // What stood under a still pointer may have moved: the next press replays where the
             // pointer is, as a frame that placed moved geometry does.

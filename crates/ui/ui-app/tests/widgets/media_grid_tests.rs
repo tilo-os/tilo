@@ -1229,3 +1229,79 @@ fn a_grid_of_ten_thousand_keeps_its_lines_whole_from_the_middle_to_the_end() {
         );
     }
 }
+
+/// The most the Appearance page's first frame over ten thousand wallpapers takes, in ms. Five
+/// paired rounds on one node stood it in 19.0 to 23.3 ms, and single runs of the suite in up to
+/// 28.8: the bound is three and a half times the slowest, room for a busy node.
+const IN_PAGE_FIRST_FRAME_MS: f64 = 100.0;
+
+/// The most one wheel turn of that page takes to rest, in ms. The same rounds' slowest turns
+/// were 102.7 to 107.1 ms, and a single run's 128.9: the bound is three times the slowest. A
+/// grid that grows with what it mounts takes over 11 s for one turn.
+const IN_PAGE_TURN_MS: f64 = 400.0;
+
+/// The Appearance page with ten thousand wallpapers: its first frame stands the lines of cards
+/// the window shows, not the library, and every wheel turn over the grid moves the page, which
+/// carries the grid to its last card with a band of cards mounted at every turn.
+#[test]
+fn a_ten_thousand_card_grid_in_a_page_mounts_its_window_and_the_page_scrolls_to_its_end() {
+    // What arrives fades in: the page is held to its layout settling, not to the fade's clock.
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let rows: SharedRows = Rc::new(RefCell::new(Wallpapers::of(10_000)));
+    let wall = std::time::Instant::now();
+    let mut window = appearance_page(rows, (1000, 700));
+    assert!(
+        settle_within(&mut window, 600),
+        "the page's first frame rests"
+    );
+    let first_ms = wall.elapsed().as_secs_f64() * 1000.0;
+    let first = cards(&window).len();
+    window.hover_at(500.0, 350.0);
+    let (mut slowest_ms, mut most, mut carried) = (0.0_f64, 0, true);
+    let mut reached = None;
+    for turn in 0..SCROLL_STEPS * 2 {
+        let top = widgets(&window, "MediaGrid")[0].y0;
+        let wall = std::time::Instant::now();
+        window.scroll(0.0, -60.0);
+        assert!(settle_within(&mut window, 600), "page turn {turn} rests");
+        slowest_ms = slowest_ms.max(wall.elapsed().as_secs_f64() * 1000.0);
+        let shown = cards(&window);
+        most = most.max(shown.len());
+        reached = shown
+            .iter()
+            .any(|(name, rect)| name == "Wallpaper 9999" && rect.y0 >= -0.5 && rect.y1 <= 700.5)
+            .then_some(turn);
+        // Until the last card stands, each turn is the page's: it moves the grid up the window.
+        carried &= reached.is_some() || widgets(&window, "MediaGrid")[0].y0 < top - 1.0;
+        if reached.is_some() {
+            break;
+        }
+    }
+    eprintln!(
+        "grid of 10000 in a page: first frame {first_ms:.1} ms | slowest page turn \
+         {slowest_ms:.1} ms | {first} cards on the first frame | at most {most} | card 9999 at \
+         turn {reached:?}"
+    );
+    assert!(
+        first <= 36,
+        "the first frame mounts the five lines the window shows and a line past them, not \
+         {first} cards"
+    );
+    assert!(
+        reached.is_some() && carried,
+        "the page's own scroll carries the grid to its last card at every turn: reached at \
+         {reached:?}, every turn the page's: {carried}"
+    );
+    assert!(
+        most < 60,
+        "the grid mounts a band of the library at every turn, not {most} cards"
+    );
+    assert!(
+        first_ms < IN_PAGE_FIRST_FRAME_MS,
+        "the first frame stands in {first_ms:.1} ms, past {IN_PAGE_FIRST_FRAME_MS} ms"
+    );
+    assert!(
+        slowest_ms < IN_PAGE_TURN_MS,
+        "the slowest page turn rests in {slowest_ms:.1} ms, past {IN_PAGE_TURN_MS} ms"
+    );
+}

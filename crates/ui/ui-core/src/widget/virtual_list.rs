@@ -1458,6 +1458,20 @@ impl VirtualRows {
         }
     }
 
+    /// Whether a list filling its place stands in a page: the place gave it no height, so it ends
+    /// where its rows do, and the view around it shows only a band of it.
+    fn in_a_page(&self, taffy: &TaffyTree<()>) -> bool {
+        let Some(clip) = tilo_ui_base::widget::layout_clip() else {
+            return false;
+        };
+        let ends_with_rows = (self.natural.and_then(|natural| taffy.layout(natural).ok()))
+            .is_some_and(|laid| {
+                let end = f64::from(laid.location.y + laid.size.height);
+                (self.rect.height() - end).abs() < 1.0
+            });
+        ends_with_rows && (clip.y0 > self.rect.y0 + 0.5 || clip.y1 < self.rect.y1 - 0.5)
+    }
+
     /// Whether the list scrolls its own rows: one as tall as its rows leaves that to the view
     /// around it, unless it is held to a most height.
     fn scrolls_itself(&self) -> bool {
@@ -2455,7 +2469,7 @@ impl Widget for VirtualRows {
             columns,
         );
         let node = taffy.parent_node(style, &child_nodes);
-        let _ = taffy.set_restyled_for_width(node, !self.fit_rows);
+        let _ = taffy.set_restyled_for_width(node, !self.fit_rows || self.grid.is_some());
         node_map.insert(node, std::ptr::from_mut::<dyn Widget>(self));
         self.structure_dirty = false;
         self.remount = false;
@@ -2555,6 +2569,13 @@ impl Widget for VirtualRows {
         }
         if !self.in_place {
             self.set_open(None);
+        }
+        if self.grid.is_some() && self.fill_height && self.most.is_none() && self.in_a_page(taffy) {
+            // A grid in a page is as tall as its rows: the page scrolls it, and it mounts the
+            // band the page shows of it.
+            self.fill_height = false;
+            self.fit_rows = true;
+            self.remount = true;
         }
         let rows_height = self.available_rows().height();
         if (self.fill_height || self.most.is_some() || self.follow_end)
