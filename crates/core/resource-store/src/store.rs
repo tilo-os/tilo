@@ -4849,10 +4849,30 @@ fn judge_tree(
         return collab_types::tree_admits(change).map_err(Refusal::Undeclared);
     }
     for (id, touch) in &touched.resources {
-        if touch.kind.as_deref() == Some(collab_types::FILES_TREE_KIND)
-            && !touch.made
-            && !touch.fields.is_empty()
+        // A record is the tree's when its id is bound to the kind, when the change names the
+        // kind, or when the record had it before the change gave it another.
+        let tree = collab_types::bound_kind(id)
+            .is_some_and(|kind| kind == collab_types::FILES_TREE_KIND)
+            || touch.kind.as_deref() == Some(collab_types::FILES_TREE_KIND)
+            || touch.retyped_from.as_deref() == Some(collab_types::FILES_TREE_KIND);
+        if !tree {
+            continue;
+        }
+        // A record kept as the tree is kept as no other kind: one given another kind hides what
+        // its fields name from every check that reads the kind.
+        if touch
+            .kind
+            .as_deref()
+            .is_some_and(|kind| kind != collab_types::FILES_TREE_KIND)
         {
+            return Err(Refusal::Undeclared(format!(
+                "`{id}` is a files tree and is kept as no other kind"
+            )));
+        }
+        if touch.made {
+            // Made by its founding, or again by a redo or a restore: only what its founding makes.
+            collab_types::founding_admits(change, id).map_err(Refusal::Undeclared)?;
+        } else if !touch.fields.is_empty() {
             return Err(Refusal::Undeclared(format!(
                 "`{id}` writes a field of a files tree, which its protocol keeps as content"
             )));

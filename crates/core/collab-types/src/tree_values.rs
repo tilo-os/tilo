@@ -3,6 +3,8 @@
 //! change that writes another kind of value, a list, a text or an address is refused alike on
 //! every device.
 
+use std::collections::BTreeMap;
+
 use automerge::legacy::{Key, OpType};
 use automerge::{Change as AmChange, ObjType, ScalarValue};
 
@@ -103,6 +105,74 @@ fn admits(change: &AmChange) -> Result<(), String> {
             }
             OpType::MarkBegin(_) | OpType::MarkEnd(_) => {
                 return Err(format!("writes `{key}` as no value a tree chunk holds"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether a change that makes the tree's record `record` makes only what its founding makes: the
+/// record itself, its own keys, and the empty containers its content sits in, with nothing under
+/// them. A redo, and a restore after a deletion, make the record again this way.
+///
+/// Read from the change alone: only the objects it makes are followed, and nothing of the
+/// document it is applied to.
+///
+/// # Errors
+/// The path it writes beyond what a founding writes, in the words a holder logs it with.
+pub fn founding_admits(change: &AmChange, record: &str) -> Result<(), String> {
+    let expanded = change.decode();
+    let actor = expanded.actor_id.to_hex_string();
+    let start = expanded.start_op.get();
+    let key = format!("r:{record}");
+    // Where each object the change makes lies, by the keys leading to it.
+    let mut known: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    known.insert("_root".to_owned(), Vec::new());
+    for (at, op) in (0_u64..).zip(&expanded.operations) {
+        let Some(above) = known.get(&op.obj.to_string()) else {
+            // An object the change does not make is no part of the record it makes.
+            continue;
+        };
+        let mut path = above.clone();
+        path.push(match &op.key {
+            Key::Map(key) => key.to_string(),
+            Key::Seq(_) => "#".to_owned(),
+        });
+        if matches!(op.action, OpType::Make(_)) {
+            known.insert(
+                format!("{}@{actor}", start.saturating_add(at)),
+                path.clone(),
+            );
+        }
+        let at = |at: usize| path.get(at).map_or("", String::as_str);
+        if at(0) != key {
+            continue;
+        }
+        let empty_map = matches!(op.action, OpType::Make(ObjType::Map));
+        match path.len() {
+            // The record itself, and the map its fields sit in.
+            1 => {
+                if !empty_map {
+                    return Err(format!("makes `{key}` as no map"));
+                }
+            }
+            2 => {
+                if at(1) == "f" && !empty_map {
+                    return Err(format!("makes `{key}/f` as no map"));
+                }
+            }
+            3 if at(1) == "f" => {
+                if !empty_map {
+                    return Err(format!(
+                        "makes the container `{key}/f/{}` as no empty map",
+                        at(2)
+                    ));
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "writes under `{key}/f/…`, which a tree's founding leaves empty"
+                ));
             }
         }
     }
