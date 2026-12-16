@@ -2736,6 +2736,14 @@ impl Widget for VirtualRows {
         if self.route_rename(event, ctx) {
             return;
         }
+        match event {
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.groups.release();
+                self.update_band_hover();
+            }
+            WindowEvent::CursorMoved { .. } => self.update_band_hover(),
+            _ => {}
+        }
         if let Some(cursor) = self.last_cursor
             && match event {
                 WindowEvent::MouseInput {
@@ -3208,7 +3216,8 @@ impl Widget for VirtualRows {
     }
 
     fn wants_pointer_capture(&self) -> bool {
-        self.drag_scroll.is_tracking()
+        self.groups.held().is_some()
+            || self.drag_scroll.is_tracking()
             || self.reorder.is_tracking()
             || self.vbar.is_dragging()
             || self
@@ -3301,7 +3310,8 @@ impl Widget for VirtualRows {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.bar_dirty
+        self.groups.feedback_dirty
+            || self.bar_dirty
             || self.bar_moving()
             || self
                 .scroll
@@ -3369,6 +3379,7 @@ impl Widget for VirtualRows {
 
     fn mark_drawn(&mut self) {
         self.bar_dirty = false;
+        self.groups.feedback_dirty = false;
         self.shown.present();
         if self.rename.is_some() {
             self.mark_rename_drawn();

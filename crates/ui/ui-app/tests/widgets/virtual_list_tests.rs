@@ -689,6 +689,51 @@ fn a_finger_reaches_the_row_under_a_heading_whole() {
 }
 
 #[test]
+fn a_heading_responds_to_hover_and_cancels_a_press_outside() {
+    let mut window = spaced_scroller(6, true, 20.0, 20.0);
+    take_up_a_mouse(&mut window);
+    let second = heading_of(&window, 1);
+    let heading = heading_of(&window, 0);
+    let y = f64::midpoint(heading.y0, heading.y1);
+    let idle = window.render_rgba();
+    window.hover_at(120.0, y);
+    let hover = window.render_rgba();
+    let sample = |image: &[u8]| {
+        tilo_ui_base::offscreen::OffscreenRenderer::sample(
+            image,
+            390,
+            120,
+            tilo_ui_base::num::u32_of_f64(y),
+        )
+    };
+    assert_ne!(
+        sample(&idle),
+        sample(&hover),
+        "the whole heading answers a pointer"
+    );
+    window.press_and_hold_at(120.0, y);
+    assert_ne!(
+        sample(&hover),
+        sample(&window.render_rgba()),
+        "press feedback"
+    );
+    window.hover_at(120.0, heading.y1 + 10.0);
+    window.release_here();
+    window.relayout();
+    assert_eq!(heading_of(&window, 1), second);
+    assert!(
+        spaced_list(&mut window)
+            .selection()
+            .stored_keys()
+            .next()
+            .is_none()
+    );
+    window.tap_at(120.0, y);
+    window.relayout();
+    assert!(heading_of(&window, 1).y0 < second.y0);
+}
+
+#[test]
 fn a_closed_group_keeps_its_band_when_the_finger_goes() {
     // A closed group's rows fold under its heading, measured as the band alone: a mouse taken up
     // after keeps that band, and the list still ends where the closed heading does.

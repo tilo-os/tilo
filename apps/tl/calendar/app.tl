@@ -3649,41 +3649,39 @@ view agenda(
                     icon: .calendar,
                 )
             } else {
-                stack(fill: 1.0, padding: if place == "month" { .group } else { .section }) {
-                    ui.VirtualList(
-                        name: std.say("What is coming"),
-                        fill: 1.0,
-                        narrow: space.compact,
-                    ) {
-                        on activate(x: Event): open(x)
-                        // A day's events and its tasks are rows of the one list, each naming
-                        // the record it stands for so pressing it opens that record's page.
-                        for r in rows {
-                            if let e = r.event {
-                                ui.ListItem(
-                                    item: e,
-                                    group: group_words(r.day),
-                                    group_date: r.day.iso(),
-                                    presence: lenses(e).find(l -> not l.mine)?.who,
-                                ) {
-                                    agenda_event(e, r.at)
-                                }
-                            } else if let t = r.task {
-                                ui.ListItem(
-                                    item: t,
-                                    group: group_words(r.day),
-                                    group_date: r.day.iso(),
-                                    done: t.done,
-                                    presence: lenses(t).find(l -> not l.mine)?.who,
-                                ) {
-                                    agenda_task(t)
-                                }
-                            } else {
-                                // The day holds nothing: it keeps its band, with one quiet row,
-                                // so the week reads as its seven days.
-                                ui.ListItem(group: group_words(r.day), group_date: r.day.iso()) {
-                                    agenda_nothing()
-                                }
+                ui.VirtualList(
+                    name: std.say("What is coming"),
+                    in_column: true,
+                    narrow: space.compact,
+                ) {
+                    on activate(x: Event): open(x)
+                    // A day's events and its tasks are rows of the one list, each naming
+                    // the record it stands for so pressing it opens that record's page.
+                    for r in rows {
+                        if let e = r.event {
+                            ui.ListItem(
+                                item: e,
+                                group: group_words(r.day),
+                                group_date: r.day.iso(),
+                                presence: lenses(e).find(l -> not l.mine)?.who,
+                            ) {
+                                agenda_event(e, r.at)
+                            }
+                        } else if let t = r.task {
+                            ui.ListItem(
+                                item: t,
+                                group: group_words(r.day),
+                                group_date: r.day.iso(),
+                                done: t.done,
+                                presence: lenses(t).find(l -> not l.mine)?.who,
+                            ) {
+                                agenda_task(t)
+                            }
+                        } else {
+                            // The day holds nothing: it keeps its band, with one quiet row,
+                            // so the week reads as its seven days.
+                            ui.ListItem(group: group_words(r.day), group_date: r.day.iso()) {
+                                agenda_nothing()
                             }
                         }
                     }

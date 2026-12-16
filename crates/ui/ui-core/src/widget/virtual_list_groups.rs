@@ -6,8 +6,9 @@ use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 
 use super::{AnyModel, ListKey, VirtualRows};
+use crate::ColorCompat;
 use crate::widget::section::{SectionHeaderFace, band_height, heading_count};
-use tilo_ui_base::motion::{Direction, Disclose, MotionValue, frame_now, input_source};
+use tilo_ui_base::motion::{Direction, Disclose, Feedback, MotionValue, frame_now, input_source};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
@@ -45,6 +46,11 @@ pub(super) struct Groups {
     pub(super) bands: Vec<Band>,
     folded: Vec<usize>,
     held: Option<String>,
+    hot: Option<String>,
+    // Keep only fading headings, never a motion per group in the model.
+    fading: HashMap<String, Feedback>,
+    pub(super) feedback_dirty: bool,
+    painted_feedback: Option<(Rect, bool)>,
     /// Only actively turning disclosures need a clock. Reversing a fold
     /// reuses its spring, even if the rows have already been remounted.
     turns: HashMap<String, MotionValue<f64>>,
@@ -82,11 +88,11 @@ pub(super) fn heading_words(heading: &str, date: Option<&str>) -> String {
 
 /// What a band's heading counts beside it: nothing where the band stands for a day, which is
 /// what its heading says, and the rows left to do under any other heading.
-fn heading_count_of(band: &Band, open_rows: usize) -> Option<usize> {
+fn heading_count_of(band: &Band, open_rows: impl FnOnce() -> usize) -> Option<usize> {
     if band.date.is_some() {
         return None;
     }
-    heading_count(open_rows, None)
+    heading_count(open_rows(), None)
 }
 
 /// Whether `date` is the day a person is on: the heading of that day reads in the accent, as the
@@ -150,6 +156,7 @@ impl Groups {
     }
 
     pub(super) fn hold(&mut self, heading: String) {
+        self.feedback_dirty = true;
         self.held = Some(heading);
     }
 
@@ -158,6 +165,7 @@ impl Groups {
     }
 
     pub(super) fn release(&mut self) -> Option<String> {
+        self.feedback_dirty |= self.held.is_some();
         self.held.take()
     }
 
@@ -185,7 +193,7 @@ impl Groups {
     }
 
     pub(super) fn turning(&self) -> bool {
-        !self.turns.is_empty()
+        !self.turns.is_empty() || !self.fading.is_empty()
     }
 
     pub(super) fn place(&mut self, index: usize, index_group: Group, top: f64, closed: bool) {
@@ -480,9 +488,48 @@ impl VirtualRows {
         self.groups.in_view(held, viewport)
     }
 
+    pub(super) fn update_band_hover(&mut self) {
+        if self.groups.bands.is_empty() && self.groups.hot.is_none() {
+            return;
+        }
+        let point = self
+            .last_cursor
+            .filter(|p| self.interaction.supports_hover() && self.rect.contains(*p));
+        let next = point
+            .and_then(|p| {
+                self.groups
+                    .bands
+                    .iter()
+                    .rev()
+                    .find(|band| self.band_rect(band.top).contains(p))
+            })
+            .map(|band| band.heading.as_str());
+        if next == self.groups.hot.as_deref() {
+            return;
+        }
+        let next = next.map(str::to_owned);
+        self.groups.feedback_dirty = true;
+        if let Some(previous) = self.groups.hot.take()
+            && !self.motion.reduced()
+            && !self.motion.still()
+        {
+            let mut feedback = Feedback::default();
+            let now = frame_now();
+            feedback.set(true, self.motion, now);
+            feedback.set(false, self.motion, now);
+            self.groups.fading.insert(previous, feedback);
+        }
+        if let Some(key) = &next {
+            self.groups.fading.remove(key);
+        }
+        self.groups.hot = next;
+    }
+
     pub(super) fn header_rect(&self, top: f64) -> Rect {
         let band = self.band_rect(top);
-        let x0 = band.x0 + self.lead + self.chevron_column;
+        // A page can lend the list less bleed than a disclosure needs.
+        // Keep the whole rotating glyph inside the interactive band.
+        let x0 = band.x0 + (self.lead + self.chevron_column).max(self.disclosure);
         Rect::new(
             x0,
             band.y0,
@@ -501,6 +548,43 @@ impl VirtualRows {
         Rect::new(self.rect.x0, top, x1, top + self.groups.height)
     }
 
+    fn paint_band_feedback(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        theme: &Theme,
+        band: &Band,
+        rect: Rect,
+        pressed: bool,
+    ) {
+        let hot = self.groups.hot.as_ref() == Some(&band.heading);
+        let level = if hot || pressed {
+            1.0
+        } else {
+            self.groups
+                .fading
+                .get(&band.heading)
+                .map_or(0.0, |fade| fade.level(frame_now()))
+        };
+
+        if level > 0.0 {
+            let state = tilo_ui_base::chrome::SelectionState::new(false, !pressed, pressed);
+            let fill = tilo_ui_base::chrome::selection_tier_on(
+                theme,
+                state,
+                theme.tokens.colors.surfaces.content,
+            )
+            .fill;
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                transform,
+                fill.with_alpha_factor(level),
+                None,
+                &rect.to_rounded_rect(f64::from(theme.tokens.radii.item)),
+            );
+        }
+    }
+
     pub(super) fn draw_bands(
         &mut self,
         scene: &mut Scene,
@@ -510,12 +594,15 @@ impl VirtualRows {
     ) {
         let now = frame_now();
         let bands = self.bands_in_view();
+        self.update_band_hover();
         // Record the final sample before retiring the spring. Once the rows
         // settle, turning an arrow only repaints its own heading.
         self.groups.turn_damage.clear();
         if self.groups.turning() {
             for band in &bands {
-                if self.groups.turns.contains_key(&band.heading) {
+                if self.groups.turns.contains_key(&band.heading)
+                    || self.groups.fading.contains_key(&band.heading)
+                {
                     let area = self.band_rect(band.top);
                     self.groups.turn_damage.push(area);
                 }
@@ -524,7 +611,13 @@ impl VirtualRows {
                 !self.motion.reduced() && !self.motion.still() && turn.is_moving(now)
             });
         }
-        if bands.is_empty() {
+        self.groups.fading.retain(|name, fade| {
+            !self.motion.reduced()
+                && !self.motion.still()
+                && fade.is_moving(now)
+                && bands.iter().any(|band| &band.heading == name)
+        });
+        if bands.is_empty() && self.groups.painted_feedback.is_none() {
             return;
         }
         let cursor = self.last_cursor;
@@ -549,10 +642,18 @@ impl VirtualRows {
             );
         }
         let radius = f64::from(theme.tokens.radii.item);
+        let mut feedback = None;
         for band in &bands {
             let has_keyboard = focused.as_deref() == Some(band.heading.as_str());
+            let rect = self.band_rect(band.top);
+            let pressed = self.groups.held() == Some(band.heading.as_str())
+                && cursor.is_some_and(|p| rect.contains(p));
+            let hot = self.groups.hot.as_ref() == Some(&band.heading);
+            if hot || pressed {
+                feedback = Some((rect, pressed));
+            }
+            self.paint_band_feedback(scene, transform, theme, band, rect, pressed);
             if has_keyboard {
-                let rect = self.band_rect(band.top);
                 // Inside the band, where the ring's own 1 px reach cannot fall past the
                 // list's edge and be clipped away.
                 tilo_ui_controls::widget::paint_focus_ring(
@@ -563,6 +664,14 @@ impl VirtualRows {
                     theme,
                 );
             }
+        }
+        if self.groups.painted_feedback != feedback {
+            for (area, _) in self.groups.painted_feedback.into_iter().chain(feedback) {
+                if !self.groups.turn_damage.contains(&area) {
+                    self.groups.turn_damage.push(area);
+                }
+            }
+            self.groups.painted_feedback = feedback;
         }
         let mut ctx = PaintCtx::new(scene, transform, text, theme);
         for (band, rect) in bands.iter().zip(rects) {
@@ -599,7 +708,7 @@ impl VirtualRows {
     /// under it says the one thing there is to count. A heading that stands for a day carries
     /// none: the day is what it says, and the rows under it already say how many they are.
     pub(super) fn shown_heading_count(&self, band: &Band) -> Option<usize> {
-        heading_count_of(band, self.heading_open_rows(band))
+        heading_count_of(band, || self.heading_open_rows(band))
     }
 
     /// How many of the rows under the band's heading a person still has to do: the ones they are
@@ -658,7 +767,8 @@ impl VirtualRows {
                 .map(|band| band.heading)
                 != Some(heading.clone())
         {
-            return false;
+            // The list captured the down event. Consume the cancelled release too.
+            return true;
         }
         self.groups.toggle(&heading, self.motion);
         self.regroup();
@@ -919,7 +1029,12 @@ mod tests {
             tone: Tone::Neutral,
             date: date.map(str::to_owned),
         };
-        assert_eq!(heading_count_of(&band(Some("2026-06-29")), 3), None);
-        assert_eq!(heading_count_of(&band(None), 3), Some(3));
+        assert_eq!(
+            heading_count_of(&band(Some("2026-06-29")), || panic!(
+                "a date must not scan its rows"
+            )),
+            None
+        );
+        assert_eq!(heading_count_of(&band(None), || 3), Some(3));
     }
 }
