@@ -3365,24 +3365,35 @@ impl Workspaces {
     /// builds on it: without this, the record would read as it stood before that write for good,
     /// whatever else its writer typed after it. A take-in that already waits for the pass takes
     /// this write in with the rest.
-    pub(super) fn take_in_after_the_pass(&self, hosted: &HostedWorkspace, wanted: WantedKeys) {
-        let waits = Arc::clone(&hosted.after_the_pass);
-        if waits.swap(true, std::sync::atomic::Ordering::AcqRel) {
+    pub(super) fn take_in_after_the_pass(&self, hosted: &mut HostedWorkspace, wanted: WantedKeys) {
+        if hosted.after_the_pass {
             return;
         }
         let workspace = hosted.workspace().to_owned();
+        let Some(state) = self.inner.workspaces.get(&workspace) else {
+            return;
+        };
+        hosted.after_the_pass = true;
         let workspaces = self.downgrade();
         tokio::spawn(async move {
             let arrived = wanted.arrive().await;
-            // A write that meets the next pass during this take-in waits for a take-in of its own.
-            waits.store(false, std::sync::atomic::Ordering::Release);
+            // A key lookup can finish while the same replay is still visiting
+            // thousands of writes. Keep them under one retry until that pass
+            // releases the workspace. The retry itself can request another.
+            let held = {
+                let mut hosted = state.lock().await;
+                hosted.after_the_pass = false;
+                if hosted.member.is_some() {
+                    Held::MemberCopy
+                } else {
+                    Held::Hosts
+                }
+            };
             if let Err(error) = arrived {
                 tracing::debug!(%workspace, %error, "a write's keys did not answer once the key service's pass was over");
                 return;
             }
-            if let Some(workspaces) = workspaces.upgrade()
-                && let Some((held, ())) = workspaces.read_now(&workspace, |_| ())
-            {
+            if let Some(workspaces) = workspaces.upgrade() {
                 workspaces.take_in_kept(&workspace, held).await;
             }
         });

@@ -1669,7 +1669,10 @@ impl Workspaces {
                     changed = true;
                     verdicts = true;
                 }
-                settled &= behind.is_none() && holds_write(workspace, &message, restored);
+                // Only an incremental replay uses the settlement cursor.
+                if replayed == Replayed::Marked && settled {
+                    settled = behind.is_none() && holds_write(workspace, &message, restored);
+                }
             }
             replayed.mark(workspace, &mut stopped, &message, settled);
         }
