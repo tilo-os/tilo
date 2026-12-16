@@ -45,6 +45,7 @@ import importlib.util
 import json
 import os
 import re
+import runpy
 import secrets
 import shutil
 import socket
@@ -61,6 +62,8 @@ VM_SH = REPO / "os/dev/vm.sh"
 TILO_ROOT_TYPE = "7a2e8d75-3f01-4e5a-b2c9-51f6ed90b8ab"
 SHELL_PORT = "org.tilo.test-shell.0"
 RECOVERY_SHAPE = re.compile(r"\b[cbdefghijklnrtuv]{8}(?:-[cbdefghijklnrtuv]{8}){7}\b")
+
+classify = runpy.run_path(str(REPO / "os/dev/boot_screen.py"))["classify"]
 
 _spec = importlib.util.spec_from_file_location("installer_console", REPO / "os/dev/installer-console.py")
 console = importlib.util.module_from_spec(_spec)
@@ -909,20 +912,6 @@ cryptsetup close e2e-target
         c.vm("boot-target", "--2d", "--tpm", "--serial-socket", timeout=600)
         c.hotplug_shell()
 
-    def classify(self, text: str) -> str:
-        lower = text.lower()
-        if "emergency mode" in lower or "rdsosreport" in lower:
-            return "emergency"
-        if "unlock tilo" in lower or "disk passphrase or recovery" in lower:
-            return "disk-prompt"
-        if "incorrect password" in lower or "incorrect pin" in lower or "tries left" in lower \
-                or "too many failed" in lower:
-            return "signin-note"
-        if "field empty" in lower or "can't sign in" in lower or "who's signing in" in lower \
-                or "cant sign in" in lower:
-            return "boot-signin"
-        return "other"
-
     def wait_screen(self, label: str, kinds: set[str], limit: float = 600,
                     greeter_ends: bool = True) -> tuple[str, Path | None, str, dict | None]:
         """Watch the framebuffer and the greeter's console until one of `kinds` shows. Returns
@@ -937,7 +926,7 @@ cryptsetup close e2e-target
                 if greeter_ends or "greeter" in kinds:
                     return "greeter", None, "", state
             path, text = c.screen()
-            kind = self.classify(text)
+            kind = classify(text)
             if kind in kinds:
                 return kind, path, text, None
             if kind == "emergency":
@@ -1192,7 +1181,7 @@ cryptsetup close e2e-target
         self.connect()
         session = self.wait_session(300)
         prompts = self.watch_greeter_prompts(label, 25)
-        again = self.classify(self.cycle.screen()[1]) == "disk-prompt"
+        again = classify(self.cycle.screen()[1]) == "disk-prompt"
         _, greetd = self.guest("journalctl -b -u greetd --no-pager -o cat | tail -n 40", quiet=True)
         self.save("first-boot-greetd.txt", greetd)
         _, sessions = self.guest("loginctl list-sessions --no-pager; systemctl --failed --no-pager "
@@ -1420,7 +1409,7 @@ cryptsetup close e2e-target
                     prompts.append(state)
             else:
                 path, text = self.cycle.screen()
-                if self.classify(text) == "disk-prompt":
+                if classify(text) == "disk-prompt":
                     disk_again = True
                     self.cycle.keep_screen("boot-sign-in-disk-prompt-after", path, text)
                     break
@@ -1517,7 +1506,7 @@ cryptsetup close e2e-target
             path, text = self.cycle.screen()
             self.cycle.keep_screen(f"boot-sign-in-wrong-{attempt}", path, text)
             found = re.search(r"(\d+)\s+tr(?:y|ies)\s+left", text, re.I)
-            notes.append({"screen": self.classify(text), "tries_left": int(found.group(1)) if found else None,
+            notes.append({"screen": classify(text), "tries_left": int(found.group(1)) if found else None,
                           "already_tried": "already tried" in text.lower(),
                           "text": " ".join(text.split())[:200]})
         self.cycle.type(self.account)

@@ -24,17 +24,20 @@ disk_prompt() {
   ocr_flat "$1" | grep -Eqi 'Unlock Tilo|enter passphrase for disk'
 }
 
-# The greeter may show only a name and password field. Ask the focused
-# greeter itself, while still retaining the frame from the same boot.
+# The session greeter reports keyboard focus. Before the volume opens the
+# initramfs owns the screen and has no console. Only the completed account
+# can use this path, never a failed monitor query or a second disk prompt.
 screen_matches() {
-  if [ "$1" = @greeter ]; then
-    # Avoid queueing state requests before the guest has a reader. Only the
-    # greeter itself can confirm focus, even when the port is open.
-    [[ ${2:-} != closed ]] || return 1
-    "$vm" greeter-ready
-  else
-    ocr_flat "$out/observe.txt" | grep -Eqi "$1"
-  fi
+  case "$1" in
+    @greeter|@signin)
+      if [[ $2 == closed ]]; then
+        [[ $1 == @signin && $3 == 0 ]] &&
+          python3 -I "$dev_dir/boot_screen.py" 'Cycle User' "$TILO_USER" < "$out/observe.txt"
+      else
+        "$vm" greeter-ready
+      fi ;;
+    *) ocr_flat "$out/observe.txt" | grep -Eqi "$1" ;;
+  esac
 }
 
 wait_screen() {
@@ -58,17 +61,20 @@ wait_screen() {
         printf 'App view failed while waiting for %s\n' "$saved" >&2
         return 1
       fi
-      if [[ $pattern == @greeter ]]; then
+      if [[ $pattern == @greeter || $pattern == @signin ]]; then
         port="$("$vm" console-port 2>/dev/null || true)"
         if [[ $port != "$last_port" ]]; then
           printf 'Guest console %s while waiting for %s\n' "${port:-unknown}" "$saved" >&2
           last_port=$port
         fi
       fi
-      if screen_matches "$pattern" "$port"; then
+      if screen_matches "$pattern" "$port" "$sent"; then
         cp -f "$image" "$out/$saved.png" || return 1
         cp -f "$out/observe.txt" "$out/$saved.txt" || return 1
         rm -f -- "$out/$saved-shot.txt"
+        if [[ $pattern == @signin ]]; then
+          if [[ $port == closed ]]; then echo boot-signin; else echo greeter; fi
+        fi
         return 0
       fi
       # After a submitted login, a new interactive greeter means the

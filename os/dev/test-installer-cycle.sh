@@ -873,7 +873,7 @@ done
 check_browser "$browser_fixture_url"
 
 # A second cold boot is the user-visible proof that the handoff was consumed:
-# greetd must display normal authentication and the same password must reopen
+# boot sign-in or greetd must ask for authentication and the same password must reopen
 # the completed account.  This is intentionally after OOBE so neither recovery
 # state nor a normal session can hide a persistent autologin defect.
 "$vm" stop
@@ -884,12 +884,18 @@ if [ "$software_tpm" -eq 1 ]; then
 else
   "$vm" boot-target "$display_arg" --no-tpm --serial-socket
 fi
-unlock_target_to_greeter "$TILO_PASS" 19-reboot-greeter \
-  || die "the password greeter did not confirm keyboard focus after reboot"
+signin="$(wait_screen 19-reboot-greeter @signin 120 2 "$TILO_PASS")" \
+  || die "the installed account did not reach sign-in after reboot"
 target_reboot_greeter_seen="$(date +%s)"
 printf 'cold_reboot_to_greeter_seconds=%s\n' \
   "$((target_reboot_greeter_seen - target_reboot_started))" >> "$out/boot-timing.txt"
-"$vm" login --passcode-only
+case "$signin" in
+  boot-signin)
+    printf '%s' "$TILO_PASS" | "$vm" type -
+    "$vm" keys ret ;;
+  greeter) "$vm" login --passcode-only ;;
+  *) die "unknown sign-in screen after reboot" ;;
+esac
 wait_screen 20-reboot-desktop 'Start[[:space:]]+something|Strip[[:space:]]+1|cycle.?tilo' 120 2 \
   || die "password authentication did not reopen the completed account"
 cycle_step terminal-after-reboot

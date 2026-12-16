@@ -79,6 +79,55 @@ unlock_target_to_greeter dummy-secret result
             self.assertEqual((Path(temporary) / 'probes').read_text().splitlines(), ['7', '8'])
             self.assertNotIn('dummy-secret', result.stderr + result.stdout)
 
+    def test_reboot_only_types_into_the_installed_accounts_sign_in(self):
+        dev = Path(__file__).resolve().parents[1] / 'dev'
+        start = SCRIPT.index('signin="$(wait_screen 19-')
+        reboot = SCRIPT[start:SCRIPT.index('wait_screen 20-reboot-desktop', start)]
+        script = r'''
+set -euo pipefail
+dev_dir="$1"; run="$2"; out="$2"; vm=fixture; TILO_PASS=dummy-secret; TILO_USER=cycleuser
+source "$dev_dir/installer-screen.sh"
+target_reboot_started=$(date +%s)
+die() { echo "$*" >&2; exit 1; }
+sleep() { :; }
+tesseract() { cat "$1"; }
+fixture() {
+  case "$1" in
+    status) echo running ;;
+    shot)
+      n=$(($(cat "$run/count") + 1))
+      echo "$n" > "$run/count"
+      case "$n" in
+        1) printf "Someone Else\nPassword\nCan't sign in" ;;
+        2) printf "Cycle User\nPassword\nCan't sign in\nIncorrect password" ;;
+        3) printf "Cycle User\nPassword" ;;
+        4) printf "Cycle User\nPassword\nCan't sign in" ;;
+        5) printf "Cycle User\notheruser\nPassword\nCan't sign in" ;;
+        6) printf "Cycle User\ncycleuser\nPassword\nCan't sign in" ;;
+        *) return 1 ;;
+      esac > "$run/$2.png" ;;
+    console-port)
+      test "$(cat "$run/count")" != 4 || return 1
+      echo "$PORT" ;;
+    greeter-ready) test "$PORT" = open && test "$(cat "$run/count")" = 6 ;;
+    type)
+      test "$2" = - && test "$(cat)" = "$TILO_PASS" || exit 91
+      echo "type $(cat "$run/count")" >> "$run/events" ;;
+    keys|login) echo "$* $(cat "$run/count")" >> "$run/events" ;;
+  esac
+}
+echo 0 > "$run/count"
+''' + reboot
+        for port, expected in [('closed', ['type 6', 'keys ret 6']),
+                               ('open', ['login --passcode-only 6'])]:
+            with self.subTest(port=port), tempfile.TemporaryDirectory() as temporary:
+                result = subprocess.run(['bash', '-c', script, 'test', str(dev), temporary],
+                                        env={**os.environ, 'PORT': port},
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((Path(temporary) / 'events').read_text().splitlines(), expected)
+                self.assertNotIn('dummy-secret', result.stdout + result.stderr)
+
     def test_interrupted_setup_authenticates_before_resuming_identity_backup(self):
         library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
         start = SCRIPT.index('unlock_target_to_greeter "$TILO_PASS" 09-')
