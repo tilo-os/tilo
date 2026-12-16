@@ -101,7 +101,6 @@ enum Part {
     Containers,
     Processes,
     Disks,
-    Firewall,
     Journal,
 }
 
@@ -163,7 +162,7 @@ fn read(system: &dyn System, live_profiles: bool) -> Readings {
         containers: system.containers(),
         processes: system.processes(),
         disks: system.disks(),
-        firewall: system.firewall(),
+        firewall: tilo_system_resources::firewall::Firewall::default(),
         journal: tilo_system_journal::Journal::default(),
     }
 }
@@ -182,6 +181,10 @@ enum Landed {
         /// daemon right after `Change::PowerMode` landed, paired with the live
         /// source's revision before that read so a newer daemon signal still wins.
         live_power_mode: Option<(u64, PowerMode)>,
+    },
+    Firewall {
+        action: String,
+        result: Result<Box<tilo_system_resources::firewall::Firewall>, String>,
     },
     /// The kernel's drops read from this device's journal, with the window and the
     /// moment it was read: a report of its own, not a fresh reading of the firewall.
@@ -534,10 +537,6 @@ impl SystemService {
                 &mut readings.processes.problem,
             ),
             Part::Disks => (&mut readings.disks.pending, &mut readings.disks.problem),
-            Part::Firewall => (
-                &mut readings.firewall.pending,
-                &mut readings.firewall.problem,
-            ),
             Part::Journal => (&mut readings.journal.pending, &mut readings.journal.problem),
         }
     }
@@ -588,16 +587,9 @@ impl SystemService {
         readings.processes.problem = old.processes.problem.take();
         readings.disks.pending = std::mem::take(&mut old.disks.pending);
         readings.disks.problem = old.disks.problem.take();
-        // The blocked report is a read of its own: a plain reading of the firewall keeps the
-        // last one until another is asked for. Its own problem is the reading's.
-        readings.firewall.pending = std::mem::take(&mut old.firewall.pending);
-        readings.firewall.problem = old.firewall.problem.take();
-        readings.firewall.blocked = std::mem::take(&mut old.firewall.blocked);
-        readings.firewall.blocked_total = old.firewall.blocked_total;
-        readings.firewall.blocked_window_minutes = old.firewall.blocked_window_minutes;
-        readings.firewall.blocked_read_at_ms = old.firewall.blocked_read_at_ms;
-        readings.firewall.blocked_error = old.firewall.blocked_error.take();
-        readings.firewall.blocked_note = old.firewall.blocked_note.take();
+        // Even inspection can open an administrator prompt. Only an explicit
+        // firewall action asks for rules, never login or a general refresh.
+        readings.firewall = std::mem::take(&mut old.firewall);
         // The journal is read by its own verbs: a plain read of the machine keeps it.
         readings.journal.entries = std::mem::take(&mut old.journal.entries);
         readings.journal.cursor = std::mem::take(&mut old.journal.cursor);
@@ -727,6 +719,25 @@ impl SystemService {
                 replace,
                 read_at_ms,
             } => self.land_journal(&action, result, replace, read_at_ms),
+            Landed::Firewall { action, result } => {
+                let current = &mut self.readings.firewall;
+                if let Some(at) = current.pending.iter().position(|id| *id == action) {
+                    current.pending.remove(at);
+                }
+                match result {
+                    Err(problem) => current.problem = Some(problem),
+                    Ok(reading) => {
+                        // The blocked traffic report is read independently.
+                        current.problem = None;
+                        current.serving = reading.serving;
+                        current.read_error = reading.read_error;
+                        current.enabled = reading.enabled;
+                        current.panic_mode = reading.panic_mode;
+                        current.default_zone = reading.default_zone;
+                        current.zones = reading.zones;
+                    }
+                }
+            }
             Landed::Blocked {
                 action,
                 window_minutes,
@@ -959,30 +970,28 @@ impl SystemService {
         Started::Accepted
     }
 
-    /// Apply a configuration to this computer's firewalld, landing its answer and a fresh
-    /// reading of what firewalld holds.
-    fn start_firewall_apply(
+    /// Read the device rules on request, optionally applying a change first.
+    /// A refused change must not trigger another authorization prompt.
+    fn start_firewall(
         &mut self,
         action: &str,
-        config: tilo_system_resources::firewall::Firewall,
+        config: Option<tilo_system_resources::firewall::Firewall>,
     ) -> Started {
         self.readings.firewall.pending.push(action.to_owned());
         let action = action.to_owned();
-        let live_active = self.live_active_flag();
         self.worker.run(move |system| {
-            let result = system.apply_firewall(&config).map(|_| ());
-            Landed::Changed {
-                part: Part::Firewall,
+            let applied = config
+                .as_ref()
+                .map(|c| system.apply_firewall(c))
+                .transpose();
+            Landed::Firewall {
                 action,
-                result,
-                readings: Box::new(read(system, is_live(live_active.as_ref()))),
-                live_power_mode: None,
+                result: applied.map(|_| Box::new(system.firewall())),
             }
         });
         Started::Accepted
     }
 
-    /// Read the kernel's drops from this device's journal, landing them as the blocked report.
     fn start_blocked(&mut self, action: &str, window_minutes: u32) -> Started {
         self.readings.firewall.pending.push(action.to_owned());
         let action = action.to_owned();
@@ -2187,14 +2196,14 @@ impl SystemService {
         let id = action.id();
         match action {
             tilo_system_resources::firewall::FirewallAction::Refresh => {
-                Ok(self.start_reread(Part::Firewall, id))
+                Ok(self.start_firewall(id, None))
             }
             tilo_system_resources::firewall::FirewallAction::Apply { config } => {
                 let parsed: tilo_system_resources::firewall::Firewall =
                     serde_json::from_str(&config).map_err(|error| {
                         ApiError::InvalidArguments(format!("not a firewall configuration: {error}"))
                     })?;
-                Ok(self.start_firewall_apply(id, parsed))
+                Ok(self.start_firewall(id, Some(parsed)))
             }
             tilo_system_resources::firewall::FirewallAction::ReadBlocked { window_minutes } => {
                 if window_minutes == 0 {

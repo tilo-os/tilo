@@ -108,10 +108,17 @@ fn query(args: &[&str]) -> Result<String, String> {
         }
         _ => "firewalld could not be read.".to_owned(),
     })?;
-    if !output.status.success() {
-        return Err("firewalld is not running. Start it, then try again.".to_owned());
+    let answer = String::from_utf8_lossy(&output.stdout);
+    let answer = answer.trim();
+    // A negative query prints "no" and exits with status 1. A refusal or a
+    // timeout is not an answer about whether the device is in panic mode.
+    if output.status.success()
+        || (args == ["--query-panic"] && output.status.code() == Some(1) && answer == "no")
+    {
+        Ok(answer.to_owned())
+    } else {
+        Err("Could not read the firewall rules. Check your access and try again.".to_owned())
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 /// Read this computer's firewalld.
@@ -124,7 +131,7 @@ fn import(query: impl Fn(&[&str]) -> Result<String, String>) -> Result<Firewall,
     // privileges and open an administrator prompt before anyone has opened Firewall.
     let default_name = query(&["--get-default-zone"])?;
     let default_zone = zone_name(&default_name).map_or_else(|| "public".to_owned(), str::to_owned);
-    let panic_mode = query(&["--query-panic"]).is_ok_and(|answer| answer == "yes");
+    let panic_mode = query(&["--query-panic"])? == "yes";
     // Read all zones in one process. firewalld prints a blank line between them.
     let zones = query(&["--list-all-zones"])?
         .split("\n\n")

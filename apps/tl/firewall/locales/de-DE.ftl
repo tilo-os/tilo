@@ -299,9 +299,6 @@ d-qf5szroz-rule = Regel
 d-bnokiyga = Verworfenen Datenverkehr zeigen
     .doc = Liest, was der Kernel in der letzten Stunde verworfen hat.
 
-d-jrxpvoqv = Ankommen
-    .doc = Beim Öffnen der App wird die firewalld dieses Geräts in die Konfiguration des Arbeitsbereichs gelesen, wenn diese noch keine hat.
-
 d-xcdaj2hg = Regeltitel
     .w-port = Port { $port }
 
@@ -381,8 +378,7 @@ d-okktoj56 = Fenster
     .w-apply = Anwenden
     .w-apply-the-rules-to-the-system = Die Regeln auf das System anwenden
     .w-add-rule = Regel hinzufügen
-    .w-read-firewalld = firewalld lesen
-    .w-read-this-device-s-firewalld-again = Die firewalld dieses Geräts erneut lesen
+    .w-read-device-rules = Geräteregeln lesen
     .w-make-active-zone = Zur aktiven Zone machen
     .w-allowed-services = Erlaubte Dienste
     .w-allow-rules = Erlaubende Regeln
@@ -431,11 +427,17 @@ d-okktoj56 = Fenster
     .w-this-device-s-firewall-is-not = Die Firewall dieses Geräts ist nicht die Konfiguration des Arbeitsbereichs
     .w-this-computer-still-enforces-another-set = Dieser Rechner setzt noch einen anderen Satz Regeln durch.
     .w-apply-to-this-device = Auf dieses Gerät anwenden
+    .w-replace-workspace-rules-with-device-rules = Regeln des Arbeitsbereichs durch Geräteregeln ersetzen
+    .w-reading-device-rules = Geräteregeln werden gelesen
 
-d-vc4u4tnw = Nicht verfügbar
-    .w-firewalld-isn-t-available = firewalld ist nicht verfügbar
-    .w-this-computer-s-firewall-service-is = Der Firewall-Dienst dieses Rechners läuft nicht. Starte ihn und versuche es erneut.
-    .w-try-again = Erneut versuchen
+d-vc4u4tnw = Geräteregeln
+    .w-reading-device-rules = Geräteregeln werden gelesen
+    .w-use-this-device-s-rules = Regeln dieses Geräts verwenden?
+    .w-copy-the-firewall-rules-into-this = Kopiere die Firewall-Regeln in diesen Arbeitsbereich, damit seine Mitglieder sie sehen können.
+    .w-copy-rules = Regeln kopieren
+    .w-read-device-rules = Geräteregeln lesen
+    .w-you-may-need-an-administrator-password = Zum Lesen der Firewall-Regeln brauchst du möglicherweise ein Administratorpasswort.
+    .w-read-rules = Regeln lesen
 
 d-jydyulkn = Diensteseite
     .w-allow = { $name } erlauben

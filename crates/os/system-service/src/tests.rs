@@ -30,14 +30,15 @@ use crate::device::{
 use crate::model::{KeyboardLight, Power, PowerMode, Time};
 use crate::update::Update;
 use crate::{
-    CODEC_PACK, DISK_UNLOCK, DRIVES, FIRMWARE, HOST_INFO, KEYBOARD_BACKLIGHT, POWER, PRINTERS,
-    SCANNERS, STORAGE, SYSTEM_UPDATE, SystemService, TIME_ZONE, USERS, WINDOWS_PROGRAMS,
+    CODEC_PACK, DISK_UNLOCK, DRIVES, FIREWALL, FIRMWARE, HOST_INFO, KEYBOARD_BACKLIGHT, POWER,
+    PRINTERS, SCANNERS, STORAGE, SYSTEM_UPDATE, SystemService, TIME_ZONE, USERS, WINDOWS_PROGRAMS,
 };
 
 /// A machine in memory, in Amsterdam unless told it is elsewhere.
 struct Fake {
     power: Mutex<Power>,
     power_reads: AtomicUsize,
+    firewall_reads: AtomicUsize,
     power_refusal: Mutex<Option<String>>,
     on_power_mode: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     update: Mutex<Update>,
@@ -85,6 +86,7 @@ impl Fake {
                 ..Power::default()
             }),
             power_reads: AtomicUsize::new(0),
+            firewall_reads: AtomicUsize::new(0),
             power_refusal: Mutex::new(None),
             on_power_mode: Mutex::new(None),
             update: Mutex::new(Update::default()),
@@ -198,6 +200,15 @@ impl Fake {
 }
 
 impl System for Fake {
+    fn firewall(&self) -> tilo_system_resources::firewall::Firewall {
+        self.firewall_reads.fetch_add(1, Ordering::Relaxed);
+        tilo_system_resources::firewall::Firewall {
+            serving: true,
+            default_zone: "work".into(),
+            ..tilo_system_resources::firewall::Firewall::default()
+        }
+    }
+
     fn power(&self) -> Power {
         self.power_reads.fetch_add(1, Ordering::SeqCst);
         self.power.lock().unwrap().clone()
@@ -617,6 +628,26 @@ fn arguments(value: Value) -> Map<String, Value> {
         Value::Object(map) => map,
         _ => Map::new(),
     }
+}
+
+#[test]
+fn login_and_background_refresh_never_ask_to_inspect_the_firewall() {
+    let fake = Fake::new();
+    let mut service = service(&fake);
+    service.refresh();
+    service.settle();
+    assert_eq!(fake.firewall_reads.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        service.invoke(FIREWALL, "refresh", &Map::new()),
+        Ok(Started::Accepted)
+    );
+    service.settle();
+    service.refresh();
+    service.settle();
+    assert_eq!(fake.firewall_reads.load(Ordering::Relaxed), 1);
+    let state = service.read(FIREWALL).unwrap();
+    assert_eq!(state["default_zone"], "work");
+    assert_eq!(state["pending"], json!([]));
 }
 
 #[test]

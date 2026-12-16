@@ -842,12 +842,6 @@ action load_blocked() (icon: .shield_alert, label: "Show dropped traffic") {
     device.read_blocked(device.firewall, window_minutes: 60)
 }
 
-/// Opening the app reads this device's firewalld into the workspace's configuration when it
-/// holds none yet.
-opened action arrive(f: Firewall) {
-    if f.zones.is_empty() { import_device(f) }
-}
-
 /// The window: the zones beside the open zone's rules, services and dropped traffic.
 view window(f: Firewall) {
     state chosen: Text = ""
@@ -930,13 +924,15 @@ view window(f: Firewall) {
                         .then(set(adding, true))
                 }
             }
-            ui.Button(
-                "Read firewalld",
-                icon: .rotate_cw,
-                icon_only: true,
-                accessible_name: "Read this device's firewalld again",
-            ) {
-                on press: import_device(f)
+            if not f.zones.is_empty() and now.pending.is_empty() {
+                ui.Button(
+                    "Read device rules",
+                    icon: .rotate_cw,
+                    icon_only: true,
+                    accessible_name: "Read device rules",
+                ) {
+                    on press: device.refresh(device.firewall)
+                }
             }
         }
         // What firewalld said when it refused what the configuration asked, so a rule the person
@@ -959,6 +955,18 @@ view window(f: Firewall) {
                         action: "Apply to this device",
                     ) {
                         on act: apply_stored(f)
+                    }
+                    if not now.zones.is_empty() {
+                        ui.Button("Replace workspace rules with device rules", icon: .rotate_cw) {
+                            on press: import_device(f)
+                        }
+                    }
+                }
+                if not f.zones.is_empty() {
+                    if now.pending.contains("refresh") {
+                        ui.StatusLine("Reading device rules", status: .active)
+                    } else if let issue = now.read_error {
+                        ui.Banner(issue, kind: .warning)
                     }
                 }
                 if f.panic_mode {
@@ -1018,20 +1026,32 @@ view window(f: Firewall) {
     switch_dialog(f, pending_switch)
 }
 
-/// What a computer whose firewalld does not answer says: the reason it gave, and a way to ask
-/// again.
+/// Reading a device can require authorization. Sharing what it returned is a separate choice.
 view unavailable(f: Firewall, now: device.Firewall) {
-    ui.EmptyState(
-        "Firewalld isn't available",
-        message: if let problem = now.read_error {
-            problem
-        } else {
-            "This computer's firewall service is not running. Start it, then try again."
-        },
-        icon: .shield,
-        action: "Try again",
-    ) {
-        on act: import_device(f)
+    if now.pending.contains("refresh") {
+        ui.StatusLine("Reading device rules", status: .active)
+    } else if now.serving and not now.zones.is_empty() {
+        ui.EmptyState(
+            "Use this device's rules?",
+            message: "Copy the firewall rules into this workspace so its members can see them.",
+            icon: .shield,
+            action: "Copy rules",
+        ) {
+            on act: import_device(f)
+        }
+    } else {
+        ui.EmptyState(
+            "Read device rules",
+            message: if let problem = now.read_error {
+                problem
+            } else {
+                "You may need an administrator password to read the firewall rules."
+            },
+            icon: .shield,
+            action: "Read rules",
+        ) {
+            on act: device.refresh(device.firewall)
+        }
     }
 }
 
