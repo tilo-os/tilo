@@ -3201,7 +3201,8 @@ fn changes_device(request: Text) -> Bool {
         "print",
     ]
     changes.contains(op)
-        or ["answer_permission", "answer_extension", "answer_download"].contains(op)
+        or ["answer_permission", "answer_extension", "answer_download", "answer_held_request"]
+            .contains(op)
             and json_bool(value, "allow")
         or op == "answer_sign_in" and json_bool(value, "typed")
         or op == "credential"

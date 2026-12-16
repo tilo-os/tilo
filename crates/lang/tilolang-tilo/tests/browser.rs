@@ -27,7 +27,7 @@ pub(crate) mod cases {
     /// person's press confirms, and the rest.
     const DESTROYS: &str = "remove_extension delete_saved_login clear_site_data \
         block_site_permissions save_download sign_in allow_permission remove_account \
-        allow_extension_access";
+        allow_extension_access let_leave";
     const CHANGES: &str = "change_page install_extension install_store_extension \
         update_extensions enable_extension save_login update_saved_login \
         ask_site_permissions_again print_page";
@@ -1352,6 +1352,7 @@ pub(crate) mod cases {
         for request in [
             json!({"op":"extension_remove","extension":"x"}),
             json!({"op":"answer_download","ask_id":1,"allow":true}),
+            json!({"op":"answer_held_request","ask_id":1,"allow":true}),
             json!({"op":"credential","credential":"delete","account":"a"}),
         ] {
             let given = [p.clone(), (ask, Value::text(request.to_string()))];
