@@ -753,6 +753,16 @@ pub fn written_node_in(app: &str, document: &WrittenDocument<'_>) -> TreePath {
 /// The key of a workspace's files tree under which its records keep each node, by its id.
 pub const FILES_TREE_NODES: &str = "nodes";
 
+/// The key of a tree's own record naming each chunk that keeps nodes, by its number.
+pub const FILES_TREE_CHUNKS: &str = "chunks";
+
+/// The key of a tree's own record that answers an older content hash with the re-addressed one a
+/// branch's import gave it, by the older hash.
+pub const FILES_TREE_ALIASES: &str = "file_version_aliases";
+
+/// The field of a node that names the content it shows.
+pub const FILES_TREE_HASH: &str = "hash";
+
 /// The workspace's files tree as a node below the workspace: `files › files.tree › <tree
 /// record>`, every chunk decided as the document it splits, as a receiver of a change of it
 /// names it.
@@ -793,8 +803,10 @@ pub fn is_tree_record(record: &str) -> bool {
 /// What one change writes in a record of a workspace's files tree, as a receiver reads it off the
 /// change itself: every node it writes, each decided at its own item whether or not this record
 /// keeps the node (a chunk holds at most its own thousand, and every chunk's nodes are read as one
-/// tree), and whether it writes the tree itself — a node this record does not keep, or the tree's
-/// own structure — which is decided at the tree too.
+/// tree); whether it writes the tree itself — a node this record does not keep, or the tree's own
+/// structure — which is decided at the tree too; and whether it writes something only a branch's
+/// import may write, or something this receiver can neither place nor tie to the node its claim
+/// names, which it refuses.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TreeWrite {
     /// Every node the change writes: the ones the tree keeps and the ones it makes.
@@ -802,6 +814,8 @@ pub struct TreeWrite {
     /// Whether the change writes the tree itself: a node this record does not keep, or the
     /// tree's own structure.
     pub tree: bool,
+    /// Whether the change writes something this receiver refuses.
+    pub refuse: bool,
 }
 
 impl TreeWrite {
@@ -829,9 +843,9 @@ pub fn tree_refusal(document: &WrittenDocument<'_>) -> ReceiptRefusal {
 }
 
 /// What each of `changes` writes in `record`, when `record` is a record of a workspace's files
-/// tree ([`is_tree_record`]): the nodes it writes and whether it writes the tree itself. Read from
-/// the changes' own operations, so it costs what the changes cost and not what the tree holds.
-/// `None` for any other record.
+/// tree ([`is_tree_record`]): the nodes it writes, whether it writes the tree itself, and whether
+/// it writes something to refuse. Read from the changes' own operations, so it costs what the
+/// changes cost and not what the tree holds. `None` for any other record.
 #[must_use]
 pub fn tree_writes(
     record: &str,
@@ -844,16 +858,16 @@ pub fn tree_writes(
         // an earlier change of the same op made is read back to the node that holds it.
         let mut made = std::collections::HashMap::new();
         let mut writes = BTreeMap::new();
-        for change in changes {
+        for taken in changes {
             // A change this receiver already keeps writes nothing new.
-            let known = held.is_some_and(|held| held.get_change_by_hash(&change.hash()).is_some());
+            let known = held.is_some_and(|held| held.get_change_by_hash(&taken.hash()).is_some());
             if known {
-                writes.insert(change.hash().0, TreeWrite::default());
+                writes.insert(taken.hash().0, TreeWrite::default());
                 continue;
             }
-            let expanded = change.decode();
-            write_makes(&expanded, &mut made);
-            writes.insert(change.hash().0, tree_write(held, &made, &expanded));
+            let change = taken.decode();
+            write_makes(&change, &mut made);
+            writes.insert(taken.hash().0, tree_write(held, &made, taken, &change));
         }
         writes
     })
@@ -878,41 +892,44 @@ fn write_makes(
     }
 }
 
-/// The tree nodes `change` writes, and whether it writes the tree itself.
+/// The tree nodes `change` writes, whether it writes the tree itself, and whether it writes
+/// something to refuse.
 fn tree_write(
     held: Option<&automerge::Automerge>,
     made: &std::collections::HashMap<
         automerge::legacy::OpId,
         (automerge::legacy::ObjectId, automerge::legacy::Key),
     >,
+    taken: &automerge::Change,
     change: &automerge::legacy::Change,
 ) -> TreeWrite {
-    use automerge::legacy::{Key, ObjectId};
+    use automerge::legacy::Key;
     let mut write = TreeWrite::default();
     for op in &change.operations {
-        // A change that puts, makes or deletes the map of nodes itself writes every node the
-        // record keeps: it is decided at the tree and at each of them, never as the tree alone.
-        if matches!(&op.obj, ObjectId::Root)
-            && matches!(&op.key, Key::Map(key) if key == FILES_TREE_NODES)
-        {
-            write.anywhere(held);
-            continue;
-        }
         match key_path(held, made, &op.obj).as_deref() {
+            // The record's own keys: its nodes, the chunks it lists, the hashes it re-addressed.
+            Some([]) => match &op.key {
+                Key::Map(key) if key == FILES_TREE_NODES => write.anywhere(held),
+                Key::Map(key) if key == FILES_TREE_CHUNKS => write.listing(held, &op.action),
+                _ => write.tree = true,
+            },
             // The op writes the node the map of nodes keeps at its own key, or a field of a node
             // it is already inside.
-            Some([nodes]) if nodes.as_str() == FILES_TREE_NODES => match &op.key {
+            Some([key]) if key.as_str() == FILES_TREE_NODES => match &op.key {
                 Key::Map(node) => write.node(held, node.to_string()),
                 Key::Seq(_) => write.anywhere(held),
             },
-            Some([nodes, node, ..]) if nodes.as_str() == FILES_TREE_NODES => {
+            Some([key, node, ..]) if key.as_str() == FILES_TREE_NODES => {
                 write.node(held, node.clone());
             }
-            // The tree's own structure.
+            // An entry of the list of chunks, or of the re-addressed hashes.
+            Some([key]) if key.as_str() == FILES_TREE_CHUNKS => write.chunk(&op.action),
+            Some([key]) if key.as_str() == FILES_TREE_ALIASES => {
+                write.alias(held, taken, &op.key);
+            }
+            // The tree's own structure, and a write this receiver cannot place.
             Some(_) => write.tree = true,
-            // A write this receiver cannot place may reach any node, the ones another chunk keeps
-            // among them: it is decided at every node and at the tree, never at the tree alone.
-            None => write.anywhere(held),
+            None => write.unplaced(held, taken),
         }
     }
     write
@@ -934,6 +951,134 @@ impl TreeWrite {
         }
         self.nodes.insert(node);
     }
+
+    /// Note a write into the map of nodes itself, which `anywhere` covers, or one this receiver
+    /// cannot place: with the record held, every node it keeps; with nothing held, the node the
+    /// change names, or a refusal when it names none. A write that cannot be placed is never
+    /// decided at the tree alone, which would let it reach any node.
+    fn unplaced(&mut self, held: Option<&automerge::Automerge>, change: &automerge::Change) {
+        if held.is_some() {
+            self.anywhere(held);
+        } else if let Some(node) = claimed_node(change) {
+            self.nodes.insert(node);
+        } else {
+            self.refuse = true;
+        }
+    }
+
+    /// Note a write of the list of chunks itself: a listing made is the tree's, and one the
+    /// record already keeps is replaced or deleted by nothing a build does, so it is refused —
+    /// unlisting a chunk would take the nodes it keeps away from every device that rebuilds the
+    /// tree from the list.
+    fn listing(&mut self, held: Option<&automerge::Automerge>, action: &automerge::legacy::OpType) {
+        if chunks_map(held).is_some() {
+            self.refuse = true;
+        } else {
+            self.tree = true;
+        }
+    }
+
+    /// Note a write of an entry of the list of chunks: a chunk listed is the tree's, and one
+    /// unlisted is refused.
+    fn chunk(&mut self, action: &automerge::legacy::OpType) {
+        if matches!(action, automerge::legacy::OpType::Delete) {
+            self.refuse = true;
+        } else {
+            self.tree = true;
+        }
+    }
+
+    /// Note a write of the re-addressed hash `key` of the alias map. An older hash stands for the
+    /// content of every node that shows it, so the write is decided at each of them; and only a
+    /// branch's import re-addresses content (`FrameworkChange::Migrate`), so any other change
+    /// writing one is refused.
+    fn alias(
+        &mut self,
+        held: Option<&automerge::Automerge>,
+        change: &automerge::Change,
+        key: &automerge::legacy::Key,
+    ) {
+        if !is_migration(change) {
+            self.refuse = true;
+            return;
+        }
+        let automerge::legacy::Key::Map(hash) = key else {
+            self.tree = true;
+            return;
+        };
+        let showing = nodes_showing(held, hash);
+        if showing.is_empty() {
+            self.tree = true;
+        }
+        self.nodes.extend(showing);
+    }
+}
+
+/// The nodes the record `held` keeps whose content is `hash`.
+fn nodes_showing(held: Option<&automerge::Automerge>, hash: &str) -> BTreeSet<String> {
+    use automerge::ReadDoc as _;
+    let Some(held) = held else {
+        return BTreeSet::new();
+    };
+    let mut showing = BTreeSet::new();
+    for map in nodes_maps(held) {
+        for node in held.keys(&map) {
+            let Ok(Some((automerge::Value::Object(automerge::ObjType::Map), entry))) =
+                held.get(&map, &node)
+            else {
+                continue;
+            };
+            let content = held
+                .get(&entry, FILES_TREE_HASH)
+                .ok()
+                .flatten()
+                .and_then(|(value, _)| value.into_string().ok());
+            if content.as_deref() == Some(hash) {
+                showing.insert(node);
+            }
+        }
+    }
+    showing
+}
+
+/// Whether `change` is the framework's own storage migration, the change a branch's import
+/// re-addresses content under.
+fn is_migration(change: &automerge::Change) -> bool {
+    change
+        .message()
+        .and_then(crate::Stamp::read)
+        .is_some_and(|(label, _)| matches!(label, Label::Framework(FrameworkChange::Migrate)))
+}
+
+/// The node a change's own entry names, when it names one: the item a file action names, or the
+/// item a field edit runs through.
+fn claimed_node(change: &automerge::Change) -> Option<String> {
+    let context = tilo_actions::ActionContext::from_change_message(change.message()?)?;
+    let action = ClaimedAction::of(&context).ok()?;
+    action
+        .members()
+        .into_iter()
+        .find_map(|member| match member {
+            ClaimedAction::Verb {
+                item: Some(item), ..
+            } => Some(item.clone()),
+            ClaimedAction::Edit { path, .. } => path.iter().find_map(|step| match step {
+                PathStep::Item(id) | PathStep::Key(id) => Some(id.clone()),
+                PathStep::Field(_) | PathStep::Cell(..) => None,
+            }),
+            _ => None,
+        })
+}
+
+/// The map of chunks the record `held` keeps, when it keeps one.
+fn chunks_map(held: Option<&automerge::Automerge>) -> Option<automerge::ObjId> {
+    use automerge::ReadDoc as _;
+    let held = held?;
+    let (value, at) = held
+        .get(automerge::ROOT, FILES_TREE_CHUNKS)
+        .ok()
+        .flatten()?;
+    matches!(value, automerge::Value::Object(automerge::ObjType::Map)).then_some(at)
 }
 
 /// Every node the record `held` keeps.
@@ -1236,6 +1381,10 @@ fn tree_allows(
     kind: ActionKind,
     allows: &Allows<'_>,
 ) -> Result<(), ReceiptRefusal> {
+    // A write only a branch's import may make, or one this receiver cannot place, is refused.
+    if write.refuse {
+        return Err(tree_refusal(document));
+    }
     // A node is decided as undoing the file, whatever the claim's action resolves to, and as
     // that action too when it says more.
     let granted = write

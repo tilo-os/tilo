@@ -647,6 +647,11 @@ fn decide_as_document_edit(
                     invokers.push((invoker.clone(), node));
                 }
                 match tree.as_ref().and_then(|tree| tree.get(&change.hash().0)) {
+                    // A write only a branch's import may make, or one this receiver cannot place,
+                    // is refused at the tree's record.
+                    Some(write) if write.refuse => {
+                        return Err(collab_types::receipt::tree_refusal(document));
+                    }
                     Some(write) => {
                         // The change of the tree is decided at the nodes it writes: one the tree
                         // holds at its own item, and the tree for a node it makes. Refused, it is

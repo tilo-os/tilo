@@ -31,7 +31,7 @@ pub const CHUNK_NODES: usize = 1024;
 
 /// The map of the tree's own record naming each chunk that holds nodes, by its number in
 /// decimal: what a device that holds the tree's record opens next.
-pub const CHUNKS_KEY: &str = "chunks";
+pub use collab_types::receipt::FILES_TREE_CHUNKS as CHUNKS_KEY;
 
 /// The record chunk `chunk` of the tree is, as every device derives it: the tree's own
 /// record for chunk 0, which holds the root's identity and the list of chunks; for every
@@ -223,8 +223,9 @@ pub const HISTORY: &str = "history";
 /// writes text to that device's own disk, and only that device carries it out.
 pub const WRITE_FILE: &str = "write-file";
 
-/// The map of node objects, at the document's root.
-pub const NODES_KEY: &str = "nodes";
+/// The map of node objects, at the document's root: the key admission reads a change's writes by
+/// ([`collab_types::receipt::FILES_TREE_NODES`]).
+pub use collab_types::receipt::FILES_TREE_NODES as NODES_KEY;
 
 /// The tree's map of node objects in `doc`, made when the document holds none: the map a record's
 /// founding stands up ([`founding`]) is the one a workspace's tree uses.
@@ -295,7 +296,7 @@ pub const PREV_PARENT_KEY: &str = "prev_parent";
 pub const NAME_KEY: &str = "name";
 pub const PLACEMENT_NAME_KEY: &str = "placement_name";
 pub const KIND_KEY: &str = "kind";
-pub const HASH_KEY: &str = "hash";
+pub use collab_types::receipt::FILES_TREE_HASH as HASH_KEY;
 /// The content's length in bytes.
 pub const SIZE_KEY: &str = "size";
 /// When the content last changed, in milliseconds since the epoch.
@@ -393,7 +394,7 @@ impl Tree {
 }
 
 /// Readdressed file versions retained from the workspace this branch came from.
-pub const FILE_VERSION_ALIASES_KEY: &str = "file_version_aliases";
+pub use collab_types::receipt::FILES_TREE_ALIASES as FILE_VERSION_ALIASES_KEY;
 
 /// Validate the canonical form used for immutable content identifiers.
 #[must_use]
