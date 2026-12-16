@@ -535,6 +535,15 @@ fn the_bells_press_opens_the_notification_centre_in_every_preset() {
     }
 }
 
+/// The session can resolve the app name while the drag is in flight. The bare title
+/// can also name an editor inside the frame, so follow the place's current window name.
+fn desktop_frame(session: &Session, resource: &str) -> Option<(f64, f64, f64, f64)> {
+    let place = crate::common::places(session)
+        .into_iter()
+        .find(|place| place.resource == resource)?;
+    widest_named(session, &place.name)
+}
+
 /// Dragging a frame's corner on the desktop sizes the window there: the map reports the edge the
 /// person took and the layout keeps the size, one arranging step of the person's. A map with no
 /// resize of its own follows the pointer while the drag runs and then takes the size back, so the
@@ -552,9 +561,8 @@ fn dragging_a_frames_corner_sizes_the_window() {
     until(&mut session, "the frame", |session| {
         frames(session).len() == 1
     });
-    let name = crate::common::drawn_name(&session, &notes[0]);
     let (fx, fy, fw, fh) = wait_for(&mut session, "the frame on screen", |session| {
-        widest_named(session, &name)
+        desktop_frame(session, &notes[0])
     });
     // Just past the frame's own trailing and bottom edges, where the map's grab reaches.
     let corner = (fx + fw + 3.0, fy + fh + 3.0);
@@ -589,16 +597,15 @@ fn dragging_a_frames_bar_moves_the_window_there() {
     until(&mut session, "the frame", |session| {
         frames(session).len() == 1
     });
-    let name = crate::common::drawn_name(&session, &notes[0]);
     let (fx, fy, fw, _) = wait_for(&mut session, "the frame on screen", |session| {
-        widest_named(session, &name)
+        desktop_frame(session, &notes[0])
     });
     // A press on the frame's bar, clear of the name and of the controls at its end.
     let bar = (fx + fw * 0.4, fy + 22.0);
     let landing = (bar.0 + 160.0, bar.1 + 90.0);
     drag(&mut session, bar, landing);
     let (nx, ny, _, _) = wait_for(&mut session, "the frame where it was let go", |session| {
-        widest_named(session, &name)
+        desktop_frame(session, &notes[0])
             .filter(|(x, y, _, _)| (x - fx).abs() > 4.0 || (y - fy).abs() > 4.0)
     });
     assert!(
