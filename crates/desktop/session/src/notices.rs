@@ -478,7 +478,15 @@ fn tell_files_mount_refused(notifications: &Notifications) {
             None
         }
     };
-    let name = owner.map(tilo_identity::provisioning::account_display_name);
+    // The person's own folder refuses them only while it opens for them (the store preparation
+    // their sign-in started names them, then the mount restarts): that is no refusal to tell.
+    if owner == Some(rustix::process::getuid().as_raw()) {
+        return;
+    }
+    // Root owning the folder means no person does.
+    let name = owner
+        .filter(|&uid| uid != 0)
+        .map(tilo_identity::provisioning::account_display_name);
     tell_daemon(&files_mount_refused_notice(name.as_deref()), notifications);
 }
 
@@ -1487,7 +1495,7 @@ mod tests {
                 ),
                 (
                     "Files on this computer are not open yet".to_owned(),
-                    "They open for the person they belong to at that person's next sign-in."
+                    "They open for the person they belong to once that person signs in here."
                         .to_owned()
                 ),
             ]
