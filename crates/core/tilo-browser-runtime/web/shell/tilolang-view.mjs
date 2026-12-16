@@ -1168,12 +1168,19 @@ function dockMotion(surface) {
         placeHint();
       }
     }
-    if (run && !frame) frame = win.requestAnimationFrame(paint);
+    if (run && pointer && !frame) frame = win.requestAnimationFrame(paint);
   }
   function move(event) {
     const next = event.target.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
       ?? event.target.closest?.('.w-drag-run') ?? null;
-    if (event.target.closest?.('.w-drawing[data-drag-start]')) return stop();
+    if (event.target.closest?.('.w-drawing[data-drag-start]')) {
+      // The grip moves with the end of the wave. Keep that position
+      // under the hand until it leaves the lane or moves back to a tile.
+      if (next !== run) return stop();
+      if (frame) win.cancelAnimationFrame(frame);
+      frame = pointer = null;
+      return;
+    }
     if (!next) return run && stop();
     if (next !== run) {
       stop();

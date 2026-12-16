@@ -166,6 +166,20 @@ fn leaving_settles_every_item_back_to_its_size() {
 }
 
 #[test]
+fn reduced_motion_keeps_pointer_targets_still_across_the_dock() {
+    let mut driver = driver_with(0.8, Theme::light().with_reduce_motion(true));
+    let rest = driver.targets().clone();
+    for name in ["t0", "t2", "t4"] {
+        let centre = rest[name].center();
+        driver.hover_at(centre.x, centre.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        for item in ["t0", "t1", "t2", "t3", "t4"] {
+            assert_eq!(driver.targets()[item], rest[item]);
+        }
+    }
+}
+
+#[test]
 fn with_zoom_off_no_item_grows() {
     let mut driver = driver_with(0.0, Theme::dark());
     let rest = driver.targets()["t2"].height();

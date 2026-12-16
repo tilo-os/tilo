@@ -361,7 +361,7 @@ impl Decorator for ChromeBody {
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         let growing = self.container.magnification() > 1.0 + 1e-4;
-        crate::magnify::layout_run(growing, || {
+        crate::magnify::layout_run(growing, self.edge, || {
             self.container.apply_layout(taffy, node, origin);
         });
         self.rect = self.container.get_rect();

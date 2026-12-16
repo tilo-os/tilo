@@ -997,7 +997,9 @@ test('dock hover follows distance on both axes without moving its layout or swal
     '<div class="w-scroll"><div class="w-drag-run">' +
     Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
       '" style="--grow:0.6"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
-      '">' + i + '</button></div></div>').join('') + '</div></div></div>';
+      '">' + i + '</button></div><div class="w-row" data-at="' + (vertical ? 'leading' : 'bottom') +
+      '"><i style="width:4px;height:4px"></i></div></div>').join('') +
+    '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div></div></div></div>';
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() {
@@ -1045,7 +1047,7 @@ test('dock hover follows distance on both axes without moving its layout or swal
     assert.equal(await tab.evaluate(`document.elementFromPoint(${point.x},${point.y}).closest('button')?.textContent`), '2');
     assert.ok(await tab.evaluate(`(() => {
       const run = document.querySelectorAll('.w-drag-run')[+${vertical}];
-      return [run.firstElementChild, run.lastElementChild].every(item => {
+      return [run.children[0], run.children[4]].every(item => {
         const button = item.querySelector('button');
         const r = button.getBoundingClientRect();
         return document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest('button') === button;
@@ -1068,6 +1070,22 @@ test('dock hover follows distance on both axes without moving its layout or swal
       })()`);
       assert.ok(hits, 'the enlarged end button stays reachable');
     }
+    // A grip reached from the last magnified item must stay under
+    // the pointer until pressed. The status marker follows the same tile.
+    const grip = await tab.evaluate(`(() => {
+      const run = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const tile = run.children[4];
+      const face = tile.querySelector('button').getBoundingClientRect();
+      const mark = tile.querySelector('i').getBoundingClientRect();
+      const rect = run.querySelector('.w-drawing').getBoundingClientRect();
+      return {x:rect.x+rect.width/2, y:rect.y+rect.height/2,
+        outside: ${vertical} ? mark.right <= face.left : mark.top >= face.bottom};
+    })()`);
+    assert.ok(grip.outside, 'the running mark clears the face');
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:grip.x, y:grip.y});
+    await settled();
+    assert.ok(await tab.evaluate(`document.elementFromPoint(${grip.x},${grip.y})?.matches('.w-drawing')`),
+      'the resize grip stays under the pointer');
     await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 2, y: 2});
     assert.deepEqual(await settled(), Array(5).fill(point.size));
     assert.equal(await tab.evaluate("document.querySelector('.w-dock-label') === null"), true);

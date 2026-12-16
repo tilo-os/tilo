@@ -62,31 +62,28 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
     let edge = extra?.edge ?? s.dock_edge
     let side = edge == .left or edge == .right
     let scale = extra?.scale ?? s.dock_scale
-    // Six dots spread during a resize. Their hit area stays fixed.
+    // A narrow divider opens into two rails while resizing. Keep its
+    // target independent of both the icon scale and the hover wave.
     let active = preview > 0.0
     let extent = if space.compact or s.dock_size == .large { 48.0 } else { 36.0 }
-    let size = if active { 3.0 } else { 2.5 }
-    let space_between = if active { 8.0 } else { 5.5 }
+    let thickness = if active { 2.0 } else { 1.5 }
+    let length = if active { 0.8 } else { 0.62 }
+    let split = if active { 0.14 } else { 0.0 }
     ui.Drawing(
-        [0.32, 0.68]
-            .flat_map(
-                centre -> [-1.0, 0.0, 1.0]
-                    .map(
-                        index -> ui.Shape.rect(
-                            x: if side {
-                                0.5 + (index * space_between - size / 2.0) / extent
-                            } else { centre - size / 32.0 },
-                            y: if side {
-                                centre - size / 32.0
-                            } else {
-                                0.5 + (index * space_between - size / 2.0) / extent
-                            },
-                            w: if side { size / extent } else { size / 16.0 },
-                            h: if side { size / 16.0 } else { size / extent },
-                            round: 0.5,
-                            fill: .some(if active { .accent } else { .muted }),
-                        ),
-                    ),
+        [-1.0, 1.0]
+            .map(
+                i -> ui.Shape.rect(
+                    x: if side {
+                        (1.0 - length) / 2.0
+                    } else { 0.5 + i * split - thickness / 32.0 },
+                    y: if side {
+                        0.5 + i * split - thickness / 32.0
+                    } else { (1.0 - length) / 2.0 },
+                    w: if side { length } else { thickness / 16.0 },
+                    h: if side { thickness / 16.0 } else { length },
+                    round: 0.5,
+                    fill: .some(if active { .accent } else { .track }),
+                ),
             ),
         cursor: if side { .resize_horizontal } else { .resize_vertical },
         meaning: .picture,
@@ -125,6 +122,11 @@ view dock_run(s: Shell, compact_width: Float) {
     // body's edge. They sit on the edge the dock stands on, so a tile grows into the page, as
     // the dock's setting says, and never takes its neighbours with it.
     if access {
+        // Leave a compact document and its touch toolbar room alongside
+        // the dock. Keep the saved scale for the next wider display.
+        let fitting = compact_width > 0.0 and s.editing == ""
+        let limit = ((compact_width - 272.0) / 48.0).max(1.0)
+        let shown = if fitting { s.dock_scale.min(limit) } else { preview }
         scroll(axis: .vertical) {
             stack(gap: .sibling, align: if s.dock_edge == .left { .start } else { .end }) {
                 ui.DragRun(
@@ -142,7 +144,7 @@ view dock_run(s: Shell, compact_width: Float) {
                                 } else if item.key == "launcher" {
                                     device.show_surface(device.overlays, surface: "launcher")
                                 } else { open_item(s, item.key) }
-                                dock_tile(s, item, preview: preview)
+                                dock_tile(s, item, preview: shown)
                             }
                         }
                     }
@@ -150,14 +152,16 @@ view dock_run(s: Shell, compact_width: Float) {
                 dock_running_tiles(
                     s,
                     running,
-                    preview: preview,
+                    preview: shown,
                     vertical: true,
                     to_end: s.dock_edge == .right,
                 )
                 if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
                     minimized_windows(layout)
                 }
-                dock_grip(s, preview)
+                if not fitting {
+                    dock_grip(s, preview)
+                }
             }
         }
     } else if across {
@@ -381,7 +385,8 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
     let title = dock_item_name(item)
     let windows = device.windows.all.filter(w -> w.app_key == item.key and not w.elsewhere)
     let is_running = item.running or not windows.is_empty()
-    let focused = windows.any(w -> w.focused)
+    let attention = item.attention or windows.any(w -> w.attention)
+    let focused = windows.any(w -> w.focused and not s.minimized.any(m -> m.place == w.key))
     let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
     let edge = extra?.edge ?? s.dock_edge
     let access = edge == .left or edge == .right
@@ -449,8 +454,8 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
                     .small
                 } else if s.dock_size == .large { .large } else { .regular },
                 count: item.badge,
-                dot: item.attention,
-                alert: item.attention,
+                dot: attention,
+                alert: attention,
             ) {
                 on press: if s.editing != "" {
                     edit_desktop(s, element)
@@ -460,23 +465,36 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
             }
         }
         if is_running {
-            row(at: .bottom, distribute: .center) {
-                // Keep the running mark below the artwork even at the smallest dock size.
-                let taskbar = s.preset == .windows and look == .tiles
+            // Grow the focus mark along the edge, leaving the outward
+            // gutter and the icon's hit target unchanged on every side.
+            let taskbar = s.preset == .windows and look == .tiles
+            let span = if taskbar {
+                if focused { 16.0 } else { 8.0 }
+            } else if focused { 10.0 } else { 4.0 }
+            let depth = if taskbar or focused { 3.0 } else { 4.0 }
+            row(
+                at: if edge == .left {
+                    .leading
+                } else if edge == .right {
+                    .trailing
+                } else if edge == .top { .top } else { .bottom },
+                distribute: .center,
+                align: .center,
+            ) {
                 ui.Drawing(
                     [
                         ui.Shape.rect(
-                            x: if taskbar { if focused { 0.0 } else { 0.24 } } else { 0.0 },
-                            y: if taskbar { 0.32 } else { 0.22 },
-                            w: if taskbar { if focused { 1.0 } else { 0.52 } } else { 1.0 },
-                            h: if taskbar { 0.5 } else { 0.7 },
+                            x: if access { (6.0 - depth) / 12.0 } else { (16.0 - span) / 32.0 },
+                            y: if access { (16.0 - span) / 32.0 } else { (6.0 - depth) / 12.0 },
+                            w: if access { depth / 6.0 } else { span / 16.0 },
+                            h: if access { span / 16.0 } else { depth / 6.0 },
                             round: 0.5,
                             fill: .some(if focused { .accent } else { .muted }),
                         ),
                     ],
                     meaning: .decoration,
-                    width: .some(if taskbar { 16.0 } else { 4.2 }),
-                    height: .some(6.0),
+                    width: .some(if access { 6.0 } else { 16.0 }),
+                    height: .some(if access { 16.0 } else { 6.0 }),
                 )
             }
         }

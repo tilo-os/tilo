@@ -276,11 +276,12 @@ view strips_view(a: Layout, lists: Bool, shared: Text) {
             scroll(axis: .both) {
                 start_cards()
             }
+        } else if space.compact and rows_of(a, workspace.key).len() == 1 {
+            // The single window owns scrolling at this width. A second
+            // horizontal scroll lane competes with the document for touch.
+            workspace_rows(a, workspace.key, lists, shared, true, fill)
         } else {
             scroll(axis: .both) {
-                // The room the person sees is this view's, not the scrolled content's: `space`
-                // inside the scroll is the room the content could take, so the phone's one
-                // window is chosen here and carried down.
                 workspace_rows(a, workspace.key, lists, shared, space.compact, fill(1))
             }
         }
@@ -2533,12 +2534,12 @@ view strip_before(a: Layout) {
 /// strip shown numbered against the workspace's count. Nothing while the workspace is one strip
 /// that holds nothing: there is nowhere else to go, nothing to count, and a new strip would be as
 /// empty as this one.
-view strip_count(a: Layout, strip_menu: Bool) {
+view strip_count(a: Layout, has_bar: Bool) {
     if let held = shown_workspace(a) {
         let rows = rows_of(a, held.key)
         if let current = row_in_front_here(a, rows) {
-            // New strip is already in the shared bar. Keep the app edge clear.
-            if rows.len() > 1 or not strip_menu and row_holds_a_window(a, current.key) {
+            // New strip is available through the strip menu and Overview.
+            if rows.len() > 1 or not has_bar and row_holds_a_window(a, current.key) {
                 let at = rows.index_of(current) ?? 0
                 let number = at + 1
                 // The count and the new-strip press stand on one card: the band's windows run

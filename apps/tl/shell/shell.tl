@@ -81,11 +81,11 @@ template view shell_around(
                     // The dock takes its own column beside the band, so nothing of the page
                     // stands under it. Its body keeps the band it rests in, so an item that
                     // magnifies grows over the page without moving it.
-                    row(fill) {
+                    row(fill, gap: if space.compact { .tight } else { .sibling }) {
                         if let d = s.docks.find(d -> d.edge == .left) {
                             extra_dock(s, d)
                         } else if side_takes_room and s.dock_edge == .left {
-                            side_dock(s, .left)
+                            side_dock(s, .left, dock_width)
                         }
                         band {
                             content
@@ -93,7 +93,7 @@ template view shell_around(
                         if let d = s.docks.find(d -> d.edge == .right) {
                             extra_dock(s, d)
                         } else if side_takes_room and s.dock_edge == .right {
-                            side_dock(s, .right)
+                            side_dock(s, .right, dock_width)
                         }
                     }
                 } else {
@@ -348,7 +348,7 @@ template view band(content: View) {
 /// A dock up a side edge, in the column it takes beside the band: its body keeps the band it
 /// rests in, so a magnified item grows over the page rather than moving it, and a floating dock
 /// stands the theme's gap in from the screen's edge.
-view side_dock(s: Shell, edge: Edge) {
+view side_dock(s: Shell, edge: Edge, compact_width: Float) {
     // Its own width, under the same rule as the dock on the foot's height: a row fills its
     // parent's width by default, so beside the band it would take half the display and leave
     // the page half its room. `fill: 0` keeps it at the dock's own band, and a full dock takes
@@ -365,7 +365,7 @@ view side_dock(s: Shell, edge: Edge) {
         // bar: the bar's band stands under it in the same layer, so the pair is centred as one.
         layers(fill) {
             stack(at: .center) {
-                dock_ground(s, edge, 0.0)
+                dock_ground(s, edge, compact_width)
                 stack(height: device.room.y * 1dp) {
                 }
             }
@@ -457,7 +457,7 @@ view strips(a: Layout) {
                     align: .center,
                     padding: if remote { .related } else { .group },
                 ) {
-                    strip_count(a, shared != .none)
+                    strip_count(a, bar_shows(shell))
                 }
             }
         }

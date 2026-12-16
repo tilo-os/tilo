@@ -1533,6 +1533,12 @@ file = "apps/tl/shell/0141-one-hosted-window.scenario.tl"
 title = "one hosted window"
 
 [[scenario]]
+name = "shell/the-dock-at-the-top"
+app = "shell"
+file = "apps/tl/shell/0142-the-dock-at-the-top.scenario.tl"
+title = "the dock at the top"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"

@@ -2298,7 +2298,15 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-layer:has(> .w-magnify) { flex: none; height: auto; overflow: visible; }
 .w-layer > .w-magnify:first-child { flex: none; width: auto; height: auto; align-self: center; }
-.w-layer:has(> .w-magnify) > [data-at="bottom"] { inset: auto 0 0; justify-content: center; pointer-events: none; }
+/* Keep the indicator on the outward edge. Its layer spans the entire
+   tile so percentage translations follow the same pitch as the icon. */
+.w-layer:has(> .w-magnify) > [data-at] {
+  inset: 0; width: 100%; height: 100%; justify-content: center; align-items: end;
+}
+.w-layer:has(> .w-magnify) > [data-at="top"] { align-items: start; }
+.w-layer:has(> .w-magnify) > [data-at="leading"] { justify-content: start; align-items: center; }
+.w-layer:has(> .w-magnify) > [data-at="trailing"] { justify-content: end; align-items: center; }
+.w-layer:has(> .w-magnify) > [data-at], .w-layer:has(> .w-magnify) > [data-at] > * { pointer-events: none; }
 .w-magnify {
   display: inline-flex; position: relative; isolation: isolate; align-items: center; justify-content: center;
   transform-origin: var(--dock-origin, center bottom);
@@ -2307,7 +2315,10 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   margin-inline: calc(var(--half) * var(--lift));
   transition: transform var(--tilo-move) var(--tilo-settle), margin var(--tilo-move) var(--tilo-settle);
 }
-.w-magnify.tiled { padding: 2px 4px 6px; --half: 22px; }
+.w-chrome-body[data-edge="top"] { --tile-inset: 6px 4px 2px; }
+.w-chrome-body[data-edge="leading"] { --tile-inset: 4px 2px 4px 6px; }
+.w-chrome-body[data-edge="trailing"] { --tile-inset: 4px 6px 4px 2px; }
+.w-magnify.tiled { padding: var(--tile-inset, 2px 4px 6px); --half: 22px; }
 .w-magnify.tiled > .w-btn.tile {
   width: 36px; height: 36px; border: 0;
 }
@@ -2320,7 +2331,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-icon.app-tile > .tilo-glyph { width: 60%; height: 60%; }
 .w-magnify.tiled::before {
-  content: ""; position: absolute; z-index: -1; inset: 2px 4px 6px; border-radius: 25%;
+  content: ""; position: absolute; z-index: -1; inset: var(--tile-inset, 2px 4px 6px); border-radius: 25%;
 }
 .w-icon.app-tile, .w-magnify.tiled::before {
   background: linear-gradient(165deg, var(--tile-0), var(--tile-1), var(--tile-2));
@@ -2353,11 +2364,11 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer > .w-magnify.vertical {
   transform: translateY(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
 }
-.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify ~ [data-at="bottom"] {
+.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify ~ [data-at] {
   transform: translateX(var(--dock-shift));
   transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
 }
-.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify.vertical ~ [data-at="bottom"] {
+.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify.vertical ~ [data-at] {
   transform: translateY(var(--dock-shift));
 }
 /* A short run can grow beyond its resting band. Long runs still scroll. */

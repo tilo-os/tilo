@@ -1041,7 +1041,22 @@ fn place_header(
 
     if let Some(index) = index_of(Part::Leading(column)) {
         let end = if total > 0.0 { actions_x0 - gap } else { trail };
-        let spare = (end - start).max(0.0);
+        // With only a leading toolbar beside the window controls, spend
+        // the column gutters before squeezing its last square (More).
+        // Never borrow space from Back, a toggle, a title or any action.
+        let band = g.actions_band(column);
+        let room = (end - start).max(0.0);
+        let (start, spare) = if room < line
+            && total <= 0.0
+            && start <= lead
+            && g.back_column != Some(column)
+            && g.toggle_column != Some(column)
+        {
+            let width = line.min(band.width()).max(room);
+            (band.x0 + (band.width() - width) * 0.5, width)
+        } else {
+            (start, room)
+        };
         let (lw, lh) = measure(ctx, index, Some(spare))?;
         if let Some(slot) = placed.get_mut(index) {
             let width = if column == Column::Content && inputs.content_control {

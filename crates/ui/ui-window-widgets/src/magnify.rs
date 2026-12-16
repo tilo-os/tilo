@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use crate::ChromeEdge;
+
 use taffy::{NodeId, TaffyTree};
 use vello::kurbo::{Point, Rect};
 
@@ -19,18 +21,18 @@ use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 thread_local! {
     // A neighbour can push an unscaled tile sideways. Only a fully
     // rested run gives us new pointer anchors for its children.
-    static RUN_GROWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static RUN: std::cell::Cell<(bool, ChromeEdge)> = const { std::cell::Cell::new((false, ChromeEdge::Bottom)) };
 }
 
 /// Scope the dock's layout pass, restoring the enclosing dock even on unwind.
-pub(crate) fn layout_run(growing: bool, layout: impl FnOnce()) {
-    struct Restore(bool);
+pub(crate) fn layout_run(growing: bool, edge: ChromeEdge, layout: impl FnOnce()) {
+    struct Restore((bool, ChromeEdge));
     impl Drop for Restore {
         fn drop(&mut self) {
-            RUN_GROWING.set(self.0);
+            RUN.set(self.0);
         }
     }
-    let _restore = Restore(RUN_GROWING.replace(growing));
+    let _restore = Restore(RUN.replace((growing, edge)));
     layout();
 }
 
@@ -92,6 +94,7 @@ pub struct Magnify {
     tile: Option<String>,
     destination: Option<tilo_ui_base::motion::Destination>,
     axis: MagnifyAxis,
+    edge: ChromeEdge,
     child: Element,
     /// How much larger than its own size the item stands this frame, and the motion taking it
     /// there.
@@ -119,6 +122,7 @@ impl Magnify {
         Self {
             zoom: zoom.clamp(0.0, 3.0),
             axis: MagnifyAxis::default(),
+            edge: ChromeEdge::Bottom,
             scale: 1.0,
             tile: None,
             destination: None,
@@ -139,7 +143,11 @@ impl Magnify {
 
     /// How much larger the item is now, at the pointer: 0 at rest, `zoom` at its middle.
     fn target(&self) -> f64 {
-        if self.zoom <= 0.0 || self.away || !self.interaction.supports_hover() {
+        if self.zoom <= 0.0
+            || self.motion.reduced()
+            || self.away
+            || !self.interaction.supports_hover()
+        {
             return 0.0;
         }
         let Some(pointer) = last_pointer() else {
@@ -321,13 +329,15 @@ impl Widget for Magnify {
         {
             target.place(taffy, rect.center());
         }
-        if rect != self.rect {
+        let (growing, edge) = RUN.get();
+        if rect != self.rect || edge != self.edge {
+            self.edge = edge;
             self.rect = rect;
             self.dirty = true;
         }
         // Laid at its own size, this is where the item rests: every pointer is measured from
         // here, so the item's growth never moves the place it is measured against.
-        if self.applied <= 1e-4 && (!RUN_GROWING.get() || self.rest.is_zero_area()) {
+        if self.applied <= 1e-4 && (!growing || self.rest.is_zero_area()) {
             self.rest = rect;
         }
     }
@@ -364,7 +374,15 @@ impl Widget for Magnify {
             // the app surface from its badge, and leaves room for contact light.
             let side = self.rect.width().min(self.rect.height());
             let offset = (side * 0.05).min(3.0);
-            let lift = vello::kurbo::Vec2::new(0., -offset);
+            // The running mark stays on the screen edge. Lift the artwork
+            // towards the workspace without changing its hit target.
+            let lift = match self.edge {
+                ChromeEdge::Bottom => (0.0, -offset),
+                ChromeEdge::Top => (0.0, offset),
+                ChromeEdge::Leading => (offset, 0.0),
+                ChromeEdge::Trailing => (-offset, 0.0),
+            };
+            let lift = vello::kurbo::Vec2::from(lift);
             ink *= vello::kurbo::Affine::translate(lift);
             tilo_ui_base::icons::tile::background(
                 scene,
