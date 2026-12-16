@@ -2139,14 +2139,31 @@ impl DirectSync {
     ///
     /// `message` is no content frame.
     pub async fn send_content(&self, message: NeighbourMsg) -> Result<(), String> {
-        if !content_frame(&message) {
-            return Err(format!("{} is no content frame", message.kind()));
-        }
-        let authored = self.own_content(message);
-        if let Some(unsent) = self.route_content(authored, None).await {
-            self.hold_content(unsent, None);
+        for (link, frame) in self.content_out(message)? {
+            link.queue(frame).await;
         }
         Ok(())
+    }
+
+    /// Send `message`, a content frame, as [`Self::send_content`] does, and
+    /// answer one receiver for each link that took it, each resolving once
+    /// that link's content stream has written the frame: what a push waits for
+    /// before it goes, so content written meanwhile gathers for the next one.
+    /// A link that ended answers at once: what it could not carry is going
+    /// again on the next push.
+    ///
+    /// # Errors
+    ///
+    /// `message` is no content frame.
+    pub async fn send_content_written(
+        &self,
+        message: NeighbourMsg,
+    ) -> Result<Vec<tokio::sync::oneshot::Receiver<()>>, String> {
+        let mut wrote = Vec::new();
+        for (link, frame) in self.content_out(message)? {
+            wrote.extend(link.queue_written(frame).await);
+        }
+        Ok(wrote)
     }
 
     /// Room for one content frame on the link to `asker`, waited for: what an
@@ -2191,29 +2208,11 @@ impl DirectSync {
         room: ContentRoom,
         message: NeighbourMsg,
     ) -> Result<(), String> {
-        if !content_frame(&message) {
-            return Err(format!("{} is no content frame", message.kind()));
-        }
-        let authored = self.own_content(message);
-        let targets = self.content_targets(&authored, None);
-        if targets.is_empty() {
-            self.hold_content(authored, None);
-            return Ok(());
-        }
         let mut room = Some(room);
-        let mut authored = Some(authored);
-        let mut targets = targets.into_iter().peekable();
-        while let Some(link) = targets.next() {
-            // The last link takes the frame itself: a frame of content is the bytes it carries.
-            let frame = if targets.peek().is_some() {
-                authored.clone()
-            } else {
-                authored.take()
-            };
-            let Some(frame) = frame else { break };
+        for (link, frame) in self.content_out(message)? {
             match room.take() {
                 Some(reserved) if Arc::ptr_eq(&reserved.link.room, &link.room) => {
-                    let _ = link.queue.send((frame, Some(reserved.room)));
+                    let _ = link.queue.send((frame, Some(reserved.room), None));
                 }
                 other => {
                     room = other;
@@ -2293,23 +2292,37 @@ impl DirectSync {
             .collect()
     }
 
-    /// Queue `authored`, a content frame, on each link it goes to
-    /// ([`Self::content_targets`]), waiting for room on each; answers it back
-    /// when no link took it.
-    async fn route_content(
+    /// `message`, a content frame of this device's, for each link it goes to
+    /// ([`Self::content_targets`]): the last link takes the frame itself, since
+    /// a frame of content is the bytes it carries. Nothing when no link takes
+    /// it, and then an ask is held for the next ([`Self::hold_content`]).
+    fn content_out(
         &self,
-        authored: Authored,
-        came_by: Option<[u8; 32]>,
-    ) -> Option<Authored> {
-        let targets = self.content_targets(&authored, came_by);
-        if targets.is_empty() {
-            return Some(authored);
+        message: NeighbourMsg,
+    ) -> Result<impl Iterator<Item = (ContentLink, Authored)> + use<>, String> {
+        if !content_frame(&message) {
+            return Err(format!("{} is no content frame", message.kind()));
         }
-        queue_content(targets, authored).await;
-        None
+        let authored = self.own_content(message);
+        let mut targets = self.content_targets(&authored, None).into_iter().peekable();
+        let mut authored = if targets.peek().is_none() {
+            self.hold_content(authored, None);
+            None
+        } else {
+            Some(authored)
+        };
+        Ok(std::iter::from_fn(move || {
+            let link = targets.next()?;
+            let frame = if targets.peek().is_some() {
+                authored.clone()?
+            } else {
+                authored.take()?
+            };
+            Some((link, frame))
+        }))
     }
 
-    /// [`Self::route_content`] without waiting for room: a caller that cannot
+    /// Queue `authored` on each link it goes to without waiting for room: a caller that cannot
     /// wait sends its frame at a time ([`DirectSync::send`], and what
     /// [`Self::flush_content`] was holding).
     fn route_content_now(&self, authored: &Authored, came_by: Option<[u8; 32]>) -> bool {
@@ -6006,7 +6019,7 @@ async fn carry_content(
     device: &DirectSync,
     from: [u8; 32],
 ) -> Result<(), String> {
-    while let Some((authored, room)) = queued.recv().await {
+    while let Some((authored, room, written)) = queued.recv().await {
         device
             .take_content(
                 from,
@@ -6018,6 +6031,9 @@ async fn carry_content(
             )
             .await;
         drop(room);
+        if let Some(written) = written {
+            let _ = written.send(());
+        }
     }
     std::future::pending().await
 }
@@ -6061,6 +6077,13 @@ const CONTENT_STREAM: u8 = 2;
 /// few answers' pieces, so a link to a slow device holds little and its
 /// senders slow to its pace.
 const LINK_CONTENT: usize = 256;
+
+/// The bytes a link holds for its content stream before a sender waits: its
+/// [`LINK_CONTENT`] frames, each carrying up to
+/// [`neighbour_wire::content::ANSWER_BYTES`] of pieces. A sender that reads
+/// content to send stops at this window, since a frame past it would only
+/// wait for room on the link.
+pub const CONTENT_WINDOW_BYTES: usize = LINK_CONTENT * neighbour_wire::content::ANSWER_BYTES;
 
 /// The content frames a reader holds before the links bringing them wait.
 const READER_CONTENT: usize = 32;
@@ -6204,8 +6227,14 @@ pub struct ContentRoom {
 }
 
 /// A content frame waiting for a link's stream, with the room it takes in the
-/// link's queue, if it took any ([`ContentLink::queue_now`] takes none).
-type Queued = (Authored, Option<tokio::sync::OwnedSemaphorePermit>);
+/// link's queue, if it took any ([`ContentLink::queue_now`] takes none), and
+/// what answers once the stream has written it, if a sender waits for that
+/// ([`ContentLink::queue_written`]).
+type Queued = (
+    Authored,
+    Option<tokio::sync::OwnedSemaphorePermit>,
+    Option<tokio::sync::oneshot::Sender<()>>,
+);
 
 impl ContentLink {
     fn new(remote: [u8; 32]) -> (Self, tokio::sync::mpsc::UnboundedReceiver<Queued>) {
@@ -6226,13 +6255,30 @@ impl ContentLink {
         let Ok(room) = Arc::clone(&self.room).acquire_owned().await else {
             return;
         };
-        let _ = self.queue.send((authored, Some(room)));
+        let _ = self.queue.send((authored, Some(room), None));
     }
 
     /// Queue `authored` now, room or not: what a caller that cannot wait
     /// sends ([`DirectSync::send`]), a frame at a time.
     fn queue_now(&self, authored: Authored) {
-        let _ = self.queue.send((authored, None));
+        let _ = self.queue.send((authored, None, None));
+    }
+
+    /// Queue `authored` once the link has room for it, answering a receiver
+    /// that resolves once the content stream has written the frame; `None`
+    /// when the link ended and nothing will write it.
+    async fn queue_written(
+        &self,
+        authored: Authored,
+    ) -> Option<tokio::sync::oneshot::Receiver<()>> {
+        let Ok(room) = Arc::clone(&self.room).acquire_owned().await else {
+            return None;
+        };
+        let (written, wrote) = tokio::sync::oneshot::channel();
+        self.queue
+            .send((authored, Some(room), Some(written)))
+            .ok()?;
+        Some(wrote)
     }
 }
 
@@ -6297,7 +6343,7 @@ async fn write_content(
     mut queued: tokio::sync::mpsc::UnboundedReceiver<Queued>,
     mut protocol: watch::Receiver<Option<u32>>,
 ) -> Result<(), String> {
-    while let Some((authored, room)) = queued.recv().await {
+    while let Some((authored, room, written)) = queued.recv().await {
         if link.removed(remote) {
             return Err(REMOVED.into());
         }
@@ -6312,6 +6358,11 @@ async fn write_content(
             write_authored(&mut send, &authored).await?;
         }
         drop(room);
+        // The stream has the frame: a push that waited for this goes, and content
+        // written meanwhile gathers for the next one.
+        if let Some(written) = written {
+            let _ = written.send(());
+        }
     }
     std::future::pending().await
 }
@@ -6706,6 +6757,210 @@ mod tests {
         )
         .unwrap();
         DirectSync::new(peer, key.clone())
+    }
+
+    /// A push waits for the link to write its frame: the answer is not given when the frame is
+    /// queued, only once the content stream has written it, and a link that ends with it queued
+    /// answers as well.
+    #[tokio::test]
+    async fn content_sent_to_be_written_is_answered_when_the_link_writes_it() {
+        let root = SigningKey::from_bytes(&[0x71; 32]);
+        let roster = vec![device(&root, 0x72), device(&root, 0x73)];
+        let sender = link(&roster, RevocationList::new());
+        let theirs = roster[1].1.device_public_key;
+        let (content, mut queued) = ContentLink::new(theirs);
+        let _linked = ContentLinked::new(&sender, content);
+        let wrote = sender
+            .send_content_written(piece_frame(&sender, theirs))
+            .await
+            .expect("a content frame");
+        assert_eq!(wrote.len(), 1, "the link takes the frame");
+        let mut first = wrote.into_iter().next().expect("the link takes the frame");
+        assert!(
+            first.try_recv().is_err(),
+            "the answer waits for the link to write the frame"
+        );
+        // The content stream writes it, as `write_content` does after the frame goes.
+        let (_authored, permit, ack) = queued.recv().await.expect("the link queued the frame");
+        drop(permit);
+        ack.expect("the sender waits for the write")
+            .send(())
+            .expect("the sender still waits");
+        first.await.expect("the write answers the sender");
+
+        // A link that ends with the frame queued answers as well, so no push waits on it.
+        let wrote = sender
+            .send_content_written(piece_frame(&sender, theirs))
+            .await
+            .expect("a content frame");
+        let (_authored, permit, ack) = queued.recv().await.expect("the link queued the frame");
+        drop(permit);
+        drop(ack);
+        wrote
+            .into_iter()
+            .next()
+            .expect("the link takes the frame")
+            .await
+            .expect_err("a link that ended before writing answers too");
+    }
+
+    /// A frame sent to be written that waits for room on a full link is answered when the link
+    /// ends: the link closing its room lets the sender go with nothing taken, so a push behind a
+    /// link that ended waits on it no more.
+    #[tokio::test]
+    async fn content_waiting_for_room_on_a_link_that_ends_goes_on() {
+        let root = SigningKey::from_bytes(&[0x7a; 32]);
+        let roster = vec![device(&root, 0x7b), device(&root, 0x7c)];
+        let sender = link(&roster, RevocationList::new());
+        let theirs = roster[1].1.device_public_key;
+        let (content, _queued) = ContentLink::new(theirs);
+        let linked = ContentLinked::new(&sender, content);
+        let mut full = Vec::new();
+        for _ in 0..LINK_CONTENT {
+            full.push(
+                sender
+                    .content_room(theirs)
+                    .await
+                    .expect("the link has room"),
+            );
+        }
+        let mut sending = Box::pin(sender.send_content_written(piece_frame(&sender, theirs)));
+        let mut looked = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(
+            std::future::Future::poll(sending.as_mut(), &mut looked).is_pending(),
+            "the frame waits for room on the full link"
+        );
+        drop(linked);
+        let std::task::Poll::Ready(wrote) =
+            std::future::Future::poll(sending.as_mut(), &mut looked)
+        else {
+            panic!("the link's end lets the sender go");
+        };
+        assert!(
+            wrote.expect("a content frame").is_empty(),
+            "a link that ended takes nothing"
+        );
+        drop(full);
+    }
+
+    /// Frames a link held queued when it ended are answered, each as not written: a push waiting
+    /// for them goes on.
+    #[tokio::test]
+    async fn frames_queued_on_a_link_that_ends_are_answered() {
+        let root = SigningKey::from_bytes(&[0x7d; 32]);
+        let roster = vec![device(&root, 0x7e), device(&root, 0x7f)];
+        let sender = link(&roster, RevocationList::new());
+        let theirs = roster[1].1.device_public_key;
+        let (content, queued) = ContentLink::new(theirs);
+        let linked = ContentLinked::new(&sender, content);
+        let mut wrote = Vec::new();
+        for _ in 0..4 {
+            wrote.extend(
+                sender
+                    .send_content_written(piece_frame(&sender, theirs))
+                    .await
+                    .expect("a content frame"),
+            );
+        }
+        assert_eq!(wrote.len(), 4, "the link takes every frame");
+        drop(queued);
+        drop(linked);
+        for mut answer in wrote {
+            assert_eq!(
+                answer.try_recv(),
+                Err(tokio::sync::oneshot::error::TryRecvError::Closed),
+                "a frame the ended link held is answered as not written"
+            );
+        }
+    }
+
+    /// A frame of one small piece, addressed to `remote` as its requester.
+    fn piece_frame(sender: &DirectSync, remote: [u8; 32]) -> NeighbourMsg {
+        NeighbourMsg::DocumentContentPieces {
+            responder: peer_handle(&sender.device()),
+            requester: peer_handle(&remote),
+            cluster_id: WORKSPACE.into(),
+            pieces: vec![neighbour_wire::content::Piece {
+                app_id: "so.tilo.files".into(),
+                hash: "ab".into(),
+                total: 64,
+                offset: 0,
+                bytes: vec![7; 64],
+            }],
+        }
+    }
+
+    /// The content writer answers a frame to whoever sent it to be written only once the stream
+    /// has it: a stream that takes part of the frame leaves the answer waiting, the write
+    /// finishing answers it, and a stream that ends under it answers as well.
+    #[tokio::test]
+    async fn the_content_writer_answers_a_frame_once_the_stream_has_it() {
+        let root = SigningKey::from_bytes(&[0x77; 32]);
+        let roster = vec![device(&root, 0x78), device(&root, 0x79)];
+        let sender = link(&roster, RevocationList::new());
+        let remote = roster[1].1.device_public_key;
+        let (content, queued) = ContentLink::new(remote);
+        let _linked = ContentLinked::new(&sender, content);
+        let mut sent = sender
+            .send_content_written(piece_frame(&sender, remote))
+            .await
+            .expect("a content frame");
+        assert_eq!(sent.len(), 1, "the link takes the frame");
+        let mut ack = sent.pop().expect("the link takes the frame");
+        // The stream takes 16 bytes and no more until this side reads: the frame does not fit.
+        let (write, mut read) = tokio::io::duplex(16);
+        let (_protocol, protocol) = tokio::sync::watch::channel(None::<u32>);
+        let writing = {
+            let sender = sender.clone();
+            tokio::spawn(async move {
+                write_content(&sender, Box::new(write), remote, queued, protocol).await
+            })
+        };
+        let mut began = [0_u8; 16];
+        tokio::io::AsyncReadExt::read_exact(&mut read, &mut began)
+            .await
+            .expect("the frame begins to go");
+        assert!(
+            ack.try_recv().is_err(),
+            "the answer waits until the stream has the frame"
+        );
+        // The rest of the frame is read as it comes: the write finishing answers the sender.
+        let draining = tokio::spawn(async move {
+            let mut buf = [0_u8; 1024];
+            loop {
+                if tokio::io::AsyncReadExt::read(&mut read, &mut buf)
+                    .await
+                    .unwrap_or(0)
+                    == 0
+                {
+                    return;
+                }
+            }
+        });
+        ack.await.expect("the write answers the sender");
+        draining.abort();
+        writing.abort();
+
+        // A stream that ends under the writer answers the sender too, so no push waits on it.
+        let (content, queued) = ContentLink::new(remote);
+        let _linked = ContentLinked::new(&sender, content);
+        let mut sent = sender
+            .send_content_written(piece_frame(&sender, remote))
+            .await
+            .expect("a content frame");
+        let ack = sent.pop().expect("the link takes the frame");
+        let (write, read) = tokio::io::duplex(16);
+        drop(read);
+        let (_protocol, protocol) = tokio::sync::watch::channel(None::<u32>);
+        let writing = {
+            let sender = sender.clone();
+            tokio::spawn(async move {
+                write_content(&sender, Box::new(write), remote, queued, protocol).await
+            })
+        };
+        ack.await
+            .expect_err("a stream that ended answers the sender too");
+        let _ = writing.await;
     }
 
     /// A checkpoint's retirement question is asked again when a revocation arrives, though no

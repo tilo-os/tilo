@@ -1305,6 +1305,10 @@ const READS_AHEAD: usize = 16;
 /// it, so it is held by value rather than borrowed.
 pub(super) type ReadContent = Arc<dyn Fn(&str, &str) -> Option<Vec<u8>> + Send + Sync>;
 
+/// What a read ahead read and no ask took yet, by lowercase hash: `None` for
+/// content kept nowhere here.
+pub(super) type ReadKept = HashMap<String, Option<Vec<u8>>>;
+
 /// The threads reads ahead run on: one set for the process, made on first use
 /// and kept, since a read waits on a Files daemon and a thread for each read
 /// spawned twenty thousand of them for a tree's ten thousand files. As many as
@@ -1397,6 +1401,20 @@ impl ReadAhead {
             next: 0,
             read: HashMap::new(),
         }
+    }
+
+    /// The bytes read ahead and not taken yet, by lowercase hash: what a push
+    /// that stopped before using them hands to the next one, so they are never
+    /// read again.
+    pub(super) fn kept(&mut self) -> ReadKept {
+        std::mem::take(&mut self.read)
+    }
+
+    /// Take what another ask read ahead and did not use, each by lowercase
+    /// hash: kept only for the contents this one names, and read no more.
+    pub(super) fn take_kept(&mut self, mut kept: ReadKept) {
+        kept.retain(|hash, _| self.named.iter().any(|(_, named)| named == hash));
+        self.read.extend(kept);
     }
 
     /// Name `more` after what is named already, each by app and hash: read ahead

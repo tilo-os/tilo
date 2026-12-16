@@ -492,8 +492,10 @@ async fn an_apps_code_is_pushed_while_the_members_content_store_never_answers() 
     serving.shutdown().await;
 }
 
-/// What a member pushes while its last push is still read goes out in the same frames as it,
-/// so a copy of many small files fills its frames whenever each file came.
+/// What a member pushes while its last push is reading joins that push between reads, with no
+/// window to wait out: a copy of many small files fills the frames of the push it was written
+/// into whenever each file came. Nothing decides it on a clock: the files go because the push
+/// found them queued when it looked.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_is_pushed_while_a_push_is_read_shares_its_frames() {
     let serving_state = tempfile::tempdir().unwrap();
@@ -518,7 +520,7 @@ async fn what_is_pushed_while_a_push_is_read_shares_its_frames() {
     let keeper: Arc<dyn super::super::ContentKeeper> = Arc::new(Pieces(pushed));
     serving.workspaces().keep_content(&keeper);
 
-    // The first file's push is read while the rest are written, one push each.
+    // The first file's push is read while the rest are written, one push each: they join it.
     for file in &files {
         copies.push_content(&workspace, "so.tilo.files", &file.address());
     }
@@ -534,7 +536,8 @@ async fn what_is_pushed_while_a_push_is_read_shares_its_frames() {
     assert_eq!(
         frames,
         [files.len()],
-        "twelve small files, the first read while the others were pushed, go as one frame"
+        "twelve small files, the first read while the others were pushed, go as one frame of the \
+         push that read them"
     );
 
     drop(copies);
@@ -542,12 +545,217 @@ async fn what_is_pushed_while_a_push_is_read_shares_its_frames() {
     serving.shutdown().await;
 }
 
-/// A version pushed on its own goes out without waiting for the gathering deadline: a push waits
-/// a short quiet window for content still on its way, not the whole gathering window. A second
-/// version pushed after the quiet window has passed goes in a frame of its own, not into the
-/// first's: a push that held its first version until the deadline would carry both.
+/// A push that reads past the link's window hands the rest on: every piece of it reaches the
+/// serving device exactly once, and every content is read from the member's store exactly once.
+/// The bytes the push read ahead and did not use are the next push's, not read again.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_version_pushed_alone_does_not_wait_for_the_gathering_deadline() {
+async fn a_push_past_its_window_hands_the_rest_on_unread_again() {
+    use neighbour_wire::content::{ANSWER_BYTES, PIECE_BYTES};
+    // More bytes than a push reads before it goes ([`CONTENT_WINDOW_BYTES`]), in contents of eight
+    // pieces each, five of which fill a frame: the window ends in the middle of a frame and of a
+    // batch of reads ahead, whose contents past the window the next push reads with.
+    const BYTES: usize = 8 * PIECE_BYTES;
+    let window = tilo_peer_state::direct::CONTENT_WINDOW_BYTES;
+    let first = window.div_ceil(BYTES);
+    assert_ne!(
+        first % 16,
+        0,
+        "the window ends in the middle of a batch of reads ahead"
+    );
+    let contents = first.saturating_add(9);
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Past", 27).await;
+    let workspace = created.workspace.clone();
+    let member = member_service(member_state.path(), device).await;
+    let copies = member.workspaces().clone();
+    let workspace_id = copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    catching_up(&copies, workspace_id).await;
+
+    let reads = Arc::new(MadeOnRead::new(contents, BYTES));
+    let hashes = reads.hashes();
+    copies.serve_content(Arc::clone(&reads) as Arc<dyn WorkspaceContent>);
+    let (frames, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let pieces = Arc::new(EveryPiece::new(frames));
+    serving
+        .workspaces()
+        .keep_content(&(Arc::clone(&pieces) as Arc<dyn super::super::ContentKeeper>));
+
+    // Every content is pushed together: the window fills, and the rest wait for the push after.
+    copies.push_contents(&workspace, "so.tilo.files", &hashes);
+    let per_content = BYTES / PIECE_BYTES;
+    let expected = contents.saturating_mul(per_content);
+    // Each frame is taken as it arrives, so the loop ends on the frame that completes the pieces:
+    // the keeper counts a frame before it sends it, and a count alone can end the loop a frame
+    // early.
+    let mut frames = Vec::new();
+    let mut arrived = 0_usize;
+    while arrived < expected {
+        let frame =
+            tilo_test_env::within("the member's pushes reach the serving device", heard.recv())
+                .await
+                .expect("the keeper hears each frame");
+        arrived = arrived.saturating_add(frame);
+        frames.push(frame);
+    }
+    assert_eq!(
+        arrived, expected,
+        "every piece of every content reaches the serving device"
+    );
+    // A push fills every frame it makes but its last, so the frames each push makes are fixed by
+    // how many contents it read. The pushes' frames interleave on the link — the push after reads
+    // its rest while the one before it is still written — so they are held as the set both make,
+    // which is the split the window leaves: the first push takes the contents it takes to fill it,
+    // and the rest go after.
+    let full = ANSWER_BYTES / PIECE_BYTES;
+    let packs = |contents: usize| {
+        let pieces = contents.saturating_mul(per_content);
+        let mut frames = vec![full; pieces / full];
+        frames.extend(Some(pieces % full).filter(|rest| *rest > 0));
+        frames
+    };
+    let mut packed = frames.clone();
+    packed.sort_unstable();
+    let mut split: Vec<usize> = (0..contents)
+        .step_by(first)
+        .flat_map(|start| packs((contents - start).min(first)))
+        .collect();
+    split.sort_unstable();
+    // The pushes pack apart from one push of everything, so the assertion after can tell the
+    // window's split from a push that read it all.
+    assert_ne!(split, packs(contents), "pushes pack apart from one");
+    assert_eq!(
+        packed, split,
+        "each push stops at the window and the rest goes as the pushes after it"
+    );
+    assert_eq!(
+        pieces.received(),
+        expected,
+        "every piece of every content reaches the serving device once"
+    );
+    assert_eq!(
+        pieces.repeated(),
+        Vec::<(String, u64)>::new(),
+        "no piece reaches the serving device twice"
+    );
+    assert_eq!(
+        reads.counts(),
+        hashes
+            .iter()
+            .map(|hash| (hash.clone(), 1))
+            .collect::<std::collections::BTreeMap<_, _>>(),
+        "each content is read from the member's store exactly once"
+    );
+
+    drop(copies);
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
+/// A link that ends under a push lets the pushes go on: what the serving device never kept of
+/// what the ended link carried is pushed again on the next link, until every piece of every
+/// content reaches it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_that_ends_under_a_push_has_it_go_again_on_the_next() {
+    // A little more, in frames of a megabyte each, than the link's stream sends unread.
+    const BYTES: usize = 1024 * 1024;
+    const CONTENTS: usize = 16;
+    let serving_state = tempfile::tempdir().unwrap();
+    let member_state = tempfile::tempdir().unwrap();
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Ends", 29).await;
+    let workspace = created.workspace.clone();
+    let member = member_service(member_state.path(), device).await;
+    let copies = member.workspaces().clone();
+    let workspace_id = copies
+        .join_member(&invitation)
+        .await
+        .expect("the invitation is redeemed");
+    catching_up(&copies, workspace_id).await;
+
+    let reads = Arc::new(MadeOnRead::new(CONTENTS, BYTES));
+    let hashes = reads.hashes();
+    copies.serve_content(Arc::clone(&reads) as Arc<dyn WorkspaceContent>);
+    // The serving device keeps nothing it is handed until the gate opens: what the ended link
+    // carried goes again.
+    let (frames, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let pieces = Arc::new(EveryPiece::new(frames));
+    let opened = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let keeper: Arc<dyn super::super::ContentKeeper> = Arc::new(KeptOnceOpened {
+        opened: Arc::clone(&opened),
+        pieces: Arc::clone(&pieces),
+    });
+    serving.workspaces().keep_content(&keeper);
+
+    copies.push_contents(&workspace, "so.tilo.files", &hashes);
+    // The push has read everything and handed its frames to the link.
+    tilo_test_env::within(
+        "the push reads every content",
+        reads.read.subscribe().wait_for(|read| *read >= CONTENTS),
+    )
+    .await
+    .expect("the reads are counted");
+    let link = copies.member_link(workspace_id).expect("the member's link");
+    let host = copies
+        .member_material(workspace_id)
+        .expect("the member's copy")
+        .hint
+        .host
+        .device_public_key;
+    let mut up = copies.member_up(workspace_id).expect("the member's link");
+    link.end_link(host, tilo_server_protocol::refusal::Refusal::Listed);
+    tilo_test_env::within("the member's link ends", up.wait_for(|up| !*up))
+        .await
+        .expect("the link is watched");
+    link.reopen_link(host);
+    opened.store(true, std::sync::atomic::Ordering::Release);
+
+    let expected = CONTENTS.saturating_mul(BYTES.div_ceil(neighbour_wire::content::PIECE_BYTES));
+    while pieces.distinct() < expected {
+        tilo_test_env::within(
+            "what the ended link held reaches the serving device on the next",
+            heard.recv(),
+        )
+        .await
+        .expect("the keeper hears each frame");
+    }
+
+    drop(keeper);
+    drop(copies);
+    member.shutdown().await;
+    serving.shutdown().await;
+}
+
+/// A keeper that keeps nothing it is handed until it is opened, and then hands each frame to
+/// `pieces`.
+struct KeptOnceOpened {
+    opened: Arc<std::sync::atomic::AtomicBool>,
+    pieces: Arc<EveryPiece>,
+}
+
+impl super::super::ContentKeeper for KeptOnceOpened {
+    fn take(
+        &self,
+        workspace: &str,
+        from: [u8; 32],
+        message: NeighbourMsg,
+    ) -> Result<(), Box<NeighbourMsg>> {
+        if !self.opened.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
+        self.pieces.take(workspace, from, message)
+    }
+}
+
+/// A piece pushed with nothing in flight goes at once: there is no window to wait out and no clock
+/// decides it. Each push is heard before the next is made, so neither waited for anything but the
+/// link. A push that stayed in flight after its frame would take the piece pushed after it, and
+/// the two would come as one frame. How soon the lone piece goes is latency alone, which no test
+/// without a clock can see: a push that went after a short fixed wait passes here too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_piece_pushed_with_nothing_in_flight_goes_at_once() {
     let serving_state = tempfile::tempdir().unwrap();
     let member_state = tempfile::tempdir().unwrap();
     let (serving, device, created, invitation) = shared(serving_state.path(), "Alone", 26).await;
@@ -561,43 +769,27 @@ async fn a_version_pushed_alone_does_not_wait_for_the_gathering_deadline() {
     catching_up(&copies, workspace_id).await;
     let first = Kept(vec![0x5a; 4096]);
     let second = Kept(vec![0xa5; 4096]);
-    // The first file's read waits for the gate: the test knows when the push has read it and
-    // can then wait out the quiet window before writing the second.
-    let (reading, read_began) = std::sync::mpsc::channel::<()>();
-    let (opens, gate) = std::sync::mpsc::channel::<()>();
-    copies.serve_content(Arc::new(Opens {
-        first: first.address(),
-        begin: std::sync::Mutex::new(Some(reading)),
-        gate: std::sync::Mutex::new(gate),
-        files: vec![first.clone(), second.clone()],
-    }));
+    copies.serve_content(Arc::new(first.clone()));
+    copies.serve_content(Arc::new(second.clone()));
     let (pushed, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let keeper: Arc<dyn super::super::ContentKeeper> = Arc::new(Pieces(pushed));
     serving.workspaces().keep_content(&keeper);
 
     copies.push_content(&workspace, "so.tilo.files", &first.address());
-    tokio::task::spawn_blocking(move || {
-        read_began.recv_timeout(std::time::Duration::from_secs(30))
-    })
-    .await
-    .unwrap()
-    .expect("the first read begins");
-    opens.send(()).expect("the first read is let go");
-    // Past the quiet window, before the gathering deadline.
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    copies.push_content(&workspace, "so.tilo.files", &second.address());
-    let mut frames = Vec::new();
-    while frames.iter().sum::<usize>() < 2 {
-        frames.push(
-            tilo_test_env::within("the member's frames reach the serving device", heard.recv())
-                .await
-                .expect("the keeper hears each frame"),
-        );
-    }
     assert_eq!(
-        frames,
-        [1, 1],
-        "the lone version went before the second was written, and the second went on its own"
+        tilo_test_env::within("the version reaches the serving device", heard.recv())
+            .await
+            .expect("the keeper hears the push"),
+        1,
+        "a lone version goes in a frame of its own, with no window to wait out"
+    );
+    copies.push_content(&workspace, "so.tilo.files", &second.address());
+    assert_eq!(
+        tilo_test_env::within("the next version reaches the serving device", heard.recv())
+            .await
+            .expect("the keeper hears the push"),
+        1,
+        "the next lone version goes at once too, not into the first's frame"
     );
 
     drop(copies);
@@ -605,17 +797,23 @@ async fn a_version_pushed_alone_does_not_wait_for_the_gathering_deadline() {
     serving.shutdown().await;
 }
 
-/// Versions written one after another are gathered into one push that goes when it holds a few
-/// megabytes, or a few milliseconds of writing: a folder copied in pushes in a few pushes, not
-/// one for each read that happened to finish before the next file was written.
+/// Versions written one after another while a push is reading are drained into that same push
+/// between reads: a folder copied in goes in a few pushes, not one for each read that happened to
+/// finish before the next file was written. Nothing waits on a clock here: the versions are held
+/// at the first read and handed over when it is let go, and the push takes them because it found
+/// them queued when it looked.
 #[cfg(feature = "files")]
 #[tokio::test(flavor = "multi_thread")]
-async fn versions_written_in_a_burst_go_out_in_a_few_pushes() {
+async fn versions_written_while_a_push_is_in_flight_go_out_in_a_few_pushes() {
     use crate::files::WrittenPushes;
 
+    // Each version is one small file: its manifest and the one chunk that holds its bytes, which
+    // are what its push hands to the workspace.
+    const VERSIONS: u32 = 120;
     let serving_state = tempfile::tempdir().unwrap();
     let member_state = tempfile::tempdir().unwrap();
-    let (serving, device, _created, invitation) = shared(serving_state.path(), "Burst", 25).await;
+    let (serving, device, created, invitation) = shared(serving_state.path(), "Burst", 25).await;
+    let workspace = created.workspace.clone();
     let member = member_service(member_state.path(), device).await;
     let copies = member.workspaces().clone();
     let workspace_id = copies
@@ -624,12 +822,10 @@ async fn versions_written_in_a_burst_go_out_in_a_few_pushes() {
         .expect("the invitation is redeemed");
     catching_up(&copies, workspace_id).await;
 
-    // Each version is one small file: its manifest and the one chunk that holds its bytes, which
-    // are what its push hands to the workspace.
     let mut served = std::collections::BTreeMap::new();
     let mut manifests = std::collections::BTreeMap::new();
     let mut order = Vec::new();
-    for n in 0..120_u32 {
+    for n in 0..VERSIONS {
         let tag = n.to_le_bytes()[0];
         let bytes: Vec<u8> = (0..4096_u16).map(|at| tag ^ at.to_le_bytes()[0]).collect();
         let (manifest, _) = tilo_fs::content::build(&bytes, None);
@@ -639,7 +835,13 @@ async fn versions_written_in_a_burst_go_out_in_a_few_pushes() {
         manifests.insert(version, manifest.encode());
         order.push(version);
     }
-    copies.serve_content(Arc::new(ServedHashes(served)));
+    let (reading, read_began) = std::sync::mpsc::channel::<()>();
+    let (opens, gate) = std::sync::mpsc::channel::<()>();
+    copies.serve_content(Arc::new(ServedWhenOpened {
+        served,
+        begin: std::sync::Mutex::new(Some(reading)),
+        gate: std::sync::Mutex::new(gate),
+    }));
     let (pushed, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let keeper: Arc<dyn super::super::ContentKeeper> = Arc::new(Pieces(pushed));
     serving.workspaces().keep_content(&keeper);
@@ -650,30 +852,47 @@ async fn versions_written_in_a_burst_go_out_in_a_few_pushes() {
         workspace_id,
         Arc::new(move |version| manifests.get(&version).cloned()),
     );
-    // Written as a copy writes files: far enough apart that a push which did not gather would
-    // read and send each on its own.
-    for (file, version) in order.iter().enumerate() {
+    // The first version's push is held at its first read, so every later version is written while
+    // it is in flight.
+    written.wrote(0, order[0]);
+    tokio::task::spawn_blocking(move || {
+        read_began.recv_timeout(std::time::Duration::from_secs(30))
+    })
+    .await
+    .unwrap()
+    .expect("the first version is read to push");
+    for (file, version) in order.iter().enumerate().skip(1) {
         written.wrote(file as u64, *version);
-        std::thread::sleep(std::time::Duration::from_micros(200));
     }
-    // Frames stop coming once the gathering pushes are done.
-    let mut frames = 0_usize;
-    loop {
-        let Ok(Some(_)) = tilo_test_env::within(
-            "the member's pushes reach the serving device",
-            tokio::time::timeout(std::time::Duration::from_millis(500), heard.recv()),
-        )
-        .await
-        else {
+    // Every version written waits in the pushes: each is its manifest and the chunk it names, and
+    // the folder has handed every one over.
+    let waiting = usize::try_from(VERSIONS)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(2);
+    while copies.going_counts(&workspace) != (waiting, 0) {
+        let moved = copies.content_moved();
+        if copies.going_counts(&workspace) == (waiting, 0) {
             break;
-        };
-        frames = frames.saturating_add(1);
+        }
+        tilo_test_env::within("the versions written are handed to the pushes", moved).await;
     }
-    assert!(frames >= 1, "the versions written reach the serving device");
-    assert!(
-        frames <= 20,
-        "{} versions written one after another went in {frames} pushes, not one for each",
-        order.len()
+    opens.send(()).expect("the first read is let go");
+    // The push reading first takes every version that waited for it, between its reads: they go
+    // in the frame of that push, not one push for each version. A push that did not take what
+    // waited would go with the first version's pieces alone, and the rest after it.
+    let mut frames = Vec::new();
+    while frames.iter().sum::<usize>() < waiting {
+        frames.push(
+            tilo_test_env::within("the member's pushes reach the serving device", heard.recv())
+                .await
+                .expect("the keeper hears each frame"),
+        );
+    }
+    assert_eq!(
+        frames,
+        [waiting],
+        "{VERSIONS} versions written while a push was in flight went in {frames:?} pieces, not \
+         the one frame of the push that read them"
     );
 
     drop(written);
@@ -682,25 +901,23 @@ async fn versions_written_in_a_burst_go_out_in_a_few_pushes() {
     serving.shutdown().await;
 }
 
-/// The files a member keeps, the read of `first` saying it began and then waiting until the gate
+/// The files a member keeps, the first read saying it began and then waiting until the gate
 /// opens.
-struct Opens {
-    first: String,
+#[cfg(feature = "files")]
+struct ServedWhenOpened {
+    served: std::collections::BTreeMap<String, Vec<u8>>,
     begin: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
     gate: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
-    files: Vec<Kept>,
 }
 
-impl WorkspaceContent for Opens {
-    fn read(&self, workspace: &str, app: &str, hash: &str) -> Option<Vec<u8>> {
-        if hash == self.first {
-            let began = self.begin.lock().map(|mut begin| begin.take()).ok()?;
-            let _ = began.map(|began| began.send(()));
+#[cfg(feature = "files")]
+impl WorkspaceContent for ServedWhenOpened {
+    fn read(&self, _workspace: &str, _app: &str, hash: &str) -> Option<Vec<u8>> {
+        if let Some(began) = self.begin.lock().ok().and_then(|mut begin| begin.take()) {
+            let _ = began.send(());
             let _ = self.gate.lock().map(|gate| gate.recv());
         }
-        self.files
-            .iter()
-            .find_map(|file| file.read(workspace, app, hash))
+        self.served.get(hash).cloned()
     }
 }
 
@@ -722,18 +939,6 @@ impl WorkspaceContent for Gated {
     }
 }
 
-/// The bytes a member keeps under their hashes: the manifests and chunks a folder's versions
-/// name.
-#[cfg(feature = "files")]
-struct ServedHashes(std::collections::BTreeMap<String, Vec<u8>>);
-
-#[cfg(feature = "files")]
-impl WorkspaceContent for ServedHashes {
-    fn read(&self, _workspace: &str, _app: &str, hash: &str) -> Option<Vec<u8>> {
-        self.0.get(hash).cloned()
-    }
-}
-
 /// A keeper that tells how many pieces each frame it is handed carries.
 struct Pieces(tokio::sync::mpsc::UnboundedSender<usize>);
 
@@ -748,6 +953,116 @@ impl super::super::ContentKeeper for Pieces {
             return Err(Box::new(message));
         };
         self.0
+            .send(pieces.len())
+            .expect("the test hears every frame");
+        Ok(())
+    }
+}
+
+/// Contents a member keeps that are made when read, `BYTES` each of one byte of their own: a push
+/// can be held to reading past the link's window without the test holding the bytes it sends.
+/// How many times each was read.
+struct MadeOnRead {
+    hashes: Vec<String>,
+    bytes: usize,
+    reads: std::sync::Mutex<std::collections::BTreeMap<String, usize>>,
+    /// How many reads there were, for whoever waits on them.
+    read: tokio::sync::watch::Sender<usize>,
+}
+
+impl MadeOnRead {
+    fn new(contents: usize, bytes: usize) -> Self {
+        Self {
+            hashes: (0..contents)
+                .map(|content| format!("{content:064x}"))
+                .collect(),
+            bytes,
+            reads: std::sync::Mutex::default(),
+            read: tokio::sync::watch::Sender::new(0),
+        }
+    }
+
+    fn hashes(&self) -> Vec<String> {
+        self.hashes.clone()
+    }
+
+    /// How many times each hash was read.
+    fn counts(&self) -> std::collections::BTreeMap<String, usize> {
+        self.reads.lock().expect("the test's reads").clone()
+    }
+}
+
+impl WorkspaceContent for MadeOnRead {
+    fn read(&self, _workspace: &str, _app: &str, hash: &str) -> Option<Vec<u8>> {
+        let at = self.hashes.iter().position(|named| named == hash)?;
+        // A byte of its own: pieces are told apart by their content's hash and offset, so two
+        // contents may share one.
+        let tag = u8::try_from(at & 0xff).expect("a byte is a position's low byte");
+        let mut reads = self.reads.lock().expect("the test's reads");
+        let seen = reads.entry(hash.to_owned()).or_default();
+        *seen = seen.saturating_add(1);
+        self.read.send_modify(|read| *read = read.saturating_add(1));
+        Some(vec![tag; self.bytes])
+    }
+}
+
+/// A keeper of every piece a push hands over: each by content and offset, telling each frame, so
+/// a push past its target is seen to hand every piece over exactly once.
+struct EveryPiece {
+    seen: std::sync::Mutex<std::collections::BTreeSet<(String, u64)>>,
+    repeated: std::sync::Mutex<Vec<(String, u64)>>,
+    received: std::sync::atomic::AtomicUsize,
+    frames: tokio::sync::mpsc::UnboundedSender<usize>,
+}
+
+impl EveryPiece {
+    fn new(frames: tokio::sync::mpsc::UnboundedSender<usize>) -> Self {
+        Self {
+            seen: std::sync::Mutex::default(),
+            repeated: std::sync::Mutex::default(),
+            received: std::sync::atomic::AtomicUsize::default(),
+            frames,
+        }
+    }
+
+    /// How many pieces it was handed.
+    fn received(&self) -> usize {
+        self.received.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// How many pieces it was handed, each counted once.
+    fn distinct(&self) -> usize {
+        self.seen.lock().expect("the test's pieces").len()
+    }
+
+    /// The pieces it was handed more than once.
+    fn repeated(&self) -> Vec<(String, u64)> {
+        self.repeated.lock().expect("the test's doubles").clone()
+    }
+}
+
+impl super::super::ContentKeeper for EveryPiece {
+    fn take(
+        &self,
+        _workspace: &str,
+        _from: [u8; 32],
+        message: NeighbourMsg,
+    ) -> Result<(), Box<NeighbourMsg>> {
+        let NeighbourMsg::DocumentContentPieces { pieces, .. } = &message else {
+            return Err(Box::new(message));
+        };
+        {
+            let mut seen = self.seen.lock().expect("the test's pieces");
+            let mut repeated = self.repeated.lock().expect("the test's doubles");
+            for piece in pieces {
+                if !seen.insert((piece.hash.clone(), piece.offset)) {
+                    repeated.push((piece.hash.clone(), piece.offset));
+                }
+            }
+        }
+        self.received
+            .fetch_add(pieces.len(), std::sync::atomic::Ordering::SeqCst);
+        self.frames
             .send(pieces.len())
             .expect("the test hears every frame");
         Ok(())

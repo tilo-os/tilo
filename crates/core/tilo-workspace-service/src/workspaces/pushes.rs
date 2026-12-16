@@ -28,8 +28,9 @@ use std::time::Duration;
 
 use automerge::{AutoCommit, ObjId, ObjType, ROOT, ReadDoc as _, ScalarValueRef, ValueRef};
 use neighbour_wire::NeighbourMsg;
-use neighbour_wire::content::{ANSWER_BYTES, PIECE_BYTES, Packer, Piece};
+use neighbour_wire::content::{PIECE_BYTES, Packer, Piece};
 use tilo_lock::MutexRecover as _;
+use tilo_peer_state::direct::CONTENT_WINDOW_BYTES;
 use tilo_peer_state::peer_handle;
 use tilo_server_protocol::WorkspaceId;
 
@@ -40,23 +41,6 @@ use super::Workspaces;
 const PUSH_PATIENCE_MS: u64 = 30_000;
 /// How often the pushes still going are looked at for one due again.
 const PUSH_LOOK_EVERY: Duration = Duration::from_secs(5);
-
-/// The bytes a push gathers before it goes: four frames' worth
-/// ([`ANSWER_BYTES`]). A frame is full at a megabyte, so this pays a push's
-/// fixed cost once per few full frames instead of ending on a partial one for
-/// every batch of versions that happened to be ready: what a push carries then
-/// follows how much is written, not how fast each read came back.
-const GATHER_BYTES: usize = 4 * ANSWER_BYTES;
-/// How long a push that gathered content waits for the next piece before it
-/// goes: content still being written joins the frames already gathered, and a
-/// version saved on its own waits only this quiet window.
-const GATHER_QUIET: Duration = Duration::from_millis(2);
-/// The longest a push gathers, from its first piece: however steadily content
-/// arrives, a push goes within this of starting, so a save that joins a busy
-/// push is held for a few milliseconds at most.
-const GATHER_LONGEST: Duration = Duration::from_millis(12);
-/// How often a gathering push looks for content that arrived meanwhile.
-const GATHER_LOOK: Duration = Duration::from_millis(1);
 
 /// The content this device pushed to its workspaces' hosts, and what its own
 /// records name.
@@ -141,94 +125,48 @@ fn unique(contents: Vec<(String, String)>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// How far a push has gathered content, and when it last did: what decides
-/// whether another look is worth taking before the push goes
-/// ([`Gathering::more`]).
-struct Gathering {
-    /// When the push's first piece was read: what its deadline counts from,
-    /// so a slow first read does not use up the time content may gather in.
-    first: Option<tilo_clock::time::Instant>,
-    /// When content last arrived to go in this push.
-    last: tilo_clock::time::Instant,
-    /// The bytes read for this push so far.
-    packed: usize,
+/// What a push's read side answers ([`Workspaces::read_push`]): the content it did not read, for
+/// the push after, and the bytes it read ahead and did not use, which that push reads with.
+type ReadLeft = (Vec<(String, String)>, super::content::ReadKept);
+
+/// Wait until the link has written the frames of the push before this one: the answer a frame
+/// sent to be written gives once the content stream has it. On the page nothing waits, since the
+/// read side runs on the thread that asked for it there.
+#[cfg(not(target_arch = "wasm32"))]
+fn wait_written(written: tokio::sync::oneshot::Receiver<()>) {
+    let _ = written.blocking_recv();
 }
 
-impl Gathering {
-    fn new() -> Self {
-        Self {
-            first: None,
-            last: tilo_clock::now(),
-            packed: 0,
-        }
-    }
+#[cfg(target_arch = "wasm32")]
+fn wait_written(_written: tokio::sync::oneshot::Receiver<()>) {}
 
-    /// `bytes` more will go in this push.
-    fn packed(&mut self, bytes: usize) {
-        self.first.get_or_insert_with(tilo_clock::now);
-        self.packed = self.packed.saturating_add(bytes);
-    }
-
-    /// How long this push has been gathering, from its first piece.
-    fn elapsed(&self) -> Duration {
-        self.first.map_or(Duration::ZERO, |first| first.elapsed())
-    }
-
-    /// The content read so far is in the frames: counting the read as activity,
-    /// so the quiet window that ends a push measures how long nothing has
-    /// been read or arrived, not how long the last read took.
-    fn read(&mut self) {
-        self.last = tilo_clock::now();
-    }
-
-    /// Content to push next, waiting while more is still arriving: what the
-    /// pushes queued meanwhile, or nothing when this push is done gathering.
-    /// A push takes up to [`GATHER_BYTES`], waits [`GATHER_QUIET`] after the
-    /// content it read, and gathers no longer than [`GATHER_LONGEST`] past its
-    /// first piece. Versions a folder wrote and has not handed over yet keep
-    /// it waiting through the quiet window, so a save that is on its way joins
-    /// the frames; a version saved on its own waits only the quiet window.
-    fn more(
-        &mut self,
-        waiting: &Workspaces,
-        workspace: &str,
-        key: PushedTo,
-    ) -> Vec<(String, String)> {
-        loop {
-            // At the target, or past its deadline, a push goes without taking the content that
-            // waits: the next push carries it, and a push stays near the size it gathered for.
-            if self.packed >= GATHER_BYTES || self.elapsed() >= GATHER_LONGEST {
-                return Vec::new();
-            }
-            let more = waiting.take_waiting(key);
-            if !more.is_empty() {
-                self.last = tilo_clock::now();
-                return more;
-            }
-            // A quiet window: content still being written joins the frames gathered so far. A
-            // version saved on its own waits only this, and no longer than [`GATHER_LONGEST`].
-            // Versions a folder has written and not handed over yet are still on their way, so
-            // they keep a quiet push open until they reach it or the deadline passes.
-            let quiet = self.last.elapsed() >= GATHER_QUIET && !waiting.versions_waiting(workspace);
-            if quiet || !look_again() {
-                return Vec::new();
+/// Send each frame `made` carries to `link`, and wait until the link has written them, answering
+/// `writes_done` then: a push goes once its frames are in the content stream, not when they are
+/// queued, and the push after gathers until the link reports it. A link that ended takes no more
+/// frames and answers as well: what it could not carry stays going for the next push. A frame the
+/// packer made is content, so the error is never a link's.
+async fn send_frames(
+    link: tilo_peer_state::direct::DirectSync,
+    cluster: String,
+    mut made: tokio::sync::mpsc::Receiver<NeighbourMsg>,
+    writes_done: tokio::sync::oneshot::Sender<()>,
+) {
+    let mut written = Vec::new();
+    while let Some(frame) = made.recv().await {
+        match link.send_content_written(frame).await {
+            Ok(wrote) => written.extend(wrote),
+            Err(error) => {
+                tracing::debug!(%cluster, %error, "a push did not reach the host");
+                break;
             }
         }
     }
-}
-
-/// Wait one look for content that is on its way. Nothing waits on the page,
-/// where this path does not run: whether it waited.
-fn look_again() -> bool {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::thread::sleep(GATHER_LOOK);
-        true
+    drop(made);
+    for wrote in written {
+        // A link that ended before writing the frame, or let it go, answers as well.
+        let _ = wrote.await;
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        false
-    }
+    let _ = writes_done.send(());
 }
 
 #[derive(Default)]
@@ -319,12 +257,14 @@ impl Workspaces {
     }
 
     /// Send every piece of `contents`, each by its app and hash, to `host`, a
-    /// host of `workspace`, behind what goes to that host now: one push goes
-    /// to a host at a time, and what is pushed meanwhile waits for it and then
-    /// goes together ([`Self::send_now`]). A device writing one file after
-    /// another sends its first at once and the rest in full frames, a few for
-    /// a folder rather than one each, and the host takes each frame, and
-    /// answers it, once.
+    /// host of `workspace`, behind what goes to that host now: one push goes to
+    /// a host at a time. The link writing a push's frames is what the next push
+    /// gathers until: it reads what waited meanwhile ([`Self::read_push`]), up to
+    /// [`CONTENT_WINDOW_BYTES`], and the cycle repeats until nothing waits once a
+    /// push has been written. A device writing one file after another sends its
+    /// first at once, and under load one push is in flight while the next
+    /// gathers, so a push carries what was written while the one before it went.
+    /// Nothing here reads a clock.
     fn send_push(&self, workspace: WorkspaceId, host: [u8; 32], contents: Vec<(String, String)>) {
         // A write may run on a thread that is no runtime's: the service's writes thread carries
         // the push where its embedder named one, and with none the content stays going to be
@@ -347,57 +287,70 @@ impl Workspaces {
                 workspaces: workspaces.clone(),
                 key: Some(key),
             };
-            let mut contents = contents;
+            let mut contents = unique(contents);
+            // What the push before read ahead and did not use: the next one reads it no more.
+            let mut kept = super::content::ReadKept::default();
+            // The push before's frames, written: the read side of this push ends then.
+            let mut written: Option<tokio::sync::oneshot::Receiver<()>> = None;
             loop {
                 let Some(pushing) = workspaces.upgrade() else {
                     return;
                 };
-                pushing.send_now(workspace, host, contents).await;
-                // What waited goes next; with nothing waiting, the next push goes at once.
-                let next = {
-                    let mut waiting = pushing.inner.content.pushes.sending.lock_recover();
-                    let next = waiting
-                        .get_mut(&key)
-                        .map(std::mem::take)
-                        .unwrap_or_default();
-                    if next.is_empty() {
-                        waiting.remove(&key);
-                        sending.key = None;
-                    }
-                    drop(waiting);
-                    next
-                };
-                if next.is_empty() {
+                // This push's frames, and the answer the read side of the push after ends on.
+                let (writes_done, writes_written) = tokio::sync::oneshot::channel();
+                let Some(read) =
+                    pushing.push_now(workspace, host, contents, kept, written.take(), writes_done)
+                else {
                     return;
-                }
+                };
+                let (left, read_ahead) = match read.await {
+                    Ok(read) => read,
+                    Err(error) => {
+                        tracing::warn!(%workspace, %error, "reading what goes to the host ended early");
+                        (Vec::new(), super::content::ReadKept::default())
+                    }
+                };
+                kept = read_ahead;
+                // This push's frames are written while the push after reads, and that read ends
+                // when the link reports them: what is pushed until then joins it whole.
+                let mut next = left;
+                next.append(&mut pushing.take_waiting(key, None));
+                written = if next.is_empty() {
+                    // With nothing to read, the run ends only once this push's frames are written,
+                    // so a host's link holds the frames of a few pushes at most, bounded by its
+                    // room, and what is pushed meanwhile goes as one push after them.
+                    drop(pushing);
+                    let _ = writes_written.await;
+                    let Some(pushing) = workspaces.upgrade() else {
+                        return;
+                    };
+                    next = pushing.take_waiting(key, Some(&mut sending));
+                    if next.is_empty() {
+                        return;
+                    }
+                    None
+                } else {
+                    Some(writes_written)
+                };
                 contents = unique(next);
             }
         });
     }
 
-    /// Send every piece of `contents`, each by its app and hash, to `host`, a
-    /// host of `workspace`, many to a frame, waiting for room on the link: the
-    /// one serving this device's copy when `host` serves it, and the
-    /// workspace's own link otherwise. The contents are read a few at once
-    /// ([`super::content::ReadAhead`]) and each frame goes once it is full, so
-    /// the first frames travel while the rest are read, and no more than a
-    /// couple of frames wait in memory however much goes. What is pushed to
-    /// the host while these are read is read after them, into the same frames:
-    /// a frame goes out less than full only when nothing more waits to go, so
-    /// how full frames are does not hang on when each push came.
-    ///
-    /// A push that has more on its way gathers it before it goes: until it
-    /// carries [`GATHER_BYTES`], or [`GATHER_QUIET`] passes with nothing new
-    /// and no versions waiting to be handed over, or [`GATHER_LONGEST`] passes
-    /// since its first piece. A version saved on its own waits only the quiet
-    /// window; a folder writing many versions hands them over as one push of
-    /// full frames instead of a push for each read that happened to finish.
-    async fn send_now(
+    /// Start a push: its read side on a thread of its own ([`Self::read_push`]), and its send
+    /// side on the runtime, each frame going to the link once it is full. The read side ends once
+    /// the link has written the frames of `written`, the push before this one, and `writes_done`
+    /// is answered once it has written this push's own, whether or not it could. `None` when this
+    /// device holds no link to `host`.
+    fn push_now(
         &self,
         workspace: WorkspaceId,
         host: [u8; 32],
         contents: Vec<(String, String)>,
-    ) {
+        kept: super::content::ReadKept,
+        written: Option<tokio::sync::oneshot::Receiver<()>>,
+        writes_done: tokio::sync::oneshot::Sender<()>,
+    ) -> Option<tokio::task::JoinHandle<ReadLeft>> {
         let serving = self
             .member_material(workspace)
             .is_some_and(|material| material.hint.host.device_public_key == host);
@@ -405,20 +358,43 @@ impl Workspaces {
             self.member_link(workspace)
         } else {
             self.inner.direct.link(workspace)
-        };
-        let Some(link) = link else {
-            return;
-        };
+        }?;
+        let cluster = workspace.to_string();
+        let (frames, made) = tokio::sync::mpsc::channel::<NeighbourMsg>(2);
+        let read = self.read_push(workspace, host, contents, kept, written, frames);
+        // The frames go as the read side makes them, behind the push before's on the link: what
+        // the push after waits for is `writes_done`, not this task's end.
+        drop(tokio::spawn(send_frames(link, cluster, made, writes_done)));
+        Some(read)
+    }
+
+    /// This push's read side, on a thread of its own: the contents read a few at once
+    /// ([`super::content::ReadAhead`]) and each frame packed once it is full, so the first frames
+    /// travel while the rest are read, and no more than a couple of frames wait in memory
+    /// however much goes. What is pushed while these are read is drained into the same push
+    /// between reads. It ends once `written` — the link's answer that the push before this one
+    /// has written its frames — has come and nothing more waits, taking what was pushed until
+    /// then, or at once when there is no push before it. It reads up to
+    /// [`CONTENT_WINDOW_BYTES`], past which the link holds no more frames, and answers the
+    /// content it did not read, left to the push after, and the bytes it read ahead and did not
+    /// use, which the push after reads with.
+    fn read_push(
+        &self,
+        workspace: WorkspaceId,
+        host: [u8; 32],
+        contents: Vec<(String, String)>,
+        kept: super::content::ReadKept,
+        written: Option<tokio::sync::oneshot::Receiver<()>>,
+        frames: tokio::sync::mpsc::Sender<NeighbourMsg>,
+    ) -> tokio::task::JoinHandle<ReadLeft> {
         let device = self.device_cert().device_public_key;
         let reading = self.clone();
         let waiting = self.clone();
-        let cluster = workspace.to_string();
-        let (frames, mut made) = tokio::sync::mpsc::channel::<NeighbourMsg>(2);
+        let key = (workspace, host);
+        let read_cluster = workspace.to_string();
         // A file's bytes may be read from its Files daemon: on a thread of its own.
-        let read_cluster = cluster.clone();
-        let read = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             let _reads = tracing::trace_span!("pushes.read").entered();
-            let mut contents = contents;
             let wanted: Vec<neighbour_wire::content::Wanted> = contents
                 .iter()
                 .map(|(app_id, hash)| neighbour_wire::content::Wanted {
@@ -428,6 +404,7 @@ impl Workspaces {
                 })
                 .collect();
             let mut ahead = super::content::ReadAhead::new(&wanted);
+            ahead.take_kept(kept);
             // What the reads ahead read with, held by value: the shared threads read it.
             let reader: super::content::ReadContent = {
                 let read_cluster = read_cluster.clone();
@@ -436,7 +413,9 @@ impl Workspaces {
                 })
             };
             let gone = std::cell::Cell::new(false);
-            let mut gathering = Gathering::new();
+            // The bytes this push reads before it goes, and what it leaves for the next one.
+            let mut read_bytes = 0_usize;
+            let mut left: Vec<(String, String)> = Vec::new();
             let mut packer = Packer::new(
                 peer_handle(&device),
                 peer_handle(&host),
@@ -447,24 +426,46 @@ impl Workspaces {
                     }
                 },
             );
+            let mut written = written;
+            let mut contents = contents;
             loop {
                 for (app, hash) in &contents {
-                    // The link ended: the rest has nowhere to go, and goes again on the next.
+                    // The push was dropped: nothing carries the rest, and it stays going for
+                    // the next one.
                     if gone.get() {
                         break;
+                    }
+                    // At the window, the rest is the next push's: this one goes now, and the
+                    // content that waits is read when the link takes it.
+                    if read_bytes >= CONTENT_WINDOW_BYTES {
+                        left.push((app.clone(), hash.clone()));
+                        continue;
                     }
                     let Some(bytes) = ahead.read(app, hash, &reader) else {
                         tracing::debug!(cluster = %read_cluster, %hash, "content to push is no longer kept here");
                         continue;
                     };
-                    gathering.packed(bytes.len());
+                    read_bytes = read_bytes.saturating_add(bytes.len());
                     pack(&mut packer, (app, hash), bytes);
                 }
-                if gone.get() {
+                if gone.get() || read_bytes >= CONTENT_WINDOW_BYTES {
                     break;
                 }
-                gathering.read();
-                let more = gathering.more(&waiting, &read_cluster, (workspace, host));
+                // What was pushed while these were read joins this push, now: nothing decides
+                // that on a clock.
+                let more = waiting.take_waiting(key, None);
+                if !more.is_empty() {
+                    ahead.name_more(&more);
+                    contents = more;
+                    continue;
+                }
+                // Nothing is queued: the read side ends once the link has written the frames of
+                // the push before this one, taking what was pushed until then.
+                let Some(pushed) = written.take() else {
+                    break;
+                };
+                wait_written(pushed);
+                let more = waiting.take_waiting(key, None);
                 if more.is_empty() {
                     break;
                 }
@@ -472,41 +473,29 @@ impl Workspaces {
                 contents = more;
             }
             packer.finish();
-        });
-        while let Some(frame) = made.recv().await {
-            if let Err(error) = link.send_content(frame).await {
-                tracing::debug!(%cluster, %error, "a push did not reach the host");
-                break;
-            }
-        }
-        drop(made);
-        if let Err(error) = read.await {
-            tracing::warn!(%cluster, %error, "reading what goes to the host ended early");
-        }
+            (left, ahead.kept())
+        })
     }
 
-    /// What waits to go to `key` behind the push going now, taken: each content
-    /// once.
-    fn take_waiting(&self, key: PushedTo) -> Vec<(String, String)> {
+    /// What is queued to go to `key` behind the push reading now, taken: each
+    /// content once, so a piece pushed again while it waited goes once. With
+    /// `ending`, the run of pushes to that host ends when nothing is queued,
+    /// under the lock the take holds, so a content pushed after it starts a
+    /// run of its own rather than waiting here.
+    fn take_waiting(&self, key: PushedTo, ending: Option<&mut Sending>) -> Vec<(String, String)> {
         let mut sending = self.inner.content.pushes.sending.lock_recover();
-        sending
+        let taken = sending
             .get_mut(&key)
             .map(std::mem::take)
-            .map(unique)
-            .unwrap_or_default()
-    }
-
-    /// Whether a folder of `workspace` wrote versions it has not handed to the
-    /// pushes yet: more content is on its way to the host, and a push that is
-    /// already reading them gathers before it goes.
-    fn versions_waiting(&self, workspace: &str) -> bool {
-        let state = self.inner.content.pushes.state.lock_recover();
-        state.unpushed.get(workspace).is_some_and(|counts| {
-            counts
-                .iter()
-                .filter_map(std::sync::Weak::upgrade)
-                .any(|count| count.load(Ordering::Acquire) > 0)
-        })
+            .unwrap_or_default();
+        if taken.is_empty()
+            && let Some(ending) = ending
+        {
+            sending.remove(&key);
+            ending.key = None;
+        }
+        drop(sending);
+        unique(taken)
     }
 
     /// Push again what is still going to the host of `workspace`: all of it
@@ -761,6 +750,13 @@ impl Workspaces {
     /// and have not pushed yet: what is on this device alone.
     #[must_use]
     pub fn content_going(&self, workspace: &str) -> usize {
+        let (going, unpushed) = self.going_counts(workspace);
+        going.saturating_add(unpushed)
+    }
+
+    /// The contents of `workspace` pushed and not answered yet, and the versions its folders
+    /// wrote and have not handed to the pushes yet ([`Self::content_going`]).
+    pub(super) fn going_counts(&self, workspace: &str) -> (usize, usize) {
         let state = self.inner.content.pushes.state.lock_recover();
         let going = state.going.get(workspace).map_or(0, BTreeMap::len);
         let unpushed: usize = state
@@ -772,7 +768,7 @@ impl Workspaces {
             .map(|count| count.load(Ordering::Acquire))
             .sum();
         drop(state);
-        going.saturating_add(unpushed)
+        (going, unpushed)
     }
 
     /// Count `unpushed`, the versions a folder of `workspace` wrote here and has not pushed yet,
