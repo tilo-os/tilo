@@ -748,17 +748,32 @@ impl Running {
     }
 
     /// This process linked as the person's seat once their services run (within `within`), as
-    /// their shell redeems the secret it is handed: its connections are the person's own for as
-    /// long as the link answered lives.
+    /// their shell claims the connection a sign-in hands it: its connections are the person's own
+    /// for as long as the link answered lives.
     ///
     /// # Errors
     /// The person's services did not start in time, or the link was refused.
     #[cfg(all(unix, feature = "test-support"))]
     pub fn link_seat(&self, within: Duration) -> io::Result<Vec<std::os::fd::OwnedFd>> {
-        let token = hex::encode(self.person.within(within)?.shell_token());
+        let services = self.person.within(within)?;
+        let person = services.user_public_key();
         let stream = tilo_socket::connect(&self.native)?;
-        let asked = json!({"native": crate::seats::LINK, "token": token});
-        writeln!(&stream, "{asked}")?;
+        let asked = format!("{}\n", json!({"native": crate::seats::LINK}));
+        #[cfg(target_os = "linux")]
+        {
+            let handed = self
+                .endpoint
+                .seats
+                .hand_seat_for_test(crate::seats::own_account(), person)?;
+            runtime_portal::fd_transport::send_with_fd(&stream, asked.as_bytes(), &handed)?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.endpoint
+                .seats
+                .link_seat_for_test((crate::seats::own_account(), std::process::id()), person)?;
+            (&stream).write_all(asked.as_bytes())?;
+        }
         let (answer, link) = runtime_portal::fd_transport::recv_with_fds(&stream)?;
         let linked = serde_json::from_slice::<Value>(&answer)
             .ok()
@@ -1437,10 +1452,6 @@ impl crate::seats::Shells for PersonShells {
         Ok(self.daemon()?.shell_token())
     }
 
-    fn token_holder(&self, token: &[u8; 32]) -> Option<[u8; 32]> {
-        self.daemon().ok()?.shell_token_holder(token)
-    }
-
     fn redeem(&self, secret: [u8; 32], seat: u64) -> io::Result<Stream> {
         self.daemon()?.shell_redeem(secret, seat)
     }
@@ -1564,9 +1575,7 @@ fn shell_reads(name: &std::ffi::OsStr) -> bool {
     ];
     const PREFIXED: [&str; 5] = ["XDG_", "WAYLAND_", "DBUS_", "LC_", "TILO_"];
     name.to_str().is_some_and(|name| {
-        NAMED.contains(&name)
-            || (PREFIXED.iter().any(|prefix| name.starts_with(prefix))
-                && name != runtime_collab::wire::shell::SHELL_TOKEN_ENV)
+        NAMED.contains(&name) || PREFIXED.iter().any(|prefix| name.starts_with(prefix))
     })
 }
 
@@ -1962,7 +1971,7 @@ pub(crate) fn serve_for_test(
     peer_of: crate::seats::PeerOf,
     admission: &'static tilo_api::daemon::admission::Admission,
     socket: &Path,
-) -> io::Result<()> {
+) -> io::Result<Arc<Seats>> {
     let native = Arc::new(Native::new(device, peer_of, admission));
     native.seats.follow_launches(app_of(session));
     native
@@ -1977,10 +1986,11 @@ pub(crate) fn serve_for_test(
         socket.to_path_buf(),
     )));
     let listener = tilo_files::native::private::bind_socket(socket)?;
+    let seats = Arc::clone(&native.seats);
     std::thread::Builder::new()
         .name("tilo-native-test".into())
         .spawn(move || native.accept(&listener))?;
-    Ok(())
+    Ok(seats)
 }
 
 #[cfg(test)]

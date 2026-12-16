@@ -1451,32 +1451,26 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     assert!(failed && why.contains("already"), "{why}");
     // Her account on that computer holds no proof of her, so the sign-in pam_tilo says names
     // only the account, and it comes before her services serve her (a box's session starts as
-    // her services do): the daemon answers it as her, with the secret her session redeems for
-    // her link once they serve her.
+    // her services do): the daemon answers it as her, handing her session the connection it
+    // claims her link with once they serve her.
     let early_sign_in = || {
-        let (failed, early) = act(
+        let (early, fd) = act_handed(
             ROOT,
             "seats#signed-in",
             json!({"uid": ADA, "importing": true}),
         );
-        assert!(!failed && early.contains(&hex::encode(person)), "{early}");
-        let answer: Value =
-            serde_json::from_str(early.strip_prefix("ok\n").unwrap_or(&early)).unwrap();
-        answer["token"].as_str().expect("a token").to_owned()
+        assert!(early.contains(&hex::encode(person)), "{early}");
+        fd.expect("the sign-in hands her session a connection")
     };
-    // A session of `uid` showing `token` for its link: the answer, and the link when one came.
-    let present = |uid: u32, token: &str| {
+    // A session of `uid` showing `shown` for its link: the answer, and the link when one came.
+    let present = |uid: u32, shown: &std::os::fd::OwnedFd| {
         PEER.store(uid, Ordering::SeqCst);
         let stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        writeln!(
-            &stream,
-            "{}",
-            json!({"native": "shells#link", "token": token})
-        )
-        .unwrap();
+        let request = format!("{}\n", json!({"native": "shells#link"}));
+        runtime_portal::fd_transport::send_with_fd(&stream, request.as_bytes(), shown).unwrap();
         stream
     };
     let answered = |stream: &std::os::unix::net::UnixStream| {
@@ -1489,14 +1483,14 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
             .is_some_and(|why| why.contains(words))
     };
     let early = early_sign_in();
-    // Until her session redeems it, the secret makes nobody her: her account is still a
+    // Until her session claims it, the sign-in makes nobody her: her account is still a
     // stranger, served no workspace; another account's session and an app of hers are refused
     // her link, and leave it hers.
     assert_eq!(who(ADA)["person"], Value::Null, "{}", who(ADA));
     assert_eq!(status(ADA)["workspace"], "", "nobody is served her yet");
     let (taken, fd) = answered(&present(BOB, &early));
     assert!(
-        refused_for(&taken, "another account") && fd.is_none(),
+        refused_for(&taken, "account that signed in") && fd.is_none(),
         "{taken}"
     );
     native.seats.follow_launches(std::sync::Arc::new(|pid| {
@@ -1513,42 +1507,51 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     PEER_PROCESS.store(0, Ordering::SeqCst);
     // An app's connection is refused before it reaches the seats, or by them.
     assert!(
-        (taken["error"].is_object() || refused_for(&taken, "another account")) && fd.is_none(),
+        (taken["error"].is_object() || refused_for(&taken, "account that signed in"))
+            && fd.is_none(),
         "{taken}"
     );
-    // Her session shows it before her services serve her: it waits, and meanwhile neither it nor
-    // any other program of hers is her. Shown twice at once, it is taken once.
+    // Her session claims it before her services serve her: it waits, and meanwhile neither it
+    // nor any other program of hers is her. Shown twice at once, it is taken once.
     let (first, second) = (present(ADA, &early), present(ADA, &early));
     assert_eq!(who(ADA)["person"], Value::Null, "{}", who(ADA));
     assert_eq!(
         status(ADA)["workspace"],
         "",
-        "a waiting secret serves nobody"
+        "a waiting sign-in serves nobody"
     );
-    // Her services do not start: both are answered why, and the secret is spent.
+    // Her services do not start: the claim that waited is answered why, and the other was
+    // refused, the connection claimed already.
     native
         .seats
         .did_not_start("her services did not start".to_owned());
-    for waiting in [&first, &second] {
-        let (answer, fd) = answered(waiting);
-        assert!(
-            refused_for(&answer, "did not start") && fd.is_none(),
-            "{answer}"
-        );
-    }
-    // One such secret stands per account, and it lives as long as her sign-in: it ends with it.
-    assert_eq!(native.seats.arrivals_held(), 0, "a secret shown is spent");
-    early_sign_in();
-    early_sign_in();
-    assert_eq!(
-        native.seats.arrivals_held(),
-        1,
-        "a sign-in replaces the one before"
+    let answers = [answered(&first), answered(&second)];
+    assert!(
+        answers
+            .iter()
+            .all(|(answer, fd)| answer["error"].is_string() && fd.is_none())
+            && answers
+                .iter()
+                .any(|(answer, _)| refused_for(answer, "did not start")),
+        "{answers:?}"
+    );
+    // One such connection stands per account, and it lives as long as her sign-in: a sign-in
+    // replaces the one before, and it ends with her leaving.
+    let replaced = early_sign_in();
+    let latest = early_sign_in();
+    let (answer, fd) = answered(&present(ADA, &replaced));
+    assert!(
+        refused_for(&answer, "no connection a sign-in handed") && fd.is_none(),
+        "{answer}"
     );
     let (failed, why) = act(ROOT, "seats#left", json!({"uid": ADA}));
     assert!(!failed, "{why}");
-    assert_eq!(native.seats.arrivals_held(), 0, "it ends with her sign-in");
-    // A sign-in while they are failed is answered a secret again, for when they serve her.
+    let (answer, fd) = answered(&present(ADA, &latest));
+    assert!(
+        refused_for(&answer, "no connection a sign-in handed") && fd.is_none(),
+        "{answer}"
+    );
+    // A sign-in while they are failed is answered a connection again, for when they serve her.
     let early = early_sign_in();
     // Only root says who signed in: neither Ada herself nor the daemon's own account may.
     for by in [ADA, DAEMON] {
@@ -1563,39 +1566,21 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     );
     assert!(failed, "{why}");
     // A person who arrives has a workspace found for them, unless their session hands over the
-    // ones their desktop kept, and root is handed the link her shell is admitted by, with its
-    // answer, for the session it starts.
+    // ones their desktop kept, and root is handed the connection her session claims her link
+    // with, with its answer, for the session it starts.
     let shells = std::sync::Arc::new(Linked::default());
     shells.person(person);
     native.seats.serve(std::sync::Arc::clone(&shells) as _);
-    // The session her sign-in started redeems the answer's one-use token for her link, in her
-    // own account.
-    let redeem = |token: String| {
-        PEER.store(ADA, Ordering::SeqCst);
-        let stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        writeln!(
-            &stream,
-            "{}",
-            json!({"native": "shells#link", "token": token})
-        )
-        .unwrap();
-        let (line, fd) = runtime_portal::fd_transport::recv_with_fd(&stream).unwrap();
-        let answer: Value = serde_json::from_slice(&line).unwrap();
+    // The session her sign-in started claims her link with the connection the answer handed it,
+    // in her own account.
+    let claim = |shown: Option<std::os::fd::OwnedFd>| {
+        let (answer, fd) = answered(&present(ADA, &shown.expect("a sign-in hands a connection")));
         assert!(answer["error"].is_null(), "{answer}");
         fd.expect("the link is handed with its answer")
     };
-    let token_of = |text: &str| {
-        // `tilo_do` says `ok` above the action's own answer.
-        let text = text.strip_prefix("ok\n").unwrap_or(text);
-        let answer: Value = serde_json::from_str(text).unwrap();
-        answer["token"].as_str().expect("a token").to_owned()
-    };
     // The session that signed in before her services served her is linked as her now, and the
-    // daemon names her to it. Shown twice at once, the secret links one session; the other is
-    // refused, and so is any showing after.
+    // daemon names her to it. Shown twice at once, the connection links one session; the other
+    // is refused, and so is any showing after.
     let (first, second) = (present(ADA, &early), present(ADA, &early));
     let mut links = Vec::new();
     for waiting in [&first, &second] {
@@ -1605,7 +1590,7 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
             None => assert!(answer["error"].is_string(), "{answer}"),
         }
     }
-    assert_eq!(links.len(), 1, "one secret, one link");
+    assert_eq!(links.len(), 1, "one connection, one link");
     shells.reaches(links.pop().unwrap());
     assert_eq!(who(ADA)["person"], hex::encode(person), "{}", who(ADA));
     // Her session hands over the workspaces its desktop kept, as its sign-in said: none is
@@ -1619,22 +1604,22 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     assert!(again["error"].is_string() && fd.is_none(), "{again}");
     let mut importing = signing_in.clone();
     importing["importing"] = json!(true);
-    let (signed_in, _) = act_handed(ROOT, "seats#signed-in", importing);
+    let (signed_in, fd) = act_handed(ROOT, "seats#signed-in", importing);
     assert!(signed_in.contains(&hex::encode(person)), "{signed_in}");
+    shells.reaches(claim(fd));
     assert_eq!(
         shells.arrivals.load(Ordering::SeqCst),
         0,
         "the desktop's workspace is hers"
     );
-    shells.reaches(redeem(token_of(&signed_in)));
-    let (signed_in, _) = act_handed(ROOT, "seats#signed-in", signing_in);
+    let (signed_in, fd) = act_handed(ROOT, "seats#signed-in", signing_in);
     assert!(signed_in.contains(&hex::encode(person)), "{signed_in}");
+    shells.reaches(claim(fd));
     assert_eq!(
         shells.arrivals.load(Ordering::SeqCst),
         1,
         "she is found a workspace"
     );
-    shells.reaches(redeem(token_of(&signed_in)));
     // A link is only asked for by the seat it was admitted for: another account reaches none.
     let refused = ask(BOB, json!({"native": "shells#link"}));
     assert!(refused["error"].is_string(), "{refused}");
@@ -1985,15 +1970,17 @@ fn a_second_person_on_the_computer_acts_as_their_own_certified_key() {
         key
     };
 
-    // Ada signs in as the device's person, as before, and her session redeems the answer's token
-    // for her link: the path her account acts as her on.
-    let said = sign_in(&ada, ADA);
-    let token = serde_json::from_str::<Value>(said.strip_prefix("ok\n").unwrap_or(&said)).unwrap()
-        ["token"]
-        .as_str()
-        .expect("her sign-in answers her session a token")
-        .to_owned();
-    let linked = ask(ADA, json!({"native": "shells#link", "token": token}));
+    // Ada signs in as the device's person, as before, and her session claims her link with the
+    // connection the answer handed it: the path her account acts as her on.
+    PEER.store(ROOT, Ordering::SeqCst);
+    let (said, handed) = signed_in_handing(&socket, &json!({"person": person(&ada), "uid": ADA}));
+    assert_eq!(said["shell"], true, "{said}");
+    PEER.store(ADA, Ordering::SeqCst);
+    let (linked, _) = ask_handing(
+        &socket,
+        &json!({"native": "shells#link"}),
+        Some(&handed.expect("her sign-in hands her session a connection")),
+    );
     assert!(linked["error"].is_null(), "{linked}");
     assert_eq!(who(ADA)["person"], person(&ada));
     assert_eq!(status(ADA)["workspace"], "home");
@@ -2171,9 +2158,8 @@ fn a_daemon_in_this_process_stops_and_starts_again_on_its_device() {
 struct Linked {
     arrivals: std::sync::atomic::AtomicUsize,
     ends: std::sync::Mutex<Vec<std::os::unix::net::UnixStream>>,
-    /// The person the tokens are made for, once the test knows them.
+    /// The person the links are made for, once the test knows them.
     person: std::sync::Mutex<Option<[u8; 32]>>,
-    tokens: std::sync::Mutex<Vec<[u8; 32]>>,
     /// The hand-overs to the device's processes the shells' links were answered, as the
     /// daemon's own links keep them.
     links: tilo_app_host::shell::ShellLinks,
@@ -2211,18 +2197,7 @@ impl crate::seats::Shells for Linked {
             self.arrivals
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
-        let token = [7; 32];
-        self.tokens.lock().unwrap().push(token);
-        Ok(token)
-    }
-
-    fn token_holder(&self, token: &[u8; 32]) -> Option<[u8; 32]> {
-        self.tokens
-            .lock()
-            .unwrap()
-            .contains(token)
-            .then(|| *self.person.lock().unwrap())
-            .flatten()
+        Ok([7; 32])
     }
 
     fn redeem(&self, _secret: [u8; 32], _seat: u64) -> io::Result<std::os::unix::net::UnixStream> {
@@ -2266,6 +2241,312 @@ impl crate::seats::Shells for Linked {
             .envs(env)
             .spawn_locked()
     }
+}
+
+/// One request on the native endpoint at `socket`, `shown` riding it as its one descriptor when
+/// there is one, as a session's first `shells#link` carries the connection its sign-in handed it:
+/// the answer, and the descriptor it carried. Whose connection it is, the test's stand-in for the
+/// kernel says, set before.
+#[cfg(target_os = "linux")]
+fn ask_handing(
+    socket: &std::path::Path,
+    request: &serde_json::Value,
+    shown: Option<&std::os::fd::OwnedFd>,
+) -> (serde_json::Value, Option<std::os::fd::OwnedFd>) {
+    use io::{BufRead as _, Write as _};
+    let stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .unwrap();
+    let line = format!("{request}\n");
+    match shown {
+        Some(shown) => {
+            runtime_portal::fd_transport::send_with_fd(&stream, line.as_bytes(), shown).unwrap();
+        }
+        None => (&stream).write_all(line.as_bytes()).unwrap(),
+    }
+    let (mut answer, fd) = runtime_portal::fd_transport::recv_with_fd(&stream).unwrap();
+    if answer.last() != Some(&b'\n') {
+        io::BufReader::new(&stream)
+            .read_until(b'\n', &mut answer)
+            .unwrap();
+    }
+    (serde_json::from_slice(&answer).unwrap(), fd)
+}
+
+/// Root's `seats#signed-in` with `args` on the native endpoint at `socket`, as `pam_tilo` asks it:
+/// the action's own answer, and the connection it hands the session. That the connection is
+/// root's, the test's stand-in for the kernel says, set before.
+#[cfg(target_os = "linux")]
+fn signed_in_handing(
+    socket: &std::path::Path,
+    args: &serde_json::Value,
+) -> (serde_json::Value, Option<std::os::fd::OwnedFd>) {
+    let (answer, fd) = ask_handing(
+        socket,
+        &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "tilo_do", "arguments": {"path": "seats#signed-in", "args": args}}}),
+        None,
+    );
+    assert_ne!(answer["result"]["isError"], true, "{answer}");
+    // `tilo_do` says `ok` above the action's own answer.
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let said = serde_json::from_str(text.strip_prefix("ok\n").unwrap_or(text)).unwrap();
+    (said, fd)
+}
+
+/// A system daemon on a computer whose person was set up from Ada's account, the person's
+/// services serving her, and root about to say she signed in.
+#[cfg(target_os = "linux")]
+struct AdasComputer {
+    native: std::sync::Arc<super::Native>,
+    answers: crate::device::unclaimed::DeviceOnly,
+    shells: std::sync::Arc<Linked>,
+    socket: std::path::PathBuf,
+    person: [u8; 32],
+    dir: tempfile::TempDir,
+    _home: tilo_test_env::TestHome,
+}
+
+/// Ada's account on [`AdasComputer`].
+#[cfg(target_os = "linux")]
+const ADAS: u32 = 1000;
+
+#[cfg(target_os = "linux")]
+impl AdasComputer {
+    fn new() -> Self {
+        let home = tilo_test_env::TestHome::new().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let keys = tilo_device_identity::IdentityPaths::under(dir.path().join("identity"));
+        keys.ensure_directories().unwrap();
+        let (key, _) = tilo_device_identity::persist::load_or_create_device_key(&keys).unwrap();
+        let ada = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        let person = ada.verifying_key().to_bytes();
+        let device = key.verifying_key().to_bytes();
+        tilo_device_identity::persist::write_public_key(&keys.user_pubkey, &person).unwrap();
+        let mut cert = tilo_user_identity::DeviceCert {
+            user_public_key: person,
+            device_public_key: device,
+            device_label: "desk".into(),
+            capabilities: tilo_user_identity::DeviceCapabilities::member(),
+            issued_at_ns: 1_000,
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        tilo_user_identity::sign_device_cert(&mut cert, &ada).unwrap();
+        tilo_device_identity::persist::write_device_cert(
+            &keys.device_cert_for_user(&person),
+            &cert,
+        )
+        .unwrap();
+        let profile = home.root().to_owned();
+        let record = tilo_api::daemon::admission::person_record(&profile, ADAS);
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        std::fs::write(
+            &record,
+            serde_json::json!({"person": hex::encode(person), "device": true}).to_string(),
+        )
+        .unwrap();
+        let answers = crate::device::unclaimed::DeviceOnly::at(
+            key,
+            tilo_device_identity::login::Place::at(dir.path().join("login"), keys),
+            profile,
+            990,
+        );
+        let mut computer = Self {
+            native: std::sync::Arc::new(super::Native::new(
+                answers.clone(),
+                test_peer,
+                Box::leak(Box::new(tilo_api::daemon::admission::Admission::new(
+                    990, true,
+                ))),
+            )),
+            answers,
+            shells: std::sync::Arc::default(),
+            socket: std::path::PathBuf::new(),
+            person,
+            dir,
+            _home: home,
+        };
+        computer.restart();
+        // This computer was made Ada's by no account (a ticket, with nobody at it): root says
+        // her account is hers here.
+        PEER.store(0, std::sync::atomic::Ordering::SeqCst);
+        let (joined, _) = ask_handing(
+            &computer.socket,
+            &serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "tilo_do", "arguments": {"path": "seats#joined",
+                    "args": {"uid": ADAS}}}}),
+            None,
+        );
+        assert_ne!(joined["result"]["isError"], true, "{joined}");
+        computer
+    }
+
+    /// Start the daemon again over the same computer: a new one, which keeps nothing of the one
+    /// before but what the computer keeps.
+    fn restart(&mut self) {
+        let admission = Box::leak(Box::new(tilo_api::daemon::admission::Admission::new(
+            990, true,
+        )));
+        self.native = std::sync::Arc::new(super::Native::new(
+            self.answers.clone(),
+            test_peer,
+            admission,
+        ));
+        self.shells = std::sync::Arc::new(Linked::default());
+        self.shells.person(self.person);
+        self.native
+            .seats
+            .serve(std::sync::Arc::clone(&self.shells) as _);
+        self.socket = self
+            .dir
+            .path()
+            .join(format!("native-{}.sock", rand::random::<u32>()));
+        let listener = tilo_files::native::private::bind_socket(&self.socket).unwrap();
+        let native = std::sync::Arc::clone(&self.native);
+        std::thread::spawn(move || native.accept(&listener));
+    }
+
+    /// Root says Ada signed in: the action's answer, and the connection handed her session.
+    fn sign_in(&self) -> (serde_json::Value, Option<std::os::fd::OwnedFd>) {
+        use std::sync::atomic::Ordering;
+        PEER.store(0, Ordering::SeqCst);
+        PEER_PROCESS.store(0, Ordering::SeqCst);
+        signed_in_handing(&self.socket, &serde_json::json!({"uid": ADAS}))
+    }
+
+    /// `shells#link` from the account `uid`'s process `pid` (`0`: this test's own, standing in
+    /// for her session), `shown` riding it.
+    fn link(
+        &self,
+        uid: u32,
+        pid: u32,
+        shown: Option<&std::os::fd::OwnedFd>,
+    ) -> (serde_json::Value, Option<std::os::fd::OwnedFd>) {
+        use std::sync::atomic::Ordering;
+        PEER.store(uid, Ordering::SeqCst);
+        PEER_PROCESS.store(pid, Ordering::SeqCst);
+        let request = serde_json::json!({"native": "shells#link"});
+        let answered = ask_handing(&self.socket, &request, shown);
+        PEER_PROCESS.store(0, Ordering::SeqCst);
+        answered
+    }
+
+    /// Who Ada's session is to the daemon now.
+    fn who(&self) -> serde_json::Value {
+        use std::sync::atomic::Ordering;
+        PEER.store(ADAS, Ordering::SeqCst);
+        ask_handing(
+            &self.socket,
+            &serde_json::json!({"native": "account#who"}),
+            None,
+        )
+        .0
+    }
+}
+
+/// A process of Ada's account that starts before her session, or reads what it can of it, never
+/// takes her link: no secret it shows `shells#link` opens one, whether it read one in what the
+/// sign-in answered or made one up, and a connection of its own shown in place of her session's
+/// opens nothing. Her session, showing the connection its sign-in handed it, is linked as her.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_of_the_account_that_starts_first_takes_no_sign_ins_link() {
+    let computer = AdasComputer::new();
+    let (said, handed) = computer.sign_in();
+    assert_eq!(said["shell"], true, "{said}");
+    let other = std::process::id().wrapping_add(1);
+    // Every secret the answer names, and one made up, shown by another process of her account.
+    let text = said.to_string();
+    let mut secrets: Vec<String> = text
+        .split('"')
+        .filter(|part| part.len() == 64 && part.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .filter(|part| *part != hex::encode(computer.person))
+        .map(str::to_owned)
+        .collect();
+    secrets.push(hex::encode([5_u8; 32]));
+    for secret in secrets {
+        use std::sync::atomic::Ordering;
+        PEER.store(ADAS, Ordering::SeqCst);
+        PEER_PROCESS.store(other, Ordering::SeqCst);
+        let request = serde_json::json!({"native": "shells#link", "token": secret});
+        let (taken, link) = ask_handing(&computer.socket, &request, None);
+        PEER_PROCESS.store(0, Ordering::SeqCst);
+        assert!(
+            taken["error"].is_string() && link.is_none(),
+            "a secret opened her link: {taken}"
+        );
+    }
+    // A connection of its own, shown where her session shows the one it was handed.
+    let (own, _) = std::os::unix::net::UnixStream::pair().unwrap();
+    let (taken, link) = computer.link(ADAS, other, Some(&own.into()));
+    assert!(
+        taken["error"].is_string() && link.is_none(),
+        "another connection opened her link: {taken}"
+    );
+    // Her session is linked, as her.
+    let handed = handed.expect("the sign-in hands her session a connection");
+    let (linked, link) = computer.link(ADAS, 0, Some(&handed));
+    assert!(linked["error"].is_null(), "{linked}");
+    computer
+        .shells
+        .reaches(link.expect("her session is answered its link"));
+    assert_eq!(computer.who()["person"], hex::encode(computer.person));
+}
+
+/// The connection a sign-in handed Ada's session opens her link only from her own account: shown
+/// from another account's connection (the account the kernel names for it, here the test's stand
+/// in for the kernel), it is refused and stays hers.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sign_ins_connection_shown_from_another_account_is_refused() {
+    const BOBS: u32 = 1001;
+    let computer = AdasComputer::new();
+    let (_, handed) = computer.sign_in();
+    let handed = handed.expect("the sign-in hands her session a connection");
+    let (taken, link) = computer.link(BOBS, 0, Some(&handed));
+    assert!(
+        taken["error"]
+            .as_str()
+            .is_some_and(|why| why.contains("account that signed in")),
+        "another account opened her link: {taken}"
+    );
+    assert!(link.is_none(), "another account was handed her link");
+    let (linked, link) = computer.link(ADAS, 0, Some(&handed));
+    assert!(linked["error"].is_null(), "{linked}");
+    computer
+        .shells
+        .reaches(link.expect("her session is answered its link"));
+}
+
+/// The session a sign-in started, showing the connection it was handed, is linked as the person
+/// who signed in, once: the connection opens no second link. The daemon that starts again over
+/// the same computer links that same process again, asked with nothing.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_sign_ins_session_is_linked_as_its_person_and_again_after_a_restart() {
+    let mut computer = AdasComputer::new();
+    let (said, handed) = computer.sign_in();
+    assert_eq!(said["person"], hex::encode(computer.person), "{said}");
+    let handed = handed.expect("the sign-in hands her session a connection");
+    let (linked, link) = computer.link(ADAS, 0, Some(&handed));
+    assert!(linked["error"].is_null(), "{linked}");
+    computer
+        .shells
+        .reaches(link.expect("her session is answered its link"));
+    assert_eq!(computer.who()["person"], hex::encode(computer.person));
+    let (again, link) = computer.link(ADAS, 0, Some(&handed));
+    assert!(again["error"].is_string() && link.is_none(), "{again}");
+    computer.restart();
+    let (relinked, link) = computer.link(ADAS, 0, None);
+    assert!(relinked["error"].is_null(), "{relinked}");
+    computer
+        .shells
+        .reaches(link.expect("the same session is linked again"));
 }
 
 /// A daemon that runs as its person's own account starts their shell when that account asks, and
@@ -2646,10 +2927,6 @@ struct NestedShells(std::sync::Weak<Daemon>);
 impl crate::seats::Shells for NestedShells {
     fn token(&self, _: bool) -> io::Result<[u8; 32]> {
         Err(io::Error::other("a test starts no shell at a sign-in"))
-    }
-
-    fn token_holder(&self, token: &[u8; 32]) -> Option<[u8; 32]> {
-        self.0.upgrade()?.shell_token_holder(token)
     }
 
     fn redeem(&self, secret: [u8; 32], seat: u64) -> io::Result<std::os::unix::net::UnixStream> {
@@ -3570,6 +3847,7 @@ fn a_session_that_cannot_be_made_is_refused_within_seconds() {
 /// its native endpoint as one typed action, as `pam_tilo` says it; the account then founds its
 /// person through the same endpoint, and root's next sign-in answers a person. An action that
 /// needs a person before one exists is refused at once.
+#[cfg(target_os = "linux")]
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -3654,28 +3932,27 @@ fn an_unclaimed_system_daemon_answers_roots_sign_in_then_has_a_person() {
 
     // Root says the account signed in, as `pam_tilo` says it: one typed action over the native
     // endpoint, answered the same way by every caller. The account has no identity yet, so its
-    // session is answered the one-use secret of a founding link.
-    let (failed, said) = call(0, "seats#signed-in", json!({"uid": ADA}));
-    assert!(!failed, "{said}");
-    assert!(
-        said.contains("\"founding\":true"),
-        "a person is to be made: {said}"
-    );
-    assert!(
-        said.contains("\"shell\":true"),
+    // session is handed the connection it claims a founding link with.
+    FOUNDING_PEER.store(0, Ordering::SeqCst);
+    let (said, handed) = signed_in_handing(&native_socket, &json!({"uid": ADA}));
+    assert_eq!(said["founding"], true, "a person is to be made: {said}");
+    assert_eq!(
+        said["shell"], true,
         "the account's session is handed its link: {said}"
     );
-    let token = said
-        .split("\"token\":\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("the sign-in answers the founding link's secret")
-        .to_owned();
-    assert_eq!(token.len(), 64, "a one-use secret: {token}");
+    assert!(
+        said.get("token").is_none(),
+        "no secret leaves the daemon: {said}"
+    );
 
-    // The account's session redeems it: the daemon ties the secret to this process, and answers
+    // The account's session claims it: the daemon ties the link to this process, and answers
     // no link yet, as the person's services do not run.
-    let answer = ask(ADA, json!({"native": "shells#link", "token": token}));
+    FOUNDING_PEER.store(ADA, Ordering::SeqCst);
+    let (answer, _) = ask_handing(
+        &native_socket,
+        &json!({"native": "shells#link"}),
+        Some(&handed.expect("the sign-in hands its session a connection")),
+    );
     assert_eq!(answer["founding"], true, "{answer}");
     assert_eq!(answer["shell"], false, "{answer}");
 
@@ -3763,28 +4040,31 @@ fn an_unclaimed_system_daemon_answers_roots_sign_in_then_has_a_person() {
     );
 }
 
-/// The account's person's part names its shell secret; the seat that made the person links
-/// before its key is certified, and another account's seat or another start of a pid is refused.
+/// The connection a sign-in hands its session claims that account's own person's link, once and
+/// from that account alone, and the seat that made the person links again; another account's
+/// seat or another start of a pid is refused.
+#[cfg(target_os = "linux")]
 #[allow(
     clippy::too_many_lines,
     reason = "one sign-in's whole walk: what it is answered, the link it makes and the seat it becomes"
 )]
 #[test]
-fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
+fn a_sign_ins_connection_claims_its_own_persons_link_and_the_seat_that_made_them_links() {
     use serde_json::json;
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
     let founded = founded_daemon(false);
     let sign_in = || {
-        let said = founding_ask(
-            0,
+        FOUNDING_PEER.store(0, Ordering::SeqCst);
+        signed_in_handing(&founded.socket, &json!({"uid": founded.uid}))
+    };
+    let claim = |uid: u32, shown: &std::os::fd::OwnedFd| {
+        FOUNDING_PEER.store(uid, Ordering::SeqCst);
+        ask_handing(
             &founded.socket,
-            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "tilo_do", "arguments": {"path": "seats#signed-in", "args": {"uid": founded.uid}}}}),
-        );
-        said["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned()
+            &json!({"native": "shells#link"}),
+            Some(shown),
+        )
     };
     // A start that failed is replaced by the part that runs now.
     founded
@@ -3794,51 +4074,40 @@ fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
     let other = Arc::new(Linked::default());
     other.person([0x52; 32]);
     founded.native.seats.serve(Arc::clone(&other) as _);
-    // The account gets the daemon's own arriving secret for the link it starts, but never the
-    // other person's part's: that part's secret is its person's, and this account is not them.
-    let other_secret = hex::encode([7u8; 32]);
-    let answered = sign_in();
+    // The account is handed a connection for the link it starts, and never a secret: not the
+    // daemon's, nor the other person's part's.
+    let (answered, handed) = sign_in();
     assert!(
-        !answered.contains(&other_secret),
-        "another person's part names its secret to this account: {answered}"
+        answered.get("token").is_none() && !answered.to_string().contains(&hex::encode([7u8; 32])),
+        "a sign-in's answer names a secret: {answered}"
     );
-    let arriving = answered
-        .split("\"token\":\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("the daemon answers this account its own secret")
-        .to_owned();
-    // That secret is this account's alone: another account redeeming it is refused, so it can
-    // never make a link as another person.
-    let refused_elsewhere = founding_ask(
-        founded.uid + 1,
-        &founded.socket,
-        &json!({"native": "shells#link", "token": arriving}),
-    );
+    let handed = handed.expect("the sign-in hands its session a connection");
+    // That connection is this account's alone: another account showing it is refused, so it can
+    // never make a link as another person, and it stays this account's.
+    let (refused_elsewhere, fd) = claim(founded.uid + 1, &handed);
     assert!(
         refused_elsewhere["error"]
             .as_str()
-            .is_some_and(|why| why.contains("another account")),
-        "another account redeems this account's secret: {refused_elsewhere}"
+            .is_some_and(|why| why.contains("account that signed in"))
+            && fd.is_none(),
+        "another account claims this account's sign-in: {refused_elsewhere}"
     );
-    // Redeemed by its own account while another person's part serves, it waits for the services
+    // Claimed by its own account while another person's part serves, it waits for the services
     // that serve this account's own person, and links as that person, never as the part serving
     // then ([0x52; 32]).
-    let (socket, uid, redeeming) = (founded.socket.clone(), founded.uid, arriving.clone());
-    let redeeming = std::thread::spawn(move || {
-        founding_ask(
-            uid,
-            &socket,
-            &json!({"native": "shells#link", "token": redeeming}),
-        )
+    let (socket, uid) = (founded.socket.clone(), founded.uid);
+    let shown = handed.try_clone().unwrap();
+    let claiming = std::thread::spawn(move || {
+        FOUNDING_PEER.store(uid, Ordering::SeqCst);
+        ask_handing(&socket, &json!({"native": "shells#link"}), Some(&shown))
     });
     let serving = Arc::new(Linked::default());
     serving.person(founded.person);
     founded.native.seats.serve(Arc::clone(&serving) as _);
-    let linked = redeeming.join().expect("the redemption answers");
+    let (linked, link) = claiming.join().expect("the claim answers");
     assert!(
-        linked["error"].is_null(),
-        "the account's own secret links its seat: {linked}"
+        linked["error"].is_null() && link.is_some(),
+        "the account's own sign-in links its seat: {linked}"
     );
     let who = founding_ask(
         founded.uid,
@@ -3850,29 +4119,17 @@ fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
         Some(hex::encode(founded.person).as_str()),
         "the link is this account's own person: {who}"
     );
-    assert_ne!(
-        who["person"].as_str(),
-        Some(hex::encode([0x52; 32]).as_str()),
-        "the secret never links as the other person: {who}"
-    );
-    // It is spent as it links: redeeming it again makes no second seat.
-    let spent = founding_ask(
-        founded.uid,
-        &founded.socket,
-        &json!({"native": "shells#link", "token": arriving}),
-    );
+    // It is spent as it links: showing it again makes no second seat.
+    let (spent, fd) = claim(founded.uid, &handed);
     assert!(
         spent["error"]
             .as_str()
-            .is_some_and(|why| why.contains("taken already")),
-        "the secret is one-use: {spent}"
+            .is_some_and(|why| why.contains("no connection a sign-in handed"))
+            && fd.is_none(),
+        "a sign-in links once: {spent}"
     );
-    let token = sign_in()
-        .split("\"token\":\"")
-        .nth(1)
-        .and_then(|r| r.split('"').next())
-        .expect("her part names it")
-        .to_owned();
+    let (_, handed) = sign_in();
+    let handed = handed.expect("a sign-in hands its session a connection");
     let linked = founding_ask(
         founded.uid,
         &founded.socket,
@@ -3882,17 +4139,14 @@ fn the_accounts_person_answers_the_token_and_the_seat_that_made_them_links() {
         linked["error"].is_null(),
         "the seat that made the person: {linked}"
     );
-    // Another process of her account, with no seat record, is refused:
-    // a_founding_link_is_never_an_apps_or_another_programs, daemon_tests.rs:3554.
-    let refused = founding_ask(
-        1001,
-        &founded.socket,
-        &json!({"native": "shells#link", "token": token}),
-    );
+    // Another account's program, with no seat record, is refused, the sign-in's connection or
+    // not: a_founding_link_is_never_an_apps_or_another_programs.
+    let (refused, fd) = claim(1001, &handed);
     assert!(
         refused["error"]
             .as_str()
-            .is_some_and(|w| w.contains("does not act")),
+            .is_some_and(|w| w.contains("account that signed in"))
+            && fd.is_none(),
         "{refused}"
     );
     let (pid, person) = (std::process::id(), hex::encode(founded.person));
@@ -4000,8 +4254,9 @@ fn a_device_action_that_needs_the_person_is_answered_by_their_part() {
 }
 
 /// The session a sign-in answered a founding link is the one process the daemon tied the link to:
-/// an app the account runs, and any other program of theirs, is not that session. Neither redeems
-/// the secret, and neither makes a person.
+/// an app the account runs, and any other program of theirs, is not that session. Neither claims
+/// the sign-in's connection, and neither makes a person.
+#[cfg(target_os = "linux")]
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -4113,41 +4368,38 @@ fn a_founding_link_is_never_an_apps_or_another_programs() {
         (answer["result"]["isError"] == true, text)
     };
 
-    // Root says Ada signed in with no identity yet: her session is answered the founding secret.
-    let signed_in = ask(
-        ROOT,
-        SESSION,
-        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": "tilo_do", "arguments": {"path": "seats#signed-in",
-            "args": {"uid": ADA}}}}),
-    );
-    let text = signed_in["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
-    let token = text
-        .split("\"token\":\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("the sign-in answers the founding link's secret")
-        .to_owned();
+    // Root says Ada signed in with no identity yet: her session is handed the connection it
+    // claims its founding link with.
+    let from = |uid: u32, pid: u32| {
+        UID.store(uid, Ordering::SeqCst);
+        PID.store(pid, Ordering::SeqCst);
+    };
+    from(ROOT, SESSION);
+    let (_, handed) = signed_in_handing(&native_socket, &json!({"uid": ADA}));
+    let handed = handed.expect("the sign-in hands her session a connection");
 
-    // An app of the account's gets no founding link with the secret, and makes no person.
-    let theirs = ask(ADA, APP, json!({"native": "shells#link", "token": token}));
+    // An app of the account's showing it gets no founding link, and makes no person.
+    from(ADA, APP);
+    let (theirs, fd) = ask_handing(
+        &native_socket,
+        &json!({"native": "shells#link"}),
+        Some(&handed),
+    );
     assert!(
-        theirs["error"]
-            .as_str()
-            .is_some_and(|why| why.contains("an app is no session")),
-        "an app redeems no founding link: {theirs}"
+        theirs["error"].as_str().is_some_and(|why| {
+            why.contains("an app is no session") || why.contains("account that signed in")
+        }) && fd.is_none(),
+        "an app claims no founding link: {theirs}"
     );
     let (refused, why) = call(ADA, APP, "devices#found");
     assert!(refused, "an app made a person: {why}");
 
-    // The session redeems the secret the app could not spend, from the process the sign-in
-    // named.
-    let linked = ask(
-        ADA,
-        SESSION,
-        json!({"native": "shells#link", "token": token}),
+    // The session claims the link the app could not, with the connection its sign-in handed it.
+    from(ADA, SESSION);
+    let (linked, _) = ask_handing(
+        &native_socket,
+        &json!({"native": "shells#link"}),
+        Some(&handed),
     );
     assert_eq!(linked["founding"], true, "{linked}");
 
@@ -4164,6 +4416,7 @@ fn a_founding_link_is_never_an_apps_or_another_programs() {
 /// A system daemon whose account set the person up: a session signed in, redeemed its founding
 /// link, founded the person and certified the key this computer made its account, all before the
 /// person's services started. The link it asks for is the one that waits for them.
+#[cfg(target_os = "linux")]
 struct Founded {
     native: std::sync::Arc<super::Native>,
     answers: crate::device::unclaimed::DeviceOnly,
@@ -4176,6 +4429,7 @@ struct Founded {
 
 /// One request on the native endpoint, from the account `uid`, as the daemon answers it: no
 /// descriptor rides with it.
+#[cfg(target_os = "linux")]
 #[track_caller]
 fn founding_ask(
     uid: u32,
@@ -4200,6 +4454,7 @@ fn founding_ask(
 
 /// What a test asks the device's own actions as one typed call, waiting on it within the time its
 /// connection reads: a founding call is answered once the person's services run.
+#[cfg(target_os = "linux")]
 fn founding_call(uid: u32, socket: &std::path::Path, path: &str) -> serde_json::Value {
     founding_ask(
         uid,
@@ -4210,6 +4465,7 @@ fn founding_call(uid: u32, socket: &std::path::Path, path: &str) -> serde_json::
     )
 }
 
+#[cfg(target_os = "linux")]
 fn founded_daemon(certified: bool) -> Founded {
     use serde_json::json;
     const DAEMON: u32 = 990;
@@ -4245,28 +4501,15 @@ fn founded_daemon(certified: bool) -> Founded {
         std::thread::spawn(move || native.accept(&listener));
     }
     let socket = sockets.join(tilo_machine::DAEMON_NATIVE);
-    // Root says Ada's account signed in with no identity: her session is answered the founding
-    // link's one-use secret, which it redeems for its link.
-    let signed = founding_ask(
-        0,
+    // Root says Ada's account signed in with no identity: her session is handed the connection it
+    // claims its founding link with.
+    FOUNDING_PEER.store(0, std::sync::atomic::Ordering::SeqCst);
+    let (_, handed) = signed_in_handing(&socket, &json!({"uid": ADA}));
+    FOUNDING_PEER.store(ADA, std::sync::atomic::Ordering::SeqCst);
+    let (linked, _) = ask_handing(
         &socket,
-        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "tilo_do", "arguments": {"path": "seats#signed-in",
-                "args": {"uid": ADA}}}}),
-    );
-    let said = signed["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
-    let token = said
-        .split("\"token\":\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("the sign-in answers the founding link's secret")
-        .to_owned();
-    let linked = founding_ask(
-        ADA,
-        &socket,
-        &json!({"native": "shells#link", "token": token}),
+        &json!({"native": "shells#link"}),
+        Some(&handed.expect("the sign-in hands her session a connection")),
     );
     assert_eq!(linked["founding"], true, "{linked}");
     // The session founds its person, and certifies the key this computer made its account.
@@ -4302,6 +4545,7 @@ fn founded_daemon(certified: bool) -> Founded {
 /// connection is, never behind the person's part. A session asking who the account is to this
 /// computer has its answer in a moment, rather than reading the end of a fixed wait as "this
 /// account's identity was not made on this computer".
+#[cfg(target_os = "linux")]
 #[test]
 fn who_answers_while_the_persons_part_has_not_started() {
     use serde_json::json;
@@ -4327,6 +4571,7 @@ fn who_answers_while_the_persons_part_has_not_started() {
 /// look at the socket a moment after it opens: one whose request arrives in two parts, the second
 /// later than a look would wait, is still a follow, and is answered rather than refused as a
 /// connection the person's part has not taken.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_follow_that_arrives_in_two_parts_is_still_recognised() {
     use io::{BufRead as _, Write as _};
@@ -4380,6 +4625,7 @@ fn a_follow_that_arrives_in_two_parts_is_still_recognised() {
 /// the person's part: the connection's first message is read, and the split, later than a look at
 /// the socket would wait, changes nothing. What the person's part answers is not the device's, so
 /// an ask that reached it is answered as taken, never with what the device says.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_founding_links_ask_that_arrives_in_two_parts_reaches_the_device() {
     use io::{BufRead as _, Write as _};
@@ -4497,6 +4743,7 @@ fn program_ask(
 /// certifies — a computer that joined with a ticket keeps none — so the device's own program
 /// asking the device about itself there is refused for a key it never needed. The device
 /// answers what it is itself, whichever seat asks.
+#[cfg(target_os = "linux")]
 #[test]
 #[expect(
     clippy::too_many_lines,
@@ -4541,28 +4788,15 @@ fn a_programs_ask_what_the_device_is_reaches_the_device_not_an_agents_key() {
         std::thread::spawn(move || native.accept(&listener));
     }
     let socket = sockets.join(tilo_machine::DAEMON_NATIVE);
-    // Root says Ada's account signed in with no identity: her session is answered the founding
-    // link's secret, redeems it, and makes her.
-    let signed = program_ask(
-        0,
+    // Root says Ada's account signed in with no identity: her session is handed the connection
+    // it claims the founding link with, claims it, and makes her.
+    PROGRAM_UID.store(0, Ordering::SeqCst);
+    let (_, handed) = signed_in_handing(&socket, &json!({"uid": ADA}));
+    PROGRAM_UID.store(ADA, Ordering::SeqCst);
+    let (linked, _) = ask_handing(
         &socket,
-        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "tilo_do", "arguments": {"path": "seats#signed-in",
-                "args": {"uid": ADA}}}}),
-    );
-    let said = signed["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
-    let token = said
-        .split("\"token\":\"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("the sign-in answers the founding link's secret")
-        .to_owned();
-    let linked = program_ask(
-        ADA,
-        &socket,
-        &json!({"native": "shells#link", "token": token}),
+        &json!({"native": "shells#link"}),
+        Some(&handed.expect("the sign-in hands her session a connection")),
     );
     assert_eq!(linked["founding"], true, "{linked}");
     let made = program_ask(
@@ -4666,6 +4900,7 @@ fn a_programs_ask_what_the_device_is_reaches_the_device_not_an_agents_key() {
 /// A link is asked while the person's services start, as a sign-in as the computer boots asks
 /// one: the daemon holds that one request, without refusing it or holding anything else, and
 /// answers it once they run, in the person's seat.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_shell_link_asked_while_the_persons_services_start_is_answered_once_they_run() {
     use io::Write as _;
@@ -4713,6 +4948,7 @@ fn a_shell_link_asked_while_the_persons_services_start_is_answered_once_they_run
 
 /// The person's services that do not start answer the link that waited for them with their own
 /// failure, so the screen that says Tilo did not start says what kept it from starting.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_shell_link_whose_persons_services_did_not_start_answers_why() {
     use io::Write as _;
@@ -5188,6 +5424,7 @@ fn the_shell_keeps_the_daemons_driver_but_not_the_cache_it_names() {
 /// A person who signs in again on a computer they founded is answered by root's own `tilo do`,
 /// which asks the seats on the device's own endpoint in no workspace: root is no person here and
 /// has no workspace of theirs to list.
+#[cfg(target_os = "linux")]
 #[test]
 fn roots_command_answers_the_sign_in_a_person_makes_again() {
     use std::sync::atomic::Ordering;

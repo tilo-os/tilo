@@ -48,39 +48,40 @@ pub fn inherited_link(
     Ok(ShellClient::open(link, tilo_action_calls::serve))
 }
 
-/// What asking the daemon for a link with a one-use secret answered: the shell's link, or that
-/// the secret admits a founding link, which is no shell's.
+/// What the daemon answered a session's ask for its link: the shell's link, or the sign-in's
+/// founding link, which is no shell's.
 pub enum ShellLinkAnswer {
-    /// The descriptor of the link the secret admits.
+    /// The descriptor of the shell's link.
     Shell(std::os::fd::OwnedFd),
-    /// The secret is the sign-in's founding one: this process may make or join this computer's
+    /// The link is the sign-in's founding one: this process may make or join this computer's
     /// person, and asks again for a person's link once it has.
     Founding,
 }
 
-/// Ask the daemon at `socket` for a link, handing `token` when the daemon started this session
-/// with one: the same typed request a desktop makes when its link ended, made once to get the
-/// first.
+/// Ask the daemon at `socket` for this process's link: with `shown`, the connection its sign-in
+/// handed this session, the first time, and with nothing again once the link ended, for the seat
+/// the first was made for. Either is the kernel's word for this process: no secret is asked with.
 ///
 /// # Errors
-/// The daemon did not answer, refused the token, or answered no link.
-pub fn link_with(socket: &std::path::Path, token: Option<&str>) -> Result<ShellLinkAnswer, String> {
+/// The daemon did not answer, or answered no link.
+pub fn link_with(
+    socket: &std::path::Path,
+    shown: Option<std::os::fd::OwnedFd>,
+) -> Result<ShellLinkAnswer, String> {
     use std::io::Write as _;
-    let mut stream = tilo_socket::connect(socket)
-        .map_err(|error| format!("this device's daemon at {}: {error}", socket.display()))?;
+    let unreached =
+        |error: std::io::Error| format!("this device's daemon at {}: {error}", socket.display());
+    let mut stream = tilo_socket::connect(socket).map_err(unreached)?;
     // No read bound: the daemon answers a link once the person's services run, which a start
     // may take a while to reach, and the wait is the daemon's to give.
-    let request = match token {
-        Some(token) => serde_json::json!({"native": "shells#link", "token": token}),
-        None => serde_json::json!({"native": "shells#link"}),
+    let request = b"{\"native\":\"shells#link\"}\n";
+    match shown {
+        Some(shown) => runtime_portal::fd_transport::send_with_fd(&stream, request, &shown),
+        None => stream.write_all(request),
     }
-    .to_string()
-        + "\n";
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|error| format!("this device's daemon at {}: {error}", socket.display()))?;
-    let (bytes, descriptors) = runtime_portal::fd_transport::recv_with_fds(&stream)
-        .map_err(|error| format!("this device's daemon at {}: {error}", socket.display()))?;
+    .map_err(unreached)?;
+    let (bytes, descriptors) =
+        runtime_portal::fd_transport::recv_with_fds(&stream).map_err(unreached)?;
     let answer: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| format!("this device's daemon answered unreadably: {error}"))?;
     if let Some(why) = answer.get("error").and_then(serde_json::Value::as_str) {
@@ -94,24 +95,6 @@ pub fn link_with(socket: &std::path::Path, token: Option<&str>) -> Result<ShellL
             Ok(ShellLinkAnswer::Founding)
         }
         None => Err(format!("this device's daemon answered no link: {answer}")),
-    }
-}
-
-/// [`link_with`] with the one-use secret the daemon gave this session, answering the descriptor
-/// of the shell's link.
-///
-/// # Errors
-/// The daemon did not answer, refused the token, or answered no link — a founding link, which
-/// is no shell's, among them.
-pub fn link_from_token(
-    socket: &std::path::Path,
-    token: &str,
-) -> Result<std::os::fd::OwnedFd, String> {
-    match link_with(socket, Some(token))? {
-        ShellLinkAnswer::Shell(link) => Ok(link),
-        ShellLinkAnswer::Founding => Err(
-            "this device's daemon answered the sign-in's founding link, not a shell's".to_owned(),
-        ),
     }
 }
 

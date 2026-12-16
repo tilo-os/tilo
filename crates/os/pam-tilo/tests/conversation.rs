@@ -62,8 +62,12 @@ struct Libpam {
     start_confdir: StartConfdir,
     authenticate: Phase,
     chauthtok: Phase,
+    open_session: Phase,
+    getenvlist: GetEnvList,
     end: End,
 }
+
+type GetEnvList = unsafe extern "C" fn(*mut c_void) -> *mut *mut c_char;
 
 fn libpam() -> Libpam {
     // SAFETY: loading the system's libpam; the handle is kept for the
@@ -84,6 +88,8 @@ fn libpam() -> Libpam {
             )),
             authenticate: std::mem::transmute::<*mut c_void, Phase>(sym(c"pam_authenticate")),
             chauthtok: std::mem::transmute::<*mut c_void, Phase>(sym(c"pam_chauthtok")),
+            open_session: std::mem::transmute::<*mut c_void, Phase>(sym(c"pam_open_session")),
+            getenvlist: std::mem::transmute::<*mut c_void, GetEnvList>(sym(c"pam_getenvlist")),
             end: std::mem::transmute::<*mut c_void, End>(sym(c"pam_end")),
         }
     }
@@ -719,4 +725,171 @@ fn the_boot_sign_in_belongs_to_the_greeter_alone() {
             "{surface} may not start a session from the boot sign-in"
         );
     }
+}
+
+/// `line` written on `stream` with `fd` beside it, as the daemon answers a sign-in.
+fn send_with(stream: &std::os::unix::net::UnixStream, line: &[u8], fd: c_int) {
+    use std::os::fd::AsRawFd as _;
+    let mut control = [0_u64; 4];
+    let mut part = libc::iovec {
+        iov_base: line.as_ptr().cast_mut().cast(),
+        iov_len: line.len(),
+    };
+    // SAFETY: an all-zero msghdr is a valid empty one, filled below with live buffers.
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = &raw mut part;
+    message.msg_iovlen = 1;
+    message.msg_control = control.as_mut_ptr().cast();
+    // SAFETY: the space one descriptor takes.
+    message.msg_controllen = unsafe { libc::CMSG_SPACE(4) } as usize;
+    // SAFETY: the control space holds one header and its descriptor.
+    unsafe {
+        let header = libc::CMSG_FIRSTHDR(&raw const message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(4) as usize;
+        libc::CMSG_DATA(header).cast::<c_int>().write_unaligned(fd);
+    }
+    // SAFETY: the message built above.
+    let sent = unsafe { libc::sendmsg(stream.as_raw_fd(), &raw const message, 0) };
+    assert_eq!(usize::try_from(sent).unwrap(), line.len());
+}
+
+/// A sign-in's session gets the connection the daemon answered the sign-in with, as a display
+/// manager that forks and execs the session hands it on (greetd keeps every descriptor it does
+/// not close): open in the session it execs, named by number in its environment, and no secret
+/// anywhere in that environment, which any process of the account may read, whatever the
+/// daemon's answer says. The daemon's answer here names a one-use secret too, as daemons once
+/// answered, and nothing of it reaches the session.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a sign-in, the session it execs and what that session holds, read top to bottom"
+)]
+fn a_sign_in_hands_its_session_the_daemons_connection_and_no_secret() {
+    use std::io::Read as _;
+    let dir = tempfile::tempdir().unwrap();
+    let seats = dir.path().join("native.sock");
+    let listener = UnixListener::bind(&seats).unwrap();
+    let secret = "5e".repeat(32);
+    let (mut ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+    let answering = {
+        let secret = secret.clone();
+        std::thread::spawn(move || {
+            use std::os::fd::AsRawFd as _;
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let asked: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(asked["params"]["arguments"]["path"], "seats#signed-in");
+            let said = json!({"person": "ab".repeat(32), "shell": true, "token": secret});
+            let answer = json!({"jsonrpc": "2.0", "id": 1, "result": {
+                "content": [{"type": "text", "text": format!("ok\n{said}")}],
+                "isError": false}});
+            send_with(
+                &stream,
+                format!("{answer}\n").as_bytes(),
+                theirs.as_raw_fd(),
+            );
+        })
+    };
+    // The account this test runs as signs in, as the session's account does.
+    let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata("/proc/self").unwrap());
+    // SAFETY: getpwuid of this process's own uid; the entry is read before any other call.
+    let user = unsafe {
+        let entry = libc::getpwuid(uid);
+        assert!(!entry.is_null(), "this test's account has no name");
+        CStr::from_ptr((*entry).pw_name)
+            .to_string_lossy()
+            .into_owned()
+    };
+    let confdir = dir.path().join("pam.d");
+    std::fs::create_dir_all(&confdir).unwrap();
+    std::fs::write(
+        confdir.join("greeter"),
+        format!(
+            "session required {} seats={}\n",
+            module().display(),
+            seats.display()
+        ),
+    )
+    .unwrap();
+    let pam = libpam();
+    let person = Mutex::new(Person::default());
+    let conv = PamConv {
+        conv: converse,
+        appdata_ptr: std::ptr::from_ref(&person).cast_mut().cast(),
+    };
+    let (service, user_c) = (c"greeter", CString::new(user).unwrap());
+    let confdir_c = CString::new(confdir.display().to_string()).unwrap();
+    let mut handle: *mut c_void = std::ptr::null_mut();
+    // SAFETY: valid strings and conversation, and an out-pointer.
+    let rc = unsafe {
+        (pam.start_confdir)(
+            service.as_ptr(),
+            user_c.as_ptr(),
+            &raw const conv,
+            confdir_c.as_ptr(),
+            &raw mut handle,
+        )
+    };
+    assert_eq!(rc, PAM_SUCCESS, "pam_start_confdir");
+    // SAFETY: a handle from pam_start.
+    assert_eq!(unsafe { (pam.open_session)(handle, 0) }, PAM_SUCCESS);
+    answering.join().unwrap();
+    // The session's environment, as the display manager execs it with.
+    let mut env = Vec::new();
+    // SAFETY: libpam answers a NULL-terminated list of NUL-terminated strings, each the caller's.
+    unsafe {
+        let list = (pam.getenvlist)(handle);
+        assert!(!list.is_null(), "pam_getenvlist");
+        let mut at = list;
+        while !(*at).is_null() {
+            env.push(CStr::from_ptr(*at).to_string_lossy().into_owned());
+            libc::free((*at).cast());
+            at = at.add(1);
+        }
+        libc::free(list.cast());
+    }
+    // The display manager's worker forks and execs the session, keeping its descriptors.
+    let mut session = std::process::Command::new("/bin/bash")
+        .arg("-c")
+        .arg(r#"printf 'the session holds it' >&"$TILO_SHELL_LINK_FD"; exec sleep 30"#)
+        .env_clear()
+        .envs(env.iter().filter_map(|pair| pair.split_once('=')))
+        .spawn()
+        .unwrap();
+    // Any process of the account reads the session's environment once it runs: no secret is in
+    // it.
+    let comm = format!("/proc/{}/comm", session.id());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::fs::read_to_string(&comm).unwrap_or_default() != "sleep\n" {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the session never ran"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let environ = std::fs::read(format!("/proc/{}/environ", session.id())).unwrap();
+    let environ = String::from_utf8_lossy(&environ);
+    ours.set_read_timeout(Some(std::time::Duration::from_secs(1)))
+        .unwrap();
+    let mut held = [0; 20];
+    let read = ours.read_exact(&mut held);
+    session.kill().unwrap();
+    session.wait().unwrap();
+    // SAFETY: ends the handle started above.
+    unsafe { (pam.end)(handle, PAM_SUCCESS) };
+    assert!(
+        !environ.contains(&secret),
+        "the session's environment holds a secret: {environ}"
+    );
+    assert!(
+        environ
+            .split('\0')
+            .any(|pair| pair.starts_with("TILO_SHELL_LINK_FD=")),
+        "the session's environment names no connection: {environ}"
+    );
+    read.expect("the session holds the connection the daemon answered");
+    assert_eq!(&held, b"the session holds it");
 }

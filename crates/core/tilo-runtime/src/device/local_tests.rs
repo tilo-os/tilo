@@ -42,7 +42,7 @@ pub(crate) fn native_endpoint(daemon: &Arc<Daemon>, root: &Path) -> PathBuf {
         tilo_api::daemon::admission::Admission::new(OWN, false),
     ));
     let socket = root.join("native.sock");
-    crate::daemon::serve_for_test(
+    let seats = crate::daemon::serve_for_test(
         daemon,
         DeviceOnly::new(key, place),
         test_peer,
@@ -50,8 +50,12 @@ pub(crate) fn native_endpoint(daemon: &Arc<Daemon>, root: &Path) -> PathBuf {
         &socket,
     )
     .unwrap();
+    *SEATS.lock().unwrap() = Some(seats);
     socket
 }
+
+/// The seats of the endpoint [`native_endpoint`] serves last.
+static SEATS: std::sync::Mutex<Option<Arc<crate::seats::Seats>>> = std::sync::Mutex::new(None);
 
 /// A client of the daemon's frames on a connection of its own, as `uid`.
 pub(crate) fn line_client(socket: &Path, uid: u32) -> Arc<tilo_action_line::LineClient> {
@@ -64,25 +68,18 @@ pub(crate) fn line_client(socket: &Path, uid: u32) -> Arc<tilo_action_line::Line
     client
 }
 
-/// A client of the daemon's frames from process `pid`, once it redeemed its shell's link as
-/// the person's session does: their own connection, where every other process is a program.
+/// A client of the daemon's frames from process `pid`, once it was linked as the person's
+/// session is: their own connection, where every other process is a program.
 fn session_client(daemon: &Daemon, socket: &Path, pid: u32) -> Arc<tilo_action_line::LineClient> {
-    use std::io::Write as _;
     PEER.store(OWN, Ordering::SeqCst);
     PEER_PID.store(pid, Ordering::SeqCst);
     let person = daemon.serving().device_cert().user_public_key;
-    let token = daemon
-        .shell_token_for(person, crate::seats::seat_id(OWN, pid))
-        .unwrap();
-    let link = UnixStream::connect(socket).unwrap();
-    writeln!(
-        &link,
-        "{}",
-        serde_json::json!({"native": "shells#link", "token": hex::encode(token)})
-    )
-    .unwrap();
-    let (answer, _shell) = runtime_portal::fd_transport::recv_with_fd(&link).unwrap();
-    assert!(serde_json::from_slice::<Value>(&answer).unwrap()["error"].is_null());
+    SEATS
+        .lock()
+        .unwrap()
+        .as_ref()
+        .expect("the native endpoint is served")
+        .linked_for_test((OWN, pid), person);
     let stream = UnixStream::connect(socket).unwrap();
     let client = Arc::new(tilo_action_line::LineClient::of_stream(stream).unwrap());
     let _ = listed_to(&client);

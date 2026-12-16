@@ -2496,7 +2496,7 @@ impl Device {
             .env(tilo_endpoint_reachability::NETWORKS_ENV, "127.0.0.1")
             // This device's daemon is the person's own service, over their own profile.
             .env_remove("TILO_RUNTIME_PROFILE")
-            .env_remove(runtime_collab::wire::shell::SHELL_TOKEN_ENV)
+            .env_remove(runtime_collab::wire::shell::SHELL_LINK_FD_ENV)
             .env_remove("TILO_TEST_CONTROL")
             .env_remove("TILO_ADMIN_CONTROL")
             .env_remove(INVITATION_ENV)

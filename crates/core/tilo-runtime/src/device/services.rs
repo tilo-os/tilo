@@ -296,6 +296,12 @@ impl Daemon {
         hex::encode(self.cert.user_public_key)
     }
 
+    /// The person's root public key, as which this device acts.
+    #[cfg(all(unix, feature = "test-support"))]
+    pub(crate) const fn user_public_key(&self) -> [u8; 32] {
+        self.cert.user_public_key
+    }
+
     /// Serve Tilo's API to the person's own programs on this computer (the `tilo` command, the
     /// SDKs, scripts): each connection one of them makes at the API socket in their login's
     /// private directory is taken by their shell, which this daemon started, and handed over on
@@ -1608,8 +1614,8 @@ impl Daemon {
             .show(workspace, (app, &title, ""))
     }
 
-    /// The one-use secret a shell redeems for its link: what this daemon gives the shell it starts
-    /// and what root's sign-in answers, and what the shell asks `shells#link` with.
+    /// The one-use secret a link for this device's person's shell is opened with on the daemon's
+    /// dispatch: never handed to a shell, which is handed the link itself.
     pub fn shell_token(&self) -> [u8; 32] {
         self.shell_links.make(tilo_app_host::shell::ShellCaller {
             person: self.workspaces.device_cert().user_public_key,
@@ -1643,11 +1649,6 @@ impl Daemon {
                 Err(error)
             }
         }
-    }
-
-    /// Who the one-use secret `token` was made for, without taking it.
-    pub(crate) fn shell_token_holder(&self, token: &[u8; 32]) -> Option<[u8; 32]> {
-        self.shell_links.peek(token).map(|caller| caller.person)
     }
 
     /// Redeem `secret`, a one-use token this daemon made, as the link of `seat`: the secret
@@ -11216,8 +11217,11 @@ impl crate::other_devices::Whereabouts for Known {
         })
     }
 }
-
+// A sign-in is root's alone, sent by `pam_tilo` on Linux, and errs on every other platform. The
+// two attributes stay apart: clippy reads `cfg(all(test, ..))` as production code.
+// A sign-in is root's alone, sent by `pam_tilo` on Linux, and errs on every other platform.
 #[cfg(test)]
+#[cfg(target_os = "linux")]
 #[path = "second_person_tests.rs"]
 mod second_person_tests;
 

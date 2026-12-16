@@ -2,14 +2,15 @@
 //! account signed in as which person (the actions `seats#signed-in` and `seats#left`, root's
 //! alone to call), and who a connection is (`{"native": "account#who"}`).
 //!
-//! A person's shell reaches the daemon only by a link the daemon made for it
-//! ([`crate::device::services::Daemon::shell_token`], redeemed with `{"native": "shells#link"}`).
-//! Under the system unit root starts each session, so `seats#signed-in` answers the one-use secret
-//! beside its reply, and root hands it to the session it starts. A daemon that runs as the
-//! person's own account starts the shell itself when that account asks
-//! (`{"native": "shells#start"}`), and answers when it ended (`{"native": "shells#wait"}`): the
-//! secret passes from the daemon to the shell and to no other process. A link that ended is asked
-//! for again for the same seat, whose account and process the kernel names and whose link this
+//! A person's shell reaches the daemon only by a link the daemon made for it, and no secret of it
+//! ever leaves the daemon. Under the system unit root starts each session, so `seats#signed-in`
+//! answers a connection beside its reply, which root hands the session it starts as an inherited
+//! descriptor: the session's process sends it back with its first `{"native": "shells#link"}`, on
+//! a connection whose account and process the kernel names ([`Seats::claimed`]), and is answered
+//! its link. A daemon that runs as the person's own account starts the shell itself when that
+//! account asks (`{"native": "shells#start"}`), handing it its link, and answers when it ended
+//! (`{"native": "shells#wait"}`). A link that ended is asked for again for the same seat
+//! (`{"native": "shells#link"}`), whose account and process the kernel names and whose link this
 //! daemon admitted before, so a restart leaves no dead desktop; a seat has one link at a time.
 //!
 //! The account a connection comes from is the kernel's word for its peer ([`peer_of`]), and
@@ -375,15 +376,12 @@ pub(crate) struct Seat {
 /// What the daemon does for the person its seats admit, once their services run.
 pub(crate) trait Shells: Send + Sync {
     /// The person signed in on a seat, their session handing over the workspaces their desktop
-    /// kept when `importing`: make the one-use secret their shell redeems for its link
-    /// (`shells#link`).
+    /// kept when `importing`: make the one-use secret the daemon redeems for their shell's link
+    /// ([`Self::redeem`]) once their session claimed it.
     ///
     /// # Errors
     /// No secret could be made.
     fn token(&self, importing: bool) -> io::Result<[u8; 32]>;
-
-    /// Who the one-use secret `token` was made for, without taking it.
-    fn token_holder(&self, token: &[u8; 32]) -> Option<[u8; 32]>;
 
     /// The connection `secret`, a secret the daemon made, admits on the broker's socket as the
     /// link of the seat `seat`.
@@ -465,15 +463,13 @@ enum Services {
     Failed(String),
 }
 
-/// The sign-ins' secrets for links made once the person's services serve them, by secret.
-type Arriving = HashMap<[u8; 32], Arrival>;
-
-/// A sign-in answered before the person's services served them: the account that signed in, the
-/// person it signed in as, and whether its session hands over the workspaces its desktop kept.
+/// A sign-in whose session has not claimed its link yet: the account that signed in, the person
+/// it signed in as (none for an account that makes or joins one with this link), and whether its
+/// session hands over the workspaces its desktop kept.
 #[derive(Clone, Copy)]
 struct Arrival {
     uid: u32,
-    person: [u8; 32],
+    person: Option<[u8; 32]>,
     importing: bool,
 }
 
@@ -502,16 +498,12 @@ pub(crate) struct Seats {
     /// The key each account signed in as another person than the device's acts as, by uid,
     /// until it left.
     keys: Arc<Mutex<HashMap<u32, SigningKey>>>,
-    /// The one-use secrets a founding sign-in answers, each for the account that may redeem it,
-    /// until a process redeems it as its link.
-    founding: Arc<Mutex<HashMap<[u8; 32], u32>>>,
-    /// The one-use secrets a sign-in answers while the person's services are not serving them
-    /// yet, each for the account and the person it signed in as: redeemed for the person's link
-    /// once their services serve them.
-    arriving: Arc<Mutex<Arriving>>,
     /// The seats whose links were admitted, by account and pid, each with the process it was
     /// admitted for pinned, for as long as this daemon runs ([`Seats::link_of`]).
     links: Arc<Mutex<Links>>,
+    /// The sign-ins whose session has not claimed its link yet, by the kernel's number for the
+    /// connection each handed it ([`Seats::hold_for_session`]).
+    signing_in: Arc<Mutex<HashMap<u64, Arrival>>>,
 }
 
 impl Seats {
@@ -527,9 +519,8 @@ impl Seats {
             shells: Arc::new(tokio::sync::watch::channel(Services::Starting).0),
             started: Arc::default(),
             keys: Arc::default(),
-            founding: Arc::default(),
-            arriving: Arc::default(),
             links: Arc::default(),
+            signing_in: Arc::default(),
         }
     }
 
@@ -680,65 +671,6 @@ impl Seats {
         }
     }
 
-    /// A one-use secret the sign-in of the account `uid` answers for its session's founding
-    /// link: the process that redeems it may make a person or join one, and reaches nothing else
-    /// of a person's until it does.
-    pub(crate) fn founding_token(&self, uid: u32) -> [u8; 32] {
-        let token: [u8; 32] = rand::random();
-        self.founding.lock_recover().insert(token, uid);
-        token
-    }
-
-    /// The account `token`, a founding one-use secret, was made for, without taking it.
-    fn founding_holder(&self, token: &[u8; 32]) -> Option<u32> {
-        self.founding.lock_recover().get(token).copied()
-    }
-
-    /// The account `token`, a founding one-use secret, was made for, once: the secret admits one
-    /// founding link and no other.
-    fn redeem_founding(&self, token: &[u8; 32]) -> Option<u32> {
-        self.founding.lock_recover().remove(token)
-    }
-
-    /// A one-use secret the sign-in of the account `uid` as `person` answers while the person's
-    /// services do not serve them yet: the session redeems it as soon as it starts, and is linked
-    /// once they serve the person, however long their start takes.
-    /// The account's sign-in before replaces any it was answered before: one stands per account.
-    fn arriving_token(&self, arrival: Arrival) -> [u8; 32] {
-        let token: [u8; 32] = rand::random();
-        let mut arriving = self.arriving.lock_recover();
-        arriving.retain(|_, held| held.uid != arrival.uid);
-        arriving.insert(token, arrival);
-        token
-    }
-
-    /// How many sign-ins' secrets wait for their session now.
-    #[cfg(test)]
-    pub(crate) fn arrivals_held(&self) -> usize {
-        self.arriving.lock_recover().len()
-    }
-
-    /// The sign-in `token` was answered for, taken as it is shown: by the session of the account
-    /// that signed in, never an app's process and never another account's, and once. `None` when
-    /// it is no such secret.
-    fn take_arriving(
-        &self,
-        token: &[u8; 32],
-        uid: u32,
-        is_app: bool,
-    ) -> Option<Result<Arrival, String>> {
-        let mut arriving = self.arriving.lock_recover();
-        let held = *arriving.get(token)?;
-        if is_app || held.uid != uid {
-            return Some(Err(
-                "this shell link was made for another account's sign-in".to_owned(),
-            ));
-        }
-        arriving.remove(token);
-        drop(arriving);
-        Some(Ok(held))
-    }
-
     /// The person's services once they serve `person`: a start that failed answers why.
     async fn shells_serving(&self, person: [u8; 32]) -> Result<Arc<dyn Shells>, String> {
         let mut served = self.shells.subscribe();
@@ -789,6 +721,50 @@ impl Seats {
             tracing::warn!(%error, "a seat's shell link is not kept");
         }
         self.record_person(uid, pid, pin, person, device);
+    }
+
+    /// The seat `(uid, pid)`, this test's own process, linked as `person`'s session, as the
+    /// connection a sign-in handed it would make it: where a test of what a session's connections
+    /// reach starts.
+    #[cfg(test)]
+    pub(crate) fn linked_for_test(&self, (uid, pid): (u32, u32), person: [u8; 32]) {
+        let (ours, _theirs) = Stream::pair().unwrap();
+        let pin = peer::Pinned::of(&ours).unwrap();
+        self.seat_is((uid, pid, &pin), person, true);
+    }
+
+    /// Link `(uid, pid)` as `person`'s session on non-Linux Unix where sign-in connections are
+    /// not handed via `SO_COOKIE`.
+    #[cfg(all(unix, not(target_os = "linux"), feature = "test-support"))]
+    pub(crate) fn link_seat_for_test(
+        &self,
+        (uid, pid): (u32, u32),
+        person: [u8; 32],
+    ) -> io::Result<()> {
+        let (ours, _theirs) = Stream::pair()?;
+        let pin = peer::Pinned::of(&ours)?;
+        self.seat_is((uid, pid, &pin), person, true);
+        Ok(())
+    }
+
+    /// Hand a sign-in connection for `(uid, person)`, as `seats#signed-in` hands a session: what
+    /// `Running::link_seat` sends back on `shells#link` to link its process as the person's seat.
+    #[cfg(all(target_os = "linux", feature = "test-support"))]
+    pub(crate) fn hand_seat_for_test(&self, uid: u32, person: [u8; 32]) -> io::Result<Descriptor> {
+        let handed = Mutex::new(None);
+        self.hold_for_session(
+            Arrival {
+                uid,
+                person: Some(person),
+                importing: false,
+            },
+            &handed,
+        )
+        .map_err(io::Error::other)?;
+        handed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ok_or_else(|| io::Error::other("no seat connection was handed"))
     }
 
     /// The link admitted here for the seat `(uid, pid)`, asked by the process `pin`: only while
@@ -969,7 +945,7 @@ impl Seats {
             )),
             START => Some(self.start(seat, request, received)),
             WAIT => Some(self.wait(seat, request).unwrap_or_else(refused)),
-            LINK => Some(self.link(seat, request, handed)),
+            LINK => Some(self.link(seat, received, handed)),
             PROCESSES => Some(ready(
                 self.hand_processes(seat, request, received)
                     .map_or_else(|why| json!({"error": why}), |()| json!({"handed": true})),
@@ -1178,26 +1154,29 @@ impl Seats {
         }))
     }
 
-    /// The one request that establishes a shell link: `{token?}`, the one-use secret a daemon gave
-    /// this shell the first time; without one, the seat a link was admitted for before. The link is
-    /// answered as a descriptor, and kept for the seat it was made for. It waits for the person's
-    /// services when they have not started, and answers why when their start failed.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one link's request, from its token or kept seat to the descriptor, read top to bottom"
-    )]
-    fn link(&self, seat: &Seat, request: &Value, handed: &Hand) -> Answer<'static> {
+    /// The one request that establishes a shell link: for the session a sign-in handed the
+    /// connection the request carries (`received`, [`Self::hold_for_session`]), or for the seat a
+    /// link was admitted for before. No secret a request names opens one. The link is answered as
+    /// a descriptor, and kept for the seat it was made for. It waits for the person's services
+    /// when they have not started, and answers why when their start failed.
+    fn link(
+        &self,
+        seat: &Seat,
+        received: &Mutex<Vec<Descriptor>>,
+        handed: &Hand,
+    ) -> Answer<'static> {
+        let shown = received.lock_recover().pop();
+        let arrival = match shown.map(|shown| self.claimed(seat, &shown)).transpose() {
+            Ok(arrival) => arrival,
+            Err(why) => {
+                return Answer::InOrder(Box::pin(async move { Ok(Some(json!({"error": why}))) }));
+            }
+        };
         let handed = Arc::clone(handed);
-        let token = request
-            .get("token")
-            .and_then(Value::as_str)
-            .and_then(|token| hex::decode(token).ok())
-            .and_then(|token| <[u8; 32]>::try_from(token).ok());
         let seats = self.clone();
-        // A link is a known path itself: the token, or the record of the seat, is what admits it,
-        // so it is judged by the account the connection is from.
+        // A link is a known path itself: the sign-in, or the record of the seat, is what admits
+        // it, so it is judged by the account the connection is from.
         let (uid, pid, pin, admitted) = (seat.uid, seat.pid, seat.pin.clone(), seat.account);
-        let is_app = seat.app.is_some();
         Answer::InOrder(Box::pin(async move {
             let refusal = |why: String| Ok(Some(json!({"error": why})));
             let (Some(pid), Some(pin)) = (pid, pin) else {
@@ -1207,80 +1186,49 @@ impl Seats {
                 );
             };
             let seat_id = seat_id(uid, pid);
-            // A founding link is the sign-in's, not a shell's: the session that redeems it is
-            // tied to the account that signed in, and it reaches the device's own actions about
-            // the person it makes or joins. An app is never that session, and never spends its
-            // secret.
-            if let Some(token) = token
-                && let Some(holder) = seats.founding_holder(&token)
-            {
-                if is_app {
-                    return refusal(
-                        "an app is no session this computer signed in: it gets no founding link"
-                            .to_owned(),
-                    );
+            // Whose shell this is: the sign-in's word, or the record of a link this daemon
+            // admitted for the same process before. A process with no record is no seat at all,
+            // and is refused at once, never after a wait.
+            let (person, shells) = match arrival {
+                // A founding link is the sign-in's, not a shell's: the session is tied to the
+                // account that signed in, and reaches the device's own actions about the person
+                // it makes or joins.
+                Some(Arrival { person: None, .. }) => {
+                    seats.record_founding(uid, pid, &pin);
+                    return Ok(Some(json!({"founding": true, "shell": false})));
                 }
-                if holder != uid {
-                    return refusal(
-                        "this founding link was made for another account's sign-in".to_owned(),
-                    );
-                }
-                let _ = seats.redeem_founding(&token);
-                seats.record_founding(uid, pid, &pin);
-                return Ok(Some(json!({"founding": true, "shell": false})));
-            }
-            // Whose shell this is: a token is the daemon's own word for it, and without one the
-            // record of a link this daemon admitted for the same process before is. A token is
-            // kept by the person's services, so a token waits for them before it is read; a
-            // process with no record is no seat at all, and is refused at once, never after a
-            // wait.
-            // A sign-in's secret answered before the person's services served them is taken as it
-            // is shown, and the link waits for them; a wait that ends without them spends it.
-            let arrival = match token.and_then(|token| seats.take_arriving(&token, uid, is_app)) {
-                Some(Ok(arrival)) => Some(arrival),
-                Some(Err(why)) => return refusal(why),
-                None => None,
-            };
-            let (person, shells) = if let Some(arrival) = arrival {
-                match seats.shells_serving(arrival.person).await {
-                    Ok(shells) => (arrival.person, shells),
+                // The link waits for the person's services; a wait that ends without them says
+                // why.
+                Some(Arrival {
+                    person: Some(person),
+                    ..
+                }) => match seats.shells_serving(person).await {
+                    Ok(shells) => (person, shells),
                     Err(why) => return refusal(why),
-                }
-            } else if let Some(token) = token {
-                let shells = match seats.shells().await {
-                    Ok(shells) => shells,
-                    Err(why) => return refusal(why),
-                };
-                let Some(holder) = shells.token_holder(&token) else {
-                    return refusal(
-                        "this token is no shell link the daemon made, or it was taken already"
-                            .to_owned(),
-                    );
-                };
-                (holder, shells)
-            } else {
-                let Some(person) = seats
-                    .seated_person(uid, pid, &pin)
-                    .or_else(|| seats.recorded_seat(uid, pid, &pin))
-                else {
-                    // A kernel that does not name a process apart from its pid keeps no seat
-                    // between this daemon and the next: the person signs in again.
-                    if pin.process().is_none() {
-                        return Ok(Some(json!({"error": UNNAMED_PROCESS, "sign_in": true})));
+                },
+                None => {
+                    let Some(person) = seats
+                        .seated_person(uid, pid, &pin)
+                        .or_else(|| seats.recorded_seat(uid, pid, &pin))
+                    else {
+                        // A kernel that does not name a process apart from its pid keeps no seat
+                        // between this daemon and the next: the person signs in again.
+                        if pin.process().is_none() {
+                            return Ok(Some(json!({"error": UNNAMED_PROCESS, "sign_in": true})));
+                        }
+                        return refusal(
+                            "this process is no seat a shell link was admitted for: only the session a sign-in or a start handed its link asks for another"
+                                .to_owned(),
+                        );
+                    };
+                    // The link itself is the person's services' to make: it is answered once
+                    // they run, however long their start takes, and a start that failed answers
+                    // why. The wait is this request's alone, on the connection's own task.
+                    match seats.shells().await {
+                        Ok(shells) => (person, shells),
+                        Err(why) => return refusal(why),
                     }
-                    return refusal(
-                        "this process is no seat a shell link was admitted for: ask for one with the token the daemon gave it"
-                            .to_owned(),
-                    );
-                };
-                // The link itself is the person's services' to make: it is answered once they
-                // run, however long their start takes, and a start that failed answers why. The
-                // wait is this request's alone, on the connection's own task.
-                let shells = match seats.shells().await {
-                    Ok(shells) => shells,
-                    Err(why) => return refusal(why),
-                };
-                (person, shells)
+                }
             };
             let admitted = seats.seat_admits((uid, pid, &pin), person, admitted);
             if !Self::acts_as(&shells, admitted, person) {
@@ -1289,14 +1237,13 @@ impl Seats {
             if shells.live(seat_id) {
                 return refusal("this seat's shell is linked already".to_owned());
             }
-            // An arrival's link is the one its sign-in would have been answered had they served
-            // the person then: their own secret, made with its hand-over, redeemed at once.
-            let made = match (arrival, token) {
-                (Some(arrival), _) => shells
+            // A sign-in's link is made with its hand-over, by a secret of the daemon's own that
+            // it redeems at once.
+            let made = match arrival {
+                Some(arrival) => shells
                     .token(arrival.importing)
                     .and_then(|token| shells.redeem(token, seat_id)),
-                (None, Some(token)) => shells.redeem(token, seat_id),
-                (None, None) => shells.link_for(person, seat_id),
+                None => shells.link_for(person, seat_id),
             };
             let stream = match made {
                 Ok(stream) => stream,
@@ -1306,6 +1253,72 @@ impl Seats {
             *handed.lock_recover() = Some(runtime_portal::packet::descriptor_of(stream));
             Ok(Some(json!({"shell": true, "pid": pid})))
         }))
+    }
+
+    /// Hand the sign-in `arrival` the connection its session claims its link with, beside the
+    /// sign-in's answer (`handed`): a socket only the processes that inherit it hold, which no
+    /// other process of the account can open, and which carries no secret. The session's process
+    /// sends it with its first `shells#link`, on a connection of its own whose account and process
+    /// the kernel names ([`Self::claimed`]). An account's later sign-in replaces one it was handed
+    /// before.
+    fn hold_for_session(
+        &self,
+        arrival: Arrival,
+        handed: &Mutex<Option<Descriptor>>,
+    ) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::io::Write as _;
+            let unmade = |error: io::Error| format!("the session's link was not made: {error}");
+            let (ours, theirs) = Stream::pair().map_err(unmade)?;
+            // What the session tells this connection apart from a link by, unread until it does.
+            (&ours)
+                .write_all(runtime_collab::wire::shell::SIGN_IN_MAGIC)
+                .map_err(unmade)?;
+            // The kernel's number for this socket, which no other socket is ever given.
+            let cookie = rustix::net::sockopt::socket_cookie(&theirs)
+                .map_err(|error| unmade(error.into()))?;
+            let mut held = self.signing_in.lock_recover();
+            held.retain(|_, waiting| waiting.uid != arrival.uid);
+            held.insert(cookie, arrival);
+            drop(held);
+            *handed.lock_recover() = Some(runtime_portal::packet::descriptor_of(theirs));
+            Ok(())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (arrival, handed);
+            Err("a sign-in hands its session a link on Linux alone".to_owned())
+        }
+    }
+
+    /// The sign-in that handed `shown`, the connection a `shells#link` of `seat` carries, once:
+    /// only the account that signed in claims it, from a process no app's launch is above, and
+    /// the process that claims it is the seat its link is made for. Any other connection, and any
+    /// other account's or an app's claim, opens nothing.
+    fn claimed(&self, seat: &Seat, shown: &Descriptor) -> Result<Arrival, String> {
+        #[cfg(target_os = "linux")]
+        let cookie = rustix::net::sockopt::socket_cookie(shown).ok();
+        #[cfg(not(target_os = "linux"))]
+        let cookie: Option<u64> = {
+            let _ = shown;
+            None
+        };
+        let mut held = self.signing_in.lock_recover();
+        let (cookie, arrival) = cookie
+            .and_then(|cookie| Some((cookie, *held.get(&cookie)?)))
+            .ok_or(
+                "this is no connection a sign-in handed its session, or it was claimed already",
+            )?;
+        if seat.app.is_some() || arrival.uid != seat.uid {
+            return Err(
+                "this sign-in's link is its own session's, of the account that signed in"
+                    .to_owned(),
+            );
+        }
+        held.remove(&cookie);
+        drop(held);
+        Ok(arrival)
     }
 
     /// Hand the device's tilolang processes the packet socket the connection sent with its
@@ -1418,10 +1431,10 @@ impl Seats {
         self.links
             .lock_recover()
             .retain(|(held, _), _| *held != uid);
-        // A sign-in's secret lives as long as the sign-in: it ends with it, redeemed or not.
-        self.arriving
+        // A sign-in's link lives as long as the sign-in: it ends with it, claimed or not.
+        self.signing_in
             .lock_recover()
-            .retain(|_, held| held.uid != uid);
+            .retain(|_, waiting| waiting.uid != uid);
         let Some(dir) = self
             .seat_record(uid, 0)
             .and_then(|path| path.parent().map(std::path::Path::to_owned))
@@ -1616,7 +1629,7 @@ impl Seats {
         &self,
         seat: &Seat,
         request: &Value,
-        _handed: &Mutex<Option<Descriptor>>,
+        handed: &Mutex<Option<Descriptor>>,
     ) -> Result<Value, String> {
         let uid = uid_in(request)?;
         let named = request
@@ -1644,12 +1657,13 @@ impl Seats {
                 self.admission
                     .signed_in_founding(seat.uid, uid, key.verifying_key().to_bytes())?;
                 self.keys.lock_recover().insert(uid, key);
-                let token = self.founding_token(uid);
-                return Ok(json!({
-                    "founding": true,
-                    "shell": true,
-                    "token": hex::encode(token),
-                }));
+                let founding = Arrival {
+                    uid,
+                    person: None,
+                    importing: false,
+                };
+                self.hold_for_session(founding, handed)?;
+                return Ok(json!({"founding": true, "shell": true}));
             };
             // The device's own person is the account recorded as having set them up here, never
             // one that only names them: naming them would act as them.
@@ -1676,39 +1690,15 @@ impl Seats {
         self.admission.signed_in(seat.uid, uid, held.person)?;
         self.keys.lock_recover().remove(&uid);
         let importing = request.get("importing").and_then(Value::as_bool) == Some(true);
-        // The secret the session root starts redeems for its link.
-        let state = self.shells.borrow().clone();
-        let served = match state {
-            Services::Running(shells) => Some(shells),
-            Services::Starting | Services::Failed(_) => None,
+        // The session root starts claims its link on the connection answered here, linked once the
+        // person's services serve them, however long their start takes.
+        let arrival = Arrival {
+            uid,
+            person: Some(held.person),
+            importing,
         };
-        // The secret names the person these services serve, and the account acts as theirs: a
-        // secret made for another person's services is one this account's link is refused. So
-        // none is handed until they serve this account's person, which the sign-in is answered
-        // again for.
-        let token = match served.filter(|shells| shells.serves(held.person)) {
-            Some(shells) => shells
-                .token(importing)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, "the person who signed in has no token for their shell");
-                })
-                .ok(),
-            // Their services do not serve them yet (they start, or serve another person's part
-            // until theirs does): the session is answered a secret of the daemon's own, which it
-            // redeems for their link once they do. Without it a session started now would have
-            // no link at all, and read and write none of their workspaces.
-            None => Some(self.arriving_token(Arrival {
-                uid,
-                person: held.person,
-                importing,
-            })),
-        };
-        let shell = token.is_some();
-        Ok(json!({
-            "person": hex::encode(held.person),
-            "shell": shell,
-            "token": token.map(hex::encode),
-        }))
+        self.hold_for_session(arrival, handed)?;
+        Ok(json!({"person": hex::encode(held.person), "shell": true}))
     }
 
     /// Record the account `uid` as the person this computer joined with a ticket: a computer

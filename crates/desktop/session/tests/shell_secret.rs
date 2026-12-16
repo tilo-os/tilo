@@ -35,9 +35,15 @@ fn the_real_session_links_through_the_service_and_carries_no_secret_in_its_envir
     let path = format!("/proc/{pid}/environ");
     let read = std::fs::read(&path).expect("the shell's environment");
     let environ = String::from_utf8_lossy(&read);
+    let named: Vec<&str> = environ
+        .split('\0')
+        .filter(|pair| pair.starts_with("TILO_SHELL_"))
+        .collect();
     assert!(
-        !environ.contains("TILO_SHELL_TOKEN="),
-        "no secret is in the shell's environment: {environ}"
+        named
+            .iter()
+            .all(|pair| pair.starts_with("TILO_SHELL_LINK_FD=")),
+        "no secret is in the shell's environment: {named:?}"
     );
     assert!(
         environ.contains("TILO_SHELL_LINK_FD="),

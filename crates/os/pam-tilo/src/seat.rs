@@ -10,9 +10,9 @@
 //! refuses, never holds up a sign-in: the session goes on, and the account is answered as an
 //! unknown one until it signs in again.
 //!
-//! The daemon answers a sign-in with the link the person's shell is admitted by, a descriptor
-//! that comes with the answer's line: it is the session's to hand to its shell, and no file or
-//! token any other process of the account could read.
+//! The daemon answers a sign-in with the connection the person's session claims its link on, a
+//! descriptor that comes with the answer's line: it is the session's to inherit, and no file or
+//! secret any other process of the account could read.
 
 use std::ffi::CString;
 use std::fmt::Write as _;
@@ -32,7 +32,7 @@ const PERSON: &str = ".config/tilo/identity/user-identity/pubkey.bin";
 const ANSWER: Duration = Duration::from_secs(10);
 
 /// Say that `user` signed in, their session's `$XDG_STATE_HOME` being `state_home` when the
-/// stack set it: the link the person's shell is admitted by, when the daemon made one.
+/// stack set it: the connection the session claims its link on, when the daemon made one.
 ///
 /// # Errors
 /// The account is unknown, or the daemon refused.
@@ -40,7 +40,7 @@ pub fn signed_in(
     socket: &Path,
     user: &str,
     state_home: Option<&str>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<OwnedFd>, String> {
     let (uid, home) = account(user)?;
     // The person the account holds, which the daemon serves it as a key of when it is not the
     // device's own.
@@ -70,7 +70,7 @@ pub fn signed_in(
 ///
 /// # Errors
 /// The account is unknown, or the daemon refused.
-pub fn left(socket: &Path, user: &str, _: Option<&str>) -> Result<Option<String>, String> {
+pub fn left(socket: &Path, user: &str, _: Option<&str>) -> Result<Option<OwnedFd>, String> {
     let (uid, _) = account(user)?;
     act(socket, "seats#left", &format!(r#"{{"uid":{uid}}}"#)).map(|_| None)
 }
@@ -106,8 +106,8 @@ fn account(user: &str) -> Result<(u32, PathBuf), String> {
 }
 
 /// Call the daemon's action `path` with `args` (a JSON object) on its native endpoint at
-/// `socket`: the token its answer names, if any. A refusal it answers is returned.
-fn act(socket: &Path, path: &str, args: &str) -> Result<Option<String>, String> {
+/// `socket`: the descriptor its answer carries, if any. A refusal it answers is returned.
+fn act(socket: &Path, path: &str, args: &str) -> Result<Option<OwnedFd>, String> {
     let line = format!(
         r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"tilo_do","arguments":{{"path":"{path}","args":{args}}}}}}}"#
     );
@@ -122,16 +122,14 @@ fn act(socket: &Path, path: &str, args: &str) -> Result<Option<String>, String> 
         .and_then(|()| stream.set_write_timeout(Some(ANSWER)))
         .and_then(|()| writeln!(stream, "{line}"))
         .map_err(|error| asking(socket, path, &error))?;
-    let (answer, _) = answer(&stream).map_err(|error| asking(socket, path, &error))?;
+    let (answer, handed) = answer(&stream).map_err(|error| asking(socket, path, &error))?;
     let answer = String::from_utf8_lossy(&answer);
     if answer.is_empty() || answer.contains(r#""error""#) || answer.contains(r#""isError":true"#) {
         return Err(format!("Tilo's daemon refused: {}", answer.trim()));
     }
-    // The sign-in answers the one-use secret the session redeems for its shell link; a leave
-    // answers none. The answer's line is JSON-RPC, and the answer's own value is the JSON text
-    // inside it, so the token is named behind escaped quotes: this module carries no JSON parser,
-    // as PAM loads it into every process that authenticates.
-    Ok(token_in(&answer))
+    // The sign-in answers the connection the session claims its shell link on; a leave answers
+    // none.
+    Ok(handed)
 }
 
 /// What went wrong asking the daemon `path` at `socket`, said by the ask and the socket rather
@@ -143,19 +141,6 @@ fn asking(socket: &Path, path: &str, error: &std::io::Error) -> String {
         socket.display(),
         ANSWER.as_secs()
     )
-}
-
-/// The one-use secret an answer names (`"token":"<64 hex digits>"`), behind the quotes the
-/// answer's line escapes it with.
-fn token_in(answer: &str) -> Option<String> {
-    /// `"token":"` as it stands in the line.
-    const NAMED: &str = "\\\"token\\\":\\\"";
-    let at = answer.find(NAMED)?.checked_add(NAMED.len())?;
-    let rest = answer.get(at..)?;
-    let end = rest.find("\\\"")?;
-    let token = rest.get(..end)?;
-    (token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .then(|| token.to_owned())
 }
 
 /// One line of `stream`, and the descriptor that came with it: one, and the first of any more.
@@ -280,17 +265,5 @@ mod tests {
         // An answer without one brings none.
         (&daemon).write_all(b"{\"result\":{}}\n").unwrap();
         assert!(answer(&pam).unwrap().1.is_none());
-    }
-
-    /// A sign-in with no person yet answers the founding link's one-use secret as text inside
-    /// the JSON-RPC answer, escaped once: the token read from that line is what the session is
-    /// handed as `TILO_SHELL_TOKEN`.
-    #[test]
-    fn a_founding_sign_in_names_the_token_the_session_redeems() {
-        let token = "ab".repeat(32);
-        let answer = format!(
-            r#"{{"jsonrpc":"2.0","id":1,"result":{{"content":[{{"type":"text","text":"ok\n{{\"founding\":true,\"shell\":true,\"token\":\"{token}\"}}"}}],"isError":false}}}}"#
-        );
-        assert_eq!(token_in(&answer).as_deref(), Some(token.as_str()));
     }
 }

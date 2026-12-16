@@ -2,9 +2,8 @@
 //! as the person's shell itself: one a display manager starts (a distribution Tilo was added to),
 //! one a development script starts beside the service it started first, and one started in a
 //! window of another Tilo desktop. It asks that service to start the shell (`shells#start`), which
-//! gives the shell the one-use secret it redeems for its link and, for a session in a window, the
-//! connection it draws on, and stands in for it until it ends: the signals sent to it go to the
-//! shell, and it exits as the shell did.
+//! hands the shell its link and, for a session in a window, the connection it draws on, and stands
+//! in for it until it ends: the signals sent to it go to the shell, and it exits as the shell did.
 
 use std::io::{BufRead, BufReader, Write as _};
 use std::os::fd::RawFd;
@@ -40,41 +39,48 @@ pub enum Launch {
     Refused { why: String },
 }
 
-/// The link this session is the shell of this computer's service by: the daemon started it and
-/// handed it the link it made for it, at the descriptor
-/// (`runtime_collab::wire::shell::SHELL_LINK_FD_ENV`) that names it. A session a sign-in started
-/// instead is given the one-use secret it redeems for its link
-/// (`runtime_collab::wire::shell::SHELL_TOKEN_ENV`), which goes with it: no program the session
-/// starts holds either, so it starts no link of its own — one started beside this one asks the
-/// service for a shell of its own instead.
+/// The link this session is the shell of this computer's service by, from the descriptor
+/// (`runtime_collab::wire::shell::SHELL_LINK_FD_ENV`) that names it: the link itself, which the
+/// daemon made for the shell it started, or the connection a sign-in answered, which this
+/// process claims its link with before anything uses it. No secret of it is in this session's
+/// environment, and no program it starts holds the descriptor: one started beside this one asks
+/// the service for a shell of its own instead.
 ///
 /// [`Launch::None`] in a process the service did not start as the shell, which is every other
 /// one.
 #[must_use]
 #[allow(
     clippy::disallowed_methods,
-    reason = "the variable names this process's own secret for its own exec; no other thread reads it yet and nothing else in the process uses it again"
+    reason = "the variable names this process's own descriptor for its own exec; no other thread reads it yet and nothing else in the process uses it again"
 )]
 pub fn take_launch_link() -> Launch {
-    if let Some(fd) = named_descriptor(runtime_collab::wire::shell::SHELL_LINK_FD_ENV) {
-        use std::os::fd::FromRawFd as _;
-        // SAFETY: the daemon handed this process the descriptor of its link, and no program it
-        // starts may inherit it.
-        unsafe {
-            std::env::remove_var(runtime_collab::wire::shell::SHELL_LINK_FD_ENV);
-            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-            return Launch::Shell(std::os::fd::OwnedFd::from_raw_fd(fd));
-        }
-    }
-    let Ok(token) = std::env::var(runtime_collab::wire::shell::SHELL_TOKEN_ENV) else {
+    use std::os::fd::FromRawFd as _;
+    let Some(fd) = named_descriptor(runtime_collab::wire::shell::SHELL_LINK_FD_ENV) else {
         // Said once at the start, so a sign-in whose session never got its link reads as that in
         // the session's log, rather than as a person the device later names nobody for.
         eprintln!("tilo-session: started with no shell link from this computer's service");
         return Launch::None;
     };
-    // SAFETY: the session takes its link before it starts any thread of its own; the variable
-    // named a secret for this process's own exec, and nothing reads the name again.
-    unsafe { std::env::remove_var(runtime_collab::wire::shell::SHELL_TOKEN_ENV) };
+    // SAFETY: the service handed this process the descriptor, and no program it starts may
+    // inherit it.
+    let handed = unsafe {
+        std::env::remove_var(runtime_collab::wire::shell::SHELL_LINK_FD_ENV);
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        std::os::fd::OwnedFd::from_raw_fd(fd)
+    };
+    // A sign-in's connection holds its marker unread, written before this session existed; the
+    // daemon opens no link with anything.
+    let mut marker = [0_u8; 4];
+    let peeked = rustix::net::recv(
+        &handed,
+        &mut marker,
+        rustix::net::RecvFlags::PEEK | rustix::net::RecvFlags::DONTWAIT,
+    );
+    if !peeked.is_ok_and(|(read, _)| {
+        read == marker.len() && marker == *runtime_collab::wire::shell::SIGN_IN_MAGIC
+    }) {
+        return Launch::Shell(handed);
+    }
     let Some(socket) = tilo_api::daemon::this_computer()
         .ok()
         .map(|place| place.native())
@@ -82,7 +88,7 @@ pub fn take_launch_link() -> Launch {
         eprintln!("tilo-session: this computer's service is not placed, so its shell has no link");
         return Launch::None;
     };
-    match tilo_session_client::daemon_documents::link_with(&socket, Some(&token)) {
+    match tilo_session_client::daemon_documents::link_with(&socket, Some(handed)) {
         Ok(tilo_session_client::daemon_documents::ShellLinkAnswer::Shell(link)) => {
             eprintln!("tilo-session: linked to this computer's service as its person's shell");
             Launch::Shell(link)

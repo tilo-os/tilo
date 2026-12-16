@@ -255,22 +255,25 @@ fn do_here(socket: &Path, uid: u32, path: &str, args: &Value) -> Value {
     )
 }
 
-/// Root signs `uid` in, saying nothing of a person it holds: the account's session redeems the
-/// founding link its sign-in answers, as a session does.
+/// Root signs `uid` in, saying nothing of a person it holds: the account's session claims the
+/// founding link with the connection its sign-in hands it, as a session does.
 fn signed_in(socket: &Path, uid: u32) -> Value {
-    let answer = ask(
+    let (answer, handed) = handing(
         socket,
         tilo_api::daemon::admission::ROOT,
         &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
             "name": "tilo_do",
             "arguments": {"path": "seats#signed-in", "args": {"uid": uid}},
         }}),
+        None,
     );
-    if let Some(token) = answered_json(&answer)["token"].as_str() {
-        let linked = ask(
+    if answered_json(&answer)["founding"] == json!(true) {
+        let handed = handed.expect("a sign-in hands its session a connection");
+        let (linked, _) = handing(
             socket,
             uid,
-            &json!({"native": "shells#link", "token": token}),
+            &json!({"native": "shells#link"}),
+            Some(&handed),
         );
         assert_eq!(
             linked["founding"],
@@ -279,6 +282,35 @@ fn signed_in(socket: &Path, uid: u32) -> Value {
         );
     }
     answer
+}
+
+/// One request on a connection of `uid`'s, `shown` riding it when there is one: its answer, and
+/// the connection handed with it.
+fn handing(
+    socket: &Path,
+    uid: u32,
+    request: &Value,
+    shown: Option<&std::os::fd::OwnedFd>,
+) -> (Value, Option<std::os::fd::OwnedFd>) {
+    PEER.store(uid, Ordering::SeqCst);
+    let stream = UnixStream::connect(socket).unwrap();
+    stream
+        .set_read_timeout(Some(tilo_test_env::hang_bound()))
+        .unwrap();
+    let line = format!("{request}\n");
+    match shown {
+        Some(shown) => {
+            runtime_portal::fd_transport::send_with_fd(&stream, line.as_bytes(), shown).unwrap();
+        }
+        None => (&stream).write_all(line.as_bytes()).unwrap(),
+    }
+    let (mut answer, fd) = runtime_portal::fd_transport::recv_with_fd(&stream).unwrap();
+    if answer.last() != Some(&b'\n') {
+        io::BufReader::new(&stream)
+            .read_until(b'\n', &mut answer)
+            .unwrap();
+    }
+    (serde_json::from_slice(&answer).unwrap(), fd)
 }
 
 fn who_here(socket: &Path, uid: u32) -> Value {
@@ -915,17 +947,12 @@ fn a_seat_the_person_linked_is_still_served() {
     let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
     let (socket, native, _) = endpoint_before_the_person(&root, &daemon, DAEMON);
     PEER.store(DAEMON, Ordering::SeqCst);
-    // This process is the seat the person's shell linked, by the one-use secret the daemon gave it.
-    let token = native.seats.founding_token(DAEMON);
-    let link = UnixStream::connect(&socket).unwrap();
-    writeln!(
-        &link,
-        "{}",
-        json!({"native": "shells#link", "token": hex::encode(token)})
-    )
-    .unwrap();
-    let (answer, _shell) = runtime_portal::fd_transport::recv_with_fd(&link).unwrap();
-    assert!(serde_json::from_slice::<Value>(&answer).unwrap()["error"].is_null());
+    // This process is the seat the person's shell linked, as the connection a sign-in hands it
+    // makes it.
+    let person = daemon.workspaces.device_cert().user_public_key;
+    native
+        .seats
+        .linked_for_test((DAEMON, std::process::id()), person);
     // The device's own actions answer the seat's connection while the person's part does not
     // serve, and it stays that connection's once it does.
     let seat = LineClient::of_stream(UnixStream::connect(&socket).unwrap()).unwrap();
@@ -980,17 +1007,12 @@ fn a_call_the_device_endpoint_hands_on_is_a_programs() {
     });
     let (socket, native, _) = endpoint_before_the_person(&root, &daemon, DAEMON);
     PEER.store(DAEMON, Ordering::SeqCst);
-    // This process is the seat the person's shell linked, by the one-use secret the daemon gave it.
-    let token = native.seats.founding_token(DAEMON);
-    let link = UnixStream::connect(&socket).unwrap();
-    writeln!(
-        &link,
-        "{}",
-        json!({"native": "shells#link", "token": hex::encode(token)})
-    )
-    .unwrap();
-    let (answer, _shell) = runtime_portal::fd_transport::recv_with_fd(&link).unwrap();
-    assert!(serde_json::from_slice::<Value>(&answer).unwrap()["error"].is_null());
+    // This process is the seat the person's shell linked, as the connection a sign-in hands it
+    // makes it.
+    let person = daemon.workspaces.device_cert().user_public_key;
+    native
+        .seats
+        .linked_for_test((DAEMON, std::process::id()), person);
     // Its connection opens on the device's own actions, and what it asks beyond them is the
     // person's part's to answer once that serves.
     let seat = LineClient::of_stream(UnixStream::connect(&socket).unwrap()).unwrap();

@@ -29,11 +29,16 @@
 set -euo pipefail
 ulimit -c 0
 
-# The one-use secret the person's shell redeems for its link, which pam_tilo was answered at
-# sign-in and names in TILO_SHELL_TOKEN: handed to the first compositor run alone. No other
-# process this wrapper starts keeps it.
-shell_token=${TILO_SHELL_TOKEN:-}
-unset TILO_SHELL_TOKEN
+# The connection the person's shell claims its link to this computer's daemon on, which pam_tilo
+# kept open for this login and names in TILO_SHELL_LINK_FD: moved to descriptor 7 and handed to
+# the first compositor run alone, then closed here. The recorder that outlives the setup runs
+# without it.
+shell_link=""
+if [[ ${TILO_SHELL_LINK_FD:-} =~ ^[0-9]+$ ]] &&
+   { [ "$TILO_SHELL_LINK_FD" = 7 ] || exec 7<&"$TILO_SHELL_LINK_FD" {TILO_SHELL_LINK_FD}<&-; } 2>/dev/null; then
+  shell_link=7
+fi
+unset TILO_SHELL_LINK_FD
 
 readonly SYSTEMCTL=/usr/bin/systemctl
 readonly DBUS_UPDATE=/usr/bin/dbus-update-activation-environment
@@ -275,10 +280,12 @@ request_restart() {
 }
 
 run_managed() {
-  if [ -n "$shell_token" ]; then
-    TILO_SHELL_TOKEN="$shell_token" "$@" &
-    # The secret admits one link: the run that redeems it. A run after a restart starts without it.
-    shell_token=
+  if [ -n "$shell_link" ]; then
+    TILO_SHELL_LINK_FD="$shell_link" "$@" &
+    # The connection admits one claim: the run that makes it. A run after a restart starts
+    # without it.
+    exec 7<&-
+    shell_link=
   else
     "$@" &
   fi
@@ -435,7 +442,7 @@ start_flight_record() {
   exec 3<>"$flight_pipe"
   TILO_FLIGHT_RECORD_READY="$flight_ready" \
     "$FLIGHT_RECORDER" "$flight_log" "$("$DATE" --iso-8601=seconds)" "$$" "$compositor_bin" \
-    <"$flight_pipe" 3<&- 6<&- &
+    <"$flight_pipe" 3<&- 6<&- 7<&- &
   flight_relay_pid=$!
   exec 4>"$flight_pipe" 3<&-
   # Wait until the recorder is ready (or died), so the compositor never runs

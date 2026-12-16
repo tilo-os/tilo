@@ -25,6 +25,7 @@ mod seat;
 
 use ffi::{Handle, Status};
 use std::ffi::{CStr, c_char, c_int};
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::path::PathBuf;
 use tilo_auth::client::Client;
 use tilo_auth::protocol::{Refusal, Reply, Request};
@@ -262,23 +263,45 @@ pub unsafe extern "C" fn pam_sm_setcred(
     Status::Success.code()
 }
 
-/// Where the session finds the one-use secret it redeems for the link its shell is admitted by:
-/// the variable the daemon's own shells read (`runtime_collab::wire::shell::SHELL_TOKEN_ENV`).
-const SHELL_TOKEN_ENV: &str = "TILO_SHELL_TOKEN";
+/// Where the session finds the connection it claims its link on: the variable that names the
+/// descriptor of a shell's link (`runtime_collab::wire::shell::SHELL_LINK_FD_ENV`).
+const SHELL_LINK_FD_ENV: &str = "TILO_SHELL_LINK_FD";
 
-/// Hand `token` on to the session the application starts, named in its environment: only that
-/// session's processes read it, and it admits one link.
-fn hand_on(handle: &Handle, token: &str) -> Result<(), String> {
-    handle.put_env(SHELL_TOKEN_ENV, token)
+/// The lowest descriptor the connection is kept at: above those a login's own modules and the
+/// session's first programs number theirs.
+const KEPT_FROM: c_int = 64;
+
+/// Hand `link`, the connection the daemon answered the sign-in with, on to the session the
+/// application starts: kept open across its exec of the session, which inherits it, and named in
+/// its environment by number alone. A display manager that starts the session as its own child
+/// keeps every descriptor it does not close (greetd does), so the session holds it, and no other
+/// process of the account can open a socket another process holds. Only the session's process,
+/// proving itself to the daemon on it, is answered its link there.
+fn hand_on(handle: &Handle, link: &OwnedFd) -> Result<(), String> {
+    // SAFETY: duplicating a descriptor this module owns; the copy F_DUPFD makes stays open across
+    // exec, and is the session's from here.
+    let kept = unsafe { libc::fcntl(link.as_raw_fd(), libc::F_DUPFD, KEPT_FROM) };
+    if kept < 0 {
+        return Err(format!(
+            "the session's link was not kept for it: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    handle
+        .put_env(SHELL_LINK_FD_ENV, &kept.to_string())
+        // SAFETY: the copy made above, which nothing names now.
+        .inspect_err(|_| unsafe {
+            libc::close(kept);
+        })
 }
 
-/// A change of who is signed in, told to the daemon at `socket` for an account: the secret it
-/// answers for the person's shell, if any.
-type Change = fn(&std::path::Path, &str, Option<&str>) -> Result<Option<String>, String>;
+/// A change of who is signed in, told to the daemon at `socket` for an account: the connection
+/// it answers for the person's session to claim its link on, if any.
+type Change = fn(&std::path::Path, &str, Option<&str>) -> Result<Option<OwnedFd>, String>;
 
 /// Tell this computer's daemon who signed in, or who left, when it runs: never a reason to refuse
-/// the session, whatever it answers. A link it answers for the person's shell is handed on to the
-/// session.
+/// the session, whatever it answers. A connection it answers for the person's session is handed on
+/// to it.
 fn seat_changed(
     pamh: *mut ffi::PamHandle,
     arg_count: c_int,
@@ -303,7 +326,7 @@ fn seat_changed(
             &user,
             handle.env(c"XDG_STATE_HOME").as_deref(),
         )
-        .and_then(|token| token.map_or(Ok(()), |token| hand_on(&handle, &token)));
+        .and_then(|link| link.map_or(Ok(()), |link| hand_on(&handle, &link)));
         if let Err(why) = changed {
             handle.log_warning(&why);
         }

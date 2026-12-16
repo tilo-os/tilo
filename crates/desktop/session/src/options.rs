@@ -205,8 +205,8 @@ pub struct Options {
     pub admin_control: Option<std::path::PathBuf>,
     /// The shell's end of the link the device's daemon made for this session, when the session
     /// runs in a test's own process (`tilo_runtime::daemon::Running::link_shell`): a session the
-    /// daemon started redeems the one-use secret it was given (`TILO_SHELL_TOKEN`) for a link of
-    /// its own instead. `None`: that one.
+    /// daemon or a sign-in started takes the descriptor it was handed instead
+    /// (`TILO_SHELL_LINK_FD`). `None`: that one.
     #[cfg(unix)]
     pub shell_link: Option<std::os::fd::OwnedFd>,
     /// Why the device's daemon answered this session no link, when it said so: what the screen in

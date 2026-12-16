@@ -834,8 +834,9 @@ class MachineDaemon:
     the login starts a person's desktop with the link the daemon answers the sign-in with, never
     a daemon of the person's own. The walk plays that login through the daemon's own actions, as
     `pam_tilo` does: root says the session account signed in, the account founds its person with
-    its first `tilo` command, and root says it signed in again, taking the link the answer
-    carries and handing it to the session as `TILO_SHELL_TOKEN`, the variable the PAM module names.
+    its first `tilo` command, and root says it signed in again, taking the connection the answer
+    carries and handing it to the session as an inherited descriptor named in
+    `TILO_SHELL_LINK_FD`, as the PAM module does.
 
     The daemon keeps the person's workspaces and records in root-owned system state, as a device
     does; the session changes them only through the link."""
@@ -848,10 +849,8 @@ class MachineDaemon:
     #: names by `--profile` instead: a profile named in the environment is a profile named apart,
     #: whose sockets move with it, and the unit's daemon listens where every account finds it.
     PROFILE = Path("/var/lib/tilo/state")
-    #: How long the daemon may take to answer, and the person's services to run before their
-    #: shell's link is handed out.
+    #: How long the daemon may take to answer.
     START_WITHIN = 120.0
-    LINK_WITHIN = 180.0
     def __init__(self, state: Path, out: Path, apps: str = "",
                  tapps: list[Path] | tuple = ()):
         self.state = state
@@ -1152,27 +1151,20 @@ class MachineDaemon:
         return person, fd
 
     def login(self, _session_env: dict) -> tuple[dict, dict]:
-        """The login: seat the session's account and take the one-use secret its sign-in answers
-        with. Answered as the environment the session gains and the descriptors handed on.
+        """The login: seat the session's account and take the connection its sign-in answers
+        with, which the session claims its link on. Answered as the environment the session gains
+        and the descriptors handed on.
 
-        An account with no person yet is answered a founding secret: the session redeems it and
+        An account with no person yet is answered a founding link: the session claims it and
         founds its person itself at startup, as a session a sign-in started does, since the daemon
-        admits the founding call only from the process the secret was handed to. A person's
-        services that are still starting answer no secret yet, so the sign-in is asked again."""
+        admits the founding call only from the process that claimed it."""
         if self.account is None:
             return {}, {}
-        uid = self.account.pw_uid
-        deadline = time.monotonic() + self.LINK_WITHIN
-        while True:
-            said, _ = self._signed_in(uid)
-            token = said.get("token")
-            if said.get("shell") is True and token:
-                return {"TILO_SHELL_TOKEN": token}, {}
-            if time.monotonic() >= deadline:
-                raise Failed(
-                    "the machine's daemon served no secret for the person's shell: "
-                    f"{json.dumps(said)}")
-            time.sleep(0.5)
+        said, fd = self._signed_in(self.account.pw_uid)
+        if said.get("shell") is not True or fd is None:
+            raise Failed(f"the machine's daemon answered no link for the person's shell: "
+                         f"{json.dumps(said)}")
+        return {"TILO_SHELL_LINK_FD": str(fd)}, {"TILO_SHELL_LINK_FD": fd}
 
     def threads(self) -> str:
         """Where each of the daemon's threads waits now: from `/proc` (its scheduler state, wait

@@ -618,9 +618,10 @@ fn public_profile_and_symlinked_device_lock_are_refused() -> Result<()> {
 
 /// A desktop started beside the daemon of a profile named apart, in state directories of its own
 /// (a development device's session, as the server plan cycle's owner device starts one), finds
-/// that daemon running and asks it to start the person's shell. The daemon starts the shell with
-/// a one-use secret, which the shell redeems for its link to the person's workspaces. A desktop
-/// that found no daemon there would run as no shell of the daemon's and reach no workspace.
+/// that daemon running and asks it to start the person's shell. The daemon starts the shell
+/// holding its link to the person's workspaces, named by number in its environment, and no
+/// secret. A desktop that found no daemon there would run as no shell of the daemon's and reach
+/// no workspace.
 #[test]
 fn a_desktop_beside_a_profiles_daemon_is_started_by_it_and_reaches_its_workspaces() -> Result<()> {
     let profile = DaemonProfile::new()?;
@@ -633,12 +634,12 @@ fn a_desktop_beside_a_profiles_daemon_is_started_by_it_and_reaches_its_workspace
         place.lock().display(),
         profile.log()
     );
-    let handed = profile.path().join("handed-secret");
+    let handed = profile.path().join("handed-link");
     let started = ask_native(
         &place.native(),
         &json!({
             "native": "shells#start",
-            "args": ["-c", "printf %s \"$TILO_SHELL_TOKEN\" > \"$TILO_TEST_HANDED\""],
+            "args": ["-c", "{ readlink \"/proc/$$/fd/$TILO_SHELL_LINK_FD\"; env; } > \"$TILO_TEST_HANDED.part\" && mv \"$TILO_TEST_HANDED.part\" \"$TILO_TEST_HANDED\""],
             "env": {"TILO_TEST_HANDED": handed},
         }),
     )?;
@@ -647,29 +648,20 @@ fn a_desktop_beside_a_profiles_daemon_is_started_by_it_and_reaches_its_workspace
         "the daemon started no shell: {started}\n{}",
         profile.log()
     );
-    let token = tilo_test_env::wait_for(
+    let held = tilo_test_env::wait_for(
         ItsLog {
             log: profile.path().join("daemon.log"),
-            what: "the shell the daemon started to read the secret it was handed",
+            what: "the shell the daemon started to tell the link it holds",
         },
-        || {
-            std::fs::read_to_string(&handed)
-                .ok()
-                .filter(|token| token.len() == 64)
-        },
+        || std::fs::read_to_string(&handed).ok(),
     );
-    let link = UnixStream::connect(place.native())?;
-    link.set_read_timeout(Some(tilo_test_env::hang_bound()))?;
-    writeln!(
-        &link,
-        "{}",
-        json!({"native": "shells#link", "token": token})
-    )?;
-    let (answer, links) = runtime_portal::fd_transport::recv_with_fds(&link)?;
-    let answer: Value = serde_json::from_slice(&answer)?;
     ensure!(
-        answer.get("error").is_none() && links.len() == 1,
-        "the shell's secret was redeemed for no link to the person's workspaces: {answer}"
+        held.starts_with("socket:["),
+        "the shell holds no link to the person's workspaces: {held}"
+    );
+    ensure!(
+        held.lines().all(|line| !line.starts_with("TILO_SHELL_") || line.starts_with("TILO_SHELL_LINK_FD=")),
+        "the shell's environment holds more than its link's number: {held}"
     );
     Ok(())
 }
@@ -930,9 +922,9 @@ type = "gui"
     Ok(dir)
 }
 
-/// Hand the built app in `dir` to the profile's daemon: the device marks it, packs and signs it
-/// with its own key, and installs it. Answers the dev id it runs as.
-fn install_dev(profile: &Path, dir: &Path, app: &str) -> Result<String> {
+/// Hand the built app in `dir` to the profile's daemon at its native endpoint `socket`: the device
+/// marks it, packs and signs it with its own key, and installs it. Answers the dev id it runs as.
+fn install_dev(socket: &Path, profile: &Path, dir: &Path, app: &str) -> Result<String> {
     let keys = tilo_device_identity::persist::IdentityPaths::under(profile.join("identity"));
     let device = tilo_device_identity::persist::load_device_key(&keys)
         .context("the profile's device key")?;
@@ -947,7 +939,7 @@ fn install_dev(profile: &Path, dir: &Path, app: &str) -> Result<String> {
         })
         .collect();
     let report = package_actions::device::change_at(
-        &native_socket(profile)?,
+        socket,
         &package_actions::Change::InstallDev {
             manifest: package_actions::Uploaded {
                 source: dir.join("tilo-app.toml").display().to_string(),
@@ -1041,13 +1033,14 @@ fn app_ids(apps: &[Value]) -> Vec<&str> {
 /// leaves the other running.
 #[test]
 fn independent_sdk_apps_late_join_and_one_ends_while_the_other_runs() -> Result<()> {
+    const TEST: &str =
+        "runtime_daemon_process::independent_sdk_apps_late_join_and_one_ends_while_the_other_runs";
+    if let Some(installed) = installs_as_the_shell() {
+        return installed;
+    }
     let mut profile = DaemonProfile::unstarted()?;
     profile.start_with_launcher()?;
     profile.found()?;
-    become_the_shell(
-        &native_socket(profile.path())?,
-        &profile.path().join("daemon.log"),
-    )?;
     let first = dev_app_build(profile.path(), "dev.tilo.independent-first", 8_000, false)?;
     let second = dev_app_build(
         profile.path(),
@@ -1055,8 +1048,10 @@ fn independent_sdk_apps_late_join_and_one_ends_while_the_other_runs() -> Result<
         120_000,
         false,
     )?;
-    let first_id = install_dev(profile.path(), &first, "dev.tilo.independent-first")?;
-    let second_id = install_dev(profile.path(), &second, "dev.tilo.independent-second")?;
+    let first_id =
+        install_as_the_shell(profile.path(), &first, "dev.tilo.independent-first", TEST)?;
+    let second_id =
+        install_as_the_shell(profile.path(), &second, "dev.tilo.independent-second", TEST)?;
     start_app(profile.path(), &first_id)?;
     let only = listed_apps(profile.path(), 1)?;
     ensure!(
@@ -1098,15 +1093,16 @@ fn independent_sdk_apps_late_join_and_one_ends_while_the_other_runs() -> Result<
 /// like any instance.
 #[test]
 fn ordinary_sdk_parent_child_get_distinct_connections_in_one_runtime() -> Result<()> {
+    const TEST: &str =
+        "runtime_daemon_process::ordinary_sdk_parent_child_get_distinct_connections_in_one_runtime";
+    if let Some(installed) = installs_as_the_shell() {
+        return installed;
+    }
     let mut profile = DaemonProfile::unstarted()?;
     profile.start_with_launcher()?;
     profile.found()?;
-    become_the_shell(
-        &native_socket(profile.path())?,
-        &profile.path().join("daemon.log"),
-    )?;
     let dir = dev_app_build(profile.path(), "dev.tilo.parent-child", 30_000, true)?;
-    let id = install_dev(profile.path(), &dir, "dev.tilo.parent-child")?;
+    let id = install_as_the_shell(profile.path(), &dir, "dev.tilo.parent-child", TEST)?;
     start_app(profile.path(), &id)?;
     let both = listed_apps(profile.path(), 2)?;
     let [one, two] = both.as_slice() else {
@@ -1536,53 +1532,83 @@ impl Drop for OwnComputer {
     }
 }
 
-/// The test process becomes the person's own shell, as their session does: the daemon starts a
-/// program it hands a one-use secret, which this process redeems for the seat it dials from. What
-/// it asks on the daemon's own socket from then on is the person's own connection, as their
-/// session's is — the one a development build's id is read and a build is installed on.
-fn become_the_shell(native: &Path, log: &Path) -> Result<()> {
-    let handed = log
-        .parent()
-        .context("the daemon's log has no directory")?
-        .join("shell-secret");
+/// Where a test that the daemon started again as the person's shell finds the install it makes
+/// there: the daemon's endpoint, the profile, the build's directory, the app and the file its id
+/// is written to.
+const INSTALLS_AS_THE_SHELL: &str = "TILO_TEST_INSTALLS_AS_THE_SHELL";
+
+/// Install the build in `dir` as `app` from the person's own shell, as a session installs one: the
+/// daemon starts its shell with the link it hands it, the shell runs this test binary again in
+/// its place (`test`, the test it is), and that process, the seat the daemon admitted the link
+/// for, installs the build. No other process of the account may: one that dialled the daemon by
+/// itself is no seat's. The daemon knows the shell as its seat once it answers the start, so the
+/// shell asks nothing before the test says it did.
+fn install_as_the_shell(profile: &Path, dir: &Path, app: &str, test: &str) -> Result<String> {
+    let out = profile.join(format!("installed-{}", app.replace('.', "-")));
+    let seated = out.with_extension("seated");
+    let socket = native_socket(profile)?;
+    let asked = json!({
+        "socket": socket, "profile": profile, "dir": dir, "app": app, "out": out, "seated": seated,
+    });
     let started = ask_native(
-        native,
+        &socket,
         &json!({
             "native": "shells#start",
-            "args": ["-c", "printf %s \"$TILO_SHELL_TOKEN\" > \"$TILO_TEST_HANDED\""],
-            "env": {"TILO_TEST_HANDED": handed},
+            "args": ["-c", "exec \"$TILO_TEST_BINARY\" --exact \"$TILO_TEST_NAME\" --nocapture"],
+            "env": {
+                "TILO_TEST_BINARY": std::env::current_exe()?,
+                "TILO_TEST_NAME": test,
+                INSTALLS_AS_THE_SHELL: asked.to_string(),
+            },
         }),
     )?;
     ensure!(
         started.get("pid").and_then(Value::as_u64).is_some(),
         "the daemon started no shell: {started}"
     );
-    let token = tilo_test_env::wait_for(
+    std::fs::write(&seated, b"")?;
+    let installed = tilo_test_env::wait_for(
         ItsLog {
-            log: log.to_owned(),
-            what: "the shell the daemon started to write the secret it was handed",
+            log: profile.join("daemon.log"),
+            what: "the shell the daemon started to install the build",
         },
-        || {
-            std::fs::read_to_string(&handed)
-                .ok()
-                .filter(|token| token.len() == 64)
-        },
+        || std::fs::read_to_string(&out).ok(),
     );
-    let link = UnixStream::connect(native)
-        .with_context(|| format!("redeeming the shell's secret at {}", native.display()))?;
-    link.set_read_timeout(Some(tilo_test_env::hang_bound()))?;
-    writeln!(
-        &link,
-        "{}",
-        json!({"native": "shells#link", "token": token})
-    )?;
-    let (answer, links) = runtime_portal::fd_transport::recv_with_fds(&link)?;
-    let answer: Value = serde_json::from_slice(&answer)?;
-    ensure!(
-        answer.get("error").is_none() && links.len() == 1,
-        "the shell's secret was redeemed for no link to the person's workspaces: {answer}"
+    let installed: Value = serde_json::from_str(&installed)?;
+    installed
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .with_context(|| format!("the shell installed no build: {installed}"))
+}
+
+/// In this test binary when the daemon started it again as the person's shell
+/// ([`install_as_the_shell`]): the install it is asked for, written where the test waits for it.
+/// `None` in a test run as itself.
+fn installs_as_the_shell() -> Option<Result<()>> {
+    let asked: Value = serde_json::from_str(&std::env::var(INSTALLS_AS_THE_SHELL).ok()?).ok()?;
+    let path = |name: &str| asked.get(name).and_then(Value::as_str).map(PathBuf::from);
+    let (Some(socket), Some(profile), Some(dir), Some(app), Some(out), Some(seated)) = (
+        path("socket"),
+        path("profile"),
+        path("dir"),
+        asked.get("app").and_then(Value::as_str),
+        path("out"),
+        path("seated"),
+    ) else {
+        return Some(Err(anyhow::anyhow!(
+            "the shell was asked no install: {asked}"
+        )));
+    };
+    tilo_test_env::wait_for(
+        "the test to say the daemon answered the shell's start",
+        || seated.exists().then_some(()),
     );
-    Ok(())
+    let installed = match install_dev(&socket, &profile, &dir, app) {
+        Ok(id) => json!({"id": id}),
+        Err(error) => json!({"error": format!("{error:#}")}),
+    };
+    Some(std::fs::write(&out, installed.to_string()).map_err(Into::into))
 }
 
 /// The daemon at `socket` answering `request` on its native endpoint, one line.

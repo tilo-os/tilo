@@ -1088,7 +1088,7 @@ fi
 : > "$logs/session.log"
 if [[ ${TILO_SESSION_MACHINE_DAEMON:-} == 1 ]]; then
     # The machine serves this computer's device daemon, as Tilo OS's system unit does, and the
-    # login gives this session the one-use secret it redeems for its link (`TILO_SHELL_TOKEN`):
+    # login hands this session the connection it claims its link on (`TILO_SHELL_LINK_FD`):
     # this starts none.
     say "the machine serves this session's device daemon"
 else

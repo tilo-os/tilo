@@ -1912,10 +1912,6 @@ impl crate::seats::Shells for ShellsOf {
         Err(std::io::Error::other("a test starts no shell at a sign-in"))
     }
 
-    fn token_holder(&self, token: &[u8; 32]) -> Option<[u8; 32]> {
-        self.0.shell_token_holder(token)
-    }
-
     fn redeem(
         &self,
         secret: [u8; 32],

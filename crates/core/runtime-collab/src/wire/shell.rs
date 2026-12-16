@@ -1,10 +1,10 @@
 //! The person's shell on the daemon's dispatch.
 //!
 //! A desktop session never enters its person's workspaces itself: the device's daemon holds
-//! them, and the session is its client. The daemon admits a shell by its seat: it gives the shell
-//! it starts, or answers a sign-in with, a one-use secret ([`SHELL_TOKEN_ENV`]), and the shell
-//! redeems it for its link with the one request that establishes one ([`SHELL_LINK`]) on the
-//! daemon's own socket. A shell whose link ended asks for another for the same seat, proved by
+//! them, and the session is its client. The daemon admits a shell by its seat: it hands the shell
+//! it starts its link, and a sign-in's session a connection it claims its link with, as an
+//! inherited descriptor ([`SHELL_LINK_FD_ENV`]); no secret of a link ever leaves the daemon. A
+//! shell whose link ended asks for another for the same seat ([`SHELL_LINK`]), proved by
 //! the account and process the kernel names and the link the daemon admitted before, so a daemon
 //! restart leaves no dead desktop. A process the daemon admitted no link for, whatever account it
 //! runs as, is not the shell.
@@ -40,21 +40,21 @@ pub use view::{
 /// it is told apart from. The one-use secret the daemon made for the link follows it.
 pub const SHELL_MAGIC: &[u8; 4] = b"QSH1";
 
+/// What the connection a sign-in hands its session holds unread, which no link opens with: the
+/// session tells it apart from a link by it, and sends it with its first [`SHELL_LINK`].
+pub const SIGN_IN_MAGIC: &[u8; 4] = b"QSI1";
+
 /// How many bytes the one-use secret of a shell link takes.
 pub const SHELL_SECRET_BYTES: usize = 32;
 
-/// Names the one-use secret the daemon gave the shell it started or answered a sign-in with: the
-/// shell redeems it for its link with the one request that establishes a shell link, `shells#link`,
-/// on the daemon's own socket.
-pub const SHELL_TOKEN_ENV: &str = "TILO_SHELL_TOKEN";
-
-/// Names the descriptor the daemon hands the shell it starts: the link it made for it, admitted
-/// for the seat only that process runs on ([`SHELL_LINK`] is not asked for it).
+/// Names the descriptor the session is handed its link by: the link itself, which the daemon made
+/// for the seat of the shell it started, or the connection a sign-in answered
+/// ([`SIGN_IN_MAGIC`]), which the session's process claims its link with.
 pub const SHELL_LINK_FD_ENV: &str = "TILO_SHELL_LINK_FD";
 
 /// The request a shell makes for its link on the daemon's native socket: `{"native":"shells#link"}`,
-/// with the one-use secret a daemon gave it in `token` the first time, and none again for the same
-/// seat.
+/// carrying the connection its sign-in handed it as the line's one descriptor the first time, and
+/// none again for the same seat, which the kernel names by the connection's account and process.
 pub const SHELL_LINK: &str = "shells#link";
 
 /// Why a shell's link could not be made again, when the daemon answers `{"sign_in":true}`: it
