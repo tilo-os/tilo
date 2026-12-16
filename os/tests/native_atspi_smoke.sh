@@ -576,13 +576,11 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
       # skipping it would: the backup step's offer is one button, "Later".
       wait_for_names "$backup_later"
       click_named "$backup_later"
-      # The media codecs step appears only where the codec pack is offered. A new
-      # identity ends on the welcome (a joined device's on "Device added"). Its
-      # way on without the pack reads "Not now", or "Skip" where the status
-      # could not be read.
+      # The media offer is optional. Both new and joined identities finish
+      # with the same desktop action, even when their welcome text differs.
       for _ in $(seq 1 400); do
         collect_tree || { sleep 0.05; continue; }
-        node_named "Welcome to Tilo" >/dev/null && break
+        node_named "Continue to desktop" >/dev/null && break
         if node_named "Not now" >/dev/null; then
           click_named "Not now"
           break
@@ -593,7 +591,9 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
         fi
         sleep 0.05
       done
-      wait_for_names "Welcome to Tilo"
+      wait_for_names "Continue to desktop" "Connect your accounts" "Get help from Assistant"
+      # The transfer row names the previous system when one was detected.
+      node_containing "Bring your things" >/dev/null
     fi
     ;;
   oobe-nearby)
