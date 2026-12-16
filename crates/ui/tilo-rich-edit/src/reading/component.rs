@@ -24,7 +24,7 @@ use swipe::Gesture;
 
 use super::from_rich;
 use super::layout::{ChapterLayout, ChapterLayoutRequest, LaidBlock, LayoutKind, layout_chapter};
-use super::model::{CompositionStyle, ReadingStyle};
+use super::model::{Block, CompositionStyle, ReadingStyle};
 use super::page::{PagePaint, draw_blocks};
 
 /// How a reading page shows its text: a page at a time, scrolled as one column, or two pages
@@ -248,7 +248,10 @@ fn sample_text(heading: Option<String>, text: String) -> tilo_ui_graph::rich::Ri
 
 /// A chapter laid out for the current text and typography.
 struct Laid {
+    // The requested column size keys reflow. A chapter that fits on one
+    // leaf can use the wider single-page measure without changing this key.
     width: f32,
+    measure: f32,
     height: f32,
     layout: ChapterLayout,
     // Character offsets in source order, with the section length at the end.
@@ -333,6 +336,10 @@ impl Reading {
     /// The box the words sit inside: inset from `self.rect` when `paper` paints a sheet behind
     /// them so lines never touch the paper's edge.
     fn content_rect(&self) -> Rect {
+        self.page_box(self.mode)
+    }
+
+    fn page_box(&self, mode: ReadingMode) -> Rect {
         if self.paper.is_none() {
             return self.rect;
         }
@@ -346,7 +353,7 @@ impl Reading {
         let width = self.rect.width();
         let height = self.rect.height();
         let column = measure * f64::from(self.style.body_size());
-        let limit = if self.mode == ReadingMode::TwoUp {
+        let limit = if mode == ReadingMode::TwoUp {
             2.0 * column + 48.0
         } else {
             column
@@ -440,28 +447,46 @@ impl Reading {
     ) -> Laid {
         let blocks = source.map(from_rich::blocks_of).unwrap_or_default();
         let face = self.face_choice();
-        let mut layout = layout_chapter(
-            text,
-            &ChapterLayoutRequest {
-                blocks: &blocks,
-                content_width: w,
-                content_height: h,
-                settings: &self.style,
-                chapter: 0,
-                language: &self.language,
-                base_family: &face,
-                font_multiplier: 1.0,
-                font_signature: 0,
-            },
-        );
-        let frontispiece = self.mode != ReadingMode::TwoUp
-            && matches!(layout.blocks.as_slice(), [title] | [title, _] if title.kind == LayoutKind::Heading)
-            && layout.blocks.iter().all(|block| {
-                matches!(block.kind, LayoutKind::Heading | LayoutKind::Paragraph)
-                    && block.lines.len() <= 3
-                    && block.text.chars().count() <= 120
-            })
-            && layout.page_count() == 1;
+        let mut request = ChapterLayoutRequest {
+            blocks: &blocks,
+            content_width: w,
+            content_height: h,
+            settings: &self.style,
+            chapter: 0,
+            language: &self.language,
+            base_family: &face,
+            font_multiplier: 1.0,
+            font_signature: 0,
+        };
+        // Try the ordinary page measure first for a title and byline.
+        // At large type sizes the same title might span two narrow pages.
+        // A longer chapter always keeps the spread's original line breaks.
+        let title = matches!(
+            blocks.as_slice(),
+            [Block::Heading { .. }]
+                | [
+                    Block::Heading { .. },
+                    Block::Heading { .. } | Block::Paragraph { .. }
+                ]
+        ) && source.is_some_and(|rich| {
+            rich.blocks
+                .iter()
+                .all(|block| block.text.chars().nth(120).is_none())
+        });
+        let span_spread = title && self.mode == ReadingMode::TwoUp;
+        if span_spread {
+            request.content_width =
+                tilo_ui_base::num::f32_of_f64(self.page_box(ReadingMode::Paged).width());
+        }
+        let mut layout = layout_chapter(text, &request);
+        if span_spread && layout.page_count() > 1 {
+            request.content_width = w;
+            layout = layout_chapter(text, &request);
+        }
+        let measure = request.content_width;
+        let frontispiece = title
+            && layout.page_count() == 1
+            && layout.blocks.iter().all(|block| block.lines.len() <= 3);
         if frontispiece {
             for block in &mut layout.blocks {
                 for line in &mut block.lines {
@@ -471,7 +496,7 @@ impl Reading {
                         .map(|run| run.x + run.width)
                         .fold(0.0, f32::max);
                     let left = line.runs.iter().map(|run| run.x).fold(end, f32::min);
-                    let shift = (w - end - left) / 2.0 - block.indent;
+                    let shift = (measure - end - left) / 2.0 - block.indent;
                     for run in &mut line.runs {
                         run.x += shift;
                     }
@@ -493,6 +518,7 @@ impl Reading {
         Laid {
             starts,
             frontispiece,
+            measure,
             width: w,
             height: h,
             layout,
@@ -821,7 +847,7 @@ impl Reading {
         let mut distance = f64::INFINITY;
         // The gutter divides a spread. Never reach across it to a word
         // on the other page when the nearer page ends in a short line.
-        let right = self.mode == ReadingMode::TwoUp && point.x >= self.rect.center().x;
+        let right = self.paired(laid, self.first_page()) && point.x >= self.rect.center().x;
         let window = self.windows(laid).nth(usize::from(right))?;
         for block in window.blocks(&laid.layout) {
             for (run, rect) in window.runs(block) {
@@ -1202,7 +1228,7 @@ impl Reading {
                 &Rect::new(-2.5, -2.5, 2.5, 2.5),
             );
         }
-        if self.mode == ReadingMode::TwoUp {
+        if self.paired(laid, paint.start) {
             let x = content.center().x;
             scene.stroke(
                 &vello::kurbo::Stroke::new(1.0),

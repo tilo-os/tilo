@@ -63,9 +63,21 @@ impl<'a> Fragment<'a> {
 }
 
 impl Reading {
+    // Decide from the sheet being drawn, including an outgoing page during
+    // a swipe. Selection and assistive bounds use the same geometry.
+    pub(super) fn paired(&self, laid: &Laid, start: usize) -> bool {
+        self.mode == ReadingMode::TwoUp && start + 1 < laid.layout.page_count()
+    }
+
     pub(super) fn columns(&self, laid: &Laid, start: usize) -> impl Iterator<Item = (usize, Rect)> {
         let content = self.text_rect(laid);
         let (first, second) = match self.mode {
+            ReadingMode::TwoUp if !self.paired(laid, start) => {
+                // On an odd final page keep the original line breaks and
+                // reading position. Only move the column to the centre.
+                let inset = (content.width() - f64::from(laid.measure)) / 2.0;
+                ((start, content.inflate(-inset, 0.0)), None)
+            }
             ReadingMode::TwoUp => {
                 let x = content.center().x;
                 (

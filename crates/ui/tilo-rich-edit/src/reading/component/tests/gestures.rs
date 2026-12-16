@@ -294,6 +294,35 @@ fn page_renderer() -> impl FnMut(&mut Reading) -> Vec<u8> {
 }
 
 #[test]
+fn a_title_page_keeps_its_ink_and_touch_targets_when_switching_to_two_pages() {
+    let mut render = page_renderer();
+    let title = |mode: &str| ReadingProps {
+        mode: Some(mode.to_owned()),
+        value: Some(sample_text(
+            Some("The Winter Sea".into()),
+            "Sofia Ahn".into(),
+        )),
+        highlights: vec!["0:4:10:#44ccff".into()],
+        ..ReadingProps::default()
+    };
+    let mut book = Reading::from_props("title", title("paged"));
+    lay_out(&mut book, 480.0, 360.0).unwrap();
+    let single = render(&mut book);
+    book.set_props(title("two_up"));
+    lay_out(&mut book, 480.0, 360.0).unwrap();
+    assert!(
+        single == render(&mut book),
+        "no gutter or empty facing page"
+    );
+    assert_eq!(book.accessibility().unwrap().children.len(), 2);
+    let bounds = book.synthetic_accessibility_rect(&[0]).unwrap();
+    assert!((bounds.center().x - 240.0).abs() < 2.0);
+    for x in [bounds.x0 + 4.0, bounds.x1 - 4.0] {
+        assert!(book.word_at((x, bounds.center().y).into()).is_some());
+    }
+}
+
+#[test]
 fn a_chapter_keeps_its_own_marks_until_it_leaves_the_screen() {
     let (mut book, _) = reader("The first chapter has a passage marked in gold.", None);
     book.section = Some(1);
