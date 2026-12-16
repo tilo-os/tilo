@@ -1533,6 +1533,14 @@ impl TextInput {
         input
     }
 
+    /// A composite field that reconciles host updates itself consumes the
+    /// revision here so sync cannot apply it a second time.
+    pub(super) fn poll_local_state(&mut self) -> Option<String> {
+        self.local_state
+            .as_mut()
+            .and_then(tilo_ui_base::local_state::LocalBinding::poll)
+    }
+
     pub fn follows(&self, state: &tilo_ui_base::LocalState<String>) -> bool {
         self.local_state
             .as_ref()
@@ -5166,11 +5174,7 @@ impl Widget for TextInput {
     /// raise below.
     fn sync(&mut self, state: &AppModel, root: &ModelPath) {
         let (state, _) = tilo_ui_base::doc::document_ref(state, root);
-        let local_value = self
-            .local_state
-            .as_mut()
-            .and_then(tilo_ui_base::local_state::LocalBinding::poll);
-        if let Some(value) = local_value {
+        if let Some(value) = self.poll_local_state() {
             self.set_text(&value);
         }
         if let Some(locate) = &self.locate_text {

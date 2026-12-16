@@ -250,7 +250,8 @@ For a desktop issue, start with a headless session. It reuses the session
 build and skips disk assembly and installation.
 
 - `t test app-walk/apps/browser --test open --test local-page` types the app
-  name into system search, opens Browser, answers the permission prompt
+  name one letter at a time, checks the full query and first result,
+  opens Browser, answers the permission prompt
   and checks the contents of a locally served page.
 - `t test app-walk/apps/terminal` checks keyboard input and shell output.
 

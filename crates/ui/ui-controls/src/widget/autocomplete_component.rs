@@ -230,11 +230,22 @@ impl Described for Autocomplete {
     }
 
     fn set_props(&mut self, props: AutocompleteProps) -> bool {
-        let text = props.value.state.get();
-        // A frame may repeat the previous query even after update reported
-        // another edit. Only a changed host value can replace local typing.
-        if !self.edited && text != self.rows_for && text != self.text() {
-            self.set_text(&text);
+        let state = &props.value.state;
+        let text = if self.input.follows(state) {
+            self.input.poll_local_state().unwrap_or_else(|| state.get())
+        } else {
+            state.get()
+        };
+        // Hosts can repeat a frame or skip intermediate queries. A reply to
+        // our own typing updates the rows, never the text. A different value
+        // is an external edit (for example, an agent starting a new search).
+        if let Some(index) = self.pending_queries.iter().position(|query| query == &text) {
+            self.pending_queries.drain(..=index);
+        } else if text != self.rows_for && !self.edited {
+            self.pending_queries.clear();
+            if text != self.text() {
+                self.set_text(&text);
+            }
         }
         self.set_open_list(props.open_list);
         self.set_tab_groups(props.tab_groups);

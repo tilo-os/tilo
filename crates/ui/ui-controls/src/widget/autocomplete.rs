@@ -1,7 +1,7 @@
 //! `Autocomplete` — a text field with a suggestion list that floats below it — and the [`Suggestion`]
 //! rows that list shows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
@@ -659,6 +659,8 @@ pub struct Autocomplete {
     /// ([`Self::set_filter`] off), a keystroke since then leaves them answering an earlier query,
     /// and Enter takes what was typed rather than the row that stood before it.
     rows_for: String,
+    /// Queries sent to a host that computes its own rows, awaiting their results.
+    pending_queries: VecDeque<String>,
     /// The chip rectangles, as last drawn.
     chip_rects: Vec<Rect>,
     rect: Rect,
@@ -704,6 +706,7 @@ impl Autocomplete {
             selected: None,
             pending_selected: None,
             rows_for: String::new(),
+            pending_queries: VecDeque::new(),
             chip_rects: Vec::new(),
             rect: Rect::ZERO,
             last_pointer: Point::ZERO,
@@ -1364,6 +1367,13 @@ impl Widget for Autocomplete {
             // A letter typed is an edit, which the host hears as the text and as the edit it made;
             // only a row or the text taken is a choice, and a row's text is no query.
             if !from_row && let Some(changed) = &self.changed {
+                if !self.filter {
+                    // A host can stop answering. Bound the history even then.
+                    if self.pending_queries.len() == 32 {
+                        self.pending_queries.pop_front();
+                    }
+                    self.pending_queries.push_back(text.clone());
+                }
                 changed.fire(Some(tilo_ui_base::component::Value::Text(text)));
             }
         }
@@ -1638,6 +1648,7 @@ impl Widget for Autocomplete {
     fn set_focus(&mut self, focused: bool) {
         self.input.set_focus(focused);
         if !focused {
+            self.pending_queries.clear();
             self.open = false;
         }
     }
@@ -2285,8 +2296,10 @@ fn refreshing_suggestions_preserves_typing_the_host_has_not_heard() {
     use tilo_ui_base::synthetic_input::{char_key, named_key};
 
     let queue = tilo_ui_base::Intents::default();
+    // The session keeps the field's binding across result frames.
+    let binding = tilo_ui_base::LocalState::new(String::new());
     let props = |query: &str| {
-        let props = AutocompleteProps {
+        let mut props = AutocompleteProps {
             change: Event::View(Intent::new(&queue, "search", "change")),
             open_list: true,
             filter: false,
@@ -2296,6 +2309,7 @@ fn refreshing_suggestions_preserves_typing_the_host_has_not_heard() {
             }],
             ..Default::default()
         };
+        props.value.state = binding.clone();
         props.value.state.set(query.to_owned());
         props
     };
@@ -2308,6 +2322,7 @@ fn refreshing_suggestions_preserves_typing_the_host_has_not_heard() {
     dispatch(&mut field, &char_key("r"));
     // The first query's results arrive before the next update reports the second key.
     field.set_props(props("b"));
+    Widget::sync(&mut field, &doc, &automerge::ROOT);
     Widget::update(&mut field, &doc, &automerge::ROOT);
     assert_eq!(field.text(), "br");
     assert!(
@@ -2316,12 +2331,24 @@ fn refreshing_suggestions_preserves_typing_the_host_has_not_heard() {
     // A refresh can repeat the same query after the edit was sent but
     // before its result arrives. Its rows still answer only the first key.
     field.set_props(props("b"));
+    Widget::sync(&mut field, &doc, &automerge::ROOT);
     assert_eq!(field.text(), "br");
+    // The host can also advance while it is still several edits behind.
+    for letter in ["o", "w", "s", "e", "r"] {
+        dispatch(&mut field, &char_key(letter));
+        Widget::update(&mut field, &doc, &automerge::ROOT);
+    }
+    for answer in ["br", "brow", "brow", "browse"] {
+        field.set_props(props(answer));
+        Widget::sync(&mut field, &doc, &automerge::ROOT);
+        Widget::update(&mut field, &doc, &automerge::ROOT);
+        assert_eq!(field.text(), "browser");
+    }
     assert_eq!(field.highlighted().unwrap().value, "app:books");
     dispatch(&mut field, &named_key(NamedKey::Enter));
     assert_eq!(
         field.take_outcome(),
-        AutocompleteOutcome::Accepted("br".into())
+        AutocompleteOutcome::Accepted("browser".into())
     );
     Widget::update(&mut field, &doc, &automerge::ROOT);
     field.set_props(props("elsewhere"));

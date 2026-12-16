@@ -2826,8 +2826,12 @@ class Walk:
         began = time.monotonic()
         if search:
             self.session.chord("Super", "Space")
-            self.session.type(search)
-            results = self.session.wait_search_rows(search, [search], min(deadline, 10))
+            # A single type request dispatches every key in one compositor turn.
+            # Let earlier results refresh the field between keystrokes, as on a VM.
+            query = search.lower()
+            for letter in query:
+                self.session.type(letter)
+            results = self.session.wait_search_rows(query, [search], min(deadline, 10))
             first = results["rows"][0]["title"]
             if first != search:
                 raise Failed(f"search for {search!r} selected {first!r}")
