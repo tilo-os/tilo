@@ -545,6 +545,119 @@ async fn a_file_its_saver_cannot_see_is_no_change_of_a_folder_shortcut() {
     host.shutdown().await;
 }
 
+/// The owner's shortcut `tidy` of `workspace`, armed on the folder `folder` of its tree through
+/// the capability `inbox`.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+async fn armed_on_folder(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    owner: &tilo_user_identity::DeviceCert,
+    folder: &str,
+) -> Armed {
+    let saver = hex::encode(owner.user_public_key);
+    workspaces
+        .commit_own_membership(
+            workspace,
+            WorkspaceMembershipCommand::Settings(SettingsChange::GrantSandbox {
+                capability: tilo_capabilities::CapOverride::grant(
+                    tilo_action_policy::Grantee::person(saver.clone()),
+                    tilo_capabilities::Scope::FsPath(format!(
+                        "/var/workspace/.workspaces/{workspace}/{folder}"
+                    )),
+                    tilo_capabilities::Access::Read,
+                )
+                .with_id("inbox"),
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+    let described = workspaces
+        .described()
+        .await
+        .into_iter()
+        .find(|described| described.id().to_string() == workspace)
+        .expect("the workspace is held here");
+    Armed {
+        workspace: workspace.to_owned(),
+        shortcut: serde_json::from_value(json!({
+            "id": "tidy",
+            "name": "Tidy",
+            "steps": [],
+            "triggers": [{"trigger": "file_changed", "capability": "inbox"}],
+        }))
+        .unwrap(),
+        saver,
+        agent: None,
+        starter: owner.device_public_key,
+        described,
+    }
+}
+
+/// The files `watch` reports changed, each settled, until one named `until` is among them.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+async fn changed_until(
+    watch: &mut folders::FolderWatch,
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    until: &str,
+) -> Vec<(String, &'static str)> {
+    let mut seen = Vec::new();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !seen.iter().any(|(file, _)| file == until) {
+            let settled = std::time::Instant::now() + folders::SETTLE * 2;
+            seen.extend(
+                watch
+                    .changes_at(workspaces, settled)
+                    .await
+                    .into_iter()
+                    .map(|change| (change.file, change.change.label())),
+            );
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{until} is never a change of the folder: {seen:?}"));
+    seen
+}
+
+/// A shortcut's folder that is not in the tree when the shortcut is armed is looked for again
+/// until it is: a folder moved into its place brings its files into the folder the shortcut
+/// watches, each a file that appeared there.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watched_folder_that_comes_later_reports_what_it_brings() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let host = test_host(dir.path(), &key, &owner).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Home").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    let puts = workspaces.puts();
+    tree_folder(&puts, id, "Drafts").await;
+    tree_file(&puts, id, "Drafts", "scan.pdf").await;
+    let armed = [armed_on_folder(workspaces, &workspace, &owner, "Inbox").await];
+    let mut watch = folders::FolderWatch::default();
+    watch
+        .watch(workspaces, folders::watched_folders(&armed))
+        .await;
+
+    puts.change(id, None, &mut |tree| {
+        let root = tree
+            .resolve_path_ino("")
+            .ok_or_else(|| "the tree has no root".to_owned())?;
+        tree.rename(root, "Drafts", root, "Inbox", tilo_clock::unix_now_ms())
+            .then_some(Value::Null)
+            .ok_or_else(|| "the folder was not moved".to_owned())
+    })
+    .await
+    .expect("the folder is moved into the watched place");
+    assert_eq!(
+        changed_until(&mut watch, workspaces, "scan.pdf").await,
+        [("scan.pdf".to_owned(), "created")]
+    );
+    host.shutdown().await;
+}
+
 /// A shortcut whose trigger is an event the Discord connector reports in one channel.
 fn on_connector_event() -> Shortcut {
     serde_json::from_value(json!({
