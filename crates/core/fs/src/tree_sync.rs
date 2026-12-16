@@ -4712,6 +4712,12 @@ mod tests {
         /// Each hold whose span closed, as it stood then: a span's id is used again once it
         /// closes, so a hold is taken out of the map and kept here when it ends.
         closed: Mutex<Vec<Hold>>,
+        /// How many keeps read the journal's keep of every record, the tree's own last: each is
+        /// one turn of the folder on the tree's records, which a test waits on rather than a
+        /// clock.
+        keeps: std::sync::atomic::AtomicUsize,
+        /// Told whenever one more of them ended.
+        kept: tokio::sync::Notify,
     }
 
     /// One hold of the namespace: where it was taken, on which workspace's tree, and how much
@@ -4721,6 +4727,11 @@ mod tests {
         site: String,
         workspace: String,
         ops: u64,
+        /// The record the work under this hold was done on: a keep takes one hold a record.
+        chunk: Option<TreeChunk>,
+        /// Whether the journal's keep of every record, the tree's own last, was read under it:
+        /// the last hold a keep takes, which ends the folder's turn on the tree's records.
+        pending: bool,
     }
 
     /// The fields a hold or a record span says.
@@ -4729,6 +4740,7 @@ mod tests {
         site: String,
         workspace: String,
         ops: u64,
+        chunk: Option<TreeChunk>,
     }
 
     impl tracing::field::Visit for Said {
@@ -4740,8 +4752,10 @@ mod tests {
             }
         }
         fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
-            if field.name() == "ops" {
-                self.ops = value;
+            match field.name() {
+                "ops" => self.ops = value,
+                "chunk" => self.chunk = TreeChunk::try_from(value).ok(),
+                _ => {}
             }
         }
         fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
@@ -4761,7 +4775,8 @@ mod tests {
             ctx: tracing_subscriber::layer::Context<'_, S>,
         ) {
             let target = attrs.metadata().target();
-            if target != "tilo_fs::namespace_hold" && target != "tilo_fs::tree_record" {
+            let pending = attrs.metadata().name() == "journal.pending";
+            if target != "tilo_fs::namespace_hold" && target != "tilo_fs::tree_record" && !pending {
                 return;
             }
             let parent = ctx
@@ -4792,6 +4807,18 @@ mod tests {
                     .cloned()
                     .flatten()
             });
+            let mut said = Said::default();
+            attrs.record(&mut said);
+            if let Some(hold) = hold.clone()
+                && let Some(held) = self.0.holds.lock_recover().get_mut(&hold)
+            {
+                if let Some(chunk) = said.chunk {
+                    held.chunk = Some(chunk);
+                }
+                // The journal's keep of every record is read last, the tree's own record after
+                // the chunks it lists: the hold that closes over it ends a keep.
+                held.pending |= attrs.metadata().name() == "journal.pending";
+            }
             self.0.holds_of_span.lock_recover().insert(id.clone(), hold);
         }
 
@@ -4799,7 +4826,14 @@ mod tests {
             self.0.holds_of_span.lock_recover().remove(&id);
             let closed = self.0.holds.lock_recover().remove(&id);
             if let Some(hold) = closed {
+                // A keep journals the records one hold each, the journal's keep of all of them
+                // read under the last: the hold that closes over it ends the folder's turn.
+                let ended = hold.site == "keep" && hold.pending;
                 self.0.closed.lock_recover().push(hold);
+                if ended {
+                    self.0.keeps.fetch_add(1, Ordering::SeqCst);
+                    self.0.kept.notify_one();
+                }
             }
         }
 
@@ -5065,6 +5099,100 @@ mod tests {
         assert!(
             heavy.is_empty(),
             "a hold of the namespace did more than one record's work, {most} operations: {heavy:?}"
+        );
+    }
+
+    /// A batch due beside the tree's own record, whose records the workspace's tree just changed,
+    /// journals a record a turn: the tree's own record's turn does one record's work, never that
+    /// of every record the merge brought, so a mount's request waits for one of them and not for
+    /// the tree. The keep that journals this device's own changes is waited on as the event it
+    /// is; nothing here is timed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_tree_own_record_journals_one_record_in_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared::default());
+        another_devices_tree(&shared);
+        let (tell, wakes) = tokio::sync::mpsc::unbounded_channel();
+        let index = {
+            let mut devices = shared.devices.lock_recover();
+            devices.push(tell.clone());
+            devices.len().saturating_sub(1)
+        };
+        let readable = Arc::new(AtomicBool::new(false));
+        let sync = TreeSync::start(Config {
+            workspace: WEIGHED.to_owned(),
+            device: [1; 32],
+            person: Some([2; 32]),
+            kept_at: dir.path().join("tree-1"),
+            documents: Arc::new(Unready(
+                Member(Arc::clone(&shared), index),
+                Arc::clone(&readable),
+            )),
+            writer: Box::new(Member(Arc::clone(&shared), index)),
+            peer: Arc::new(Member(Arc::clone(&shared), index)),
+            content: None,
+            wakes,
+            kept: None,
+            fill: None,
+        })
+        .await
+        .unwrap();
+        // This device's own tree of six thousand files, whose nodes fill the records the
+        // workspace's tree lists: the batch that goes out names them beside the tree's own
+        // record, and the merge of what the workspace brought changes the very same records.
+        {
+            let mut namespace = sync.namespace.lock_recover();
+            for n in 0..6_000 {
+                namespace
+                    .create_file(
+                        crate::namespace::ROOT_INO,
+                        format!("object-{n}"),
+                        None,
+                        1,
+                        1,
+                    )
+                    .unwrap();
+            }
+            namespace.document_heads();
+        }
+        let weighed = Arc::new(Weighed::default());
+        tracing::subscriber::set_global_default(
+            tracing_subscriber::registry().with(WeighLayer(Arc::clone(&weighed))),
+        )
+        .expect("no other subscriber in this test");
+        // The folder's turns on the tree's records are waited on as the events they are: two of
+        // them, so the batch this device's changes gather is long due, and the pass that merges
+        // the workspace's tree is the one that sends it.
+        while weighed.keeps.load(Ordering::SeqCst) < 2 {
+            weighed.kept.notified().await;
+        }
+        // The workspace's tree reads here now, and its records are asked for again: the merge of
+        // what it brought changes the very records the batch carries, so the turn of the tree's
+        // own record is weighed over changes no keep has journaled.
+        readable.store(true, Ordering::SeqCst);
+        tell.send(Wake::Moved).unwrap();
+        sync.wait_sent(Duration::from_secs(120))
+            .await
+            .unwrap_or_else(|error| panic!("the tree never went out: {error}"));
+        assert!(
+            sync.namespace
+                .lock_recover()
+                .lookup(crate::namespace::ROOT_INO, "host-0")
+                .is_some(),
+            "the workspace's tree was merged here"
+        );
+        let most = largest_record(&sync.namespace);
+        assert!(most > 0, "the tree has no record to weigh its holds by");
+        let sites = holds_of(&weighed, WEIGHED);
+        let write = sites.get("write").copied().unwrap_or_default();
+        assert!(
+            write.1 > 1,
+            "the batch carried only one turn of the namespace, so no turn of it could journal a record the merge brought: {sites:?}"
+        );
+        assert!(
+            write.0 <= most.saturating_mul(2),
+            "a turn of the batch did {} operations where one record does {most}, so its hold was over more than one record of the tree: {sites:?}",
+            write.0
         );
     }
 
