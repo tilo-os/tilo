@@ -1079,7 +1079,7 @@ action open_window(resource: host.Resource) {
             let words = Value::List(vec![Value::Int(0), Value::Int(4)]);
             window.fire_with(&reading, "showing", Some(&words)).unwrap();
             window.poll_patches().unwrap();
-            let preview = |window: &mut ViewInstance, label: &str, value: f64| {
+            let open_location = |window: &mut ViewInstance| {
                 let button = of_kind(window.tree(), "ui.Button").into_iter()
                     .find(|node| node.props.get("description").and_then(Value::as_text) == Some("Go to location"))
                     .expect("the page indicator opens navigation").key.clone();
@@ -1087,9 +1087,16 @@ action open_window(resource: host.Resource) {
                 window.poll_patches().unwrap();
                 let dialog = of_kind(window.tree(), "ui.ModalDialog").into_iter()
                     .find(|node| text_prop(node, "title") == "Go to location").unwrap();
-                let key = dialog.key.clone();
-                let slider = of_kind(dialog, "ui.Slider").into_iter()
-                    .find(|node| text_prop(node, "label") == label).unwrap().key.clone();
+                dialog.key.clone()
+            };
+            let preview = |window: &mut ViewInstance, label: &str, value: f64| {
+                let key = open_location(window);
+                let dialog = of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                    .find(|node| node.key == key).unwrap();
+                let sliders = of_kind(dialog, "ui.Slider");
+                assert_eq!(sliders.len(), 1);
+                assert_eq!(text_prop(sliders[0], "label"), label);
+                let slider = sliders[0].key.clone();
                 window.fire_with(&slider, "change", Some(&Value::Float(value))).unwrap();
                 window.poll_patches().unwrap();
                 key
@@ -1097,16 +1104,17 @@ action open_window(resource: host.Resource) {
             let dialog = preview(&mut window, "Page in chapter", 9.0);
             let destination = of_kind(window.tree(), "ui.ModalDialog").into_iter()
                 .find(|node| node.key == dialog).unwrap();
-            let projected = prop(of_kind(destination, "ui.ProgressBar")[0], "value")
-                .parse::<f64>().unwrap();
-            assert!(projected > 0.2 && projected < 0.3, "the preview counts the book, not just this chapter");
+            assert!(of_kind(destination, "ui.Text").iter().any(|label| {
+                let value = text_prop(label, "value");
+                value.strip_prefix('≈').and_then(|v| v.strip_suffix("% of book"))
+                    .and_then(|v| v.parse::<u32>().ok()).is_some_and(|p| (20..30).contains(&p))
+            }), "the preview counts the book, not just this chapter");
             assert_eq!(number_prop(of_kind(window.tree(), "ui.Reading")[0], "preview_at"), Some(8));
             // A measurement for a page the slider already passed can arrive late.
             let shows_destination = |window: &ViewInstance| {
                 let sheet = of_kind(window.tree(), "ui.ModalDialog").into_iter()
                     .find(|node| node.key == dialog).unwrap();
-                of_kind(sheet, "ui.Text").iter().any(|node|
-                    text_prop(node, "value").starts_with("found it on the shingle"))
+                text_prop(of_kind(sheet, "ui.Reading")[0], "sample").starts_with("found it on the shingle")
             };
             for (page, visible) in [(7, false), (8, true)] {
                 let measured = Value::List([2, 8, 145, 600, page, 0].map(Value::Int).into());
@@ -1140,11 +1148,16 @@ action open_window(resource: host.Resource) {
             assert_eq!(books.progress(&book, "character"), serde_json::json!(-1));
             window.fire_with(&reading, "showing", Some(&later)).unwrap();
             window.poll_patches().unwrap();
-            let dialog = preview(&mut window, "Chapter", 2.0);
+            let dialog = open_location(&mut window);
+            let sheet = of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                .find(|node| node.key == dialog).unwrap();
+            let excerpt = of_kind(sheet, "ui.Reading")[0].key.clone();
+            window.fire_with(&excerpt, "boundary", Some(&Value::Int(1))).unwrap();
+            window.poll_patches().unwrap();
             let destination = of_kind(window.tree(), "ui.ModalDialog").into_iter()
                 .find(|node| node.key == dialog).unwrap();
-            assert!(of_kind(destination, "ui.Text").iter().any(|node|
-                text_prop(node, "value").starts_with("The tide came in under the fog")),
+            assert!(text_prop(of_kind(destination, "ui.Reading")[0], "sample")
+                .starts_with("The tide came in under the fog"),
                 "recognise the destination by its opening words beyond the heading");
             assert_eq!(books.progress(&book, "chapter"), serde_json::json!(0));
             window.fire(&dialog, "act_primary").unwrap();

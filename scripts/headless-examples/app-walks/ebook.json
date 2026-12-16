@@ -194,8 +194,7 @@
         {
           "wait_for": "Start of chapter"
         },
-        {"click": "Chapter"},
-        {"key": "Home"},
+        {"press_any": ["Previous chapter"]},
         {"wait_for": "The tide came in over the glass, and the glass held its light."},
         {"press_any": ["Current chapter"]},
         {"wait_for": "The glass stood in the window and gathered the morning."},

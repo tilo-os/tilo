@@ -3933,80 +3933,119 @@ view book_page(b: Book) {
                     .then(set(reveal, []))
                     .then(set(seeking, false))
             }
-            stack(gap: .related, padding: .related) {
-                row(gap: .related, align: .center) {
-                    text(
-                        "Chapter {target + 1} of {total_chapters}",
-                        role: .caption,
-                        secondary: true,
-                    )
-                    spacer()
-                    text(
-                        if same and not current and not measured {
-                            "≈{percent}%"
-                        } else { "{percent}%" },
-                        role: .caption,
-                    )
-                }
-                ui.ProgressBar(value: preview, accessible_name: "Reading progress")
-                if total_chapters > 1 {
-                    ui.Slider(
-                        value: (target + 1).to_float(),
-                        label: "Chapter",
-                        min: 1.0,
-                        max: total_chapters.to_float(),
-                        step: 1.0,
-                    ) {
-                        on change(n): set(destination, n.to_int() - 1)
-                    }
-                }
-                if not same {
-                    row(align: .center, gap: .related, wrap: true) {
-                        text("Start of chapter", role: .caption, secondary: true)
-                        spacer()
-                        ui.Button("Current chapter", icon: .undo_2, role: .plain) {
-                            on press: set(destination, chapter)
-                                .then(set(draft_page, page.max(0)))
-                                .then(set(draft_place, place))
-                        }
-                    }
-                } else if scrolling {
-                    text("{(target_place * 100.0 + 0.5).to_int()}% through chapter")
-                    ui.Slider(
-                        value: target_place * 100.0,
-                        label: "Position in chapter",
-                        min: 0.0,
-                        max: 100.0,
-                        step: 1.0,
-                    ) {
-                        on change(percent): set(draft_place, percent / 100.0)
-                    }
-                } else if pages > 1 {
-                    text("Page {target_page + 1} of {pages}")
-                    ui.Slider(
-                        value: (target_page + 1).to_float(),
-                        label: "Page in chapter",
-                        min: 1.0,
-                        max: pages.to_float(),
-                        step: 1.0,
-                    ) {
-                        on change(n): set(draft_page, n.to_int() - 1)
-                    }
-                } else {
-                    text("Start of chapter", secondary: true)
-                }
+            stack(gap: .related) {
+                let heading = b.chapters.at(target)?.title ?? ""
                 let opening = target_page == 0 and target_place == 0.0
                 let excerpt = if current {
                     reading_excerpt(b, chapter, block_here, character)
                 } else if measured {
                     reading_excerpt(b, target, inspected.at(0) ?? 0, inspected.at(1) ?? 0)
                 } else if opening { reading_excerpt(b, target, 0, 0) } else { "" }
-                let heading = b.chapters.at(target)?.title ?? ""
-                if heading != "" {
-                    text(heading, role: .heading)
+                if total_chapters > 1 {
+                    row(align: .center, gap: .none) {
+                        ui.Button(
+                            "Previous chapter",
+                            icon: .chevron_left,
+                            icon_only: true,
+                            role: .plain,
+                            enabled: target > 0,
+                            description: if target == 0 {
+                                "Already at the beginning of the book"
+                            } else { b.chapters.at(target - 1)?.title ?? "" },
+                        ) {
+                            on press: set(destination, (target - 1).max(0))
+                        }
+                        spacer()
+                        ui.MenuButton("Chapter {target + 1} of {total_chapters}", role: .plain) {
+                            for c in b.chapters {
+                                let index = b.chapters.index_of(c) ?? 0
+                                ui.MenuItem(
+                                    if c.title == "" { "Chapter {index + 1}" } else { c.title },
+                                    checked: index == target,
+                                ) {
+                                    on choose: set(destination, index)
+                                }
+                            }
+                        }
+                        spacer()
+                        ui.Button(
+                            "Next chapter",
+                            icon: .chevron_right,
+                            icon_only: true,
+                            role: .plain,
+                            enabled: target + 1 < total_chapters,
+                            description: if target + 1 == total_chapters {
+                                "Already at the end of the book"
+                            } else { b.chapters.at(target + 1)?.title ?? "" },
+                        ) {
+                            on press: set(destination, (target + 1).min(total_chapters - 1))
+                        }
+                    }
                 }
-                if excerpt != "" and excerpt != heading {
-                    text(excerpt, role: .reading)
+                ui.Reading(
+                    sample: if excerpt == heading { "" } else { excerpt },
+                    sample_heading: heading,
+                    section: target,
+                    paper: paper_of(lib, invoker),
+                    ink: ink_of(lib, invoker),
+                    margin: my_margin(lib, invoker),
+                    scale: 0.85,
+                    face: my_face(lib, invoker),
+                    language: b.language,
+                    animate_turns: my_animate_turns(lib, invoker),
+                ) {
+                    on boundary(step: Int): set(
+                        destination,
+                        (target + step).clamp(0, total_chapters - 1),
+                    )
+                }
+                // Leave room for the thumb beyond both ends of the track.
+                stack(gap: .none, padding: .related) {
+                    row(align: .center, gap: .related, wrap: true) {
+                        text(
+                            if same and scrolling {
+                                "{(target_place * 100.0 + 0.5).to_int()}% through chapter"
+                            } else if same and pages > 1 {
+                                "Page {target_page + 1} of {pages}"
+                            } else { "Start of chapter" },
+                            role: .caption,
+                            secondary: true,
+                        )
+                        spacer()
+                        text(
+                            if same and not current and not measured {
+                                "≈{percent}% of book"
+                            } else { "{percent}% of book" },
+                            role: .caption,
+                        )
+                    }
+                    if not same {
+                        ui.Button("Current chapter", icon: .undo_2, role: .plain) {
+                            on press: set(destination, chapter)
+                                .then(set(draft_page, page.max(0)))
+                                .then(set(draft_place, place))
+                        }
+                    } else if scrolling {
+                        ui.Slider(
+                            value: target_place * 100.0,
+                            label: "Position in chapter",
+                            min: 0.0,
+                            max: 100.0,
+                            step: 1.0,
+                        ) {
+                            on change(percent): set(draft_place, percent / 100.0)
+                        }
+                    } else if pages > 1 {
+                        ui.Slider(
+                            value: (target_page + 1).to_float(),
+                            label: "Page in chapter",
+                            min: 1.0,
+                            max: pages.to_float(),
+                            step: 1.0,
+                        ) {
+                            on change(n): set(draft_page, n.to_int() - 1)
+                        }
+                    }
                 }
                 if not origin.is_empty() {
                     ui.Button("Keep reading here", icon: .check, role: .plain) {
