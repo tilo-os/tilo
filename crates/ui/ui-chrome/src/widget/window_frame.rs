@@ -1377,6 +1377,9 @@ impl Decorator for WindowFrame {
             return;
         };
         self.bar = self.bar_row(&m);
+        if self.bar.is_zero_area() {
+            self.rest_on_bar(false);
+        }
         let mut controls = self.controls_rect();
         if self.merged && !self.bar_in_shell && controls.area() > 0.0 {
             let by = self.controls_offset(&m, self.bar, controls);
@@ -1486,8 +1489,10 @@ impl Decorator for WindowFrame {
         // counts whole.
         let ink = tilo_ui::control_hints::anchors::wants_ink()
             .then(|| tilo_ui::control_hints::ink::of(&*self).unwrap_or_else(|| vec![rect]));
-        self.anchor
-            .state(self.focused, self.on_bar, self.carries.is_some());
+        // The carried place survives a switch to shell controls, but the
+        // grab target disappears. A hint needs a real bar to point to.
+        let movable = self.carries.is_some() && !self.bar.is_zero_area();
+        self.anchor.state(self.focused, self.on_bar, movable);
         self.anchor.drawn(transform, rect, self.bar, ink);
         // The edge a person resizes this window by, so the hint that teaches it stands beside
         // that edge rather than beside a canvas's places.
