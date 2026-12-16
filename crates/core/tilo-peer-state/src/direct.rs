@@ -7235,7 +7235,7 @@ mod tests {
         let member_entry = device(&root, 0x63);
         let roster = vec![host_entry.clone(), member_entry.clone()];
         let host_key = host_entry.0.clone();
-        let member_key = member_entry.0.clone();
+        let member_key = member_entry.0;
 
         let host_link = link(&roster, RevocationList::new());
         let hint = tilo_workspace_join::sign_transport_hint(

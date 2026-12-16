@@ -314,6 +314,47 @@ tilo_test_env::scenario! {
         assert!(taken.is_empty(), "a newcomer takes its owner from {taken:?}");
     }
 
+    phase an_unsigned_founding_is_refused;
+    // A first change naming the owner and listing their device, which no device signed: the
+    // newcomer takes no owner from it, nor does its start check alone.
+    {
+        let (_, owner) = owner();
+        let (taken, start) = first_copy_of(&founding_naming(&owner, None));
+        assert!(
+            taken.as_ref().is_err_and(
+                |refusal| refusal.contains(&CompactionRefusal::NotFounded.to_string())
+            ),
+            "{taken:?}"
+        );
+        assert_eq!(start, Err(CompactionRefusal::NotFounded));
+    }
+
+    phase a_founding_signed_with_another_key_is_refused_even_with_the_owners_certificate;
+    // The founding's operation carries the owner's device certificate, but another key signed
+    // it: the newcomer takes no owner from it, nor does its start check alone.
+    {
+        let (_, owner) = owner();
+        let stranger_key = SigningKey::from_bytes(&[62; 32]);
+        let founding = founding_naming(
+            &owner,
+            Some(&|doc| {
+                owner_row_op(
+                    (&owner, &stranger_key),
+                    Vec::new(),
+                    crate::members::op::pending_writes(doc).unwrap(),
+                )
+            }),
+        );
+        let (taken, start) = first_copy_of(&founding);
+        assert!(
+            taken.as_ref().is_err_and(
+                |refusal| refusal.contains(&CompactionRefusal::NotFounded.to_string())
+            ),
+            "{taken:?}"
+        );
+        assert_eq!(start, Err(CompactionRefusal::NotFounded));
+    }
+
     phase a_first_copy_is_anchored_only_on_what_the_device_it_joined_through_signed;
     // A stranger founds a workspace of their own under this workspace's id, signed whole by
     // their own device, admits the newcomer's person and lists the newcomer's device: its
@@ -368,9 +409,10 @@ tilo_test_env::scenario! {
         // The newcomer's device row, written and signed by the stranger's device.
         let mut forged = document_of(&theirs);
         forged.set_actor(automerge::ActorId::from(stranger.device_public_key.to_vec()));
-        let identities = match forged.get(ROOT, "peer_identities_v1").unwrap() {
-            Some((automerge::Value::Object(_), identities)) => identities,
-            _ => panic!("the founding's device rows"),
+        let Some((automerge::Value::Object(_), identities)) =
+            forged.get(ROOT, "peer_identities_v1").unwrap()
+        else {
+            panic!("the founding's device rows")
         };
         let row = crate::state::DeviceRow {
             device_cert: newcomer_device.clone(),
