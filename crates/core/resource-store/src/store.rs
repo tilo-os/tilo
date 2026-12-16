@@ -2121,7 +2121,7 @@ impl Store {
         self.existing(doc)
             .ok()
             .flatten()
-            .map(|document| document.get_heads())
+            .map(automerge::Automerge::get_heads)
             .unwrap_or_default()
     }
 
