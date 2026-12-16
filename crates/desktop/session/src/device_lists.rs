@@ -1,7 +1,7 @@
 //! This device's lists as resources of the session's: its windows, the tray, the agents at the
 //! person's peer network and the styles, and inviting into a workspace. A shell's views read them, and
-//! so does a script or an agent, through the API, by the same addresses: one reading for every
-//! reader.
+//! so does a script or an agent, through the API, by the same addresses. Only Settings reads
+//! the codes the person hands to another device or workspace member.
 
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -554,6 +554,20 @@ struct Issued {
 }
 
 impl Issued {
+    /// Other apps use this resource to open links and show the pairing sheet.
+    /// They need its address, but neither credential from a previous press in Settings.
+    fn invite_for(&self, app: &str, workspace: String) -> Invite {
+        let mut invite = Invite {
+            workspace,
+            ..Invite::default()
+        };
+        if app == tilo_app_id::apps::SETTINGS {
+            invite.ticket.clone_from(&self.ticket);
+            invite.link.clone_from(&self.link);
+        }
+        invite
+    }
+
     fn device_ticket(&mut self, answer: &Value) -> Result<(), String> {
         let code = answer
             .get("ticket")
@@ -816,7 +830,7 @@ impl DeviceLists {
     }
 
     /// The reading of one of the lists, by its resource.
-    fn list(&self, resource: &str) -> Option<Value> {
+    fn list(&self, app: &str, resource: &str) -> Option<Value> {
         match resource {
             WINDOWS_RESOURCE => Some(reading(&crate::windows::Windows {
                 all: self
@@ -893,12 +907,8 @@ impl DeviceLists {
                         .map(|workspace| workspace.id().to_string())
                         .unwrap_or_default()
                 });
-                let issued = self.issued.lock_recover();
-                Some(reading(&Invite {
-                    workspace,
-                    ticket: issued.ticket.clone(),
-                    link: issued.link.clone(),
-                }))
+                let invite = self.issued.lock_recover().invite_for(app, workspace);
+                Some(reading(&invite))
             }
             _ => None,
         }
@@ -1617,7 +1627,11 @@ impl Service for DeviceLists {
     }
 
     fn read(&self, resource: &str) -> Option<Value> {
-        self.list(resource)
+        self.list("", resource)
+    }
+
+    fn read_for(&self, app: &str, _workspace: &str, resource: &str) -> Option<Value> {
+        self.list(app, resource)
     }
 
     fn poll(&mut self) -> bool {
@@ -1722,6 +1736,28 @@ impl Service for DeviceLists {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_settings_reads_the_issued_device_code_and_invitation_link() {
+        let mut issued = Issued::default();
+        issued
+            .device_ticket(&serde_json::json!({"ticket": "one-use"}))
+            .expect("a device code");
+        issued.invitation("private-link");
+        for app in [
+            "",
+            "so.tilo.files",
+            "so.tilo.migrate",
+            "so.tilo.settings.other",
+        ] {
+            let invite = issued.invite_for(app, "home".into());
+            assert_eq!(invite.workspace, "home");
+            assert!(invite.ticket.is_empty() && invite.link.is_empty());
+        }
+        let invite = issued.invite_for(tilo_app_id::apps::SETTINGS, "home".into());
+        assert_eq!(invite.ticket, "one-use");
+        assert_eq!(invite.link, "private-link");
+    }
 
     /// A window whose app stopped answering says so in the reading every view of the shell reads,
     /// and only for that window.
