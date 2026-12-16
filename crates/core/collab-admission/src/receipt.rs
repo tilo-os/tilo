@@ -309,7 +309,10 @@ fn decide_change_op(
         .filter(|_| op.surface.is_some() || pinned.is_some())
     else {
         return decide_as_document_edit(
-            (opened_changes(op, opened)?.as_deref(), &op.claims),
+            (
+                opened_changes(op, opened, whole_read(document, holding))?.as_deref(),
+                &op.claims,
+            ),
             (document, holding),
             allows,
             (imported, signer),
@@ -321,7 +324,7 @@ fn decide_change_op(
     let kind = kind.or(content);
     let surface_for =
         |kind: Option<&str>| source.surface(document, kind.or(content), op.surface.as_ref());
-    let Some(changes) = opened_changes(op, opened)? else {
+    let Some(changes) = opened_changes(op, opened, whole_read(document, holding))? else {
         // A sealed op: the server decides the claims its envelope carries, each as who it names
         // ([`sealed_invoker`]); devices check the changes once they open them.
         let mut claims = op.claims.clone();
@@ -514,11 +517,20 @@ fn check_undo_marks(
 fn opened_changes(
     op: &SignedOp,
     opened: Option<&[automerge::Change]>,
+    whole: bool,
 ) -> Result<Option<Vec<automerge::Change>>, ReceiptRefusal> {
     match opened {
         Some(opened) => Ok(Some(opened.to_vec())),
-        None => cleartext_changes(op),
+        None => cleartext_changes(op, whole),
     }
+}
+
+/// Whether a change of `document` sent whole is read as the changes it carries: a record of a
+/// workspace's files tree that this receiver already has content for, which is where a write a
+/// per-file Deny holds could slip in with the record around it.
+fn whole_read(document: &WrittenDocument<'_>, holding: Option<&automerge::Automerge>) -> bool {
+    collab_types::receipt::is_tree_record(document.document)
+        && holding.is_some_and(|held| !held.get_heads().is_empty())
 }
 
 /// Refuse a change named the record's genesis that is not the record's first: one that builds on
@@ -743,7 +755,7 @@ fn admittable_compaction(
 /// whoever reads it knows whose change was refused.
 #[must_use]
 pub fn claimed_invokers(op: &SignedOp) -> Vec<Acting> {
-    let named: Vec<Option<Acting>> = match cleartext_changes(op) {
+    let named: Vec<Option<Acting>> = match cleartext_changes(op, false) {
         Ok(Some(changes)) => changes
             .iter()
             .map(collab_types::claim::invoker_of)
@@ -763,10 +775,15 @@ pub fn claimed_invokers(op: &SignedOp) -> Vec<Acting> {
     invokers
 }
 
-/// The hashes of the changes a cleartext op carries; `None` for a sealed
-/// op or one segment of a larger mutation, whose changes are checked once
-/// readable.
-fn cleartext_changes(op: &SignedOp) -> Result<Option<Vec<automerge::Change>>, ReceiptRefusal> {
+/// The hashes of the changes a cleartext op carries; `None` for a sealed op, one segment of a
+/// larger mutation, whose changes are checked once readable, or a record sent whole into a record
+/// this receiver does not keep yet (`whole` says it does): a founding is a checkpoint its author's
+/// device wrote, and the changes that merge into a record already kept are read as any other
+/// change is, so a write cannot slip in by sending the record it belongs to whole.
+fn cleartext_changes(
+    op: &SignedOp,
+    whole: bool,
+) -> Result<Option<Vec<automerge::Change>>, ReceiptRefusal> {
     if op.encryption.is_some() {
         return Ok(None);
     }
@@ -774,7 +791,10 @@ fn cleartext_changes(op: &SignedOp) -> Result<Option<Vec<automerge::Change>>, Re
         Ok(DocumentMutation::Incremental(bytes)) => crate::claim::parse_changes(&bytes)
             .map(Some)
             .map_err(|_| ReceiptRefusal::Unclaimed),
-        // A snapshot is a checkpoint; segments are decided once whole.
+        Ok(DocumentMutation::Snapshot(bytes)) if whole => tilo_automerge_isolate::load(&bytes)
+            .map(|mut record| Some(record.get_changes(&[])))
+            .map_err(|_| ReceiptRefusal::Unclaimed),
+        // A record sent whole into one this receiver keeps not, or a segment, is a checkpoint.
         Ok(DocumentMutation::Snapshot(_)) | Err(_) => Ok(None),
     }
 }

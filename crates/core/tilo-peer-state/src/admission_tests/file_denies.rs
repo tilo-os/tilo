@@ -184,6 +184,40 @@ fn founding_op(
     envelope
 }
 
+/// The op this device signs, changing `record` with the history entry `message` writes, whose
+/// `edit` makes the change, and sending the record whole as a snapshot rather than the change.
+fn member_snapshot(
+    peer: &StatePeer,
+    record: &str,
+    (key, _): (&SigningKey, &DeviceCert),
+    message: impl FnOnce(&AutoCommit) -> String,
+    edit: impl FnOnce(&mut AutoCommit, &automerge::ObjId),
+    now: SystemTime,
+) -> collab_types::SignedOp {
+    let mut doc = AutoCommit::load(&peer.document(FILES, record).unwrap()).unwrap();
+    doc.set_actor(automerge::ActorId::from(
+        key.verifying_key().to_bytes().to_vec(),
+    ));
+    let message = message(&doc);
+    let (_, nodes) = doc.get(ROOT, "nodes").unwrap().unwrap();
+    edit(&mut doc, &nodes);
+    doc.commit_with(CommitOptions::default().with_message(message));
+    let author = collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes());
+    let mut envelope = collab_types::SignedOp::new_unsigned(
+        collab_types::DocumentMutation::Snapshot(doc.save())
+            .encode()
+            .unwrap(),
+        collab_types::document_artifact_id(FILES, WORKSPACE, record),
+        author,
+        collab_types::document_attestation_id(FILES, WORKSPACE, record),
+        collab_types::OpKind::Change,
+        now,
+        1,
+    );
+    collab_types::sign_op(&mut envelope, key).unwrap();
+    envelope
+}
+
 /// `envelope`, a write of `record`, as this device sends it.
 fn sent(record: &str, envelope: collab_types::SignedOp) -> NeighbourMsg {
     NeighbourMsg::AppDocument {
@@ -844,6 +878,49 @@ tilo_test_env::scenario! {
         assert!(
             chunks_of(&peer).contains(&"2".to_owned()),
             "the chunk the member listed is not in the tree"
+        );
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_kept_file_cannot_be_changed_by_sending_the_record_whole;
+
+    phase a_snapshot_naming_the_kept_file_is_refused;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret();
+        let secret = node_of(&peer, SECRET);
+        // The member sends the record whole, its change inside: the change is the write it is,
+        // not a checkpoint the receiver takes on its word.
+        let envelope = member_snapshot(
+            &peer,
+            &chunk(),
+            (&key, &cert),
+            |doc| {
+                ActionContext::for_resource(chunk(), TREE_KIND, "Files")
+                    .with_app(FILES, "Files")
+                    .with_described(
+                        Described::new(Did::Verb(VerbCall::new(
+                            ActionKey::new(FILES, TREE_KIND, "move"),
+                            [],
+                        )))
+                        .on(SECRET, SECRET),
+                    )
+                    .with_invoker(ActionInvoker::person(hex::encode(cert.user_public_key)))
+                    .entry_in(doc)
+                    .unwrap()
+            },
+            |doc, nodes| {
+                let node = field_of(doc, nodes, SECRET);
+                doc.put(&node, "name", "stolen.md").unwrap();
+            },
+            now,
+        );
+        take(&mut peer, sent(&chunk(), envelope), now)
+            .expect_err("a record sent whole took a write of the kept file with it");
+        assert_eq!(
+            node_of(&peer, SECRET),
+            secret,
+            "the kept file was renamed by a record sent whole"
         );
     }
 }
