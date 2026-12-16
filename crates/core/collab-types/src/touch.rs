@@ -211,7 +211,7 @@ pub fn touched(
         }
         touch.content = true;
         if tree {
-            tree_content(change, touch);
+            tilo_actions::profiling::measure("store.tree_values", || tree_content(change, touch));
         }
         return Some((touched, Vec::new()));
     }

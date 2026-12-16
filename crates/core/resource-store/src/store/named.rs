@@ -1017,4 +1017,67 @@ mod tests {
             "the document names what the snapshot named, each address with its places"
         );
     }
+
+    /// The scope a read of a tree change's values runs as.
+    const TREE_VALUES: &str = "store.tree_values";
+
+    /// How many reads of a tree change's values `samples` took.
+    fn tree_values(samples: &[tilo_actions::profiling::Sample]) -> usize {
+        samples
+            .iter()
+            .filter(|sample| sample.phase == TREE_VALUES)
+            .map(|sample| sample.calls)
+            .sum()
+    }
+
+    /// Starting a store from a tree chunk reads none of its changes' values: the values are what
+    /// judging a change reads, and a start judges nothing.
+    #[test]
+    fn a_load_of_a_tree_chunk_reads_no_values() {
+        let (store, _) = chunked(&ScalarValue::Str(
+            format!("tilo.content:{}", hash(7)).into(),
+        ));
+        let doc = store
+            .content_doc(TREE, "chunk.1")
+            .expect("the chunk has a content document");
+        let bytes = store
+            .document(&doc)
+            .expect("the content document is in memory")
+            .save();
+        let mut restarted = tree();
+        let (loaded, samples) = observe(|| restarted.load(&doc, &bytes));
+        loaded.unwrap();
+        assert_eq!(
+            tree_values(&samples),
+            0,
+            "a start read the values of the chunk's changes"
+        );
+    }
+
+    /// Judging a write of a tree chunk reads its values once, and no holder reads them a second
+    /// time for the same change.
+    #[test]
+    fn a_judged_tree_change_reads_its_values_once() {
+        let (mut device, writes) = chunked(&ScalarValue::Str(
+            format!("tilo.content:{}", hash(7)).into(),
+        ));
+        let mut peer = tree();
+        peer.apply_writes(&writes);
+        let ((), changed) = device
+            .edit_content(TREE, "chunk.1", &Stamp::default(), |tx, _| {
+                let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+                let (_, node) = tx.get(&nodes, "node-2")?.unwrap();
+                tx.put(&node, "hash", hash(1234))?;
+                Ok(())
+            })
+            .unwrap();
+        let changed = changed.expect("the write is a change");
+        let (judged, samples) = observe(|| peer.check_write(&changed, [7; 32]));
+        assert!(judged.is_ok(), "the values the protocol writes are taken");
+        assert_eq!(
+            tree_values(&samples),
+            1,
+            "judging a tree change read its values"
+        );
+    }
 }

@@ -5941,6 +5941,115 @@ mod store {
             refused(&[written.unwrap()], &mut peer),
             "a text naming content is refused"
         );
+        assert!(
+            peer.naming_content(&address, &|_| true).is_empty(),
+            "a refused text names nothing to the peer"
+        );
+        // A text marked: a mark's value is a value the tree's readers read too.
+        let (mut device, mut peer) = tree_and_peer();
+        let ((), written) = device
+            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
+                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                let prose = tx.put_object(&node, "note", ObjType::Text)?;
+                tx.splice_text(&prose, 0, 0, "a note")?;
+                tx.mark(
+                    &prose,
+                    automerge::marks::Mark::new(
+                        "link".to_owned(),
+                        ScalarValue::Str(address.clone().into()),
+                        0,
+                        6,
+                    ),
+                    automerge::marks::ExpandMark::None,
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            refused(&[written.unwrap()], &mut peer),
+            "a mark naming content is refused"
+        );
+        // A table, which a tree holds no more than a list or a text.
+        let (mut device, mut peer) = tree_and_peer();
+        let ((), written) = device
+            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
+                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                tx.put_object(&node, "rows", ObjType::Table)?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            refused(&[written.unwrap()], &mut peer),
+            "a table in a tree chunk is refused"
+        );
+        // A key two maps deep, and a link in its own scheme.
+        for form in [
+            format!("tilo-blob://{}", "b".repeat(64)),
+            format!("blake3:{}:12", "c".repeat(64)),
+        ] {
+            let (mut device, mut peer) = tree_and_peer();
+            let ((), written) = device
+                .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+                    let (_, nodes) = tx.get(root, "nodes")?.unwrap();
+                    let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                    let inner = tx.put_object(&node, "inner", ObjType::Map)?;
+                    tx.put(&inner, form.as_str(), "a value")?;
+                    Ok(())
+                })
+                .unwrap();
+            assert!(
+                refused(&[written.unwrap()], &mut peer),
+                "a key two maps deep naming content as {form:?} is refused"
+            );
+            assert!(
+                peer.naming_content(&form, &|_| true).is_empty(),
+                "a refused key names nothing to the peer"
+            );
+        }
+    }
+
+    /// A tree's record keeps the values its protocol writes and no fields after its founding: a
+    /// field's members are indexed as what the record names, so a member that reads as an
+    /// address would grant the tree's readers the content at it.
+    #[test]
+    fn a_tree_records_fields_are_refused() {
+        use collab_types::store::{Cell, Value};
+        const TREE: &str = "files.tree";
+        let address = format!("tilo.content:{}", "d".repeat(64));
+        let (mut device, mut peer) = tree_and_peer();
+        let anyone = |_: &Proposal<'_>| true;
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "nodes".to_owned(),
+            Cell::Set(BTreeSet::from([Value::Text(address.clone())])),
+        );
+        let written = device
+            .put(
+                TREE,
+                "chunk.1",
+                Resource {
+                    readers: MEMBERS.to_owned(),
+                    parent: Some("files".to_owned()),
+                    order: None,
+                    fields,
+                    read: None,
+                },
+                &stamp("$undo", "i2"),
+            )
+            .unwrap();
+        assert!(
+            matches!(
+                deliver(&written, &mut peer, &anyone).as_slice(),
+                [Refusal::Undeclared(_)]
+            ),
+            "a field written on a tree's record is refused"
+        );
+        assert!(
+            peer.naming_content(&address, &|_| true).is_empty(),
+            "a refused field names nothing to the peer"
+        );
     }
 
     #[test]
