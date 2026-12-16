@@ -69,6 +69,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
 
 [target.'cfg(windows)'.dependencies]
+cap-std = "3.4.6"
 open = { workspace = true, features = ["shellexecute-on-windows"] }
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
 mime_guess.workspace = true

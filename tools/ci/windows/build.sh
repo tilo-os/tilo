@@ -153,8 +153,10 @@ print(paths[0])' "${TMPDIR:-/tmp}/imager-tests.json")"
     # The unit tests of the platform layer the daemon stands on, for Wine to run:
     # one executable per crate, named by it. First, so a layer that stops compiling
     # is named even while something above it does too.
-    for crate in $windows_platform_tests; do
-      cargo xwin test --locked --no-run -p "$crate" --all-features --lib --target "$target" \
+    platform_test() {
+      local crate="$1" executable
+      shift
+      cargo xwin test --locked --no-run -p "$crate" "$@" --target "$target" \
         --message-format json-render-diagnostics > "${TMPDIR:-/tmp}/$crate-tests.json"
       executable="$(python3 -I -c '
 import json, sys
@@ -165,7 +167,11 @@ if len(paths) != 1:
 print(paths[0])' "${TMPDIR:-/tmp}/$crate-tests.json")"
       mkdir -p "$out/platform-tests"
       install -m 0644 "$executable" "$out/platform-tests/$crate.exe"
+    }
+    for crate in $windows_platform_tests; do
+      platform_test "$crate" --all-features --lib
     done
+    platform_test tilo-dialogs --test chosen_folder
     # The daemon and the tilolang runtime programs of a Tilo desktop: cross-built
     # so that a platform arm which stops compiling is a failed check, and so the
     # x86_64 daemon can be run under Wine to prove it refuses legibly. The

@@ -906,6 +906,61 @@ pub struct ChosenEntry {
     pub modified: i64,
 }
 
+/// List a folder the chooser handed the app. Opening an entry still goes
+/// through the chooser under the original grant.
+///
+/// # Errors
+/// The folder handle or its directory stream cannot be read.
+#[cfg(unix)]
+pub fn chosen_entries(folder: &File) -> Result<Vec<ChosenEntry>, String> {
+    use std::os::fd::AsRawFd as _;
+    chosen_folder_entries(folder.as_raw_fd())
+}
+
+/// List a chosen folder without following links, junctions or other reparse points.
+///
+/// # Errors
+/// The folder handle or its directory stream cannot be read.
+#[cfg(windows)]
+pub fn chosen_entries(folder: &File) -> Result<Vec<ChosenEntry>, String> {
+    use cap_std::fs::{Dir, MetadataExt as _};
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let unreadable = |error: std::io::Error| format!("the chosen folder can't be read: {error}");
+    let dir = Dir::from_std_file(folder.try_clone().map_err(unreadable)?);
+    let mut entries = Vec::new();
+    for entry in dir.entries().map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(unreadable(error)),
+        };
+        let kind = if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            ChosenKind::Other
+        } else if metadata.is_dir() {
+            ChosenKind::Folder
+        } else if metadata.is_file() {
+            ChosenKind::File
+        } else {
+            ChosenKind::Other
+        };
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.into_std().duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|time| i64::try_from(time.as_secs()).ok())
+            .unwrap_or_default();
+        entries.push(ChosenEntry {
+            name: entry.file_name(),
+            kind,
+            size: metadata.len(),
+            modified,
+        });
+    }
+    Ok(entries)
+}
+
 /// The entries of the folder open at `fd`, read through the descriptor alone: nothing beneath it
 /// is opened, and a link is told as one, never followed. An entry gone between reading the
 /// folder and asking about it is left out.

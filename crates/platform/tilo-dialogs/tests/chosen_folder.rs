@@ -2,7 +2,7 @@
 //! its first entry: a descriptor that was looked at before it was handed on lists the folder the
 //! person chose, never nothing.
 
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 #![allow(
     clippy::expect_used,
     clippy::unwrap_used,
@@ -10,13 +10,11 @@
     reason = "test fixtures: a failed step is the assertion"
 )]
 
-use std::os::fd::AsRawFd as _;
-
-use tilo_dialogs::portal::chosen_folder_entries;
+use tilo_dialogs::portal::{chosen_entries, open_directory_handle};
 
 /// The names `folder` holds, sorted.
 fn names(folder: &std::fs::File) -> Vec<String> {
-    let mut names: Vec<String> = chosen_folder_entries(folder.as_raw_fd())
+    let mut names: Vec<String> = chosen_entries(folder)
         .expect("the folder reads")
         .into_iter()
         .map(|entry| entry.name.to_string_lossy().into_owned())
@@ -30,7 +28,7 @@ fn a_folder_descriptor_read_before_lists_from_its_first_entry() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("a.png"), b"a").unwrap();
     std::fs::write(directory.path().join("b.png"), b"b").unwrap();
-    let folder = std::fs::File::open(directory.path()).unwrap();
+    let folder = open_directory_handle(directory.path()).unwrap();
 
     // A host that looked at the folder before handing it on, as the session may: the descriptor
     // it hands the app is the same open folder, and the app reads what it holds.

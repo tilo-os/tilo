@@ -143,43 +143,21 @@ fn chosen_folder_files(
     let folder_name = opened.display_name().to_owned();
     let folder = opened.into_file().into_std();
     let mut kept = Vec::new();
-    #[cfg(unix)]
-    {
-        let walked = walk_granted(
-            chooser,
-            &reference,
-            folder,
-            &request.accept,
-            store.max_item_bytes(),
-            |relative, bytes| {
-                kept.push(keep_chosen(relative, None, &bytes, request, store)?);
-                Ok(true)
-            },
-        )?;
-        if kept.is_empty() {
-            return Err(no_pictures(&folder_name, &walked));
-        }
-        Ok(kept)
+    let walked = walk_granted(
+        chooser,
+        &reference,
+        folder,
+        &request.accept,
+        store.max_item_bytes(),
+        |relative, bytes| {
+            kept.push(keep_chosen(relative, None, &bytes, request, store)?);
+            Ok(true)
+        },
+    )?;
+    if kept.is_empty() {
+        return Err(no_pictures(&folder_name, &walked));
     }
-    #[cfg(not(unix))]
-    {
-        tilo_dialogs::portal::walk_chosen_folder(
-            &folder,
-            store.max_item_bytes(),
-            |path, bytes| {
-                let name = chosen_name(&path);
-                let media = media_of_file(&name, &bytes);
-                if accepts(&request.accept, &media, &name) {
-                    kept.push(keep_chosen(path, None, &bytes, request, store)?);
-                }
-                Ok(())
-            },
-        )?;
-        if kept.is_empty() {
-            return Err(format!("No pictures in {folder_name}."));
-        }
-        Ok(kept)
-    }
+    Ok(kept)
 }
 
 /// How a walk of a chosen folder left the files it did not hand on: ones of a kind the request
@@ -209,7 +187,6 @@ pub(crate) struct Walked {
 /// # Errors
 ///
 /// The folder itself cannot be read, or `each` says why it could not keep a file.
-#[cfg(unix)]
 pub(crate) fn walk_granted(
     chooser: &dyn FilePicker,
     reference: &std::path::Path,
@@ -219,12 +196,11 @@ pub(crate) fn walk_granted(
     mut each: impl FnMut(String, Vec<u8>) -> Result<bool, String>,
 ) -> Result<Walked, String> {
     use std::io::Read as _;
-    use std::os::fd::AsRawFd as _;
 
     let mut walked = Walked::default();
     let mut folders = vec![(root, String::new())];
     while let Some((folder, prefix)) = folders.pop() {
-        let mut entries = tilo_dialogs::portal::chosen_folder_entries(folder.as_raw_fd())
+        let mut entries = tilo_dialogs::portal::chosen_entries(&folder)
             .map_err(|why| format!("the folder you chose cannot be read: {why}"))?;
         entries.sort_by(|one, two| one.name.cmp(&two.name));
         for entry in entries {
@@ -315,7 +291,6 @@ pub(crate) fn reopen_folder(
 
 /// The file or folder `at` names, opened by the session under the person's choice: `None` when
 /// the session did not open it, as one the choice does not reach or that is gone.
-#[cfg(unix)]
 fn open_granted(
     chooser: &dyn FilePicker,
     at: &std::path::Path,
@@ -327,7 +302,6 @@ fn open_granted(
 }
 
 /// Why a chosen folder became no photo: what it held that the walk left, named for the person.
-#[cfg(unix)]
 fn no_pictures(folder: &str, walked: &Walked) -> String {
     let folder = if folder.is_empty() {
         "the folder you chose"
@@ -784,9 +758,7 @@ pub fn list(chooser: &dyn FilePicker, path: &str) -> Result<Vec<Entry>, String> 
 
 /// The entries of the open folder `folder`, read through its descriptor: the app's sandbox has no
 /// path to it, and nothing beneath it is opened to read them.
-#[cfg(unix)]
 fn folder_entries(folder: &std::fs::File, path: &str) -> Result<Vec<(String, Facts)>, String> {
-    use std::os::fd::AsRawFd as _;
     if !folder
         .metadata()
         .map_err(|error| format!("{path}: {error}"))?
@@ -794,26 +766,17 @@ fn folder_entries(folder: &std::fs::File, path: &str) -> Result<Vec<(String, Fac
     {
         return Err(format!("{path} is not a folder"));
     }
-    Ok(
-        tilo_dialogs::portal::chosen_folder_entries(folder.as_raw_fd())?
-            .into_iter()
-            .map(|entry| {
-                let facts = Facts {
-                    folder: entry.kind == tilo_dialogs::portal::ChosenKind::Folder,
-                    size: entry.size,
-                    modified: entry.modified,
-                };
-                (entry.name.to_string_lossy().into_owned(), facts)
-            })
-            .collect(),
-    )
-}
-
-#[cfg(not(unix))]
-fn folder_entries(_folder: &std::fs::File, path: &str) -> Result<Vec<(String, Facts)>, String> {
-    Err(format!(
-        "{path}: a chosen folder is listed only on Linux and macOS"
-    ))
+    Ok(tilo_dialogs::portal::chosen_entries(folder)?
+        .into_iter()
+        .map(|entry| {
+            let facts = Facts {
+                folder: entry.kind == tilo_dialogs::portal::ChosenKind::Folder,
+                size: entry.size,
+                modified: entry.modified,
+            };
+            (entry.name.to_string_lossy().into_owned(), facts)
+        })
+        .collect())
 }
 
 /// The entry `path` is, or none when nothing is there: the folder the person chose for the app,

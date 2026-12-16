@@ -722,17 +722,14 @@ mod tests {
 
     /// The person's chooser for the folder `folder`, under the grant their choice is: a path at
     /// or under it opens; one that climbs, and anything that is not a file or folder, does not.
-    #[cfg(unix)]
     struct Granted {
         folder: std::path::PathBuf,
     }
 
-    #[cfg(unix)]
     fn unanswered<T>() -> std::sync::mpsc::Receiver<T> {
         std::sync::mpsc::channel().1
     }
 
-    #[cfg(unix)]
     impl tilo_dialogs::FilePicker for Granted {
         fn pick(
             &self,
@@ -772,7 +769,12 @@ mod tests {
                 rest.components()
                     .all(|part| matches!(part, std::path::Component::Normal(_)))
             }) {
-                match std::fs::File::open(reference) {
+                let opened = if reference.is_dir() {
+                    tilo_dialogs::portal::open_directory_handle(reference)
+                } else {
+                    std::fs::File::open(reference)
+                };
+                match opened {
                     Ok(file) => tilo_dialogs::portal::OpenFileOutcome::Opened(
                         tilo_dialogs::portal::OpenedFile::at(file, reference),
                     ),
@@ -790,25 +792,27 @@ mod tests {
     /// arrive in batches as they are read, and what it leaves — a note, a pipe, a link pointing
     /// out, a name that is not text, a file the store cannot hold — is counted, never opened and
     /// never aborting the import.
-    #[cfg(unix)]
     #[test]
     fn a_folder_import_walks_through_the_choice_and_batches_what_it_reads() {
-        use std::os::unix::ffi::OsStringExt as _;
-
-        let album = tempfile::tempdir().unwrap().path().join("album");
+        let root = tempfile::tempdir().unwrap();
+        let album = root.path().join("album");
         std::fs::create_dir_all(&album).unwrap();
         let picture = picture();
         std::fs::write(album.join("one.png"), &picture).unwrap();
         std::fs::write(album.join("notes.txt"), b"not a picture").unwrap();
-        let pipe = std::ffi::CString::new(album.join("pipe.png").to_str().unwrap()).unwrap();
-        // SAFETY: a path in a temporary folder, made as a pipe for the walk to leave.
-        unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) };
-        std::os::unix::fs::symlink("/etc/passwd", album.join("link.png")).unwrap();
-        std::fs::write(
-            album.join(std::ffi::OsString::from_vec(vec![0xff, 0xfe])),
-            &picture,
-        )
-        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            let pipe = std::ffi::CString::new(album.join("pipe.png").to_str().unwrap()).unwrap();
+            // SAFETY: a path in a temporary folder, made as a pipe for the walk to leave.
+            unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) };
+            std::os::unix::fs::symlink("/etc/passwd", album.join("link.png")).unwrap();
+            std::fs::write(
+                album.join(std::ffi::OsString::from_vec(vec![0xff, 0xfe])),
+                &picture,
+            )
+            .unwrap();
+        }
         let large = album.join("large.png");
         std::fs::write(&large, vec![7_u8; 4096]).unwrap();
 
@@ -841,10 +845,14 @@ mod tests {
         assert_eq!(ended["state"], "done");
         assert_eq!(ended["found"], 1, "the one picture is what was read");
         assert_eq!(ended["done"], 1);
+        #[cfg(windows)]
+        assert_eq!(ended["skipped"], 1, "a note");
+        #[cfg(unix)]
         assert_eq!(
             ended["skipped"], 3,
             "a note, a pipe and a link pointing out"
         );
+        #[cfg(unix)]
         assert_eq!(ended["unreadable"], 1, "a name that is not text");
         assert_eq!(ended["too_large"], 1, "a file the store cannot hold");
         assert_eq!(moved(&said).len(), 1, "the picture arrived in a move");
