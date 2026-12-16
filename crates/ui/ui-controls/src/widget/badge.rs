@@ -581,6 +581,27 @@ impl CountBadge {
         (fill, ink)
     }
 
+    fn tile_colors(&self, theme: &Theme) -> (vello::peniko::Color, vello::peniko::Color) {
+        let colors = &theme.tokens.colors;
+        // Tile artwork stays colourful in either theme. Give the small digits
+        // and their separator the same light ink against a deeper tone.
+        if theme.colors_are_forced() {
+            (colors.intent.accent, colors.intent.on_accent)
+        } else {
+            let tone = match self.style {
+                ChipStyle::Tinted(tone) => tone.colour(theme),
+                _ => colors.intent.accent,
+            };
+            let ink = colors.media.ink;
+            let fill = colors.ink_on(
+                ink,
+                tone,
+                tilo_ui_base::tokens::colors::SMALL_TEXT_MIN_CONTRAST,
+            );
+            (fill, ink)
+        }
+    }
+
     /// Separate the badge from the artwork even when both share the accent.
     pub(super) fn paint_tile(
         &self,
@@ -590,23 +611,16 @@ impl CountBadge {
         text: &mut TextRenderer,
         theme: &Theme,
     ) {
-        let ring = (rect.height() * 0.1).clamp(1.0, 2.0);
+        let (fill, ink) = self.tile_colors(theme);
+        let ring = (rect.height() * 0.08).clamp(1.0, 1.5);
         let outer = rect.inset(ring);
         scene.fill(
             vello::peniko::Fill::NonZero,
             transform,
-            theme.tokens.colors.surfaces.content,
+            ink,
             None,
             &vello::kurbo::RoundedRect::from_rect(outer, outer.height() / 2.0),
         );
-        let colors = &theme.tokens.colors;
-        let fill = match self.style {
-            ChipStyle::Tinted(tone) if !theme.colors_are_forced() => tone.colour(theme),
-            _ => colors.intent.accent,
-        };
-        let ink = colors
-            .on_surface_at(fill, tilo_ui_base::tokens::colors::ON_FILL_MIN_CONTRAST)
-            .ink;
         self.paint_face(scene, transform, rect, text, (fill, ink));
     }
 
@@ -917,6 +931,29 @@ mod tests {
     use tilo_ui_base::presence::PresenceCtx;
     use tilo_ui_base::widget::Tone;
     use vello_encoding::DrawTag;
+
+    #[test]
+    fn tile_counts_read_at_the_small_text_floor() {
+        use tilo_ui_base::a11y::contrast_ratio;
+        use tilo_ui_base::tokens::colors::SMALL_TEXT_MIN_CONTRAST;
+
+        for theme in [Theme::light(), Theme::dark(), Theme::high_contrast()] {
+            for style in [ChipStyle::Live, ChipStyle::Tinted(Tone::Warning)] {
+                let badge = CountBadge {
+                    content: BadgeContent::Count(3),
+                    style,
+                    metrics: None,
+                };
+                let (fill, ink) = badge.tile_colors(&theme);
+                if theme.colors_are_forced() {
+                    let intent = &theme.tokens.colors.intent;
+                    assert_eq!((fill, ink), (intent.accent, intent.on_accent));
+                } else {
+                    assert!(contrast_ratio(fill, ink) >= SMALL_TEXT_MIN_CONTRAST);
+                }
+            }
+        }
+    }
 
     /// What stands on the shell's chrome (a dock item's glyph and label, its attention or live
     /// dot) reads over any wallpaper: the chrome's glass shows what is under it only within its
