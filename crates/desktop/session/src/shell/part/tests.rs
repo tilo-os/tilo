@@ -17,7 +17,7 @@ fn reading() -> LayoutReading {
     LayoutReading {
         person: "Pat".to_owned(),
         rows: vec![LayoutRowReading {
-            key: "r1".to_owned(),
+            key: "1".to_owned(),
             workspace: "1".to_owned(),
             name: "Main".to_owned(),
             current: true,
