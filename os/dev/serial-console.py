@@ -2,7 +2,7 @@
 """Drive a guest's serial console over a qemu unix socket, and log what it said.
 
     serial-console.py SOCKET --log FILE STEP [STEP ...]
-    serial-console.py SOCKET --log FILE --run LINE [--login USER:PASS]
+    serial-console.py SOCKET --log FILE --run LINE [--login USER:PASS | --login-stdin USER] [--sudo]
                        [--timeout SECONDS] [--deadline SECONDS]
 
     STEP := expect:REGEX      wait for REGEX to appear (default timeout 120 s)
@@ -14,7 +14,10 @@
 in at the console if it is asked to (`--login USER:PASS`; a session already open
 is used as it is), runs LINE in that shell, prints the command's output on
 stdout and exits with the command's status. `--timeout` bounds the wait for the
-prompt, `--deadline` the wait for the command. Diagnostics go to stderr.
+prompt, `--deadline` the wait for the command. `--login-stdin USER` reads the
+password from standard input so it stays out of the process list. With `--sudo`, run the line as
+the administrator using the login password only at sudo's prompt. Diagnostics
+go to stderr.
 
 `vm.sh boot --serial-socket` starts qemu with `-serial unix:...,server=on`,
 which is bidirectional — unlike `-serial file:`, which can only be read. That
@@ -31,6 +34,7 @@ deliberately no "expect, but carry on if absent" step.
 """
 
 import re
+import shlex
 import socket
 import sys
 import time
@@ -83,14 +87,12 @@ class Console:
         # Match against everything received since the last match, so a pattern
         # that already arrived while we were doing something else still counts.
         while True:
-            m = rx.search(visible(self.buf))
+            text = visible(self.buf)
+            m = rx.search(text)
             if m:
                 # Consume up to the match so a later `expect` for the same
                 # string waits for a NEW occurrence rather than re-matching.
-                # Stripping can only shorten, so the visible offset is at or
-                # before the raw one — dropping that many raw bytes never
-                # discards anything the match had not already covered.
-                self.buf = self.buf[m.end():]
+                self.buf = text[m.end():]
                 print(f"[ok]   matched /{pattern}/", file=sys.stderr)
                 return
             if time.monotonic() > deadline:
@@ -103,8 +105,9 @@ class Console:
                 raise SystemExit(1)
             self._pump()
 
-    def send(self, text):
-        print(f"[send] {text!r}", file=sys.stderr)
+    def send(self, text, *, secret=False):
+        if not secret:
+            print(f"[send] {text!r}", file=sys.stderr)
         self.sock.sendall(text.encode() + b"\r")
         # Give the guest a moment to echo, so the next expect sees the response
         # rather than the echo of what we just typed.
@@ -130,7 +133,7 @@ class Console:
             m = rx.search(text)
             if m:
                 before = text[: m.start()].decode("utf-8", "replace")
-                self.buf = self.buf[m.end() :]
+                self.buf = text[m.end() :]
                 return before, m
             if time.monotonic() > deadline:
                 tail = visible(self.buf)[-4000:].decode("utf-8", "replace")
@@ -162,10 +165,10 @@ class Console:
         user, _, password = userpass.partition(":")
         self.send(user)
         self.read_until(r"[Pp]assword:")
-        self.send(password)
+        self.send(password, secret=True)
         self.read_until(r"(?m:^(?:\[[^\]\r\n]*\])?[#$] )")
 
-    def run(self, command):
+    def run(self, command, *, sudo_password=None):
         """Run one shell line in the signed-in session; its output and status.
 
         A command that takes the session down with it — a reboot the line
@@ -177,12 +180,20 @@ class Console:
         line nothing else can answer it.
         """
         begin = "__TILO_RUN_BEGIN__"
+        if sudo_password is not None:
+            # Split the prompt in the shell input. Its echo must never be
+            # mistaken for sudo asking for the password with echo disabled.
+            command = f"sudo -k -p '__TILO_''SUDO__' -- sh -c {shlex.quote(command)}"
         line = (
             f"printf '\\n{begin}\\n'; {{ {command} ; }} 2>&1; "
             "printf '\\n__TILO_RUN_END__%s\\n' \"$?\""
         )
         self.send(line)
-        text, match = self.read_until(r"__TILO_RUN_END__([0-9]+)|login: |BdsDxe: ")
+        end = r"__TILO_RUN_END__([0-9]+)|login: |BdsDxe: "
+        text, match = self.read_until(end if sudo_password is None else end + r"|__TILO_SUDO__")
+        if match.group(0) == b"__TILO_SUDO__":
+            self.send(sudo_password, secret=True)
+            text, match = self.read_until(end)
         # The console echoes what was typed, markers and all; only what follows
         # the last BEGIN is the command's own output.
         if begin in text:
@@ -213,9 +224,18 @@ def main(argv):
         # deadline (an update staged, a reboot done).
         con.timeout = float(option(argv, "--timeout", "30"))
         login = option(argv, "--login")
+        user = option(argv, "--login-stdin")
+        if user:
+            if login or ":" in user:
+                raise SystemExit("--login-stdin needs a single username")
+            login = user + ":" + sys.stdin.read().rstrip("\r\n")
         if login:
             con.login(login)
         con.timeout = float(option(argv, "--deadline", "600"))
+        if "--sudo" in argv:
+            if not login or ":" not in login:
+                raise SystemExit("--sudo needs --login USER:PASS")
+            return con.run(command, sudo_password=login.partition(":")[2])
         return con.run(command)
     for step in argv[argv.index("--log") + 2 :]:
         kind, _, arg = step.partition(":")

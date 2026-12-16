@@ -761,8 +761,8 @@ session_failure() {
   inspect+='journalctl -b -n 100 -o cat --no-pager _UID=$(id -u); '
   inspect+='journalctl -b -n 100 --no-pager -o cat -u greetd -u tilo-runtime -u tilo-device-key-init'
   queried_session=yes
-  python3 "$dev_dir/serial-console.py" "$run/serial.sock" --log /dev/null \
-    --login "$TILO_USER:$TILO_PASS" --timeout 45 --deadline 60 \
+  printf '%s' "$TILO_PASS" | python3 "$dev_dir/serial-console.py" "$run/serial.sock" --log /dev/null \
+    --login-stdin "$TILO_USER" --timeout 45 --deadline 60 \
     --run "$inspect" \
     2>/dev/null | session_failure_labels > "$out/$name.txt" \
     || echo "serial diagnostic unavailable" >> "$out/$name.txt"
@@ -904,6 +904,27 @@ wait_app_screen 20-reboot-desktop \
   || die "the desktop was not observed after sign-in"
 cycle_step terminal-after-reboot
 check_hostname 20-reboot-login
+
+# Only the installed, sealed system can prove the loader offers its repair
+# entry and would still boot the normal deployment by default. Keep only
+# the check's verdict, never the authenticated console transcript.
+cycle_step recovery-entry
+queried_session=yes
+if ! printf '%s' "$TILO_PASS" | python3 "$dev_dir/serial-console.py" "$run/serial.sock" --log /dev/null \
+  --login-stdin "$TILO_USER" --timeout 45 --deadline 90 --sudo \
+  --run /usr/libexec/tilo-recovery-boot-check 2>/dev/null \
+  | awk '
+      /^== Tilo recovery, boot-side ==$/ { print "recovery check started" }
+      /^FAIL  no .*tilo-repair[.]efi/ { print "repair image missing" }
+      /^FAIL  bootctl/ { print "boot loader inspection failed" }
+      /^FAIL  .*repair UKI/ { print "repair image verification failed" }
+      /^SOME CHECKS FAILED$/ { print "recovery check failed" }
+      /^ALL CHECKS PASSED$/ { print "recovery check passed"; passed=1 }
+      END { exit !passed }
+    ' > "$out/recovery-entry.txt"; then
+  cat "$out/recovery-entry.txt" >&2
+  die "the sealed installation did not verify its repair boot entry"
+fi
 
 copy_evidence target
 [ "$install_mode" = erase ] || {

@@ -5,6 +5,8 @@ import subprocess
 import hashlib
 import os
 import re
+import socket
+import sys
 import tempfile
 import unittest
 
@@ -12,6 +14,48 @@ SCRIPT = (Path(__file__).resolve().parents[1] / 'dev/test-installer-cycle.sh').r
 
 
 class CycleGraphicsTests(unittest.TestCase):
+    def test_repair_check_uses_the_admin_prompt_and_propagates_failure(self):
+        console = Path(__file__).resolve().parents[1] / 'dev/serial-console.py'
+        password = b"test only $pass'word"
+        with tempfile.TemporaryDirectory() as tmp, socket.socket(socket.AF_UNIX) as listener:
+            path = str(Path(tmp) / 'serial')
+            listener.bind(path)
+            listener.listen()
+            listener.settimeout(5)
+            with subprocess.Popen(
+                [sys.executable, str(console), path, '--log', os.devnull, '--login-stdin', 'tester',
+                 '--timeout', '3', '--deadline', '3', '--sudo', '--run', '/usr/libexec/tilo-recovery-boot-check'],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            ) as child:
+                child.stdin.write(password)
+                child.stdin.close()
+                peer, _ = listener.accept()
+                with peer:
+                    peer.settimeout(5)
+
+                    def entered():
+                        line = bytearray()
+                        while not line.endswith(b'\r'):
+                            chunk = peer.recv(4096)
+                            self.assertTrue(chunk, "console closed before return")
+                            line.extend(chunk)
+                        return bytes(line)
+
+                    self.assertEqual(entered(), b'\r')
+                    peer.sendall(b'\x1b[0m' * 20 + b'host login: ')
+                    self.assertEqual(entered(), b'tester\r')
+                    peer.sendall(b'Password: ')
+                    self.assertEqual(entered(), password + b'\r')
+                    peer.sendall(b'\r\n$ ')
+                    command = entered()
+                    self.assertNotIn(password, command)
+                    peer.sendall(command + b'\r\n__TILO_RUN_BEGIN__\r\n__TILO_SUDO__')
+                    self.assertEqual(entered(), password + b'\r')
+                    peer.sendall(b'\r\nSOME CHECKS FAILED\r\n__TILO_RUN_END__1\r\n')
+                    self.assertEqual(child.wait(timeout=5), 1)
+                    self.assertEqual(child.stdout.read().strip(), b'SOME CHECKS FAILED')
+                    self.assertNotIn(password, child.stderr.read())
+
     def test_shot_ocr_initializes_its_own_name_under_nounset(self):
         library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
         with tempfile.TemporaryDirectory() as temporary:
