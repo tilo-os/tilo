@@ -208,8 +208,24 @@ impl Magnify {
 
     /// Follow the pointer: set the growth's target and lay the child at what that is now.
     fn follow(&mut self, now: tilo_clock::time::Instant) -> bool {
+        let target = self.target();
         let timing = ControlChange::magnify(self.motion);
-        self.extra.set(self.target(), timing, now);
+        let previous = self.extra.target();
+        if target > 0.0 && previous > 0.0 && !timing.is_instant() {
+            // A spring alone still shows the previous pointer position on
+            // the frame that retargets it. Carry nearby movement into this
+            // frame, leaving the remaining travel and reversals to the
+            // spring. Entering, leaving and jumping across the dock get
+            // the full animation.
+            let step = target - previous;
+            let remaining = target - self.extra.get(now);
+            if step * remaining > 0.0 {
+                let direct = 0.8 * falloff(step.abs() / (self.zoom * 0.35));
+                self.extra
+                    .shift_by(step.signum() * step.abs().min(remaining.abs()) * direct);
+            }
+        }
+        self.extra.set(target, timing, now);
         let scale = self.extra.get(now);
         if (scale - self.applied).abs() > 1e-4 || (scale == 0.0 && self.applied > 0.0) {
             self.applied = scale;

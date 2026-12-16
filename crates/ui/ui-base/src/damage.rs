@@ -432,6 +432,18 @@ pub fn changed_boxes(
     before: &[(WidgetIdentity, Rect)],
     after: &[(WidgetIdentity, Rect)],
 ) -> Vec<Rect> {
+    // A resizing dock or split pane normally keeps the same visible tree.
+    // Match it in traversal order without building two maps every frame.
+    // A scroll can exchange rows even if the number in view stays constant.
+    if before.len() == after.len() && before.iter().zip(after).all(|(a, b)| a.0 == b.0) {
+        let mut changed = Vec::new();
+        for ((_, old), (_, new)) in before.iter().zip(after) {
+            if old != new {
+                changed.extend([*old, *new]);
+            }
+        }
+        return changed;
+    }
     let old: std::collections::HashMap<_, _> = before.iter().copied().collect();
     let new: std::collections::HashMap<_, _> = after.iter().copied().collect();
     let mut changed = Vec::new();

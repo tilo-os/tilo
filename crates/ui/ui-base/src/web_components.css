@@ -2332,6 +2332,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   .w-btn.window-light:active:enabled > .tilo-glyph { scale: .88; }
 }
 /* Keep a common baseline as the dock grows into the workspace. */
+.w-chrome-body, .w-drag-run { --dock-follow: calc(var(--tilo-fade, 130ms) * .65); }
+@media (prefers-reduced-motion: reduce) {
+  .w-chrome-body, .w-drag-run { --dock-follow: 0ms; }
+}
 .w-drag-run:has(.w-magnify) { display: flex; justify-content: center; align-items: end; gap: 4px; }
 .w-chrome-body[data-edge="top"] .w-drag-run:has(.w-magnify) { align-items: start; }
 .w-chrome-body:is([data-edge="leading"], [data-edge="trailing"]) .w-drag-run:has(.w-magnify) { flex-direction: column; }
@@ -2346,7 +2350,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
   background: var(--tilo-raised); border: 1px solid var(--tilo-border); border-radius: 20px;
   transform: translateX(var(--dock-offset, 0px)) scaleX(var(--dock-stretch, 1));
-  transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
+  transition: transform var(--dock-follow) var(--tilo-settle, ease-out);
   box-shadow: inset 0 1px rgb(255 255 255 / 18%), var(--tilo-floating-lift, 0 4px 16px rgb(0 0 0 / 14%));
 }
 .w-chrome-body[data-reserve]:not(.rounded) {
@@ -2457,14 +2461,14 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   pointer-events: auto;
   margin: 0;
   transform: translateX(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
-  transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
+  transition: transform var(--dock-follow) var(--tilo-settle, ease-out);
 }
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer > .w-magnify.vertical {
   transform: translateY(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
 }
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify ~ [data-at] {
   transform: translateX(var(--dock-shift));
-  transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
+  transition: transform var(--dock-follow) var(--tilo-settle, ease-out);
 }
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify.vertical ~ [data-at] {
   transform: translateY(var(--dock-shift));
@@ -2496,7 +2500,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-chrome-body .w-scroll[data-wave-room]:has(.w-magnify) { overflow: visible; }
 .w-chrome-body .w-drawing[data-drag-start] {
   align-self: center; transform: translateX(var(--grip-shift, 0px));
-  transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
+  transition: transform var(--dock-follow) var(--tilo-settle, ease-out);
 }
 .w-chrome-body:is([data-edge="leading"],[data-edge="trailing"]) .w-drawing[data-drag-start] {
   transform: translateY(var(--grip-shift, 0px));

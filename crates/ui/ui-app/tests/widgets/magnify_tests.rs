@@ -145,6 +145,27 @@ fn the_item_under_the_pointer_grows_more_than_its_neighbours() {
 }
 
 #[test]
+fn sweeping_toward_the_next_tile_moves_it_on_the_input_frame() {
+    let mut driver = driver_with(0.65, Theme::light().with_reduce_motion(false));
+    let rest = driver.targets().clone();
+    let centre = rest["t2"].center();
+    let next = rest["t3"].center();
+    driver.hover_at(centre.x, centre.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let before = driver.targets()["t3"].height();
+    // Take one small step along the wave. The spring still has further to
+    // travel, but waiting for another event to see it start feels sticky.
+    driver.hover_at(centre.x + (next.x - centre.x) * 0.15, centre.y);
+    let first = driver.targets()["t3"].height();
+    assert!(
+        first > before,
+        "neighbour stayed at {before} on the input frame"
+    );
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert!(driver.targets()["t3"].height() >= first);
+}
+
+#[test]
 fn leaving_settles_every_item_back_to_its_size() {
     let mut driver = driver_with(0.6, Theme::dark());
     let rest = driver.targets()["t2"].height();

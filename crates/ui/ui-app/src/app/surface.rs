@@ -1705,34 +1705,35 @@ impl App {
             }
             _ => std::collections::HashSet::new(),
         };
-        let uncovered = |boxes: &[(WidgetIdentity, KurboRect)]| -> Vec<_> {
-            boxes
-                .iter()
-                .filter(|(widget, _)| !covered.contains(widget))
-                .copied()
-                .collect()
-        };
-        let moved = match (moved, &boxes_after) {
-            (Some(moved), Some(after)) if !moved.is_empty() => {
-                let (before, after) = (uncovered(&boxes_before), uncovered(after));
-                if covered.is_empty() {
-                    Some(moved)
-                } else {
-                    Some(changed_boxes(&before, &after))
-                }
-            }
-            (moved, _) => moved,
+        // Only filter snapshots when a widget took responsibility for its
+        // own box. A moving dock normally leaves both snapshots intact.
+        let filtered = boxes_after
+            .as_ref()
+            .filter(|_| !covered.is_empty())
+            .map(|after| {
+                let uncovered = |boxes: &[(WidgetIdentity, KurboRect)]| -> Vec<_> {
+                    boxes
+                        .iter()
+                        .filter(|(widget, _)| !covered.contains(widget))
+                        .copied()
+                        .collect()
+                };
+                (uncovered(&boxes_before), uncovered(after))
+            });
+        let moved = if let Some((before, after)) = &filtered {
+            Some(changed_boxes(before, after))
+        } else {
+            moved
         };
         // What moved besides what scrolls copy, and what came or went in a
         // scrolled content; `None` when a rebuild no widget described moved
         // what cannot be said.
         let moved_besides = |offers: &[tilo_ui_base::scroll_copy::ScrollOffer]| match &boxes_after {
             Some(after) if described || relaid => {
-                let moves = tilo_ui_base::scroll_copy::moves_besides(
-                    &uncovered(&boxes_before),
-                    &uncovered(after),
-                    offers,
-                );
+                let (before, after) = filtered
+                    .as_ref()
+                    .map_or((&boxes_before, after), |(old, new)| (old, new));
+                let moves = tilo_ui_base::scroll_copy::moves_besides(before, after, offers);
                 Some([moves.besides, moves.carried].concat())
             }
             _ if recomposed || structure_rebuilt => None,
@@ -1994,6 +1995,21 @@ impl Default for SurfaceDamage {
     }
 }
 
+/// Wrappers often report the same bounds as their child, and a moving
+/// parent can cover the whole run. Keep the exact scene coverage before
+/// culling and pixel rounding. Bound the search even for a long list of
+/// disjoint edits. Copies are ordered operations and never come through here.
+fn add_repaint(pending: &mut Vec<KurboRect>, rect: KurboRect) {
+    const SEARCH_LIMIT: usize = 16;
+    if pending.len() <= SEARCH_LIMIT {
+        if pending.iter().any(|outer| outer.contains_rect(rect)) {
+            return;
+        }
+        pending.retain(|old| !rect.contains_rect(*old));
+    }
+    pending.push(rect);
+}
+
 impl SurfaceDamage {
     /// For a host that presents each frame over the pixels of the last one
     /// and makes the copies [`Self::take_copying`] returns before it repaints
@@ -2246,11 +2262,9 @@ impl SurfaceDamage {
             );
         }
         let to_scene = Affine::scale(unit.recip());
-        pending.extend(
-            changed
-                .into_iter()
-                .map(|rect| to_scene.transform_rect_bbox(rect)),
-        );
+        for rect in changed {
+            add_repaint(pending, to_scene.transform_rect_bbox(rect));
+        }
     }
 }
 

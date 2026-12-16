@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use taffy::style_helpers::length;
+use taffy::tree::TraversePartialTree as _;
 use taffy::{AvailableSpace, Dimension, LengthPercentage, NodeId, Size, TaffyTree};
 
 use super::Widget;
@@ -784,54 +785,62 @@ unsafe fn solve_widget_layout(
     let mut policies = Vec::new();
     let mut pending = vec![root];
     let mut sized = Vec::with_capacity(nodes.len());
+    let mut seen = std::collections::HashSet::with_capacity(nodes.len());
+    let mut asked = Vec::new();
     let mut sweep = crate::widget::bound_nodes::NodeSweep::new(bindings, nodes);
     while let Some(node) = pending.pop() {
-        if nodes.contains_key(&node) {
-            sized.push(node);
-        }
+        // Traverse the retained child lists without cloning one per container.
+        pending.extend(
+            (0..taffy.child_count(node))
+                .rev()
+                .map(|i| taffy.get_child_id(node, i)),
+        );
+        // The policy and the invalidation pass need the same answer. Ask once
+        // in the widget's scope, before any size or style has been changed.
         // SAFETY: the caller's exact live-tree ownership contract.
         let found = unsafe {
             sweep.inspect(node, |widget| {
                 (widget.manual_layout_policy(), widget.layout_needs_measure())
             })
+        };
+        if let Ok((policy, needs_measure)) = found
+            && seen.insert(node)
+        {
+            sized.push(node);
+            if needs_measure {
+                asked.push(node);
+            }
+            if let Some(policy) = policy {
+                policies.push((node, policy, needs_measure));
+            }
         }
-        .ok()
-        .and_then(|(policy, needs_measure)| policy.map(|policy| (policy, needs_measure)));
-        if let Some((policy, needs_measure)) = found {
-            policies.push((node, policy, needs_measure));
+    }
+    // A manual region can own nodes outside this solve's root. Keep those
+    // requests, and size them after the tree in their original map order.
+    sized.reverse();
+    if seen.len() != nodes.len() {
+        for &node in nodes.keys().filter(|node| !seen.contains(*node)) {
+            // SAFETY: the same admission/lifetime checks as the tree walk.
+            if unsafe { sweep.inspect(node, |widget| widget.layout_needs_measure()) }
+                .unwrap_or(false)
+            {
+                asked.push(node);
+            }
+            sized.push(node);
         }
-        pending.extend(taffy.children(node)?.into_iter().rev());
     }
     // Intrinsic content can change without changing a Taffy style or topology.
     // Invalidate the measured node itself: marking only the root leaves cached
     // descendant heights intact and clips paragraphs as they wrap while typing.
-    let mut asked: Vec<NodeId> = Vec::new();
-    for &node in nodes.keys() {
-        // SAFETY: use the same admission/lifetime checks as measurement below.
-        let needs_measure =
-            unsafe { sweep.layout(node, |widget| widget.layout_needs_measure()) }.unwrap_or(false);
-        if needs_measure {
-            asked.push(node);
-            if depth == 0 {
-                crate::widget::counts::marked(
-                    taffy
-                        .children(node)
-                        .is_ok_and(|children| children.is_empty()),
-                );
-            }
-            taffy.mark_dirty(node)?;
+    for &node in &asked {
+        if depth == 0 {
+            crate::widget::counts::marked(taffy.child_count(node) == 0);
         }
+        taffy.mark_dirty(node)?;
     }
-    // What each widget knows of its own size goes into the first solve, so a solve does not have
-    // to be solved again for it: in the window's tree, and in a probe's, whose parts a region styles
-    // as it built them.
     // Children are asked before the containers that hold them, so a container reads what its
     // children decided (whether one is in the flow) and styles its parts for it.
-    let mut asked_sizes = std::collections::HashSet::with_capacity(nodes.len());
-    for node in sized.into_iter().rev().chain(nodes.keys().copied()) {
-        if !asked_sizes.insert(node) {
-            continue;
-        }
+    for node in sized {
         // SAFETY: the same admission/lifetime checks as measurement below.
         let _ = unsafe { sweep.layout(node, |widget| widget.size_before_solve(taffy, node, text)) };
     }
