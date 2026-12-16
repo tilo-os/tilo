@@ -23,6 +23,14 @@ pub(crate) mod cases {
     /// Print Centre's published print: its own action, which the Browser calls with the PDF it
     /// has rather than printing it itself.
     const PRINT_CENTRE_SOURCE: &str = include_str!("../../tilolang/tests/fixtures/print_centre.tl");
+    /// What changes the device for good, and asks an agent first: what destroys, which the
+    /// person's press confirms, and the rest.
+    const DESTROYS: &str = "remove_extension delete_saved_login clear_site_data \
+        block_site_permissions save_download sign_in allow_permission remove_account \
+        allow_extension_access";
+    const CHANGES: &str = "change_page install_extension install_store_extension \
+        update_extensions enable_extension save_login update_saved_login \
+        ask_site_permissions_again print_page";
     /// What the engine wrote for a page it printed.
     const PRINTED_PDF: &[u8] = b"%PDF-1.7\n% a page printed from the Browser\n";
 
@@ -274,6 +282,10 @@ pub(crate) mod cases {
             if trusted {
                 authority.trust(&loaded);
             }
+            // The person lets the Browser change the device, as they do on its card.
+            for action in format!("{DESTROYS} {CHANGES}").split_whitespace() {
+                authority.grant_outside(&app.action(action));
+            }
             let root = rt.create_root("Browser").unwrap();
             let made = Browser::call(&app, &rt, "new_page", &[("b", Value::resource(&root))])
                 .expect("the browser opens a page");
@@ -399,11 +411,13 @@ pub(crate) mod cases {
             .clone()
     }
 
-    /// The button `label` pressed with Shift held: a destructive action Undo cannot take back
-    /// asks before it runs, and Shift is the person's yes to it.
-    fn press_destructive(view: &ViewInstance, label: &str) {
+    /// The button `label` pressed with Shift held: what destroys the device's things for good
+    /// still waits for the person's yes on the system's confirm, which they give.
+    fn press_destructive(rt: &Runtime, view: &mut ViewInstance, label: &str) {
+        let dispatch = Dispatch::new();
+        rt.set_foreign_invoker(dispatch.clone());
         let key = button_key(view, label);
-        view.fire_held(
+        let Ok(InvokeOutcome::Asked(call)) = view.fire_held(
             &key,
             "press",
             None,
@@ -412,8 +426,13 @@ pub(crate) mod cases {
                 shift: true,
                 ..tilolang_runtime::Held::default()
             },
-        )
-        .unwrap();
+        ) else {
+            panic!("{label} waits for the person's yes")
+        };
+        rt.invoke_admitted(&me(), dispatch.asked(), None).unwrap();
+        // What follows the press runs once the yes ran it.
+        rt.call_ended(&call, true);
+        view.poll_patches().unwrap();
     }
 
     /// The key of the window's own plain control named `label`, not the action of the same name
@@ -682,7 +701,7 @@ pub(crate) mod cases {
                     {"account":"vault.item:b","username":"ada.home","title":"Shop","own":false}]"#,
             ),
         );
-        let view = b.page_view();
+        let mut view = b.page_view();
         assert_eq!(
             row_secondary(&view, "ada@example.org"),
             "Saved by Browser in your vault"
@@ -720,7 +739,7 @@ pub(crate) mod cases {
             "the person is told the login waits for them"
         );
 
-        press_destructive(&view, "Delete");
+        press_destructive(&b.rt, &mut view, "Delete");
         assert_eq!(b.page.last()["credential"].as_str(), Some("delete"));
         assert_eq!(b.page.last()["account"].as_str(), Some("vault.item:a"));
     }
@@ -1289,6 +1308,57 @@ pub(crate) mod cases {
         assert_eq!(after["data"]["entries"][0]["secret"], true);
         assert_eq!(after["data"]["more"], false);
         assert_eq!(b.read(&b.opened, "steps"), Value::List(vec![]));
+    }
+
+    /// What the Browser changes on the device no undo takes back: an agent admitted to make
+    /// undoable changes is asked first, the person's own call runs, and the person's press
+    /// confirms each one that destroys, Shift or not.
+    #[test]
+    fn a_contributing_agent_is_asked_before_the_browser_changes_the_device() {
+        use tilo_action_policy::{Admission::*, agent_answers::Preset, *};
+        use tilo_member_types::Acting;
+        use tilolang::meta::Confirms;
+        let b = Browser::new();
+        let mut policy = WorkspacePolicy::new("w", "ada");
+        let grants = Preset::Contributor.grants("w", ("scout", "ada"), &Grantee::person("ada"));
+        policy.grants.extend(grants);
+        let node = TreePath::workspace("w").app("so.tilo.browser".to_owned());
+        let action = |name: &str| b.app.meta().action_named(name).unwrap();
+        let admitted = |acting: &Acting, name: &str| {
+            let invocation = Invocation {
+                node: &node,
+                kind: action(name).class.into(),
+                privileged: false,
+                attended: false,
+                resource: None,
+                ceiling: None,
+            };
+            let authority = Authority::of_acting(acting, &policy, &[]);
+            let (asker, cx) = (acting.asker(true), Context::at_secs(1));
+            let (admission, _) = admit_invocation(&authority, asker, invocation, &cx).unwrap();
+            admission
+        };
+        let (scout, ada) = (Acting::agent("scout", "ada"), Acting::person("ada"));
+        for (names, press) in [(DESTROYS, Confirms::Always), (CHANGES, Confirms::Never)] {
+            for name in names.split_whitespace() {
+                let pair = (admitted(&scout, name), admitted(&ada, name));
+                assert_eq!(pair, (AsksFirst, Runs), "{name}");
+                assert_eq!(action(name).confirms(), press, "{name}");
+            }
+        }
+        // Nor does asking the page change the device: such a request is refused before it
+        // reaches the page, and goes through `change_page`.
+        let (p, ask) = (("p", Value::resource(&b.opened)), "request");
+        for request in [
+            json!({"op":"extension_remove","extension":"x"}),
+            json!({"op":"answer_download","ask_id":1,"allow":true}),
+            json!({"op":"credential","credential":"delete","account":"a"}),
+        ] {
+            let given = [p.clone(), (ask, Value::text(request.to_string()))];
+            let refused = Browser::call(&b.app, &b.rt, "ask_page", &given);
+            assert!(refused.is_err(), "{request}");
+        }
+        assert!(b.page.ops().is_empty(), "nothing reached the page");
     }
 
     #[test]
@@ -2700,12 +2770,13 @@ pub(crate) mod cases {
             view.fire(&row.key, "choose").expect("Print is chosen");
             assert_eq!(b.page.ops(), ["print"]);
 
-            // The action itself asks for the same.
+            // The action itself asks for the same, once the person allows an untrusted Browser
+            // to print.
             let out = b.run("print_page", &[("p", Value::resource(&b.opened))]);
-            assert!(
-                matches!(out, InvokeOutcome::Done(_)),
-                "the page is asked for its PDF: {out:?}"
-            );
+            let InvokeOutcome::Waits { run, .. } = out else {
+                panic!("an untrusted Browser asks before it prints: {out:?}")
+            };
+            assert!(matches!(dispatch.allow(&b.rt, &run), RunOutcome::Done(_)));
             assert_eq!(b.page.ops(), ["print", "print"]);
 
             // The engine wrote the PDF; the window hands it on to Print Centre, which is not an app
@@ -2858,8 +2929,8 @@ pub(crate) mod cases {
             assert_eq!(turn_off["enabled"].as_bool(), Some(false));
             assert_eq!(row_secondary(&b.extensions_view(), "Reader"), "Off (1.2.3)");
 
-            let view = b.extensions_view();
-            press_destructive(&view, "Remove");
+            let mut view = b.extensions_view();
+            press_destructive(&b.rt, &mut view, "Remove");
             assert_eq!(
                 b.page.ops().into_iter().skip(4).collect::<Vec<_>>(),
                 ["extension_remove", "extension_list"]

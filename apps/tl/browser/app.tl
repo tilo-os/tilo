@@ -871,9 +871,8 @@ destructive action remove_account(
     label: "Remove account",
     did: "removed a website account",
 ) {
-    let answered = page_answered(
-        page.call(json.encode(Ask(op: "forget_account", account: .some(account.account)))),
-    )
+    let ask = json.encode(Ask(op: "forget_account", account: .some(account.account)))
+    let answered = page_answered(page.call(ask, outside: true))
     if not answered.ok {
         return .err(answered.message)
     }
@@ -1540,9 +1539,8 @@ destructive action allow_permission(
     origin: Text,
     wants: Text,
 ) -> Answer uses page (icon: .shield, label: "Allow the site", shows: [origin, wants]) {
-    page_answered(
-        page.call(json.encode(Ask(op: "answer_permission", ask_id: .some(id), allow: true))),
-    )
+    let ask = json.encode(Ask(op: "answer_permission", ask_id: .some(id), allow: true))
+    page_answered(page.call(ask, outside: true))
 }
 
 /// Saves the file a page offers. The window raises it as the Browser's own call when the page
@@ -1552,9 +1550,8 @@ destructive action save_download(p: Page, id: Int, name: Text, url: Text) -> Ans
     label: "Save the download",
     shows: [name, url],
 ) {
-    page_answered(
-        page.call(json.encode(Ask(op: "answer_download", ask_id: .some(id), allow: true))),
-    )
+    let ask = json.encode(Ask(op: "answer_download", ask_id: .some(id), allow: true))
+    page_answered(page.call(ask, outside: true))
 }
 
 /// Turns down the file a page offers: nothing is saved, and the page is told so.
@@ -1758,7 +1755,7 @@ action developer_tools(p: Page) -> Answer uses page (icon: .code, label: "Develo
 /// nothing open has nothing to print.
 action print_page(p: Page) -> Answer uses page (icon: .printer, label: "Print", key: "Ctrl+P") {
     require p.url != "" "Open a page to print"
-    ask_page(p, json.encode(Ask(op: "print")))
+    change_page(p, json.encode(Ask(op: "print")))
 }
 
 /// Hands the PDF the engine wrote to Print Centre, through its own action, so the person
@@ -1870,7 +1867,7 @@ destructive action clear_site_data(p: Page) -> Answer uses page (
 ) {
     require p.site != .none "Read the site's information first"
     if let site = p.site {
-        return ask_page(p, site_action(site, "clear"))
+        return change_page(p, site_action(site, "clear"))
     }
     Answer(message: "Read the site's information first")
 }
@@ -1882,7 +1879,7 @@ destructive action block_site_permissions(p: Page) -> Answer uses page (
 ) {
     require p.site != .none "Read the site's information first"
     if let site = p.site {
-        return ask_page(p, site_action(site, "revoke"))
+        return change_page(p, site_action(site, "revoke"))
     }
     Answer(message: "Read the site's information first")
 }
@@ -1894,7 +1891,7 @@ action ask_site_permissions_again(p: Page) -> Answer uses page (
 ) {
     require p.site != .none "Read the site's information first"
     if let site = p.site {
-        return ask_page(p, site_action(site, "reset"))
+        return change_page(p, site_action(site, "reset"))
     }
     Answer(message: "Read the site's information first")
 }
@@ -1925,7 +1922,7 @@ action capture_login(p: Page, f: LoginForm) -> Answer uses page (
 /// keeps.
 action save_login(p: Page) -> Answer uses page (icon: .check, label: "Save the login") {
     require p.capture != "" "Take the login first"
-    ask_page(p, credential_request(p, Ask(credential: .some("save"), capture: .some(p.capture))))
+    change_page(p, credential_request(p, Ask(credential: .some("save"), capture: .some(p.capture))))
 }
 
 /// Fills a form of this page with a login the vault keeps for this site. A login the Browser saved
@@ -1949,7 +1946,7 @@ action update_saved_login(p: Page, f: LoginForm, a: LoginAccount) -> Answer uses
     label: "Update the saved login",
 ) {
     require p.capture != "" "Take the login first"
-    ask_page(
+    change_page(
         p,
         credential_request(
             p,
@@ -1968,7 +1965,8 @@ destructive action delete_saved_login(p: Page, a: LoginAccount) -> Answer uses p
     icon: .trash,
     label: "Forget the saved login",
 ) {
-    ask_page(p, credential_request(p, Ask(credential: .some("delete"), account: .some(a.account))))
+    let ask = Ask(credential: .some("delete"), account: .some(a.account))
+    change_page(p, credential_request(p, ask))
 }
 
 /// Turns down the login the engine offers to save.
@@ -2013,7 +2011,7 @@ action install_extension(p: Page, file: File) -> Answer uses page (
     icon: .file_plus,
     label: "Install an extension from a file",
 ) {
-    ask_page(p, json.encode(Ask(op: "extension_install", file: .some(file.url))))
+    change_page(p, json.encode(Ask(op: "extension_install", file: .some(file.url))))
 }
 
 /// Installs the Chrome Web Store's item `said` (a store page's address, or the extension's id):
@@ -2025,7 +2023,7 @@ action install_store_extension(p: Page, said: Text) -> Answer uses page (
     shows: [said],
 ) {
     require said.trim() != "" "Name the extension or its store page"
-    ask_page(p, json.encode(Ask(op: "extension_install_store", item: .some(said.trim()))))
+    change_page(p, json.encode(Ask(op: "extension_install_store", item: .some(said.trim()))))
 }
 
 /// Asks the Chrome Web Store for newer versions of the store extensions installed here and
@@ -2034,7 +2032,7 @@ action update_extensions(p: Page) -> Answer uses page (
     icon: .refresh,
     label: "Check the extensions for updates",
 ) {
-    ask_page(p, json.encode(Ask(op: "extension_update_check")))
+    change_page(p, json.encode(Ask(op: "extension_update_check")))
 }
 
 /// Turns an installed extension on, or off, in the running window: Chromium loads and unloads
@@ -2045,7 +2043,7 @@ action enable_extension(p: Page, e: Extension, on: Bool = not e.enabled) -> Answ
     shows: [e.name],
 ) {
     e.enabled = on
-    ask_page(p, json.encode(Ask(op: "extension_enable", extension: .some(e.key), enabled: on)))
+    change_page(p, json.encode(Ask(op: "extension_enable", extension: .some(e.key), enabled: on)))
 }
 
 /// Forgets an extension installed on this device: its folder and everything it may do.
@@ -2054,7 +2052,7 @@ destructive action remove_extension(p: Page, e: Extension) -> Answer uses page (
     label: "Remove the extension",
     shows: [e.name],
 ) {
-    ask_page(p, json.encode(Ask(op: "extension_remove", extension: .some(e.key))))
+    change_page(p, json.encode(Ask(op: "extension_remove", extension: .some(e.key))))
 }
 
 /// Presses one of the page's extension buttons: the engine runs the extension's action, or opens
@@ -2425,9 +2423,8 @@ destructive action allow_extension_access(
     extension: Text,
     could: Text,
 ) -> Answer uses page (icon: .puzzle, label: "Allow the extension", shows: [extension, could]) {
-    page_answered(
-        page.call(json.encode(Ask(op: "answer_extension", ask_id: .some(id), allow: true))),
-    )
+    let ask = json.encode(Ask(op: "answer_extension", ask_id: .some(id), allow: true))
+    page_answered(page.call(ask, outside: true))
 }
 
 /// Signs in to a site that asks for a user name and a password. The window raises it as the
@@ -2450,6 +2447,7 @@ destructive action sign_in(
             json.encode(
                 Ask(op: "answer_sign_in", ask_id: .some(id), asker: .some(asker), typed: true),
             ),
+            outside: true,
         ),
     )
 }
@@ -3154,8 +3152,10 @@ fn own_entry(value: json.Value, record: Option<PageRecord>) -> Option<PageEntry>
 
 /// The page `p` does what `request` (JSON, as the window's page reads it) says, and answers the
 /// page's own report. What was done is written into the page's record; a call that could not be
-/// made answers with its words. Every named page action below is this one, written out.
+/// made answers with its words. Every named page action below is this one, written out. A
+/// request that changes what the device keeps or lets in goes through `change_page` instead.
 action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label: "Ask the page") {
+    require not changes_device(request) "This changes the device: ask change_page"
     let op = match json.parse(request) {
         .ok(value) => json_text(value, "op"),
         .err(_) => "",
@@ -3167,7 +3167,49 @@ action ask_page(p: Page, request: Text) -> Answer uses page (icon: .send, label:
         or op == "history_entry" {
         reset_page_logins(p)
     }
-    let raw = page.call(request)
+    keep_page_answer(p, op, page.call(request))
+}
+
+/// The page `p` does what `request` says when it changes what the device keeps or lets in: an
+/// extension, a saved login, a site's data or permissions, a website account, a printout, or a
+/// yes to what a page asked for. No undo takes such a change back, so an agent is asked first.
+agents action change_page(p: Page, request: Text) -> Answer uses page {
+    let op = match json.parse(request) {
+        .ok(value) => json_text(value, "op"),
+        .err(_) => "",
+    }
+    keep_page_answer(p, op, page.call(request, outside: true))
+}
+
+/// Whether `request` is one `change_page` makes.
+fn changes_device(request: Text) -> Bool {
+    let value = match json.parse(request) {
+        .ok(value) => value,
+        .err(_) => {
+            return false
+        }
+    }
+    let op = json_text(value, "op")
+    let changes = [
+        "extension_install",
+        "extension_install_store",
+        "extension_update_check",
+        "extension_enable",
+        "extension_remove",
+        "site_action",
+        "forget_account",
+        "print",
+    ]
+    changes.contains(op)
+        or ["answer_permission", "answer_extension", "answer_download"].contains(op)
+            and json_bool(value, "allow")
+        or op == "answer_sign_in" and json_bool(value, "typed")
+        or op == "credential"
+            and ["save", "update", "delete"].contains(json_text(value, "credential"))
+}
+
+/// Answers the page's report of `raw` and writes what was done into the page's record.
+agents action keep_page_answer(p: Page, op: Text, raw: Text) -> Answer {
     let value = match json.parse(raw) {
         .ok(value) => value,
         .err(_) => {

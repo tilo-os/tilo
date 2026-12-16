@@ -1201,9 +1201,21 @@ d-s7qhc2c6 = Ging zu
 d-s7qhc2c6-url = Adresse
 
 d-og3g2nds = Die Seite fragen
+    .w-this-changes-the-device-ask-change = Das ändert das Gerät: frag change_page
     .doc = Die Seite `p` tut, was `request` (JSON, wie das Fenster der Seite es liest) sagt, und antwortet mit dem Bericht der Seite.
 
 d-og3g2nds-request = Anfrage
+
+d-id7ac26f = Das Gerät ändern
+    .doc = Die Seite `p` tut, was `request` sagt, wenn es ändert, was das Gerät behält oder hereinlässt: eine Erweiterung, eine gespeicherte Anmeldung, die Daten oder Berechtigungen einer Website, ein Website-Konto, einen Ausdruck oder ein Ja auf das, worum eine Seite gebeten hat.
+
+d-id7ac26f-request = Anfrage
+
+d-ammwif6k = Antwort der Seite festhalten
+    .doc = Antwortet mit dem Bericht der Seite zu `raw` und schreibt, was getan wurde, in das Protokoll der Seite.
+
+d-ammwif6k-op = Vorgang
+d-ammwif6k-raw = Antwort
 
 
 d-cjw2xcfs = Download
@@ -1505,6 +1517,7 @@ d-nja545os = Website lesen
 d-3wo5bbtr = Website-Daten löschen
 d-h3g4heky = Website-Berechtigungen blockieren
 d-j4t6lwtn = Website erneut fragen lassen
+d-oh65epu2 = Die Seite fragen
 d-asdqm6oc = Lesezeichen benennen
 d-xbrdtvx6 = Adresse ausfüllen
 d-sb77wivf = Verlauf kürzen
