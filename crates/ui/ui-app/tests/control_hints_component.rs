@@ -528,3 +528,45 @@ fn a_learned_gesture_noted_on_every_pass_draws_no_frame() {
     assert!(shell.second_from(1_200) > 0, "the hint draws as it arrives");
     assert_eq!(shell.current(), Some("move-window"));
 }
+
+/// A hint arriving is a pill drawn over what was there: the frame that first shows it damages
+/// where the pill is drawn, and a host that keeps the pixels it presented repaints only that,
+/// not the area the hints are given.
+#[test]
+fn a_hint_arriving_damages_only_its_own_box() {
+    let mut shell = Shell::new(ControlHintsProps::default());
+    shell.frame(0);
+    shell.frame(16);
+    assert_eq!(shell.current(), None, "no hint is due yet");
+    // From here the host paints only each frame's damage, over the pixels it kept.
+    shell.host.draws_only_damage(true);
+    shell.frame(32);
+    let _ = shell.host.take_painted_damage();
+    let painted = {
+        performed::note(Performed::HoveredWindowBar);
+        shell.frame(1_000);
+        shell.host.take_painted_damage()
+    };
+    let card = shell.card_rect().expect("the pill is drawn");
+    // The pill's glow and contact shadow are drawn in a layer clipped this far past its box,
+    // and the frame that first shows it draws the pill where it still stands back from its
+    // resting place by as far as it travels as it arrives (14 px, `Beckon`'s ARRIVE_FROM_PX).
+    const PILL_REACH: f64 = 80.0 + 14.0;
+    match painted {
+        tilo_ui_app::headless::Painted::Nothing => panic!("a hint arriving drew no frame"),
+        tilo_ui_app::headless::Painted::Whole => {
+            panic!("a hint arriving repainted the surface whole; only the pill at {card:?} changed")
+        }
+        tilo_ui_app::headless::Painted::Damage(regions) => {
+            assert!(
+                regions.iter().any(|region| region.contains_rect(card)),
+                "the arrival's damage covers the pill it draws: {regions:?} does not cover {card:?}"
+            );
+            let pill = card.inflate(PILL_REACH, PILL_REACH);
+            assert!(
+                regions.iter().all(|region| pill.contains_rect(*region)),
+                "the arrival's damage is the pill's own: {regions:?} goes past {pill:?}"
+            );
+        }
+    }
+}
