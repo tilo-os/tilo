@@ -849,3 +849,75 @@ fn open_phase_lines(segment: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// A tilolang app whose outside connector cannot start opens on its own view, and says what it
+/// cannot reach: the connector's refusal is the origin's state, never the window's.
+///
+/// Tube's connector opens the YouTube engine its runtime ships; a runtime without it starts no
+/// connector, however often the device asks. The window must show the client's own view either
+/// way — the feed it last held, and over it the service's notice — rather than the loading frame
+/// it was bound with, which is a window that never ran the client at all. The client is asked
+/// for YouTube's answer here, as its own Refresh asks it, and says over that view that YouTube
+/// cannot be reached: the origin's state, read in the client's words, over what the workspace
+/// still holds.
+#[test]
+fn a_tilolang_app_whose_connector_cannot_start_opens_on_its_own_view() {
+    const APP: &str = "so.tilo.tube";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let ada = Person::new("Ada");
+    let mut device = ada.device("Ada's laptop");
+    device.run_session(timed_session());
+    install_seeded_apps(&mut device);
+    let trusted = install_runtimes(&device);
+    device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
+    start_showing_a_workspace(&mut device);
+    // The workspace's records are kept, as they are by the time a person opens an app in a
+    // session that has settled: an app writing before its store answered would have that write
+    // wait, which is its own matter and not what this holds.
+    tilo_test_env::wait_for(
+        format!("{}'s apps kept in its workspace", device.label),
+        || {
+            (device.state()["state"]["apps_kept_in_workspace"] == serde_json::json!(true))
+                .then_some(())
+        },
+    );
+    // The app's own first view: the open's log from the ask on, and the report of an open that
+    // ended at the loading frame instead.
+    let _open = open_until_drawn(&device, APP);
+
+    // Its origin has no connector to answer on. The client is asked for something from YouTube,
+    // as its own Refresh asks it, and says over its view that it cannot reach YouTube.
+    let refresh = device
+        .actions()
+        .into_iter()
+        .find(|row| {
+            row.action.as_ref().is_some_and(|offered| {
+                offered.address.resource.starts_with(&format!("tl:{APP}"))
+                    && offered.address.action.contains("refresh")
+            })
+        })
+        .map_or_else(
+            || {
+                panic!(
+                    "{APP} offers its Refresh: {:?}",
+                    device
+                        .actions()
+                        .iter()
+                        .filter_map(|row| row.action.as_ref())
+                        .map(|offered| offered.address.encode())
+                        .collect::<Vec<_>>()
+                )
+            },
+            |row| crate::common::people::target(&row),
+        );
+    let answer = device.act(&refresh, &serde_json::json!({}));
+    assert!(
+        answer.get("err").is_none(),
+        "{APP}'s Refresh runs: {answer}"
+    );
+    tilo_test_env::wait_for(
+        format!("{APP}'s view saying YouTube cannot be reached"),
+        || crate::common::helpers::device_says(&device, "Can't reach YouTube").then_some(()),
+    );
+    device.stop();
+}

@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 use tilo_lock::MutexRecover as _;
 use tilo_workspace_service::work::{HostConnections, StartRefusal};
 
-use super::{Apps, Launched, Shows};
+use super::failures::Kind;
+use super::{Apps, ConnectorError, Launched, Shows};
 
 impl HostConnections for Apps {
     fn connections(&self) -> Vec<(String, Vec<String>)> {
@@ -75,6 +76,7 @@ impl HostConnections for Apps {
                     workspace,
                     app,
                     &package,
+                    Kind::Refused(reason.clone()),
                     reason,
                     Some(runtime.as_str()),
                     self.retry,
@@ -82,9 +84,12 @@ impl HostConnections for Apps {
             }
             match self.start_connection(app, workspace, holder).await {
                 Ok(()) => Ok(()),
-                Err(reason) => Err(self
+                // A failure this device keeps is waiting its turn: the start did not run, and the
+                // refusal is no failure of its own. Anything else is one to keep.
+                Err(Unstart::Waiting(refusal)) => Err(refusal),
+                Err(Unstart::Failed { kind, reason }) => Err(self
                     .failures
-                    .failed(workspace, app, &package, reason, None, self.retry)),
+                    .failed(workspace, app, &package, kind, reason, None, self.retry)),
             }
         })
     }
@@ -160,6 +165,7 @@ impl HostConnections for Apps {
                 workspace,
                 app,
                 &self.package_of(app),
+                Kind::EndedSoon,
                 reason,
                 None,
                 self.retry,
@@ -174,17 +180,49 @@ impl HostConnections for Apps {
         // It ended soon after it came up, as a crash loop does: back it off like a failed start,
         // with its own last words as the reason.
         let package = self.package_of(app);
-        Some(
-            self.failures
-                .failed(workspace, app, &package, reason, None, self.retry),
-        )
+        Some(self.failures.failed(
+            workspace,
+            app,
+            &package,
+            Kind::EndedSoon,
+            reason,
+            None,
+            self.retry,
+        ))
+    }
+}
+
+/// Why a connection's start is not running: a failure to keep, in its kind and words, or one this
+/// device keeps already and is waiting out, which is no new failure at all.
+enum Unstart {
+    Failed { kind: Kind, reason: String },
+    Waiting(StartRefusal),
+}
+
+impl Unstart {
+    /// A start that did not run, in `reason`'s words: a refusal, never merged with another unless
+    /// it says the same.
+    fn refused(reason: String) -> Self {
+        Self::Failed {
+            kind: Kind::Refused(reason.clone()),
+            reason,
+        }
+    }
+
+    /// Why the connector of a connection it holds is not there.
+    fn connector(error: ConnectorError) -> Self {
+        match error {
+            ConnectorError::Resting(refusal) => Self::Waiting(refusal),
+            ConnectorError::Refused(reason) => Self::refused(reason),
+            ConnectorError::Ended { kind, said } => Self::Failed { kind, reason: said },
+        }
     }
 }
 
 impl Apps {
     /// The installed package a start of `app`'s connection runs, as its payload lives: a
     /// reinstall of it is another one, and mends a failure the app stopped here.
-    fn package_of(&self, app: &str) -> String {
+    pub(super) fn package_of(&self, app: &str) -> String {
         self.installed_with(app, |installed| {
             installed.payload_root.display().to_string()
         })
@@ -195,34 +233,53 @@ impl Apps {
     /// [`HostConnections::start`] once a failure the app stopped here is not in the way. What the
     /// connection reads and writes is decided by what they may and the app's grants together;
     /// the program never says whom it acts for, its launch does.
+    ///
+    /// A start it did not run is answered as [`Unstart::Waiting`], so the failure this device
+    /// keeps is not counted again; one that failed is answered as [`Unstart::Failed`], with what
+    /// kind of failure it was, for the caller to keep.
     async fn start_connection(
         &self,
         app: &str,
         workspace: &str,
         holder: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), Unstart> {
         if crate::device::package_runs::runs_in_process(app) && !self.keeps_its_own_process(app) {
             if self.instances.no_view_running(app, workspace) > 0 {
                 return Ok(());
             }
             // A tilolang app's outside connection is its origin's connector.
-            if crate::device::package_runs::origin_of(app)?.is_none() {
-                return Err(format!(
+            let names_an_origin = crate::device::package_runs::origin_of(app)
+                .map_err(Unstart::refused)?
+                .is_some();
+            if !names_an_origin {
+                return Err(Unstart::refused(format!(
                     "{app} says it keeps a connection, but its manifest names no outside service \
                      (`[entrypoint] origins`) to keep it to"
-                ));
+                )));
             }
-            let origin = self.origin_connection(app, workspace)?;
-            let launch = self.attest_holder_launch(&self.installed_app(app)?, workspace, holder)?;
+            let origin = self
+                .origin_connection(app, workspace)
+                .map_err(Unstart::connector)?;
+            let launch = self
+                .attest_holder_launch(
+                    &self.installed_app(app).map_err(Unstart::refused)?,
+                    workspace,
+                    holder,
+                )
+                .map_err(Unstart::refused)?;
             let held = tilo_actions::remote::Caller::launched(app)
                 .acting_for(holder)
                 .in_workspace(workspace)
-                .attested(launch.clone(), self.open_line(&launch)?);
+                .attested(
+                    launch.clone(),
+                    self.open_line(&launch).map_err(Unstart::refused)?,
+                );
             // The instance keeps the line while it runs; one that never started closes it here.
             return self
                 .instances
                 .start_with_no_view(app, workspace, origin, Some(&held))
                 .map(drop)
+                .map_err(Unstart::refused)
                 .inspect_err(|_| self.lines().close(launch.statement().line));
         }
         if self.launched.no_window_running(app, workspace, None) {
@@ -231,6 +288,7 @@ impl Apps {
         self.start_watched(app, workspace, (Shows::Connection, None), Some(holder))
             .await
             .map(drop)
+            .map_err(Unstart::refused)
     }
 
     /// Why this device cannot start `app` now: a runtime its signed manifest names that is not

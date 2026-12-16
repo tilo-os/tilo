@@ -1108,6 +1108,8 @@ impl Apps {
                     Ok(_) => native_hosted(&native_app, &native_workspace),
                     Err(error) => tracing::error!(
                         %error,
+                        app = %native_app,
+                        workspace = %native_workspace,
                         instance,
                         "a tilolang window's instance was not handed to its process"
                     ),

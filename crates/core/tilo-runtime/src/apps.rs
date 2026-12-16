@@ -105,6 +105,40 @@ enum Shows {
     Connection,
 }
 
+/// What a connector that cannot start is to the caller asking for its connection: a launch opens
+/// without it, on a connection no connector answers, or the caller is answered with why it is not
+/// there, as one that must reach the connector is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    Opens,
+    Stops,
+}
+
+/// Why an app's origin connection is not there.
+#[derive(Debug)]
+pub(crate) enum ConnectorError {
+    /// This device keeps a failure of the connector already, and is waiting it out: no start was
+    /// tried, so this is no failure of its own and nothing is recorded.
+    Resting(tilo_workspace_service::work::StartRefusal),
+    /// No start was tried, and the fault is the person's to read: the app keeps no records of its
+    /// own here, this device does not serve the workspace, its manifest does not read. A launch
+    /// fails with these words rather than opening the app on nothing.
+    Refused(String),
+    /// It was started and did not come up: what kind of end stopped it, and what it said.
+    Ended { kind: failures::Kind, said: String },
+}
+
+impl ConnectorError {
+    /// Why it is not there, in the words a person reads: what a hand-over answers with.
+    pub(crate) fn reason(self) -> String {
+        match self {
+            Self::Resting(refusal) => refusal.reason,
+            Self::Refused(why) => why,
+            Self::Ended { said, .. } => said,
+        }
+    }
+}
+
 /// What a start is handed beyond the installed package: the connection to its origin's
 /// connector, which the device made and the process running the app's code here reaches.
 #[derive(Default)]
@@ -633,7 +667,12 @@ impl Apps {
     ) -> Result<(tilo_socket::Stream, u64, Option<tilo_socket::Stream>), String> {
         let mut view = self.instances.open_view(
             (caller, certificate),
-            (app, workspace, self.origin_connection(app, workspace)?),
+            (
+                app,
+                workspace,
+                self.origin_within(app, workspace, Refused::Opens)
+                    .map_err(ConnectorError::reason)?,
+            ),
             record,
             reveal,
         )?;
@@ -912,10 +951,13 @@ impl Apps {
     /// window takes its patch connection on its link ([`instances::Instances::open_window`]).
     ///
     /// # Errors
-    /// As [`Self::origin_connection`] and [`instances::Instances::open_window`].
+    /// As [`Self::origin_within`], for a fault in the package rather than a connector that cannot
+    /// start, and [`instances::Instances::open_window`].
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn hosted_window(&self, app: &str, workspace: &str) -> Result<instances::HostedWindow, String> {
-        let origin = self.origin_connection(app, workspace)?;
+        let origin = self
+            .origin_within(app, workspace, Refused::Opens)
+            .map_err(ConnectorError::reason)?;
         let mut window = self.instances.open_window(app, workspace, origin)?;
         // Each press of the person at it is signed as this device, theirs, on a connection the
         // app's shared process never holds.
@@ -951,33 +993,123 @@ impl Apps {
     /// service's resources, or that is no tilolang app.
     ///
     /// # Errors
-    /// The app is not installed here, declares more than one origin, or its connector cannot
-    /// start ([`Self::start_connector`]).
+    /// The app is not installed here, declares more than one origin, its connector cannot start
+    /// ([`Self::start_connector`]), or this device is waiting out a failure it keeps of it
+    /// ([`ConnectorError::Resting`]).
     pub(crate) fn origin_connection(
         &self,
         app: &str,
         workspace: &str,
-    ) -> Result<Option<runtime_portal::process_link::Descriptor>, String> {
+    ) -> Result<Option<runtime_portal::process_link::Descriptor>, ConnectorError> {
+        self.origin_within(app, workspace, Refused::Stops)
+    }
+
+    /// [`Self::origin_connection`], with what a connector that cannot start is to `refused`: a
+    /// launch opens on a connection no connector answers, and its app's own origin says what it
+    /// cannot reach, rather than the launch failing ([`Refused::Opens`]); a caller that must reach
+    /// the connector is answered with why it is not there ([`Refused::Stops`]). A refusal that is
+    /// no fault of starting — the workspace does not let the app keep its records, the runtime does
+    /// not serve it — is answered in its own words either way: it is the person's to read.
+    fn origin_within(
+        &self,
+        app: &str,
+        workspace: &str,
+        refused: Refused,
+    ) -> Result<Option<runtime_portal::process_link::Descriptor>, ConnectorError> {
         // Any other app is refused where its instance would start, saying why.
         if !crate::device::package_runs::runs_in_process(app) {
             return Ok(None);
         }
         if let Some(reason) = self.needs_runtime(app) {
-            return Err(reason);
+            return Err(ConnectorError::Refused(reason));
         }
-        let Some(origin) = crate::device::package_runs::origin_of(app)? else {
+        let Some(origin) =
+            crate::device::package_runs::origin_of(app).map_err(ConnectorError::Refused)?
+        else {
             return Ok(None);
         };
         // A connector nobody allowed the network its manifest declares is not started: the window
         // still opens without it, and what the app asks the internet for is refused in words on
         // use. A missing grant never stops an app from starting.
-        if !self.connector_reaches_network(app, workspace)? {
+        if !self
+            .connector_reaches_network(app, workspace)
+            .map_err(ConnectorError::Refused)?
+        {
             return Ok(None);
         }
-        let (instance, theirs) = runtime_portal::origin_connector::connection()
-            .map_err(|error| format!("no connection to {app}'s {origin} connector: {error}"))?;
-        self.attach_origin(app, &origin, workspace, &theirs)?;
-        Ok(Some(instance))
+        let (instance, theirs) =
+            runtime_portal::origin_connector::connection().map_err(|error| {
+                ConnectorError::Refused(format!(
+                    "no connection to {app}'s {origin} connector: {error}"
+                ))
+            })?;
+        match self.attach_origin(app, &origin, workspace, &theirs) {
+            Ok(()) => {
+                // A connector that came up is a change: the failures of starting it are over.
+                self.failures.started(workspace, app);
+                if refused == Refused::Opens {
+                    // A person's open tries what stopped coming up here again, as the daemon's
+                    // own open paths do.
+                    self.failures.forget(workspace, app);
+                }
+                Ok(Some(instance))
+            }
+            // It was not there to reach, in words that are the person's to read: the launch fails
+            // with them, as it did before a connector that cannot start stopped being one.
+            Err(ConnectorError::Refused(why)) => Err(ConnectorError::Refused(why)),
+            // This device is waiting out a failure it keeps: nothing was started, so nothing is
+            // recorded, and a launch opens on the connection no connector answers.
+            Err(ConnectorError::Resting(refusal)) => match refused {
+                Refused::Stops => Err(ConnectorError::Resting(refusal)),
+                Refused::Opens => {
+                    drop(theirs);
+                    Ok(Some(instance))
+                }
+            },
+            // It was started and did not come up: the app's connection keeps that failure, and a
+            // launch opens on the connection no connector answers, so the app's own origin says
+            // the service cannot be reached instead of the window holding the frame it was bound
+            // with.
+            Err(ConnectorError::Ended { kind, said }) => match refused {
+                Refused::Stops => Err(ConnectorError::Ended { kind, said }),
+                Refused::Opens => {
+                    let reason = self.connector_failure(app, workspace, kind, said);
+                    tracing::warn!(
+                        app = app,
+                        origin = origin,
+                        reason = %reason,
+                        "an app's connector did not start: its app opens without it"
+                    );
+                    drop(theirs);
+                    Ok(Some(instance))
+                }
+            },
+        }
+    }
+
+    /// Keep that `app`'s connector in `workspace` did not come up, as the failure of the app's
+    /// connection: what starts next waits its turn, and the app's row says why, in the words the
+    /// connector's own output gave. A run of starts failing the same kind counts as one failure
+    /// repeating, as [`Failures`] reads them.
+    fn connector_failure(
+        &self,
+        app: &str,
+        workspace: &str,
+        kind: failures::Kind,
+        said: String,
+    ) -> String {
+        tracing::debug!(app, %said, "an app's connector did not come up");
+        self.failures
+            .failed(
+                workspace,
+                app,
+                &self.package_of(app),
+                kind,
+                said,
+                None,
+                self.retry,
+            )
+            .reason
     }
 
     /// Whether a connector of `app` for `origin` in `workspace` would have any network out: what
@@ -1006,23 +1138,61 @@ impl Apps {
     /// app's instances and the desktop session's services alike.
     ///
     /// # Errors
-    /// The app reaches no such origin, or its connector cannot be started or takes no connection.
+    /// The app reaches no such origin ([`ConnectorError::Refused`]); its connector cannot be
+    /// started, or takes no connection ([`ConnectorError::Refused`] or [`ConnectorError::Ended`]);
+    /// or this device is waiting out a failure it keeps of it ([`ConnectorError::Resting`], which
+    /// nothing is recorded for: no start was tried).
+    ///
+    /// A connector that already runs is attached whatever this device keeps of starting it: the
+    /// wait is the start's, and a reader of a running connector is never refused.
     pub(crate) fn attach_origin(
         &self,
         app: &str,
         origin: &str,
         workspace: &str,
         connection: &runtime_portal::process_link::Descriptor,
-    ) -> Result<(), String> {
-        let Some(declared) = crate::device::package_runs::origin_of(app)? else {
-            return Err(format!("{app} reaches no outside service called {origin}"));
+    ) -> Result<(), ConnectorError> {
+        let Some(declared) =
+            crate::device::package_runs::origin_of(app).map_err(ConnectorError::Refused)?
+        else {
+            return Err(ConnectorError::Refused(format!(
+                "{app} reaches no outside service called {origin}"
+            )));
         };
         if declared != origin {
-            return Err(format!("{app} reaches no outside service called {origin}"));
+            return Err(ConnectorError::Refused(format!(
+                "{app} reaches no outside service called {origin}"
+            )));
         }
         self.connectors
             .attach((app, origin, workspace), connection, &|socket| {
+                // The wait a connector that cannot come up is left alone for is the app's
+                // connection's, which a connection that keeps ending is held to too: starting it
+                // again while it rests would only start a process that cannot come up, every few
+                // seconds. It is the start's wait, so a connector that already runs is attached
+                // without it.
+                if let Some(refusal) = self.failures.waiting(
+                    workspace,
+                    app,
+                    &self.package_of(app),
+                    crate::device::package_runs::runtime_installed,
+                    self.retry,
+                ) {
+                    return Err(connectors::Unstarted::Resting(refusal));
+                }
                 self.start_connector(app, workspace, origin, socket)
+                    .map_err(connectors::Unstarted::Refused)
+            })
+            .map_err(|unstarted| match unstarted {
+                connectors::Unstarted::Resting(refusal) => ConnectorError::Resting(refusal),
+                connectors::Unstarted::Refused(why) => ConnectorError::Refused(why),
+                connectors::Unstarted::Ended(ended) => ConnectorError::Ended {
+                    kind: failures::Kind::NotStarted {
+                        code: ended.code,
+                        signal: ended.signal,
+                    },
+                    said: ended.said,
+                },
             })
     }
 
@@ -1760,7 +1930,8 @@ impl Apps {
             let started = self.instances.start_window(
                 app,
                 workspace,
-                self.origin_connection(app, workspace)?,
+                self.origin_within(app, workspace, Refused::Opens)
+                    .map_err(ConnectorError::reason)?,
             );
             if started.is_ok() {
                 // A person opening the app is a change: what stopped coming up here is tried
@@ -2006,7 +2177,9 @@ impl LauncherServices for Apps {
         caller: Option<&tilo_actions::remote::Caller>,
     ) -> Result<Option<tilo_app_host::services::WindowlessStart>, String> {
         if crate::device::package_runs::runs_in_process(app) {
-            let origin = self.origin_connection(app, workspace)?;
+            let origin = self
+                .origin_within(app, workspace, Refused::Opens)
+                .map_err(ConnectorError::reason)?;
             return self
                 .instances
                 .start_with_no_view(app, workspace, origin, caller)
@@ -3184,14 +3357,22 @@ pub(crate) const fn device_cap(device: tilo_capture::DeviceKind) -> tilo_capabil
 
 #[cfg(target_os = "linux")]
 impl crate::device::processes::Origins for Apps {
+    /// The connection the instance of `app` a shell hands over opens on: its origin connector, or
+    /// a connection no connector answers when the connector cannot start, which the app's own
+    /// origin reports in its own view. A hand-over is a person's open: a failure this device kept
+    /// of the app's connector is forgotten, as the daemon's own open paths forget it.
     fn connection(
         &self,
         app: &str,
         workspace: &str,
     ) -> Result<Option<runtime_portal::process_link::Descriptor>, String> {
-        self.origin_connection(app, workspace)
+        self.origin_within(app, workspace, Refused::Opens)
+            .map_err(ConnectorError::reason)
     }
 
+    /// The session's own ask for the connector of one of its services: a start that failed is kept
+    /// as the app's connection's failure, and one this device is waiting out is answered with its
+    /// refusal and nothing recorded.
     fn attach(
         &self,
         app: &str,
@@ -3199,6 +3380,21 @@ impl crate::device::processes::Origins for Apps {
         workspace: &str,
         connection: &runtime_portal::process_link::Descriptor,
     ) -> Result<(), String> {
-        self.attach_origin(app, origin, workspace, connection)
+        match self.attach_origin(app, origin, workspace, connection) {
+            Ok(()) => {
+                self.failures.started(workspace, app);
+                Ok(())
+            }
+            Err(ConnectorError::Resting(refusal)) => Err(refusal.reason),
+            Err(ConnectorError::Refused(why)) => Err(self.connector_failure(
+                app,
+                workspace,
+                failures::Kind::Refused(why.clone()),
+                why,
+            )),
+            Err(ConnectorError::Ended { kind, said }) => {
+                Err(self.connector_failure(app, workspace, kind, said))
+            }
+        }
     }
 }

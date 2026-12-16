@@ -37,20 +37,17 @@ impl RemoteService {
             .stream
             .lock()
             .map_err(|_| ServiceError("the YouTube connector is unusable".to_owned()))?;
-        wire::write(&mut *stream, ask)
-            .map_err(|error| ServiceError(format!("the YouTube connector failed: {error}")))?;
+        wire::write(&mut *stream, ask).map_err(|error| unanswered(&error))?;
         loop {
             match wire::read::<FromConnector>(&mut *stream) {
                 Ok(Some(answer)) if answer.request_of() == request => return Ok(answer),
                 // What belongs to another question is not this one's: it was answered twice.
                 Ok(Some(_)) => {}
                 Ok(None) => {
-                    return Err(ServiceError("the YouTube connector stopped".to_owned()));
+                    return Err(not_running());
                 }
                 Err(error) => {
-                    return Err(ServiceError(format!(
-                        "the YouTube connector failed: {error}"
-                    )));
+                    return Err(unanswered(&error));
                 }
             }
         }
@@ -74,6 +71,25 @@ impl RemoteService {
                 })
             }
         }
+    }
+}
+
+/// Why a question went unanswered because the connector is not there: a connection whose far end
+/// is gone is a connector that is not running, and it says so rather than in the socket's words.
+/// The app reads this as why YouTube cannot be reached, where the connector never started at all.
+fn not_running() -> ServiceError {
+    ServiceError("the YouTube connector is not running".to_owned())
+}
+
+/// Why the connector did not answer `error`: [`not_running`] for a connection that ended, and the
+/// socket's own words for anything else.
+fn unanswered(error: &std::io::Error) -> ServiceError {
+    match error.kind() {
+        std::io::ErrorKind::BrokenPipe
+        | std::io::ErrorKind::ConnectionReset
+        | std::io::ErrorKind::UnexpectedEof
+        | std::io::ErrorKind::NotConnected => not_running(),
+        _ => ServiceError(format!("the YouTube connector failed: {error}")),
     }
 }
 

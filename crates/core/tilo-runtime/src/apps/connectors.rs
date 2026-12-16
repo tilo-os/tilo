@@ -33,6 +33,7 @@ use std::time::Duration;
 use runtime_portal::origin_connector;
 use runtime_portal::process_link::Descriptor;
 use tilo_lock::MutexRecover as _;
+use tilo_workspace_service::work::StartRefusal;
 
 /// How long a connector has to say it is up, or end, before its start counts as having come up.
 /// A connector that says nothing runs on, on a build older than the word, and a start is not
@@ -121,6 +122,40 @@ impl Running {
     }
 }
 
+/// Why a connector was not attached: no start was tried because this device is waiting a failure
+/// of it out, one was refused before it ran, or it ran and did not come up.
+#[derive(Debug)]
+pub(crate) enum Unstarted {
+    /// This device keeps a failure of the connector already, and is waiting it out: nothing was
+    /// started, so this is no new failure and no new wait.
+    Resting(StartRefusal),
+    /// The start did not run: the fault, in its own words.
+    Refused(String),
+    /// It was started and ended before it came up: how it ended, and what it said.
+    Ended(Ended),
+}
+
+/// How a connector that was started ended, when the launcher said: its exit code, or the signal
+/// that ended it, and the first of its error lines.
+#[derive(Debug)]
+pub(crate) struct Ended {
+    pub code: Option<i32>,
+    pub signal: Option<i32>,
+    pub said: String,
+}
+
+impl Unstarted {
+    /// Why it is not attached, in the words the person reads.
+    #[cfg(test)]
+    pub(crate) fn reason(self) -> String {
+        match self {
+            Self::Resting(refusal) => refusal.reason,
+            Self::Refused(why) => why,
+            Self::Ended(ended) => ended.said,
+        }
+    }
+}
+
 /// What hands a started connector its connection to the device's dispatch, before any reader:
 /// the connector's socket, its app, its workspace and its pid.
 pub type Actions = dyn Fn(&Descriptor, &str, &str, u32) -> std::io::Result<()> + Send + Sync;
@@ -156,7 +191,8 @@ impl Connectors {
 
     /// Attach `theirs`, the connector's end of a reader's connection, to the connector of `app`'s
     /// `origin` in `workspace`, starting the connector when none runs for this app, origin and
-    /// workspace. `start` starts the connector's process, handed the socket given.
+    /// workspace. `start` starts the connector's process, handed the socket given; a failure it
+    /// answers is the caller's to count, whether it was refused or ended.
     ///
     /// # Errors
     /// The connector cannot be started, or takes no connection.
@@ -164,8 +200,8 @@ impl Connectors {
         &self,
         (app, origin, workspace): (&str, &str, &str),
         theirs: &Descriptor,
-        start: &dyn Fn(&Descriptor) -> Result<Process, String>,
-    ) -> Result<(), String> {
+        start: &dyn Fn(&Descriptor) -> Result<Process, Unstarted>,
+    ) -> Result<(), Unstarted> {
         let key = (app.to_owned(), origin.to_owned(), workspace.to_owned());
         // The lock is held across a start, so two readers never start two processes.
         let mut running = self.running.lock_recover();
@@ -182,8 +218,9 @@ impl Connectors {
                 }
             }
         }
-        let (ours, socket) = origin_connector::pair()
-            .map_err(|error| format!("no socket for {app}'s {origin} connector: {error}"))?;
+        let (ours, socket) = origin_connector::pair().map_err(|error| {
+            Unstarted::Refused(format!("no socket for {app}'s {origin} connector: {error}"))
+        })?;
         let mut child = start(&socket)?;
         drop(socket);
         // What it writes as it starts is kept for why it did not come up, and the last of it for
@@ -219,10 +256,10 @@ impl Connectors {
         let Some(actions) = self.actions.get() else {
             let _ = child.kill();
             reap(child);
-            return Err(format!(
+            return Err(Unstarted::Refused(format!(
                 "{app} cannot reach {origin} yet: this device hands no app a connection to its \
                  actions"
-            ));
+            )));
         };
         let attached = actions(&ours, app, workspace, child_pid)
             .map_err(|error| {
@@ -239,7 +276,9 @@ impl Connectors {
             // is for one that ends while this device waits for it to come up. Reading it that way
             // keeps one exit one failure, and one app's row says one thing.
             tracing::debug!(%error, app, origin, "an origin connector took no connection");
-            return Err(ended_before_up(app, origin, &mut child, said));
+            return Err(Unstarted::Ended(ended_before_up(
+                app, origin, &mut child, said,
+            )));
         }
         // A launcher that fails to start the app ends here, before it ever reads a reader: the
         // start did not come up, and what it said is why. One that runs on past the wait is up.
@@ -249,7 +288,9 @@ impl Connectors {
         #[cfg(not(target_os = "linux"))]
         let went_up: Result<(), ()> = Ok(());
         if went_up.is_err() {
-            return Err(ended_before_up(app, origin, &mut child, said));
+            return Err(Unstarted::Ended(ended_before_up(
+                app, origin, &mut child, said,
+            )));
         }
         tracing::info!(app, origin, workspace, "an origin connector started");
         running.insert(
@@ -458,7 +499,8 @@ fn ended_before_up(
     origin: &str,
     child: &mut Process,
     said: Option<std::sync::mpsc::Receiver<Vec<String>>>,
-) -> String {
+) -> Ended {
+    use std::os::unix::process::ExitStatusExt as _;
     // It may still be ending, its last words not written yet: wait a moment for its own end,
     // whose status and words are the answer, before killing it short.
     let by = std::time::Instant::now()
@@ -479,7 +521,9 @@ fn ended_before_up(
     let lines = said
         .and_then(|receiver| receiver.recv_timeout(SAID_BY).ok())
         .unwrap_or_default();
-    connector_ended(app, origin, status, &lines)
+    let said = connector_ended(app, origin, status, &lines);
+    let (code, signal) = status.map_or((None, None), |status| (status.code(), status.signal()));
+    Ended { code, signal, said }
 }
 
 /// [`ended_before_up`] where a connector's own launch is not the Linux launcher's.
@@ -489,8 +533,12 @@ fn ended_before_up(
     origin: &str,
     _child: &mut Process,
     _said: Option<std::sync::mpsc::Receiver<Vec<String>>>,
-) -> String {
-    format!("{app}'s {origin} connector ended as it started")
+) -> Ended {
+    Ended {
+        code: None,
+        signal: None,
+        said: format!("{app}'s {origin} connector ended as it started"),
+    }
 }
 
 /// The first of what `stderr` says, up to [`SAID_LINES`] lines, logged as it comes and read to the
@@ -574,18 +622,18 @@ mod tests {
     use tilo_test_env::SpawnUnderEnvLock as _;
 
     /// A connector process that keeps its socket and reads what it is sent until it closes.
-    fn connector_process(socket: &OwnedFd) -> Result<Process, String> {
+    fn connector_process(socket: &OwnedFd) -> Result<Process, Unstarted> {
         use std::os::fd::AsFd as _;
         let socket = socket
             .as_fd()
             .try_clone_to_owned()
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| Unstarted::Refused(error.to_string()))?;
         std::process::Command::new("/bin/sh")
             .args(["-c", "exec cat >/dev/null"])
             .stdin(std::process::Stdio::from(socket))
             .spawn_locked()
             .map(Process::here)
-            .map_err(|error| error.to_string())
+            .map_err(|error| Unstarted::Refused(error.to_string()))
     }
 
     /// One connector runs per app, origin and workspace: the second instance attaches to the
@@ -644,7 +692,8 @@ mod tests {
         let (_reader, theirs) = origin_connector::connection().unwrap();
         let refused = connectors
             .attach(("so.tilo.mail", "imap", "one"), &theirs, &connector_process)
-            .unwrap_err();
+            .unwrap_err()
+            .reason();
         assert!(
             refused.contains("hands no app a connection to its actions"),
             "{refused}"
@@ -652,9 +701,12 @@ mod tests {
         connectors.hand_actions(Box::new(|_, _, _, _| Ok(())));
         let refused = connectors
             .attach(("so.tilo.mail", "imap", "one"), &theirs, &|_| {
-                Err("so.tilo.mail is not installed here".to_owned())
+                Err(Unstarted::Refused(
+                    "so.tilo.mail is not installed here".to_owned(),
+                ))
             })
-            .unwrap_err();
+            .unwrap_err()
+            .reason();
         assert!(refused.contains("not installed"), "{refused}");
         assert!(connectors.running.lock_recover().is_empty());
     }
