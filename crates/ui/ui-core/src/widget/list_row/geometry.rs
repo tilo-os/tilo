@@ -118,6 +118,13 @@ impl ListRowFace<'_> {
             Some(RowLeading::Avatar(_) | RowLeading::Thumbnail(_) | RowLeading::Paint(_)) => {
                 (avatar, avatar)
             }
+            // Size a cover by its short edge, just as a landscape preview is
+            // sized by its height. Keep the same spine width down the list
+            // when only some items have a byline.
+            Some(RowLeading::Media(_, aspect @ super::MediaAspect::Portrait)) => {
+                let width = RowMetrics::avatar(theme, true);
+                (width, (width / aspect.ratio()).ceil())
+            }
             Some(RowLeading::Media(_, aspect)) => ((avatar * aspect.ratio()).ceil(), avatar),
             Some(RowLeading::Badge(badge)) => {
                 let width = super::badge_column_width(text, theme, &[badge]);

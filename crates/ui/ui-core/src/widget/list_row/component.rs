@@ -556,20 +556,31 @@ mod tests {
             &Theme::dark(),
             &mut std::collections::HashMap::new(),
         );
-        let mut height = |width| {
-            row.measure(
+        let mut measure = |width| {
+            let size = row.measure(
                 taffy::Size {
                     width: Some(width),
                     height: None,
                 },
                 taffy::Size::MAX_CONTENT,
                 &mut text,
-            )
-            .height
+            );
+            (size.height, row.measured_title_lines)
         };
-        let wide = height(680.0);
-        assert!(height(248.0) > wide);
-        assert!((height(680.0) - wide).abs() < 0.1);
+        // A cover may already be taller than two title lines and a byline.
+        let (wide, lines) = measure(680.0);
+        assert_eq!(lines, 1);
+        let (narrow, lines) = measure(248.0);
+        assert_eq!(lines, 2);
+        assert!(narrow >= wide);
+        assert_eq!(measure(680.0), (wide, 1));
+
+        let theme = Theme::dark();
+        let band = vello::kurbo::Rect::new(0.0, 0.0, 680.0, f64::from(wide));
+        let cover = row.with_face(|face| face.leading_rect(band, &mut text, &theme));
+        assert!(cover.width() >= f64::from(theme.tokens.metrics.avatar_row));
+        assert!(cover.height() > cover.width());
+        assert!(band.contains_rect(cover));
     }
 
     #[test]
