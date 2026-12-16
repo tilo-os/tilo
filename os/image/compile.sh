@@ -178,14 +178,13 @@ if [[ ${1:-} == --apps ]]; then
   for f in "${files[@]}" runtime-bundle-publisher.hex thin-apps prebuilt-apps prebuilt-runtime fonts app-plan.json \
       tilolang tilolang-std crates; do
     [[ -e $from/$f ]] || continue
-    # The worker can refuse FICLONE on individual small source files with
-    # ENOSPC even with room to write them. GNU cp treats that as fatal in
-    # auto mode. Keep reflinks for the large compiled artifacts.
-    if [[ $f == apps ]]; then
-      cp -a --reflink=never "$from/$f" "$out/"
-    else
-      cp -a "$from/$f" "$out/"
-    fi
+    # On the build volume FICLONE can return ENOSPC for small files (even
+    # font licences) despite room for a copy. GNU cp treats that as fatal
+    # in auto mode. Clone the binaries and copy source and asset trees.
+    case "$f" in
+      apps|crates|fonts|language-packs) cp -a --reflink=never "$from/$f" "$out/" ;;
+      *) cp -a "$from/$f" "$out/" ;;
+    esac
   done
   for f in "$from"/libstd-*.so; do [[ ! -e $f ]] || cp -a "$f" "$out/"; done
   for f in "${files[@]}"; do [[ -e $out/$f ]] || { echo "compile.sh --apps: $from has no $f" >&2; exit 1; }; done
