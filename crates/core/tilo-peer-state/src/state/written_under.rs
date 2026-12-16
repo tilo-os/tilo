@@ -219,7 +219,7 @@ fn written_at(
     } else {
         // Heads this copy does not hold: of the history a base replaced,
         // or on their way.
-        let replaced = workspace::base::replaced(doc);
+        let replaced = workspace::base::replaced_heads(doc);
         let based = workspace::base::generation(doc) > 0
             && (retained || unknown.iter().all(|head| replaced.contains(head)));
         if based {

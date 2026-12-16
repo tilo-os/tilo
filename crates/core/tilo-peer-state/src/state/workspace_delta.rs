@@ -125,10 +125,11 @@ impl StatePeer {
         };
         // The base names the number and this very change among those it replaced, as the base
         // change itself wrote them: a later write of those keys is any writer's. A change of
-        // another history under the same number is not held.
+        // another history under the same number is not held. A base made before bases named
+        // them by their whole hash names none, and holds the change by its number, as it did.
+        let replaced = crate::workspace::base::replaced(&base);
         if !crate::workspace::base::covers(&base, change.actor_id(), change.seq())
-            || !crate::workspace::base::replaced(&base)
-                .contains(&collab_types::governance_head(&change.hash().0))
+            || !(replaced.is_empty() || replaced.contains(&change.hash().0))
         {
             return BaseCoverage::NotCovered;
         }
@@ -160,6 +161,16 @@ impl StatePeer {
             return BaseCoverage::Unlisted;
         }
         BaseCoverage::Held
+    }
+
+    /// What `device`'s own change `change` is in this copy: [`BaseCoverage::Held`] when the copy
+    /// holds it, else what its base holds of it ([`Self::base_coverage`]).
+    #[must_use]
+    pub fn own_change(&self, device: &[u8; 32], change: &automerge::Change) -> BaseCoverage {
+        if self.workspace_holds_change(&change.hash()) {
+            return BaseCoverage::Held;
+        }
+        self.base_coverage(device, change)
     }
 
     /// `doc`'s history forked at its base change: the workspace as the base holds it.

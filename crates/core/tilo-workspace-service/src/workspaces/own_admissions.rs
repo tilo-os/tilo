@@ -70,10 +70,7 @@ impl Workspaces {
             let Ok(change) = automerge::Change::try_from(bytes.as_slice()) else {
                 return false;
             };
-            if kept.peer.workspace_holds_change(&change.hash()) {
-                return true;
-            }
-            match kept.peer.base_coverage(device, &change) {
+            match kept.peer.own_change(device, &change) {
                 tilo_peer_state::BaseCoverage::Held => true,
                 tilo_peer_state::BaseCoverage::NotCovered
                 | tilo_peer_state::BaseCoverage::Removed => false,

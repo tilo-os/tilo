@@ -1898,7 +1898,14 @@ fn what_a_base_says_of_itself_is_written_by_its_maker_alone() {
         |before: Option<&AutoCommit>, (key, root): (&str, [u8; 32]), batch: &[Vec<u8>]| {
             admit_anchored(before, member(key, root), &owner_root(), &anchors, batch)
         };
-    for field in [BASE_KEY, COVERS_KEY, REPLACED_KEY, KEPT_KEY, COMPACTION_KEY] {
+    for field in [
+        BASE_KEY,
+        COVERS_KEY,
+        REPLACED_KEY,
+        EARLIER_KEY,
+        KEPT_KEY,
+        COMPACTION_KEY,
+    ] {
         let on_base = changes_after(&based, |doc| doc.put(ROOT, field, 7_u64).unwrap());
         let refused = admitted(Some(&based), editor, &on_base).map(|_| ());
         assert_eq!(refused, BASE_WRITER, "{field} on the base");
@@ -1929,7 +1936,15 @@ fn what_a_base_says_of_itself_is_written_by_its_maker_alone() {
         let (_, covers) = doc.get(ROOT, COVERS_KEY).unwrap().unwrap();
         doc.put(&covers, "ff", 99_u64).unwrap();
     });
-    for batch in [vec![delete], vec![overwrite], nested] {
+    let earlier_gone = changes_after(&based, |doc| doc.delete(ROOT, EARLIER_KEY).unwrap());
+    let replaced_gone = changes_after(&based, |doc| doc.delete(ROOT, REPLACED_KEY).unwrap());
+    for batch in [
+        vec![delete],
+        vec![overwrite],
+        nested,
+        earlier_gone,
+        replaced_gone,
+    ] {
         assert_eq!(
             admitted(Some(&based), editor, &batch).map(|_| ()),
             BASE_WRITER

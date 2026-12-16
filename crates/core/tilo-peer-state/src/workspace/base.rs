@@ -28,23 +28,43 @@ pub fn generation(doc: &AutoCommit) -> u64 {
 /// does not hold ([`carried`]).
 pub const COVERS_KEY: &str = "base_covers_v1";
 
-/// The root key of the governance heads a base replaced: the first bytes of
-/// the hash of every change the history before it held
-/// ([`collab_types::governance_head`]), those of the bases before it included,
-/// sorted, one after the other. A write names the governance it was written
-/// under by those bytes; one naming a head a base replaced was written before
-/// that base ([`replaced`]).
-pub const REPLACED_KEY: &str = "base_replaced_v1";
+/// The root key of the changes a base replaced: the whole hash of every change
+/// the history just before it held, sorted, one after the other. A device's
+/// change the base names here is one the base holds as its state, exactly that
+/// change and not another under its number
+/// ([`crate::StatePeer::base_coverage`]). A base made before bases kept whole
+/// hashes has no such key, and names nothing it replaced.
+pub const REPLACED_KEY: &str = "base_replaced_v2";
 
-/// The governance heads the bases `doc` was built on replaced
-/// ([`REPLACED_KEY`]): none for a document that never had a base, or whose
-/// base was made before bases said.
+/// The root key of the governance heads the bases before a base replaced: the
+/// first bytes of each change's hash ([`collab_types::governance_head`]),
+/// sorted, one after the other. Only the history just replaced is named by
+/// whole hashes ([`REPLACED_KEY`]): a base covers the numbers of that history
+/// alone, so the key stays the size of one generation.
+pub const EARLIER_KEY: &str = "base_earlier_v1";
+
+/// The changes the base `doc` was built on replaced ([`REPLACED_KEY`]): none
+/// for a document that never had a base, or whose base was made before bases
+/// said.
 #[must_use]
-pub fn replaced(doc: &AutoCommit) -> std::collections::BTreeSet<[u8; 4]> {
-    match doc.get(ROOT, REPLACED_KEY) {
+pub fn replaced(doc: &AutoCommit) -> std::collections::BTreeSet<[u8; 32]> {
+    chunks(doc, REPLACED_KEY)
+}
+
+/// The governance heads every base `doc` was built on replaced: a write naming
+/// one was written before that base.
+#[must_use]
+pub fn replaced_heads(doc: &AutoCommit) -> std::collections::BTreeSet<[u8; 4]> {
+    let mut heads = chunks(doc, EARLIER_KEY);
+    heads.extend(replaced(doc).iter().map(collab_types::governance_head));
+    heads
+}
+
+fn chunks<const N: usize>(doc: &AutoCommit, key: &str) -> std::collections::BTreeSet<[u8; N]> {
+    match doc.get(ROOT, key) {
         Ok(Some((Value::Scalar(value), _))) => match value.as_ref() {
             ScalarValue::Bytes(bytes) => bytes
-                .chunks_exact(4)
+                .chunks_exact(N)
                 .filter_map(|head| head.try_into().ok())
                 .collect(),
             _ => std::collections::BTreeSet::new(),
@@ -224,12 +244,15 @@ pub fn rebase(doc: &AutoCommit, actor: ActorId) -> Result<AutoCommit, automerge:
         ));
     };
     state.remove(KEPT_KEY);
+    // The key bases wrote before they named the changes they replaced in full.
+    state.remove("base_replaced_v1");
     // The signature of the base this one replaces is of that base alone.
     state.remove(super::compaction::COMPACTION_KEY);
     let mut covered = std::collections::BTreeMap::<String, u64>::new();
-    let mut heads = replaced(doc);
+    let earlier = replaced_heads(doc);
+    let mut heads = std::collections::BTreeSet::new();
     for change in doc.clone().get_changes(&[]) {
-        heads.insert(collab_types::governance_head(&change.hash().0));
+        heads.insert(change.hash().0);
         let seq = covered
             .entry(change.actor_id().to_hex_string())
             .or_default();
@@ -247,6 +270,8 @@ pub fn rebase(doc: &AutoCommit, actor: ActorId) -> Result<AutoCommit, automerge:
         REPLACED_KEY,
         ScalarValue::Bytes(heads.into_iter().flatten().collect()),
     )?;
+    let earlier = earlier.into_iter().flatten().collect();
+    base.put(ROOT, EARLIER_KEY, ScalarValue::Bytes(earlier))?;
     if !named.is_empty() {
         let list = base.put_object(ROOT, KEPT_KEY, automerge::ObjType::List)?;
         for (index, kept) in named.into_iter().enumerate() {
@@ -386,6 +411,7 @@ fn is_base_key(key: &str) -> bool {
     key == BASE_KEY
         || key == COVERS_KEY
         || key == REPLACED_KEY
+        || key == EARLIER_KEY
         || key == KEPT_KEY
         || key == super::compaction::COMPACTION_KEY
 }
@@ -592,7 +618,9 @@ pub(crate) fn lineage(before: Option<&AutoCommit>, changes: &[Vec<u8>]) -> Linea
         }
     }
     if let Some((_, base, built)) = newest {
-        let (kept, _) = sorted(changes, &decoded, Some(base), None, || replaced(&built));
+        let (kept, _) = sorted(changes, &decoded, Some(base), None, || {
+            replaced_heads(&built)
+        });
         let base_bytes = changes.get(base);
         return Lineage::Newer {
             base: Box::new(built),
@@ -613,7 +641,7 @@ pub(crate) fn lineage(before: Option<&AutoCommit>, changes: &[Vec<u8>]) -> Linea
         &decoded,
         None,
         Some(before.committed_document()),
-        || replaced(before),
+        || replaced_heads(before),
     );
     Lineage::Same { changes, replaced }
 }
@@ -728,8 +756,8 @@ struct Other {
 
 /// Marks as of another history each waiting change, in the batch or in
 /// `queued`, that waits for a change the base replaced: one that is neither
-/// applied nor built on the base with this batch, and whose head the base
-/// names among those it replaced.
+/// applied nor built on the base with this batch, and whose governance head
+/// the bases name among the heads they replaced ([`replaced_heads`]).
 fn waiting_on_replaced(
     decoded: &[Option<automerge::Change>],
     sort: &mut [Sort],

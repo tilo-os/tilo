@@ -98,11 +98,10 @@ fn written(
     // row marked removed holds what the change wrote too: the governance refuses the device when
     // it writes, or lets it in once it took the device back, rather than what it signed before.
     let held = |peer: &StatePeer, change: &automerge::Change| {
-        peer.workspace_holds_change(&change.hash())
-            || matches!(
-                peer.base_coverage(&own.device_public_key, change),
-                crate::BaseCoverage::Held | crate::BaseCoverage::Removed
-            )
+        matches!(
+            peer.own_change(&own.device_public_key, change),
+            crate::BaseCoverage::Held | crate::BaseCoverage::Removed
+        )
     };
     // A governance that lists the device can still lack a later change of its own: it signs the
     // next under the number that change took, unless that change is taken in first.

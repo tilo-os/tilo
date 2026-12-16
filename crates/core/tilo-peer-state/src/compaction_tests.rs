@@ -844,7 +844,7 @@ fn a_live_write_of_what_a_base_replaced_holds_nothing() {
         .into_iter()
         .flatten()
         .collect();
-    forged.extend_from_slice(&collab_types::governance_head(&elsewhere.hash().0));
+    forged.extend_from_slice(&elsewhere.hash().0);
     let forged = automerge::ScalarValue::Bytes(forged);
     doc.put(ROOT, crate::workspace::base::REPLACED_KEY, forged)
         .unwrap();
@@ -984,4 +984,91 @@ fn a_device_taken_back_after_a_base_that_keeps_it_removed_enters_on_that_base() 
         row.is_empty(),
         "the governance lists the device again: {row:?}"
     );
+}
+
+/// A base names every change of the history it replaced by its whole hash, so the change a device
+/// offers again is held only when the base replaced exactly that change; the histories before
+/// that one it names by their governance heads alone.
+#[test]
+fn a_base_names_every_change_it_replaced_by_its_whole_hash() {
+    use crate::workspace::base::{replaced, replaced_heads};
+    use std::collections::BTreeSet;
+    let (mut peer, _key, guest) = workspace_with(Role::Editor);
+    let (owner_key, owner) = owner();
+    let hashes = |peer: &StatePeer| -> BTreeSet<[u8; 32]> {
+        let mut doc = document_of(peer);
+        doc.get_changes(&[])
+            .iter()
+            .map(|change| change.hash().0)
+            .collect()
+    };
+    let first = hashes(&peer);
+    assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+    assert_eq!(replaced(&document_of(&peer)), first);
+    let forgotten = peer
+        .governance_mut()
+        .forget_device(guest.device_public_key, &owner_key, at());
+    assert!(forgotten.unwrap(), "something is written past the base");
+    let second = hashes(&peer);
+    assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+    let doc = document_of(&peer);
+    assert_eq!(
+        replaced(&doc),
+        second,
+        "only the history just replaced, in full"
+    );
+    let heads = first
+        .union(&second)
+        .map(collab_types::governance_head)
+        .collect();
+    assert_eq!(
+        replaced_heads(&doc),
+        heads,
+        "every history before it by its heads"
+    );
+}
+
+/// A base made before bases named what they replaced by whole hashes names none of it: it holds a
+/// device's admission by its number, as it did, and the device enters on it as it did.
+#[test]
+fn a_base_from_before_whole_hashes_holds_an_admission_by_its_number() {
+    let (peer, key, guest) = workspace_with(Role::Editor);
+    let (owner_key, owner) = owner();
+    let earlier = peer.own_admissions(&guest.device_public_key);
+    // The base as a build of before made it: what it replaced under the key that build wrote.
+    let actor = peer.workspace_actor_in(&owner.device_public_key, 1);
+    let mut made = crate::workspace::base::rebase(&document_of(&peer), actor).unwrap();
+    let mut change = made.get_last_local_change().unwrap().decode();
+    for op in &mut change.operations {
+        if op.key == automerge::legacy::Key::Map(crate::workspace::base::REPLACED_KEY.into()) {
+            op.key = automerge::legacy::Key::Map("base_replaced_v1".into());
+        }
+    }
+    change.hash = None;
+    let change = automerge::Change::from(change);
+    let mut old = crate::workspace::candidate(None, &[change.raw_bytes().to_vec()]).unwrap();
+    let command = crate::members::MembershipOpCommand::Compact {
+        workspace: WORKSPACE.into(),
+        generation: 1,
+        base: change.hash().0,
+    };
+    let signed =
+        crate::members::SignedMembershipOp::signed(&owner, &owner_key, Vec::new(), 1, command);
+    old.put(
+        ROOT,
+        compaction::COMPACTION_KEY,
+        signed.unwrap().to_bytes().unwrap(),
+    )
+    .unwrap();
+    old.commit();
+    let governance = vec![postcard::to_stdvec(&sent(&old)).unwrap()];
+    let row = crate::own_admission::further_device_row_turn(
+        WORKSPACE,
+        (&governance, &earlier),
+        &guest,
+        &key,
+        at(),
+    )
+    .expect("the base holds the admission by its number");
+    assert!(row.is_empty(), "the base lists the device already: {row:?}");
 }
