@@ -3283,7 +3283,6 @@ view files(f: Files) {
                 places(f, s)
             }
             actions: {
-                ui.SearchButton()
                 ui.Button("New folder", icon: .folder_plus, role: .primary) {
                     on press: set(naming, "new").then(set(name, ""))
                 }
