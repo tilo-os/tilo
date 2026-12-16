@@ -238,6 +238,16 @@ pub(crate) fn declared(
             return Err(format!("`{kind}.{field}` holds no {value:?}"));
         }
     }
+    // A tree chunk holds the kinds of value the files protocol writes, and nothing else: every
+    // reader of the tree takes a name kept as text as the file's name, so one that reads as a
+    // content address would name it to whoever asks. The kinds come from the change's own
+    // operations, so every holder refuses the same change alike.
+    for (id, touch) in &touched.resources {
+        if touch.kind.as_deref() != Some(collab_types::FILES_TREE_KIND) {
+            continue;
+        }
+        collab_types::tree_admits(&touch.content_values).map_err(|why| format!("`{id}` {why}"))?;
+    }
     Ok(())
 }
 

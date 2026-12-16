@@ -83,6 +83,7 @@ pub use tilo_actions::stamp;
 pub mod store;
 pub mod surface;
 pub mod touch;
+pub mod tree_values;
 pub mod units;
 pub mod validator;
 pub mod workspace_document;
@@ -185,6 +186,7 @@ pub use refusal::{RefusalReason, WriteRefusal};
 pub use role::{ArtifactKind, OpKind, Role};
 pub use stamp::Stamp;
 pub use tilo_member_types::{MemberId, PersonId, PersonIdError};
+pub use tree_values::{tree_admits, tree_holds};
 pub use workspace_id::{is_person_workspace, person_workspace, person_workspace_of};
 
 pub use validator::{DEFAULT_WORKSPACE, InboundState, ValidationError, document_node};

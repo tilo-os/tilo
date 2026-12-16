@@ -477,6 +477,55 @@ mod tests {
     use super::*;
     use crate::tree::{FilesTree, Placing, Tree, place};
 
+    /// The kinds of value this protocol writes are the kinds the tree's gate holds it to: the
+    /// gate names its keys by hand, and a change of a kind here is a change of the gate.
+    #[test]
+    fn the_tree_protocol_writes_the_kinds_the_gate_expects() {
+        use crate::tree::{
+            AUTHOR_KEY, DOCUMENT_ID_KEY, HASH_KEY, KIND_KEY, MTIME_KEY, NAME_KEY, PARENT_KEY,
+            PLACEMENT_NAME_KEY, PREV_PARENT_KEY, ROOT_DOCUMENT_ID_KEY, SIZE_KEY,
+        };
+        use collab_types::touch::ValueKind::{Bytes, Text, Uint};
+        for key in [NAME_KEY, PLACEMENT_NAME_KEY] {
+            assert!(collab_types::tree_holds(key, Bytes), "{key} is bytes");
+            assert!(!collab_types::tree_holds(key, Text), "{key} is no text");
+        }
+        for key in [
+            PARENT_KEY,
+            PREV_PARENT_KEY,
+            KIND_KEY,
+            HASH_KEY,
+            DELETED_HASH_KEY,
+            AUTHOR_KEY,
+            DOCUMENT_ID_KEY,
+            THUMB_KEY,
+            ROOT_DOCUMENT_ID_KEY,
+        ] {
+            assert!(collab_types::tree_holds(key, Text), "{key} is text");
+        }
+        for key in [SIZE_KEY, MTIME_KEY] {
+            assert!(collab_types::tree_holds(key, Uint), "{key} is a number");
+        }
+        // What the protocol's own writer puts, by the kinds it puts them as.
+        let create = FileAction::Create {
+            node: "node-1".to_owned(),
+            document_id: FileDocumentId(uuid::Uuid::new_v4()),
+            parent: ROOT_ID.to_owned(),
+            name: FileNameV1(b"plan.md".to_vec()),
+            kind: FileNodeKind::File,
+            hash: Some("a".repeat(64)),
+            size: 12,
+            mtime: 7,
+            author: "ada".to_owned(),
+        };
+        for (key, value) in create.created_fields().unwrap() {
+            assert!(
+                collab_types::tree_holds(key, collab_types::touch::ValueKind::of(&value)),
+                "{key} holds what the gate expects"
+            );
+        }
+    }
+
     /// The action the declaration `id` builds from `args`, as the API builds it for a caller.
     fn declared(id: &str, args: &serde_json::Value) -> FileAction {
         let declaration = FilesTree::declarations()

@@ -5724,6 +5724,225 @@ mod store {
         );
     }
 
+    /// Every kind of value the files protocol writes is one a tree chunk holds: the tree's own
+    /// record naming its chunks, and a node whose name and placement name are kept as bytes, its
+    /// parent, kind, hash, author and document id as text, its size and time as numbers.
+    #[test]
+    fn a_tree_chunk_as_the_files_protocol_writes_it_is_taken() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{ObjType, ScalarValue};
+        use tilo_resource_store::{Schema, Type};
+        const TREE: &str = "files.tree";
+        let tree = || {
+            let mut store = Store::new(WORKSPACE);
+            store
+                .declare(Schema {
+                    types: vec![Type {
+                        name: TREE.to_owned(),
+                        fields: Vec::new(),
+                        nested: Vec::new(),
+                        live: None,
+                        founding: Vec::new(),
+                        origin: None,
+                        version: 1,
+                    }],
+                    ..Schema::default()
+                })
+                .unwrap();
+            store
+        };
+        let mut here = tree();
+        let mut there = tree();
+        let anyone = |_: &Proposal<'_>| true;
+        let made = here
+            .put(
+                TREE,
+                "chunk.1",
+                Resource {
+                    readers: MEMBERS.to_owned(),
+                    parent: Some("files".to_owned()),
+                    order: None,
+                    fields: BTreeMap::new(),
+                    read: None,
+                },
+                &Stamp::default(),
+            )
+            .unwrap();
+        assert!(deliver(&made, &mut there, &anyone).is_empty());
+        let ((), held) = here
+            .edit_content(TREE, "chunk.1", &stamp("write", "i1"), |tx, root| {
+                tx.put(
+                    root,
+                    "root_document_id",
+                    "8f14e45f-ceea-467a-9ad0-8b2e4c6a1d33",
+                )?;
+                let chunks = tx.put_object(root, "chunks", ObjType::Map)?;
+                tx.put(&chunks, "1", true)?;
+                let nodes = tx.put_object(root, "nodes", ObjType::Map)?;
+                let node = tx.put_object(&nodes, "node-1", ObjType::Map)?;
+                tx.put(&node, "name", ScalarValue::Bytes(b"file.txt".to_vec()))?;
+                tx.put(
+                    &node,
+                    "placement_name",
+                    ScalarValue::Bytes(b"file.txt".to_vec()),
+                )?;
+                tx.put(&node, "parent", "ROOT")?;
+                tx.put(&node, "prev_parent", "ROOT")?;
+                tx.put(&node, "kind", "file")?;
+                tx.put(
+                    &node,
+                    "hash",
+                    ScalarValue::Str(format!("{:064x}", 7).into()),
+                )?;
+                tx.put(
+                    &node,
+                    "deleted_hash",
+                    ScalarValue::Str(format!("{:064x}", 8).into()),
+                )?;
+                tx.put(&node, "size", 12_u64)?;
+                tx.put(&node, "mtime", 1_u64)?;
+                tx.put(&node, "author", "ada")?;
+                tx.put(&node, "thumb", ScalarValue::Str("cafe".into()))?;
+                tx.put(&node, "document_id", "5d2e7c1a-9b3f-4e8d-a6c4-1f0b2e3d4c5a")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            deliver(&[held.unwrap()], &mut there, &anyone).is_empty(),
+            "every kind of value the files protocol writes is one a tree chunk holds"
+        );
+    }
+
+    /// A device and a peer that has taken its chunk, both declaring the tree: one chunk holding
+    /// one node, its name kept as the mount keeps it.
+    fn tree_and_peer() -> (Store, Store) {
+        use automerge::transaction::Transactable as _;
+        use automerge::{ObjType, ScalarValue};
+        use tilo_resource_store::{Schema, Type};
+        const TREE: &str = "files.tree";
+        let tree = || {
+            let mut store = Store::new(WORKSPACE);
+            store
+                .declare(Schema {
+                    types: vec![Type {
+                        name: TREE.to_owned(),
+                        fields: Vec::new(),
+                        nested: Vec::new(),
+                        live: None,
+                        founding: Vec::new(),
+                        origin: None,
+                        version: 1,
+                    }],
+                    ..Schema::default()
+                })
+                .unwrap();
+            store
+        };
+        let mut device = tree();
+        let mut peer = tree();
+        let anyone = |_: &Proposal<'_>| true;
+        let made = device
+            .put(
+                TREE,
+                "chunk.1",
+                Resource {
+                    readers: MEMBERS.to_owned(),
+                    parent: Some("files".to_owned()),
+                    order: None,
+                    fields: BTreeMap::new(),
+                    read: None,
+                },
+                &Stamp::default(),
+            )
+            .unwrap();
+        assert!(deliver(&made, &mut peer, &anyone).is_empty());
+        let ((), held) = device
+            .edit_content(TREE, "chunk.1", &stamp("write", "i1"), |tx, root| {
+                let nodes = tx.put_object(root, "nodes", ObjType::Map)?;
+                let node = tx.put_object(&nodes, "node-1", ObjType::Map)?;
+                tx.put(&node, "name", ScalarValue::Bytes(b"file.txt".to_vec()))?;
+                tx.put(&node, "parent", "ROOT")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(deliver(&[held.unwrap()], &mut peer, &anyone).is_empty());
+        (device, peer)
+    }
+
+    /// A tree chunk names no content: its readers take no list, no text and no text that reads
+    /// as a content address, wherever a member puts one, because a file's bytes are named by its
+    /// hash and no address a chunk holds is one the protocol writes.
+    #[test]
+    fn a_tree_chunk_that_names_content_is_refused() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{ObjType, ReadDoc as _, ScalarValue};
+        const TREE: &str = "files.tree";
+        let address = format!("tilo.content:{}", "a".repeat(64));
+        let anyone = |_: &Proposal<'_>| true;
+        let refused = |written: &[Written], peer: &mut Store| {
+            matches!(
+                deliver(written, peer, &anyone).as_slice(),
+                [Refusal::Undeclared(_)]
+            )
+        };
+        // A field the protocol holds as text, kept as one that reads as an address.
+        let (mut device, mut peer) = tree_and_peer();
+        let ((), written) = device
+            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
+                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                tx.put(&node, "author", ScalarValue::Str(address.clone().into()))?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            refused(&[written.unwrap()], &mut peer),
+            "a field naming content is refused"
+        );
+        // A node keyed by an address.
+        let (mut device, mut peer) = tree_and_peer();
+        let ((), written) = device
+            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
+                tx.put_object(&nodes, address.as_str(), ObjType::Map)?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            refused(&[written.unwrap()], &mut peer),
+            "a node keyed by an address is refused"
+        );
+        // A list, which a tree holds none of.
+        let (mut device, mut peer) = tree_and_peer();
+        let ((), written) = device
+            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
+                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                tx.put_object(&node, "notes", ObjType::List)?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            refused(&[written.unwrap()], &mut peer),
+            "a list in a tree chunk is refused"
+        );
+        // A text, with an address spliced into it.
+        let (mut device, mut peer) = tree_and_peer();
+        let ((), written) = device
+            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
+                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                let prose = tx.put_object(&node, "note", ObjType::Text)?;
+                tx.splice_text(&prose, 0, 0, &address)?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            refused(&[written.unwrap()], &mut peer),
+            "a text naming content is refused"
+        );
+    }
+
     #[test]
     fn a_full_document_starts_the_next_and_a_query_reads_across_them() {
         let mut store = issues();
