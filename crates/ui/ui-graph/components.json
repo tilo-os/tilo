@@ -7258,6 +7258,34 @@
           }
         },
         {
+          "name": "section_before",
+          "doc": "Previous section to reveal during a backward swipe from the first spread. Its final spread is laid out only when the reader drags it into view.",
+          "type": {
+            "option": "rich_text"
+          }
+        },
+        {
+          "name": "section_after",
+          "doc": "Next section to reveal during a forward swipe from the last spread.",
+          "type": {
+            "option": "rich_text"
+          }
+        },
+        {
+          "name": "highlights_before",
+          "doc": "Passage highlights belonging to section_before, in its own coordinates.",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
+          "name": "highlights_after",
+          "doc": "Passage highlights belonging to section_after, in its own coordinates.",
+          "type": {
+            "list": "text"
+          }
+        },
+        {
           "name": "scale",
           "doc": "The text's size as a multiple of the reading base (1.0 unless said), between 0.8 and 2.",
           "type": {

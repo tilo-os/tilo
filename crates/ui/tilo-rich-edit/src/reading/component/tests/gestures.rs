@@ -294,6 +294,74 @@ fn page_renderer() -> impl FnMut(&mut Reading) -> Vec<u8> {
 }
 
 #[test]
+fn live_chapter_swipes_keep_their_ink_and_momentum_until_the_host_replies() {
+    use TouchPhase::{Ended, Moved, Started};
+    let mut render = page_renderer();
+    let queue = tilo_ui_base::Intents::default();
+    let previous = sample_text(None, long_text());
+    let following = sample_text(None, "The lighthouse stood above the harbour.".into());
+    let gold = vec!["0:0:6400:#f5d76e".to_owned()];
+    let blue = vec!["0:0:14:#44ccff".to_owned()];
+    for mode in ["paged", "two_up"] {
+        let props = |section| ReadingProps {
+            mode: Some(mode.into()),
+            section: Some(section),
+            section_count: Some(2),
+            boundary: Event::View(Intent::new(&queue, "r", "boundary")),
+            paper: Some("#f5ead6".into()),
+            ..if section == 0 {
+                ReadingProps {
+                    value: Some(previous.clone()),
+                    page: Some(-1),
+                    highlights: gold.clone(),
+                    section_after: Some(following.clone()),
+                    highlights_after: blue.clone(),
+                    ..Default::default()
+                }
+            } else {
+                ReadingProps {
+                    value: Some(following.clone()),
+                    highlights: blue.clone(),
+                    section_before: Some(previous.clone()),
+                    highlights_before: gold.clone(),
+                    ..Default::default()
+                }
+            }
+        };
+        let mut book = Reading::from_props("r", props(0));
+        let mut hand = TouchPointerEmulator::default();
+        lay_out(&mut book, 480., 360.).unwrap();
+        assert!(book.page > 0);
+        for (start, end, destination) in [(380., 140., 1), (100., 340., 0)] {
+            let _frame = tilo_ui_base::motion::pin_frame();
+            let at = Point::new(end, 120.);
+            finger(&mut book, &mut hand, Started, Point::new(start, 120.));
+            finger(&mut book, &mut hand, Moved, at);
+            assert_eq!(book.slide_offset(0.), Some((start - end) / 480.));
+            let dragged = render(&mut book);
+            assert!(
+                queue.take().is_empty(),
+                "a drag changes no reading position"
+            );
+            finger(&mut book, &mut hand, Ended, at);
+            assert_eq!(queue.take().len(), 1);
+            assert!(dragged == render(&mut book));
+            let later = tilo_ui_base::motion::frame_now() + std::time::Duration::from_millis(32);
+            let _next = tilo_ui_base::motion::pin_frame_at(later);
+            let moving = render(&mut book);
+            assert!(moving != dragged, "the swipe keeps moving after release");
+            book.set_props(props(destination));
+            lay_out(&mut book, 480., 360.).unwrap();
+            assert!(
+                moving == render(&mut book),
+                "no jump or misplaced marks in {mode} entering {destination}"
+            );
+            assert_eq!(book.page, if destination == 0 { book.bound() } else { 0 });
+        }
+    }
+}
+
+#[test]
 fn a_title_page_keeps_its_ink_and_touch_targets_when_switching_to_two_pages() {
     let mut render = page_renderer();
     let title = |mode: &str| ReadingProps {

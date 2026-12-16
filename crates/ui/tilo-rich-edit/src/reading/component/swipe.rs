@@ -130,12 +130,11 @@ impl Reading {
     fn adjacent_index(&self, distance: f64) -> Option<usize> {
         let forward = distance > 0.0;
         let index = usize::from(forward);
-        (self.sample && self.can_cross(forward) && self.adjacent[index].words.len() == 2)
-            .then_some(index)
+        (self.can_cross(forward) && self.adjacent[index].value.is_some()).then_some(index)
     }
 
-    /// The sample beneath a drag has no input or accessibility presence.
-    /// On release its section replaces the current sample through the app.
+    /// The sheet beneath a drag has no input or accessibility presence.
+    /// On release its section replaces the current one through the app.
     fn adjacent_spread<'a>(
         &'a self,
         offset: f64,
@@ -145,12 +144,24 @@ impl Reading {
         let index = self.adjacent_index(offset)?;
         let sheet = &self.adjacent[index];
         let laid = sheet.laid.get_or_init(|| {
-            let rich = super::sample_text(Some(sheet.words[0].clone()), sheet.words[1].clone());
-            Box::new(self.typeset(Some(&rich), current.laid.width, current.laid.height, text))
+            Box::new(self.typeset(
+                sheet.value.as_deref(),
+                current.laid.width,
+                current.laid.height,
+                text,
+            ))
         });
+        let start = if !self.sample && offset < 0.0 {
+            self.spread_start(self.pages_in(laid).saturating_sub(1))
+        } else {
+            0
+        };
         Some(Spread {
             laid,
-            start: 0,
+            start,
+            bands: &sheet.bands,
+            active_match: None,
+            offset: 0.0,
             ..current
         })
     }
@@ -206,10 +217,15 @@ impl Reading {
             // the drag left it, the old page just beside it.
             offset -= distance.signum();
         } else {
-            if commit {
-                self.advance(distance);
-            }
+            let crossing = commit && self.advance(distance);
             self.begin_turn(self.first_page(), distance > 0.0, None);
+            if crossing
+                && self.adjacent_index(distance).is_some()
+                && let Some(turn) = &mut self.turn
+            {
+                turn.pending = Some(distance.signum());
+                offset -= distance.signum();
+            }
         }
         if let Some(turn) = &mut self.turn {
             turn.offset = offset;
@@ -228,7 +244,8 @@ impl Reading {
         if let Gesture::Across { distance, .. } = self.gesture {
             return Some(self.offset_for(distance));
         }
-        Some(self.turn.as_ref()?.offset * (1.0 - progress))
+        let turn = self.turn.as_ref()?;
+        Some(turn.pending.unwrap_or_default() + turn.offset * (1.0 - progress))
     }
 
     /// The earlier page moves over the next one in both directions. On release
@@ -245,11 +262,13 @@ impl Reading {
             Some(turn) if turn.previous.is_some() || turn.from_page != current.start => {
                 Some(turn.leaving(current))
             }
-            _ if self.sample => self.adjacent_spread(offset, text, current),
-            _ => self.neighbour(offset).map(|page| Spread {
-                start: self.spread_start(page),
-                ..current
-            }),
+            _ => self
+                .neighbour(offset)
+                .map(|page| Spread {
+                    start: self.spread_start(page),
+                    ..current
+                })
+                .or_else(|| self.adjacent_spread(offset, text, current)),
         };
         let width = self.rect.width();
         let pose = |fraction: f64| Pose {

@@ -69,6 +69,15 @@ pub struct ReadingProps {
     pub sample_before: Vec<String>,
     /// Next sample as [heading, excerpt], revealed under a leftward drag.
     pub sample_after: Vec<String>,
+    /// Previous section to reveal during a backward swipe from the first spread.
+    /// Its final spread is laid out only when the reader drags it into view.
+    pub section_before: Option<tilo_ui_graph::rich::RichText>,
+    /// Next section to reveal during a forward swipe from the last spread.
+    pub section_after: Option<tilo_ui_graph::rich::RichText>,
+    /// Passage highlights belonging to section_before, in its own coordinates.
+    pub highlights_before: Vec<String>,
+    /// Passage highlights belonging to section_after, in its own coordinates.
+    pub highlights_after: Vec<String>,
     /// The text's size as a multiple of the reading base (1.0 unless said), between 0.8 and 2.
     pub scale: Option<f64>,
     /// The line spacing as a multiple of the face's own (1.2 unless said).
@@ -225,10 +234,11 @@ pub struct Reading {
     dirty: bool,
 }
 
-/// Cache only a sample the person has actually dragged into view.
+/// Cache only a sheet the reader has actually dragged into view.
 #[derive(Default)]
 struct Adjacent {
-    words: Vec<String>,
+    value: Option<Box<tilo_ui_graph::rich::RichText>>,
+    bands: Vec<(usize, usize, usize, Color)>,
     laid: std::cell::OnceCell<Box<Laid>>,
 }
 
@@ -304,6 +314,9 @@ struct Turn {
     release: Option<f64>,
     from_page: usize,
     previous: Option<Previous>,
+    /// While a requested chapter is in flight, draw from the old sheet's
+    /// coordinates. The animation itself belongs to the destination.
+    pending: Option<f64>,
     /// Remaining signed distance to the destination, in spreads.
     offset: f64,
 }
@@ -791,6 +804,16 @@ impl Reading {
             return;
         }
         let direction = if forward { 1.0 } else { -1.0 };
+        if previous.is_some()
+            && let Some(turn) = &mut self.turn
+            && turn.pending == Some(direction)
+            && turn.from_page == from_page
+        {
+            // Keep the exact motion and velocity that began on finger lift.
+            turn.pending = None;
+            turn.previous = previous;
+            return;
+        }
         // At a chapter boundary the app supplies the next layout asynchronously.
         // Carry over the remaining pull while the outgoing page is settling.
         let mut offset = -direction;
@@ -798,6 +821,7 @@ impl Reading {
         if previous.is_some()
             && let Some(turn) = &self.turn
             && turn.previous.is_none()
+            && turn.pending.is_none()
             && turn.from_page == from_page
             && turn.offset * direction > 0.0
         {
@@ -812,6 +836,7 @@ impl Reading {
         self.turn = Some(Turn {
             anim: MotionValue::new(0.0),
             release,
+            pending: None,
             offset,
             from_page,
             previous,
@@ -1035,7 +1060,14 @@ impl Reading {
                 );
             }
             if !turn.anim.is_moving(now) {
-                self.turn = None;
+                if let Some(direction) = turn.pending.take().filter(|_| !motion.reduced()) {
+                    // A host may decline navigation. Return to the live page
+                    // if no section arrived over the entire animation.
+                    turn.anim = MotionValue::new(0.0);
+                    turn.offset = direction;
+                } else {
+                    self.turn = None;
+                }
             }
             self.dirty = true;
         }
@@ -1208,10 +1240,7 @@ impl Reading {
 
     /// The passages marked, as bands: the reader's marks and the live selection.
     fn bands(&self, selection_ink: Color) -> Vec<(usize, usize, usize, Color)> {
-        self.highlights
-            .iter()
-            .filter_map(|mark| mark_range(mark))
-            .map(|(block, from, to, ink)| (block, from, to, ink.with_alpha(0.45)))
+        highlight_bands(&self.highlights)
             .chain(self.drawn.iter().map(|band| {
                 (
                     band.block,
@@ -1381,18 +1410,13 @@ impl Described for Reading {
             return false;
         }
         let props = if let Some(text) = props.sample {
-            for (sheet, words) in self
-                .adjacent
-                .iter_mut()
-                .zip([props.sample_before, props.sample_after])
-            {
-                if sheet.words != words {
-                    sheet.words = words;
-                    sheet.laid.take();
-                    self.dirty = true;
-                }
-            }
+            let sample = |words: Vec<String>| {
+                let [heading, text]: [String; 2] = words.try_into().ok()?;
+                Some(sample_text(Some(heading), text))
+            };
             ReadingProps {
+                section_before: sample(props.sample_before),
+                section_after: sample(props.sample_after),
                 value: Some(sample_text(props.sample_heading, text)),
                 section_count: props.section_count,
                 section: props.section,
@@ -1416,6 +1440,10 @@ impl Described for Reading {
             sample_heading: _,
             sample_before: _,
             sample_after: _,
+            section_before,
+            section_after,
+            highlights_before,
+            highlights_after,
             value,
             scale,
             spacing,
@@ -1498,7 +1526,31 @@ impl Described for Reading {
                     && section == Some(preview.section)
                     && value.as_ref() == Some(&preview.value)
             })
-            .and_then(|preview| preview.laid.take());
+            .and_then(|preview| preview.laid.take())
+            .or_else(|| {
+                let (from, to) = self.section.zip(section)?;
+                if typography_changed || from.abs_diff(to) != 1 {
+                    return None;
+                }
+                let sheet = &mut self.adjacent[usize::from(to > from)];
+                if sheet.value.as_deref() != value.as_ref() {
+                    return None;
+                }
+                sheet.laid.take().map(|laid| *laid)
+            });
+        for (sheet, (neighbour, marks)) in self.adjacent.iter_mut().zip([
+            (section_before, highlights_before),
+            (section_after, highlights_after),
+        ]) {
+            if sheet.value.as_deref() != neighbour.as_ref() {
+                sheet.value = neighbour.map(Box::new);
+                sheet.laid.take();
+                self.dirty = true;
+            }
+            let bands = highlight_bands(&marks).collect::<Vec<_>>();
+            self.dirty |= sheet.bands != bands;
+            sheet.bands = bands;
+        }
         if typeset
             || paper
                 .as_deref()
@@ -1949,6 +2001,13 @@ impl Widget for Reading {
             .nth(*path.first()?)
             .map(|fragment| fragment.bounds)
     }
+}
+
+fn highlight_bands(entries: &[String]) -> impl Iterator<Item = (usize, usize, usize, Color)> {
+    entries
+        .iter()
+        .filter_map(|mark| mark_range(mark))
+        .map(|(block, from, to, ink)| (block, from, to, ink.with_alpha(0.45)))
 }
 
 /// One highlight a reading app reports, read: `block:start:end:colour`. A range that marks no
