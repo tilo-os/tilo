@@ -88,7 +88,12 @@ done
 pids=()
 failed=()
 for track in "${tracks[@]}"; do
-  ( set -o pipefail; "$track" 2>&1 | tee "$out/$track.log" | sed -u "s/^/[$track] /" ) &
+  (
+    # With pipefail, the shared ERR trap would blame sed for every guest
+    # failure. Keep the pipeline status for wait and the guest's own cause.
+    trap - ERR
+    "$track" 2>&1 | tee "$out/$track.log" | sed -u "s/^/[$track] /"
+  ) &
   pids+=("$!")
 done
 for i in "${!tracks[@]}"; do
