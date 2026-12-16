@@ -3543,11 +3543,13 @@ view book_page(b: Book) {
     state counts: List<Int> = [] kept
     state found: List<Int> = [] kept
     // The passage selected: each range's block, first and last character, in threes.
-    state picked: List<Int> = []
+    // A selection belongs to this page layout. Only saving the mark
+    // publishes the passage and its note to the book.
+    state picked: List<Int> = [] kept
     state pick_color: Text = "#f5d76e"
-    state noting: Bool = false
-    state custom_colour: Bool = false
-    state note_text: RichText = RichText("")
+    state noting: Bool = false kept
+    state custom_colour: Bool = false kept
+    state note_text: RichText = RichText("") kept
     // What the book's own details are edited to before they are saved.
     state details: Option<Book> = .none
     state filing: List<Text> = []
@@ -4578,15 +4580,15 @@ view mark_line(
 /// the book it belongs to.
 view chapter_page(c: Chapter) {
     let lib = root Library
-    state find: Text = ""
-    state hit: Int = 0
-    state counts: List<Int> = []
-    state found: List<Int> = []
-    state place: Float = 0.0
-    state reveal: List<Int> = []
-    state visible: List<Int> = []
-    state origin: List<Int> = []
-    state section: Int = 0
+    state find: Text = "" kept
+    state hit: Int = 0 kept
+    state counts: List<Int> = [] kept
+    state found: List<Int> = [] kept
+    state place: Float = 0.0 kept
+    state reveal: List<Int> = [] kept
+    state visible: List<Int> = [] kept
+    state origin: List<Int> = [] kept
+    state section: Int = 0 kept
     let location = if reveal.is_empty() { visible } else { reveal }
     let departure = if origin.is_empty() { visible } else { origin }
     let chapter = match c.book {
