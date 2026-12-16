@@ -1135,7 +1135,7 @@ impl PeerGovernanceMut<'_> {
         redemption: &crate::join::VerifiedRedemption,
         key: &dyn DeviceSigner,
         now: SystemTime,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::join::JoinError> {
         self.admit_named_member(redemption, None, key, now)
     }
     /// [`Self::admit_invited_member`], naming the person `name` in the same
@@ -1153,13 +1153,14 @@ impl PeerGovernanceMut<'_> {
         name: Option<&str>,
         key: &dyn DeviceSigner,
         now: SystemTime,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::join::JoinError> {
         let name = name
             .map(|name| {
                 tilo_user_identity::display_name(name)
                     .map_err(tilo_user_identity::DisplayNameError::reason)
             })
-            .transpose()?;
+            .transpose()
+            .map_err(crate::join::JoinError::new)?;
         if redemption.join().grant().workspace_id.to_string() != self.peer.core.workspace {
             return Err("invitation is not for this workspace".into());
         }
@@ -1202,6 +1203,7 @@ impl PeerGovernanceMut<'_> {
                 let joined = admit.as_ref().map(|_| joined(redemption));
                 self.peer.naming(joined, |peer| {
                     peer.write_membership(document.into(), &before, key, now, admit)
+                        .map_err(crate::join::JoinError::device)
                 })
             }
         }
@@ -1231,13 +1233,14 @@ impl PeerGovernanceMut<'_> {
         name: Option<&str>,
         key: &dyn DeviceSigner,
         now: SystemTime,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::join::JoinError> {
         let name = name
             .map(|name| {
                 tilo_user_identity::display_name(name)
                     .map_err(tilo_user_identity::DisplayNameError::reason)
             })
-            .transpose()?;
+            .transpose()
+            .map_err(crate::join::JoinError::new)?;
         if key.device_public_key() != own.device_public_key {
             return Err("a device signs only its own admission".into());
         }
@@ -1284,6 +1287,7 @@ impl PeerGovernanceMut<'_> {
                 let joined = enter.as_ref().map(|_| joined_entry(&cert, request_id));
                 self.peer.naming(joined, |peer| {
                     peer.write_membership(document.into(), &before, key, now, enter)
+                        .map_err(crate::join::JoinError::device)
                 })
             }
         }

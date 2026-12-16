@@ -75,6 +75,13 @@ pub const JOIN_PROOF_LAPSED: u16 = 410;
 /// workspace's current state through the membership exchange
 /// ([`JoinTransportRequest::MembershipChallenge`]) instead.
 pub const JOIN_COMPLETED_REFRESH: u16 = 409;
+
+/// Whether `code`, as a host answered a join, is the refresh: the invitation was redeemed
+/// before, and the device asking proves the membership the host committed.
+#[must_use]
+pub fn is_refresh(code: u16) -> bool {
+    code == JOIN_COMPLETED_REFRESH
+}
 /// This computer failing to take the workspace in, never the workspace refusing.
 pub const JOIN_DEVICE_FAILED: u16 = 503;
 

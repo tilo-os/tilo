@@ -301,7 +301,9 @@ pub async fn signed_on(
         .map(hex::decode)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| "the host's member list does not read".to_owned())?;
-    crate::own_admission::sign_command(&facts.workspace, &governance, command, device, now).await
+    crate::own_admission::sign_command(&facts.workspace, &governance, command, device, now)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// `frame`, the host's answer to the invocation asked again ([`signed_again`]), as its answer to

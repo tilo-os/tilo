@@ -173,10 +173,7 @@ impl JoinAnswer {
         request: JoinTransportRequest,
         now: u64,
     ) -> JoinTransportResponse {
-        let refused = |error: JoinError| JoinTransportResponse::Error {
-            code: error.code(),
-            message: error.to_string(),
-        };
+        let refused = |error: JoinError| refusal(&error);
         // A device that holds the governance up to some heads already is sent the rest of it.
         let JoinTransportRequest::Since { heads, request } = request else {
             return self
@@ -560,81 +557,52 @@ fn membership_complete(
         .membership_complete(&workspace.hosted(), remote_endpoint, request, now)
 }
 
+/// The answer to a join the host refused: a spent invitation is the refresh code, as the
+/// challenge answers it, so the joining side lands by the membership the host committed.
+fn refusal(error: &JoinError) -> JoinTransportResponse {
+    JoinTransportResponse::Error {
+        code: error.code(),
+        message: error.to_string(),
+    }
+}
+
 impl WorkspaceJoinService for JoinAnswer {
     async fn handle(
         &self,
         remote_endpoint: [u8; 32],
         request: JoinTransportRequest,
     ) -> JoinTransportResponse {
-        #[cfg(test)]
-        self.0.stalling_joins().stall().await;
         self.answer(remote_endpoint, request, tilo_clock::unix_now_ns())
             .await
     }
 }
 
-/// A test's hold on a host's join answers: a host that never answers is how a join is held at
-/// its wait on the link, while another join and a take-in must not wait with it.
 #[cfg(test)]
-#[derive(Debug)]
-pub struct StallingJoins {
-    /// Whether answers are held from now on.
-    holding: std::sync::atomic::AtomicBool,
-    /// Gives one permit each time an answer is held, so a test waits for the hold itself.
-    reached: tokio::sync::Semaphore,
-    /// Whether held answers go on: a `watch` keeps the latest word, so a hold taken and let go
-    /// between two polls is not missed.
-    released: tokio::sync::watch::Sender<bool>,
-}
+mod tests {
+    use super::refusal;
+    use tilo_workspace_join::{JoinError, JoinTransportResponse};
 
-#[cfg(test)]
-impl Default for StallingJoins {
-    fn default() -> Self {
-        let (released, _) = tokio::sync::watch::channel(true);
-        Self {
-            holding: std::sync::atomic::AtomicBool::new(false),
-            reached: tokio::sync::Semaphore::new(0),
-            released,
-        }
-    }
-}
-
-#[cfg(test)]
-impl StallingJoins {
-    /// Hold every join answer from here until [`Self::let_go`].
-    pub fn hold(&self) {
-        self.released.send_replace(false);
-        self.holding
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    /// Wait until a join answer is held.
-    pub async fn held(&self) {
-        self.reached
-            .acquire()
-            .await
-            .expect("the permits are never closed")
-            .forget();
-    }
-
-    /// Let every held join answer go, and answer every later one at once.
-    pub fn let_go(&self) {
-        self.holding
-            .store(false, std::sync::atomic::Ordering::SeqCst);
-        self.released.send_replace(true);
-    }
-
-    /// Wait here while answers are held.
-    async fn stall(&self) {
-        if !self.holding.load(std::sync::atomic::Ordering::SeqCst) {
-            return;
-        }
-        self.reached.add_permits(1);
-        let mut open = self.released.subscribe();
-        while !*open.borrow() {
-            if open.changed().await.is_err() {
-                return;
+    /// The answer carries the code the refusal was made with: the refresh included.
+    #[test]
+    fn an_answer_carries_the_code_its_refusal_was_made_with() {
+        let answered = refusal(&JoinError::coded(
+            "invitation was already redeemed by another request or device",
+            tilo_workspace_join::JOIN_COMPLETED_REFRESH,
+        ));
+        assert_eq!(
+            answered,
+            JoinTransportResponse::Error {
+                code: tilo_workspace_join::JOIN_COMPLETED_REFRESH,
+                message: "invitation was already redeemed by another request or device".into(),
             }
-        }
+        );
+        let other = refusal(&JoinError::new("this device is not in the workspace"));
+        assert_eq!(
+            other,
+            JoinTransportResponse::Error {
+                code: 403,
+                message: "this device is not in the workspace".into(),
+            }
+        );
     }
 }

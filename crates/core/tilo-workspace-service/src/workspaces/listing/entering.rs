@@ -904,7 +904,8 @@ impl Workspaces {
                 (cert, signer),
                 tilo_clock::wall(),
             )
-            .await?;
+            .await
+            .map_err(|error| error.to_string())?;
             entry.entering.through = through;
             entry.entering.admission = admission;
             answered = Admit::enter(self, cert, entry.clone()).await;

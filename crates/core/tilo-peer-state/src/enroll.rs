@@ -210,7 +210,8 @@ pub async fn prepare_and_complete(
             identity.signer.as_ref(),
             prepared,
         )
-        .await?;
+        .await
+        .map_err(|error| error.to_string())?;
         let complete = JoinCompleteRequest {
             proof: join::sign_join_proof(challenge, identity.signer.as_ref())?,
             admission,
@@ -381,7 +382,9 @@ pub async fn prove_membership(
             client
                 .request(host.clone(), request)
                 .await
-                .map_err(|error| join::JoinError::device(error.to_string()))
+                .map_err(|error| {
+                    join::JoinError::device(crate::membership::fit(&error.to_string()))
+                })
         },
         request_id,
         workspace_id,

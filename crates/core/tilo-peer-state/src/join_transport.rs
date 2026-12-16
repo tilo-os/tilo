@@ -387,7 +387,7 @@ impl WorkspaceJoinClient {
             now,
         )
         .await
-        .map_err(WorkspaceJoinError::Protocol)?;
+        .map_err(|error| WorkspaceJoinError::Protocol(error.to_string()))?;
         let proof = sign_join_proof(response.challenge, device_key)
             .map_err(WorkspaceJoinError::Protocol)?;
         match self

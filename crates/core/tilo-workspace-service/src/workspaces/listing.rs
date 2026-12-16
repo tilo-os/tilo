@@ -895,7 +895,8 @@ pub(crate) mod entry_tests {
                     key,
                     tilo_clock::wall(),
                 )
-                .await?;
+                .await
+                .map_err(|error| error.to_string())?;
                 Ok(workspaces
                     .admit_entered(cert, workspace, request_id, &admission)
                     .await)

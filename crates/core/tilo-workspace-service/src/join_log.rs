@@ -389,15 +389,12 @@ pub fn honourable(
     }
 }
 
-/// Whether `(code, message)`, as a host answered a join, says the invitation was redeemed
-/// before: the device asking may be in the workspace already, and proves the membership it
-/// committed instead of reading its invitation as spent. A host from before the refresh code
-/// answers the same in words, and so does a completion that finds the invitation spent under
-/// another request of this device's.
+/// Whether `code`, as a host answered a join, says the invitation was redeemed before: the
+/// device asking may be in the workspace already, and proves the membership it committed
+/// instead of reading its invitation as spent. The code is the answer's, never its words.
 #[must_use]
-pub fn already_redeemed(code: u16, message: &str) -> bool {
-    code == tilo_workspace_join::JOIN_COMPLETED_REFRESH
-        || message.starts_with("invitation was already redeemed")
+pub fn already_redeemed(code: u16) -> bool {
+    tilo_workspace_join::is_refresh(code)
 }
 
 impl JoinLog {
@@ -1013,11 +1010,12 @@ impl JoinLog {
             .iter()
             .find(|record| record.issued.invite_id == invite_id)
             .ok_or_else(|| {
-                JoinError::new(if self.redeemed(invite_id) {
-                    REDEEMED
+                if self.redeemed(invite_id) {
+                    // Spent: the joining side proves the membership the host committed.
+                    JoinError::coded(REDEEMED, tilo_workspace_join::JOIN_COMPLETED_REFRESH)
                 } else {
-                    UNISSUED
-                })
+                    JoinError::new(UNISSUED)
+                }
             })
     }
 

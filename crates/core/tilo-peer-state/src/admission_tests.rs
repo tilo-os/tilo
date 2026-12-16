@@ -1066,6 +1066,7 @@ fn independent_invite_redemption_is_durable_single_use_and_removal_closes_access
             .governance_mut()
             .admit_invited_member(&redemption, &other_owner_device, now)
             .unwrap_err()
+            .to_string()
             .contains("written by the device it admits"),
         "no other device writes the guest's redemption, the owner's neither"
     );
@@ -1121,6 +1122,7 @@ fn independent_invite_redemption_is_durable_single_use_and_removal_closes_access
             .governance_mut()
             .admit_invited_member(&replay, &replay_key, now)
             .unwrap_err()
+            .to_string()
             .contains("already redeemed"),
         "invite A remains spent after invite B updates the same original device"
     );
@@ -1320,6 +1322,7 @@ fn distinct_invitations_one_device_redeems_keep_both_spends_after_restore() {
                 .governance_mut()
                 .admit_invited_member(&redemption, &replay_key, now)
                 .unwrap_err()
+                .to_string()
                 .contains("already redeemed")
         );
     }

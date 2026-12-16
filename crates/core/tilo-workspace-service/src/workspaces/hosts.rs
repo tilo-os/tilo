@@ -242,7 +242,8 @@ impl Workspaces {
             &host.key,
             super::system_time(now),
         )
-        .await?;
+        .await
+        .map_err(|error| error.to_string())?;
         if row.is_empty() {
             return Ok(false);
         }

@@ -555,7 +555,7 @@ mod made_and_invited {
                 .governance_mut()
                 .admit_invited_member(&refused, &escalated.0, now)
                 .unwrap_err();
-            assert!(error.contains("may not make"), "{error}");
+            assert!(error.to_string().contains("may not make"), "{error}");
             // Forged: Eve's own device signs one. It admits nobody either.
             let forged = device(46, 47);
             let by_eve = administrator_redemption(&peer, (&eve_key, &eve_cert), eve, &forged, 48, now);

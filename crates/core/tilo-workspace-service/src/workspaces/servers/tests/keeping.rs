@@ -16,8 +16,9 @@ use tilo_user_identity::{DeviceCapabilities, RevocationList, WorkspaceList};
 use super::super::keeping::keep_listed;
 use super::super::{Servers, apply, device_id, read};
 use crate::workspaces::fixtures::{
-    TestGroupKeys, TestHost, device_cert, hosting_device, invitation_by, invitation_text,
-    list_workspace, lists, test_host, test_host_holding, test_host_holding_as_member,
+    CompletionGate, TestGroupKeys, TestHost, device_cert, hosting_device, invitation_by,
+    invitation_text, list_workspace, lists, test_host, test_host_holding,
+    test_host_holding_as_member, test_host_with_completion_gate,
 };
 use crate::workspaces::{MemberDevice, Workspaces, person_workspace};
 use tilo_server_protocol::WorkspaceId;
@@ -510,7 +511,10 @@ async fn a_silent_host_holds_no_other_join_or_take_in() {
     let state = tempfile::tempdir().unwrap();
     let them = SigningKey::from_bytes(&[9; 32]);
     let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
-    let theirs = test_host(state.path(), &their_key, &their_cert).await;
+    let gate = Arc::new(CompletionGate::default());
+    let theirs =
+        test_host_with_completion_gate(state.path(), &their_key, &their_cert, Arc::clone(&gate))
+            .await;
     let joined = theirs
         .workspaces()
         .create("Theirs")
@@ -519,13 +523,13 @@ async fn a_silent_host_holds_no_other_join_or_take_in() {
         .workspace;
     let person = hosting_device().1;
     let invited = invitation_by(&them, &theirs, &their_cert, &joined, 77, &person).await;
-    theirs.workspaces().stalling_joins().hold();
+    gate.hold();
     let waiting = {
         let laptop = laptop.clone();
         tokio::spawn(async move { laptop.join_member(&invited).await })
     };
     // The join waits on the host that does not answer.
-    theirs.workspaces().stalling_joins().held().await;
+    gate.held().await;
 
     // Another invitation lands while the first join waits.
     let state = tempfile::tempdir().unwrap();
@@ -566,7 +570,7 @@ async fn a_silent_host_holds_no_other_join_or_take_in() {
     );
 
     // The held join lands once its host answers, and holds what it joined.
-    theirs.workspaces().stalling_joins().let_go();
+    gate.let_go();
     waiting
         .await
         .expect("the join's task did not panic")
@@ -605,7 +609,214 @@ async fn two_joins_of_one_invitation_at_once_both_land() {
     );
 }
 
-/// An invitation one person's device redeemed admits no other person: another person's device
+/// Two devices of one person join one invitation at once: both are challenged before either
+/// completion is decided, and both land, the second by the membership the first committed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_devices_of_one_person_join_one_invitation_at_once() {
+    let laptop_state = tempfile::tempdir().unwrap();
+    let phone_state = tempfile::tempdir().unwrap();
+    let (laptop_key, laptop_cert) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "laptop",
+        DeviceCapabilities::member(),
+    );
+    let laptop = test_host_holding(
+        laptop_state.path(),
+        &laptop_key,
+        &laptop_cert,
+        Arc::<TestGroupKeys>::default(),
+    )
+    .await;
+    laptop
+        .workspaces()
+        .set_member_device(Arc::new(MemberDevice {
+            cert: laptop_cert,
+            signer: Arc::new(laptop_key),
+        }));
+    let (phone_key, phone_cert) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "phone",
+        DeviceCapabilities::member(),
+    );
+    let phone = test_host_holding(
+        phone_state.path(),
+        &phone_key,
+        &phone_cert,
+        Arc::<TestGroupKeys>::default(),
+    )
+    .await;
+    phone.workspaces().set_member_device(Arc::new(MemberDevice {
+        cert: phone_cert,
+        signer: Arc::new(phone_key),
+    }));
+    let state = tempfile::tempdir().unwrap();
+    let them = SigningKey::from_bytes(&[9; 32]);
+    let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
+    let gate = Arc::new(CompletionGate::default());
+    let theirs =
+        test_host_with_completion_gate(state.path(), &their_key, &their_cert, Arc::clone(&gate))
+            .await;
+    let joined = theirs
+        .workspaces()
+        .create("Theirs")
+        .await
+        .unwrap()
+        .workspace;
+    let person = hosting_device().1;
+    let invited = invitation_by(&them, &theirs, &their_cert, &joined, 81, &person).await;
+    // Both joins are challenged first: their completions wait for the host's decision.
+    gate.hold_completes();
+    let laptop_task = {
+        let (workspaces, invited) = (laptop.workspaces().clone(), invited.clone());
+        tokio::spawn(async move { workspaces.join_member(&invited).await })
+    };
+    let phone_task = {
+        let (workspaces, invited) = (phone.workspaces().clone(), invited.clone());
+        tokio::spawn(async move { workspaces.join_member(&invited).await })
+    };
+    gate.held().await;
+    gate.held().await;
+    gate.let_go();
+    laptop_task
+        .await
+        .expect("the task did not panic")
+        .expect("the laptop lands");
+    phone_task
+        .await
+        .expect("the task did not panic")
+        .expect("the phone lands");
+    assert!(
+        laptop.workspaces().state(&joined).await.is_some(),
+        "the laptop holds the workspace"
+    );
+    assert!(
+        phone.workspaces().state(&joined).await.is_some(),
+        "the phone holds the workspace"
+    );
+}
+
+/// A proof the host says is spent with its 409 code forgets the row the join signed for that
+/// invitation and the rows built on it; rows signed before it stay, host text forgets nothing,
+/// and an answer that the workspace moved keeps everything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one join path, from two invitations to what the file keeps after each answer"
+)]
+async fn a_refused_proof_forgets_the_rows_it_signed_and_the_later_ones() {
+    let laptop_state = tempfile::tempdir().unwrap();
+    let (laptop_key, laptop_cert) = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "laptop",
+        DeviceCapabilities::member(),
+    );
+    let laptop = test_host_holding(
+        laptop_state.path(),
+        &laptop_key,
+        &laptop_cert,
+        Arc::<TestGroupKeys>::default(),
+    )
+    .await;
+    laptop
+        .workspaces()
+        .set_member_device(Arc::new(MemberDevice {
+            cert: laptop_cert,
+            signer: Arc::new(laptop_key),
+        }));
+    let workspaces = laptop.workspaces().clone();
+    let state = tempfile::tempdir().unwrap();
+    let them = SigningKey::from_bytes(&[9; 32]);
+    let (their_key, their_cert) = device_cert(&them, "home", DeviceCapabilities::member());
+    let gate = Arc::new(CompletionGate::default());
+    let theirs =
+        test_host_with_completion_gate(state.path(), &their_key, &their_cert, Arc::clone(&gate))
+            .await;
+    let joined = theirs
+        .workspaces()
+        .create("Theirs")
+        .await
+        .unwrap()
+        .workspace;
+    let id = WorkspaceId::parse(&joined).expect("the workspace names an id");
+    let person = hosting_device().1;
+    let first = invitation_by(&them, &theirs, &their_cert, &joined, 82, &person).await;
+    let second = invitation_by(&them, &theirs, &their_cert, &joined, 83, &person).await;
+    // The laptop signs its way in on the first invitation, then a further row on the second,
+    // and lets each copy go so what it signed is what the file keeps.
+    workspaces
+        .join_member(&first)
+        .await
+        .expect("the first invitation takes the laptop in");
+    workspaces
+        .release(&joined)
+        .await
+        .expect("the copy is let go");
+    workspaces
+        .join_member(&second)
+        .await
+        .expect("a second invitation signs a further row");
+    workspaces
+        .release(&joined)
+        .await
+        .expect("the copy is let go");
+    assert_eq!(
+        workspaces.own_admission_rows(id),
+        2,
+        "both rows are kept, the first signed on by the second"
+    );
+
+    // The host's words alone forget nothing: only its own 409 code says the invitation spent.
+    gate.refuse_proofs(
+        403,
+        "invitation was already redeemed by another request or device",
+    );
+    let refused = workspaces
+        .join_member(&first)
+        .await
+        .expect_err("the proof is refused");
+    assert!(refused.contains("already redeemed"), "{refused}");
+    assert_eq!(
+        workspaces.own_admission_rows(id),
+        2,
+        "a refusal that only says the words forgets nothing"
+    );
+
+    // The second invitation's row is signed after the first: its 409 forgets it alone.
+    gate.refuse_proofs(
+        tilo_workspace_join::JOIN_COMPLETED_REFRESH,
+        "invitation was already redeemed",
+    );
+    workspaces
+        .join_member(&second)
+        .await
+        .expect_err("a spent invitation's proof is refused");
+    assert_eq!(
+        workspaces.own_admission_rows(id),
+        1,
+        "the row signed before it stays"
+    );
+
+    // A workspace kept elsewhere keeps its rows: the person follows it there.
+    gate.refuse_proofs(
+        tilo_workspace_join::JOIN_KEPT_ELSEWHERE,
+        &tilo_workspace_join::kept_elsewhere_at(&[]),
+    );
+    let moved = workspaces
+        .join_member(&first)
+        .await
+        .expect_err("the workspace is kept elsewhere now");
+    assert!(
+        moved.contains("kept on other devices now"),
+        "the person follows the workspace: {moved}"
+    );
+    assert_eq!(
+        workspaces.own_admission_rows(id),
+        1,
+        "a kept-elsewhere answer keeps the rows for the join that follows"
+    );
+}
+
+/// An invitation one person's device redeemed admits no other person: another person's device/// An invitation one person's device redeemed admits no other person: another person's device
 /// presenting the same invitation after the host spent it is refused, in the invitation's own
 /// words, and holds nothing of the workspace.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

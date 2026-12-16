@@ -54,8 +54,13 @@ where
     )?;
     let (challenge, governance) = match received(ask(challenge).await?, held)? {
         JoinTransportResponse::MembershipChallenge(value) => (value.challenge, value.governance),
-        JoinTransportResponse::Error { message, .. } => {
-            return Err(join::JoinError::new(refused(&message)));
+        JoinTransportResponse::Error { code, message } => {
+            // An answer frame is the workspace's refusal, whatever code it carries: only the
+            // refresh code says the invitation is spent.
+            return Err(join::JoinError::coded(
+                refused(&message),
+                if join::is_refresh(code) { code } else { 403 },
+            ));
         }
         _ => {
             return Err(join::JoinError::device(
@@ -85,9 +90,10 @@ where
     )?;
     match received(ask(complete).await?, held)? {
         JoinTransportResponse::MembershipComplete(bootstrap) => Ok((bootstrap, admission)),
-        JoinTransportResponse::Error { message, .. } => {
-            Err(join::JoinError::new(refused(&message)))
-        }
+        JoinTransportResponse::Error { code, message } => Err(join::JoinError::coded(
+            refused(&message),
+            if join::is_refresh(code) { code } else { 403 },
+        )),
         _ => Err(join::JoinError::device("the host answered no membership")),
     }
 }
@@ -171,19 +177,25 @@ pub(crate) async fn endpoint_delegation(
     Ok(Some(unsigned.with_signature(signature)))
 }
 
-/// A host's refusal, in words fit to show: its control characters dropped and
-/// its length bounded.
-pub(crate) fn refused(message: &str) -> String {
-    // Where the workspace is kept now is passed on whole: the device entering goes there.
-    if message.starts_with(crate::join::KEPT_ELSEWHERE) {
-        return message.to_owned();
-    }
-    let message: String = message
+/// Words of a host's, fit to show: its control characters dropped and its length bounded.
+#[must_use]
+pub fn fit(message: &str) -> String {
+    message
         .chars()
         .filter(|c| !c.is_control())
         .take(240)
-        .collect();
-    format!("the workspace's host refused: {message}")
+        .collect()
+}
+
+/// A host's refusal, in words fit to show: its control characters dropped and
+/// its length bounded.
+pub fn refused(message: &str) -> String {
+    // Where the workspace is kept now is passed on as it parses, and only that: the device
+    // entering goes there, and nothing the host put around the marker does.
+    if let Some(keeping) = tilo_workspace_join::kept_elsewhere(message) {
+        return tilo_workspace_join::kept_elsewhere_at(&keeping);
+    }
+    format!("the workspace's host refused: {}", fit(message))
 }
 
 impl From<crate::MembershipError> for tilo_workspace_join::JoinError {
@@ -212,11 +224,31 @@ mod tests {
             "a host's words are bounded: {} characters",
             long.chars().count()
         );
-        let kept = format!("{} elsewhere", crate::join::KEPT_ELSEWHERE);
+        let kept = tilo_workspace_join::kept_elsewhere_at(&[]);
         assert_eq!(
             refused(&kept),
             kept,
             "where the workspace is kept now passes whole"
+        );
+        // Words that only start with it are the host's, fit like any other.
+        let forged = format!("{} not a list\u{1b}", crate::join::KEPT_ELSEWHERE);
+        assert_eq!(
+            refused(&forged),
+            format!(
+                "the workspace's host refused: {} not a list",
+                crate::join::KEPT_ELSEWHERE
+            ),
+            "a kept-elsewhere prefix that does not parse does not pass whole"
+        );
+        // Junk in front of a valid marker passes only as the marker renders: none of the junk
+        // does.
+        let mut junk = "x".repeat(1000);
+        junk.push('\u{1b}');
+        let fronted = format!("{junk}{kept}");
+        assert_eq!(
+            refused(&fronted),
+            kept,
+            "only what parses passes, and as it parses"
         );
     }
 }

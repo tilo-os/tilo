@@ -212,6 +212,16 @@ impl Store {
         *self.note.borrow_mut() = Some(crate::i18n::t("directory-joining"));
     }
 
+    /// When the settling join's still-reaching report is due: the join's start plus `after`,
+    /// while the join is settling. The session's pass gathers it with every other deadline, so
+    /// nothing needs a timer of its own.
+    #[must_use]
+    pub fn next_deadline(&self, after: std::time::Duration) -> Option<std::time::Instant> {
+        let report = self.report.borrow();
+        let (_, started) = report.as_ref()?;
+        started.checked_add(after)
+    }
+
     /// The settling join's name, when it has waited `after` and its person has not heard of it:
     /// the report is due now, and once.
     pub fn take_still_reaching(&self, after: std::time::Duration) -> Option<String> {

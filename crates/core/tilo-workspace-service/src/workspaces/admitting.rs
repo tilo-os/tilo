@@ -512,7 +512,12 @@ impl Workspaces {
         } = proven;
         let invite_id = redemption.join().invite_id();
         if workspace.redeemed(invite_id) || !invites.insert(invite_id) {
-            return Err(CollaborationError::new("invitation was already redeemed"));
+            // The workspace holds this invitation's receipt: the joining side proves the
+            // membership it committed, so the code says so.
+            return Err(CollaborationError::coded(
+                "invitation was already redeemed",
+                tilo_workspace_join::JOIN_COMPLETED_REFRESH,
+            ));
         }
         if !matches!(way, Way::PreAdmitted { .. }) {
             // An invitation is the approval of whoever made it: a device that holds one is let

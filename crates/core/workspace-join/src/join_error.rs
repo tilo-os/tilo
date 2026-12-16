@@ -85,6 +85,13 @@ impl fmt::Display for JoinError {
 
 impl std::error::Error for JoinError {}
 
+impl From<&str> for JoinError {
+    fn from(message: &str) -> Self {
+        // A literal is a refusal someone wrote on purpose, where an untyped String is not.
+        Self::new(message)
+    }
+}
+
 impl From<String> for JoinError {
     fn from(message: String) -> Self {
         // Untyped words say nothing about who failed: they are this computer's, never a

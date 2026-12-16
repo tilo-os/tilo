@@ -66,7 +66,7 @@ pub(crate) fn admit_invited_member(
     redemption: &crate::join::VerifiedRedemption,
     name: Option<&str>,
     now: SystemTime,
-) -> Result<AdmissionOutcome, String> {
+) -> Result<AdmissionOutcome, crate::join::JoinError> {
     let now_ns: u64 = now
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -123,7 +123,12 @@ pub(crate) fn admit_invited_member(
     {
         if existing.invite_id == receipt.invite_id {
             if *existing != receipt {
-                return Err("invitation was already redeemed by another request or device".into());
+                // The workspace already holds this invitation's receipt: the joining side
+                // proves the membership it committed, so the code says to do that.
+                return Err(crate::join::JoinError::coded(
+                    "invitation was already redeemed by another request or device",
+                    crate::join::JOIN_COMPLETED_REFRESH,
+                ));
             }
             exact_redemption = true;
         }
@@ -275,7 +280,7 @@ pub(crate) fn admit_entered_member(
     request_id: [u8; 32],
     name: Option<&str>,
     now: SystemTime,
-) -> Result<AdmissionOutcome, String> {
+) -> Result<AdmissionOutcome, crate::join::JoinError> {
     let now_ns: u64 = now
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -862,7 +867,7 @@ mod retention_tests {
                 peer.governance_mut()
                     .admit_invited_member(&replay, &other.0, now)
                     .unwrap_err()
-                    .contains("already redeemed"),
+                    .to_string().contains("already redeemed"),
                 "a pruned invitation stays spent for every other device"
             );
         }

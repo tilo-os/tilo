@@ -13,8 +13,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use ed25519_dalek::SigningKey;
+use iroh::protocol::DynProtocolHandler;
 use iroh::protocol::Router;
 use key_group::{KeyGroup, KeysNow, MemberKey};
+use tilo_workspace_join::{JoinTransportRequest, JoinTransportResponse};
 
 /// The content keys a fixture's device seals its records under
 /// ([`GroupKeys`]): what a test that builds its own documents hands the service.
@@ -696,6 +698,172 @@ pub async fn test_host(state_root: &Path, key: &SigningKey, cert: &DeviceCert) -
     .await
 }
 
+/// A test's hold on a host's join service, as test support: a host that holds its answers is
+/// how a join waits on a link that stays up, while another join and a take-in must not wait
+/// with it. It holds every answer, or only a completion's, so two joins of one invitation are
+/// challenged before either completion is decided.
+#[derive(Debug)]
+pub struct CompletionGate {
+    /// Whether every answer is held before the host decides it.
+    holding: std::sync::atomic::AtomicBool,
+    /// Whether a completion is held before the host decides it.
+    completes: std::sync::atomic::AtomicBool,
+    /// An answer a test makes for a membership proof, instead of the host's own.
+    proof_refusal: std::sync::Mutex<Option<(u16, String)>>,
+    /// Gives one permit each time an answer is held, so a test waits for the hold itself.
+    reached: tokio::sync::Semaphore,
+    /// Whether held answers go on: a `watch` keeps the latest word, so a hold taken and let go
+    /// between two polls is not missed.
+    released: tokio::sync::watch::Sender<bool>,
+}
+
+impl Default for CompletionGate {
+    fn default() -> Self {
+        let (released, _) = tokio::sync::watch::channel(true);
+        Self {
+            holding: std::sync::atomic::AtomicBool::new(false),
+            completes: std::sync::atomic::AtomicBool::new(false),
+            proof_refusal: std::sync::Mutex::new(None),
+            reached: tokio::sync::Semaphore::new(0),
+            released,
+        }
+    }
+}
+
+impl CompletionGate {
+    /// Hold every join answer from here until [`Self::let_go`].
+    pub fn hold(&self) {
+        self.released.send_replace(false);
+        self.holding
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Hold every completion before the host decides it.
+    pub fn hold_completes(&self) {
+        self.released.send_replace(false);
+        self.completes
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Answer every membership proof with `code` and `message`, as a host refusing it would,
+    /// until [`Self::let_go`].
+    pub fn refuse_proofs(&self, code: u16, message: &str) {
+        *self
+            .proof_refusal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((code, message.to_owned()));
+    }
+
+    /// The answer this test makes for `request` instead of the host's, where it makes one.
+    fn refusal(&self, request: &JoinTransportRequest) -> Option<JoinTransportResponse> {
+        if !matches!(request, JoinTransportRequest::MembershipComplete(_)) {
+            return None;
+        }
+        let refusal = self
+            .proof_refusal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        refusal
+            .as_ref()
+            .map(|(code, message)| JoinTransportResponse::Error {
+                code: *code,
+                message: message.clone(),
+            })
+    }
+
+    /// Wait until a join answer is held.
+    pub async fn held(&self) {
+        self.reached
+            .acquire()
+            .await
+            .expect("the permits are never closed")
+            .forget();
+    }
+
+    /// Let every held join answer go, and answer every later one at once.
+    pub fn let_go(&self) {
+        self.holding
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.completes
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        *self
+            .proof_refusal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        self.released.send_replace(true);
+    }
+
+    /// Whether `request` waits here now.
+    fn holds(&self, request: &JoinTransportRequest) -> bool {
+        self.holding.load(std::sync::atomic::Ordering::SeqCst)
+            || (self.completes.load(std::sync::atomic::Ordering::SeqCst)
+                && matches!(request, JoinTransportRequest::Complete(_)))
+    }
+
+    /// Wait here while `request` is held.
+    async fn pass(&self, request: &JoinTransportRequest) {
+        while self.holds(request) {
+            self.reached.add_permits(1);
+            let mut open = self.released.subscribe();
+            while !*open.borrow() {
+                if open.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// A host's join service with a test's [`CompletionGate`] in front of it.
+#[derive(Clone, Debug)]
+struct Gated {
+    inner: crate::join_answer::JoinAnswer,
+    gate: Arc<CompletionGate>,
+}
+
+impl tilo_delivery_protocol::workspace_join::WorkspaceJoinService for Gated {
+    async fn handle(
+        &self,
+        remote_endpoint: [u8; 32],
+        request: JoinTransportRequest,
+    ) -> JoinTransportResponse {
+        if let Some(refusal) = self.gate.refusal(&request) {
+            return refusal;
+        }
+        self.gate.pass(&request).await;
+        self.inner.handle(remote_endpoint, request).await
+    }
+}
+
+/// [`test_host`] whose join service a test holds with `gate`: every answer, or only a
+/// completion's, waits before the host decides it.
+///
+/// # Panics
+///
+/// The endpoint cannot bind or the host cannot open.
+pub async fn test_host_with_completion_gate(
+    state_root: &Path,
+    key: &SigningKey,
+    cert: &DeviceCert,
+    gate: Arc<CompletionGate>,
+) -> TestHost {
+    host_on_with(
+        state_root,
+        (key, cert),
+        Vec::new(),
+        DeviceKeyGroups {
+            keys: Arc::<TestGroupKeys>::default(),
+            sink: None,
+        },
+        None,
+        None,
+        Some(gate),
+        #[cfg(not(target_arch = "wasm32"))]
+        None,
+    )
+    .await
+}
+
 /// [`test_host`] whose workspaces open with `registers` on them, as an embedder's that runs
 /// the crates built on the workspaces does.
 ///
@@ -716,6 +884,7 @@ pub async fn test_host_with_registers(
             keys: Arc::<TestGroupKeys>::default(),
             sink: None,
         },
+        None,
         None,
         None,
         #[cfg(not(target_arch = "wasm32"))]
@@ -1202,6 +1371,7 @@ pub async fn test_host_holding_with_registers(
         DeviceKeyGroups { keys, sink: None },
         None,
         None,
+        None,
         #[cfg(not(target_arch = "wasm32"))]
         None,
     )
@@ -1369,6 +1539,7 @@ async fn keyed(
         keys.groups(),
         None,
         member,
+        None,
         #[cfg(not(target_arch = "wasm32"))]
         None,
     )
@@ -1394,6 +1565,7 @@ async fn host_on(
         channels,
         grants,
         member,
+        None,
         #[cfg(not(target_arch = "wasm32"))]
         tilolang,
     )
@@ -1409,6 +1581,7 @@ async fn host_on_with(
     channels: impl Into<Option<DeviceKeyGroups>>,
     grants: Option<usize>,
     member: Option<Arc<MemberDevice>>,
+    gate: Option<Arc<CompletionGate>>,
     #[cfg(not(target_arch = "wasm32"))] tilolang: Option<crate::tl_records::Tilolang>,
 ) -> TestHost {
     let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -1463,6 +1636,15 @@ async fn host_on_with(
     let mut router = Router::builder(endpoint);
     let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
     for (alpn, handler) in host.protocols() {
+        let handler: Box<dyn DynProtocolHandler> = match (&gate, alpn.as_slice()) {
+            (Some(gate), tilo_delivery_protocol::workspace_join::WORKSPACE_JOIN_ALPN) => Box::new(
+                tilo_peer_state::join_transport::WorkspaceJoinProtocol::new(Gated {
+                    inner: host.workspaces().join_service(),
+                    gate: Arc::clone(gate),
+                }),
+            ),
+            _ => handler,
+        };
         router = router.accept(
             alpn,
             Unless {
@@ -1856,6 +2038,7 @@ impl Workspaces {
             key,
             tilo_clock::wall(),
         )
+        .map_err(|error| error.to_string())
     }
 }
 

@@ -146,4 +146,85 @@ impl Workspaces {
         let _writing = writing();
         std::fs::remove_file(self.signed_path(workspace, device)).ok();
     }
+
+    /// Forget the row `device` signed into `workspace` for the invitation `invite_id`, and every
+    /// row it signed after that one: a later row is signed on the earlier rows, so it goes with
+    /// them rather than leaving a chain that builds on a change the workspace refused. Rows
+    /// before it stay for the next admission to build on.
+    ///
+    /// The rows are kept in signing order, and a row carries an invitation's receipt only from
+    /// the row that signed it and the rows built after it. The row that signed `invite_id` is
+    /// therefore the first row carrying it, and the forget keeps what came before.
+    pub(crate) fn forget_own_admission_rows(
+        &self,
+        workspace: WorkspaceId,
+        device: &[u8; 32],
+        invite_id: [u8; 32],
+    ) {
+        let _writing = writing();
+        let path = self.signed_path(workspace, device);
+        let kept = up_to_row_signing(self.signed_before(workspace, device), invite_id);
+        if kept.is_empty() {
+            std::fs::remove_file(path).ok();
+            return;
+        }
+        match postcard::to_stdvec(&kept) {
+            Ok(bytes) => {
+                if let Err(error) = crate::workspace_files::atomic_write(&path, &bytes) {
+                    tracing::warn!(path = %path.display(), %error, "the rows this device signed were not kept");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "the rows this device signed do not write");
+            }
+        }
+    }
+}
+
+/// Whether `row`, a change this device signed, carries `invite_id`: the receipt of the
+/// invitation it signed its way in on.
+pub(super) fn carries(row: &[u8], invite_id: [u8; 32]) -> bool {
+    row.windows(invite_id.len())
+        .any(|window| window == invite_id)
+}
+
+/// The rows before the first one carrying `invite_id`: the row that signed that invitation,
+/// and every row signed after it, go.
+fn up_to_row_signing(rows: Vec<Vec<u8>>, invite_id: [u8; 32]) -> Vec<Vec<u8>> {
+    match rows.iter().position(|row| carries(row, invite_id)) {
+        Some(signing) => rows.into_iter().take(signing).collect(),
+        None => rows,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::up_to_row_signing;
+
+    /// The boundary is the first row carrying the invitation, which is the row that signed it:
+    /// a later row holding a copy of its id does not move the boundary. All rows from that
+    /// boundary on go; the ones signed before it stay.
+    #[test]
+    fn a_later_rows_copy_of_the_id_does_not_move_the_boundary() {
+        let (first, second) = ([7_u8; 32], [8_u8; 32]);
+        let mut signed_first = vec![1, 2, 3];
+        signed_first.extend_from_slice(&first);
+        // A later row builds on the first and repeats its receipt.
+        let mut built_on_first = vec![4, 5, 6];
+        built_on_first.extend_from_slice(&first);
+        built_on_first.extend_from_slice(&second);
+        assert!(
+            up_to_row_signing(vec![signed_first.clone(), built_on_first], first).is_empty(),
+            "the row that signed it and the row built on it both go"
+        );
+        let mut signed_earlier = vec![7, 8, 9];
+        signed_earlier.extend_from_slice(&second);
+        let mut signed_after = vec![1, 2, 3];
+        signed_after.extend_from_slice(&first);
+        assert_eq!(
+            up_to_row_signing(vec![signed_earlier.clone(), signed_after], first),
+            vec![signed_earlier],
+            "the row signed before it stays"
+        );
+    }
 }

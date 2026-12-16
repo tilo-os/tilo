@@ -231,7 +231,7 @@ fn a_further_device_signs_its_own_row_through_a_holder() {
         now,
     )
     .unwrap_err();
-    assert!(refused.contains("not a member"), "{refused}");
+    assert!(refused.to_string().contains("not a member"), "{refused}");
 }
 
 /// A holder that is no member writes nothing of its own: not the row saying

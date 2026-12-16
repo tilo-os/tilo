@@ -796,6 +796,11 @@ impl Session {
             self.automation.next_deadline(),
             self.rotation.next_deadline(),
             self.shared.window_shares.borrow().next_deadline(),
+            // A join still settling: its row says where it is at the join's own start plus
+            // the hold the report waits, gathered here with every other deadline.
+            self.shared
+                .directory_store
+                .next_deadline(crate::workspaces::JOIN_REPORT_AFTER),
             self.shared.handle.next_peer_wake(),
             self.portal
                 .as_ref()

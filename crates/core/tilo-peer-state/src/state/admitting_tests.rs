@@ -66,7 +66,7 @@ tilo_test_env::scenario! {
                 .governance_mut()
                 .admit_invited_member(&invited, key, now)
                 .unwrap_err();
-            assert!(refused.contains("written by the device it admits"), "{who}: {refused}");
+            assert!(refused.to_string().contains("written by the device it admits"), "{who}: {refused}");
         }
         assert!(
             peer.governance_mut()
@@ -99,7 +99,7 @@ tilo_test_env::scenario! {
             peer.governance_mut()
                 .admit_invited_member(&replay, &other.0, now)
                 .unwrap_err()
-                .contains("already redeemed")
+                .to_string().contains("already redeemed")
         );
     }
 
@@ -115,7 +115,7 @@ tilo_test_env::scenario! {
             .governance_mut()
             .admit_invited_member(&invited, &guest.0, now)
             .unwrap_err();
-        assert!(refused.contains("issuer may not invite"), "{refused}");
+        assert!(refused.to_string().contains("issuer may not invite"), "{refused}");
         assert!(peer.permissions(guest.1.device_public_key, now).is_err());
     }
 
@@ -439,7 +439,7 @@ fn an_owners_device_comes_in_on_an_expired_invitation_and_nobody_else_does() {
         .governance_mut()
         .admit_invited_member(&invited, &guest.0, later)
         .unwrap_err();
-    assert!(refused.contains("expired"), "{refused}");
+    assert!(refused.to_string().contains("expired"), "{refused}");
 }
 
 /// The batch `key`'s device signs writing `listed`'s row onto `peer`'s member
@@ -969,7 +969,7 @@ fn only_an_owners_device_hands_the_workspace_over() {
     )
     .expect_err("an administrator's device admits nobody as the workspace's owner");
     assert!(
-        refused.contains("who is not its owner"),
+        refused.to_string().contains("who is not its owner"),
         "an owner invitation is only the owner's: {refused}"
     );
     let policy = owner_copy.governance().member_policy().unwrap();

@@ -29,7 +29,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use tilo_desktop_model::{Workspace, WorkspaceId};
 
@@ -43,7 +42,7 @@ use crate::workspace_settings;
 /// How long a join may wait before the person is told the device keeping the workspace is still
 /// being reached: a report only, the join going on as the link answers or ends.
 #[cfg(not(target_family = "wasm"))]
-const JOIN_REPORT_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+pub(crate) const JOIN_REPORT_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Say the person left the workspace `name` , and what became of its windows.
 pub(crate) fn left_workspace(notices: &dyn Notices, name: &str) {
@@ -667,14 +666,6 @@ impl crate::Shared {
         );
         self.directory_store
             .expect_enrollment(&joined.granted.workspace, &joined.name);
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let wake = Arc::clone(&self.wake_handle);
-            drop(crate::landing::off_loop(async move {
-                tokio::time::sleep(JOIN_REPORT_AFTER).await;
-                wake();
-            }));
-        }
         let joins = Rc::clone(&self.joins);
         self.landings
             .then(crate::landing::off_loop(asked), move |outcome| {

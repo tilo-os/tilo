@@ -623,7 +623,7 @@ impl Workspaces {
             system_time(now),
         )
         .await
-        .map_err(CollaborationError::new)?;
+        .map_err(|error| CollaborationError::new(error.to_string()))?;
         if !row.is_empty() {
             self.take_own_row(&mut hosted, device, &row, now)
                 .await

@@ -114,6 +114,13 @@ impl TurnError for String {
     }
 }
 
+impl TurnError for crate::join::JoinError {
+    fn unsigned(error: String) -> Self {
+        // The signer not signing is this device's failure, never a refusal.
+        Self::device(error)
+    }
+}
+
 impl TurnError for WriteRefusal {
     fn unsigned(error: String) -> Self {
         Self::Unsigned(error)

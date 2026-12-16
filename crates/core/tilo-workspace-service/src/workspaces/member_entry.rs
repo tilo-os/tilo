@@ -142,7 +142,11 @@ impl Workspaces {
             }
             // The entry's own refusal, in its words, coded as a refusal: never this computer
             // failing to reach the host.
-            Entered::Refused(refusal) => return Err(JoinError::new(refusal.reason().to_owned())),
+            Entered::Refused(refusal) => {
+                return Err(JoinError::new(tilo_peer_state::membership::refused(
+                    refusal.reason(),
+                )));
+            }
             Entered::Sign { .. } => {
                 // The entry's list moved while this device signed it: transient, not a
                 // refusal. Joining again helps.
@@ -162,7 +166,9 @@ impl Workspaces {
             ));
         }
         let (served, _) = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1::authenticate_transport_hint(&hint)
-            .map_err(|error| JoinError::device(error.to_string()))?;
+            .map_err(|error| {
+                JoinError::device(tilo_peer_state::membership::fit(&error.to_string()))
+            })?;
         let bootstrap = self
             .prove_own(device, &served.endpoint_addr, workspace, &list)
             .await?;
@@ -271,19 +277,11 @@ impl Workspaces {
             tilo_clock::wall(),
         )
         .await
-        .map_err(|reason| {
-            JoinError::device(format!(
-                "this device could not sign its own admission: {reason}"
-            ))
-        })?;
+        .map_err(|reason| device_fault("sign its own admission", &reason.to_string()))?;
         // Kept before it leaves: a hand-over of the workspace that reaches this device before
         // the host's answer signs on top of it.
         self.keep_own_admission(workspace, &key, &admission)
-            .map_err(|reason| {
-                JoinError::device(format!(
-                    "this device could not keep its own admission: {reason}"
-                ))
-            })?;
+            .map_err(|reason| device_fault("keep its own admission", &reason))?;
         let signed = Entering {
             through,
             admission,
@@ -300,6 +298,11 @@ impl Workspaces {
         drop(turn);
         Ok((answered?, signed.admission))
     }
+}
+
+/// What this device failing at `what` reads: this computer's, never the workspace's refusal.
+fn device_fault(what: &str, reason: &str) -> JoinError {
+    JoinError::device(format!("this device could not {what}: {reason}"))
 }
 
 /// One ask of the entry at `remote` for `entering`, as the device `cert`: the entry's answer.
@@ -322,23 +325,28 @@ async fn ask(
             tilo_server_protocol::workspaces::entered_reply(&output.value.unwrap_or_default())
                 .map_err(JoinError::device)
         }
-        // The entry's provider refused this device, or does not offer the entry to it: the
-        // person hears the entry's reason, never to check their connection.
-        Some(Err(error @ tilo_actions::remote::ActionCallError::Refused { .. })) => {
-            Err(JoinError::new(format!(
-                "the workspace's entry refused this device: {error}"
-            )))
-        }
+        // What the entry's provider answered: a refusal of this device is the entry's to say,
+        // in words fit to show, never this computer's connection to check.
+        Some(Err(tilo_actions::remote::ActionCallError::Refused { reason })) => Err(
+            JoinError::new(tilo_peer_state::membership::refused(&reason)),
+        ),
         Some(Err(tilo_actions::remote::ActionCallError::NotPermitted)) => Err(JoinError::new(
             "the workspace's entry does not admit this device",
         )),
-        Some(Ok(tilo_actions::InvocationUpdate::Failed { error, .. })) => {
-            Err(JoinError::device(error.message))
+        Some(Err(tilo_actions::remote::ActionCallError::UnknownAction)) => {
+            Err(JoinError::new("this host offers no entry to join through"))
         }
+        // The provider's own words when it failed: fit to show, said as this computer's
+        // because no decision of the workspace's is named.
+        Some(Ok(tilo_actions::InvocationUpdate::Failed { error, .. })) => Err(JoinError::device(
+            tilo_peer_state::membership::fit(&error.message),
+        )),
         Some(Ok(_)) => Err(JoinError::device(
             "the workspace's host did not answer the entry in time",
         )),
-        Some(Err(error)) => Err(JoinError::device(error.to_string())),
+        Some(Err(error)) => Err(JoinError::device(tilo_peer_state::membership::fit(
+            &error.to_string(),
+        ))),
         None => Err(JoinError::device("the workspace's host is not reached")),
     }
 }

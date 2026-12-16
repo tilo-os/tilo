@@ -77,9 +77,9 @@ fn written(
     (governance, earlier): (&[Vec<u8>], &[Vec<u8>]),
     own: &DeviceCert,
     key: &dyn DeviceSigner,
-    write: impl FnOnce(&mut StatePeer, &dyn DeviceSigner) -> Result<bool, String>,
+    write: impl FnOnce(&mut StatePeer, &dyn DeviceSigner) -> Result<bool, crate::join::JoinError>,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     if key.device_public_key() != own.device_public_key {
         return Err("a device signs only its own admission".into());
     }
@@ -123,7 +123,7 @@ pub(crate) fn own_admission_turn(
     name: Option<&str>,
     key: &dyn DeviceSigner,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     let own = redemption.certificate();
     // A key's grant is listed by the name it joined as, the name its person
     // approved it under.
@@ -169,7 +169,7 @@ pub fn own_admission(
     name: Option<&str>,
     key: &dyn DeviceSigner,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     own_admission_turn(workspace, (governance, &[]), redemption, name, key, now)
 }
 
@@ -185,7 +185,7 @@ pub async fn sign_own_admission(
     name: Option<&str>,
     signer: &dyn DeviceSigner,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     signed_turn(signer, |signatures| {
         own_admission_turn(workspace, signed_on, redemption, name, signatures, now)
     })
@@ -199,7 +199,7 @@ pub(crate) fn further_device_row_turn(
     own: &DeviceCert,
     key: &dyn DeviceSigner,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     written(
         workspace,
         signed_on,
@@ -230,7 +230,7 @@ pub fn further_device_row(
     own: &DeviceCert,
     key: &dyn DeviceSigner,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     further_device_row_turn(workspace, (governance, &[]), own, key, now)
 }
 
@@ -250,7 +250,7 @@ pub(crate) fn entry_admission_turn(
     name: Option<&str>,
     key: &dyn DeviceSigner,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     written(
         workspace,
         signed_on,
@@ -295,7 +295,7 @@ pub async fn sign_entry_admission(
     name: Option<&str>,
     signer: &dyn DeviceSigner,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     signed_turn(signer, |signatures| {
         entry_admission_turn(
             workspace,
@@ -336,7 +336,7 @@ pub async fn sign_further_device_row(
     own: &DeviceCert,
     signer: &dyn DeviceSigner,
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     signed_turn(signer, |signatures| {
         further_device_row_turn(workspace, (governance, earlier), own, signatures, now)
     })
@@ -359,7 +359,7 @@ pub async fn sign_entry(
     name: Option<&str>,
     (own, signer): (&DeviceCert, &dyn DeviceSigner),
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     let signed_on = (governance, earlier);
     match invitation {
         Some(invitation) => {
@@ -410,7 +410,7 @@ pub async fn sign_command(
     command: &crate::workspace_membership::WorkspaceMembershipCommand,
     (own, signer): (&DeviceCert, &dyn DeviceSigner),
     now: SystemTime,
-) -> Result<Vec<Vec<u8>>, String> {
+) -> Result<Vec<Vec<u8>>, crate::join::JoinError> {
     signed_turn(signer, |key| {
         written(
             workspace,
@@ -420,6 +420,7 @@ pub async fn sign_command(
             |peer, key| {
                 peer.workspace_mut()
                     .apply_workspace_membership_command(own, command, key, now)
+                    .map_err(crate::join::JoinError::device)
             },
             now,
         )
