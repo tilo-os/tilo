@@ -158,6 +158,7 @@ type Shell {
     dock_items: Collection<DockItem>
     dock_scale: Float = 1.0
     docks: Collection<ExtraDock>
+    minimized: Collection<MinimizedWindow>
     editing: Text = ""
     /// The corner of the display in use the cards of what is live dock in: the person's choice,
     /// on every device they use.
@@ -291,6 +292,17 @@ primary action apply(s: Shell, layout: ChromePreset) (
 ) {
     if let other = s.docks.find(d -> d.edge == .bottom) {
         other.edge = s.dock_edge
+    }
+    // The desktop leads with the focused app. Its optional workspace and
+    // strip controls remain available in the same editor as every other part.
+    let desktop = layout == .macos or layout == .windows_desktop
+    if desktop or bar_is_traditional(s) {
+        if let workspace = s.bar_parts.find(p -> p.kind == .workspace) {
+            workspace.shown = not desktop
+        }
+        if let strip = s.bar_parts.find(p -> p.kind == .strip) {
+            strip.shown = not desktop
+        }
     }
     s.preset = layout
     s.based_on = layout

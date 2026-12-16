@@ -32,6 +32,58 @@ view dock(s: Shell) {
     }
 }
 
+/// Positive travel points into the screen. The handle stays on the outside edge
+/// while the tiles grow, so its own movement cannot feed back into the gesture.
+fn grip_position(edge: Edge, x: Float, y: Float) -> Float {
+    if edge == .left {
+        x
+    } else if edge == .right { 1.0 - x } else if edge == .top { y } else { 1.0 - y }
+}
+
+fn grip_size(origin: Float, edge: Edge, x: Float, y: Float) -> Float {
+    (origin + grip_position(edge, x, y)).max(0.8).min(2.0)
+}
+
+action resize_dock(s: Shell, element: Text, origin: Float, x: Float, y: Float) (
+    label: "Resize dock",
+) {
+    if element == "dock" {
+        s.dock_scale = grip_size(origin, s.dock_edge, x, y)
+        s.tuned = true
+    } else if let d = s.docks.find(d -> d.id() == element) {
+        d.scale = grip_size(origin, d.edge, x, y)
+    }
+}
+
+/// Only the release writes to the document. The drag preview belongs to this run.
+view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none) {
+    state origin: Float = 0.0
+    let element = if let d = extra { d.id() } else { "dock" }
+    let edge = extra?.edge ?? s.dock_edge
+    let side = edge == .left or edge == .right
+    let scale = extra?.scale ?? s.dock_scale
+    ui.Drawing(
+        [
+            ui.Shape.line(
+                x1: if side { 0.12 } else { 0.5 },
+                y1: if side { 0.5 } else { 0.12 },
+                x2: if side { 0.88 } else { 0.5 },
+                y2: if side { 0.5 } else { 0.88 },
+                stroke: .track,
+                weight: .regular,
+            ),
+        ],
+        meaning: .picture,
+        label: .some("Resize dock"),
+        width: .some(if side { 40.0 } else { 16.0 }),
+        height: .some(if side { 16.0 } else { 40.0 }),
+    ) {
+        on drag_start(x, y): set(origin, scale - grip_position(edge, x, y))
+        on drag(x, y): set(preview, grip_size(origin, edge, x, y))
+        on drag_end(x, y): resize_dock(s, element, origin, x, y).then(set(preview, 0.0))
+    }
+}
+
 /// The dock's items in a run the person rearranges by dragging one onto another place.
 /// Letting go runs `place_item`, the one action the gesture commits; a press on an item opens
 /// what it stands for. A floating dock is one compact group centred on its edge; a dock that
@@ -46,6 +98,7 @@ view dock(s: Shell) {
 /// drawn, and pressed, and not dragged. They stand the run's own gap apart, so a badge on a
 /// tile's corner never reaches the next.
 view dock_run(s: Shell) {
+    state preview: Float = 0.0
     let access = s.dock_edge == .left or s.dock_edge == .right
     let across = s.dock_fit == .full
     let running = if s.dock_running { unfiled_running(s) } else { [] }
@@ -70,12 +123,22 @@ view dock_run(s: Shell) {
                                 } else if item.key == "launcher" {
                                     device.show_surface(device.overlays, surface: "launcher")
                                 } else { open_item(s, item.key) }
-                                dock_tile(s, item)
+                                dock_tile(s, item, preview: preview)
                             }
                         }
                     }
                 }
-                dock_running_tiles(s, running, vertical: true, to_end: s.dock_edge == .right)
+                dock_grip(s, preview)
+                dock_running_tiles(
+                    s,
+                    running,
+                    preview: preview,
+                    vertical: true,
+                    to_end: s.dock_edge == .right,
+                )
+                if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
+                    minimized_windows(layout)
+                }
             }
         }
     } else if across {
@@ -103,12 +166,24 @@ view dock_run(s: Shell) {
                                     } else if item.key == "launcher" {
                                         device.show_surface(device.overlays, surface: "launcher")
                                     } else { open_item(s, item.key) }
-                                    dock_tile(s, item)
+                                    dock_tile(s, item, preview: preview)
                                 }
                             }
                         }
                     }
-                    dock_running_tiles(s, running, vertical: false, to_end: s.dock_edge != .top)
+                    if s.editing != "" {
+                        dock_grip(s, preview)
+                    }
+                    dock_running_tiles(
+                        s,
+                        running,
+                        preview: preview,
+                        vertical: false,
+                        to_end: s.dock_edge != .top,
+                    )
+                    if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
+                        minimized_windows(layout)
+                    }
                 }
             }
             row(gap: .tight, align: .center) {
@@ -137,15 +212,22 @@ view dock_run(s: Shell) {
                                 } else if item.key == "launcher" {
                                     device.show_surface(device.overlays, surface: "launcher")
                                 } else { open_item(s, item.key) }
-                                dock_tile(s, item)
+                                dock_tile(s, item, preview: preview)
                             }
                         }
                     }
                 }
-                if not running.is_empty() and not s.dock_items.is_empty() {
-                    ui.Icon(.grip_vertical, size: .small, secondary: true)
+                dock_grip(s, preview)
+                dock_running_tiles(
+                    s,
+                    running,
+                    preview: preview,
+                    vertical: false,
+                    to_end: s.dock_edge != .top,
+                )
+                if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
+                    minimized_windows(layout)
                 }
-                dock_running_tiles(s, running, vertical: false, to_end: s.dock_edge != .top)
             }
         }
     }
@@ -191,7 +273,13 @@ fn running_item(w: device.Window) -> DockItem {
 /// `ui.DragItem`, which names the document an item stands for: a running app the person never
 /// pinned has one only here, not in the shell's document. Pinning the app puts it in the run,
 /// where it is rearranged.
-view dock_running_tiles(s: Shell, running: List<DockItem>, vertical: Bool, to_end: Bool) {
+view dock_running_tiles(
+    s: Shell,
+    running: List<DockItem>,
+    vertical: Bool,
+    to_end: Bool,
+    preview: Float,
+) {
     if not running.is_empty() {
         // Along the run's own axis: a dock standing up an edge stacks them below the run it
         // holds, never beside it in a row the column has no room for. And on the run's floor,
@@ -199,13 +287,13 @@ view dock_running_tiles(s: Shell, running: List<DockItem>, vertical: Bool, to_en
         if vertical {
             stack(gap: .sibling, align: if to_end { .end } else { .start }) {
                 for item in running {
-                    dock_tile(s, item)
+                    dock_tile(s, item, preview: preview)
                 }
             }
         } else {
             row(gap: .sibling, align: if to_end { .end } else { .start }) {
                 for item in running {
-                    dock_tile(s, item)
+                    dock_tile(s, item, preview: preview)
                 }
             }
         }
@@ -227,6 +315,7 @@ action open_item(s: Shell, key: Text (label: "App")) {
             .filter(w -> w.app_key == key and not w.elsewhere)
             .sort_by(w -> w.recency)
             .first() {
+        s.minimized.remove_where(m -> m.place == w.key)
         session.focus(window: window(w))
     } else { session.open_app(app: key) }
 }
@@ -245,7 +334,7 @@ fn dock_item_name(item: DockItem) -> Text {
 /// Magnified, the tile under the pointer grows and the run gives it the room, as a dock's icons
 /// do: the growth is the toolkit's (`ui.Magnify`), where the pointer is known between frames, so
 /// a neighbouring item makes room in the same frame rather than a rebuild later.
-view dock_tile(s: Shell, item: DockItem, extra: Option<ExtraDock> = .none) {
+view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock> = .none) {
     let title = dock_item_name(item)
     let windows = device.windows.all.filter(w -> w.app_key == item.key and not w.elsewhere)
     let is_running = item.running or not windows.is_empty()
@@ -253,7 +342,7 @@ view dock_tile(s: Shell, item: DockItem, extra: Option<ExtraDock> = .none) {
     let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
     let edge = extra?.edge ?? s.dock_edge
     let access = edge == .left or edge == .right
-    let scale = extra?.scale ?? s.dock_scale
+    let scale = if preview > 0.0 { preview } else { extra?.scale ?? s.dock_scale }
     let element = if let d = extra { d.id() } else { "dock" }
     let zoom = extra?.zoom ?? if s.dock_zoom { s.dock_zoom_amount } else { 0.0 }
     ui.Magnify(
@@ -285,7 +374,7 @@ view dock_tile(s: Shell, item: DockItem, extra: Option<ExtraDock> = .none) {
                         ui.MenuSeparator()
                         for w in windows.sort_by(w -> w.recency) {
                             ui.MenuItem(w.title, checked: w.focused) {
-                                on choose: session.focus(window: window(w))
+                                on choose: restore_window(s, w.key)
                             }
                         }
                     }
@@ -333,6 +422,7 @@ view dock_tile(s: Shell, item: DockItem, extra: Option<ExtraDock> = .none) {
 }
 
 view extra_run(s: Shell, d: ExtraDock) {
+    state preview: Float = 0.0
     let side = d.edge == .left or d.edge == .right
     if s.editing != "" {
         editor_handle(s, d.id(), d.id(), d.edge.label())
@@ -356,11 +446,14 @@ view extra_run(s: Shell, d: ExtraDock) {
                         } else if item.key == "launcher" {
                             device.show_surface(device.overlays, surface: "launcher")
                         } else { open_item(s, item.key) }
-                        dock_tile(s, item, extra: d)
+                        dock_tile(s, item, preview, extra: d)
                     }
                 }
             }
         }
+    }
+    if s.editing != "" {
+        dock_grip(s, preview, d)
     }
 }
 

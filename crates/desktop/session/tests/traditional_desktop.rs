@@ -661,3 +661,44 @@ fn the_visual_editor_drags_the_dock_to_the_left_edge() {
             && widest_named(session, "Dock").is_some_and(|(x, _, w, h)| x < 40. && h > w)
     });
 }
+
+/// Drag the divider inward, then minimize the last window and recover it from
+/// the enlarged dock. The same place must return with its position and size.
+#[test]
+fn desktop_dock_resizes_and_recovers_the_last_window() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = crate::common::private_home();
+    let (mut session, notes) = session(root.path());
+    until(&mut session, "the bar", |s| on_screen(s, BELL).is_some());
+    show_style(&mut session, "Desktop");
+    session
+        .run_shell_action("apply", vec![json!("macos")])
+        .unwrap();
+    let key = place(&mut session, &notes[0], 100, 120, 480, 360);
+    until(&mut session, "the desktop", |s| {
+        on_screen(s, "Minimize").is_some() && on_screen(s, "Resize dock").is_some()
+    });
+    let before = frames(&session);
+    let (_, _, _, height) = widest_named(&session, "Dock").unwrap();
+    let (x, y, w, h) = on_screen(&session, "Resize dock").unwrap();
+    let grip = (x + w / 2., y + h / 2.);
+    drag(&mut session, grip, (grip.0, grip.1 - 20.));
+    crate::common::point_to(&mut session, (20., 180.));
+    until(&mut session, "the taller dock", |s| {
+        widest_named(s, "Dock").is_some_and(|(_, _, _, h)| h > height + 6.)
+    });
+    crate::common::press(&mut session, "Minimize");
+    let restore = wait_for(&mut session, "the minimized window", |s| {
+        let place = crate::common::places(s)
+            .into_iter()
+            .find(|p| p.key == key)?;
+        let label = format!("Restore {}", place.name);
+        (on_screen(s, "Minimize").is_none() && on_screen(s, &label).is_some()).then_some(label)
+    });
+    crate::common::press(&mut session, &restore);
+    until(&mut session, "the restored window", |s| {
+        on_screen(s, "Minimize").is_some() && on_screen(s, &restore).is_none()
+    });
+    assert_eq!(frames(&session), before);
+    assert!(crate::common::places(&session).iter().any(|p| p.key == key));
+}

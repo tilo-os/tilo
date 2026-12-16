@@ -670,6 +670,7 @@ d-tqbdxbtn = Rahmenlos
     .w-frameless = Rahmenlos
 
 d-pbhumuny = Desktop
+    .w-restore-window = Fenster wiederherstellen
 
 d-gb3g4lte = Dockuntergrund
     .w-dock = Dock
@@ -688,6 +689,7 @@ d-ojscef66 = Dock
     .w-dock = dock
 
 d-lwre5gd7 = Dock-Lauf
+    .w-resize-dock = Dockgröße ändern
     .w-edit-desktop = Schreibtisch bearbeiten
     .w-close = Schließen
     .w-pin-to-the-dock = Ans Dock anheften
@@ -1095,6 +1097,7 @@ d-6izhhsie = Desktop-Rahmen
 d-fabwkpdf = Rahmen klassisch
 
 d-efc4bnyi = Rahmenknöpfe
+    .w-minimize = Minimieren
     .w-this-window = Dieses Fenster
     .w-restore = Wiederherstellen
     .w-maximize = Maximieren
@@ -1106,6 +1109,7 @@ d-cijhlzxf = Fensterbefehle
     .w-close = Schließen
 
 d-yx7doxgr = Traditionelle Leiste
+    .w-window = Fenster
     .w-settings-for = Einstellungen für { $style_title }
     .w-edit-desktop = Schreibtisch bearbeiten
     .w-overview = Übersicht
@@ -3127,6 +3131,7 @@ d-xj4p5xav-place = Platz
 d-xj4p5xav-match_ref = Trefferverweis
 
 d-olkebmnk = Zusätzliche Leiste
+    .w-resize-dock = Dockgröße ändern
     .w-add-shortcut = Verknüpfung hinzufügen
     .w-new = { $title }, { $badge } neu
     .w-new-window = Neues Fenster
@@ -3180,6 +3185,11 @@ d-je7wp2nt = Schreibtischeditor
     .w-dock-edge = Dock-Kante
 
 d-nfewxw6e = Schreibtischmenüs
+    .w-back = Zurück
+    .w-forward = Vorwärts
+    .w-sidebar = Seitenleiste
+    .w-actions = Aktionen
+    .w-minimize = Minimieren
     .w-new-window = Neues Fenster
     .w-close-window = Fenster schließen
     .w-file = Datei
@@ -3196,3 +3206,27 @@ d-nfewxw6e = Schreibtischmenüs
     .w-maximize = Maximieren
 
 d-l2qxohlc = Fertig
+
+d-vg7efrul = Minimiert
+
+d-n7q36yza = Minimiertes Fenster
+    .doc = Minimieren ändert die Darstellung dieses Schreibtischs.
+    .noun = { $count ->
+        [one] minimiertes Fenster
+       *[other] minimierte Fenster
+    }
+
+d-2vrrvy27 = Platz
+d-dueiwjm6 = Ressource
+d-f5kde5fj = Dockgröße ändern
+d-f5kde5fj-element = Element
+d-f5kde5fj-origin = Ausgangspunkt
+d-f5kde5fj-x = X
+d-f5kde5fj-y = Y
+d-qfud36pp = Minimieren
+d-qfud36pp-key = Schlüssel
+d-nu6p2qma = Fenster wiederherstellen
+d-nu6p2qma-key = Schlüssel
+
+d-sxy4aykr = Minimierte Fenster
+    .w-restore = { $place_title } wiederherstellen

@@ -1,3 +1,60 @@
+/// Minimize changes the presentation of this desktop. The session keeps the live
+/// place, its geometry and history. A second view of the same resource is independent.
+type MinimizedWindow {
+    place: Text
+    resource: Text
+}
+
+fn is_minimized(p: LayoutPlace) -> Bool {
+    shown_style() == "so.tilo.shell:desktop"
+        and shell.minimized.any(m -> m.place == p.key and m.resource == p.resource)
+}
+
+fn minimized_here(a: Layout) -> List<LayoutPlace> {
+    if shell.minimized.is_empty() {
+        return []
+    }
+    let here = strips_here(a)
+    a.places.filter(p -> not p.leaving and is_minimized(p) and here.any(h -> h.key == p.strip))
+}
+
+action minimize_window(s: Shell, key: Text) (label: "Minimize") {
+    if let p = layout.places.find(p -> p.key == key) {
+        s.minimized.remove_where(
+            m -> m.place == key
+                or not layout.places.any(q -> q.key == m.place and q.resource == m.resource),
+        )
+        s.minimized.insert(MinimizedWindow(place: key, resource: p.resource))
+        let here = strips_here(layout)
+        if let next = layout.places.find(
+                q -> q.key != key
+                    and not q.leaving
+                    and not is_minimized(q)
+                    and here.any(h -> h.placed and h.key == q.strip),
+            ) {
+            session.activate(place: the_place(next.key))
+        }
+    }
+}
+
+action restore_window(s: Shell, key: Text) (label: "Restore window") {
+    s.minimized.remove_where(m -> m.place == key)
+    session.activate(place: the_place(key))
+}
+
+view minimized_windows(a: Layout) {
+    for p in minimized_here(a) {
+        ui.Button(
+            "Restore {place_title(p)}",
+            icon: .app_window,
+            icon_only: true,
+            role: .secondary,
+        ) {
+            on press: restore_window(shell, p.key)
+        }
+    }
+}
+
 /// The traditional desktop (`docs/designs/app-language/shell.md` §4, §8.2 step 5): the preset
 /// furthest from the strips and the canvas. Nothing is scrolled or zoomed; every window is a
 /// frame floating where the person dropped it over the shell, with its own bar; a top bar
@@ -39,14 +96,14 @@ view traditional_desktop(a: Layout, lists: Bool) {
         on drop(target: host.Resource, at: List<Int>): place_dropped(target, at)
         for s in placed {
             for p in places_of(a, s.key) {
-                if p.key != front {
+                if p.key != front and not is_minimized(p) {
                     desktop_frame(a, s, p, false, lists)
                 }
             }
         }
         for s in placed {
             for p in places_of(a, s.key) {
-                if p.key == front {
+                if p.key == front and not is_minimized(p) {
                     desktop_frame(a, s, p, true, lists)
                 }
             }
@@ -60,7 +117,7 @@ view traditional_desktop(a: Layout, lists: Bool) {
 view front_window(a: Layout, lists: Bool) {
     if let s = focused_strip(a) {
         if let p = active_place(a, s) {
-            frame_classic(a, p, true, lists, fill)
+            frame_classic(a, p, true, lists, false, fill)
         }
     }
 }
@@ -84,7 +141,7 @@ view desktop_frame(a: Layout, s: LayoutStrip, p: LayoutPlace, focused: Bool, lis
         if s.leaving {
             leaving_place(s, p)
         } else {
-            frame_classic(a, p, focused, lists)
+            frame_classic(a, p, focused, lists, true)
         }
     }
 }
@@ -100,7 +157,7 @@ view desktop_frame(a: Layout, s: LayoutStrip, p: LayoutPlace, focused: Bool, lis
 /// `Window actions` where the shell's bar lists none, else the shell's bar
 /// (`bar_lists_actions`). `lists`: the shell's bar already lists them, so the frame's menu gives
 /// way, and every action stands once.
-view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool) {
+view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool, floating: Bool) {
     ui.WindowFrame(
         name: place_title(p),
         glyph: window_glyph(.some(p)),
@@ -115,7 +172,7 @@ view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool) {
         on press: session.activate(place: the_place(p.key))
         on menu(at): bar_menu(.some(p), at)
         controls: {
-            frame_buttons(a, p, focused and lists)
+            frame_buttons(a, p, focused and lists, floating)
         }
         body: {
             place_view(p, fill)
@@ -147,12 +204,17 @@ fn place_own_title(p: LayoutPlace) -> Text {
 /// shortcut and an agent change it the same way. Where the shell's bar already names the window in
 /// front's resource (`lists`), the frame's menu keeps the shell's controls alone, so every action
 /// stands once.
-view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool) {
+view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
     let strip = a.strips.find(s -> s.key == p.strip)
     row(gap: .tight, align: .center) {
         if shell.window_buttons == .macos {
             ui.Button("Close", icon: .x, icon_only: true, role: .bar) {
                 on press: session.close(place: the_place(p.key))
+            }
+            if floating {
+                ui.Button("Minimize", icon: .minus, icon_only: true, role: .bar) {
+                    on press: minimize_window(shell, p.key)
+                }
             }
             if let s = strip {
                 if s.maximized {
@@ -174,6 +236,11 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool) {
             role: .bar,
             target: menu_resource(p, lists),
         ) {
+            if floating {
+                ui.MenuItem("Minimize", icon: .minus) {
+                    on choose: minimize_window(shell, p.key)
+                }
+            }
             if let s = strip {
                 if s.maximized {
                     ui.MenuItem("Restore", icon: .minimize_2) {
@@ -259,7 +326,11 @@ enum BarRoom {
 /// The strip in front: the one whose window has the keyboard on this device, else the first
 /// that has a place on the desktop.
 fn focused_strip(a: Layout) -> Option<LayoutStrip> {
-    let here = strips_here(a)
+    let here = if shell.minimized.is_empty() {
+        strips_here(a)
+    } else {
+        strips_here(a).filter(h -> places_of(a, h.key).any(p -> not is_minimized(p)))
+    }
     if let named = here.find(s -> s.key == a.front and not s.leaving) {
         named
     } else {
@@ -269,7 +340,7 @@ fn focused_strip(a: Layout) -> Option<LayoutStrip> {
 
 /// The place in front of `s`: its active place, else the first one it holds.
 fn active_place(a: Layout, s: LayoutStrip) -> Option<LayoutPlace> {
-    let held = places_of(a, s.key)
+    let held = places_of(a, s.key).filter(p -> not is_minimized(p))
     if let chosen = held.find(p -> p.key == s.active) { chosen } else { held.first() }
 }
 
@@ -337,6 +408,11 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
         ui.MenuItem("New window", icon: .plus) {
             on choose: session.open_app(app: p.shows)
         }
+        if let w = window, bar = w.bar {
+            for a in bar.leading {
+                bar_item(w, a)
+            }
+        }
         ui.MenuItem("Close window", icon: .x) {
             on choose: session.close(place: the_place(p.key))
         }
@@ -359,6 +435,14 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
                 .small
             } else if shell.bar_size == .large { .large } else { .regular },
         ) {
+            if let w = window, bar = w.bar {
+                for a in bar.actions.filter(a -> a.items.is_empty()) {
+                    bar_item(w, a)
+                }
+                if bar.actions.any(a -> a.items.is_empty()) {
+                    ui.MenuSeparator()
+                }
+            }
             ui.MenuItem("Undo layout change", icon: .undo_2) {
                 on choose: session.undo()
             }
@@ -380,6 +464,30 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
             } else if shell.bar_size == .large { .large } else { .regular },
         ) {
             if let w = window {
+                if let bar = w.bar {
+                    if bar.back {
+                        ui.MenuItem("Back", icon: .arrow_left) {
+                            on choose: session.bar_back(tab: w.key)
+                        }
+                    }
+                    if bar.forward {
+                        ui.MenuItem("Forward", icon: .arrow_right) {
+                            on choose: session.bar_forward(tab: w.key)
+                        }
+                    }
+                    if bar.sidebar {
+                        ui.MenuItem("Sidebar", icon: .panel_left, checked: bar.sidebar_on) {
+                            on choose: session.bar_sidebar(tab: w.key)
+                        }
+                    }
+                    if let v = bar.views {
+                        for c in v.choices {
+                            ui.MenuItem(c.label, checked: c.id == v.chosen, group: v.name) {
+                                on choose: session.bar_action(tab: w.key, id: c.id)
+                            }
+                        }
+                    }
+                }
                 ui.MenuItem("History of this window", icon: .history) {
                     on choose: show_window_history(w)
                 }
@@ -395,6 +503,31 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
             }
         }
     }
+    if let w = window, bar = w.bar {
+        if bar.actions.any(a -> not a.items.is_empty())
+            or room != .roomy and not bar.actions.is_empty() {
+            ui.MenuButton("Actions", role: .bar, size: .small) {
+                if room != .roomy {
+                    for a in bar.actions.filter(a -> a.items.is_empty()) {
+                        bar_item(w, a)
+                    }
+                }
+                for group in bar.actions.filter(g -> not g.items.is_empty()) {
+                    for command in group.items {
+                        ui.MenuItem(
+                            command.name,
+                            icon: command.icon,
+                            checked: command.on,
+                            disabled: not command.enabled,
+                            group: group.name,
+                        ) {
+                            on choose: session.bar_action(tab: w.key, id: command.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
     ui.MenuButton(
         "Window",
         role: .bar,
@@ -402,6 +535,11 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
             .small
         } else if shell.bar_size == .large { .large } else { .regular },
     ) {
+        if shown_style() == "so.tilo.shell:desktop" {
+            ui.MenuItem("Minimize", icon: .minus) {
+                on choose: minimize_window(shell, p.key)
+            }
+        }
         ui.MenuItem(if s.maximized { "Restore" } else { "Maximize" }, icon: .maximize_2) {
             on choose: session.maximize_strip(strip: the_strip(s.key), on: not s.maximized)
         }
@@ -417,7 +555,7 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
             for each in places_of(a, held.key) {
                 if not each.leaving {
                     ui.MenuItem(place_title(each), checked: each.key == p.key) {
-                        on choose: session.activate(place: the_place(each.key))
+                        on choose: restore_window(shell, each.key)
                     }
                 }
             }
@@ -453,6 +591,14 @@ view traditional_bar() {
                         action_bar(a, room)
                     } else if let held = focused_strip(a), p = active_place(a, held) {
                         desktop_menus(a, held, p, room)
+                    } else if not minimized_here(a).is_empty() {
+                        ui.MenuButton("Window", role: .bar, size: .small) {
+                            for p in minimized_here(a) {
+                                ui.MenuItem(place_title(p)) {
+                                    on choose: restore_window(shell, p.key)
+                                }
+                            }
+                        }
                     }
                 } else if part.kind == .spacer {
                     if s.bar_parts.find(i -> i.kind == .spacer and i.shown) == .some(part) {
@@ -472,7 +618,7 @@ view traditional_bar() {
                     person_menu()
                 } else if part.kind == .clock {
                     clock_or_news(space.compact, bar_is_narrow(space.width))
-                } else if room == .roomy and part.kind != .workspace and part.kind != .strip {
+                } else if room == .roomy {
                     bar_part(part, false, false, true, false)
                 }
             }

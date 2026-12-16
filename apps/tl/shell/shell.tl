@@ -498,7 +498,20 @@ view desktop(a: Layout) {
     let lists = shell_lists(true, space.width_class == .expanded or space.width_class == .wide)
     if not space.compact {
         style_shell(a, true) {
-            traditional_desktop(a, lists, fill)
+            layers(fill) {
+                traditional_desktop(a, lists, fill)
+                if not dock_shows(shell) and not minimized_here(a).is_empty() {
+                    row(at: .bottom, distribute: .center, padding: .related) {
+                        ui.MenuButton("Restore window", icon: .app_window) {
+                            for p in minimized_here(a) {
+                                ui.MenuItem(place_title(p)) {
+                                    on choose: restore_window(shell, p.key)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     } else {
         style_shell(a, true) {
@@ -613,7 +626,22 @@ view top_bar(traditional: Bool) {
     // picked: its traditional bar lists the focused window's commands, which are the commands of
     // the window the person is working in, on the display they are working on.
     if shell.editing != "" {
-        editor_handle(shell, "bar", viewing.id(), "Top bar")
+        row(fill, align: .center, gap: .related) {
+            editor_handle(shell, "bar", viewing.id(), "Top bar")
+            scroll(axis: .horizontal, height: 40dp, fill) {
+                ui.DragRun(axis: .horizontal, gap: .tight, align: .center) {
+                    on drop(moved: BarPart, at: Int): place_part(shell, moved, at)
+                    for part in shell.bar_parts {
+                        ui.DragItem(part, title: part_name(part.kind)) {
+                            on activate: edit_desktop(shell, "bar")
+                            ui.Chip(part_name(part.kind), selected: part.shown) {
+                                on press: show_part(shell, part, not part.shown)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     } else if (traditional or bar_is_traditional(shell)) and on_primary() {
         traditional_bar()
     } else {
