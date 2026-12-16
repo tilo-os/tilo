@@ -96,6 +96,9 @@ pub struct WindowFrameProps {
     /// control it was asked for from, taking nothing meanwhile. The shell keeps a closed window in
     /// its layout reading for its departure and draws it here.
     pub leaving: bool,
+    /// The departing frame reached the end of its motion. Drop its temporary view.
+    #[component(event(press))]
+    pub departed: Event,
     /// The control the person pressed for it, in the shell's pixels as `x, y`: the dock icon or the
     /// search row a window comes out of and goes back into. Empty for a window a shortcut or an
     /// agent asked for, which lands and grows where it stands.
@@ -154,6 +157,7 @@ impl Default for WindowFrameProps {
             carries: None,
             keep: None,
             leaving: false,
+            departed: Event::None,
             control: Vec::new(),
             enabled: true,
             description: None,
@@ -232,6 +236,8 @@ pub struct WindowFrame {
     keep: Option<String>,
     /// Whether the window has just closed: its frame goes back into its control and takes nothing.
     leaving: bool,
+    departed: tilo_ui_base::widget::Press,
+    departure_sent: bool,
     /// What a press on the bar does.
     press: tilo_ui_base::widget::Press,
     /// Whether the bar takes a press now, and why it cannot when it does not.
@@ -419,6 +425,7 @@ impl Described for WindowFrame {
             carries,
             keep,
             leaving,
+            departed,
             control,
             enabled,
             description,
@@ -505,6 +512,8 @@ impl Described for WindowFrame {
             lift: None,
             keep,
             leaving,
+            departed: tilo_ui_base::widget::Press::of(departed),
+            departure_sent: false,
             press: tilo_ui_base::widget::Press::of(press),
             menu,
             enabled,
@@ -552,7 +561,11 @@ impl Described for WindowFrame {
         self.lists_actions = props.lists_actions;
         self.carries = props.carries;
         self.keep = props.keep;
+        if self.leaving != props.leaving {
+            self.departure_sent = false;
+        }
         self.leaving = props.leaving;
+        self.departed = tilo_ui_base::widget::Press::of(props.departed);
         self.placed.set_control(control_of(&props.control));
         self.enabled = props.enabled;
         self.description = props.description;
@@ -796,10 +809,10 @@ impl WindowFrame {
         if self.shape == BarShape::Tabs || (glyph.is_none() && name.is_none()) {
             return empty();
         }
-        // The content's header row holds the bar: its slot is the app's glyph alone, one
-        // control wide, and the row's own title says what the window shows.
+        // A merged header owns the entire row. Even a glyph in the hidden slot
+        // would give the frame a second intrinsic row above the app.
         if self.shape == BarShape::Merged {
-            return glyph.map_or_else(empty, |glyph| glyph);
+            return empty();
         }
         #[allow(
             clippy::cast_possible_truncation,
@@ -1398,6 +1411,13 @@ impl Decorator for WindowFrame {
             tilo_ui_base::motion::input_source(),
             now,
         );
+        if self.leaving && !self.placed.is_visible(now) {
+            if !self.departure_sent {
+                self.departure_sent = true;
+                self.departed.run();
+            }
+            return;
+        }
         let pose = self.placed.pose(rect, now);
         let bounds = rect.union(pose.drawn_rect(rect));
         pose.paint(scene, transform, bounds, |scene, transform| {
@@ -2585,6 +2605,9 @@ mod tests {
                 name: Some("A note".to_owned()),
                 leaving: true,
                 control: vec![30, 700],
+                departed: Event::View(tilo_ui_base::component::Intent::new(
+                    &queue, "w", "departed",
+                )),
                 press: Event::View(tilo_ui_base::component::Intent::new(&queue, "w", "press")),
                 body: Some(Box::new(Spacer::new())),
                 ..WindowFrameProps::default()
@@ -2650,6 +2673,16 @@ mod tests {
             going.width() < rect.width()
                 && (going.center() - control).hypot() < (rect.center() - control).hypot(),
             "it travels back toward the control it came out of: {going:?}"
+        );
+        let _end = tilo_ui_base::motion::pin_frame_at(
+            mid + tilo_process_services::time::Duration::from_secs(2),
+        );
+        let _ = drawn(&theme, &mut frame);
+        let _ = drawn(&theme, &mut frame);
+        assert_eq!(
+            queue.take().len(),
+            1,
+            "the host removes the departed view once"
         );
     }
 

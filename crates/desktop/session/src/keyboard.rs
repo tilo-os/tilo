@@ -166,10 +166,40 @@ pub enum Run {
     Running { display: String, size: (u32, u32) },
 }
 
+/// The Edit menu accepts a closed set of commands. It cannot type arbitrary text or keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditCommand {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl EditCommand {
+    fn chord(self) -> &'static str {
+        match self {
+            Self::Undo => "z",
+            Self::Redo => "Z",
+            Self::Cut => "x",
+            Self::Copy => "c",
+            Self::Paste => "v",
+            Self::SelectAll => "a",
+        }
+    }
+}
+
 /// What the keyboard's resource asks of the session: the person's own word on whether it shows,
 /// and text typed into the field in front.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ask {
+    /// A standard Edit menu command, valid only for the selection that requested it.
+    EditSelection {
+        tab: u64,
+        field: u64,
+        command: EditCommand,
+    },
     /// Show the keyboard, or put it away, until the field it was asked over is left.
     SetVisible(bool),
     /// Type `text` into the field the person types into, as a key of the keyboard commits it.
@@ -206,6 +236,7 @@ struct Asked {
 #[derive(Clone, Default)]
 pub struct Keyboard {
     shown: Rc<RefCell<Shown>>,
+    edit_field: Rc<Cell<(u64, bool)>>,
     /// What the resource asked for, waiting for the loop that has the compositor.
     asks: Rc<RefCell<Vec<Ask>>>,
     asked: Rc<Cell<Option<Asked>>>,
@@ -214,6 +245,31 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
+    pub(crate) fn edit_selection(&self, tab: u64, command: &str) -> Result<(), ApiError> {
+        let command = match command {
+            "undo" => EditCommand::Undo,
+            "redo" => EditCommand::Redo,
+            "cut" => EditCommand::Cut,
+            "copy" => EditCommand::Copy,
+            "paste" => EditCommand::Paste,
+            "select-all" => EditCommand::SelectAll,
+            _ => return Err(ApiError::InvalidArguments("Unknown editing command".into())),
+        };
+        let (field, secret) = self.edit_field.get();
+        if secret && matches!(command, EditCommand::Cut | EditCommand::Copy) {
+            return Err(ApiError::Unavailable {
+                code: "permission_denied".into(),
+                reason: "A private field cannot be copied".into(),
+            });
+        }
+        self.ask(Ask::EditSelection {
+            tab,
+            field,
+            command,
+        });
+        Ok(())
+    }
+
     /// Say what the keyboard does now, when it is not what it did. Whether it changed.
     pub fn show(&self, shown: Shown) -> bool {
         if *self.shown.borrow() == shown {
@@ -559,6 +615,8 @@ impl crate::Session {
     /// the compositor sees of their typing.
     pub(crate) fn follow_keyboard(&mut self) {
         let keyboard = self.shared.keyboard.clone();
+        let field = self.compositor.focused_field();
+        keyboard.edit_field.set((field.field, field.secret));
         self.serve_keyboard_asks();
         let entry = self.compositor.text_entry();
         self.shared.shortcut_guide.set_touch(entry.touch_available);
@@ -596,7 +654,6 @@ impl crate::Session {
             keyboard.show(Shown::default());
             return;
         };
-        let field = self.compositor.focused_field();
         let (actions, enter) = self.field_offerings(field.secret, entry.wants_typing);
         let (settings, personal) = self.keyboard_words();
         let shown = Shown {
@@ -769,6 +826,26 @@ impl crate::Session {
         let wanted_typing = self.compositor.text_entry().wants_typing;
         for ask in keyboard.take_asks() {
             match ask {
+                Ask::EditSelection {
+                    tab,
+                    field,
+                    command,
+                } => {
+                    // A focus change between menu selection and delivery cancels the edit.
+                    if !self.compositor.locked()
+                        && !self.shared.sheet_up.get()
+                        && self
+                            .shared
+                            .desktop
+                            .with_policy(|policy| policy.focused_tab())
+                            == Some(tab)
+                        && keyboard.edit_field.get().0 == field
+                        && !(keyboard.edit_field.get().1
+                            && matches!(command, EditCommand::Copy | EditCommand::Cut))
+                    {
+                        self.press_key(command.chord(), true, false);
+                    }
+                }
                 Ask::SetVisible(visible) => keyboard.say(visible, wanted_typing),
                 Ask::TypeText(text) => {
                     if self.compositor.insert_active_text(&text).is_none() {
@@ -1019,6 +1096,33 @@ mod tests {
             Value::Object(map) => map,
             other => panic!("{other} is not an object"),
         }
+    }
+
+    #[test]
+    fn editing_targets_the_current_field_and_rejects_private_copies() {
+        let keyboard = Keyboard::default();
+        keyboard.edit_field.set((42, true));
+        for command in ["cut", "copy", "Return"] {
+            assert!(keyboard.edit_selection(7, command).is_err());
+        }
+        keyboard.edit_selection(7, "paste").unwrap();
+        keyboard.edit_field.set((43, false));
+        keyboard.edit_selection(7, "copy").unwrap();
+        assert_eq!(
+            keyboard.take_asks(),
+            [
+                Ask::EditSelection {
+                    tab: 7,
+                    field: 42,
+                    command: EditCommand::Paste
+                },
+                Ask::EditSelection {
+                    tab: 7,
+                    field: 43,
+                    command: EditCommand::Copy
+                },
+            ]
+        );
     }
 
     tilo_test_env::scenario! {

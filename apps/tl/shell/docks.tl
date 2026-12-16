@@ -143,20 +143,20 @@ view dock_run(s: Shell) {
         }
     } else if across {
         row(fill, gap: .sibling, align: .center) {
-            scroll(
-                axis: .horizontal,
-                fill,
-                height: if space.compact {
-                    1dp * (16.0 + 48.0 * s.dock_scale.max(1.0))
-                } else if s.dock_size == .large {
-                    1dp * (16.0 + 40.0 * s.dock_scale)
-                } else { 1dp * (16.0 + 32.0 * s.dock_scale) },
-            ) {
-                row(gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
-                    ui.DragRun(
-                        axis: .horizontal,
-                        align: if s.dock_edge == .top { .start } else { .end },
-                    ) {
+            if not space.compact {
+                stack(min: 6dp) {
+                }
+            }
+            let extent = if space.compact {
+                1dp * (16.0 + 48.0 * s.dock_scale.max(1.0))
+            } else if s.dock_size == .large {
+                1dp * (16.0 + 40.0 * s.dock_scale)
+            } else {
+                1dp * (16.0 + 32.0 * s.dock_scale).max(48.0 * s.dock_scale + 2.0)
+            }
+            scroll(axis: .horizontal, fill, height: extent) {
+                row(gap: .sibling, align: .center, height: extent) {
+                    ui.DragRun(axis: .horizontal, align: .center) {
                         on drop(moved: DockItem, at: Int): place_item(s, moved, at)
                         for item in s.dock_items {
                             if item.pinned or s.dock_running {
@@ -187,8 +187,10 @@ view dock_run(s: Shell) {
                 }
             }
             row(gap: .tight, align: .center) {
-                ui.Button("Style settings", icon: .settings, icon_only: true, role: .plain) {
-                    on press: open_style_settings(s)
+                if not space.compact {
+                    ui.Button("Edit desktop", icon: .settings, icon_only: true, role: .plain) {
+                        on press: edit_desktop(s, "dock")
+                    }
                 }
                 clock_or_news(space.compact, bar_is_narrow(space.width))
                 bell()
@@ -342,12 +344,13 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
     let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
     let edge = extra?.edge ?? s.dock_edge
     let access = edge == .left or edge == .right
+    let look = extra?.look ?? s.dock_look
     let scale = if preview > 0.0 { preview } else { extra?.scale ?? s.dock_scale }
     let element = if let d = extra { d.id() } else { "dock" }
     let zoom = extra?.zoom ?? if s.dock_zoom { s.dock_zoom_amount } else { 0.0 }
     ui.Magnify(
         scale: scale,
-        tile: if extra != .none or s.dock_fit == .floating { item.key },
+        tile: if look == .tiles { item.key },
         zoom: zoom,
         axis: if access { .vertical } else { .horizontal },
     ) {
@@ -399,11 +402,11 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
                 role: if focused { .primary } else { .plain },
                 toggled: focused,
                 description: title,
-                size: if s.dock_size == .small {
+                size: if look == .compact or s.dock_size == .small {
                     .small
                 } else if s.dock_size == .large { .large } else { .regular },
                 count: item.badge,
-                dot: item.attention or is_running and zoom == 0.0,
+                dot: item.attention,
                 alert: item.attention,
             ) {
                 on press: if s.editing != "" {
@@ -412,7 +415,7 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
                     device.show_surface(device.overlays, surface: "launcher")
                 } else { open_item(s, item.key) }
             }
-            if zoom > 0.0 and is_running {
+            if is_running {
                 row(at: .bottom, distribute: .center) {
                     ui.Badge(dot: true, tone: if focused { .info } else { .neutral })
                 }

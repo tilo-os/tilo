@@ -1092,11 +1092,15 @@ d-4hp326dv = Traditioneller Desktop
 
 d-uekksuqv = Vorderes Fenster
 
-d-6izhhsie = Desktop-Rahmen
-
 d-fabwkpdf = Rahmen klassisch
 
 d-efc4bnyi = Rahmenknöpfe
+    .w-select-all = Alles auswählen
+    .w-paste = Einfügen
+    .w-copy = Kopieren
+    .w-cut = Ausschneiden
+    .w-redo = Wiederholen
+    .w-undo = Rückgängig
     .w-minimize = Minimieren
     .w-this-window = Dieses Fenster
     .w-restore = Wiederherstellen
@@ -3177,6 +3181,8 @@ d-p5kvyqun = Dock bearbeiten
     .w-add-shortcut = Verknüpfung hinzufügen
 
 d-je7wp2nt = Schreibtischeditor
+    .w-dock-style = Dock-Stil
+    .w-desktop = Desktop
     .w-edit-desktop = Schreibtisch bearbeiten
     .w-add-dock = Dock hinzufügen
     .w-done = Fertig
@@ -3185,6 +3191,12 @@ d-je7wp2nt = Schreibtischeditor
     .w-dock-edge = Dock-Kante
 
 d-nfewxw6e = Schreibtischmenüs
+    .w-select-all = Alles auswählen
+    .w-paste = Einfügen
+    .w-copy = Kopieren
+    .w-cut = Ausschneiden
+    .w-redo = Wiederholen
+    .w-undo = Rückgängig
     .w-back = Zurück
     .w-forward = Vorwärts
     .w-sidebar = Seitenleiste
@@ -3230,3 +3242,34 @@ d-nu6p2qma-key = Schlüssel
 
 d-sxy4aykr = Minimierte Fenster
     .w-restore = { $place_title } wiederherstellen
+
+d-cb3l7ryz = Dock-Darstellung
+
+d-cejnvssb-filter-dock_look = Dock-Darstellung
+
+d-vbrjgqtt = Darstellung
+
+d-as2tb7gd-filter-look = Darstellung
+
+d-4iszfdho = Dock-Darstellung
+
+d-tmdhbtra = Kacheln
+
+d-3fei5677 = Schlicht
+
+d-bblcit7x = Kompakt
+
+d-ylpa7zq4 = Dock-Stil
+
+d-ylpa7zq4-element = Element
+
+d-ylpa7zq4-look = Darstellung
+
+d-xnvwwwfz = Fenster bearbeiten
+    .w-show-the-dock = Dock anzeigen
+    .w-show-the-top-bar = Obere Leiste anzeigen
+    .w-window-buttons = Fensterknöpfe
+    .w-desktop-style = Desktop-Stil
+
+d-t6ijtyf3 = Fenstervorschau
+    .w-desktop = Desktop

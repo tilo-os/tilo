@@ -85,6 +85,15 @@ enum WindowButtons {
     frameless
 }
 
+enum DockLook {
+    /// Tiles
+    tiles
+    /// Plain
+    plain
+    /// Compact
+    compact
+}
+
 /// One part a person can put on the top bar, in their order. The case's icon is the glyph the
 /// settings and the drag ghost show for it.
 enum BarPartKind {
@@ -157,6 +166,7 @@ type Shell {
     dock_size: Size = .regular
     dock_items: Collection<DockItem>
     dock_scale: Float = 1.0
+    dock_look: DockLook = .tiles
     docks: Collection<ExtraDock>
     minimized: Collection<MinimizedWindow>
     editing: Text = ""
@@ -307,7 +317,8 @@ primary action apply(s: Shell, layout: ChromePreset) (
     s.preset = layout
     s.based_on = layout
     s.tuned = false
-    s.dock_scale = if layout == .macos { 1.4 } else { 1.0 }
+    s.dock_scale = if layout == .macos { 1.45 } else if layout == .windows { 1.15 } else { 1.0 }
+    s.dock_look = if layout == .tilo { .plain } else { .tiles }
     if layout != .macos and layout != .windows_desktop {
         s.bar_parts.remove_where(p -> p.kind == BarPartKind.app_menu)
     }
@@ -344,7 +355,7 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = true
-        s.dock_zoom_amount = 0.45
+        s.dock_zoom_amount = 0.65
         s.window_buttons = .macos
     } else if layout == .windows {
         s.bar_shown = false

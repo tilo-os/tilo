@@ -293,12 +293,31 @@ impl Widget for Magnify {
             let hue = colors.presence.hue(PresenceHue::of_identity(identity));
             let face = self.rect.inset(-1.0);
             let body = face.to_rounded_rect(face.width().min(face.height()) * 0.26);
-            let fill = if theme.colors_are_forced() {
-                ground
+            if theme.colors_are_forced() {
+                scene.fill(vello::peniko::Fill::NonZero, transform, ground, None, &body);
             } else {
-                mix8(ground, hue, 0.26)
-            };
-            scene.fill(vello::peniko::Fill::NonZero, transform, fill, None, &body);
+                // Keep the glyph legible in either theme. The tile picks up a
+                // little light at its top and a denser colour at its foot.
+                let top = mix8(ground, hue, 0.22);
+                let bottom = mix8(ground, hue, 0.46);
+                let gradient =
+                    vello::peniko::Gradient::new_linear((face.x0, face.y0), (face.x0, face.y1))
+                        .with_stops([top, bottom].as_slice());
+                scene.fill(
+                    vello::peniko::Fill::NonZero,
+                    transform,
+                    &gradient,
+                    None,
+                    &body,
+                );
+                scene.stroke(
+                    &vello::kurbo::Stroke::new(1.0),
+                    transform,
+                    colors.overlay_border_subtle,
+                    None,
+                    &body,
+                );
+            }
         }
         self.child.draw_child(scene, transform, text, theme, &env);
     }

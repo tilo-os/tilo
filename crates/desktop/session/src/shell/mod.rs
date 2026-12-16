@@ -2188,6 +2188,7 @@ pub(crate) fn hand_focus_to_shell(
 /// overview, the notifications, the quick settings, About and the workspaces. What only the session
 /// answers (a person's card, the roster) is asked of it through `asks`.
 pub(crate) fn chrome_surface(
+    keyboard: crate::keyboard::Keyboard,
     desktop: tilo_session_core::desktop::state::DesktopHandle,
     surfaces: crate::device_lists::Surfaces,
     shortcuts: crate::shell::mount::Shortcuts,
@@ -2195,6 +2196,7 @@ pub(crate) fn chrome_surface(
     own: Option<tilo_desktop_model::WorkspaceId>,
 ) -> tilo_session_core::surfaces::Shared {
     Rc::new(RefCell::new(ShellChrome {
+        keyboard,
         desktop,
         surfaces,
         shortcuts,
@@ -2216,6 +2218,7 @@ pub(crate) fn lists_surface(
 
 /// The chrome's surface on the shell ([`chrome_surface`]).
 struct ShellChrome {
+    keyboard: crate::keyboard::Keyboard,
     desktop: tilo_session_core::desktop::state::DesktopHandle,
     surfaces: crate::device_lists::Surfaces,
     /// The desktop's one shortcut table, which the chrome's resource names beside its verbs.
@@ -2438,10 +2441,19 @@ impl ShellChrome {
             // was pressed, and the session opens the menu it draws for that window on its next
             // pass. Asking for it is the verb's whole work, so the verb is answered as done.
             Carried::Shell => {
-                let ChromeEffect::WindowMenu { tab, anchor } = &verb else {
+                if let ChromeEffect::EditSelection { tab, command } = &verb {
+                    let focused = self.desktop.focused_tab();
+                    let Some(tab) = focused.filter(|id| id.to_string() == *tab) else {
+                        return Err(tilo_actions::ApiError::Failed(
+                            "The window is no longer focused".into(),
+                        ));
+                    };
+                    self.keyboard.edit_selection(tab, command)?;
+                } else if let ChromeEffect::WindowMenu { tab, anchor } = &verb {
+                    self.ask_window_menu(tab.as_deref(), anchor.as_deref())?;
+                } else {
                     return Ok(None);
-                };
-                self.ask_window_menu(tab.as_deref(), anchor.as_deref())?;
+                }
                 None
             }
         };
@@ -3567,6 +3579,7 @@ mod tests {
         let offered = |shown| {
             let desktop = crate::platform::surfaces::desktop(shown, 7);
             let chrome = super::chrome_surface(
+                crate::keyboard::Keyboard::default(),
                 desktop.with_policy(|policy| policy.handle().clone()),
                 shell_surfaces(),
                 std::rc::Rc::new(std::cell::RefCell::new(

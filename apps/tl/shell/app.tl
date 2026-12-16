@@ -82,13 +82,17 @@ view shell_view(a: Layout) screen "Desktop shell" {
         // is reached by Settings, which shows the same panel. A phone's shell is narrower than
         // the settings are wide, so there they take the screen rather than a panel over it.
         if shell.editing != "" {
-            // The active style may take drops anywhere on its canvas. While editing,
-            // mount only the chrome over the wallpaper so the edge targets own drops.
+            // Preview the real places, without the desktop's resize or drop handlers.
+            // Only the editor's handles and edge targets may rearrange the chrome.
             if space.compact {
                 ui.Backdrop()
             } else {
-                shell_around(a, false) {
-                    stack(fill) {
+                shell_around(a, shown_style() == "so.tilo.shell:desktop") {
+                    if shown_style() == "so.tilo.shell:desktop" {
+                        editor_windows(a, fill)
+                    } else {
+                        stack(fill) {
+                        }
                     }
                 }
             }

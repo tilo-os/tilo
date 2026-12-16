@@ -626,6 +626,7 @@ fn the_visual_editor_drags_the_dock_to_the_left_edge() {
     until(&mut session, "the bar", |session| {
         on_screen(session, BELL).is_some()
     });
+    show_style(&mut session, "Desktop");
     place(&mut session, &notes[0], 100, 120, 480, 360);
     session
         .run_shell_action("apply", vec![json!("macos")])
@@ -640,6 +641,7 @@ fn the_visual_editor_drags_the_dock_to_the_left_edge() {
         .unwrap();
     until(&mut session, "the dock inspector", |session| {
         on_screen(session, "Done").is_some()
+            && desktop_frame(session, &notes[0]).is_some_and(|(_, _, w, _)| w > 300.)
     });
     let (x, y, _, h) = widest_named(&session, "Dock").expect("dock");
     let (left, top, w, height) = session
@@ -666,27 +668,39 @@ fn the_visual_editor_drags_the_dock_to_the_left_edge() {
 /// the enlarged dock. The same place must return with its position and size.
 #[test]
 fn desktop_dock_resizes_and_recovers_the_last_window() {
+    recover_last_window("macos");
+}
+
+#[test]
+fn desktop_dock_windows_recovers_the_last_window() {
+    recover_last_window("windows");
+}
+
+fn recover_last_window(preset: &str) {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let (mut session, notes) = session(root.path());
     until(&mut session, "the bar", |s| on_screen(s, BELL).is_some());
     show_style(&mut session, "Desktop");
     session
-        .run_shell_action("apply", vec![json!("macos")])
+        .run_shell_action("apply", vec![json!(preset)])
         .unwrap();
     let key = place(&mut session, &notes[0], 100, 120, 480, 360);
     until(&mut session, "the desktop", |s| {
-        on_screen(s, "Minimize").is_some() && on_screen(s, "Resize dock").is_some()
+        on_screen(s, "Minimize").is_some()
+            && (preset == "windows" || on_screen(s, "Resize dock").is_some())
     });
     let before = frames(&session);
-    let (_, _, _, height) = widest_named(&session, "Dock").unwrap();
-    let (x, y, w, h) = on_screen(&session, "Resize dock").unwrap();
-    let grip = (x + w / 2., y + h / 2.);
-    drag(&mut session, grip, (grip.0, grip.1 - 20.));
-    crate::common::point_to(&mut session, (20., 180.));
-    until(&mut session, "the taller dock", |s| {
-        widest_named(s, "Dock").is_some_and(|(_, _, _, h)| h > height + 6.)
-    });
+    if preset == "macos" {
+        let (_, _, _, height) = widest_named(&session, "Dock").unwrap();
+        let (x, y, w, h) = on_screen(&session, "Resize dock").unwrap();
+        let grip = (x + w / 2., y + h / 2.);
+        drag(&mut session, grip, (grip.0, grip.1 - 20.));
+        crate::common::point_to(&mut session, (20., 180.));
+        until(&mut session, "the taller dock", |s| {
+            widest_named(s, "Dock").is_some_and(|(_, _, _, h)| h > height + 6.)
+        });
+    }
     crate::common::press(&mut session, "Minimize");
     let restore = wait_for(&mut session, "the minimized window", |s| {
         let place = crate::common::places(s)

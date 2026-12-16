@@ -6630,6 +6630,11 @@
       ],
       "events": [
         {
+          "name": "departed",
+          "doc": "The departing frame reached the end of its motion. Drop its temporary view.",
+          "press": true
+        },
+        {
           "name": "press",
           "doc": "A press on the window's bar, where nothing on it took the press: the person reaching for the window, which the shell answers by bringing it forward with the keyboard in it.",
           "press": true

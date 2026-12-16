@@ -725,6 +725,17 @@ pub enum ChromeEffect {
         #[param("Whether every match is replaced")]
         all: bool,
     },
+    /// Edit the current selection in the focused window
+    #[effect(kind = "outside")]
+    #[effect(own_device)]
+    EditSelection {
+        /// The window that owns the selection.
+        #[param(decimal, "The focused window, by its tab")]
+        tab: String,
+        /// A standard editing command, never a key supplied by an app.
+        #[param("Undo, redo, cut, copy, paste or select-all")]
+        command: String,
+    },
     /// Press one of the window's own bar controls
     /// A leading control, an action, a menu item, a view, a notice's action or a reaction: the
     /// id is the app's own, carried back as it is.
@@ -1698,6 +1709,7 @@ fn admit_chrome(
         | ChromeEffect::BarFind { .. }
         | ChromeEffect::BarSearchOption { .. }
         | ChromeEffect::BarSearchReplace { .. }
+        | ChromeEffect::EditSelection { .. }
         | ChromeEffect::BarAction { .. }
         | ChromeEffect::BarSidebar { .. }
         | ChromeEffect::BarBack { .. }

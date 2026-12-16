@@ -1070,7 +1070,11 @@ impl Session {
         handle.set_rules(rules);
         handle.set_asks(Rc::clone(&asks));
         // The chrome's verbs as the session publishes them, which the shell reads through the API.
+        // The on-screen keyboard's state, published the same way: the app of
+        // the session draws what the session says it does.
+        let keyboard = crate::keyboard::Keyboard::default();
         let chrome_surface = crate::shell::chrome_surface(
+            keyboard.clone(),
             handle.clone(),
             surfaces.clone(),
             Rc::clone(&shortcuts),
@@ -1630,9 +1634,6 @@ impl Session {
         // screen shows and publishes it, so the screen is an app of the
         // session's like any other.
         let lock = crate::lock_service::Lock::default();
-        // The on-screen keyboard's state, published the same way: the app of
-        // the session draws what the session says it does.
-        let keyboard = crate::keyboard::Keyboard::default();
         let mut started = std::mem::take(&mut options.services);
         started.push(Box::new(shell_service));
         // This computer's Windows programs are published where their compatibility service is

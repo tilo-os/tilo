@@ -1122,6 +1122,7 @@ so-tilo-chrome-maximize = Ein Fenster maximieren
 so-tilo-chrome-delete-strip = Einen Streifen löschen
 so-tilo-chrome-move-to-new-strip = Ein Fenster in einen eigenen Streifen verschieben
 so-tilo-chrome-rename-in-bar = Das Fenster umbenennen
+so-tilo-chrome-edit-selection = Auswahl im aktiven Fenster bearbeiten
 so-tilo-chrome-bar-action = Eine eigene Schaltfläche des Fensters drücken
 so-tilo-chrome-bar-sidebar = Die Seitenleiste des Fensters umschalten
 so-tilo-chrome-bar-back = Im Fenster zurück

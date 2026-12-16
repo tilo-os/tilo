@@ -3770,7 +3770,9 @@ impl Widget for Map {
         // A resource another view dragged and let go inside the map is a drop here: the map
         // reports what it carried and the canvas point under the pointer, and the view places
         // it there (the shell's own `open`, or its place at a point).
-        if let Some(landed) = tilo_ui::widget::drag_bus::take(self.drop_key(), self.rect) {
+        if !self.drop.is_none()
+            && let Some(landed) = tilo_ui::widget::drag_bus::take(self.drop_key(), self.rect)
+        {
             let tilo_ui_base::dnd::DragPayload::Custom { kind, blob } = landed.payload else {
                 return changed;
             };

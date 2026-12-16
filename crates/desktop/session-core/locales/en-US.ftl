@@ -1087,6 +1087,7 @@ so-tilo-chrome-maximize = Maximize a window
 so-tilo-chrome-delete-strip = Delete a strip
 so-tilo-chrome-move-to-new-strip = Move a window to a strip of its own
 so-tilo-chrome-rename-in-bar = Rename the window
+so-tilo-chrome-edit-selection = Edit the selection in the focused window
 so-tilo-chrome-bar-action = Press the window's own control
 so-tilo-chrome-bar-sidebar = Toggle the window's sidebar
 so-tilo-chrome-bar-back = Back in the window

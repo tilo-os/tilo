@@ -3,6 +3,7 @@ type ExtraDock {
     edge: Edge = .left
     items: Collection<DockItem>
     scale: Float = 1.2
+    look: DockLook = .tiles
     zoom: Float = 0.4
     finish: Finish = .translucent
 }
@@ -89,6 +90,38 @@ view edge_target(s: Shell, edge: Edge) {
         ui.Button(edge.label(), role: .secondary, size: .small) {
             on press: move_chrome(s, s.editing, edge)
         }
+    }
+}
+
+action dock_look(s: Shell, element: Text, look: DockLook) (label: "Dock style") {
+    if element == "dock" {
+        s.dock_look = look
+    } else if let d = s.docks.find(d -> d.id() == element) {
+        d.look = look
+    }
+    s.tuned = true
+}
+
+view edit_windows(s: Shell) {
+    ui.ToggleGroup(caption: "Desktop style", fill: true) {
+        for preset in [ChromePreset.macos, ChromePreset.windows, ChromePreset.tilo] {
+            ui.Segment(preset.label(), chosen: s.preset == preset) {
+                on press: apply(s, preset)
+            }
+        }
+    }
+    ui.ToggleGroup(caption: "Window buttons", fill: true) {
+        for style in [WindowButtons.macos, WindowButtons.windows, WindowButtons.tilo] {
+            ui.Segment(style.label(), chosen: s.window_buttons == style) {
+                on press: set_window_buttons(s, style)
+            }
+        }
+    }
+    ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
+        on check(on): show_bar(s, on)
+    }
+    ui.Toggle(shown: s.dock_shown, label: "Show the dock") {
+        on check(on): show_dock(s, on)
     }
 }
 
@@ -224,7 +257,7 @@ view desktop_editor(s: Shell, compact: Bool) {
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
     let selected = s.docks.find(d -> d.id() == s.editing)
     let current = if s.editing == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
-    if not compact {
+    if not compact and s.editing != "windows" {
         if current != .top {
             stack(at: .top, padding: .section) {
                 stack(height: 88dp) {
@@ -257,7 +290,9 @@ view desktop_editor(s: Shell, compact: Bool) {
         }
     }
     stack(
-        at: .center,
+        at: if compact or device.screen.width < 1060 {
+            .center
+        } else if current == .right { .leading } else { .trailing },
         max: if compact { 288dp } else { 364dp },
         min: if compact { 288dp } else { 364dp },
         height: if compact { 386dp } else { 476dp },
@@ -283,6 +318,9 @@ view desktop_editor(s: Shell, compact: Bool) {
             body: {
                 stack(height: if compact { 290dp } else { 380dp }, gap: .related) {
                     row(gap: .tight, wrap: true) {
+                        ui.Chip("Desktop", selected: s.editing == "windows") {
+                            on press: edit_desktop(s, "windows")
+                        }
                         ui.Chip("Top bar", selected: s.editing == "bar") {
                             on press: edit_desktop(s, "bar")
                         }
@@ -295,9 +333,11 @@ view desktop_editor(s: Shell, compact: Bool) {
                             }
                         }
                     }
-                    scroll(height: if compact { 246dp } else { 336dp }) {
+                    scroll(height: if compact { 236dp } else { 326dp }) {
                         stack(gap: .related) {
-                            if s.editing == "bar" {
+                            if s.editing == "windows" {
+                                edit_windows(s)
+                            } else if s.editing == "bar" {
                                 edit_bar(s)
                             } else {
                                 ui.ToggleGroup(caption: "Dock edge", fill: true) {
@@ -310,12 +350,54 @@ view desktop_editor(s: Shell, compact: Bool) {
                                         }
                                     }
                                 }
+                                ui.ToggleGroup(caption: "Dock style", fill: true) {
+                                    for look in cases(DockLook) {
+                                        ui.Segment(
+                                            look.label(),
+                                            chosen: (selected?.look ?? s.dock_look) == look,
+                                        ) {
+                                            on press: dock_look(s, s.editing, look)
+                                        }
+                                    }
+                                }
                                 if let d = selected {
                                     extra_options(s, d)
                                 } else {
                                     edit_dock(s)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The desktop keeps each window at its actual size, including the application's
+/// own header. The frame decoration selects its inspector instead of moving it.
+view editor_windows(a: Layout) {
+    let front = front_place(a)
+    ui.Map(name: "Desktop", ground: true, fill) {
+        for focused in [false, true] {
+            for s in strips_here(a).filter(h -> h.placed and not h.leaving) {
+                for p in places_of(a, s.key) {
+                    if (front == p.key) == focused and not is_minimized(p) and not p.leaving {
+                        ui.MapPin(
+                            name: p.key,
+                            item: p.key,
+                            x: pin_x(a, s, p),
+                            y: s.canvas_y,
+                            width: if s.canvas_width > 0 { s.canvas_width } else { 720 },
+                            height: if s.canvas_height > 0 { s.canvas_height } else { 480 },
+                        ) {
+                            frame_classic(
+                                a,
+                                p,
+                                focused,
+                                bar_lists_actions_for(shell, true, true),
+                                true,
+                            )
                         }
                     }
                 }

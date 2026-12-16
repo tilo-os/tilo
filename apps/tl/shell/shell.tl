@@ -628,18 +628,10 @@ view top_bar(traditional: Bool) {
     if shell.editing != "" {
         row(fill, align: .center, gap: .related) {
             editor_handle(shell, "bar", viewing.id(), "Top bar")
-            scroll(axis: .horizontal, height: 48dp, fill) {
-                ui.DragRun(axis: .horizontal, gap: .tight, align: .center) {
-                    on drop(moved: BarPart, at: Int): place_part(shell, moved, at)
-                    for part in shell.bar_parts {
-                        ui.DragItem(part, title: part_name(part.kind)) {
-                            on activate: edit_desktop(shell, "bar")
-                            ui.Chip(part_name(part.kind), selected: part.shown) {
-                                on press: show_part(shell, part, not part.shown)
-                            }
-                        }
-                    }
-                }
+            if (traditional or bar_is_traditional(shell)) and on_primary() {
+                traditional_bar(fill)
+            } else {
+                bar(fill)
             }
         }
     } else if (traditional or bar_is_traditional(shell)) and on_primary() {

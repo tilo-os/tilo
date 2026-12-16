@@ -44,13 +44,19 @@ action restore_window(s: Shell, key: Text) (label: "Restore window") {
 
 view minimized_windows(a: Layout) {
     for p in minimized_here(a) {
-        ui.Button(
-            "Restore {place_title(p)}",
-            icon: .app_window,
-            icon_only: true,
-            role: .secondary,
-        ) {
-            on press: restore_window(shell, p.key)
+        if let w = shown_window(p) {
+            ui.Button("Restore {place_title(p)}", icon: w.icon, icon_only: true, role: .secondary) {
+                on press: restore_window(shell, p.key)
+            }
+        } else {
+            ui.Button(
+                "Restore {place_title(p)}",
+                icon: .app_window,
+                icon_only: true,
+                role: .secondary,
+            ) {
+                on press: restore_window(shell, p.key)
+            }
         }
     }
 }
@@ -84,6 +90,7 @@ view minimized_windows(a: Layout) {
 /// the shell's bar lists the window in front's actions (`bar_lists_actions`), as each frame is
 /// told: the window's bar then keeps its title and the shell's controls alone.
 view traditional_desktop(a: Layout, lists: Bool) {
+    state finished: List<Text> = []
     let front = front_place(a)
     let placed = strips_here(a).filter(s -> s.placed)
     ui.Map(name: "Desktop", ground: true, fill) {
@@ -96,15 +103,18 @@ view traditional_desktop(a: Layout, lists: Bool) {
         on drop(target: host.Resource, at: List<Int>): place_dropped(target, at)
         for s in placed {
             for p in places_of(a, s.key) {
-                if p.key != front and not is_minimized(p) {
-                    desktop_frame(a, s, p, false, lists)
+                let tucked = shell.minimized.find(
+                    m -> m.place == p.key and m.resource == p.resource,
+                )
+                if p.key != front and not finished.contains(tucked?.id() ?? "") {
+                    desktop_frame(a, s, p, false, lists, tucked, finished)
                 }
             }
         }
         for s in placed {
             for p in places_of(a, s.key) {
                 if p.key == front and not is_minimized(p) {
-                    desktop_frame(a, s, p, true, lists)
+                    desktop_frame(a, s, p, true, lists, .none, finished)
                 }
             }
         }
@@ -122,8 +132,28 @@ view front_window(a: Layout, lists: Bool) {
     }
 }
 
+/// The centre of the dock on this display, in shell pixels. The frame uses
+/// the same reduced-motion-aware flight as a window opened from a control.
+fn dock_destination(s: Shell) -> List<Int> {
+    let width = device.screen.width
+    let height = device.screen.height
+    if s.dock_edge == .left {
+        [28, height / 2]
+    } else if s.dock_edge == .right {
+        [width - 28, height / 2]
+    } else if s.dock_edge == .top { [width / 2, 28] } else { [width / 2, height - 28] }
+}
+
 /// One frame on the desktop, at its strip's canvas point and size.
-view desktop_frame(a: Layout, s: LayoutStrip, p: LayoutPlace, focused: Bool, lists: Bool) {
+view desktop_frame(
+    a: Layout,
+    s: LayoutStrip,
+    p: LayoutPlace,
+    focused: Bool,
+    lists: Bool,
+    tucked: Option<MinimizedWindow>,
+    finished: State<List<Text>>,
+) {
     ui.MapPin(
         name: p.key,
         item: p.key,
@@ -131,14 +161,24 @@ view desktop_frame(a: Layout, s: LayoutStrip, p: LayoutPlace, focused: Bool, lis
         y: s.canvas_y,
         width: if s.canvas_width > 0 { s.canvas_width } else { 720 },
         height: if s.canvas_height > 0 { s.canvas_height } else { 480 },
-        grows: not s.leaving,
-        leaving: s.leaving,
+        grows: not s.leaving and tucked == .none,
+        leaving: s.leaving or tucked != .none,
     ) {
         // The place this frame stands for: what its edge drag reports, and what a right press
         // points at.
         // A window whose place just left stays at its spot and plays its departure; a window that
         // stands is its frame as this desktop draws it.
-        if s.leaving {
+        if let m = tucked {
+            ui.WindowFrame(leaving: true, control: dock_destination(shell), fill) {
+                on departed: set(
+                    finished,
+                    finished.filter(id -> shell.minimized.any(held -> held.id() == id)) + [m.id()],
+                )
+                body: {
+                    place_content(p)
+                }
+            }
+        } else if s.leaving {
             leaving_place(s, p)
         } else {
             frame_classic(a, p, focused, lists, true)
@@ -163,13 +203,17 @@ view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool, floati
         glyph: window_glyph(.some(p)),
         focused: focused,
         lists_actions: lists_the_place(p),
-        carries: place_carries(p),
+        carries: if shell.editing == "" { place_carries(p) } else { "" },
         fill,
     ) {
         // The document its place shows, or the place itself when it shows none (a foreign
         // window), so every frame's bar can be picked up and carried.
         // A press on the window's bar brings it forward, the keyboard in it.
-        on press: session.activate(place: the_place(p.key))
+        on press: if shell.editing != "" {
+            edit_desktop(shell, "windows")
+        } else {
+            session.activate(place: the_place(p.key))
+        }
         on menu(at): bar_menu(.some(p), at)
         controls: {
             frame_buttons(a, p, focused and lists, floating)
@@ -209,78 +253,116 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
     row(gap: .tight, align: .center) {
         if shell.window_buttons == .macos {
             ui.Button("Close", icon: .x, icon_only: true, role: .bar) {
-                on press: session.close(place: the_place(p.key))
+                on press: if shell.editing != "" {
+                    edit_desktop(shell, "windows")
+                } else { session.close(place: the_place(p.key)) }
             }
             if floating {
                 ui.Button("Minimize", icon: .minus, icon_only: true, role: .bar) {
-                    on press: minimize_window(shell, p.key)
+                    on press: if shell.editing != "" {
+                        edit_desktop(shell, "windows")
+                    } else { minimize_window(shell, p.key) }
                 }
             }
             if let s = strip {
                 if s.maximized {
                     ui.Button("Restore", icon: .minimize_2, icon_only: true, role: .bar) {
-                        on press: session.maximize_strip(strip: the_strip(s.key), on: false)
+                        on press: if shell.editing != "" {
+                            edit_desktop(shell, "windows")
+                        } else {
+                            session.maximize_strip(strip: the_strip(s.key), on: false)
+                        }
                     }
                 } else {
                     ui.Button("Maximize", icon: .maximize_2, icon_only: true, role: .bar) {
-                        on press: session.maximize_strip(strip: the_strip(s.key), on: true)
-                    }
-                }
-            }
-        }
-        share_control(.some(p), true)
-        ui.MenuButton(
-            "This window",
-            icon: .more_horizontal,
-            icon_only: true,
-            role: .bar,
-            target: menu_resource(p, lists),
-        ) {
-            if floating {
-                ui.MenuItem("Minimize", icon: .minus) {
-                    on choose: minimize_window(shell, p.key)
-                }
-            }
-            if let s = strip {
-                if s.maximized {
-                    ui.MenuItem("Restore", icon: .minimize_2) {
-                        on choose: session.maximize_strip(strip: the_strip(s.key), on: false)
-                    }
-                } else {
-                    ui.MenuItem("Maximize", icon: .maximize_2) {
-                        on choose: session.maximize_strip(strip: the_strip(s.key), on: true)
-                    }
-                }
-            }
-            if a.rows.len() > 1 {
-                ui.MenuSeparator()
-                for r in a.rows {
-                    if r.key != strip_row(a, p.strip) {
-                        ui.MenuItem(r.name, icon: .navigation) {
-                            on choose: session.move(the_place(p.key), row: the_row(r.key))
+                        on press: if shell.editing != "" {
+                            edit_desktop(shell, "windows")
+                        } else {
+                            session.maximize_strip(strip: the_strip(s.key), on: true)
                         }
                     }
                 }
             }
-            ui.MenuSeparator()
-            ui.MenuItem("Close", icon: .x) {
-                on choose: session.close(place: the_place(p.key))
+        }
+        if shell.editing != "" {
+            ui.Button("This window", icon: .more_horizontal, icon_only: true, role: .bar) {
+                on press: edit_desktop(shell, "windows")
+            }
+        } else {
+            share_control(.some(p), true)
+            ui.MenuButton(
+                "This window",
+                icon: .more_horizontal,
+                icon_only: true,
+                role: .bar,
+                target: menu_resource(p, lists),
+            ) {
+                if front_place(a) == p.key and not lists {
+                    edit_commands(p)
+                }
+                if floating {
+                    ui.MenuItem("Minimize", icon: .minus) {
+                        on choose: minimize_window(shell, p.key)
+                    }
+                }
+                if let s = strip {
+                    if s.maximized {
+                        ui.MenuItem("Restore", icon: .minimize_2) {
+                            on choose: session.maximize_strip(strip: the_strip(s.key), on: false)
+                        }
+                    } else {
+                        ui.MenuItem("Maximize", icon: .maximize_2) {
+                            on choose: session.maximize_strip(strip: the_strip(s.key), on: true)
+                        }
+                    }
+                }
+                if a.rows.len() > 1 {
+                    ui.MenuSeparator()
+                    for r in a.rows {
+                        if r.key != strip_row(a, p.strip) {
+                            ui.MenuItem(r.name, icon: .navigation) {
+                                on choose: session.move(the_place(p.key), row: the_row(r.key))
+                            }
+                        }
+                    }
+                }
+                ui.MenuSeparator()
+                ui.MenuItem("Close", icon: .x) {
+                    on choose: session.close(place: the_place(p.key))
+                }
             }
         }
         if shell.window_buttons != .macos and shell.window_buttons != .frameless {
+            if floating {
+                ui.Button("Minimize", icon: .minus, icon_only: true, role: .bar) {
+                    on press: if shell.editing != "" {
+                        edit_desktop(shell, "windows")
+                    } else { minimize_window(shell, p.key) }
+                }
+            }
             if let s = strip {
                 if s.maximized {
                     ui.Button("Restore", icon: .minimize_2, icon_only: true, role: .bar) {
-                        on press: session.maximize_strip(strip: the_strip(s.key), on: false)
+                        on press: if shell.editing != "" {
+                            edit_desktop(shell, "windows")
+                        } else {
+                            session.maximize_strip(strip: the_strip(s.key), on: false)
+                        }
                     }
                 } else {
                     ui.Button("Maximize", icon: .maximize_2, icon_only: true, role: .bar) {
-                        on press: session.maximize_strip(strip: the_strip(s.key), on: true)
+                        on press: if shell.editing != "" {
+                            edit_desktop(shell, "windows")
+                        } else {
+                            session.maximize_strip(strip: the_strip(s.key), on: true)
+                        }
                     }
                 }
             }
             ui.Button("Close", icon: .x, icon_only: true, role: .bar) {
-                on press: session.close(place: the_place(p.key))
+                on press: if shell.editing != "" {
+                    edit_desktop(shell, "windows")
+                } else { session.close(place: the_place(p.key)) }
             }
         }
     }
@@ -387,6 +469,29 @@ view window_commands(a: Layout, p: LayoutPlace, room: BarRoom) {
     }
 }
 
+template view edit_commands(p: LayoutPlace) {
+    ui.MenuItem("Undo", icon: .undo_2) {
+        on choose: session.edit_selection(tab: p.key, command: "undo")
+    }
+    ui.MenuItem("Redo", icon: .redo_2) {
+        on choose: session.edit_selection(tab: p.key, command: "redo")
+    }
+    ui.MenuSeparator()
+    ui.MenuItem("Cut", icon: .scissors) {
+        on choose: session.edit_selection(tab: p.key, command: "cut")
+    }
+    ui.MenuItem("Copy", icon: .copy) {
+        on choose: session.edit_selection(tab: p.key, command: "copy")
+    }
+    ui.MenuItem("Paste", icon: .clipboard) {
+        on choose: session.edit_selection(tab: p.key, command: "paste")
+    }
+    ui.MenuItem("Select all") {
+        on choose: session.edit_selection(tab: p.key, command: "select-all")
+    }
+    ui.MenuSeparator()
+}
+
 /// The foreground app owns its resource commands. The shell owns navigation,
 /// layout and window management and resolves all of them from the same place.
 view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
@@ -435,6 +540,7 @@ view desktop_menus(a: Layout, s: LayoutStrip, p: LayoutPlace, room: BarRoom) {
                 .small
             } else if shell.bar_size == .large { .large } else { .regular },
         ) {
+            edit_commands(p)
             if let w = window, bar = w.bar {
                 for a in bar.actions.filter(a -> a.items.is_empty()) {
                     bar_item(w, a)
