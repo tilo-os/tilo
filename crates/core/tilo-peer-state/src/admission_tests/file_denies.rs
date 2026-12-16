@@ -475,6 +475,111 @@ tilo_test_env::scenario! {
     }
 }
 
+/// The chunk as the workspace's store keeps it: the record id a device's mount writes, which names
+/// the readers and the kind beside the record.
+fn stored(record: &str) -> String {
+    format!("*/{TREE_KIND}/{record}~0")
+}
+
+/// `kept_from_secret`, with the tree's chunk founded as the workspace's store keeps it: the record
+/// id every device writes and receives.
+fn kept_from_secret_as_the_store_keeps_it() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
+    let owner = crate::fixture::device(1, 2);
+    let now = crate::fixture::at();
+    let mut peer = crate::fixture::Founding::by(&owner).empty();
+    crate::fixture::found(
+        &mut peer,
+        (&owner.0, &owner.1),
+        std::slice::from_ref(&owner.1),
+        vec![crate::fixture::document(
+            FILES,
+            &stored(&chunk()),
+            TREE_KIND,
+            chunk_bytes(&owner.1),
+        )],
+        now,
+    );
+    let (key, cert, person) = add_member_with(&mut peer, &owner.0, now, 5, 6);
+    peer.governance_mut()
+        .put_member_grants(
+            &[Grant::new(
+                "kept-from-secret",
+                Grantee::person(hex::encode(person)),
+                node_scope(SECRET),
+                tilo_action_types::KindSet::READ_UNDOABLE,
+                Answer::Deny,
+                Grantee::person(hex::encode(owner.1.user_public_key)),
+            )],
+            &owner.0,
+            now,
+        )
+        .unwrap();
+    (peer, key, cert, now)
+}
+
+tilo_test_env::scenario! {
+    fn a_kept_file_is_refused_through_the_store_form_of_its_record;
+
+    phase the_record_the_store_keeps_names_the_same_tree;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret_as_the_store_keeps_it();
+        let record = stored(&chunk());
+        let secret = node_of_in(&peer, &record, SECRET);
+        // The change names the kept file and writes it, in the record as the workspace's store
+        // keeps it rather than as the route names it: the same tree, decided the same way.
+        let message = member_change_in(
+            &peer,
+            &stored(&chunk()),
+            (&key, &cert),
+            ("move", Some(SECRET)),
+            |doc, nodes| {
+                let node = field_of(doc, nodes, SECRET);
+                doc.put(&node, "name", "stolen.md").unwrap();
+            },
+            now,
+        );
+        let refused = take(&mut peer, message, now)
+            .err()
+            .expect("the record the store keeps kept the file the tree's route does not name");
+        assert_eq!(
+            node_of_in(&peer, &record, SECRET),
+            secret,
+            "the kept file was renamed through the record the store keeps"
+        );
+        let said = format!("{:?} {}", refused.refusal, refused.reason);
+        for tell in [SECRET, "secret.md"] {
+            assert!(
+                !said.contains(tell),
+                "the refusal names the kept file ({tell}): {said}"
+            );
+        }
+    }
+
+    phase an_honest_rename_lands_through_it_too;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret_as_the_store_keeps_it();
+        let record = stored(&chunk());
+        let message = member_change_in(
+            &peer,
+            &record,
+            (&key, &cert),
+            ("move", Some(BESIDE)),
+            |doc, nodes| {
+                let node = field_of(doc, nodes, BESIDE);
+                doc.put(&node, "name", "diary.md").unwrap();
+            },
+            now,
+        );
+        take(&mut peer, message, now)
+            .expect("the member renames the file they may write, through the record the store keeps");
+        let renamed = node_of_in(&peer, &record, BESIDE).expect("the renamed file is in the tree");
+        assert!(
+            renamed.contains(&("name".to_owned(), "\"diary.md\"".to_owned())),
+            "the rename did not land: {renamed:?}"
+        );
+    }
+}
+
 tilo_test_env::scenario! {
     fn a_members_rename_of_a_file_the_workspace_shares_with_them_is_taken_in;
 

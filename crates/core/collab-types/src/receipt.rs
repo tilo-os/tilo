@@ -780,9 +780,13 @@ pub fn node_scope(workspace: &str, node: &str) -> TreePath {
 }
 
 /// Whether `record` is a record of a workspace's files tree: the tree's own record, which holds
-/// its root, or one of the chunks it splits into.
+/// its root, or one of the chunks it splits into. A record travels as the route names it and as
+/// the workspace's store keeps it (`<readers>/files.tree/<record>~<n>`), and both are one tree.
 #[must_use]
 pub fn is_tree_record(record: &str) -> bool {
+    let record = crate::store_content_resource(record)
+        .filter(|(kind, _)| *kind == crate::FILES_TREE_KIND)
+        .map_or(record, |(_, record)| record);
     published_resource(record) == crate::person_document_id(crate::FILES_TREE_KIND)
 }
 
@@ -835,11 +839,18 @@ pub fn tree_writes(
     changes: &[automerge::Change],
 ) -> Option<BTreeMap<[u8; 32], TreeWrite>> {
     is_tree_record(record).then(|| {
+        use automerge::ReadDoc as _;
         // The objects the op's changes make, kept across them: a change writing inside an object
         // an earlier change of the same op made is read back to the node that holds it.
         let mut made = std::collections::HashMap::new();
         let mut writes = BTreeMap::new();
         for change in changes {
+            // A change this receiver already keeps writes nothing new.
+            let known = held.is_some_and(|held| held.get_change_by_hash(&change.hash()).is_some());
+            if known {
+                writes.insert(change.hash().0, TreeWrite::default());
+                continue;
+            }
             let expanded = change.decode();
             write_makes(&expanded, &mut made);
             writes.insert(change.hash().0, tree_write(held, &made, &expanded));
@@ -877,7 +888,6 @@ fn tree_write(
     change: &automerge::legacy::Change,
 ) -> TreeWrite {
     use automerge::legacy::{Key, ObjectId};
-    let map = nodes_map(held);
     let mut write = TreeWrite::default();
     for op in &change.operations {
         // A change that puts, makes or deletes the map of nodes itself writes every node the
@@ -885,24 +895,24 @@ fn tree_write(
         if matches!(&op.obj, ObjectId::Root)
             && matches!(&op.key, Key::Map(key) if key == FILES_TREE_NODES)
         {
-            write.anywhere(held, map.as_ref());
+            write.anywhere(held);
             continue;
         }
         match key_path(held, made, &op.obj).as_deref() {
             // The op writes the node the map of nodes keeps at its own key, or a field of a node
             // it is already inside.
             Some([nodes]) if nodes.as_str() == FILES_TREE_NODES => match &op.key {
-                Key::Map(node) => write.node(held, map.as_ref(), node.to_string()),
-                Key::Seq(_) => write.anywhere(held, map.as_ref()),
+                Key::Map(node) => write.node(held, node.to_string()),
+                Key::Seq(_) => write.anywhere(held),
             },
             Some([nodes, node, ..]) if nodes.as_str() == FILES_TREE_NODES => {
-                write.node(held, map.as_ref(), node.clone());
+                write.node(held, node.clone());
             }
             // The tree's own structure.
             Some(_) => write.tree = true,
             // A write this receiver cannot place may reach any node, the ones another chunk keeps
             // among them: it is decided at every node and at the tree, never at the tree alone.
-            None => write.anywhere(held, map.as_ref()),
+            None => write.anywhere(held),
         }
     }
     write
@@ -911,57 +921,53 @@ fn tree_write(
 impl TreeWrite {
     /// Note a write this receiver cannot place, or into the map of nodes itself: it may reach
     /// every node the record keeps, so it is decided at each of them and at the tree.
-    fn anywhere(&mut self, held: Option<&automerge::Automerge>, nodes: Option<&automerge::ObjId>) {
-        self.nodes.extend(held_nodes(held, nodes));
+    fn anywhere(&mut self, held: Option<&automerge::Automerge>) {
+        self.nodes.extend(held_nodes(held));
         self.tree = true;
     }
 
     /// Note that `change` writes `node`: at its own item, and — a node this record does not keep,
     /// which may be a node another chunk keeps or a node the change makes — at the tree too.
-    fn node(
-        &mut self,
-        held: Option<&automerge::Automerge>,
-        nodes: Option<&automerge::ObjId>,
-        node: String,
-    ) {
-        if !holds(held, nodes, &node) {
+    fn node(&mut self, held: Option<&automerge::Automerge>, node: String) {
+        if !holds(held, &node) {
             self.tree = true;
         }
         self.nodes.insert(node);
     }
 }
 
-/// The object a record of a workspace's files tree keeps its nodes in, when it keeps one.
-fn nodes_map(held: Option<&automerge::Automerge>) -> Option<automerge::ObjId> {
-    use automerge::ReadDoc as _;
-    let held = held?;
-    let (value, at) = held.get(automerge::ROOT, FILES_TREE_NODES).ok().flatten()?;
-    matches!(value, automerge::Value::Object(automerge::ObjType::Map)).then_some(at)
-}
-
 /// Every node the record `held` keeps.
-fn held_nodes(
-    held: Option<&automerge::Automerge>,
-    nodes: Option<&automerge::ObjId>,
-) -> Vec<String> {
+fn held_nodes(held: Option<&automerge::Automerge>) -> BTreeSet<String> {
     use automerge::ReadDoc as _;
-    let (Some(held), Some(nodes)) = (held, nodes) else {
-        return Vec::new();
+    let Some(held) = held else {
+        return BTreeSet::new();
     };
-    held.keys(nodes).collect()
+    nodes_maps(held)
+        .into_iter()
+        .flat_map(|map| held.keys(&map).collect::<Vec<_>>())
+        .collect()
 }
 
-/// Whether the record `held` keeps `node` in the map of nodes `nodes`.
-fn holds(
-    held: Option<&automerge::Automerge>,
-    nodes: Option<&automerge::ObjId>,
-    node: &str,
-) -> bool {
+/// Whether the record `held` keeps `node`, in any of the maps of nodes it keeps.
+fn holds(held: Option<&automerge::Automerge>, node: &str) -> bool {
     use automerge::ReadDoc as _;
-    let (Some(held), Some(nodes)) = (held, nodes) else {
+    let Some(held) = held else {
         return false;
     };
-    held.get(nodes, node).is_ok_and(|held| held.is_some())
+    nodes_maps(held)
+        .into_iter()
+        .any(|map| held.get(&map, node).is_ok_and(|held| held.is_some()))
+}
+
+/// Every map of nodes the record `held` keeps, a conflict between two of them included.
+fn nodes_maps(held: &automerge::Automerge) -> Vec<automerge::ObjId> {
+    use automerge::ReadDoc as _;
+    held.get_all(automerge::ROOT, FILES_TREE_NODES)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(value, _)| matches!(value, automerge::Value::Object(automerge::ObjType::Map)))
+        .map(|(_, map)| map)
+        .collect()
 }
 
 /// The map keys from the root of `held` down to `obj`, following the objects `made` puts in place
