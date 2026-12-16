@@ -59,11 +59,8 @@ runtime_package() {
   archive=/target/windows/x86_64/gstreamer/gstreamer-runtime-x86_64.tar.zst
   (cd "$(dirname -- "$archive")" && sha256sum --check --strict --quiet "$(basename -- "$archive").sha256")
   zstd -dc --quiet "$archive" | tar -xf - -C "$closure"
-  # The tools that seal and pack it, and compile the standard library it carries, for this
-  # machine: the library is wasm, the same for every device.
-  cargo build --locked --release -p tilo-runtime-bundle --bin tilo-runtime-bundle \
-    -p tilo-app-package-cli --bin tilo-app-package -p tilolang --bin tilolang-std
-  tools="${CARGO_TARGET_DIR:-target}/release"
+  # Native host tools supplied by build/windows-package-tools.
+  tools=/target/lounge-local
   identity="${TILO_RUNTIME_PACKAGE_IDENTITY:-$work/runtime-identity.json}"
   [ -f "$identity" ] || "$tools/tilo-runtime-bundle" key generate --out "$identity"
   # shellcheck source=/dev/null

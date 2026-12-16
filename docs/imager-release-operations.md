@@ -41,6 +41,13 @@ architectures in the catalog, verify the reviewed internal bundle is ARM64
 and the loader is `\EFI\BOOT\BOOTAA64.EFI`. With only an x64 bundle,
 setup must refuse the internal install before changing the disk.
 
+For a change to the Windows daemon or app runtime, run
+`t test build/windows-runtime-aarch64 build/windows-runtime-x86_64`.
+Both checks cross-compile the daemon, app host and platform tests on Linux.
+Only x86-64 packs the media runtime. Run `t test wine/windows-x86_64-runtime`
+to exercise that package with the daemon and Video. The host packaging
+tools are cached separately. Installer-only edits can skip these builds.
+
 Run `t test build/macos-imager-check-aarch64 build/macos-imager-check-x86_64`
 to type-check both Mac installers on Linux. The checks use the same features
 as the DMGs. They skip linking, packaging and launching the app.

@@ -5977,6 +5977,17 @@ image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd
 outputs = ["/target/windows/aarch64/runtime/tilo-runtime.exe", "/target/windows/aarch64/runtime/tilo-runtime.exe.sha256", "/target/windows/aarch64/runtime/platform-tests/*.exe"]
 on = ["idle:120m"]
 
+# Native Linux tools shared by the Windows package and its Wine walk. Keep
+# their build independent of the Windows SDK and the programs they pack.
+[[check]]
+name = "build/windows-package-tools"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+cargo = "build --locked --profile lounge-local -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilo-app-package-cli --bin tilo-app-package -p tilolang --bin tilolang-std"
+run = "cargo build --locked --profile lounge-local -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilo-app-package-cli --bin tilo-app-package -p tilolang --bin tilolang-std"
+outputs = ["/target/lounge-local/tilo-runtime-bundle", "/target/lounge-local/tilo-app-package", "/target/lounge-local/tilolang-std"]
+requires = ["arch=x86_64"]
+default = false
+
 [[check]]
 name = "build/windows-runtime-x86_64"
 # The toolchain, the SDK and GStreamer come from the needs as pinned bytes; what is left is the
@@ -5984,7 +5995,8 @@ name = "build/windows-runtime-x86_64"
 # the same bytes.
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/windows/build.sh runtime x86_64 /target/windows/sdk/sdk-x86_64.tar.zst /target/windows/x86_64/runtime"
-needs = ["build/windows-sdk-x86_64", "build/windows-gstreamer-x86_64"]
+needs = ["build/windows-sdk-x86_64", "build/windows-gstreamer-x86_64", "build/windows-package-tools"]
+requires = ["arch=x86_64"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
 outputs = ["/target/windows/x86_64/runtime/tilo-runtime.exe", "/target/windows/x86_64/runtime/tilo-runtime.exe.sha256", "/target/windows/x86_64/runtime/platform-tests/*.exe", "/target/windows/x86_64/runtime/runtimes/**"]
 on = ["idle:120m"]
@@ -6189,10 +6201,11 @@ name = "build/windows-walk-x86_64"
 # Fetches from mirrors, registries and release hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/windows/walk.sh build /target/windows/sdk/sdk-x86_64.tar.zst /target/windows/x86_64/runtime /target/windows/x86_64/walk"
-needs = ["build/windows-sdk-x86_64", "build/windows-runtime-x86_64"]
+needs = ["build/windows-sdk-x86_64", "build/windows-runtime-x86_64", "build/windows-package-tools", "tilolang-cli-binary"]
+requires = ["arch=x86_64"]
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
 outputs = ["/target/windows/x86_64/walk/**"]
-# Two Windows builds of the daemon's graph and a release build of the tilolang compiler.
+# Two Windows builds of the daemon's graph.
 timeout_secs = 5400
 # The daemon test build that may start a tilolang process unconfined, which nothing that ships
 # carries, app and Video's package, for the walk above.

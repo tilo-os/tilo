@@ -35,11 +35,8 @@ case "$mode" in
     # The tilolang runtime, carried beside the daemon as a shipping one carries it.
     cp -a -- "$runtime/runtimes" "$out/runtimes"
     # The app, built and signed as a person's own app is: by a publisher no one vouches for.
-    cargo build --locked --release -p tilolang-cli --bin tilolang \
-      -p tilo-runtime-bundle --bin tilo-runtime-bundle
-    tools="${CARGO_TARGET_DIR:-target}/release"
-    "$tools/tilo-runtime-bundle" key generate --out "$out/apps/.publisher.json"
-    "$tools/tilolang" build --locked apps/tl/video --search apps/tl --out "$out/apps" \
+    /target/lounge-local/tilo-runtime-bundle key generate --out "$out/apps/.publisher.json"
+    /target/debug/tilolang build --locked apps/tl/video --search apps/tl --out "$out/apps" \
       --identity "$out/apps/.publisher.json"
     rm -f -- "$out/apps/.publisher.json"
     [ -f "$out/apps/video.tapp" ] || { printf 'apps/tl/video built no video.tapp\n' >&2; exit 1; }
