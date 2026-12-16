@@ -158,3 +158,32 @@ complete_first_login() {
   "$vm" keys ret
   sleep 8
 }
+
+# Use the failure-only console path after setup too. Never proceed to
+# typing commands or addresses when only the window title survived.
+wait_app_screen() {
+  if ! wait_screen "$@" "" stop-at-view-error; then
+    session_failure "$1-problem"
+    return 1
+  fi
+}
+
+# Open Browser as a person would. "Browser" alone also appears under the
+# Bookmarks action while Books is selected. The app row pairs it with its
+# category, sometimes with digits where OCR saw the globe icon.
+check_browser() {
+  "$vm" keys meta_l-spc
+  sleep 2
+  "$vm" type browser
+  wait_app_screen 16-browser-picker 'Browser[[:space:][:digit:]]+Network' 15 1 \
+    || die "the app picker did not show the Browser application"
+  "$vm" keys ret
+  wait_app_screen 17-browser-open 'Address[[:space:]]+and[[:space:]]+search' 30 2 \
+    || die "installed Browser did not launch into the desktop session"
+  "$vm" keys ctrl-l ctrl-a backspace
+  "$vm" type "$1"
+  "$vm" keys ret
+  # Only the served page can supply this text. A window title cannot pass.
+  wait_app_screen 18-browser-offline 'Tilo[[:space:]]+browser[[:space:]]+offline[[:space:]]+ready' 30 2 \
+    || die "installed Browser did not render the local offline acceptance page"
+}

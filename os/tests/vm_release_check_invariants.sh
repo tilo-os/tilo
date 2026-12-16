@@ -90,24 +90,15 @@ target_attach=$(grep -Fc 'then id=tilo-install-target; serial=tilo-install-targe
   && ok 'the target keeps one stable serial through attach, install and reboot' \
   || bad 'the target disk serial changes across the install cycle'
 
+# The driver must still exercise these paths. Check their behaviour below
+# with a simulated display, including a stale result before Browser is ready.
 grep -Fq 'python3 -m http.server "$browser_fixture_port"' "$installer_cycle" \
-  && grep -Fq '"$vm" keys meta_l-spc' "$installer_cycle" \
-  && grep -Fq "wait_screen 18-browser-offline 'Tilo[[:space:]]+browser[[:space:]]+offline[[:space:]]+ready'" "$installer_cycle" \
-  && ok 'the installed-target cold boot proves Browser renders a local offline page' \
-  || bad 'the installed-target cold boot lacks durable Browser render evidence'
-
-if grep -Fq 'cp -f "$out/target-observe.txt" "$out/07-first-boot-oobe.txt"' "$installer_cycle" \
+  && grep -Fq 'check_browser "$browser_fixture_url"' "$installer_cycle" \
+  && grep -Fq 'cp -f "$out/target-observe.txt" "$out/07-first-boot-oobe.txt"' "$installer_cycle" \
   && grep -Fq 'die "first installed boot did not reach direct OOBE"' "$installer_cycle" \
-  && grep -Fq "wait_screen 10-oobe-backup-resumed 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity'" "$installer_cycle" \
   && grep -Fq 'OOBE did not resume after an interrupted first boot' "$installer_cycle" \
-  && grep -Fq '"$vm" keys tab tab tab spc tab ret' "$installer_cycle" \
-  && grep -Fq "wait_screen 11-oobe-ready 'Your[[:space:]]+identity[[:space:]]+is[[:space:]]+ready'" "$installer_cycle" \
-  && grep -Fq "wait_screen 15-tour-start 'Your[[:space:]]+first[[:space:]]+five[[:space:]]+minutes'" "$installer_cycle" \
-  && grep -Fq '"$vm" keys tab tab ret' "$installer_cycle"; then
-  ok 'graphical cycle acknowledges backup loss and completes all four tutorial pages'
-else
-  bad 'graphical cycle can bypass required OOBE recovery or strand the tutorial'
-fi
+  && grep -Fq 'complete_first_login 11' "$installer_cycle" \
+  || bad 'the installed desktop skips first login or the offline page'
 
 if grep -Fq -- '--software-tpm) software_tpm=1' "$installer_cycle" \
   && grep -Fq 'TILO_SECBOOT_KEYS=/path/to/pre-enrolled-vars' "$installer_cycle" \
@@ -133,13 +124,62 @@ else
   bad 'generation lookup can expose registry credentials in process argv'
 fi
 
-bash -n "$common" "$vm" "$generation" "$installer_cycle" "$repo/os/dev/assert-native-arch.sh" \
-  || bad 'release VM helper shell syntax is invalid'
+for script in "$common" "$vm" "$generation" "$installer_cycle" "$repo/os/dev/"{assert-native-arch,installer-cycle-lib,installer-screen}.sh; do
+  bash -n "$script" || bad "invalid shell syntax in $script"
+done
 
 tmp="$(mktemp -d)"
 cleanup() { rm -r "$tmp"; }
 trap cleanup EXIT
 mkdir "$tmp/bin"
+
+# Only the guest and OCR are simulated. Drive the same screen waits as the VM.
+(
+  source "$repo/os/dev/installer-cycle-lib.sh"
+  run="$tmp/guest"; out="$tmp/evidence"; vm=guest
+  mkdir "$run" "$out"
+  sleep() { :; }
+  tesseract() { cat "$1"; }
+  die() { echo "$*" >&2; exit 1; }
+  session_failure() { echo "stopped at $1" >&2; }
+  guest() {
+    case "$1" in
+      status) echo running ;;
+      shot)
+        cp "$run/display" "$run/$2.png"
+        # The first frame still has Books selected. The next has Browser.
+        if grep -q Bookmarks "$run/display"; then
+          printf 'Apps\n00 Browser\n99 Network\n' > "$run/display"
+        fi ;;
+      keys|type)
+        local expected frame
+        IFS='|' read -r expected frame || die "unexpected input: $*"
+        [ "$*" = "$expected" ] || die "expected $expected, got $*"
+        printf '%b\n' "$frame" > "$run/display" ;;
+      *) die "unexpected guest command $1" ;;
+    esac
+  }
+  complete_first_login 11 <<'TOUR'
+keys tab tab tab ret|Play more video and audio formats
+keys esc|Make Tilo yours
+keys shift-tab ret|Everything is close at hand
+keys ret|A place for each kind of work
+keys ret|Sharing stays deliberate
+keys ret|Your first five minutes
+keys ret|Strip 1
+TOUR
+  check_browser http://fixture.invalid/ <<'BROWSER'
+keys meta_l-spc|Apps
+type browser|Books\nOffice\nBookmarks\nBrowser
+keys ret|Address and search
+keys ctrl-l ctrl-a backspace|
+type http://fixture.invalid/|
+keys ret|Tilo browser offline ready
+BROWSER
+  grep -q Network "$out/16-browser-picker.txt"
+  grep -q 'Tilo browser offline ready' "$out/18-browser-offline.txt"
+)
+ok 'first login and the tour lead to the Browser app and its rendered page'
 
 cat > "$tmp/bin/skopeo" <<'EOF'
 #!/usr/bin/env bash

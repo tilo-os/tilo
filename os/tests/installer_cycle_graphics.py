@@ -139,7 +139,7 @@ if wait_screen result ready 1 0; then exit 91; fi
 
     def test_shell_failure_stops_before_typing_even_when_terminal_is_visible(self):
         library = Path(__file__).resolve().parents[1] / 'dev/installer-cycle-lib.sh'
-        check = SCRIPT[SCRIPT.index('wait_app_screen()'):SCRIPT.index('check_hostname 16-desktop-config')]
+        check = SCRIPT[SCRIPT.index('check_hostname()'):SCRIPT.index('check_hostname 16-desktop-config')]
         script = r'''
 set -euo pipefail
 source "$1"
