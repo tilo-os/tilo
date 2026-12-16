@@ -161,10 +161,20 @@ fn section_here(action: &str, args: &[String]) -> Option<Result<serde_json::Valu
 }
 
 /// `tilo open APP [file|link…]` and `tilo app open …`.
-pub fn run_open(app: &str, items: &[String], spelling: &Spelling) -> ExitCode {
+pub fn run_open(app: &str, items: &[String], spelling: &Spelling, wait: u64) -> ExitCode {
     let sockets = sockets();
     let cwd = std::env::current_dir().unwrap_or_default();
-    with_io(|io| front::open(&sockets, app, items, &cwd, spelling, io))
+    with_io(|io| {
+        front::open_when_listed(
+            &sockets,
+            app,
+            items,
+            &cwd,
+            spelling,
+            io,
+            std::time::Duration::from_secs(wait),
+        )
+    })
 }
 
 /// What `tilo complete` completes.

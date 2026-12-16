@@ -67,11 +67,21 @@ struct FakeDesktop {
 
 impl FakeDesktop {
     fn serve(dir: &Path, name: &str) -> Self {
+        Self::listing(dir, name, rows)
+    }
+
+    fn listing(
+        dir: &Path,
+        name: &str,
+        catalogue: impl Fn() -> Vec<CatalogueRow> + Send + Sync + 'static,
+    ) -> Self {
         let path = dir.join(name);
         let listener = UnixListener::bind(&path).expect("bind the fake socket");
         let provider = Arc::new(
             TestProvider::new()
-                .with_catalogue(|_, query| Ok(CataloguePage::from_rows("1".into(), rows(), &query)))
+                .with_catalogue(move |_, query| {
+                    Ok(CataloguePage::from_rows("1".into(), catalogue(), &query))
+                })
                 .completing(|_| ActionOutput {
                     value: Some("done".into()),
                     resources: Vec::new(),
@@ -222,6 +232,30 @@ fn open_finds_an_app_by_name_and_opens_files_in_it() {
         serde_json::json!({"open": ["/home/me/plan.md"]})
     );
     assert_eq!(complete_apps(&sockets, "no"), ["notes"]);
+
+    // The control socket is up before the workspace publishes Notes.
+    let ready = std::sync::atomic::AtomicBool::new(false);
+    let starting = FakeDesktop::listing(dir.path(), "starting.sock", move || {
+        if ready.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            rows()
+        } else {
+            Vec::new()
+        }
+    });
+    let sockets = [ControlSocket::Named(starting.path.clone())];
+    let opened = ran(|io| {
+        open_when_listed(
+            &sockets,
+            "so.tilo.notes",
+            &[],
+            cwd,
+            &spelling,
+            io,
+            Duration::from_secs(2),
+        )
+    });
+    assert_eq!(opened.code, 0, "{}", opened.err);
+    assert_eq!(starting.invoked().len(), 1);
 }
 
 /// From inside an app the admin socket turns the process away, and the

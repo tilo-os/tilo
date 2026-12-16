@@ -10,6 +10,7 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use tilo_actions::remote::{
@@ -591,24 +592,55 @@ pub fn open(
     spelling: &Spelling,
     io: &mut Io<'_>,
 ) -> u8 {
+    open_when_listed(sockets, app, items, cwd, spelling, io, Duration::ZERO)
+}
+
+/// A newly prepared workspace can answer while it is still registering
+/// packages. Wait only for an absent offer, on the same connection. Never
+/// replay an invocation or retry a refusal.
+pub fn open_when_listed(
+    sockets: &[ControlSocket],
+    app: &str,
+    items: &[String],
+    cwd: &Path,
+    spelling: &Spelling,
+    io: &mut Io<'_>,
+    wait: Duration,
+) -> u8 {
     let mut desktop = match connect(sockets) {
         Ok(desktop) => desktop,
         Err(sentence) => return said(Err(sentence), io),
     };
-    let rows = match offered(&mut desktop, app, spelling) {
-        Ok(rows) => rows,
-        Err(sentence) => return said(Err(sentence), io),
-    };
-    let apps = apps(&rows);
-    let listed: Vec<(&str, &str)> = apps.iter().map(|(id, label, _)| (*id, *label)).collect();
-    let chosen = match app_meant(app, &listed) {
-        Ok(Some(id)) => apps.iter().find(|(listed, _, _)| *listed == id),
-        Ok(None) => None,
-        Err(sentence) => return said(Err(sentence), io),
-    };
-    let Some(&(id, label, row)) = chosen else {
-        let _ = writeln!(io.err, "There is no app called “{app}”.");
-        return 1;
+    let began = Instant::now();
+    let mut pause = Duration::from_millis(25);
+    let mut rows;
+    let (id, label, row) = loop {
+        rows = match offered(&mut desktop, app, spelling) {
+            Ok(rows) => rows,
+            Err(sentence) => return said(Err(sentence), io),
+        };
+        let apps = apps(&rows);
+        let listed: Vec<_> = apps.iter().map(|(id, label, _)| (*id, *label)).collect();
+        match app_meant(app, &listed) {
+            Ok(Some(id)) => {
+                if let Some(chosen) = apps.into_iter().find(|(listed, _, _)| *listed == id) {
+                    break chosen;
+                }
+            }
+            Err(sentence) => return said(Err(sentence), io),
+            Ok(None) => {}
+        }
+        let remaining = wait.saturating_sub(began.elapsed());
+        if remaining.is_zero() {
+            if wait.is_zero() {
+                let _ = writeln!(io.err, "There is no app called “{app}”.");
+            } else {
+                let _ = writeln!(io.err, "Timed out waiting for “{app}” to become available.");
+            }
+            return 1;
+        }
+        std::thread::sleep(pause.min(remaining));
+        pause = pause.saturating_mul(2).min(Duration::from_millis(500));
     };
     let (target, args) = if items.is_empty() {
         (target(row), Map::new())

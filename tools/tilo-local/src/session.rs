@@ -429,6 +429,19 @@ fn opened_as(repo: &Path, app: &str) -> String {
 /// then is said not to have, and the session is ready without it.
 pub const APP_OPENS_WITHIN: Duration = Duration::from_mins(1);
 
+/// The workspace starts answering before every package prepared for this
+/// session has appeared. Ask the CLI to wait for its offer before opening.
+pub fn open_prepared(bin: &Path, id: &str) -> Command {
+    let mut command = Command::new(bin.join("tilo"));
+    command.args([
+        "open",
+        "--wait-for-app",
+        &APP_OPENS_WITHIN.as_secs().to_string(),
+        id,
+    ]);
+    command
+}
+
 /// Open `app` (a directory name under apps/ or apps/tl) in the session `ready` describes, as a
 /// person's `tilo open` does, unless a window of it is open already (a session started again on
 /// its state keeps its windows), and wait until its window has drawn.
@@ -447,25 +460,18 @@ pub fn open_app(ready: &str, repo: &Path, app: &str) -> Result<(), String> {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     };
     let began = Instant::now();
-    // The session answers before every app it installed is offered to open: a refusal is asked
-    // again until the app opens or the time it has is up, and then said as the session said it.
-    while drawn_window(&windows()?, &id).is_none() {
-        let out = Command::new(Path::new(&bin).join("tilo"))
-            .args(["open", &id])
+    if drawn_window(&windows()?, &id).is_none() {
+        let out = open_prepared(Path::new(&bin), &id)
             .env("TILO_TEST_CONTROL", &control)
             .env("XDG_RUNTIME_DIR", &runtime)
             .output()
             .map_err(|error| format!("{bin}/tilo: {error}"))?;
-        if out.status.success() {
-            break;
-        }
-        if began.elapsed() > APP_OPENS_WITHIN {
+        if !out.status.success() {
             return Err(format!(
                 "`tilo open {id}` failed: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ));
         }
-        std::thread::sleep(Duration::from_millis(250));
     }
     while drawn_window(&windows()?, &id) != Some(true) {
         if began.elapsed() > APP_OPENS_WITHIN {

@@ -227,8 +227,14 @@ fn open(args: Vec<String>) -> Result<ExitCode, String> {
     }
 
     eprintln!("==> opening {app_id} as a standalone window");
-    let status = Command::new(bin.join("tilo"))
-        .args(["open", app_id])
+    let mut open = if requested_apps.is_empty() {
+        let mut command = Command::new(bin.join("tilo"));
+        command.args(["open", app_id]);
+        command
+    } else {
+        session::open_prepared(&bin, app_id)
+    };
+    let status = open
         .env("XDG_RUNTIME_DIR", &runtime)
         .env("TILO_IDENTITY_ROOT", state.join("identity"))
         .env_remove("TILO_TEST_CONTROL")

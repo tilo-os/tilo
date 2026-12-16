@@ -212,6 +212,9 @@ enum Cmd {
                       An app this computer doesn't have yet is downloaded first."
     )]
     Open {
+        /// Wait up to this many seconds for the workspace to list the app.
+        #[arg(long, value_name = "SECONDS", default_value_t = 0)]
+        wait_for_app: u64,
         /// The app: its name, a word of its name, or its id.
         app: String,
         /// Files or links to open in it.
@@ -1101,7 +1104,11 @@ fn app_open(args: &[OsString], spelling: &tilo_control::front::Spelling) -> Resu
         .get_many::<String>("items")
         .map(|items| items.cloned().collect())
         .unwrap_or_default();
-    Ok(desktop::run_open(&app, &items, spelling))
+    let wait = matches
+        .get_one::<u64>("wait_for_app")
+        .copied()
+        .unwrap_or_default();
+    Ok(desktop::run_open(&app, &items, spelling, wait))
 }
 
 /// `tilo do`'s option that says the action is the person's own: refused unless this computer
@@ -1447,7 +1454,11 @@ fn run(mut cli: Cli) -> Result<ExitCode> {
         | Cmd::Invocations { .. }
         | Cmd::Action { .. }
         | Cmd::Sdk { .. } => bail!("run_hosted takes the hosted commands"),
-        Cmd::Open { app, items } => Ok(desktop::run_open(&app, &items, &spelling)),
+        Cmd::Open {
+            app,
+            items,
+            wait_for_app,
+        } => Ok(desktop::run_open(&app, &items, &spelling, wait_for_app)),
         Cmd::Server { cmd } => server::serve(cmd),
         Cmd::Machine { cmd } => machine::serve(cmd, cli.json),
         Cmd::Complete { what, prefix } => Ok(desktop::complete(
@@ -2868,7 +2879,7 @@ mod tests {
                 .expect("open parses");
             assert!(matches!(
                 open.cmd,
-                Cmd::Open { ref app, ref items } if app == "calc" && items == &["a.txt", "https://tilo.so"]
+                Cmd::Open { ref app, ref items, wait_for_app: 0 } if app == "calc" && items == &["a.txt", "https://tilo.so"]
             ));
             let run = Cli::try_parse_from(["tilo", "do", "rename-note", "title=Groceries", "--force"])
                 .expect("do parses");
