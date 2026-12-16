@@ -998,6 +998,24 @@ fn move_line(name: &str, measured: &Measured, plain: &Plain) -> String {
     )
 }
 
+/// The move's kept time and its ratio over the plain copy, as a pair of figures t reads from the
+/// line it is printed on: `the split run: the move took 3.71s | over the plain copy 7.2x`.
+///
+/// A check that fails its bound has one round's log kept, and the ratio is a figure of every
+/// round: printed this way, a paired run reads each round's ratio off the round itself.
+fn move_metrics(name: &str, measured: &Measured, plain: &Plain) {
+    // A move cut off at the bound kept fewer pieces than it was moving: its time is the bound it
+    // was given, not the move, so it has no rate and no ratio to the copy.
+    if measured.arrived != measured.pieces {
+        return;
+    }
+    eprintln!(
+        "{name}: the move took {:.2}s | over the plain copy {:.1}x",
+        measured.took.as_secs_f64(),
+        measured.took.as_secs_f64() / plain.fastest.as_secs_f64(),
+    );
+}
+
 /// The move met the bound, and the record written while it moved reached the server within a
 /// frame.
 fn assert_move(
@@ -1837,6 +1855,8 @@ fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     let split_line = move_line("the split run", &split, &plain);
     let shared_line = move_line("the shared-core run", &shared, &plain);
     eprintln!("{split_line}\n{shared_line}");
+    move_metrics("the split run", &split, &plain);
+    move_metrics("the shared-core run", &shared, &plain);
     if !cpus.separated() {
         eprintln!(
             "the sides were not separated: the CPUs this run may use are {:?}",
