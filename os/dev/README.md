@@ -226,10 +226,9 @@ re-implementation of it, and both need `sshpass` on the host.
   Fedora 43 toolbox (glibc 2.42) and run on F44 (newer glibc) — forward-compatible.
   Keep the image base ≥ the toolbox's Fedora release. (Our binaries only need
   GLIBC ≤ 2.39 anyway.)
-- **Browser (Servo) omitted.** Unmaintained and doesn't build on GCC 15 / C23
-  (glsl-optimizer `once_flag` conflict). `--with-browser` re-enables it with
-  `CFLAGS=-std=gnu17`, but you must also restore the `COPY browser` lines in the
-  Containerfile.
+- **Browser.** The desktop image includes the Chromium engine runtime by
+  default. Keep it enabled for the install cycle, which opens a local page
+  and verifies the rendered text.
 - **AF_UNIX socket path ≤ 108 bytes.** The monitor socket lives at
   `/tmp/tilo-vm/mon.sock`; don't relocate `TILO_RUN` somewhere deep.
 - **Use the AMD/Intel iGPU for GL, not NVIDIA.** virglrenderer + NVIDIA's EGL is
@@ -241,10 +240,18 @@ re-implementation of it, and both need `sshpass` on the host.
 
 ## Installer (self-install)
 
-Tilo installs with its own installer: a bootable live qcow2 that
-runs the graphical installer (`installer/`, binary `tilo-installer`) under `cage`
-and **self-installs the booted image** onto a target disk — offline, no network
-pull.
+The [OS build](../../docs/release-pipeline.md#how-a-source-change-reaches-a-disk)
+produces a bootable image for each architecture. The live qcow2 disk runs
+[tilo-installer](../../apps/imager/Cargo.toml) under Cage. It copies the
+image it booted from to the target disk, so installation works offline.
+
+For changes to screen detection, run the installer scripts against simulated
+guest frames first. This checks when the test can type a secret, how it handles
+a failed view, and which screen it expects after reboot. It needs no OS image.
+
+```sh
+t exec -- bash -c 'python3 -I os/tests/installer_cycle_graphics.py && bash os/tests/vm_release_check_invariants.sh'
+```
 
 For a desktop issue, start with a headless session. It reuses the session
 build and skips disk assembly and installation.
@@ -270,6 +277,19 @@ For screenshots and logs from that exact run, use
 `t outputs --run RUN_ID installer-cycle-aarch64` and look under
 `target/installer-cycle/aarch64/`. The development disk is unsigned.
 Release qualification still requires both architectures and all three modes.
+
+Read `cycle-timing.txt` for time inside the VM cycle. The run duration in
+`t` also includes queueing, compilation and disk assembly. If the client
+disconnects, use `t follow RUN_ID` to reconnect. For an unexpected rebuild,
+`t why-miss --run RUN_ID --check dev-installer-medium-aarch64` compares
+the inputs with the closest cached build.
+
+After setup, the [early sign-in screen](../../docs/security/sign-in.md)
+can ask for the account password before the encrypted volume opens. A closed
+guest console at this point is expected. Compare `19-reboot-greeter.png`
+with `20-reboot-desktop.png` and check the hostname in `20-reboot-login.txt`.
+The normal session greeter, when present, reports keyboard focus over its
+console. A screenshot alone cannot confirm that sign-in succeeded.
 
 For Windows ARM64 development, `t test dev-installer-medium-aarch64` builds the
 ARM64 installer medium from the OS image of the same commit, and `t outputs
