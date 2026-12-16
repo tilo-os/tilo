@@ -1,7 +1,8 @@
 //! What text typed on the canvas finds and stands, and how a query starts.
 
 use super::{
-    Target as Placed, found_place, found_resource, most_specific, placed, query_state_from_outcome,
+    Target as Placed, found_place, found_resource, most_specific, placed,
+    queries::query_state_from_outcome,
 };
 use tilo_action_policy::ActingPolicy as _;
 use tilo_desktop_search::{Hit, InvokeTarget, ResourceKind, Target};

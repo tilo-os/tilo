@@ -33,7 +33,7 @@ use published::{
 };
 pub use published::{place_kind_resource, resources, row_kind_resource, strip_kind_resource};
 mod queries;
-use queries::{query_resource, query_state_from_outcome, query_target, settle};
+use queries::{query_resource, query_target, settle};
 
 /// How many of one app's resources a person's recents list: a list of what was opened lately,
 /// never the app's whole catalogue.
@@ -917,52 +917,21 @@ impl Layout {
         // the app answers, and answers into it (`Self::answer_query`). A question goes to the
         // person's agent instead (shell.md §8.1), never both.
         let question = tilo_desktop_search::answers::question::asks(text);
-        let local = if !question && view.is_empty() && strip.is_none() {
-            named
-                .as_deref()
-                .and_then(|id| queries::alternatives(&self.catalog.borrow(), hits, id, text))
-        } else {
+        let pending = if question {
             None
-        };
-        let remote = if named.is_none() && !question {
-            ask_origin(text)
+        } else if let Some(id) = &named {
+            if view.is_empty() && strip.is_none() {
+                queries::alternatives(&self.catalog.borrow(), hits, id, text)
+                    .map(|query| (query, None))
+            } else {
+                None
+            }
         } else {
-            None
+            ask_origin(text).map(|answer| queries::from_origin(text, answer))
         };
-        let pending = local.map(|q| (q, None)).or_else(|| {
-            remote.map(|(app, kind, held, outcome)| {
-                let (state, reason) = query_state_from_outcome(outcome);
-                (
-                    LayoutQueryReading {
-                        key: String::new(),
-                        text: text.to_owned(),
-                        app,
-                        kind,
-                        state,
-                        reason,
-                        matches: Vec::new(),
-                    },
-                    Some(held),
-                )
-            })
-        });
-        if let Some((mut query, held)) = pending {
+        if let Some((query, held)) = pending {
             let surface = self.surface_at_strip(strip)?;
-            let key = surface.place.to_string();
-            query.key.clone_from(&key);
-            for (index, item) in query.matches.iter_mut().enumerate() {
-                item.key = format!("{key}/{index}");
-            }
-            let query_resource = Item::Query.resource(&key);
-            self.catalog
-                .borrow_mut()
-                .remember(&query_resource, query_target(&query));
-            self.queries.borrow_mut().insert(key.clone(), query);
-            // What the app held of the kind when it was asked: what it holds of that kind
-            // afterwards that it did not hold then is what the search found.
-            if let Some(held) = held {
-                self.query_held.borrow_mut().insert(key, held);
-            }
+            let query_resource = self.remember_query(surface.place, query, held);
             let action = LayoutAction::Place {
                 workspace: surface.workspace,
                 row: surface.row,
@@ -1023,6 +992,30 @@ impl Layout {
         };
         self.ask(asked, action, busy)?;
         Ok(Some(surface.place))
+    }
+
+    fn remember_query(
+        &self,
+        place: u64,
+        mut query: LayoutQueryReading,
+        held: Option<std::collections::BTreeSet<String>>,
+    ) -> String {
+        let key = place.to_string();
+        query.key.clone_from(&key);
+        for (index, item) in query.matches.iter_mut().enumerate() {
+            item.key = format!("{key}/{index}");
+        }
+        let query_resource = Item::Query.resource(&key);
+        self.catalog
+            .borrow_mut()
+            .remember(&query_resource, query_target(&query));
+        self.queries.borrow_mut().insert(key.clone(), query);
+        // What the app held of the kind when it was asked: what it holds of that kind
+        // afterwards that it did not hold then is what the search found.
+        if let Some(held) = held {
+            self.query_held.borrow_mut().insert(key, held);
+        }
+        query_resource
     }
 
     /// The place `place` shows what `answer` says, when the app the query asked has answered:

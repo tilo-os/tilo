@@ -6,6 +6,28 @@ use tilo_actions::{ResourceSpec, ResourceViewSpec};
 use super::published::Query;
 use super::{Item, LayoutQueryReading, LayoutRefReading, QUERY_KIND, SearchOutcome, Target, Words};
 
+pub(super) fn from_origin(
+    text: &str,
+    (app, kind, held, outcome): super::AskOriginAnswer,
+) -> (
+    LayoutQueryReading,
+    Option<std::collections::BTreeSet<String>>,
+) {
+    let (state, reason) = query_state_from_outcome(outcome);
+    (
+        LayoutQueryReading {
+            key: String::new(),
+            text: text.to_owned(),
+            app,
+            kind,
+            state,
+            reason,
+            matches: Vec::new(),
+        },
+        Some(held),
+    )
+}
+
 pub(super) fn query_state_from_outcome(outcome: SearchOutcome) -> (String, String) {
     match outcome {
         Ok(()) => ("searching".to_owned(), String::new()),

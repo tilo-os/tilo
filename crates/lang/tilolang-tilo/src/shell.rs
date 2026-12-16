@@ -62,6 +62,10 @@ pub const SHELL_FILES: &[(&str, &str)] = &[
         include_str!("../../../../apps/tl/shell/docks.tl"),
     ),
     (
+        "editor.tl",
+        include_str!("../../../../apps/tl/shell/editor.tl"),
+    ),
+    (
         "feedback.tl",
         include_str!("../../../../apps/tl/shell/feedback.tl"),
     ),
