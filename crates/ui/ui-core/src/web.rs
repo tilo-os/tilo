@@ -963,13 +963,28 @@ impl WebRender for IconWidget {
         let tone = props.tone.map(tone_cls).unwrap_or("");
         let sec = if props.secondary { " secondary" } else { "" };
         let acc = if props.accent { " tone-accent" } else { "" };
-        let _ = write!(out, "<span class=\"w-icon {tone}{sec}{acc}\"");
+        let icon = props.glyph();
+        let tile = if props.tile { " app-tile" } else { "" };
+        let _ = write!(out, "<span class=\"w-icon {tone}{sec}{acc}{tile}\"");
+        if props.tile {
+            let size = match props.size.unwrap_or_default() {
+                crate::widget::IconSize::Small => 14,
+                crate::widget::IconSize::Regular => 20,
+                crate::widget::IconSize::Large => 24,
+            };
+            let _ = write!(out, " style=\"--tile-size:{size}px;");
+            tilo_ui_base::icons::tile::write_stops(out, icon.name());
+            out.push('"');
+        }
         ctx.write_key_attr(out);
         if let Some(desc) = props.description.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(out, " role=\"img\" aria-label=\"{}\"", escape(desc));
         }
         out.push('>');
-        out.push_str(&ctx.icon_svg(props.glyph()));
+        if props.tile {
+            tilo_ui_base::icons::tile::write_svg(out, icon);
+        }
+        out.push_str(&ctx.icon_svg(icon));
         out.push_str("</span>");
     }
 }

@@ -6,6 +6,42 @@ use super::test_support::*;
 use super::*;
 use tilo_ui_base::{component::Fired, component::Intent};
 
+#[test]
+fn a_desktop_keeps_restored_windows_in_reach_without_moving_the_canvas() {
+    for contain_pins in [false, true] {
+        let mut map = Map::from_props(
+            "work",
+            MapProps {
+                contain_pins,
+                ..MapProps::default()
+            },
+        )
+        .pin(
+            "note",
+            place(700., 400., 420., 370., false),
+            Box::new(tilo_ui_base::widget::Spacer::new()),
+        )
+        .pin(
+            "wide",
+            place(-50., 40., 960., 750., false),
+            Box::new(tilo_ui_base::widget::Spacer::new()),
+        );
+        laid(&mut map);
+        let drawn = map.laid.borrow();
+        if contain_pins {
+            assert_eq!(drawn["note"], Rect::new(380., 230., 800., 600.));
+            assert_eq!(drawn["wide"], Rect::new(0., 0., 800., 600.));
+        } else {
+            assert_eq!(drawn["note"], Rect::new(700., 400., 1120., 770.));
+            assert_eq!(drawn["wide"], Rect::new(-50., 40., 910., 790.));
+        }
+        assert_eq!(
+            map.canvas_places()["note"],
+            place(700., 400., 420., 370., false)
+        );
+    }
+}
+
 /// Over the free canvas the pointer is a text cursor, since a click there puts a caret to write
 /// at; over a place, what the place holds says, and outside the map the map says nothing.
 #[test]

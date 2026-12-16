@@ -252,9 +252,10 @@ view edit_dock(s: Shell) {
 }
 
 /// The inspector lives above the work. Changes apply to the shell as they are made.
-view desktop_editor(s: Shell, compact: Bool) {
-    let free = cases(Edge)
-        .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
+// Use the desktop's offer. The inspector itself is always a narrow column.
+view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
+    let wide = not compact and room >= 1060.0
+    let viewport = (height_px - if compact { 346.0 } else { 350.0 }).max(100.0).min(480.0)
     let selected = s.docks.find(d -> d.id() == s.editing)
     let current = if s.editing == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
     if not compact and s.editing != "windows" {
@@ -275,7 +276,7 @@ view desktop_editor(s: Shell, compact: Bool) {
         if s.editing != "bar" {
             if current != .left {
                 row(at: .leading, padding: .section) {
-                    stack(min: 100dp) {
+                    stack(min: if wide and current == .right { 384dp } else { 100dp }) {
                     }
                     edge_target(s, .left)
                 }
@@ -283,20 +284,32 @@ view desktop_editor(s: Shell, compact: Bool) {
             if current != .right {
                 row(at: .trailing, padding: .section) {
                     edge_target(s, .right)
-                    stack(min: 100dp) {
+                    stack(min: if wide { 384dp } else { 100dp }) {
                     }
                 }
             }
         }
     }
-    stack(
-        at: if compact or device.screen.width < 1060 {
-            .center
-        } else if current == .right { .leading } else { .trailing },
-        max: if compact { 288dp } else { 364dp },
-        min: if compact { 288dp } else { 364dp },
-        height: if compact { 386dp } else { 476dp },
-    ) {
+    if not wide {
+        stack(at: .center) {
+            edit_panel(s, compact, viewport)
+        }
+    } else if current == .right {
+        stack(at: .leading, padding: .related) {
+            edit_panel(s, compact, viewport)
+        }
+    } else {
+        stack(at: .trailing, padding: .related) {
+            edit_panel(s, compact, viewport)
+        }
+    }
+}
+
+view edit_panel(s: Shell, compact: Bool, viewport: Float) {
+    let free = cases(Edge)
+        .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
+    let selected = s.docks.find(d -> d.id() == s.editing)
+    stack(max: if compact { 288dp } else { 364dp }, min: if compact { 288dp } else { 364dp }) {
         ui.FloatingPanel(width: if compact { 288.0 } else { 364.0 }) {
             header: {
                 row(align: .center) {
@@ -316,7 +329,7 @@ view desktop_editor(s: Shell, compact: Bool) {
                 }
             }
             body: {
-                stack(height: if compact { 290dp } else { 380dp }, gap: .related) {
+                stack(gap: .related) {
                     row(gap: .tight, wrap: true) {
                         ui.Chip("Desktop", selected: s.editing == "windows") {
                             on press: edit_desktop(s, "windows")
@@ -333,7 +346,7 @@ view desktop_editor(s: Shell, compact: Bool) {
                             }
                         }
                     }
-                    scroll(height: if compact { 236dp } else { 326dp }) {
+                    scroll(height: 1dp * viewport) {
                         stack(gap: .related) {
                             if s.editing == "windows" {
                                 edit_windows(s)
@@ -378,7 +391,7 @@ view desktop_editor(s: Shell, compact: Bool) {
 /// own header. The frame decoration selects its inspector instead of moving it.
 view editor_windows(a: Layout) {
     let front = front_place(a)
-    ui.Map(name: "Desktop", fill) {
+    ui.Map(name: "Desktop", contain_pins: true, fill) {
         for focused in [false, true] {
             for s in strips_here(a).filter(h -> h.placed and not h.leaving) {
                 for p in places_of(a, s.key) {

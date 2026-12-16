@@ -334,6 +334,7 @@ fn chord_binding(keys: &[String]) -> KeyboardBinding {
 fn icon_props(icon: Icon, ink: GlyphInk) -> IconProps {
     IconProps {
         icon,
+        tile: false,
         file_name: None,
         size: Some(IconSize::Large),
         secondary: ink == GlyphInk::Dim,

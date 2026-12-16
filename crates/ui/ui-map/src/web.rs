@@ -189,6 +189,17 @@ impl WebRender for Map {
                 } else {
                     let x = pin.x.unwrap_or(0);
                     let y = pin.y.unwrap_or(0);
+                    if props.contain_pins && !is_world {
+                        let width = pin.width.unwrap_or(360).max(1);
+                        let height = pin.height.unwrap_or(1).max(1);
+                        let _ = write!(
+                            out,
+                            r#"<div class="w-map-pin canvas-pin" style="position:absolute;box-sizing:border-box;width:min({width}px,100%);max-height:100%;left:clamp(0px,{x}px,100% - {width}px);top:clamp(0px,{y}px,100% - {height}px)" data-k="{}">{}</div>"#,
+                            escape(&pin.key),
+                            escape(label)
+                        );
+                        continue;
+                    }
                     let w_style = pin
                         .width
                         .map(|w| format!("width:{w}px;"))

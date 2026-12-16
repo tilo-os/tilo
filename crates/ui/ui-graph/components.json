@@ -1553,6 +1553,11 @@
           "positional": true
         },
         {
+          "name": "tile",
+          "doc": "Present an app using the same artwork and surface as its dock tile.",
+          "type": "bool"
+        },
+        {
           "name": "file_name",
           "doc": "For a file, show its kind from the name. The supplied glyph is the fallback.",
           "type": {
@@ -9572,6 +9577,11 @@
         {
           "name": "ground",
           "doc": "Whether it is a desktop: the windows it holds stand on the desktop's ground ([`SurfaceLevel::Ground`](tilo_ui::widget::primitives::SurfaceLevel)), not on the content colour of the window the map is in.",
+          "type": "bool"
+        },
+        {
+          "name": "contain_pins",
+          "doc": "Keep each pin inside the available area of a fixed desktop. Only the displayed rectangle changes. The canvas position and size stay intact.",
           "type": "bool"
         },
         {

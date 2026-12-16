@@ -3235,6 +3235,11 @@ view channel(c: TextChannel) {
                                 x -> x.conversation == c and writes_in(x, invoker),
                             ) {
                             composer(c, c.messages, d, replying, "Message #{c.name}")
+                        } else {
+                            // An embedded channel can appear before the window opens a draft.
+                            ui.Button("Message #{c.name}", icon: .pencil, role: .plain) {
+                                on press: open(c)
+                            }
                         }
                     }
                 }

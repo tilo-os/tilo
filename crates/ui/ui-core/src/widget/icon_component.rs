@@ -22,6 +22,9 @@ pub struct IconProps {
     #[component(required, positional)]
     #[builders(no_builder)]
     pub icon: Icon,
+    /// Present an app using the same artwork and surface as its dock tile.
+    #[builders(no_builder, no_set)]
+    pub tile: bool,
     /// For a file, show its kind from the name. The supplied glyph is the fallback.
     #[builders(no_builder, no_set)]
     pub file_name: Option<String>,
@@ -46,6 +49,7 @@ impl Default for IconProps {
     fn default() -> Self {
         Self {
             icon: Icon::Info,
+            tile: false,
             file_name: None,
             size: None,
             secondary: false,
@@ -75,6 +79,7 @@ impl Described for IconWidget {
         let icon = props.glyph();
         let IconProps {
             icon: _,
+            tile,
             file_name: _,
             size,
             secondary,
@@ -82,7 +87,8 @@ impl Described for IconWidget {
             tone,
             description,
         } = props;
-        let widget = Self::new(icon).sized(size.unwrap_or_default());
+        let mut widget = Self::new(icon).sized(size.unwrap_or_default());
+        widget.props.tile = tile;
         let widget = match (tone, accent, secondary) {
             (Some(tone), _, _) => widget.tone(tone),
             (None, true, _) => widget.accent(),
@@ -102,6 +108,10 @@ impl Described for IconWidget {
             (None, false, true) => super::Tint::Dim,
             (None, false, false) => super::Tint::Primary,
         };
+        if self.props.tile != props.tile {
+            self.props.tile = props.tile;
+            self.dirty = true;
+        }
         self.set_glyph(props.glyph(), props.size.unwrap_or_default(), tint);
         self.set_description(props.description.filter(|it| !it.trim().is_empty()));
         true

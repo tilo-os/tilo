@@ -621,11 +621,11 @@ html, body {
 .w-btn.tile .w-badge { min-width: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; }
 .w-btn.tile:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
 .w-btn.tile:active:not(:disabled) { background: rgb(0 0 0 / 14%); }
-.w-btn.tile .tile-mark { width: 75%; height: 75%; flex: none; }
-.w-btn.tile .tile-mark + .tilo-glyph { display: none; }
+:is(.w-btn.tile,.w-icon.app-tile) .tile-mark { width: 75%; height: 75%; flex: none; }
+:is(.w-btn.tile,.w-icon.app-tile) .tile-mark + .tilo-glyph { display: none; }
 @media (forced-colors: active), (prefers-contrast: more) {
-  .w-btn.tile .tile-mark { display: none; }
-  .w-btn.tile .tile-mark + .tilo-glyph { display: block; }
+  :is(.w-btn.tile,.w-icon.app-tile) .tile-mark { display: none; }
+  :is(.w-btn.tile,.w-icon.app-tile) .tile-mark + .tilo-glyph { display: block; }
 }
 .w-btn:disabled { opacity: 0.45; cursor: default; }
 
@@ -1919,8 +1919,15 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-magnify.tiled { padding: 4px 6px 8px; --half: 22px; }
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
+.w-icon.app-tile {
+  display: inline-grid; place-items: center; width: var(--tile-size); height: var(--tile-size);
+  flex: none; border-radius: 25%;
+}
+.w-icon.app-tile > .tilo-glyph { width: 60%; height: 60%; }
 .w-magnify.tiled::before {
   content: ""; position: absolute; z-index: -1; inset: 4px 4px 8px; border-radius: 25%;
+}
+.w-icon.app-tile, .w-magnify.tiled::before {
   background: linear-gradient(165deg, var(--tile-0), var(--tile-1), var(--tile-2));
   box-shadow: inset 0 1px rgb(255 255 255 / 40%), 0 1px 3px rgb(0 0 0 / 18%);
 }
@@ -1931,7 +1938,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   .w-layer:has(> .w-magnify:hover) + .w-layer > .w-magnify { --lift: calc(var(--grow) * .35); }
 }
 @media (forced-colors: active), (prefers-contrast: more) {
-  .w-magnify.tiled::before { background: Canvas; border: 1px solid ButtonText; }
+  .w-icon.app-tile, .w-magnify.tiled::before { background: Canvas; border: 1px solid ButtonText; }
 }
 
 .w-layer { position: relative; flex: 1; min-height: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }

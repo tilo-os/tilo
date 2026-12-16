@@ -11,12 +11,10 @@
 view layouts(s: Shell) {
     stack(gap: .section) {
         style_switch(viewing)
-        section("Window buttons") {
-            ui.ToggleGroup(caption: "Window buttons", fill: true) {
-                for style in cases(WindowButtons) {
-                    ui.Segment(style.label(), chosen: s.window_buttons == style) {
-                        on press: set_window_buttons(s, style)
-                    }
+        ui.ToggleGroup(caption: "Window buttons", fill: true) {
+            for style in cases(WindowButtons) {
+                ui.Segment(style.label(), chosen: s.window_buttons == style) {
+                    on press: set_window_buttons(s, style)
                 }
             }
         }
@@ -71,33 +69,35 @@ fn preset_title(preset: ChromePreset) -> Text {
 /// from the preset's own settings rather than pictured.
 view layout_card(s: Shell, preset: ChromePreset) {
     let chosen = s.preset == preset and not s.tuned
-    ui.Card(title: preset_title(preset), selected: chosen) {
+    ui.Card(accessible_name: preset_title(preset), selected: chosen) {
         body: {
-            preview(preset)
-            ui.Text(describe(preset), role: .caption, secondary: true)
-            if chosen {
-                ui.Badge("In use", tone: .success)
-            } else {
-                button(apply(s, preset))
+            row(align: .center, gap: .tight) {
+                ui.Text(preset_title(preset), role: .label, fill)
+                if chosen {
+                    ui.Badge("In use", tone: .success)
+                }
             }
+            preview(preset)
+            ui.Text(describe(preset), role: .caption, secondary: true, lines: 2)
         }
+        on activate: apply(s, preset)
     }
 }
 
 /// What a preset is, in a sentence.
 fn describe(preset: ChromePreset) -> Text {
     if preset == .tilo {
-        "A dock at the bottom and the top bar, always shown."
+        "Top bar and a compact dock with plain icons."
     } else if preset == .macos {
-        "A floating, rounded dock that hides when a window covers it; the bar carries the app's menus."
+        "App menus above and a magnifying dock below."
     } else if preset == .windows {
-        "A full-width taskbar at the bottom, always shown."
+        "Centered apps and status in one taskbar."
     } else if preset == .gnome {
-        "The top bar alone; the overview on demand."
+        "Top bar with the overview on demand."
     } else if preset == .windows_desktop {
-        "Windows floating over the screen, each with its own bar, the focused window's commands in the top bar, and a dock at the foot."
+        "Floating windows, app menus and a small dock."
     } else {
-        "No chrome at rest: the screen edges reveal the bar and the dock."
+        "Move to an edge to reveal the bar or dock."
     }
 }
 
@@ -112,7 +112,7 @@ view preview(preset: ChromePreset) {
         or preset == .macos
         or preset == .windows
         or preset == .windows_desktop
-    stack(gap: .tight, height: if preset == .windows_desktop { 9rem } else { 7rem }) {
+    stack(gap: .tight, height: 9.5rem) {
         if preset == .minimal {
             row(align: .center, distribute: .center, padding: .tight) {
                 ui.Badge("Top edge", tone: .neutral)
@@ -155,6 +155,7 @@ view preview(preset: ChromePreset) {
             row(align: .center, distribute: .center) {
                 ui.Chrome(
                     shape: if preset == .windows { .square } else { .rounded },
+                    fill: if preset == .windows { 1 } else { 0 },
                     material: if preset == .windows { .calm } else { .glass },
                 ) {
                     row(align: .center, padding: .tight) {
@@ -182,23 +183,24 @@ view preview_bar(preset: ChromePreset) {
     }
 }
 
-/// The miniature dock: the launcher and three items, on the fit the preset gives it.
+/// The same app marks as the dock, without live buttons inside a selectable card.
 view preview_dock(preset: ChromePreset) {
-    if preset == .windows {
-        row(gap: .tight, align: .center, fill) {
-            ui.Icon(.layout_grid, size: .small)
-            ui.Icon(.file_text, size: .small)
-            ui.Icon(.message_square, size: .small)
-            spacer
-            ui.Icon(.mail, size: .small)
-        }
-    } else {
-        row(gap: .tight, align: .center) {
-            ui.Icon(.layout_grid, size: .small)
-            ui.Icon(.file_text, size: .small)
-            ui.Icon(.message_square, size: .small)
-            ui.Icon(.mail, size: .small)
-        }
+    let tiled = preset != .tilo
+    row(
+        gap: .tight,
+        align: .center,
+        distribute: .center,
+        fill: if preset == .windows { 1 } else { 0 },
+    ) {
+        ui.Icon(.layout_grid, size: if preset == .macos { .large } else { .regular }, tile: tiled)
+        ui.Icon(.file_text, size: if preset == .macos { .large } else { .regular }, tile: tiled)
+        ui.Icon(.mail, size: if preset == .macos { .large } else { .regular }, tile: tiled)
+        ui.Icon(
+            .message_square,
+            size: if preset == .macos { .large } else { .regular },
+            tile: tiled,
+        )
+        ui.Icon(.folder, size: if preset == .macos { .large } else { .regular }, tile: tiled)
     }
 }
 

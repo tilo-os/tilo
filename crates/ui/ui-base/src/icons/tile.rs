@@ -1,9 +1,137 @@
-//! Layered application marks on a dock tile. Only icon-only tile buttons opt in.
+//! Layered application marks on a dock tile. Shared by dock buttons and app previews.
 //! Native and web use the same paths. A regular toolbar keeps its line icons.
 use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use super::{Affine, BezPath, Color, Fill, Icon, Rect, RoundedRect, Scene, path_from_d};
+
+use crate::ColorCompat;
+
+fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
+    use crate::tokens::colors::PresenceHue;
+    match identity {
+        "layout-grid" => PresenceHue::Violet,
+        "folder" | "folder-open" => PresenceHue::Sky,
+        "file-text" | "notebook" => PresenceHue::Amber,
+        "mail" | "inbox" => PresenceHue::Blue,
+        "message-square" | "messages-square" => PresenceHue::Green,
+        _ => PresenceHue::of_identity(identity),
+    }
+}
+
+/// Gamut mapping each colour is expensive. Share the palette between
+/// docks and frames, including while the pointer moves along the run.
+fn tile_stops(
+    hue: crate::tokens::colors::PresenceHue,
+    dark: bool,
+    identity: &str,
+) -> [vello::peniko::Color; 3] {
+    use crate::tokens::colors::PresencePalette;
+    use std::sync::OnceLock;
+    static VIVID: OnceLock<[PresencePalette; 3]> = OnceLock::new();
+    static LIGHT: OnceLock<[PresencePalette; 3]> = OnceLock::new();
+    static DARK: OnceLock<[PresencePalette; 3]> = OnceLock::new();
+    // Paper illustrations keep their colour at night. A small amber tile
+    // needs a warm shadow: mapping yellow to low lightness turns it brown.
+    if matches!(identity, "file-text" | "notebook") {
+        return if dark {
+            [(255, 201, 61), (244, 153, 27), (202, 96, 19)]
+        } else {
+            [(255, 220, 91), (255, 177, 32), (229, 120, 16)]
+        }
+        .map(|(r, g, b)| Color::from_rgb8(r, g, b));
+    }
+    static NIGHT: OnceLock<[PresencePalette; 3]> = OnceLock::new();
+    let ramps = if dark && illustrated(identity) {
+        NIGHT.get_or_init(|| [0.71, 0.56, 0.46].map(|l| PresencePalette::new(l, 0.16)))
+    } else if dark {
+        DARK.get_or_init(|| [0.56, 0.46, 0.36].map(|l| PresencePalette::new(l, 0.16)))
+    } else if crate::icons::tile::illustrated(identity) {
+        VIVID.get_or_init(|| [0.78, 0.64, 0.54].map(|l| PresencePalette::new(l, 0.17)))
+    } else {
+        LIGHT.get_or_init(|| [0.92, 0.82, 0.72].map(|l| PresencePalette::new(l, 0.16)))
+    };
+    ramps.each_ref().map(|ramp| ramp.hue(hue))
+}
+
+/// CSS gradient stops shared by the live dock and app thumbnails.
+pub fn write_stops(out: &mut String, identity: &str) {
+    let hue = tile_hue(identity);
+    let stops = |dark| {
+        tile_stops(hue, dark, identity).map(|color| {
+            let c = color.to_rgba8();
+            format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
+        })
+    };
+    for (i, (light, dark)) in stops(false).into_iter().zip(stops(true)).enumerate() {
+        let _ = write!(out, "--tile-{i}:light-dark({light},{dark});");
+    }
+}
+
+/// Paint the tile behind an app mark. Growth lifts the contact shadow
+/// while the pointer moves along a dock. Static previews use zero.
+pub fn background(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    theme: &crate::theme::Theme,
+    identity: &str,
+    growth: f64,
+) {
+    let colors = &theme.tokens.colors;
+    let ground = colors.surfaces.base;
+    let hue = tile_hue(identity);
+    let body = crate::icons::tile::surface(rect);
+    let face = body.rect();
+    let radius = body.radii().top_left;
+    let elevation = &theme.tokens.elevation;
+    if theme.colors_are_forced() || colors.palette.high_contrast {
+        scene.fill(vello::peniko::Fill::NonZero, transform, ground, None, &body);
+        scene.stroke(
+            &vello::kurbo::Stroke::new(1.0),
+            transform,
+            colors.border_standard,
+            None,
+            &body,
+        );
+    } else {
+        let mut shade = elevation.contact;
+        let lift = crate::num::f32_of_f64(growth.min(1.0));
+        shade.blur *= 1.0 + lift;
+        shade.offset_y *= 1.0 + lift;
+        crate::surface::shadow(scene, transform, face, radius, &shade);
+        // A continuous highlight across the upper shoulder, with
+        // deeper colour at the foot. Preserve the theme's ink contrast.
+        let [top, middle, bottom] = tile_stops(hue, colors.palette.dark, identity);
+        let gradient = vello::peniko::Gradient::new_linear(
+            (face.x0, face.y0),
+            (face.x0 + face.width() * 0.28, face.y1),
+        )
+        .with_stops([top, middle, bottom].as_slice());
+        scene.fill(
+            vello::peniko::Fill::NonZero,
+            transform,
+            &gradient,
+            None,
+            &body,
+        );
+        let rim = vello::peniko::Gradient::new_linear((face.x0, face.y0), (face.x0, face.y1))
+            .with_stops(
+                [
+                    elevation.glass_inner.color.with_alpha_factor(2.0),
+                    colors.overlay_border_subtle,
+                ]
+                .as_slice(),
+            );
+        scene.stroke(
+            &vello::kurbo::Stroke::new(1.0),
+            transform,
+            &rim,
+            None,
+            &crate::surface::edge_outline(face, radius),
+        );
+    }
+}
 
 /// The colored square and the feedback drawn over it share this contour.
 /// The parent offsets its centre to leave space for the running indicator.
@@ -103,8 +231,71 @@ const FOLDER: &[Layer] = &[
     (FOLD, "M1 18L23 13V18Q23 21 20 21H4Q1 21 1 18Z"),
 ];
 
+const TASKS: &[Layer] = &[
+    (
+        SHADE,
+        "M3 6Q3 3 6 3H18Q21 3 21 6V20Q21 23 18 23H6Q3 23 3 20Z",
+    ),
+    (
+        PAPER,
+        "M3 5Q3 2 6 2H18Q21 2 21 5V19Q21 22 18 22H6Q3 22 3 19Z",
+    ),
+    (SKY, "M4 8L5.5 6.5L7 8L10 4.5L11.5 6L7 11Z"),
+    (
+        [248, 128, 55, 255],
+        "M5 16A2.25 2.25 0 1 0 9.5 16A2.25 2.25 0 1 0 5 16Z",
+    ),
+    (INK, "M12 7H19V9H12ZM12 15H19V17H12Z"),
+];
+const CALENDAR: &[Layer] = &[
+    (
+        SHADE,
+        "M1 6Q1 3 4 3H20Q23 3 23 6V20Q23 23 20 23H4Q1 23 1 20Z",
+    ),
+    (
+        PAPER,
+        "M1 6Q1 3 4 3H20Q23 3 23 6V18Q23 21 20 21H4Q1 21 1 18Z",
+    ),
+    ([247, 75, 90, 255], "M1 6Q1 3 4 3H20Q23 3 23 6V8H1Z"),
+    (PAPER, "M6 1H8V6H6ZM16 1H18V6H16Z"),
+    (
+        INK,
+        "M5 10H8V13H5ZM10.5 10H13.5V13H10.5ZM16 10H19V13H16ZM5 15H8V18H5ZM16 15H19V18H16Z",
+    ),
+    ([247, 75, 90, 255], "M10 14.5H14V18.5H10Z"),
+];
+const MUSIC: &[Layer] = &[(
+    PAPER,
+    "M8 5L21 2V16C21 20 14 21 14 17C14 15 16 14 19 14V7L10 9V19C10 23 2 24 2 20C2 17 5 16 8 16Z",
+)];
+const PHOTOS: &[Layer] = &[
+    (SHADE, "M1 6L20 3L23 20L4 23Z"),
+    (PAPER, "M1 5L20 2L23 19L4 22Z"),
+    (SKY, "M3.5 7L18.5 4.5L20.5 16L5.5 18.5Z"),
+    ([255, 222, 96, 255], "M6 10A2 2 0 1 0 10 10A2 2 0 1 0 6 10Z"),
+    ([16, 158, 121, 255], "M5.5 18.5L10 12L13 14L17 8L20.5 16Z"),
+    ([99, 221, 165, 255], "M5.5 18.5L10 12L16 16.75Z"),
+];
+const TERMINAL: &[Layer] = &[
+    (
+        FOLD,
+        "M0 6Q0 3 3 3H21Q24 3 24 6V18Q24 21 21 21H3Q0 21 0 18Z",
+    ),
+    ([23, 32, 52, 255], "M1 7H23V18Q23 20 21 20H3Q1 20 1 18Z"),
+    (
+        [109, 240, 191, 255],
+        "M4 10L5.5 8.5L10.5 13L5.5 18L4 16.5L7.5 13Z",
+    ),
+    (PAPER, "M12 16H19V18H12Z"),
+];
+
 fn layers(icon: &str) -> &'static [Layer] {
     match icon {
+        "calendar" => CALENDAR,
+        "list-checks" => TASKS,
+        "music" => MUSIC,
+        "image" => PHOTOS,
+        "terminal" => TERMINAL,
         "layout-grid" => LAUNCHER,
         "file-text" | "notebook" => NOTES,
         "mail" => MAIL,
@@ -175,6 +366,11 @@ mod tests {
             Icon::FileText,
             Icon::Folder,
             Icon::MessageSquare,
+            Icon::Calendar,
+            Icon::ListChecks,
+            Icon::Music,
+            Icon::Image,
+            Icon::Terminal,
             Icon::Settings,
         ] {
             let illustrated = icon != Icon::Settings;

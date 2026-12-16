@@ -146,16 +146,7 @@ impl WebRender for Magnify {
             "<div class=\"w-magnify{tiled}{axis}\" style=\"zoom:{scale};--grow:{zoom};"
         );
         if let Some(identity) = &props.tile {
-            let hue = crate::magnify::tile_hue(identity);
-            let stops = |dark| {
-                crate::magnify::tile_stops(hue, dark, identity).map(|color| {
-                    let c = color.to_rgba8();
-                    format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
-                })
-            };
-            for (i, (light, dark)) in stops(false).into_iter().zip(stops(true)).enumerate() {
-                let _ = write!(out, "--tile-{i}:light-dark({light},{dark});");
-            }
+            tilo_ui_base::icons::tile::write_stops(out, identity);
         }
         out.push('"');
         ctx.write_key_attr(out);

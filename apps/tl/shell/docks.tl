@@ -62,23 +62,22 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
     let edge = extra?.edge ?? s.dock_edge
     let side = edge == .left or edge == .right
     let scale = extra?.scale ?? s.dock_scale
+    let extent = if space.compact { 48.0 } else { 40.0 }
     ui.Drawing(
-        [0.14, 0.3, 0.46]
-            .map(
-                position -> ui.Shape.ellipse(
-                    cx: if side { position + 0.2 } else { 0.5 },
-                    cy: if side {
-                        0.5
-                    } else if edge == .top { 1.0 - position } else { position },
-                    rx: if side { 0.036 } else { 0.09 },
-                    ry: if side { 0.09 } else { 0.036 },
-                    fill: .some(.muted),
-                ),
+        [
+            ui.Shape.line(
+                x1: if side { 0.15 } else { 0.5 },
+                x2: if side { 0.85 } else { 0.5 },
+                y1: if side { 0.5 } else if edge == .top { 0.32 } else { 0.08 },
+                y2: if side { 0.5 } else if edge == .top { 0.92 } else { 0.68 },
+                stroke: .muted,
+                weight: .hairline,
             ),
+        ],
         meaning: .picture,
         label: .some("Resize dock"),
-        width: .some(if side { 40.0 } else { 16.0 }),
-        height: .some(if side { 16.0 } else { 40.0 }),
+        width: .some(if side { extent } else { 16.0 }),
+        height: .some(if side { 16.0 } else { extent }),
     ) {
         on drag_start(x, y): set(origin, scale - grip_position(edge, x, y))
         on drag(x, y): set(preview, grip_size(origin, edge, x, y))

@@ -117,7 +117,7 @@ view shell_view(a: Layout) screen "Desktop shell" {
         // The control hints stand over all of it: a hint teaches a control beside where it is,
         // whatever the style drew there.
         if shell.editing != "" {
-            desktop_editor(shell, space.compact)
+            desktop_editor(shell, space.compact, space.width * space.rem, space.height * space.rem)
         } else {
             control_hints()
         }

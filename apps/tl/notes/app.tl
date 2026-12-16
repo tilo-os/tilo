@@ -1930,30 +1930,38 @@ template view note_page(
         for f in refused_pictures(n) {
             ui.StatusLine(f, status: .warning)
         }
-        if not sub_notes.is_empty() {
-            section("Sub-notes ({sub_notes.len()})") {
-                stack(gap: .tight) {
-                    for child in sub_notes {
-                        ui.ListRow(
-                            title: meta(child).title,
-                            secondary: child.body.excerpt,
-                            icon: if child.pinned { .pin } else { .file_text },
-                        ) {
-                            on activate: open(child)
+        if not sub_notes.is_empty() or not backlinks.is_empty() {
+            std.after_body {
+                if not sub_notes.is_empty() {
+                    section("Sub-notes ({sub_notes.len()})") {
+                        stack(gap: .tight) {
+                            for child in sub_notes {
+                                ui.ListRow(
+                                    title: meta(child).title,
+                                    secondary: child.body.excerpt,
+                                    icon: if child.pinned { .pin } else { .file_text },
+                                ) {
+                                    on activate: open(child)
+                                }
+                            }
+                            ui.Button("New sub-note", icon: .plus, role: .plain) {
+                                on press: new_child(n)
+                            }
                         }
                     }
-                    ui.Button("New sub-note", icon: .plus, role: .plain) {
-                        on press: new_child(n)
-                    }
                 }
-            }
-        }
-        if not backlinks.is_empty() {
-            section("Backlinks ({backlinks.len()})") {
-                stack(gap: .tight) {
-                    for b in backlinks {
-                        ui.ListRow(title: meta(b).title, secondary: b.body.excerpt, icon: .link) {
-                            on activate: open(b)
+                if not backlinks.is_empty() {
+                    section("Backlinks ({backlinks.len()})") {
+                        stack(gap: .tight) {
+                            for b in backlinks {
+                                ui.ListRow(
+                                    title: meta(b).title,
+                                    secondary: b.body.excerpt,
+                                    icon: .link,
+                                ) {
+                                    on activate: open(b)
+                                }
+                            }
                         }
                     }
                 }

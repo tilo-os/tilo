@@ -1282,12 +1282,12 @@ d-ye5kpa4r = Vorlagentitel
     .w-minimal = Minimal
 
 d-3rrz5qxq = Beschreibung
-    .w-a-dock-at-the-bottom-and = Ein Dock unten und die obere Leiste, immer sichtbar.
-    .w-a-floating-rounded-dock-that-hides = Ein schwebendes, abgerundetes Dock, das sich versteckt, wenn ein Fenster es bedeckt; die Leiste trägt die Menüs der App.
-    .w-a-full-width-taskbar-at-the = Eine Taskleiste über die ganze Breite unten, immer sichtbar.
-    .w-the-top-bar-alone-the-overview = Nur die obere Leiste; die Übersicht auf Abruf.
-    .w-windows-floating-over-the-screen-each = Fenster schweben über dem Bildschirm, jedes mit eigener Leiste, die Befehle des fokussierten Fensters in der oberen Leiste und ein Dock am Fuß.
-    .w-no-chrome-at-rest-the-screen = Keine Bedienelemente in Ruhe: die Bildschirmkanten zeigen die Leiste und das Dock.
+    .w-top-bar-and-a-compact-dock = Obere Leiste und kompaktes Dock mit schlichten Symbolen.
+    .w-app-menus-above-and-a-magnifying = App-Menüs oben und ein Dock mit Vergrößerung unten.
+    .w-centered-apps-and-status-in-one = Taskleiste mit zentrierten Apps und Statusanzeige.
+    .w-top-bar-with-the-overview-on = Obere Leiste mit Übersicht auf Abruf.
+    .w-floating-windows-app-menus-and-a = Frei bewegliche Fenster, App-Menüs und ein kleines Dock.
+    .w-move-to-an-edge-to-reveal = Bewege den Zeiger zum Rand, um Leiste oder Dock einzublenden.
 
 d-lpwr6szi = Ungelesen-Zeile
     .w-all-read = Alles gelesen
@@ -2127,17 +2127,18 @@ d-kvfaa7ju = Erlaubnishinweis
 
 d-47ahldi3 = Startkarten
     .w-start-something = Etwas anfangen
-    .w-only-you-see-what-you-make = Nur du siehst, was du hier machst, bis du jemanden einlädst.
+    .w-open-an-app-or-invite-someone = Öffne eine App oder lade jemanden in diesen Arbeitsbereich ein.
     .w-notes = Notizen
     .w-write-ideas-down = Ideen aufschreiben
     .w-tasks = Aufgaben
-    .w-write-down-what-needs-doing = Aufschreiben, was zu tun ist
+    .w-plan-what-to-do-next = Nächste Schritte planen
     .w-connect-an-agent = Einen Agenten verbinden
-    .w-let-an-agent-work-here = Lass einen Agenten hier arbeiten
+    .w-give-an-agent-a-task = Einem Agenten eine Aufgabe geben
     .w-invite-people = Personen einladen
-    .w-work-on-this-with-someone = Daran mit jemandem arbeiten
-    .w-catch-up = Aufholen
-    .w-see-what-changed-and-why = Sehen, was sich änderte und warum
+    .w-share-the-workspace = Arbeitsbereich teilen
+    .w-catch-up = Auf dem Laufenden bleiben
+    .w-review-recent-changes = Letzte Änderungen ansehen
+    .w-browse-all-apps = Alle Apps durchsuchen
     .w-arrows = Pfeile
     .w-move = Verschieben
     .w-enter = Eingabe
@@ -3181,6 +3182,8 @@ d-p5kvyqun = Dock bearbeiten
     .w-add-shortcut = Verknüpfung hinzufügen
 
 d-je7wp2nt = Schreibtischeditor
+
+d-d4hvfyj7 = Desktop bearbeiten
     .w-dock-style = Dock-Stil
     .w-desktop = Desktop
     .w-edit-desktop = Schreibtisch bearbeiten

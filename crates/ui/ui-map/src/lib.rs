@@ -343,6 +343,9 @@ pub struct MapProps {
     /// ([`SurfaceLevel::Ground`](tilo_ui::widget::primitives::SurfaceLevel)), not on the content
     /// colour of the window the map is in.
     pub ground: bool,
+    /// Keep each pin inside the available area of a fixed desktop. Only the
+    /// displayed rectangle changes. The canvas position and size stay intact.
+    pub contain_pins: bool,
     /// Whether it is a map of the world: a pin stands centred on the place it names and keeps
     /// the size the view gave it on screen at every zoom, and the camera draws back until the
     /// whole world fits.
@@ -459,6 +462,7 @@ impl Default for MapProps {
         Self {
             name: None,
             ground: false,
+            contain_pins: false,
             world: false,
             basemap: None,
             pins: Vec::new(),
@@ -764,6 +768,7 @@ pub struct Map {
     touch: TouchGestureArena,
     /// It stands on the desktop's ground.
     ground: bool,
+    contain_pins: bool,
     /// It is a map of the world: pins stand centred on their places at the size they were given
     /// on screen, and the camera draws back to [`MAP_ZOOM_WORLD_MIN`].
     world: bool,
@@ -1008,6 +1013,7 @@ impl Map {
             cursor: Point::ORIGIN,
             touch: TouchGestureArena::new(),
             ground: false,
+            contain_pins: false,
             world: false,
             rect: Rect::ZERO,
             slop: f64::from(tilo_ui_base::tokens::Metrics::BASE.click_slop),
@@ -1622,6 +1628,7 @@ impl Map {
         // A map of the world lays its pins out at the size the view gave them on screen, centred
         // on their places; a canvas scales them with the camera, from their top-leading corner.
         let world = self.world;
+        let contain = self.contain_pins && !world;
         let moving = Rc::clone(&self.placed);
         let motion = self.motion;
         let laid: Rc<RefCell<HashMap<String, Rect>>> = Rc::clone(&self.laid);
@@ -1679,7 +1686,16 @@ impl Map {
                         (size * camera.zoom).max(1.0)
                     }
                 };
-                let width = screen(place.width);
+                // Only the final layout knows the remaining work area after bars
+                // and docks. Measure at that width so wrapping and hit tests agree.
+                let fit = |size: f64, limit: f32| {
+                    if contain && limit > 0.0 {
+                        size.min(f64::from(limit))
+                    } else {
+                        size
+                    }
+                };
+                let width = fit(screen(place.width), available.width);
                 // A pin that hugs is measured at its natural height and stands no taller than
                 // its own: an answer as tall as its words, inside the rectangle it was asked in.
                 let fixed = place.height.filter(|_| !place.hug);
@@ -1689,7 +1705,10 @@ impl Map {
                         Size {
                             width: MeasureConstraint::Exact(f32_of(width)),
                             height: fixed.map_or(MeasureConstraint::Intrinsic, |height| {
-                                MeasureConstraint::Exact(f32_of(screen(height) + place.band))
+                                MeasureConstraint::Exact(f32_of(fit(
+                                    screen(height) + place.band,
+                                    available.height,
+                                )))
                             }),
                         },
                     )?
@@ -1731,7 +1750,21 @@ impl Map {
                         most
                     }
                 });
-                let mut rect = Rect::from_origin_size((left, top), (width, height));
+                let height = fit(height, available.height);
+                let origin = |at: f64, size: f64, limit: f32| {
+                    if contain && limit > 0.0 {
+                        at.min(f64::from(limit) - size).max(0.0)
+                    } else {
+                        at
+                    }
+                };
+                let mut rect = Rect::from_origin_size(
+                    (
+                        origin(left, width, available.width),
+                        origin(top, height, available.height),
+                    ),
+                    (width, height),
+                );
                 // The pin is laid out where its motion has come to this frame, so what stands
                 // in it moves with what is drawn of it.
                 if let Some(key) = keys.get(index) {
@@ -1832,6 +1865,7 @@ impl Described for Map {
         let MapProps {
             name,
             ground,
+            contain_pins,
             world,
             basemap,
             pins,
@@ -1863,6 +1897,7 @@ impl Described for Map {
         map.drawn = drawn;
         map.outline = outline_of(&outline);
         map.ground = ground;
+        map.contain_pins = contain_pins;
         map.world = world;
         map.name = name.unwrap_or_default();
         map.key = format!("map\u{1f}{key}");
@@ -1961,6 +1996,7 @@ impl Described for Map {
         let MapProps {
             name: _,
             ground,
+            contain_pins,
             world,
             basemap,
             pins,
@@ -2070,6 +2106,9 @@ impl Described for Map {
                 .zip(&self.pins)
                 .any(|(given, (key, _, _))| given.key != *key)
         {
+            return false;
+        }
+        if self.contain_pins != contain_pins {
             return false;
         }
         self.ground = ground;

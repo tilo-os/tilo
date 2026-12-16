@@ -127,7 +127,7 @@ enum BarPartKind {
 enum ChromePreset {
     /// The dock on the bottom with the bar on the top: Tilo's own.
     tilo (icon: .layout_grid)
-    /// A floating, rounded, translucent dock at the bottom that hides while a window covers it, and a top bar with the focused app's menus after the system's.
+    /// A floating, rounded, translucent dock at the bottom, and a top bar with the focused app's menus after the system's.
     macos (icon: .monitor)
     /// A full-width taskbar at the bottom, always shown.
     windows (icon: .panel_right)
@@ -296,10 +296,7 @@ migration action drop_the_tasks_part(s: Shell) {
 
 /// Uses the preset `layout`: every setting it names at once. The result is exactly that preset,
 /// so the picker shows it chosen and "custom" is off.
-primary action apply(s: Shell, layout: ChromePreset) (
-    icon: .layout_grid,
-    label: "Use this layout",
-) {
+action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use this layout") {
     if let other = s.docks.find(d -> d.edge == .bottom) {
         other.edge = s.dock_edge
     }

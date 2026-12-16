@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use taffy::{NodeId, TaffyTree};
 use vello::kurbo::{Point, Rect};
 
-use tilo_ui::ColorCompat;
 use tilo_ui_base::component::{Component, Described, PartViews};
 use tilo_ui_base::motion::{ControlChange, MotionValue, frame_now, last_pointer};
 use tilo_ui_base::theme::Theme;
@@ -64,40 +63,6 @@ tilo_ui_base::choice!(MagnifyAxis, "MagnifyAxis", {
     Horizontal => "horizontal",
     Vertical => "vertical",
 });
-
-pub(crate) fn tile_hue(identity: &str) -> tilo_ui_base::tokens::colors::PresenceHue {
-    use tilo_ui_base::tokens::colors::PresenceHue;
-    match identity {
-        "layout-grid" => PresenceHue::Violet,
-        "folder" | "folder-open" => PresenceHue::Sky,
-        "file-text" | "notebook" => PresenceHue::Amber,
-        "mail" | "inbox" => PresenceHue::Blue,
-        "message-square" | "messages-square" => PresenceHue::Green,
-        _ => PresenceHue::of_identity(identity),
-    }
-}
-
-/// Gamut mapping each colour is expensive. Share the palette between
-/// docks and frames, including while the pointer moves along the run.
-pub(crate) fn tile_stops(
-    hue: tilo_ui_base::tokens::colors::PresenceHue,
-    dark: bool,
-    identity: &str,
-) -> [vello::peniko::Color; 3] {
-    use std::sync::OnceLock;
-    use tilo_ui_base::tokens::colors::PresencePalette;
-    static VIVID: OnceLock<[PresencePalette; 3]> = OnceLock::new();
-    static LIGHT: OnceLock<[PresencePalette; 3]> = OnceLock::new();
-    static DARK: OnceLock<[PresencePalette; 3]> = OnceLock::new();
-    let ramps = if dark {
-        DARK.get_or_init(|| [0.56, 0.46, 0.36].map(|l| PresencePalette::new(l, 0.16)))
-    } else if tilo_ui_base::icons::tile::illustrated(identity) {
-        VIVID.get_or_init(|| [0.77, 0.61, 0.49].map(|l| PresencePalette::new(l, 0.17)))
-    } else {
-        LIGHT.get_or_init(|| [0.92, 0.82, 0.72].map(|l| PresencePalette::new(l, 0.16)))
-    };
-    ramps.each_ref().map(|ramp| ramp.hue(hue))
-}
 
 /// An item of a dock that magnifies under the pointer.
 #[derive(Component, Default)]
@@ -368,66 +333,20 @@ impl Widget for Magnify {
         let (scene, transform, text, theme, env) = ctx.parts();
         let mut ink = transform;
         if let Some(identity) = &self.tile {
-            let colors = &theme.tokens.colors;
-            let ground = colors.surfaces.base;
-            let hue = tile_hue(identity);
             // Leave the full hit box in place. The optical inset separates
             // the app surface from its badge, and leaves room for contact light.
             let side = self.rect.width().min(self.rect.height());
             let offset = (side * 0.05).min(3.0);
             let lift = vello::kurbo::Vec2::new(0., -offset);
             ink *= vello::kurbo::Affine::translate(lift);
-            let body = tilo_ui_base::icons::tile::surface(self.rect + lift);
-            let face = body.rect();
-            let radius = body.radii().top_left;
-            let elevation = &theme.tokens.elevation;
-            if theme.colors_are_forced() || colors.palette.high_contrast {
-                scene.fill(vello::peniko::Fill::NonZero, transform, ground, None, &body);
-                scene.stroke(
-                    &vello::kurbo::Stroke::new(1.0),
-                    transform,
-                    colors.border_standard,
-                    None,
-                    &body,
-                );
-            } else {
-                let mut shade = elevation.contact;
-                let lift = tilo_ui_base::num::f32_of_f64(self.applied.min(1.0));
-                shade.blur *= 1.0 + lift;
-                shade.offset_y *= 1.0 + lift;
-                tilo_ui_base::surface::shadow(scene, transform, face, radius, &shade);
-                // A continuous highlight across the upper shoulder, with
-                // deeper colour at the foot. Preserve the theme's ink contrast.
-                let [top, middle, bottom] = tile_stops(hue, colors.palette.dark, identity);
-                let gradient = vello::peniko::Gradient::new_linear(
-                    (face.x0, face.y0),
-                    (face.x0 + face.width() * 0.28, face.y1),
-                )
-                .with_stops([top, middle, bottom].as_slice());
-                scene.fill(
-                    vello::peniko::Fill::NonZero,
-                    transform,
-                    &gradient,
-                    None,
-                    &body,
-                );
-                let rim =
-                    vello::peniko::Gradient::new_linear((face.x0, face.y0), (face.x0, face.y1))
-                        .with_stops(
-                            [
-                                elevation.glass_inner.color.with_alpha_factor(2.0),
-                                colors.overlay_border_subtle,
-                            ]
-                            .as_slice(),
-                        );
-                scene.stroke(
-                    &vello::kurbo::Stroke::new(1.0),
-                    transform,
-                    &rim,
-                    None,
-                    &tilo_ui_base::surface::edge_outline(face, radius),
-                );
-            }
+            tilo_ui_base::icons::tile::background(
+                scene,
+                transform,
+                self.rect + lift,
+                theme,
+                identity,
+                self.applied,
+            );
         }
         self.child.draw_child(scene, ink, text, theme, &env);
     }

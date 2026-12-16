@@ -18,7 +18,11 @@ impl WebRender for NavShell {
         let has_inspector = ctx.has_part("inspector")
             && !props.nothing_listed
             && props.inspector_open != Some(false);
-        let has_actions = ctx.has_part("actions");
+        let mut commands = String::new();
+        if ctx.has_part("menu") {
+            ctx.render_part("menu", &mut commands);
+        }
+        let has_actions = ctx.has_part("actions") || !commands.is_empty();
         let has_leading = ctx.has_part("leading");
         let has_sidebar_actions = ctx.has_part("sidebar_actions");
         let has_overview_actions = ctx.has_part("overview_actions");
@@ -188,7 +192,8 @@ impl WebRender for NavShell {
                 out.push_str("<div class=\"w-nav-actions\">");
                 if items.is_empty() {
                     out.push_str(&actions_html);
-                } else {
+                }
+                {
                     // Keep primary calls-to-action, segmented view switchers (`tablist`), and
                     // compact icon-only utilities inline; fold secondary root verbs (such as
                     // Export…, Copy link, or pane-irrelevant root actions) into the overflow menu.
@@ -209,7 +214,7 @@ impl WebRender for NavShell {
                     for item in inline_items {
                         out.push_str(item);
                     }
-                    if !overflow_items.is_empty() {
+                    if !commands.is_empty() || !overflow_items.is_empty() {
                         let _ = write!(
                             out,
                             "<details class=\"w-overflow-menu\">\
@@ -217,6 +222,10 @@ impl WebRender for NavShell {
                              <div class=\"w-menu-popup\" role=\"menu\">",
                             ctx.icon_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
                         );
+                        out.push_str(&commands);
+                        if !commands.is_empty() && !overflow_items.is_empty() {
+                            out.push_str(r#"<div class="w-menu-sep" role="separator"></div>"#);
+                        }
                         for item in overflow_items {
                             out.push_str(item);
                         }

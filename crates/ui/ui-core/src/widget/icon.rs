@@ -198,6 +198,23 @@ impl Widget for IconWidget {
             return;
         }
         let color = self.resolve_color(theme);
+        if self.props.tile
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
+        {
+            use tilo_ui_base::icons::tile;
+            let icon = self.props.icon;
+            tile::background(scene, transform, self.rect, theme, icon.name(), 0.0);
+            if !tile::paint(scene, transform, self.rect, icon) {
+                icon.draw(
+                    scene,
+                    transform,
+                    self.rect.inset(-self.rect.width() * 0.24),
+                    color,
+                );
+            }
+            return;
+        }
         if self.props.icon.is_brand() {
             self.props
                 .icon

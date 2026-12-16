@@ -963,8 +963,16 @@ impl WebWindow {
                     out,
                     "<button type=\"button\" class=\"w-menu-item\" role=\"menuitem\""
                 );
-                write_node_key(node, out);
-                write_node_event(node, None, "press", out);
+                let disabled = node.props.get("disabled").and_then(wire_bool) == Some(true);
+                if disabled {
+                    out.push_str(" disabled");
+                } else if node.events.contains_key("choose") {
+                    write_node_event(node, None, "choose", out);
+                } else if node.events.contains_key("press") {
+                    write_node_event(node, None, "press", out);
+                } else {
+                    write_node_key(node, out);
+                }
                 let _ = write!(out, "><span>{}</span></button>", escape(label));
             }
             "MenuSeparator" => {
@@ -1442,7 +1450,18 @@ impl WebHost for WebNodeHost<'_> {
             return;
         }
         for child in self.part_children(part) {
-            self.render_child(child, out);
+            // Only the explicit window menu slot exposes attached commands.
+            // Context menus in normal document flow stay hidden.
+            if part == "menu"
+                && component_name(&self.node.kind) == Some("NavShell")
+                && component_name(&child.kind) == Some("ContextMenu")
+            {
+                for row in &child.children {
+                    self.render_child(row, out);
+                }
+            } else {
+                self.render_child(child, out);
+            }
         }
     }
 
@@ -2132,6 +2151,43 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_header_exposes_the_documents_menu_even_without_other_actions() {
+        use tilo_render_protocol::patch::{Event, ResourceRef};
+        let mut window = WebWindow::new((320, 568), Theme::dark());
+        let mut shell = Node::empty("ui.NavShell", "channel");
+        let mut slot = Node::empty("part", "commands");
+        slot.props.insert("name".into(), WireVal::text("menu"));
+        let mut menu = Node::empty("ui.ContextMenu", "channel-menu");
+        for (key, disabled) in [("Rename", false), ("Archive", true)] {
+            let mut row = Node::empty("ui.MenuItem", key);
+            row.props.insert("label".into(), WireVal::text(key));
+            row.props.insert("disabled".into(), WireVal::Bool(disabled));
+            row.events.insert("choose".into(), Event::default());
+            menu.children.push(row);
+        }
+        slot.children.push(menu);
+        shell.children.push(slot);
+        window.apply(ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: "studio".into(),
+                ty: "TextChannel".into(),
+            },
+            tree: shell,
+            front: None,
+            capture_protected: false,
+        });
+        let html = window.render();
+        assert_eq!(html.matches("w-overflow-menu").count(), 1, "{html}");
+        assert!(
+            html.contains(r#"data-ev="choose" data-k="Rename""#),
+            "{html}"
+        );
+        assert!(html.contains("disabled><span>Archive</span>"), "{html}");
+        assert_eq!(html.matches(r#"data-ev="choose""#).count(), 1);
+    }
 
     #[test]
     fn only_the_current_notice_can_offer_undo() {
