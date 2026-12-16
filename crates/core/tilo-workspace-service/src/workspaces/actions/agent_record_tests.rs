@@ -573,3 +573,97 @@ async fn a_paused_agents_key_is_refused_until_it_works_again() {
     following.abort();
     server.shutdown().await;
 }
+
+/// Another person's agent key that enters a workspace this device hosts is not listed in its
+/// agents here: only a device of the agent's own person lists it, so the key's calls stay
+/// refused until that person does.
+#[tokio::test]
+async fn another_persons_agent_key_that_enters_is_not_listed_and_is_refused() {
+    use tilo_server_protocol::entering::{Entered, Entering, Entry, Through};
+    use tilo_user_identity::{AgentScope, DeviceCapabilities};
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let workspace = workspaces.create("Studio").await.unwrap().workspace;
+    let followed = crate::workspaces::FollowedAgents::new(workspaces);
+    let following = tokio::spawn(std::sync::Arc::clone(&followed).follow());
+    // Another person, a member of the workspace by a device of theirs.
+    let reviewer = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+    assert_ne!(reviewer.verifying_key().to_bytes(), owner.user_public_key);
+    let (laptop_key, laptop) = crate::workspaces::fixtures::device_cert(
+        &reviewer,
+        "Reviewer's laptop",
+        DeviceCapabilities::member(),
+    );
+    crate::workspaces::fixtures::entry_join_as(
+        workspaces,
+        &owner,
+        &workspace,
+        (&laptop_key, &laptop),
+        41,
+        Role::Editor,
+    )
+    .await;
+    // Their agent's key enters as a further device of theirs.
+    let (agent_key, agent_cert) = crate::workspaces::fixtures::device_cert(
+        &reviewer,
+        "Reviewer's agent",
+        DeviceCapabilities::agent_grant(AgentScope::parse(&workspace).unwrap()),
+    );
+    let entered = workspaces
+        .enter_signed(
+            (&agent_key, &agent_cert),
+            Entry {
+                entering: Entering {
+                    workspace: workspace.clone(),
+                    name: "Reviewer's agent".into(),
+                    request_id: rand::random(),
+                    through: Through::Entry,
+                    admission: Vec::new(),
+                },
+                access: None,
+                proof: [0; 64],
+            },
+        )
+        .await;
+    assert!(
+        matches!(entered, Entered::Admitted { .. }),
+        "the reviewer's agent key enters: {entered:?}"
+    );
+    let agent = tilo_member_types::key_agent_id(&agent_cert.device_public_key);
+    assert!(
+        !workspaces
+            .listed_agents(&workspace)
+            .await
+            .iter()
+            .any(|listed| listed.id == agent),
+        "this device lists no other person's agent: {:?}",
+        workspaces.listed_agents(&workspace).await
+    );
+    let run = workspaces
+        .admit_key(&workspace, &agent_cert, Vec::new())
+        .await
+        .expect("the key's run is admitted, its calls decided on the list");
+    let refused = tilo_test_env::within("the follower reads the workspace's agents", async {
+        loop {
+            let refused = workspaces.key_agent_refusal(run.caller());
+            if refused
+                .as_deref()
+                .is_none_or(|refused| refused.contains("keeps no active agent"))
+            {
+                break refused;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(
+        refused
+            .as_deref()
+            .is_some_and(|refused| refused.contains("keeps no active agent")),
+        "the unlisted agent's calls are refused: {refused:?}"
+    );
+    following.abort();
+    server.shutdown().await;
+}
