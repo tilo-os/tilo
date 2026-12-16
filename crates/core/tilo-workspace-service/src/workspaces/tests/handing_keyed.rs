@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use automerge::{ReadDoc as _, transaction::Transactable as _};
 
+use tilo_lock::MutexRecover as _;
 use tilo_peer_state::CopyRole;
 use tilo_resource::Id;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
@@ -816,6 +817,8 @@ struct SiteOnWord {
     /// The site's device key.
     device: [u8; 32],
     root: ed25519_dalek::SigningKey,
+    /// The computer's device key and certificate, which it starts again with.
+    desk_device: (ed25519_dalek::SigningKey, DeviceCert),
     _keys: [crate::own_device::KeyService; 2],
     _dirs: [tempfile::TempDir; 2],
 }
@@ -851,6 +854,7 @@ impl SiteOnWord {
             own,
             device,
             root,
+            desk_device: (desk_key, desk_cert),
             _keys: [desk_keys, site_keys],
             _dirs: dirs,
         };
@@ -925,6 +929,43 @@ impl SiteOnWord {
         while site.workspace(&self.own).await.is_ok() {
             holds.changed().await.unwrap();
         }
+    }
+
+    /// The computer stopped and started again on what it stored.
+    async fn desk_restarted(self) -> Self {
+        let Self {
+            desk,
+            site,
+            own,
+            device,
+            root,
+            desk_device,
+            _keys: [desk_keys, site_keys],
+            _dirs: dirs,
+        } = self;
+        bounded("the computer stopping", STARTS_WITHIN, desk.shutdown()).await;
+        drop(desk_keys);
+        let (key, cert) = &desk_device;
+        let started = test_host_keyed(dirs[0].path(), key, cert);
+        let (desk, desk_keys) =
+            bounded("the computer starting again", STARTS_WITHIN, started).await;
+        Self {
+            desk,
+            site,
+            own,
+            device,
+            root,
+            desk_device,
+            _keys: [desk_keys, site_keys],
+            _dirs: dirs,
+        }
+    }
+
+    /// Whether `workspaces` lists the site as being taken out.
+    async fn listed_removing(&self, workspaces: &Workspaces) -> bool {
+        let listed = workspaces.keeping_devices(&self.own).await.unwrap();
+        let site = listed.iter().find(|server| server.device == self.host());
+        site.is_some_and(|site| site.removing)
     }
 
     async fn stop(self) {
@@ -1084,5 +1125,96 @@ async fn a_server_not_handing_on_is_waited_for_until_it_is_removed_now() {
         "the word is taken back"
     );
     bounded("the site letting it go", HANDED_WITHIN, kept.site_let_go()).await;
+    kept.stop().await;
+}
+
+/// A removal waiting for its server to hand on outlives a restart of the device running it: the
+/// person's own workspace records it, so the server is listed as being taken out before and
+/// after, and the device takes the removal up again as it starts, which "Remove now" then ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_waiting_removal_goes_on_after_its_device_restarts() {
+    let kept = SiteOnWord::start().await;
+    let host = kept.host();
+    kept.site.workspaces().hold_hand_on();
+    let workspaces = kept.desk.workspaces();
+    let waiting =
+        workspaces.remove_server_reporting(&kept.own, &host, false, Duration::from_secs(2));
+    let waiting = bounded("the removal answering", HANDED_WITHIN, waiting).await;
+    assert_eq!(waiting, Ok(None), "it waits for the server to hand on");
+    assert!(
+        kept.listed_removing(workspaces).await,
+        "listed as being taken out"
+    );
+    let kept = kept.desk_restarted().await;
+    let (workspaces, own, device) = (kept.desk.workspaces(), &kept.own, kept.device);
+    assert!(
+        kept.listed_removing(workspaces).await,
+        "still listed after the restart"
+    );
+    let resumed = async {
+        let key = (own.clone(), device);
+        while !workspaces.inner.removing.lock_recover().contains_key(&key) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    bounded(
+        "the restarted computer taking the removal up",
+        HANDED_WITHIN,
+        resumed,
+    )
+    .await;
+    assert!(
+        workspaces.names_server(own, device).await,
+        "the server is named still"
+    );
+    let now = workspaces.remove_server_reporting(own, &host, true, HANDED_WITHIN);
+    let now = bounded("removing it now", HANDED_WITHIN, now).await;
+    assert!(matches!(now, Ok(Some(_))), "removed now: {now:?}");
+    assert!(
+        !workspaces.names_server(own, device).await,
+        "the server is out"
+    );
+    assert!(
+        !kept.listed_removing(workspaces).await,
+        "its removal is over"
+    );
+    bounded("the site letting it go", HANDED_WITHIN, kept.site_let_go()).await;
+    kept.stop().await;
+}
+
+/// A removal recorded as running whose end was never recorded, as a device that stopped between
+/// the two leaves it, takes back no server the person added again: adding it ends the record,
+/// and the device starting again keeps it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removal_left_over_never_takes_out_a_server_added_again() {
+    use crate::workspaces::person_workspace;
+    use crate::workspaces::servers::removals::{REMOVALS, Removals};
+    let kept = SiteOnWord::start().await;
+    let (workspaces, own, device) = (kept.desk.workspaces(), kept.own.clone(), kept.device);
+    let by = hex::encode(workspaces.device_cert().device_public_key);
+    let left = Removals::BEGIN_REMOVAL.with((own.clone(), kept.host(), by));
+    person_workspace::apply::<Removals>(workspaces, REMOVALS, left)
+        .await
+        .unwrap();
+    assert!(
+        kept.listed_removing(workspaces).await,
+        "recorded as running"
+    );
+    let added = workspaces.attach_server(&own, device, kept.site.node_addr(), CopyRole::KeyHolder);
+    bounded("adding it again", HANDED_WITHIN, added)
+        .await
+        .expect("added again");
+    assert!(
+        !kept.listed_removing(workspaces).await,
+        "adding it ends the removal"
+    );
+    let kept = kept.desk_restarted().await;
+    let workspaces = kept.desk.workspaces();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        workspaces.names_server(&own, device).await,
+        "the device starting again keeps it"
+    );
+    assert!(!kept.listed_removing(workspaces).await);
     kept.stop().await;
 }

@@ -223,6 +223,9 @@ tilo-servers-floor-set-floor-key = Set the floor key
 tilo-servers-floor-request-floor-advance = Ask to raise the floor
 tilo-servers-floor-approve-floor-advance = Approve raising the floor
 tilo-servers-floor-refuse-floor-advance = Refuse raising the floor
+tilo-servers-removals = Servers being removed
+tilo-servers-removals-begin-removal = Remove a server once it handed on what it keeps
+tilo-servers-removals-end-removal = End a server's removal
 
 # What a person's assistant tells them: kept by the host that keeps the person's workspace.
 tilo-telling-tell = Tell the person

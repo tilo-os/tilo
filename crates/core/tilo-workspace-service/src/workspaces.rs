@@ -2580,6 +2580,8 @@ impl Workspaces {
         // A server of the person keeps every workspace of their list it is
         // not told to leave.
         self.follow_person_list();
+        // A removal of a server this device ran when it stopped goes on.
+        self.resume_removals();
     }
 
     /// Stop taking work under leases until this process ends: the server is

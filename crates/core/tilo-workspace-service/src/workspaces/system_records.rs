@@ -194,6 +194,7 @@ fn held_records() -> Vec<SystemRecord> {
         kept!(region::Region, region::REGION.0, None, false),
         kept!(servers::Servers, servers::SERVERS.0, None, false),
         kept!(servers::floor::Floor, servers::SERVERS.0, None, false),
+        kept!(servers::removals::Removals, servers::SERVERS.0, None, false),
         kept!(
             membership::Ownership,
             membership::OWNERSHIP.0,

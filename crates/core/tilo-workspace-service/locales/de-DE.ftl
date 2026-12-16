@@ -207,6 +207,9 @@ tilo-servers-floor-set-floor-key = Grenzschlüssel festlegen
 tilo-servers-floor-request-floor-advance = Anheben der Grenze erbitten
 tilo-servers-floor-approve-floor-advance = Anheben der Grenze erlauben
 tilo-servers-floor-refuse-floor-advance = Anheben der Grenze ablehnen
+tilo-servers-removals = Server, die entfernt werden
+tilo-servers-removals-begin-removal = Server entfernen, sobald er weitergegeben hat, was er aufbewahrt
+tilo-servers-removals-end-removal = Entfernen eines Servers beenden
 
 # What a person's assistant tells them.
 tilo-telling-tell = Der Person etwas mitteilen

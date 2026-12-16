@@ -64,6 +64,7 @@ pub mod floor;
 pub mod keeping;
 pub mod machine;
 pub mod plan;
+pub mod removals;
 
 /// The Servers workspace's document of the person's servers.
 pub const SERVERS: (&str, &str) = ("so.tilo.servers", "servers");

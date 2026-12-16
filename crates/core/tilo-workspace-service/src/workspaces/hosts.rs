@@ -644,6 +644,8 @@ impl Workspaces {
         // to it once this device has gone, and nothing else would tell it: each takes in the
         // change before this answers.
         self.tell_the_others(workspace, workspace_id, device).await;
+        // Added again, no removal of it left from before takes it out.
+        self.removals_over(workspace, &device).await;
         tracing::info!(%workspace, server = %hex::encode(device), person = %hex::encode(member.user_public_key), ?role, "another device holds the workspace");
         // A server that runs this workspace's machine controls the machine for its
         // administrators, by a grant in this person's own workspace naming each of them.
@@ -1580,10 +1582,12 @@ impl Workspaces {
         let mut holders = holders_of(&hosts);
         let here = hex::encode(self.inner.host.cert.device_public_key);
         holders.sort_by_key(|holder| holder.device != here);
+        let removing = self.removals_of(workspace).await;
         Ok(holders
             .into_iter()
             .map(|holder| KeepingDevice {
                 here: holder.device == here,
+                removing: removing.contains(&holder.device),
                 device: holder.device,
                 person: holder.person,
                 label: holder.label,
@@ -1655,7 +1659,7 @@ impl Workspaces {
     /// The removal of the server `device` from `workspace`, started now unless one runs: how it
     /// ends ([`Self::detach_host`]). `now` has it stop waiting for the server to hand what it
     /// keeps on.
-    fn removing(&self, workspace: &str, device: [u8; 32], now: bool) -> RemovalEnded {
+    pub(super) fn removing(&self, workspace: &str, device: [u8; 32], now: bool) -> RemovalEnded {
         let key = (workspace.to_owned(), device);
         let mut removing = self.inner.removing.lock_recover();
         if let Some(running) = removing.get(&key) {
@@ -1677,11 +1681,13 @@ impl Workspaces {
             // Ended however it ends, a panic included, the next removal starts afresh.
             let over = RemovalOver(this.clone(), key);
             let (workspace, device) = &over.1;
+            this.note_removal(workspace, device, true).await;
             let removed = Box::pin(this.detach_host(workspace, *device, None)).await;
             if let Err(error) = &removed {
                 let server = hex::encode(device);
                 tracing::warn!(%workspace, %server, %error, "a server was not taken out of a workspace");
             }
+            this.note_removal(workspace, device, false).await;
             drop(over);
             let _ = end.send(Some(removed));
         });
@@ -2116,6 +2122,10 @@ fn hex_postcard(value: &impl serde::Serialize) -> Result<String, String> {
 
 /// One host of a workspace, as its owners list them ([`Workspaces::keeping_devices`]).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one fact of the host a person reads on its own row"
+)]
 pub struct KeepingDevice {
     /// The host's device key, hex: what removing it may name it by.
     pub device: String,
@@ -2131,6 +2141,10 @@ pub struct KeepingDevice {
     /// Whether the machine under it is rented from a cloud provider, whose
     /// operator can read what it holds.
     pub cloud: bool,
+    /// Whether a device of the person is taking it out of the workspace, waiting for it to hand
+    /// what it keeps on ([`Workspaces::remove_server`]).
+    #[serde(default)]
+    pub removing: bool,
 }
 
 /// `holders` as a member reads them: each named by its own signed address. A
