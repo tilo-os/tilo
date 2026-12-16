@@ -692,3 +692,20 @@ not visible still gives no path. The marked spot is
 with crates.io `automerge` 0.12.0 for changes deep in maps, lists and texts
 of thousands of entries while entries are inserted before them, deleted
 under a concurrent edit and delivered out of order.
+
+# Tilo patch: a change is built once and signed after
+
+A workspace signs every change with the device that wrote it, in a footer of its own, and a
+change's hash covers that footer, so signing it the ordinary way built each change twice.
+`AutoCommit::pending_change` exports the open transaction's change, `Change::signed_body` is the
+part a signature is over, and `Change::with_signature_footer` with `AutoCommit::commit_pending`
+commit that change with the footer spliced on. The marked spots are `TILO(pending-change)` and
+`TILO(commit-built)`. Pinned by `crates/core/tilo-peer-state`'s workspace admission tests.
+
+# Tilo patch: a copied document keeps room for its next footers
+
+A workspace writes each change on a copy of the document it holds, and every change carries its
+device's signature in a footer. The change graph keeps all footers in one buffer, which a copy
+took at its exact length, so the next change's footer copied the whole buffer a second time. A
+copy now keeps room for a few thousand bytes more. The marked spot is `TILO(extra-headroom)` in
+`change_graph.rs`. Measured by `crates/core/tilo-peer-state`'s `workspace-change-cost` check.

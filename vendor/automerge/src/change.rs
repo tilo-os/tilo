@@ -149,6 +149,69 @@ impl Change {
     pub fn decode(&self) -> crate::ExpandedChange {
         crate::ExpandedChange::from(self)
     }
+
+    /// The bytes a signature over this change is made over: its body between the chunk header
+    /// (which holds the hash the footer is part of) and the footer.
+    #[must_use]
+    pub fn signed_body(&self) -> &[u8] {
+        &self.stored.bytes[self.stored.header.len()..self.stored.extra_bytes.start]
+    }
+
+    /// The footer a device signs this change with, as [`Self::with_signature_footer`] writes it:
+    /// the signature bytes alone. Bytes after it would change the change without its identity.
+    #[must_use]
+    pub fn signature_footer(&self) -> Option<&[u8]> {
+        let mut buff = self.stored.extra_bytes();
+        let id = leb128::read::unsigned(&mut buff).ok()?;
+        let len = leb128::read::unsigned(&mut buff).ok()?;
+        (id == SIGNATURE_FOOTER && buff.len() as u64 == len).then_some(buff)
+    }
+
+    /// This change with `footer`, a device's signature over it, as its only footer.
+    #[must_use]
+    pub fn with_signature_footer(&self, footer: &[u8]) -> Self {
+        let mut extra = Vec::with_capacity(footer.len() + 8);
+        leb128::write::unsigned(&mut extra, SIGNATURE_FOOTER).unwrap();
+        leb128::write::unsigned(&mut extra, footer.len() as u64).unwrap();
+        extra.extend_from_slice(footer);
+        self.with_extra(extra)
+    }
+
+    /// This change with `extra` as all the bytes after its body, encoded once.
+    fn with_extra(&self, extra: Vec<u8>) -> Self {
+        let stored = &self.stored;
+        let header_len = stored.header.len();
+        let extra_len = extra.len();
+        let mut body = stored.bytes[header_len..stored.extra_bytes.start].to_vec();
+        body.extend(extra);
+        let header = crate::storage::Header::new(crate::storage::ChunkType::Change, &body);
+        let mut bytes = Vec::with_capacity(header.len() + body.len());
+        header.write(&mut bytes);
+        let data_start = bytes.len();
+        bytes.extend_from_slice(&body);
+        let ops = stored.ops_data.start - header_len..stored.ops_data.end - header_len;
+        let extra = body.len() - extra_len..body.len();
+        Self {
+            stored: StoredChange {
+                bytes: Cow::Owned(bytes),
+                header,
+                dependencies: stored.dependencies.clone(),
+                actor: stored.actor.clone(),
+                other_actors: stored.other_actors.clone(),
+                seq: stored.seq,
+                start_op: stored.start_op,
+                timestamp: stored.timestamp,
+                message: stored.message.clone(),
+                ops_meta: stored.ops_meta.clone(),
+                ops_data: data_start + ops.start..data_start + ops.end,
+                extra_bytes: data_start + extra.start..data_start + extra.end,
+                num_ops: stored.num_ops,
+                _phantom: std::marker::PhantomData,
+            },
+            compression: CompressionState::NotCompressed,
+            len: self.len,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -380,6 +443,10 @@ impl From<&Change> for crate::ExpandedChange {
 pub(crate) enum Footer {
     Author = 1,
 }
+
+/// The footer kind a device's signature over a change is written under. Automerge reads no
+/// author from it, so a change of any sequence number can carry one.
+const SIGNATURE_FOOTER: u64 = 2;
 
 /// Encode an [`Author`] into an owned byte buffer, if `author` is `Some`.
 ///

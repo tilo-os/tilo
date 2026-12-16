@@ -37,7 +37,7 @@ pub(crate) struct ChangeGraph {
     timestamps: hexane::DeltaColumn<i64>,
     messages: hexane::Column<Option<String>>,
     extra_bytes_meta: hexane::PrefixColumn<ValueMeta>,
-    extra_bytes_raw: Vec<u8>,
+    extra_bytes_raw: ExtraBytes,
     heads: BTreeSet<ChangeHash>,
     nodes_by_hash: HashMap<ChangeHash, NodeIdx>,
     clock_cache: HashMap<NodeIdx, SeqClock>,
@@ -47,6 +47,36 @@ pub(crate) struct ChangeGraph {
 }
 
 pub(crate) struct ChangeGraphCols(ChangeGraph);
+
+/// TILO(extra-headroom): every change's footer bytes, end to end. A signed change carries a
+/// footer, and a document copied to take one more change copied these at their exact length,
+/// so that change's footer copied them all again: a copy keeps room for the changes after it.
+#[derive(Debug, Default)]
+struct ExtraBytes(Vec<u8>);
+
+/// The footer bytes a copy has room for beyond its own.
+const EXTRA_HEADROOM: usize = 4096;
+
+impl Clone for ExtraBytes {
+    fn clone(&self) -> Self {
+        let mut bytes = Vec::with_capacity(self.0.len() + EXTRA_HEADROOM);
+        bytes.extend_from_slice(&self.0);
+        Self(bytes)
+    }
+}
+
+impl std::ops::Deref for ExtraBytes {
+    type Target = Vec<u8>;
+    fn deref(&self) -> &Vec<u8> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ExtraBytes {
+    fn deref_mut(&mut self) -> &mut Vec<u8> {
+        &mut self.0
+    }
+}
 
 const CACHE_STEP: u32 = 16;
 
@@ -96,7 +126,7 @@ impl ChangeGraph {
             messages: hexane::Column::new(),
             timestamps: hexane::DeltaColumn::new(),
             extra_bytes_meta: hexane::PrefixColumn::new(),
-            extra_bytes_raw: Vec::new(),
+            extra_bytes_raw: ExtraBytes::default(),
             heads: BTreeSet::new(),
             clock_cache: HashMap::new(),
             seq_index: vec![vec![]; num_actors],
@@ -289,7 +319,7 @@ impl ChangeGraph {
         // FIXME - we could eliminate this column if empty but meta isnt all null
         let meta = self.extra_bytes_meta.save_to(out);
         let raw = out.len()..out.len() + self.extra_bytes_raw.len();
-        out.extend(&self.extra_bytes_raw);
+        out.extend_from_slice(&self.extra_bytes_raw);
 
         [
             RawColumn::new(ACTOR_COL_SPEC, actor),
@@ -1071,7 +1101,7 @@ impl ChangeGraphCols {
         let deps_val_bytes = meta.bytes(DEPS_VAL_COL_SPEC, bytes);
         let extra_meta_bytes = meta.bytes(EXTRA_META_COL_SPEC, bytes);
 
-        let extra_bytes_raw = meta.bytes(EXTRA_VAL_COL_SPEC, bytes).to_vec();
+        let extra_bytes_raw = ExtraBytes(meta.bytes(EXTRA_VAL_COL_SPEC, bytes).to_vec());
 
         let actors: Vec<ActorIdx> = hexane::decoder::<ActorIdx>(actor_bytes).collect();
         let max_ops: Vec<u32> = hexane::DeltaDecoder::<u32>::new(max_op_bytes).collect();

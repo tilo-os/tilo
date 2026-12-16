@@ -852,6 +852,37 @@ impl AutoCommit {
         self.commit_with(CommitOptions::default())
     }
 
+    /// The change the open transaction would commit with `options`, without committing it:
+    /// what a signature is made over. [`None`] when the transaction writes nothing.
+    // TILO(pending-change)
+    #[must_use]
+    pub fn pending_change(&self, options: &CommitOptions) -> Option<Change> {
+        let (_, tx) = self.transaction.as_ref()?;
+        if tx.pending_ops() == 0 {
+            return None;
+        }
+        let mut tx = tx.clone();
+        tx.set_options(options.message.clone(), options.time);
+        Some(tx.export(self.doc.ops(), self.doc.changes()))
+    }
+
+    /// Commit the open transaction as `change`, which [`Self::pending_change`] built from it,
+    /// with `footer`, a signature over it, as its only footer.
+    ///
+    /// Returns [`None`] if there were no operations to commit.
+    // TILO(commit-built)
+    pub fn commit_pending(&mut self, change: Change, footer: Vec<u8>) -> Option<ChangeHash> {
+        let (patch_log, tx) = self.transaction.take()?;
+        self.patch_log.merge(patch_log);
+        let change = change.with_signature_footer(&footer);
+        let hash = tx.commit_built(&mut self.doc, change);
+        self.patch_log.finish_transaction(&self.doc.ops().actors);
+        if self.isolation.is_some() && hash.is_some() {
+            self.isolation = hash.map(|h| vec![h])
+        }
+        hash
+    }
+
     /// Commit the current operations with some options.
     ///
     /// Returns [`None`] if there were no operations to commit

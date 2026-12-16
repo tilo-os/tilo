@@ -104,6 +104,35 @@ impl TransactionInner {
         self.pending.len()
     }
 
+    /// Set the message and time this transaction commits with, as [`Self::commit`] takes them.
+    pub(crate) fn set_options(&mut self, message: Option<String>, time: Option<i64>) {
+        if message.is_some() {
+            self.message = message;
+        }
+        if let Some(time) = time {
+            self.time = time;
+        }
+    }
+
+    /// Commit this transaction as `change`, the change it exported with its footer added: a
+    /// change's identity is signed before its footer exists, so it is built once and committed
+    /// as built rather than built again.
+    pub(crate) fn commit_built(self, doc: &mut Automerge, change: Change) -> Option<ChangeHash> {
+        if self.pending_ops() == 0 {
+            if self.seq == 1 {
+                doc.remove_actor(self.actor);
+            }
+            doc.remove_unused_actors(true);
+            return None;
+        }
+        let hash = change.hash();
+        doc.update_history(&change);
+        doc.remove_unused_actors(true);
+        // TILO(local-change): what reads it back next takes it as built.
+        doc.keep_local(change);
+        Some(hash)
+    }
+
     fn exid_to_obj(&self, doc: &Automerge, id: &ExId) -> Result<ObjMeta, AutomergeError> {
         let obj = doc.exid_to_obj(id)?;
         let created_in_transaction = obj.id.0.actor() == self.actor
