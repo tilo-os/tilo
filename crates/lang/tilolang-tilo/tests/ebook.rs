@@ -502,6 +502,10 @@ action open_window(resource: host.Resource) {
             );
             let reading = of_kind(window.tree(), "ui.Reading");
             assert_eq!(reading.len(), 1, "the book's window holds one reading page");
+            let next = of_kind(window.tree(), "ui.Button").into_iter()
+                .find(|button| text_prop(button, "label") == "Next").unwrap();
+            assert_eq!(text_prop(next, "description"), "The Tide",
+                "a chapter turn announces where it leads");
             let opens = books
                 .app
                 .meta()
@@ -1123,6 +1127,12 @@ action open_window(resource: host.Resource) {
             window.fire_with(&reading, "showing", Some(&later)).unwrap();
             window.poll_patches().unwrap();
             let dialog = preview(&mut window, "Chapter", 2.0);
+            let destination = of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                .find(|node| node.key == dialog).unwrap();
+            assert!(of_kind(destination, "ui.Text").iter().any(|node|
+                text_prop(node, "value").starts_with("The tide came in under the fog")),
+                "recognise the destination by its opening words beyond the heading");
+            assert_eq!(books.progress(&book, "chapter"), serde_json::json!(0));
             window.fire(&dialog, "act_primary").unwrap();
             window.poll_patches().unwrap();
             let reopened = books.rt.open_window(

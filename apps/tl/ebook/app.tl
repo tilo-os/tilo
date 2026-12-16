@@ -3041,7 +3041,7 @@ template view find_line(
 }
 
 // Show the current passage without paging through a second copy of the chapter.
-fn type_excerpt(b: Book, chapter: Int, block: Int, character: Int) -> Text {
+fn reading_excerpt(b: Book, chapter: Int, block: Int, character: Int) -> Text {
     let lines = chapter_lines(b, chapter)
     let line = lines.at(block) ?? ""
     let start = character.clamp(0, line.len())
@@ -3187,7 +3187,7 @@ view reader_settings_panel(
             if show_settings {
                 type_sample(
                     lib,
-                    type_excerpt(b, chapter, block, character),
+                    reading_excerpt(b, chapter, block, character),
                     b.language,
                     paper_of(lib, invoker),
                     ink_of(lib, invoker),
@@ -3449,6 +3449,7 @@ view book_page(b: Book) {
     let lib = root Library
     let mode = my_reading_mode(lib, invoker)
     let open_chapter = b.chapters.at(chapter)
+    let chapter_name = open_chapter?.title ?? ""
     let chapter_marks = b.marks.filter(m -> m.chapter == chapter)
     let all_marks_count = b.marks.filter(m -> m.kind != "comment").len()
     let bookmarks = b.marks.filter(m -> m.kind == "bookmark")
@@ -3477,7 +3478,9 @@ view book_page(b: Book) {
     ui.NavShell(
         content_kind: .reading,
         title: b.title,
-        title_short: "Ch {chapter + 1}",
+        title_short: if chapter_name != "" and chapter_name.len() <= 8 {
+            chapter_name
+        } else { "Ch {chapter + 1}" },
         sidebar_title: "Contents",
         sidebar_collapse: .drawer,
     ) {
@@ -3645,6 +3648,8 @@ view book_page(b: Book) {
                 let compact = space.width < 38.0
                 let layout_mode = if compact and mode == "two_up" { "paged" } else { mode }
                 let paged = layout_mode != "continuous"
+                let can_go_back = paged and page > 0 or chapter > 0
+                let can_go_forward = not final_chapter or page < pages - 1
                 let previous = (chapter - 1).max(0)
                 let following = (chapter + 1).min(total_chapters - 1)
                 stack(fill, gap: .none, padding: .none) {
@@ -3776,8 +3781,12 @@ view book_page(b: Book) {
                             if paged { "Previous" } else { "Previous chapter" },
                             icon: .chevron_left,
                             icon_only: true,
-                            enabled: paged and page > 0 or chapter > 0,
-                            description: "Already at the beginning of the book",
+                            enabled: can_go_back,
+                            description: if not can_go_back {
+                                "Already at the beginning of the book"
+                            } else if not paged or page == 0 {
+                                b.chapters.at(previous)?.title ?? ""
+                            },
                         ) {
                             on press: if paged and page > 0 {
                                 seek_to(b, chapter, page - 1, 0.0)
@@ -3835,8 +3844,12 @@ view book_page(b: Book) {
                         } else {
                             ui.Button(
                                 if paged { "Next" } else { "Next chapter" },
-                                enabled: not final_chapter or page < pages - 1,
-                                description: "Already at the end of the book",
+                                enabled: can_go_forward,
+                                description: if not can_go_forward {
+                                    "Already at the end of the book"
+                                } else if page >= pages - 1 {
+                                    b.chapters.at(following)?.title ?? ""
+                                },
                                 icon: .chevron_right,
                                 icon_only: true,
                             ) {
@@ -3924,9 +3937,6 @@ view book_page(b: Book) {
                     )
                 }
                 ui.ProgressBar(value: preview, accessible_name: "Reading progress")
-                if let c = b.chapters.at(target) {
-                    text(c.title, role: .heading)
-                }
                 if total_chapters > 1 {
                     ui.Slider(
                         value: (target + 1).to_float(),
@@ -3939,9 +3949,14 @@ view book_page(b: Book) {
                     }
                 }
                 if not same {
-                    text("Start of chapter", secondary: true)
-                    ui.Button("Current chapter", icon: .chevron_left, role: .plain) {
-                        on press: set(destination, chapter)
+                    row(align: .center, gap: .related, wrap: true) {
+                        text("Start of chapter", role: .caption, secondary: true)
+                        spacer()
+                        ui.Button("Current chapter", icon: .undo_2, role: .plain) {
+                            on press: set(destination, chapter)
+                                .then(set(draft_page, page.max(0)))
+                                .then(set(draft_place, place))
+                        }
                     }
                 } else if scrolling {
                     text("{(target_place * 100.0 + 0.5).to_int()}% through chapter")
@@ -3967,6 +3982,19 @@ view book_page(b: Book) {
                     }
                 } else {
                     text("Start of chapter", secondary: true)
+                }
+                // Only quote a known position. A page number alone has no
+                // source offset until the reader has laid out that page.
+                let opening = target_page == 0 and target_place == 0.0
+                let excerpt = if current {
+                    reading_excerpt(b, chapter, block_here, character)
+                } else if opening { reading_excerpt(b, target, 0, 0) } else { "" }
+                let heading = b.chapters.at(target)?.title ?? ""
+                if heading != "" {
+                    text(heading, role: .heading)
+                }
+                if excerpt != "" and excerpt != heading {
+                    text(excerpt, role: .reading)
                 }
                 if not origin.is_empty() {
                     ui.Button("Keep reading here", icon: .check, role: .plain) {
