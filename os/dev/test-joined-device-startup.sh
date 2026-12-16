@@ -91,6 +91,13 @@ collect() {
   [ ! -f "$run/qemu.log" ] || cp -f "$run/qemu.log" "$out/$label-qemu.log"
   "$each" ssh 'journalctl -b --no-pager -o short-monotonic -n 600 _UID=$(id -u)' \
     > "$out/$label-session-journal.txt" 2>&1 || true
+  # Joining starts the person's services before B has a desktop session.
+  # The system daemon runs under its own uid, outside the journal above.
+  if [ "$label" = b ]; then
+    "$each" ssh 'journalctl -b --no-pager -o short-monotonic -n 200 -u tilo-runtime.service' \
+      | sed -E 's/tilo1[[:alnum:]_-]+/[redacted]/g' \
+      > "$out/b-runtime-service-journal.txt" 2>&1 || true
+  fi
   "$each" ssh 'systemctl --failed --no-pager; systemctl --user --failed --no-pager' \
     > "$out/$label-failed-units.txt" 2>&1 || true
   # The compositor logs to the session's state directory, not the journal; it
