@@ -2,8 +2,8 @@
 # Shared by the development and release cycles. Everything the host needs comes
 # from the cached VM image and native tools, even on a worker with no network.
 set -euo pipefail
-export TILO_EFI_FIXTURES=/target/installer-cycle-tools
-export TILO_PROFILE_ENCODER=$TILO_EFI_FIXTURES/tilo-imager-profile
+export TILO_EFI_FIXTURES=/target/installer-efi
+export TILO_PROFILE_ENCODER=/target/installer-cycle-tools/tilo-imager-profile
 [[ -f $TILO_PROFILE_ENCODER && ! -L $TILO_PROFILE_ENCODER && -x $TILO_PROFILE_ENCODER ]]
 TILO_PROFILE_ENCODER_SHA256=$(sha256sum "$TILO_PROFILE_ENCODER" | awk '{print $1}')
 export TILO_PROFILE_ENCODER_SHA256

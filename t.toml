@@ -4784,12 +4784,27 @@ out=/target/installer-cycle-tools
 mkdir -p "$out"
 cargo build --release --locked --manifest-path tools/imager-profile/Cargo.toml --target-dir "$CARGO_TARGET_DIR/imager-profile"
 install -m 755 "$CARGO_TARGET_DIR/imager-profile/release/tilo-imager-profile" "$out/"
+"""
+requires = ["arch={arch}"]
+outputs = ["/target/installer-cycle-tools/**"]
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+# Clang targets the guest PE machine explicitly. Generating these files needs
+# neither the native Rust profile encoder nor a worker of the target architecture.
+[[check]]
+name = "installer-efi-{arch}"
+run = """
+set -euo pipefail
+out=/target/installer-efi
+mkdir -p "$out"
 for kind in windows linux; do
   bash os/dev/build-foreign-boot-fixture.sh {arch} "$kind" "$out/$kind.efi"
 done
 """
-requires = ["arch={arch}"]
-outputs = ["/target/installer-cycle-tools/**"]
+requires = ["arch=any"]
+outputs = ["/target/installer-efi/**"]
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -6981,7 +6996,7 @@ default = false
 [[check]]
 name = "medium/preflight-{arch}"
 run = "bash tools/ci/installer-cycle-host.sh --preflight"
-needs = ["tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}"]
+needs = ["tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}", "installer-efi-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm"]
@@ -7000,7 +7015,7 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "installer-cycle-{arch}"
 run = "bash tools/ci/installer-cycle-host.sh env TILO_VM_DISPLAY=2d TILO_ACCEL=kvm TILO_DISTROBOX= TILO_MEM=6144 TILO_QEMU_START_SECS=600 TILO_VM_CYCLE=installer-cycle TILO_BOOT_WAIT_SECS=1800 TILO_INSTALLER_CYCLE_MAX_INSTALL_SECONDS=3600 bash os/dev/test-installer-cycle.sh /target/publish/dev-installer-medium/{arch}/disk.qcow2 --graphics software --out /target/installer-cycle/{arch}"
-needs = ["dev-installer-medium-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}"]
+needs = ["dev-installer-medium-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}", "installer-efi-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
@@ -7107,7 +7122,7 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "medium/cycle-{arch}"
 run = "bash tools/ci/installer-cycle-host.sh bash tools/ci/installer-release-cycle.sh /target/imager-disk/{arch} /target/imager-medium-cycle/{arch}"
-needs = ["medium/disk-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}"]
+needs = ["medium/disk-{arch}", "tilo-vm-tool-{arch}", "installer-cycle-tools-{arch}", "installer-efi-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
@@ -7768,11 +7783,11 @@ default = false
 # uses a controlled ARM64 EFI application. The board disks use systemd-boot.
 [[check]]
 name = "os-raspberry-pi-boot"
-run = "bash os/tests/raspberry_pi_boot.sh /target/installer-cycle-tools/linux.efi"
-needs = ["os-assets-boards", "installer-cycle-tools-aarch64"]
-image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
+run = "bash os/tests/raspberry_pi_boot.sh /target/installer-efi/linux.efi"
+needs = ["os-assets-boards", "installer-efi-aarch64"]
+image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
 env = { TILO_ASSET_OFFLINE = "1" }
-requires = ["arch=aarch64"]
+requires = ["arch=x86_64"]
 timeout_secs = 180
 default = false
 
