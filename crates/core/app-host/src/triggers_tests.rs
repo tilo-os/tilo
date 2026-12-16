@@ -232,6 +232,121 @@ async fn a_moment_that_came_fires_its_shortcut_once_workspace_wide() {
     host.shutdown().await;
 }
 
+/// A shortcut watching a folder fires on a file made in it from the workspace's own tree: the
+/// folder the shortcut names is a path of the tree, so the device running the shortcut reads the
+/// change there and needs no mount of the workspace's files at all.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_in_a_watched_folder_fires_its_shortcut_from_the_workspace_tree() {
+    use tilo_peer_state::workspace_membership::{SettingsChange, WorkspaceMembershipCommand};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let host = test_host(dir.path(), &key, &cert).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Home").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    let puts = workspaces.puts();
+    let saver = hex::encode(cert.user_public_key);
+
+    // The folder the shortcut watches is in the workspace's tree alone: no folder of this
+    // device's own disk holds it.
+    puts.change(id, None, &mut |tree| {
+        let root = tree
+            .resolve_path_ino("")
+            .ok_or_else(|| "the tree has no root".to_owned())?;
+        tree.create_dir(root, "Inbox", tilo_clock::unix_now_ms())
+            .map(|_| Value::Null)
+            .ok_or_else(|| "the folder was not made".to_owned())
+    })
+    .await
+    .expect("the folder is in the tree");
+    workspaces
+        .commit_own_membership(
+            &workspace,
+            WorkspaceMembershipCommand::Settings(SettingsChange::GrantSandbox {
+                capability: tilo_capabilities::CapOverride::grant(
+                    tilo_action_policy::Grantee::person(saver.clone()),
+                    tilo_capabilities::Scope::FsPath("/var/workspace/Inbox".into()),
+                    tilo_capabilities::Access::Read,
+                )
+                .with_id("inbox"),
+            }),
+            None,
+        )
+        .await
+        .unwrap();
+    let mut shortcut: Shortcut = serde_json::from_value(json!({
+        "id": "tidy",
+        "name": "Tidy",
+        "steps": [],
+        "inputs": [
+            {"name": "file", "ty": "text", "description": "The file"},
+            {"name": "change", "ty": "text", "description": "How it changed"},
+        ],
+        "triggers": [{"trigger": "file_changed", "capability": "inbox"}],
+    }))
+    .unwrap();
+    tilo_peer_state::workspace::sign_saved_shortcut(&workspace, &mut shortcut, &cert, &key)
+        .unwrap();
+    workspaces
+        .commit_own_membership(
+            &workspace,
+            WorkspaceMembershipCommand::Settings(SettingsChange::Shortcuts(
+                tilo_automation::ShortcutChange::Save(Box::new(shortcut)),
+            )),
+            None,
+        )
+        .await
+        .unwrap();
+
+    let started = Arc::new(Started::default());
+    let mut runner = Runner::new(
+        workspaces.clone(),
+        Arc::clone(&started) as Arc<dyn StartRun>,
+        Order::WORKSPACE,
+    );
+    runner.arm().await;
+    puts.change(id, None, &mut |tree| {
+        let inbox = tree
+            .resolve_path_ino("Inbox")
+            .ok_or_else(|| "the folder is not in the tree".to_owned())?;
+        tree.create_file(inbox, "scan.pdf", None, 2, tilo_clock::unix_now_ms())
+            .map(|_| Value::Null)
+            .ok_or_else(|| "the file was not made".to_owned())
+    })
+    .await
+    .expect("the file is in the tree");
+
+    // The file has to settle before the shortcut runs on it: what a pass reads is asked again
+    // until the firing is there.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        runner.pass(Vec::new()).await;
+        if !started.0.lock().unwrap().is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the file made in the folder never fired its shortcut"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let firings = started.0.lock().unwrap().clone();
+    assert_eq!(firings.len(), 1, "{firings:?}");
+    assert_eq!(firings[0].shortcut, "tidy");
+    assert_eq!(
+        firings[0].inputs.get("file").and_then(Value::as_str),
+        Some("scan.pdf")
+    );
+    assert_eq!(
+        firings[0].inputs.get("change").and_then(Value::as_str),
+        Some("created"),
+        "the file appearing is the change: {firings:?}"
+    );
+    host.shutdown().await;
+}
+
 /// A shortcut whose trigger is an event the Discord connector reports in one channel.
 fn on_connector_event() -> Shortcut {
     serde_json::from_value(json!({
