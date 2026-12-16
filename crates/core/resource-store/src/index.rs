@@ -1145,8 +1145,13 @@ fn named_content(stored: &Indexed) -> BTreeSet<String> {
 struct ContentNames {
     kind: String,
     id: String,
-    addresses: BTreeSet<String>,
+    names: Names,
 }
+
+/// What a content document names, each content address with the number of places it names it:
+/// a write that replaces one of them takes back its own place, and the address goes when the
+/// last place does.
+pub(crate) type Names = BTreeMap<String, usize>;
 
 /// What the index knows of one document.
 #[derive(Clone, Debug, Default)]
@@ -1355,19 +1360,14 @@ impl Index {
     }
 
     /// Note that the content document `doc`, holding the content of the resource `id` of `kind`,
-    /// names `addresses` anywhere in its rich text, lists and maps, as its latest write left it:
+    /// names `names` anywhere in its rich text, lists and maps, as its latest write left it:
     /// what it named before and names no more is taken back.
-    pub(crate) fn name_in_content(
-        &mut self,
-        doc: &str,
-        (kind, id): (&str, &str),
-        addresses: BTreeSet<String>,
-    ) {
+    pub(crate) fn name_in_content(&mut self, doc: &str, (kind, id): (&str, &str), names: Names) {
         self.unname_content(doc);
-        if addresses.is_empty() {
+        if names.is_empty() {
             return;
         }
-        for address in &addresses {
+        for address in names.keys() {
             self.named_in_content
                 .entry(address.clone())
                 .or_default()
@@ -1378,17 +1378,17 @@ impl Index {
             ContentNames {
                 kind: kind.to_owned(),
                 id: id.to_owned(),
-                addresses,
+                names,
             },
         );
     }
 
-    /// The content addresses the content document `doc` names ([`Self::name_in_content`]).
-    pub(crate) fn named_in(&self, doc: &str) -> impl Iterator<Item = &str> {
+    /// What the content document `doc` names ([`Self::name_in_content`]).
+    pub(crate) fn names_in(&self, doc: &str) -> Names {
         self.content_docs
             .get(doc)
-            .into_iter()
-            .flat_map(|names| names.addresses.iter().map(String::as_str))
+            .map(|names| names.names.clone())
+            .unwrap_or_default()
     }
 
     /// Take back what the content document `doc` named.
@@ -1396,11 +1396,11 @@ impl Index {
         let Some(names) = self.content_docs.remove(doc) else {
             return;
         };
-        for address in names.addresses {
-            if let Some(naming) = self.named_in_content.get_mut(&address) {
+        for address in names.names.keys() {
+            if let Some(naming) = self.named_in_content.get_mut(address) {
                 naming.remove(doc);
                 if naming.is_empty() {
-                    self.named_in_content.remove(&address);
+                    self.named_in_content.remove(address);
                 }
             }
         }

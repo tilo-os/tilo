@@ -2361,7 +2361,7 @@ impl Store {
             heads: &heads,
             changes: &[],
         });
-        self.note_named_content(&doc_id, Some(&patches));
+        self.note_named_content(&doc_id, Some((&patches, &before)));
         // The resource changed when its content did: it is indexed again with the time.
         if let Some(held) = self.index.get(kind, id).cloned() {
             let heads = self
@@ -4225,12 +4225,13 @@ impl Store {
             self.calls.keep(&stamp);
         }
         let doc = self.doc(doc_id)?;
+        let before = doc.get_heads();
         // A document of one record's content holds no resources of the store's and names no
         // content of one: what it indexes is the document alone, so its changes are applied
         // without reading back every patch of them.
         if collab_types::touch::content_of(doc_id).is_some() && content_resource(doc_id).is_none() {
             doc.apply_changes(vec![change])?;
-            return self.index_resources(doc_id, readers, Some((BTreeSet::new(), &[])));
+            return self.index_resources(doc_id, readers, Some((BTreeSet::new(), &[], &before)));
         }
         let mut log = PatchLog::active();
         doc.apply_changes_log_patches(vec![change], &mut log)?;
@@ -4250,7 +4251,7 @@ impl Store {
                 touched.insert(id.to_owned());
             }
         }
-        self.index_resources(doc_id, readers, Some((touched, &patches)))
+        self.index_resources(doc_id, readers, Some((touched, &patches, &before)))
     }
 
     /// Reads from `doc` the resources `only` names, beside what the change that touched them did
@@ -4260,10 +4261,10 @@ impl Store {
         &mut self,
         doc_id: &str,
         readers: &str,
-        only: Option<(BTreeSet<String>, &[automerge::Patch])>,
+        only: Option<(BTreeSet<String>, &[automerge::Patch], &[ChangeHash])>,
     ) -> Result<(), StoreError> {
-        let (touched, patches) = only.map_or((None, None), |(touched, patches)| {
-            (Some(touched), Some(patches))
+        let (touched, edited) = only.map_or((None, None), |(touched, patches, before)| {
+            (Some(touched), Some((patches, before)))
         });
         let doc = self.doc(doc_id)?;
         let reads: Vec<(String, Option<(String, Resource)>)> = match touched {
@@ -4302,7 +4303,7 @@ impl Store {
             }
         }
         // A content document holds no resources: what its content names is noted instead.
-        self.note_named_content(doc_id, patches);
+        self.note_named_content(doc_id, edited);
         self.commit(&Commit {
             doc: doc_id,
             readers,
