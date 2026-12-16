@@ -23,8 +23,14 @@ RuntimeDirectoryMode=0700
 StateDirectory=tilo-app
 StateDirectoryMode=0700
 Environment=HOME=/var/lib/tilo-app
-# Every process of the launch goes with it.
+# Every process of the launch goes with it, the cgroup it makes for its app
+# included.
 KillMode=control-group
+# The launch moves itself into a cgroup of its own below this one, named for
+# its app (app-tilo-<app id>-<pid>.scope), before it starts the app's sandbox:
+# the files mount names the app's requests by it and decides them by the app's
+# own grant. The sandbox hides the cgroup tree, so the app cannot move itself.
+Delegate=yes
 UMask=0077
 LimitCORE=0
 NoNewPrivileges=yes
@@ -35,7 +41,8 @@ PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
-ProtectControlGroups=yes
+# The cgroup tree stays writable for the launch to make its own (Delegate=).
+ProtectControlGroups=no
 ProtectClock=yes
 ProtectHostname=yes
 RestrictSUIDSGID=yes

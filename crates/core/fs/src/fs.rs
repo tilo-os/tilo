@@ -2237,6 +2237,12 @@ impl QuickFS {
         }
     }
 
+    /// The account the device's app host runs apps as ([`Self::with_apps_account`]), never
+    /// root.
+    pub(crate) fn apps_uid(&self) -> Option<u32> {
+        self.apps.map(|(uid, _)| uid).filter(|&uid| uid != 0)
+    }
+
     /// Who the process `caller` names writes for.
     ///
     /// # Errors
@@ -2252,12 +2258,24 @@ impl QuickFS {
             });
         };
         let account = self.account().ok_or(libc::EACCES)?;
+        let apps = self.apps_uid();
+        // An app the device's app host runs writes as the app its launch is named, or not at all.
+        let hosted = |writer: crate::writer::Writer| match writer {
+            crate::writer::Writer::App { .. } => writer,
+            _ => crate::writer::Writer::Unnamed,
+        };
         // The kernel's header names the account of a request it sends with one; the process
         // table, read for the process, names it for one it sends with none.
         let writer = match uid {
-            Some(uid) if uid != account => return Err(libc::EACCES),
-            Some(_) => writers.resolve(pid, None),
-            None => writers.resolve(pid, Some(account)),
+            Some(uid) if uid == account => writers.resolve(pid, None),
+            Some(uid) if Some(uid) == apps => hosted(writers.resolve(pid, None)),
+            Some(_) => return Err(libc::EACCES),
+            None => match (writers.resolve(pid, Some(account)), apps) {
+                (crate::writer::Writer::Unnamed, Some(apps)) => {
+                    hosted(writers.resolve(pid, Some(apps)))
+                }
+                (writer, _) => writer,
+            },
         };
         if writer == crate::writer::Writer::Unnamed {
             return Err(libc::EACCES);
@@ -2353,6 +2371,16 @@ impl QuickFS {
         }
     }
 
+    /// [`Self::reader`] for a request of the account `uid`: one of the apps the device's app
+    /// host runs is always named.
+    pub(crate) fn reader_for(&self, uid: u32) -> Reader {
+        if self.apps_uid() == Some(uid) {
+            Reader::Named
+        } else {
+            self.reader()
+        }
+    }
+
     /// Whether the process `caller` names may read the tree's node `ino`, decided as `reader`
     /// says: a Tilo app by its own grant, the person and any other program by the person's
     /// access, which the view decides where the node is read.
@@ -2361,21 +2389,24 @@ impl QuickFS {
     /// `ENOENT` for an app the workspace refuses the node: what it may not read is not there
     /// for it, as a name outside a share is not. `EACCES` for a process the mount cannot name.
     fn reads(&self, caller: Asker, reader: Reader, ino: u64) -> Result<(), i32> {
-        let (Reader::Named, Some(writers), Some(admission)) =
-            (reader, &self.writers, &self.admission)
-        else {
-            return Ok(());
+        // A process of the apps' account reads only as the app its launch is named.
+        let hosted = self.apps_uid() == Some(caller.uid());
+        let (Reader::Named, Some(writers)) = (reader, &self.writers) else {
+            return if hosted { Err(libc::EACCES) } else { Ok(()) };
         };
         let _timing = OpTimer::new("app-read");
-        // The account was answered for already: the process is the person's.
+        // The account was answered for already, from the kernel's header.
         let writer = writers.resolve(caller.pid(), None);
         match writer {
             crate::writer::Writer::App { .. } => {}
             crate::writer::Writer::Unnamed => return Err(libc::EACCES),
             crate::writer::Writer::Program { .. } | crate::writer::Writer::Person => {
-                return Ok(());
+                return if hosted { Err(libc::EACCES) } else { Ok(()) };
             }
         }
+        let Some(admission) = &self.admission else {
+            return Ok(());
+        };
         let invoker = writer
             .invoker(admission.person().as_deref())
             .ok_or(ENOENT)?;
@@ -2384,6 +2415,25 @@ impl QuickFS {
             Ok(())
         } else {
             Err(ENOENT)
+        }
+    }
+
+    /// That a process `caller` names of the apps' account is a launch of an app, for what is
+    /// no node of the tree (the folders the device lays the trees out in).
+    ///
+    /// # Errors
+    /// `EACCES` for a process of the apps' account no launch names.
+    fn named_if_hosted(&self, caller: Asker) -> Result<(), i32> {
+        if self.apps_uid() != Some(caller.uid()) {
+            return Ok(());
+        }
+        match self
+            .writers
+            .as_ref()
+            .map(|writers| writers.resolve(caller.pid(), None))
+        {
+            Some(crate::writer::Writer::App { .. }) => Ok(()),
+            _ => Err(libc::EACCES),
         }
     }
 

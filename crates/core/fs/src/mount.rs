@@ -356,7 +356,10 @@ pub(super) async fn run_mount(
         // A mount point that cannot be read names root: the mount then answers nobody.
         None => Some(mount_point_owner(&mount_point).unwrap_or((0, 0))),
     };
-    let fs = fs.with_owner(owner);
+    let fs = fs.with_owner(owner).with_apps_account(account_named(
+        APPS_ACCOUNT,
+        std::path::Path::new("/etc/passwd"),
+    ));
     // Only the account the files are presented as owned by asks anything of the mount.
     if fs.account().is_none() {
         eprintln!(
@@ -479,4 +482,46 @@ pub(super) async fn run_mount(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MountOutcome {
     Unmounted,
+}
+
+/// The account the device's app host runs apps as (`tilo-app-host@.service`).
+const APPS_ACCOUNT: &str = "tilo-app";
+
+/// The account `name` and its group, as the account database `passwd` lists them: `None` where
+/// it lists no such account, as on a machine whose apps all run in a person's session.
+fn account_named(name: &str, passwd: &std::path::Path) -> Option<(u32, u32)> {
+    let listed = std::fs::read_to_string(passwd).ok()?;
+    listed.lines().find_map(|line| {
+        let mut fields = line.split(':');
+        (fields.next()? == name).then_some(())?;
+        let _password = fields.next()?;
+        Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
+    })
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "test fixtures: a failed step is the assertion"
+)]
+mod tests {
+    /// The apps' account is read from the account database as it lists it, and a database
+    /// listing none names none.
+    #[test]
+    fn the_apps_account_is_the_one_the_account_database_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let passwd = dir.path().join("passwd");
+        std::fs::write(
+            &passwd,
+            "root:x:0:0:root:/root:/bin/bash\n\
+             tilo-app:x:978:975:Tilo apps run by the device:/var/lib/tilo-app:/usr/sbin/nologin\n",
+        )
+        .unwrap();
+        assert_eq!(super::account_named("tilo-app", &passwd), Some((978, 975)));
+        assert_eq!(super::account_named("tilo", &passwd), None);
+        assert_eq!(
+            super::account_named("tilo-app", &dir.path().join("none")),
+            None
+        );
+    }
 }

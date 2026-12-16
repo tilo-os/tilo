@@ -149,6 +149,51 @@ pub fn join_with(
     )
 }
 
+/// Where a launch the device's app host starts of `app_id` runs, as this process (`pid`) whose
+/// `/proc/self/cgroup` text is `cgroup` lays it out: a cgroup of its own named as a scope of
+/// the app ([`unit_name`]) below the host's service, which systemd delegates to the account the
+/// apps run as (`tilo-app-host@.service`). The files mount names the app's requests by it, as it
+/// names a launch in a person's session by its scope; the app's sandbox has no cgroup tree to
+/// move itself by.
+#[must_use]
+pub fn delegated_scope(cgroup: &str, app_id: &str, pid: u32) -> Option<std::path::PathBuf> {
+    let own = cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))?
+        .trim_end();
+    let service = own.rsplit('/').next()?;
+    if !service.ends_with(".service") {
+        return None;
+    }
+    let below = own.trim_start_matches('/');
+    Some(
+        Path::new(crate::app_cgroup::CGROUP_ROOT)
+            .join(below)
+            .join(unit_name(app_id, pid)?),
+    )
+}
+
+/// Move this process into its launch's own cgroup below the app host's service
+/// ([`delegated_scope`]), and return where it is.
+///
+/// # Errors
+/// This process is in no service's cgroup, or the cgroup could not be made or entered.
+pub fn join_delegated(app_id: &str) -> Result<std::path::PathBuf, String> {
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup")
+        .map_err(|error| format!("the process's cgroup is unreadable: {error}"))?;
+    let pid = std::process::id();
+    let dir = delegated_scope(&cgroup, app_id, pid)
+        .ok_or_else(|| format!("{app_id} is started by no service a cgroup can be made under"))?;
+    match std::fs::create_dir(&dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(format!("{}: {error}", dir.display())),
+    }
+    std::fs::write(dir.join("cgroup.procs"), pid.to_string())
+        .map_err(|error| format!("{}: {error}", dir.display()))?;
+    Ok(dir)
+}
+
 /// The service this process runs in before it joins a scope of its own: the unit that started it,
 /// which its scope is part of ([`request_args`]).
 #[must_use]
@@ -480,5 +525,31 @@ mod tests {
                 assert!(error.contains("absent-busctl"), "{error}");
             }
         }
+    }
+
+    /// A launch the device's app host starts runs in a cgroup of its own below the host's
+    /// service, named as the app's scope, which the files mount names its requests by; a
+    /// process in no service's cgroup has none.
+    #[test]
+    fn a_hosted_launch_runs_in_its_apps_cgroup_below_the_hosts_service() {
+        assert_eq!(
+            delegated_scope(
+                "0::/system.slice/system-tilo\\x2dapp\\x2dhost.slice/tilo-app-host@3.service\n",
+                "so.tilo.discord",
+                41,
+            ),
+            Some(std::path::PathBuf::from(
+                "/sys/fs/cgroup/system.slice/system-tilo\\x2dapp\\x2dhost.slice/\
+                 tilo-app-host@3.service/app-tilo-so.tilo.discord-41.scope"
+            ))
+        );
+        assert_eq!(
+            delegated_scope(
+                "0::/user.slice/user-1000.slice/session-3.scope\n",
+                "so.tilo.discord",
+                41
+            ),
+            None
+        );
     }
 }

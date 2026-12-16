@@ -1162,9 +1162,19 @@ fn verify_in_app_cgroup(
 /// unscoped like one with no session, never failing on the bus it cannot ask.
 fn enter_app_scope(app_id: &str) {
     // The device's app host starts a launch with no person's session: no login's scope to join,
-    // and no bus of anyone's to ask for one.
+    // and no bus of anyone's to ask for one. The launch makes its own cgroup below the host's
+    // service instead, named for its app, and the files mount names its requests by it.
     if std::env::var_os(runtime_portal::app_host::NO_SESSION_ENV).is_some() {
-        tilo_startup_metrics::handoff_mark("scope-skipped");
+        match launcher::scope::join_delegated(app_id) {
+            Ok(_) => tilo_startup_metrics::handoff_mark("scope-joined"),
+            Err(error) => {
+                eprintln!(
+                    "tilo-launcher: {app_id} runs in its host's cgroup, so the files folder \
+                     answers it nothing: {error}"
+                );
+                tilo_startup_metrics::handoff_mark("scope-skipped");
+            }
+        }
         return;
     }
     if !tilo_machine::owns_the_machine() {

@@ -9,7 +9,20 @@ use std::os::unix::ffi::OsStrExt as _;
 /// the ones the kernel may send with no process behind them (`read`, `write`, `readdir`, `fsync`,
 /// `release`, as libfuse and fuser exempt them from their own owner check) go through a handle
 /// an asking request opened.
+///
+/// The apps the device's app host runs pass here too ([`QuickFS::answers_apps`]): each request
+/// that reaches a file by name, or changes one, is then named for the app its launch is.
 macro_rules! only_its_account {
+    ($fs:expr, $req:expr, $reply:expr) => {
+        if let Err(errno) = $fs.answers_apps($req.uid()) {
+            $reply.error(to_errno(errno));
+            return;
+        }
+    };
+}
+
+/// [`only_its_account`] for a request no app is named for: the person's account alone.
+macro_rules! only_the_person {
     ($fs:expr, $req:expr, $reply:expr) => {
         if let Err(errno) = $fs.answers($req.uid()) {
             $reply.error(to_errno(errno));
@@ -408,7 +421,7 @@ impl Filesystem for QuickFS {
         position: u32,
         reply: ReplyEmpty,
     ) {
-        only_its_account!(self, req, reply);
+        only_the_person!(self, req, reply);
         let _answering = self.activity.begin();
         if position != 0 {
             reply.error(to_errno(EINVAL));
@@ -471,7 +484,7 @@ impl Filesystem for QuickFS {
         reason = "one dispatch point owns the bounded collaborative extended-attribute protocol"
     )]
     fn getxattr(&self, req: &Request, ino: INodeNo, name: &OsStr, size: u32, reply: ReplyXattr) {
-        only_its_account!(self, req, reply);
+        only_the_person!(self, req, reply);
         let _answering = self.activity.begin();
         let ino = match self.layout.node(ino.0) {
             Node::Tree(ino) => INodeNo(ino),
@@ -670,7 +683,7 @@ impl Filesystem for QuickFS {
     /// List the extended attributes on `ino`: just `user.tilo.sync` (NUL terminated), so
     /// `getfattr` and `listxattr` discover it.
     fn listxattr(&self, req: &Request, ino: INodeNo, size: u32, reply: ReplyXattr) {
-        only_its_account!(self, req, reply);
+        only_the_person!(self, req, reply);
         let _answering = self.activity.begin();
         let Node::Tree(ino) = self.layout.node(ino.0) else {
             // The device's folders list nothing: the change signal is the daemon's alone.
@@ -1143,6 +1156,20 @@ impl QuickFS {
         Ok(())
     }
 
+    /// [`Self::answers`], and the account the device's app host runs apps as
+    /// ([`Self::with_apps_account`]): a request of it is then answered only for the app its
+    /// launch is named as, decided by that app's grant ([`Self::reads`], [`Self::writing`]).
+    ///
+    /// # Errors
+    /// `EACCES` for any other account.
+    pub fn answers_apps(&self, uid: u32) -> Result<(), i32> {
+        if self.apps_uid() == Some(uid) {
+            Ok(())
+        } else {
+            self.answers(uid)
+        }
+    }
+
     /// `lookup` of `name` in the folder `parent`: the entry's attributes as the asker is shown
     /// them, and how long the kernel may keep them.
     ///
@@ -1154,7 +1181,7 @@ impl QuickFS {
         parent: u64,
         name: &[u8],
     ) -> Result<(FileAttr, Duration), i32> {
-        self.looked_up(caller, self.reader(), parent, name)
+        self.looked_up(caller, self.reader_for(caller.uid()), parent, name)
     }
 
     fn looked_up(
@@ -1164,7 +1191,7 @@ impl QuickFS {
         parent: u64,
         name: &[u8],
     ) -> Result<(FileAttr, Duration), i32> {
-        self.answers(caller.uid())?;
+        self.answers_apps(caller.uid())?;
         let _answering = self.activity.begin();
         note_request("lookup");
         let (attr, ttl) = match self.layout.node(parent) {
@@ -1175,8 +1202,9 @@ impl QuickFS {
         }
         .ok_or(ENOENT)?;
         // An app refused what the name is finds nothing there.
-        if let Node::Tree(found) = self.layout.node(attr.ino.0) {
-            self.reads(caller, reader, found)?;
+        match self.layout.node(attr.ino.0) {
+            Node::Tree(found) => self.reads(caller, reader, found)?,
+            _ => self.named_if_hosted(caller)?,
         }
         Ok((attr, ttl))
     }
@@ -1186,14 +1214,14 @@ impl QuickFS {
     /// # Errors
     /// The errno the request is answered with.
     pub fn opendir_request(&self, caller: Asker, ino: u64) -> Result<(), i32> {
-        self.opened_dir(caller, self.reader(), ino)
+        self.opened_dir(caller, self.reader_for(caller.uid()), ino)
     }
 
     fn opened_dir(&self, caller: Asker, reader: Reader, ino: u64) -> Result<(), i32> {
-        self.answers(caller.uid())?;
+        self.answers_apps(caller.uid())?;
         match self.layout.node(ino) {
             Node::Tree(ino) => self.reads(caller, reader, ino),
-            _ => Ok(()),
+            _ => self.named_if_hosted(caller),
         }
     }
 
@@ -1203,7 +1231,7 @@ impl QuickFS {
     /// The errno the request is answered with.
     pub fn open_request(&self, caller: Asker, ino: u64, flags: i32) -> Result<u64, i32> {
         let _answering = self.activity.begin();
-        self.opened(caller, self.reader(), ino, OpenFlags(flags))
+        self.opened(caller, self.reader_for(caller.uid()), ino, OpenFlags(flags))
             .map(|(_, handle, _)| handle)
     }
 
@@ -1216,7 +1244,7 @@ impl QuickFS {
         ino: u64,
         flags: OpenFlags,
     ) -> Result<(u64, u64, Option<WriterNote>), i32> {
-        self.answers(req.uid())?;
+        self.answers_apps(req.uid())?;
         note_request("open");
         let Node::Tree(ino) = self.layout.node(ino) else {
             return Err(EISDIR);

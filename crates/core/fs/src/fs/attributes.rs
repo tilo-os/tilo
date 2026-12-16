@@ -44,7 +44,10 @@ impl QuickFS {
         let req = req.into();
         let (uid, gid) = self.owner.unwrap_or_else(|| (req.uid(), req.gid()));
         attr.uid = uid;
-        attr.gid = gid;
+        // The apps the device's app host runs reach the person's files by their account's
+        // group, which the kernel lets in as the person; the mount then names each of their
+        // requests for its app ([`QuickFS::answers_apps`]).
+        attr.gid = self.apps.map_or(gid, |(_, apps)| apps);
         // The folder is its owner's alone to enter. The files service mounts it so the kernel
         // checks access by this, so another account is refused the way in at the kernel, and
         // never shown what the kernel keeps of the names and attributes inside.
@@ -57,6 +60,9 @@ impl QuickFS {
             FileType::Directory => 0o700,
             _ => 0o600,
         };
+        if self.apps.is_some() {
+            attr.perm = (attr.perm & !0o070) | ((attr.perm & 0o700) >> 3);
+        }
         attr
     }
     /// How long the kernel may keep attributes answered for `ttl`. The kernel keeps one

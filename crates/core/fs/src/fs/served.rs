@@ -153,8 +153,8 @@ impl Filesystem for Served {
     }
 
     fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
-        let reader = self.fs.reader();
         let req = Asker::from(req);
+        let reader = self.fs.reader_for(req.uid());
         if reader == Reader::Person {
             self.fs.lookup_as(req, reader, parent, name, reply);
             return;
@@ -170,8 +170,8 @@ impl Filesystem for Served {
     }
 
     fn opendir(&self, req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
-        let reader = self.fs.reader();
         let req = Asker::from(req);
+        let reader = self.fs.reader_for(req.uid());
         if reader == Reader::Person {
             self.fs.opendir_as(req, reader, ino, reply);
             return;
@@ -206,8 +206,8 @@ impl Filesystem for Served {
     fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
         // A read the person's own access decides names no one: it is answered here, without
         // waiting for anyone's process.
-        let reader = self.fs.reader();
         let req = Asker::from(req);
+        let reader = self.fs.reader_for(req.uid());
         if reader == Reader::Person && matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
             self.fs.open_as(req, reader, ino, flags, reply);
             return;
