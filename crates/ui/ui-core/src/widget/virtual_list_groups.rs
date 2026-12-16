@@ -7,9 +7,11 @@ use vello::kurbo::{Affine, Point, Rect};
 
 use super::{AnyModel, ListKey, VirtualRows};
 use crate::widget::section::{SectionHeaderFace, band_height, heading_count};
+use tilo_ui_base::motion::{Direction, Disclose, MotionValue, frame_now, input_source};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
+use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::widget::Tone;
 use tilo_ui_controls::widget::Interaction;
 
@@ -43,6 +45,10 @@ pub(super) struct Groups {
     pub(super) bands: Vec<Band>,
     folded: Vec<usize>,
     held: Option<String>,
+    /// Only actively turning disclosures need a clock. Reversing a fold
+    /// reuses its spring, even if the rows have already been remounted.
+    turns: HashMap<String, MotionValue<f64>>,
+    pub(super) turn_damage: Vec<Rect>,
     /// The band height the last theme asks, in logical pixels.
     pub height: f64,
 }
@@ -109,7 +115,9 @@ impl Groups {
         } else {
             f64::from(input.minimum_target())
         };
-        self.height = band_height(theme).max(target);
+        // Give successive groups breathing room above the title. A touch
+        // target already supplies this space.
+        self.height = (band_height(theme) + f64::from(theme.tokens.spacing.s2)).max(target);
         self.height
     }
 
@@ -153,18 +161,31 @@ impl Groups {
         self.held.take()
     }
 
-    pub(super) fn toggle(&mut self, heading: &str) -> bool {
+    pub(super) fn toggle(&mut self, heading: &str, motion: EffectiveMotion) -> bool {
         let open = !self.open.get(heading).copied().unwrap_or(true);
-        self.set_open(heading, open);
+        self.set_open(heading, open, motion);
         open
     }
 
-    pub(super) fn set_open(&mut self, heading: &str, open: bool) -> bool {
+    pub(super) fn set_open(&mut self, heading: &str, open: bool, motion: EffectiveMotion) -> bool {
         if self.open.get(heading).copied().unwrap_or(true) == open {
             return false;
         }
+        let timing = Disclose::SPEC.timing(Direction::of(open), motion, input_source());
+        if timing.is_instant() {
+            self.turns.remove(heading);
+        } else {
+            self.turns
+                .entry(heading.to_owned())
+                .or_insert_with(|| MotionValue::new(f64::from(!open)))
+                .set(f64::from(open), timing, frame_now());
+        }
         self.open.insert(heading.to_owned(), open);
         true
+    }
+
+    pub(super) fn turning(&self) -> bool {
+        !self.turns.is_empty()
     }
 
     pub(super) fn place(&mut self, index: usize, index_group: Group, top: f64, closed: bool) {
@@ -487,7 +508,22 @@ impl VirtualRows {
         text: &mut TextRenderer,
         theme: &Theme,
     ) {
+        let now = frame_now();
         let bands = self.bands_in_view();
+        // Record the final sample before retiring the spring. Once the rows
+        // settle, turning an arrow only repaints its own heading.
+        self.groups.turn_damage.clear();
+        if self.groups.turning() {
+            for band in &bands {
+                if self.groups.turns.contains_key(&band.heading) {
+                    let area = self.band_rect(band.top);
+                    self.groups.turn_damage.push(area);
+                }
+            }
+            self.groups.turns.retain(|_, turn| {
+                !self.motion.reduced() && !self.motion.still() && turn.is_moving(now)
+            });
+        }
         if bands.is_empty() {
             return;
         }
@@ -540,9 +576,8 @@ impl VirtualRows {
             SectionHeaderFace::group(&heading_words(&band.heading, band.date.as_deref()))
                 .tone(band.tone)
                 .accent(on_today(band.date.as_deref()))
-                .disclosure(!band.closed)
                 .trailing_count(count)
-                .paint(
+                .paint_band(
                     &mut ctx,
                     self.header_rect(band.top),
                     Interaction {
@@ -551,6 +586,10 @@ impl VirtualRows {
                         focused: has_keyboard,
                         ..Interaction::default()
                     },
+                    self.groups
+                        .turns
+                        .get(&band.heading)
+                        .map_or_else(|| f64::from(!band.closed), |turn| turn.get(now)),
                 );
         }
     }
@@ -621,7 +660,7 @@ impl VirtualRows {
         {
             return false;
         }
-        self.groups.toggle(&heading);
+        self.groups.toggle(&heading, self.motion);
         self.regroup();
         true
     }
@@ -794,13 +833,13 @@ impl VirtualRows {
     }
 
     pub(super) fn toggle_heading(&mut self, heading: &str) -> bool {
-        self.groups.toggle(heading);
+        self.groups.toggle(heading, self.motion);
         self.regroup();
         true
     }
 
     pub(super) fn set_heading_open(&mut self, heading: &str, open: bool) -> bool {
-        if !self.groups.set_open(heading, open) {
+        if !self.groups.set_open(heading, open, self.motion) {
             return false;
         }
         self.regroup();

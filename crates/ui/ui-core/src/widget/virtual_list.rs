@@ -2254,8 +2254,10 @@ impl Widget for VirtualRows {
             RowStance::Column => self.column_gutter(),
         };
         self.lift = tilo_ui_base::chrome::row_bleed(theme);
+        // Narrowing a column saves horizontal room only. Keep its vertical
+        // inset stable, including when a group heading disappears.
         self.content_gutter = match self.stance {
-            RowStance::Column => self.column_gutter(),
+            RowStance::Column => self.wide_gutter,
             RowStance::Bleed | RowStance::Flush => 0.0,
         };
         let disclosure = tilo_ui_base::chrome::disclosure_gutter(theme);
@@ -2285,12 +2287,11 @@ impl Widget for VirtualRows {
         self.jump_focused &= self.jump().is_some();
         self.motion = self.feel.over(theme.motion());
         self.groups.theme(theme, self.interaction);
-        // A page's content stands one content gutter in from its edge: the band over a list's
-        // first group keeps that room itself, so a list that heads its rows starts where a
-        // page's first block starts. A list drawn edge to edge keeps none.
+        // A column's first band sits below its toolbar and already has a
+        // top inset. Keep a full page gutter only inside a flowing page.
         self.band_lead = match self.stance {
-            RowStance::Bleed | RowStance::Column => tilo_ui_base::chrome::column_gutter(theme),
-            RowStance::Flush => 0.0,
+            RowStance::Bleed => tilo_ui_base::chrome::column_gutter(theme),
+            RowStance::Column | RowStance::Flush => 0.0,
         };
         if let Some(edges) = self.edges.as_mut() {
             edges.theme(theme);
@@ -2476,7 +2477,6 @@ impl Widget for VirtualRows {
             self.narrow_column = narrow;
             if self.stance == RowStance::Column {
                 self.bleed = self.column_gutter();
-                self.content_gutter = self.bleed;
             }
             self.layout_dirty = true;
         }
@@ -3231,6 +3231,7 @@ impl Widget for VirtualRows {
                 .give_needs_frame(tilo_ui_base::motion::frame_now())
             || self.reveal_in_progress(tilo_ui_base::motion::frame_now())
             || self.growth.iter().any(|(_, growth)| growth.is_moving(now))
+            || self.groups.turning()
             || self.row_motion.is_moving(now)
             || self.arrivals.is_moving(now)
             || self.reorder.is_active()
@@ -3268,6 +3269,7 @@ impl Widget for VirtualRows {
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
+        regions.extend_from_slice(&self.groups.turn_damage);
         if (self.bar_dirty || self.bar_moving())
             && let Some(track) = self.scrollbar_track()
         {

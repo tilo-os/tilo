@@ -108,3 +108,45 @@ fn a_section_shares_its_leading_column_across_a_line_between_rows() {
         "a line between two rows is no break in the leading column"
     );
 }
+
+/// Fixed-height headings share a surface with their first row. A long
+/// workspace name must not paint into that row or over its count.
+#[test]
+fn a_list_heading_keeps_long_names_inside_its_band() {
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    let mut renderer = OffscreenRenderer::new(180, 120);
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    for theme in [Theme::light(), Theme::dark().with_text_scale(1.5)] {
+        let mut draw = |title: &str, turn: f64| {
+            let mut scene = vello::Scene::new();
+            SectionHeaderFace::group(title)
+                .trailing_count(Some(42))
+                .paint_band(
+                    &mut PaintCtx::new(&mut scene, Affine::IDENTITY, &mut text, &theme),
+                    Rect::new(28.0, 0.0, 168.0, 48.0),
+                    Interaction::default(),
+                    turn,
+                );
+            renderer.render(&scene, theme.tokens.colors.surfaces.content)
+        };
+        let short = draw("A", 0.0);
+        let long = draw(
+            "A very long project name\nwith a second line and more words",
+            0.0,
+        );
+        let turned = draw("A", 0.5);
+        assert_ne!(short, long);
+        assert_ne!(short, turned);
+        for y in 0..120 {
+            for x in 0..180 {
+                if y >= 48 || x >= 146 {
+                    assert_eq!(
+                        OffscreenRenderer::sample(&short, 180, x, y),
+                        OffscreenRenderer::sample(&long, 180, x, y),
+                        "outside the title at {x}, {y}"
+                    );
+                }
+            }
+        }
+    }
+}

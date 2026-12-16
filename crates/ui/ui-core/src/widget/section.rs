@@ -372,6 +372,19 @@ impl<'a> SectionHeaderFace<'a> {
         self
     }
 
+    /// A fixed-height list band cannot grow to accommodate another line.
+    /// Keep the full heading in the accessibility tree and fit the painted
+    /// text between the disclosure and the trailing count.
+    pub(super) fn paint_band(
+        &self,
+        ctx: &mut PaintCtx<'_>,
+        rect: Rect,
+        action: Interaction,
+        turn: f64,
+    ) {
+        self.paint_header(ctx, rect, action, Some(turn));
+    }
+
     /// The tone a group's heading and its count read in ([`Tone::Danger`] for what is
     /// overdue). The neutral tone is the quiet heading a group has by default.
     #[must_use]
@@ -442,12 +455,30 @@ impl<'a> SectionHeaderFace<'a> {
     /// Paint the header into `rect`, the column's content box at the
     /// header's height. `action` is the action's pointer state.
     pub fn paint(&self, ctx: &mut PaintCtx<'_>, rect: Rect, action: Interaction) {
+        self.paint_header(ctx, rect, action, None);
+    }
+
+    fn paint_header(
+        &self,
+        ctx: &mut PaintCtx<'_>,
+        rect: Rect,
+        action: Interaction,
+        band: Option<f64>,
+    ) {
         let theme = ctx.theme;
         let m = HeaderMetrics::new(theme);
         let style = theme.text(self.level.role());
         let spare = (rect.width() - self.trailing_width(ctx.text, theme, &m)).max(1.0);
-        let wrap = tilo_ui_base::num::f32_of_f64(spare);
-        let (title_w, title_h) = ctx.text.measure_style(self.title, Some(wrap), &style);
+        let width = tilo_ui_base::num::f32_of_f64(spare);
+        let wrap = band.is_none().then_some(width);
+        let mut title = std::borrow::Cow::Borrowed(self.title);
+        if band.is_some() && title.contains(['\n', '\r']) {
+            title = std::borrow::Cow::Owned(title.replace(['\n', '\r'], " "));
+        }
+        let (title_w, title_h) = ctx.text.measure_style(&title, wrap, &style);
+        if band.is_some() && title_w > width {
+            title = std::borrow::Cow::Owned(ctx.text.elide_to_width_style(&title, width, &style));
+        }
         let first_line = f64::from(style.line_height_px());
         let header_h = m.height(first_line);
         let own = header_h.max(f64::from(title_h));
@@ -458,25 +489,29 @@ impl<'a> SectionHeaderFace<'a> {
         } else {
             cy - f64::from(title_h) / 2.0
         };
-        if let Some(open) = self.disclosure {
+        if let Some(turn) = band.or_else(|| self.disclosure.map(f64::from)) {
             // The chevron hangs in the gutter left of the content column, as a row's does:
             // folding never pushes the heading off the column its rows stand in.
             let side = f64::from(theme.tokens.metrics.icon_sm);
-            let gutter = side + m.gap;
+            let gutter = side + if band.is_some() { m.gap * 0.5 } else { m.gap };
             let chevron = Rect::new(
                 rect.x0 - gutter,
                 cy - side / 2.0,
                 rect.x0 - gutter + side,
                 cy + side / 2.0,
             );
-            let icon = if open {
-                Icon::ChevronDown
-            } else {
-                Icon::ChevronRight
-            };
-            icon.draw(
+            #[allow(
+                clippy::arithmetic_side_effects,
+                reason = "compose the chevron's local turn with the frame transform"
+            )]
+            let transform = ctx.transform
+                * Affine::rotate_about(
+                    std::f64::consts::FRAC_PI_2 * turn.clamp(0.0, 1.0),
+                    chevron.center(),
+                );
+            Icon::ChevronRight.draw(
                 ctx.scene,
-                ctx.transform,
+                transform,
                 chevron,
                 self.tone.map_or(theme.text_dim, |tone| tone.colour(theme)),
             );
@@ -490,13 +525,7 @@ impl<'a> SectionHeaderFace<'a> {
                 (Level::Section, None) => theme.text_primary,
             }
         };
-        ctx.text(
-            self.title,
-            &style,
-            ink,
-            Point::new(rect.x0, top),
-            Some(wrap),
-        );
+        ctx.text(&title, &style, ink, Point::new(rect.x0, top), wrap);
         if let Some(count) = self.count {
             let label = count.to_string();
             let (w, h) = m.count_size(ctx.text, &label);
