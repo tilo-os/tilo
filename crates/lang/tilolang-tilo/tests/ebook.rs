@@ -1113,6 +1113,12 @@ action open_window(resource: host.Resource) {
             window.fire_with(&reading, "showing", Some(&words)).unwrap();
             window.poll_patches().unwrap();
             let open_location = |window: &mut ViewInstance| {
+                let closed = of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                    .find(|node| text_prop(node, "title") == "Go to location").unwrap();
+                assert_eq!(flag_prop(closed, "open"), Some(false));
+                assert!(of_kind(closed, "ui.Reading").is_empty());
+                assert!(of_kind(closed, "ui.MenuItem").is_empty());
+                let key = closed.key.clone();
                 let button = of_kind(window.tree(), "ui.Button").into_iter()
                     .find(|node| node.props.get("description").and_then(Value::as_text) == Some("Go to location"))
                     .expect("the page indicator opens navigation").key.clone();
@@ -1120,6 +1126,8 @@ action open_window(resource: host.Resource) {
                 window.poll_patches().unwrap();
                 let dialog = of_kind(window.tree(), "ui.ModalDialog").into_iter()
                     .find(|node| text_prop(node, "title") == "Go to location").unwrap();
+                assert_eq!(dialog.key, key, "the sheet animates where it stands");
+                assert_eq!(flag_prop(dialog, "open"), Some(true));
                 dialog.key.clone()
             };
             let preview = |window: &mut ViewInstance, label: &str, value: f64| {

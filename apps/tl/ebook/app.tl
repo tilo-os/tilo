@@ -4000,42 +4000,44 @@ view book_page(b: Book) {
             }
         }
     }
-    if seeking {
-        // A slider can move again before the previous measurement arrives.
-        let position = if same { inspected } else { other }
-        let measured = not current
-            and position.at(4) == .some(requested)
-            and position.at(5) == .some(target)
-        let preview = if current {
-            book_share
-        } else if measured {
-            book_progress(b, target, passage_fraction(position))
-        } else if scrolling {
-            book_progress(b, target, target_place)
+    // Keep the presentation alive through dismissal. Only an open picker
+    // needs chapter menus, measurements and the three neighbouring excerpts.
+    ui.ModalDialog(
+        title: "Go to location",
+        open: seeking,
+        primary: "Go",
+        secondary: "Cancel",
+        primary_enabled: same or requested == 0 or other.at(5) == .some(target),
+    ) {
+        on dismiss: set(seeking, false)
+        on act_secondary: set(seeking, false)
+        on act_primary: if current {
+            set(seeking, false)
         } else {
-            book_progress(b, target, target_page.to_float() / target_pages.max(1).to_float())
+            set(origin, departure)
+                .then(seek_to(b, target, target_page, target_place))
+                .then(set(chapter, target))
+                .then(set(page, target_page))
+                .then(set(place, target_place))
+                .then(set(reveal, []))
+                .then(set(seeking, false))
         }
-        let percent = if current { book_pct } else { (preview * 100.0).to_int().min(99) }
-        ui.ModalDialog(
-            title: "Go to location",
-            open: true,
-            primary: "Go",
-            secondary: "Cancel",
-            primary_enabled: same or requested == 0 or other.at(5) == .some(target),
-        ) {
-            on dismiss: set(seeking, false)
-            on act_secondary: set(seeking, false)
-            on act_primary: if current {
-                set(seeking, false)
+        if seeking {
+            // A slider can move again before the previous measurement arrives.
+            let position = if same { inspected } else { other }
+            let measured = not current
+                and position.at(4) == .some(requested)
+                and position.at(5) == .some(target)
+            let preview = if current {
+                book_share
+            } else if measured {
+                book_progress(b, target, passage_fraction(position))
+            } else if scrolling {
+                book_progress(b, target, target_place)
             } else {
-                set(origin, departure)
-                    .then(seek_to(b, target, target_page, target_place))
-                    .then(set(chapter, target))
-                    .then(set(page, target_page))
-                    .then(set(place, target_place))
-                    .then(set(reveal, []))
-                    .then(set(seeking, false))
+                book_progress(b, target, target_page.to_float() / target_pages.max(1).to_float())
             }
+            let percent = if current { book_pct } else { (preview * 100.0).to_int().min(99) }
             stack(gap: .related) {
                 let passage = if unchanged {
                     [block_here, character]
