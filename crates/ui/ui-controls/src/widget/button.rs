@@ -1840,8 +1840,34 @@ fn container_states(interact: Interaction, on: bool) -> tilo_ui_base::part_paint
 impl FacePaint<'_> {
     fn colors(&self, theme: &Theme) -> FaceColors {
         self.palette.unwrap_or_else(|| {
-            state_face_colors(theme, self.role, self.confirms, self.on, self.interact).0
+            let (fill, edge, ink) =
+                state_face_colors(theme, self.role, self.confirms, self.on, self.interact).0;
+            if self.inline_choice(theme)
+                && !self.interact.hovered
+                && !self.interact.pressed
+                && !self.on
+            {
+                let ground = theme.tokens.colors.surfaces.content;
+                let wash = ground.lerp_rect(fill, 0.55);
+                (
+                    wash,
+                    edge,
+                    theme
+                        .tokens
+                        .colors
+                        .ink_on_any(&[wash], ink, ON_FILL_MIN_CONTRAST),
+                )
+            } else {
+                (fill, edge, ink)
+            }
         })
+    }
+
+    fn inline_choice(&self, theme: &Theme) -> bool {
+        self.field
+            && self.role == ButtonRole::Secondary
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
     }
 
     fn face_rect(&self) -> Rect {
@@ -1960,15 +1986,26 @@ impl FacePaint<'_> {
         let theme = ctx.theme;
         let disabled = self.interact.disabled;
         let (fill, edge, ink) = self.colors(theme);
-        let radius = f64::from(theme.tokens.radii.control);
-        let face_rect = self.face_rect();
+        let mut container = Scene::new();
+        let painted = self.painted_container(&mut container, ctx.transform, theme);
+        // A date, person or status is an inline value. A touch target can be
+        // much taller than its label. Keep that space available to the finger.
+        let mut face_rect = self.face_rect();
+        let radius = if painted.is_none() && self.inline_choice(theme) {
+            let line = f64::from(self.metrics.label_style.line_height_px_at(theme.text_scale));
+            let content = line.max(self.metrics.avatar).max(self.metrics.icon);
+            let height = content + 2.0 * f64::from(theme.tokens.spacing.s1);
+            let inset = ((face_rect.height() - height) * 0.5).floor().max(0.0);
+            face_rect = face_rect.inflate(0.0, -inset);
+            face_rect.height() * 0.5
+        } else {
+            f64::from(theme.tokens.radii.control)
+        };
         let shape = if self.role == ButtonRole::Tile {
             tilo_ui_base::icons::tile::surface(face_rect)
         } else {
             RoundedRect::from_rect(face_rect, radius)
         };
-        let mut container = Scene::new();
-        let painted = self.painted_container(&mut container, ctx.transform, theme);
         // Disabled is the rest face under one group alpha (HIG §9.5), the same signal every
         // filled control gives. A bare face (plain, bar) has no fill to dim and states its own
         // dim ink, so a veil over it would only push its glyph under the non-text floor.

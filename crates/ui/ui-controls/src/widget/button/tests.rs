@@ -134,6 +134,38 @@ tilo_test_env::scenario! {
     fn button_faces_follow_role_state_and_theme;
 
 
+    phase compact_choice_keeps_the_entire_touch_target_and_the_contrast_face;
+    {
+        use crate::testing::dispatch;
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+
+        let mut text = TextRenderer::new();
+        for theme in [Theme::light(), Theme::dark(), Theme::high_contrast()] {
+            let picked = std::rc::Rc::new(std::cell::Cell::new(false));
+            let observed = picked.clone();
+            let mut field = Button::new("status", "Today").showing_choice().on_click(move || observed.set(true));
+            field.apply_layout_external(Rect::new(0., 0., 100., 48.));
+            field.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+                &mut Scene::new(),
+                Affine::IDENTITY,
+                &mut text,
+                &theme,
+                tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+            ));
+            let (ordinary, _, ink) = face_colors(&theme, ButtonRole::Secondary, Interaction::default());
+            if theme.tokens.colors.palette.high_contrast {
+                assert_eq!(ordinary, field.shown_fill);
+            } else {
+                assert_ne!(ordinary, field.shown_fill);
+                assert!(tilo_ui_base::a11y::contrast_ratio(ink, field.shown_fill) >= ON_FILL_MIN_CONTRAST);
+            }
+            dispatch(&mut field, &cursor_moved(50., 2.));
+            dispatch(&mut field, &mouse_press());
+            dispatch(&mut field, &mouse_release());
+            assert!(picked.get(), "a press above the painted pill activates the choice");
+        }
+    }
+
     phase face_colors_per_role_track_state_and_stay_readable;
     {
         use tilo_ui_base::a11y::contrast_ratio;

@@ -3416,7 +3416,7 @@ template view task_body(t: Task) {
             stack(gap: .related) {
                 facts(t) {
                     if let clock = scheduled_clock(t) {
-                        ui.Button(clock, icon: .clock, size: .small) {
+                        ui.Button(clock, icon: .clock, size: .small, role: .plain) {
                             on press: set_time(t)
                         }
                     }
