@@ -26,7 +26,7 @@ use runtime_portal::process_link::{Binding, Descriptor, Packet as _, ToProcess};
 /// Install the services that apply to the entire window once the session has bound it.
 fn install_window_services(app: &str, chooser: Option<Descriptor>, content: Option<Descriptor>) {
     // A bound spare serves exactly one app in one workspace for its lifetime.
-    ui_core::pictures::lend_content(crate::store_of(content));
+    ui_core::content::bind_window_store(crate::store_of(content));
     if let Some(chooser) = crate::chooser_of(chooser) {
         super::hosted::bind_page_picker(super::hosted::SessionPicker(std::sync::Arc::clone(
             &chooser,

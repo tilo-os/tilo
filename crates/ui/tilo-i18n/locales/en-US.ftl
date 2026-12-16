@@ -1302,14 +1302,15 @@ person-unnamed-short = No name yet
 # one quotes after its colon when the device refused it.
 picture-not-a-picture = That file isn't a picture
 picture-too-large = That picture is too large to add
-picture-no-store = This device keeps no pictures
+picture-no-store = Can’t add this picture. Reopen the app and try again.
 picture-not-kept = The picture was not added: { $reason }
 
 # Why a file dropped on a window was not handed to the app, said where the
 # person dropped it.
 file-too-large = That file is too large to add
-file-no-store = This device keeps no files
-file-not-kept = The file was not added: { $reason }
+file-no-store = Can’t add this file. Reopen the app and try again.
+file-unreadable = Can’t open this drop. Choose the file in the file picker instead.
+file-not-kept = Couldn’t save this file. Check available space and try again.
 
 # Clocks (ui::widget::clock): a wall clock in another zone.
 clock-today = today

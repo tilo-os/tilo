@@ -35,6 +35,7 @@ use std::rc::Rc;
 use taffy::{NodeId, Size, Style, TaffyTree};
 use tilo_sort::CompactSort as _;
 use tilo_ui_base::i18n::widget_text;
+use tilo_ui_base::motion::Pose;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 use vello::Scene;
@@ -546,6 +547,7 @@ pub struct ModalSheet {
     enabled: Vec<bool>,
     visual: Vec<usize>,
     appear: tilo_ui_base::motion::Appearing,
+    drawn: Pose,
 }
 
 impl ModalSheet {
@@ -565,7 +567,7 @@ impl ModalSheet {
 
     #[must_use]
     pub fn hit(&self, point: Point) -> Option<ModalHit> {
-        self.layout.as_ref()?.hit(point)
+        self.layout.as_ref()?.hit_drawn(self.drawn, point)
     }
 
     pub fn message_height(
@@ -640,28 +642,6 @@ impl ModalSheet {
         {
             self.focus = None;
         }
-        let actions: Vec<ModalAction<'_>> = spec
-            .actions
-            .iter()
-            .enumerate()
-            .map(|(i, a)| {
-                let over = self
-                    .cursor
-                    .zip(layout.actions.get(i))
-                    .is_some_and(|(p, r)| r.contains(p));
-                a.hovered(a.hovered || over)
-                    .pressed(a.pressed || (over && self.pressed == Some(i)))
-                    .focused(a.focused || self.focus == Some(i))
-            })
-            .collect();
-        let close_hovered = self
-            .cursor
-            .zip(layout.close)
-            .is_some_and(|(p, r)| r.contains(p));
-        let spec = spec
-            .clone()
-            .actions(&actions)
-            .close_hovered(spec.close_hovered || close_hovered);
         // It arrives from its centre; the scrim fades with it, cut out where
         // the sheet is drawn. A full-window page only fades.
         self.appear.follow(true, theme.motion());
@@ -672,6 +652,26 @@ impl ModalSheet {
             &tilo_ui_base::motion::Appearance::Owned(self.appear),
             0.0,
         );
+        self.drawn = pose;
+        let cursor = self.cursor.map(|p| pose.to_local(p));
+        let actions: Vec<ModalAction<'_>> = spec
+            .actions
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                let over = cursor
+                    .zip(layout.actions.get(i))
+                    .is_some_and(|(p, r)| r.contains(p));
+                a.hovered(a.hovered || over)
+                    .pressed(a.pressed || (over && self.pressed == Some(i)))
+                    .focused(a.focused || self.focus == Some(i))
+            })
+            .collect();
+        let close_hovered = cursor.zip(layout.close).is_some_and(|(p, r)| r.contains(p));
+        let spec = spec
+            .clone()
+            .actions(&actions)
+            .close_hovered(spec.close_hovered || close_hovered);
         let Some(transform) = pose.begin(scene, transform, layout.scrim) else {
             self.layout = Some(layout);
             return;
@@ -717,7 +717,7 @@ impl ModalSheet {
                 ..
             } => {
                 let p = self.cursor?;
-                match layout.hit(p) {
+                match layout.hit_drawn(self.drawn, p) {
                     Some(ModalHit::Action(i)) => {
                         self.pressed = self.enabled.get(i).copied().unwrap_or(false).then_some(i);
                         None
@@ -736,7 +736,7 @@ impl ModalSheet {
             } => {
                 let pressed = self.pressed.take()?;
                 let p = self.cursor?;
-                (layout.hit(p) == Some(ModalHit::Action(pressed)))
+                (layout.hit_drawn(self.drawn, p) == Some(ModalHit::Action(pressed)))
                     .then_some(SheetResponse::Action(pressed))
             }
             WindowEvent::KeyboardInput {
@@ -872,6 +872,14 @@ impl SheetPicture {
 }
 
 impl ModalLayout {
+    // The scrim stays in window coordinates while the card moves.
+    fn hit_drawn(&self, pose: Pose, point: Point) -> Option<ModalHit> {
+        if !self.scrim.contains(point) || !pose.is_visible() {
+            return None;
+        }
+        self.hit(pose.to_local(point)).or(Some(ModalHit::Scrim))
+    }
+
     // Scale a floating panel about its centre. A page fades in place and
     // a bottom sheet travels vertically. Cut the scrim at the drawn edge.
     fn over_scrim(
@@ -940,7 +948,11 @@ pub struct ModalDialog<C: Widget + ?Sized> {
     laid_out_for: Option<LayoutKey>,
     slots: Vec<Slot>,
     keys: Vec<FooterKey>,
+    // Keep the last painted pose. Events can arrive between animation
+    // frames, when sampling the spring again would target a future frame.
+    drawn: Pose,
     last_cursor: Point,
+    forwarded_cursor: Option<Point>,
     /// Whether `last_cursor` is current: cleared by `CursorLeft` and on open,
     /// so a hover face never outlives the pointer that caused it.
     pointer_inside: bool,
@@ -1008,7 +1020,9 @@ impl<C: Widget + 'static> ModalDialog<C> {
             laid_out_for: None,
             slots: Vec::new(),
             keys: Vec::new(),
+            drawn: Pose::REST,
             last_cursor: Point::ZERO,
+            forwarded_cursor: None,
             pointer_inside: false,
             dismiss_on_scrim: true,
             detached: None,
@@ -1148,6 +1162,8 @@ impl<C: Widget + 'static> ModalDialog<C> {
             // A live update can reapply open between motion and button down.
             // Only a new presentation invalidates the last pointer position.
             self.pointer_inside = false;
+            self.forwarded_cursor = None;
+            self.drawn = Pose::REST;
             self.picture = None;
             if let Some(sheet) = &mut self.foot {
                 *sheet = super::BottomSheet::modal();
@@ -1423,7 +1439,7 @@ impl ModalDialog<dyn Widget> {
     }
 
     fn hovered(&self, rect: Rect) -> bool {
-        self.pointer_inside && rect.contains(self.last_cursor)
+        self.pointer_inside && rect.contains(self.drawn.to_local(self.last_cursor))
     }
 
     fn slot_action(&self, slot: Slot) -> Option<&DialogAction> {
@@ -1572,11 +1588,17 @@ impl ModalDialog<dyn Widget> {
         }
         if let Some(sheet) = &mut self.foot {
             if layout.foot {
-                sheet.place(
-                    foot_frame(&layout, target(theme, self.environment)),
-                    1.0,
-                    true,
-                );
+                if self
+                    .picture
+                    .as_ref()
+                    .is_none_or(|frame| frame.layout.card != layout.card)
+                {
+                    sheet.place(
+                        foot_frame(&layout, target(theme, self.environment)),
+                        1.0,
+                        true,
+                    );
+                }
             } else {
                 *sheet = super::BottomSheet::modal();
             }
@@ -1734,6 +1756,24 @@ impl ModalDialog<dyn Widget> {
             .filter(|_| self.up() && self.layout.as_ref().is_some_and(|l| l.foot))
     }
 
+    fn forward_cursor(
+        &mut self,
+        device_id: winit::event::DeviceId,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+    ) {
+        let local = self.drawn.to_local(self.last_cursor);
+        self.forwarded_cursor = Some(local);
+        let moved = WindowEvent::CursorMoved {
+            device_id,
+            position: winit::dpi::PhysicalPosition::new(
+                local.x * ctx.scale_factor,
+                local.y * ctx.scale_factor,
+            ),
+        };
+        self.forward_to_header(&moved, ctx);
+        self.forward_to_content(&moved, ctx);
+    }
+
     fn drag_sheet(
         &mut self,
         event: &WindowEvent,
@@ -1754,15 +1794,14 @@ impl ModalDialog<dyn Widget> {
             return false;
         }
         if !sheet.handle_event(event, ctx, motion).taken() {
-            // While the grip returns, a press must not activate a footer
-            // action at its resting position underneath the moving body.
+            // During a drag only the finger holding the grip can act.
             return matches!(
                 event,
                 WindowEvent::MouseInput {
                     state: ElementState::Pressed,
                     ..
                 }
-            ) && (sheet.is_dragging() || sheet.is_moving());
+            ) && sheet.is_dragging();
         }
         if sheet.detent() != super::SheetDetent::Full {
             // The owner decides whether to close. If it keeps the dialog
@@ -2184,7 +2223,7 @@ impl Widget for ModalDialog<dyn Widget> {
         let mut offset = 0.0;
         if let Some(sheet) = self.foot.as_mut().filter(|_| layout.foot) {
             sheet.advance(tilo_ui_base::motion::frame_now());
-            let reveal = if theme.motion().reduced() {
+            let reveal = if theme.motion().reduced() || sheet.is_moving() {
                 1.0
             } else {
                 self.appear.progress()
@@ -2213,11 +2252,16 @@ impl Widget for ModalDialog<dyn Widget> {
         } else {
             picture = None;
         }
+        let pose = layout.over_scrim(scene, transform, theme, &self.appear, offset);
+        self.drawn = Pose {
+            transform: pose.applied_to(Affine::translate((0.0, offset))),
+            ..pose
+        };
         let focused = self.focused_slot();
         let (mut actions, slots) = self.actions();
         for ((action, rect), slot) in actions.iter_mut().zip(&layout.actions).zip(&slots) {
             *action = action
-                .hovered(self.pointer_inside && rect.contains(self.last_cursor))
+                .hovered(self.hovered(*rect))
                 .focused(focused == Some(*slot));
         }
         let close_hovered = layout.close.is_some_and(|c| self.hovered(c));
@@ -2227,7 +2271,6 @@ impl Widget for ModalDialog<dyn Widget> {
             .platform_conventions(self.platform)
             .closable(layout.close.is_some())
             .close_hovered(close_hovered);
-        let pose = layout.over_scrim(scene, transform, theme, &self.appear, offset);
         let Some(transform) = pose.begin(scene, transform, layout.scrim) else {
             return;
         };
@@ -2296,24 +2339,34 @@ impl Widget for ModalDialog<dyn Widget> {
         if !self.up() {
             return;
         }
+        if let WindowEvent::CursorMoved { position, .. } = event {
+            self.last_cursor = ctx.logical(position);
+            self.pointer_inside = true;
+        }
         if self.drag_sheet(event, ctx) {
             *ctx.handled = true;
             return;
         }
+        let local = self.drawn.to_local(self.last_cursor);
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.last_cursor = ctx.logical(position);
-                self.pointer_inside = true;
-                // A TextInput only takes a click while hovered, and this
-                // CursorMoved is what arms it.
-                self.forward_to_header(event, ctx);
-                self.forward_to_content(event, ctx);
+            WindowEvent::CursorMoved { device_id, .. } => self.forward_cursor(*device_id, ctx),
+            // A stationary pointer can be over a different control by the
+            // time the button goes down. Refresh the child's hover first.
+            WindowEvent::MouseInput { device_id, .. }
+            | WindowEvent::MouseWheel { device_id, .. }
+                if self.pointer_inside && self.forwarded_cursor != Some(local) =>
+            {
+                self.forward_cursor(*device_id, ctx);
             }
             WindowEvent::CursorLeft { .. } => {
                 self.pointer_inside = false;
+                self.forwarded_cursor = None;
                 self.forward_to_header(event, ctx);
                 self.forward_to_content(event, ctx);
             }
+            _ => {}
+        }
+        match event {
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
@@ -2365,8 +2418,7 @@ impl Widget for ModalDialog<dyn Widget> {
                 *ctx.handled = true;
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                let over_body = self.body_rect().contains(self.last_cursor)
-                    || self.over_header(self.last_cursor);
+                let over_body = self.body_rect().contains(local) || self.over_header(local);
                 let consumed = (over_body || self.content_overlay_open())
                     && self.forward_to_content(event, ctx);
                 if !consumed && over_body {
@@ -2389,13 +2441,13 @@ impl Widget for ModalDialog<dyn Widget> {
                     *ctx.handled = true;
                     return;
                 }
-                let p = self.last_cursor;
+                let p = local;
                 // A dialog opened before its first placement has no card to hit yet: the press
                 // lands on the scrim, which dismisses when it may.
                 let hit = self
                     .pointer_inside
                     .then(|| match self.layout.as_ref() {
-                        Some(layout) => layout.hit(p),
+                        Some(layout) => layout.hit_drawn(self.drawn, self.last_cursor),
                         None if self.dismiss_on_scrim => Some(ModalHit::Scrim),
                         None => None,
                     })
@@ -2424,11 +2476,9 @@ impl Widget for ModalDialog<dyn Widget> {
                 *ctx.handled = true;
             }
             WindowEvent::MouseInput { .. } => {
-                if self.over_header(self.last_cursor) {
+                if self.over_header(local) {
                     self.forward_to_header(event, ctx);
-                } else if self.dialog_rect().contains(self.last_cursor)
-                    || self.content_overlay_open()
-                {
+                } else if self.dialog_rect().contains(local) || self.content_overlay_open() {
                     self.forward_to_content(event, ctx);
                 }
                 *ctx.handled = true;
@@ -2454,7 +2504,11 @@ impl Widget for ModalDialog<dyn Widget> {
     }
 
     fn modal_capture(&self) -> Option<Rect> {
-        self.up().then(|| self.dialog_rect())
+        self.up().then(|| {
+            self.drawn
+                .drawn_rect(self.dialog_rect())
+                .intersect(self.window)
+        })
     }
 
     fn dismiss_presented_modal(&mut self) -> bool {

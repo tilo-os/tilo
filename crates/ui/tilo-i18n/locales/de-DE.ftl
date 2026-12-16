@@ -1269,14 +1269,15 @@ person-unnamed-short = Noch ohne Namen
 # one quotes after its colon when the device refused it.
 picture-not-a-picture = Diese Datei ist kein Bild
 picture-too-large = Dieses Bild ist zu groß, um es hinzuzufügen
-picture-no-store = Dieses Gerät speichert keine Bilder
+picture-no-store = Bild konnte nicht hinzugefügt werden. Öffne die App erneut und versuche es noch einmal.
 picture-not-kept = Das Bild wurde nicht hinzugefügt: { $reason }
 
 # Why a file dropped on a window was not handed to the app, said where the
 # person dropped it.
 file-too-large = Diese Datei ist zu groß, um sie hinzuzufügen
-file-no-store = Dieses Gerät speichert keine Dateien
-file-not-kept = Die Datei wurde nicht hinzugefügt: { $reason }
+file-no-store = Datei konnte nicht hinzugefügt werden. Öffne die App erneut und versuche es noch einmal.
+file-unreadable = Die abgelegte Datei lässt sich nicht öffnen. Wähle sie im Dateidialog aus.
+file-not-kept = Die Datei konnte nicht gespeichert werden. Prüfe den freien Speicherplatz und versuche es erneut.
 
 # Clocks (ui::widget::clock): eine Uhr in einer anderen Zeitzone.
 clock-today = heute

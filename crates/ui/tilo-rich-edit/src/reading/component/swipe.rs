@@ -26,7 +26,7 @@ pub(super) enum Gesture {
         distance: f64,
         samples: KineticSampler,
     },
-    Consumed,
+    Consumed(tilo_ui_base::time::Instant),
 }
 
 impl Reading {
@@ -39,9 +39,9 @@ impl Reading {
         if self.mode == ReadingMode::Continuous && !self.sample {
             return self.scroll_column(delta, phase, scale);
         }
-        let line = tilo_ui_base::widget::line_of_wheel();
         if let MouseScrollDelta::LineDelta(_, y) = delta {
-            return !self.sample && *y != 0.0 && self.advance(-f64::from(*y) * line);
+            self.cancel_gesture();
+            return !self.sample && *y != 0.0 && self.advance(-f64::from(*y));
         }
         let MouseScrollDelta::PixelDelta(position) = delta else {
             return false;
@@ -61,8 +61,15 @@ impl Reading {
             }
             return !matches!(gesture, Gesture::Idle);
         }
-        if matches!(self.gesture, Gesture::Consumed) {
-            return true;
+        // Some wheels report only pixel motion, with no lift between
+        // notches. Suppress the tail of a flick, then accept the next one.
+        let now = frame_now();
+        if let Gesture::Consumed(last) = &mut self.gesture {
+            if now.saturating_duration_since(*last) < tilo_ui_base::widget::WHEEL_GESTURE_GAP {
+                *last = now;
+                return true;
+            }
+            self.gesture = Gesture::Idle;
         }
         let scale = scale.max(f64::EPSILON);
         let (dx, dy) = (-position.x / scale, -position.y / scale);
@@ -83,12 +90,12 @@ impl Reading {
             Gesture::Across { distance, .. } => (distance + dx, 0.0),
             Gesture::Vertical(y) => (0.0, y + dy),
             Gesture::Deciding { x, y } => (x + dx, y + dy),
-            Gesture::Idle | Gesture::Consumed => (dx, dy),
+            Gesture::Idle | Gesture::Consumed(_) => (dx, dy),
         };
         if matches!(self.gesture, Gesture::Across { .. }) || x.abs() > y.abs() && x.abs() >= 6.0 {
             self.drag_across(x);
-        } else if y.abs() >= line {
-            self.gesture = Gesture::Consumed;
+        } else if y.abs() >= 8.0 {
+            self.gesture = Gesture::Consumed(now);
             return self.advance(y);
         } else if y.abs() >= 6.0 || matches!(self.gesture, Gesture::Vertical(_)) {
             self.gesture = Gesture::Vertical(y);
@@ -106,7 +113,7 @@ impl Reading {
     /// A chapter can arrive before the tail of a vertical scroll. Keep that
     /// gesture consumed until the fingers lift, even across a layout change.
     pub(super) fn end_preview(&mut self) {
-        if !matches!(self.gesture, Gesture::Consumed) {
+        if !matches!(self.gesture, Gesture::Consumed(_)) {
             self.cancel_gesture();
         }
     }

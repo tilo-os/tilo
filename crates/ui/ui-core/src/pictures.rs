@@ -152,7 +152,7 @@ pub(crate) fn carried(url: &str) -> Option<PenikoImage> {
 /// store): `None` where the build has none (the web) or it is not here.
 #[cfg(feature = "native")]
 fn blob_bytes(hash: &str) -> Option<Vec<u8>> {
-    if let Some(bytes) = device_store().and_then(|store| store.read(hash)) {
+    if let Some(bytes) = crate::content::window_store().and_then(|store| store.read(hash)) {
         return Some(bytes);
     }
     lent_content()?.read(hash)
@@ -310,7 +310,7 @@ pub fn keep_picture(name: &str, bytes: &[u8]) -> Result<KeptPicture, PictureRefu
         let format = tilo_content::image_format(&smaller).ok_or(PictureRefusal::TooLarge)?;
         (with_extension(&named, format.extension), smaller)
     };
-    let store = device_store().ok_or(PictureRefusal::NoStore)?;
+    let store = crate::content::window_store().ok_or(PictureRefusal::NoStore)?;
     let hash = store
         .put(&bytes)
         .map_err(|error| PictureRefusal::Store(error.to_string()))?;
@@ -355,18 +355,6 @@ fn shrink_picture(bytes: &[u8]) -> Option<Vec<u8>> {
             image.height.saturating_mul(3) / 4,
         );
     }
-    None
-}
-
-/// The store a picture is kept in: the device content store the launcher handed this process, and
-/// none in a build that keeps no such store (the web), where a host keeps the picture instead.
-#[cfg(all(feature = "native", feature = "content"))]
-fn device_store() -> Option<crate::content::ContentStore> {
-    crate::content::device()
-}
-
-#[cfg(not(all(feature = "native", feature = "content")))]
-fn device_store() -> Option<crate::content::ContentStore> {
     None
 }
 

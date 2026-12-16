@@ -65,6 +65,25 @@ pub fn public_copy(name: &'static str) -> Option<PublicCopy> {
     tilo_content_device::public_copy(name)
 }
 
+/// A spare window is bound once, after launch, to one app and workspace.
+/// An absent capability in that binding must stay absent. Session pictures
+/// lent for display never grant permission to write dropped files.
+static WINDOW_STORE: std::sync::OnceLock<Option<ContentStore>> = std::sync::OnceLock::new();
+
+pub fn bind_window_store(store: Option<ContentStore>) {
+    assert!(WINDOW_STORE.set(store).is_ok(), "window already bound");
+}
+
+pub(crate) fn window_store() -> Option<ContentStore> {
+    if let Some(bound) = WINDOW_STORE.get() {
+        return bound.clone();
+    }
+    #[cfg(all(feature = "native", feature = "content"))]
+    return device();
+    #[cfg(not(all(feature = "native", feature = "content")))]
+    None
+}
+
 /// The device content store the launcher handed this process, or `None` when it was handed none
 /// (started outside a Tilo session).
 ///

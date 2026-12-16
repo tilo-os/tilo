@@ -118,12 +118,15 @@ impl DndState {
     }
 }
 
-/// Pick the mime type to receive. Bytes first — any `image/*` or
-/// `application/*` — then a URI list. `None` when nothing is usable.
+/// Prefer file bytes. Toolkit drag identifiers and portal transfer keys
+/// describe an exchange, not the contents of the dragged file.
 pub fn choose_mime(offered: &[String]) -> Option<String> {
     offered
         .iter()
-        .find(|m| m.starts_with("image/") || m.starts_with("application/"))
+        .find(|m| match m.as_str() {
+            "application/x-gtk-local-dnd" | "application/vnd.portal.filetransfer" => false,
+            mime => mime.starts_with("image/") || mime.starts_with("application/"),
+        })
         .or_else(|| offered.iter().find(|m| m.as_str() == URI_LIST))
         .cloned()
 }
@@ -179,6 +182,7 @@ pub fn extension_for_mime(mime: &str) -> &'static str {
         "image/bmp" => "bmp",
         "image/svg+xml" => "svg",
         "application/pdf" => "pdf",
+        "application/epub+zip" => "epub",
         "text/plain" => "txt",
         _ => "bin",
     }
@@ -668,9 +672,14 @@ mod tests {
     }
 
     #[test]
-    fn a_uri_list_alone_is_accepted() {
+    fn a_file_list_survives_toolkit_drag_metadata() {
         assert_eq!(
-            choose_mime(&mimes(&["text/uri-list"])).as_deref(),
+            choose_mime(&mimes(&[
+                "application/x-gtk-local-dnd",
+                "application/vnd.portal.filetransfer",
+                "text/uri-list",
+            ]))
+            .as_deref(),
             Some("text/uri-list")
         );
     }

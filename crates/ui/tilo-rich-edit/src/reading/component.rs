@@ -2362,12 +2362,17 @@ mod tests {
             &mut reading,
             &tilo_ui_base::synthetic_input::cursor_moved(40.0, 40.0),
         );
-        for (phase, y) in [
-            (TouchPhase::Started, -2.0),
-            (TouchPhase::Moved, -120.0),
-            (TouchPhase::Moved, -120.0),
-            (TouchPhase::Ended, 0.0),
+        use tilo_ui_base::motion::{frame_now, pin_frame_at};
+        let now = frame_now();
+        for (ms, phase, y) in [
+            (0, TouchPhase::Started, -2.0),
+            (10, TouchPhase::Moved, -8.0),
+            (20, TouchPhase::Moved, -120.0),
+            // No lift delivered. A later short scroll still turns a page.
+            (400, TouchPhase::Moved, -10.0),
+            (410, TouchPhase::Ended, 0.0),
         ] {
+            let _frame = pin_frame_at(now + std::time::Duration::from_millis(ms));
             dispatch(
                 &mut reading,
                 &WindowEvent::MouseWheel {
@@ -2377,8 +2382,8 @@ mod tests {
                 },
             );
         }
-        assert_eq!(queue.take().len(), 1);
-        assert_eq!(reading.page, 1);
+        assert_eq!(queue.take().len(), 2);
+        assert_eq!(reading.page, 2);
     }
 
     #[test]

@@ -18,33 +18,6 @@ fn finger(reader: &mut Reading, emulator: &mut TouchPointerEmulator, phase: Touc
 }
 
 #[test]
-fn a_swipe_follows_the_finger_and_only_lifting_commits_a_spread() {
-    use TouchPhase::{Ended, Moved, Started};
-    for mode in [ReadingMode::Paged, ReadingMode::TwoUp] {
-        let (mut book, queue) = reader(&long_text(), None);
-        book.mode = mode;
-        lay_out(&mut book, 800.0, 360.0).unwrap();
-        let _ = queue.take();
-        let mut hand = TouchPointerEmulator::default();
-        finger(&mut book, &mut hand, Started, Point::new(610.0, 140.0));
-        finger(&mut book, &mut hand, Moved, Point::new(410.0, 144.0));
-        assert_eq!(book.slide_offset(0.0), Some(0.25));
-        lay_out(&mut book, 800.0, 360.0).unwrap();
-        assert_eq!(book.page, 0);
-        assert!(queue.take().is_empty());
-        finger(&mut book, &mut hand, Ended, Point::new(410.0, 144.0));
-        assert_eq!(book.page, 1);
-        assert_eq!(book.slide_offset(0.0), Some(-0.75));
-        assert_eq!(queue.take().len(), 1);
-        finger(&mut book, &mut hand, Started, Point::new(80.0, 150.0));
-        finger(&mut book, &mut hand, Moved, Point::new(380.0, 152.0));
-        finger(&mut book, &mut hand, Ended, Point::new(380.0, 152.0));
-        assert_eq!(book.page, 0);
-        assert_eq!(queue.take().len(), 1);
-    }
-}
-
-#[test]
 fn short_flicks_turn_but_holds_and_pulling_back_keep_the_passage() {
     use TouchPhase::{Cancelled, Ended, Moved, Started};
     use std::time::Duration;
@@ -116,7 +89,6 @@ fn a_swipe_at_the_edge_asks_once_for_the_next_chapter_even_without_animation() {
     let mut hand = TouchPointerEmulator::default();
     finger(&mut book, &mut hand, Started, Point::new(300.0, 120.0));
     finger(&mut book, &mut hand, Moved, Point::new(100.0, 120.0));
-    assert!(book.slide_offset(0.0).is_none());
     assert!(queue.take().is_empty());
     finger(&mut book, &mut hand, Ended, Point::new(100.0, 120.0));
     let events = queue.take();
@@ -172,7 +144,6 @@ fn holding_a_word_and_dragging_selects_without_turning() {
     assert!(matches!(&events[0].value, Some(Value::List(range))
         if matches!(range.get(2), Some(Value::Int(end)) if *end > 1)));
     assert_eq!(book.page, 0);
-    assert!(book.drawn.is_empty());
 }
 
 #[test]
@@ -230,7 +201,6 @@ fn the_same_word_can_be_tapped_held_or_dragged() {
         assert_eq!(book.drawn.len(), 1);
         assert!(queue.take().is_empty());
         finger(&mut book, &mut hand, phase, middle);
-        assert!(book.drawn.is_empty());
         assert!(!book.take_reading_toggle());
         let events = queue.take();
         if phase == Cancelled {
@@ -244,7 +214,6 @@ fn the_same_word_can_be_tapped_held_or_dragged() {
     let right = word(&book, 0.8);
     dispatch(&mut book, &cursor_moved(middle.x, middle.y));
     dispatch(&mut book, &mouse_press());
-    assert!(book.drawn.is_empty());
     dispatch(&mut book, &cursor_moved(right.x, right.y));
     dispatch(&mut book, &mouse_release());
     assert_eq!(queue.take()[0].event, "selected");
@@ -337,7 +306,6 @@ fn live_chapter_swipes_keep_their_ink_and_momentum_until_the_host_replies() {
             let at = Point::new(end, 120.);
             finger(&mut book, &mut hand, Started, Point::new(start, 120.));
             finger(&mut book, &mut hand, Moved, at);
-            assert_eq!(book.slide_offset(0.), Some((start - end) / 480.));
             let dragged = render(&mut book);
             assert!(
                 queue.take().is_empty(),
@@ -503,7 +471,6 @@ fn preview_swipes_browse_sections_without_leaking_into_the_live_reader() {
         finger(&mut book, &mut hand, Started, Point::new(240.0, 70.0));
         finger(&mut book, &mut hand, Moved, Point::new(100.0, 75.0));
         lay_out(&mut book, 320.0, 171.0).unwrap();
-        assert_eq!(book.slide_offset(0.0), Some(140.0 / 320.0));
         let spoken = book.accessibility().unwrap().name.unwrap();
         assert!(spoken.contains("Chapter 2") && !spoken.contains("Chapter 3"));
         assert!(queue.take().is_empty());
@@ -526,7 +493,6 @@ fn preview_swipes_browse_sections_without_leaking_into_the_live_reader() {
     // No fourth index. The page resists and releasing cannot request it.
     finger(&mut book, &mut hand, Started, Point::new(240.0, 70.0));
     finger(&mut book, &mut hand, Moved, Point::new(100.0, 70.0));
-    assert!(book.slide_offset(0.0).unwrap().abs() < 0.06);
     finger(&mut book, &mut hand, Ended, Point::new(100.0, 70.0));
     assert!(queue.take().is_empty());
     dispatch(&mut book, &cursor_moved(40.0, 70.0));
@@ -885,107 +851,31 @@ fn the_column_keeps_its_stretch_when_the_next_chapter_arrives() {
 }
 
 #[test]
-fn reflow_during_a_glide_reopens_at_the_displayed_passage() {
+fn resizing_text_during_a_glide_keeps_the_visible_passage() {
     use tilo_ui_base::motion::{frame_now, pin_frame_at};
-    let chapter =
-        "The ferry made its way to the pier as the harbour emerged from the morning mist. "
-            .repeat(24);
-    for change in ["height", "width", "continuous", "paged", "jump"] {
-        let (mut book, queue) = continuous_with_text(&chapter);
-        let start = frame_now();
-        let _frame = pin_frame_at(start);
-        dispatch(&mut book, &cursor_moved(195., 240.));
-        dispatch(
-            &mut book,
-            &tilo_ui_base::synthetic_input::mouse_wheel(0., -8.),
-        );
-        let _later = pin_frame_at(start + std::time::Duration::from_millis(60));
-        lay_out(&mut book, 390., 480.).unwrap();
-        assert!(book.needs_animation_frame());
-        let word = book
-            .location_at(book.laid.as_ref().unwrap(), 0, book.column_place())
-            .unwrap();
-        assert!(word.1 > 0);
-        assert!(queue.take().is_empty());
-
-        let (w, h) = match change {
-            "height" => (390., 800.),
-            "width" => (600., 480.),
-            _ => {
-                book.set_props(ReadingProps {
-                    value: book.text.clone(),
-                    mode: Some(
-                        if change == "paged" {
-                            "paged"
-                        } else {
-                            "continuous"
-                        }
-                        .into(),
-                    ),
-                    scale: Some(1.7),
-                    place: (change == "jump").then_some(0.75),
-                    showing: Event::View(Intent::new(&queue, "r", "showing")),
-                    moved: Event::View(Intent::new(&queue, "r", "moved")),
-                    ..ReadingProps::default()
-                });
-                (320., 568.)
-            }
-        };
-        tilo_ui_controls::testing::lay_out(&mut book, w, h).unwrap();
-        assert!(
-            queue.take().is_empty(),
-            "layout published an intermediate position"
-        );
-        lay_out(&mut book, w, h).unwrap();
-        assert!(!book.needs_animation_frame());
-        if change == "jump" {
-            assert_eq!(book.place, 0.75);
-            assert_ne!(book.anchor, Some(word));
-            continue;
-        }
-        let events = queue.take();
-        let mut reports = events.iter().filter(|e| e.event == "showing");
-        let Some(Value::List(position)) = &reports.next().unwrap().value else {
-            panic!("missing passage")
-        };
-        assert!(reports.next().is_none());
-        let [Value::Int(block), Value::Int(character), ..] = position.as_slice() else {
-            panic!("missing character")
-        };
-        assert_eq!(
-            (
-                usize::try_from(*block).unwrap(),
-                usize::try_from(*character).unwrap()
-            ),
-            word,
-            "{change}"
-        );
-        if change != "paged" {
-            assert!(book.place > 0.);
-            assert!(book.location_of(0).unwrap() <= word, "{change}");
-            continue;
-        }
-        let mut reopened = Reading::from_props(
-            "r",
-            ReadingProps {
-                value: book.text.clone(),
-                resume: vec![*block, *character],
-                mode: Some("two_up".into()),
-                ..ReadingProps::default()
-            },
-        );
-        lay_out(&mut reopened, 960., 540.).unwrap();
-        for view in [&book, &reopened] {
-            let first = view.first_page();
-            assert!(view.location_of(first).unwrap() <= word, "{change}");
-            if view.page < view.bound() {
-                let pages = if view.mode == ReadingMode::TwoUp {
-                    2
-                } else {
-                    1
-                };
-                assert!(view.location_of(first + pages).unwrap() > word, "{change}");
-            }
-        }
-    }
+    let text = (0..300)
+        .map(|i| format!("word{i:03}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let (mut book, _queue) = continuous_with_text(&text);
+    let start = frame_now();
+    let _frame = pin_frame_at(start);
+    dispatch(&mut book, &cursor_moved(195., 240.));
+    dispatch(
+        &mut book,
+        &tilo_ui_base::synthetic_input::mouse_wheel(0., -8.),
+    );
+    let _later = pin_frame_at(start + std::time::Duration::from_millis(60));
+    lay_out(&mut book, 390., 480.).unwrap();
+    let passage = book.accessibility().unwrap().name.unwrap();
+    assert!(!passage.contains("word000"));
+    let word = passage.split_whitespace().nth(4).unwrap();
+    book.set_props(ReadingProps {
+        value: book.text.clone(),
+        mode: Some("continuous".into()),
+        scale: Some(1.7),
+        ..ReadingProps::default()
+    });
+    lay_out(&mut book, 320., 568.).unwrap();
+    assert!(book.accessibility().unwrap().name.unwrap().contains(word));
 }

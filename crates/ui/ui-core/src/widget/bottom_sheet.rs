@@ -442,6 +442,11 @@ impl BottomSheet {
     }
 
     fn take(&mut self, y: f64, touch: Option<u64>) {
+        // An arriving modal may still be partway up the screen. Transfer
+        // its visible height to the drag before the next animation frame.
+        if self.modal {
+            self.drawn = self.frame.pos_of(self.geometry.panel.height());
+        }
         let from_height = self.frame.height_at(self.drawn);
         self.pos.snap(self.drawn);
         self.focused = !self.modal && touch.is_none();

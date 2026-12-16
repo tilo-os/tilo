@@ -32,17 +32,12 @@ impl FileRefusal {
     /// Why the file was not handed over, in the person's words.
     #[must_use]
     pub fn words(&self) -> String {
-        use tilo_ui_base::{i18n::widget_text, i18n::widget_text_with};
+        use tilo_ui_base::i18n::widget_text;
         match self {
             Self::TooLarge => widget_text("file-too-large"),
             Self::NoStore => widget_text("file-no-store"),
-            Self::Unreadable(reason) | Self::Store(reason) => widget_text_with(
-                "file-not-kept",
-                Some(&fluent::FluentArgs::from_iter([(
-                    "reason",
-                    reason.as_str(),
-                )])),
-            ),
+            Self::Unreadable(_) => widget_text("file-unreadable"),
+            Self::Store(_) => widget_text("file-not-kept"),
         }
     }
 }
@@ -59,7 +54,7 @@ pub fn keep_file(name: &str, bytes: &[u8]) -> Result<File, FileRefusal> {
     if bytes.len() > MAX_FILE_BYTES {
         return Err(FileRefusal::TooLarge);
     }
-    let store = device_store().ok_or(FileRefusal::NoStore)?;
+    let store = crate::content::window_store().ok_or(FileRefusal::NoStore)?;
     let hash = store
         .put(bytes)
         .map_err(|error| FileRefusal::Store(error.to_string()))?;
@@ -91,18 +86,6 @@ pub fn dropped_file(path: &Path) -> Result<File, FileRefusal> {
         other => FileRefusal::Unreadable(other.to_string()),
     })?;
     keep_file(&name, &bytes)
-}
-
-/// The store a file is kept in: the device content store the launcher handed this process, and
-/// none in a build that keeps no such store (the web), where a host keeps the file instead.
-#[cfg(all(feature = "native", feature = "content"))]
-fn device_store() -> Option<crate::content::ContentStore> {
-    crate::content::device()
-}
-
-#[cfg(not(all(feature = "native", feature = "content")))]
-fn device_store() -> Option<crate::content::ContentStore> {
-    None
 }
 
 #[cfg(test)]

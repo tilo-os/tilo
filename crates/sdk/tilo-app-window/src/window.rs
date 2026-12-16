@@ -2248,7 +2248,8 @@ impl AppWindow {
             }
         }
         if files.is_empty() {
-            return false;
+            // The window already explained why the drop failed.
+            return true;
         }
         self.reconciler.borrow().adapter().fire(
             &key,
