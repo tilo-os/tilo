@@ -201,6 +201,7 @@ pub struct Reading {
     gesture: Gesture,
     column: Option<Box<scroll::Column>>,
     boundary: Event,
+    crossing: Option<Crossing>,
     page: usize,
     place: f64,
     paper: Option<Color>,
@@ -234,6 +235,14 @@ pub struct Reading {
     excerpt: tilo_ui_base::motion::Presence,
     cursor: vello::kurbo::Point,
     dirty: bool,
+}
+
+/// A boundary request is asynchronous. Further turns in the same burst
+/// belong to the incoming chapter, whose page count isn't known yet.
+struct Crossing {
+    destination: i64,
+    requested: tilo_ui_base::time::Instant,
+    steps: isize,
 }
 
 /// Cache only a sheet the reader has actually dragged into view.
@@ -583,8 +592,17 @@ impl Reading {
         } else if reflow && let Some((block, character)) = self.anchor {
             self.locate(block, character, false);
         }
-        if self.page >= self.page_count() {
-            self.page = self.bound();
+        let steps = self
+            .crossing
+            .take_if(|c| Some(c.destination) == self.section)
+            .map_or(0, |c| c.steps);
+        // Resolve the last-page sentinel before applying backward turns.
+        // Publish only the final position, never a transient landing page.
+        let landing = self.page.min(self.bound());
+        let page = landing.saturating_add_signed(steps).min(self.bound());
+        if self.page != page {
+            self.page = page;
+            self.anchor = None;
             self.report_turn();
         }
         self.note_page_start();
@@ -604,6 +622,12 @@ impl Reading {
                 self.reported_end = Some(at_end);
                 self.at_end.fire(Some(Value::Bool(at_end)));
             }
+        }
+        // A short chapter can use up fewer turns than were requested.
+        // Crossing its edge uses one more. Report the visible passage first.
+        let remaining = steps - (page.cast_signed() - landing.cast_signed());
+        if remaining != 0 {
+            self.request_section(remaining > 0, remaining - remaining.signum());
         }
     }
 
@@ -770,6 +794,18 @@ impl Reading {
 
     fn advance(&mut self, distance: f64) -> bool {
         let forward = distance > 0.0;
+        if let Some(crossing) = &mut self.crossing {
+            // A host can decline a boundary request. A later gesture must
+            // still be able to retry it.
+            if self.section == Some(crossing.destination)
+                || tilo_ui_base::motion::frame_now().saturating_duration_since(crossing.requested)
+                    < tilo_ui_base::widget::WHEEL_GESTURE_GAP
+            {
+                crossing.steps = crossing.steps.saturating_add(if forward { 1 } else { -1 });
+                return true;
+            }
+            self.crossing = None;
+        }
         if self.mode == ReadingMode::Continuous {
             let extent = self
                 .laid
@@ -793,11 +829,22 @@ impl Reading {
             });
             return true;
         }
+        self.request_section(forward, 0)
+    }
+
+    fn request_section(&mut self, forward: bool, steps: isize) -> bool {
         if !self.can_cross(forward) {
             return false;
         }
-        self.boundary
-            .fire(Some(Value::Int(if forward { 1 } else { -1 })));
+        let step = if forward { 1 } else { -1 };
+        if !self.sample && self.mode != ReadingMode::Continuous {
+            self.crossing = self.section.map(|section| Crossing {
+                destination: section.saturating_add(step),
+                requested: tilo_ui_base::motion::frame_now(),
+                steps,
+            });
+        }
+        self.boundary.fire(Some(Value::Int(step)));
         true
     }
 
@@ -1385,6 +1432,7 @@ impl Described for Reading {
             gesture: Gesture::Idle,
             column: None,
             boundary: Event::None,
+            crossing: None,
             turned: Event::None,
             moved: Event::None,
             at_end: Event::None,
@@ -1698,6 +1746,17 @@ impl Described for Reading {
         };
         let place = place.unwrap_or(0.0).clamp(0.0, 1.0);
         let changed = self.section.zip(section).filter(|(old, new)| old != new);
+        if mode_changed
+            || reveal.is_some()
+            || self.boundary.is_none()
+            || (self.section != section
+                && self
+                    .crossing
+                    .as_ref()
+                    .is_some_and(|c| Some(c.destination) != section))
+        {
+            self.crossing = None;
+        }
         self.section = section;
         self.section_count = section_count;
         if self.text.is_none() {
@@ -1872,9 +1931,9 @@ impl Widget for Reading {
             || self.ribbon.is_moving()
             || !self.excerpt.is_open()
             || self.excerpt.is_moving(tilo_ui_base::motion::frame_now())
-            || self.turn.as_ref().is_some_and(|turn| {
-                turn.anim.target() < 1.0 || turn.anim.is_moving(tilo_ui_base::motion::frame_now())
-            })
+            // Paint retires the turn on the first frame at rest. The previous
+            // frame may still expose a sliver of the outgoing page.
+            || self.turn.is_some()
     }
 
     fn mark_drawn(&mut self) {
@@ -2002,6 +2061,7 @@ impl Widget for Reading {
                 self.brake_tap();
             }
             WindowEvent::Focused(false) => {
+                self.crossing = None;
                 self.stop_column();
                 self.cancel_gesture();
                 self.cancel_press();
