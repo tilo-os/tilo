@@ -291,6 +291,12 @@ file = "apps/tl/files/0002-a-mixed-selection.scenario.tl"
 title = "a mixed selection"
 
 [[scenario]]
+name = "files/an-empty-destination"
+app = "files"
+file = "apps/tl/files/0003-an-empty-destination.scenario.tl"
+title = "an empty destination"
+
+[[scenario]]
 name = "gallery/basics"
 app = "gallery"
 file = "apps/tl/gallery/0001-basics.scenario.tl"

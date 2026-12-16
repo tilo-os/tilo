@@ -3458,6 +3458,11 @@ view files(f: Files) {
                     // Keep the file under the pointer when selection changes.
                     if folder_place(s.here)
                         and (not s.chosen.is_empty() or not s.carrying.is_empty()) {
+                        // Empty states take their natural height. A populated list already
+                        // fills the space between the path and the action bar.
+                        if visible.is_empty() {
+                            spacer()
+                        }
                         selection_bar(f, s, chosen, naming, name)
                     }
                 }
@@ -3784,6 +3789,7 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
 /// How the folder is read: as rows or cards, in which order, and which names show.
 view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) {
     ui.MenuButton("View options", icon: .sliders_horizontal, icon_only: true) {
+        let has_selection = not acted_on(f).is_empty()
         if space.width_class != .expanded and space.width_class != .wide {
             ui.MenuItem("List", icon: .list, checked: not s.grid and not s.columns) {
                 on choose: choose_view(f, 0)
@@ -3815,6 +3821,12 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             on choose: ascending(f, false)
         }
         ui.MenuSeparator()
+        if folder_place(s.here) and not s.carrying.is_empty() {
+            ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
+                on choose: paste(f)
+            }
+            ui.MenuSeparator()
+        }
         ui.MenuItem(if s.hidden { "Hide hidden files" } else { "Show hidden files" }, icon: .eye) {
             on choose: toggle_hidden(f, not s.hidden)
         }
@@ -3841,8 +3853,10 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
         ui.MenuItem("Select all", icon: .check, key: "Ctrl+A") {
             on choose: select_all(f)
         }
-        ui.MenuItem("Clear selection", icon: .x, disabled: acted_on(f).is_empty()) {
-            on choose: clear_selection(f)
+        if has_selection {
+            ui.MenuItem("Clear selection", icon: .x) {
+                on choose: clear_selection(f)
+            }
         }
         ui.MenuItem("Undo", icon: .undo_2, key: "Ctrl+Z", disabled: not can_undo(s)) {
             on choose: undo_last(f)
@@ -3870,51 +3884,39 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
                 }
             }
         }
-        ui.MenuSeparator()
-        ui.MenuItem("Share…", icon: .share, disabled: acted_on(f).is_empty()) {
-            on choose: start_share(f, s.selected)
-        }
         ui.MenuItem("Version history…", icon: .history, disabled: not workspace_place(s.here)) {
             on choose: show_history(f, s.selected)
         }
-        ui.MenuItem("Keep offline", icon: .pin, disabled: acted_on(f).is_empty()) {
-            on choose: keep_entry(f, s.selected, true)
-        }
-        ui.MenuItem("Use automatic storage", icon: .pin_off, disabled: acted_on(f).is_empty()) {
-            on choose: keep_entry(f, s.selected, false)
-        }
-        ui.MenuItem(
-            "Free local space",
-            icon: .trash,
-            destructive: true,
-            disabled: acted_on(f).is_empty(),
-        ) {
-            on choose: free_entry(f, s.selected)
-        }
-        ui.MenuSeparator()
-        ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C", disabled: acted_on(f).is_empty()) {
-            on choose: copy(f)
-        }
-        ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X", disabled: acted_on(f).is_empty()) {
-            on choose: cut(f)
-        }
-        ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
-            on choose: paste(f)
-        }
-        ui.MenuItem("Compress to ZIP", icon: .file_archive, disabled: acted_on(f).is_empty()) {
-            on choose: compress_selection(f, true)
-        }
-        ui.MenuItem("Compress to TAR.ZST", icon: .file_archive, disabled: acted_on(f).is_empty()) {
-            on choose: compress_selection(f, false)
-        }
-        ui.MenuItem(
-            "Move to Trash",
-            icon: .trash_2,
-            destructive: true,
-            key: "Delete",
-            disabled: acted_on(f).is_empty(),
-        ) {
-            on choose: trash_entries(f, acted_on(f))
+        if has_selection {
+            ui.MenuSeparator()
+            ui.MenuItem("Share…", icon: .share) {
+                on choose: start_share(f, s.selected)
+            }
+            ui.MenuItem("Keep offline", icon: .pin) {
+                on choose: keep_entry(f, s.selected, true)
+            }
+            ui.MenuItem("Use automatic storage", icon: .pin_off) {
+                on choose: keep_entry(f, s.selected, false)
+            }
+            ui.MenuItem("Free local space", icon: .trash, destructive: true) {
+                on choose: free_entry(f, s.selected)
+            }
+            ui.MenuSeparator()
+            ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C") {
+                on choose: copy(f)
+            }
+            ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X") {
+                on choose: cut(f)
+            }
+            ui.MenuItem("Compress to ZIP", icon: .file_archive) {
+                on choose: compress_selection(f, true)
+            }
+            ui.MenuItem("Compress to TAR.ZST", icon: .file_archive) {
+                on choose: compress_selection(f, false)
+            }
+            ui.MenuItem("Move to Trash", icon: .trash_2, destructive: true, key: "Delete") {
+                on choose: trash_entries(f, acted_on(f))
+            }
         }
         if s.here == "trash" {
             ui.MenuItem("Empty Trash", icon: .trash, destructive: true) {
