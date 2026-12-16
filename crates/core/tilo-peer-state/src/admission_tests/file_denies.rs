@@ -607,6 +607,80 @@ fn kept_from_secret_as_the_store_keeps_it() -> (StatePeer, SigningKey, DeviceCer
     (peer, key, cert, now)
 }
 
+/// A peer of the workspace that keeps no copy of the chunk: the governance the Deny sits in, and
+/// nothing of the tree's first chunk. What it receives of that chunk is new to it.
+fn a_peer_keeping_no_chunk() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
+    let owner = crate::fixture::device(1, 2);
+    let now = crate::fixture::at();
+    let mut peer = crate::fixture::Founding::by(&owner).empty();
+    crate::fixture::found(
+        &mut peer,
+        (&owner.0, &owner.1),
+        std::slice::from_ref(&owner.1),
+        vec![],
+        now,
+    );
+    let (key, cert, person) = add_member_with(&mut peer, &owner.0, now, 5, 6);
+    peer.governance_mut()
+        .put_member_grants(
+            &[Grant::new(
+                "kept-from-secret",
+                Grantee::person(hex::encode(person)),
+                node_scope(SECRET),
+                tilo_action_types::KindSet::READ_UNDOABLE,
+                Answer::Deny,
+                Grantee::person(hex::encode(owner.1.user_public_key)),
+            )],
+            &owner.0,
+            now,
+        )
+        .unwrap();
+    (peer, key, cert, now)
+}
+
+tilo_test_env::scenario! {
+    fn a_chunk_new_to_a_receiver_is_read_as_the_writes_it_carries;
+
+    phase a_snapshot_of_a_new_chunk_holding_a_kept_files_rename_is_refused;
+    {
+        // The sender's own copy founds the chunk, and the change renames the kept file.
+        let (sender, key, cert, now) = kept_from_secret();
+        let envelope = member_snapshot(
+            &sender,
+            &chunk(),
+            (&key, &cert),
+            |doc| {
+                ActionContext::for_resource(chunk(), TREE_KIND, "Files")
+                    .with_app(FILES, "Files")
+                    .with_described(
+                        Described::new(Did::Verb(VerbCall::new(
+                            ActionKey::new(FILES, TREE_KIND, "move"),
+                            [],
+                        )))
+                        .on(SECRET, SECRET),
+                    )
+                    .with_invoker(ActionInvoker::person(hex::encode(cert.user_public_key)))
+                    .entry_in(doc)
+                    .unwrap()
+            },
+            |doc, nodes| {
+                let node = field_of(doc, nodes, SECRET);
+                doc.put(&node, "name", "stolen.md").unwrap();
+            },
+            now,
+        );
+        // A receiver that keeps no copy of the chunk takes the record sent whole as the writes
+        // it carries, and the rename is a write of the kept file.
+        let (mut receiver, _, _, _) = a_peer_keeping_no_chunk();
+        take(&mut receiver, sent(&chunk(), envelope), now)
+            .expect_err("a chunk new to the receiver took a write of the kept file");
+        assert!(
+            receiver.document(FILES, &chunk()).is_none(),
+            "the chunk was taken in"
+        );
+    }
+}
+
 tilo_test_env::scenario! {
     fn a_kept_file_is_refused_through_the_store_form_of_its_record;
 

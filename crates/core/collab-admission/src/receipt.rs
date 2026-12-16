@@ -310,7 +310,7 @@ fn decide_change_op(
     else {
         return decide_as_document_edit(
             (
-                opened_changes(op, opened, whole_read(document, holding))?.as_deref(),
+                opened_changes(op, opened, whole_read(document))?.as_deref(),
                 &op.claims,
             ),
             (document, holding),
@@ -324,7 +324,7 @@ fn decide_change_op(
     let kind = kind.or(content);
     let surface_for =
         |kind: Option<&str>| source.surface(document, kind.or(content), op.surface.as_ref());
-    let Some(changes) = opened_changes(op, opened, whole_read(document, holding))? else {
+    let Some(changes) = opened_changes(op, opened, whole_read(document))? else {
         // A sealed op: the server decides the claims its envelope carries, each as who it names
         // ([`sealed_invoker`]); devices check the changes once they open them.
         let mut claims = op.claims.clone();
@@ -525,12 +525,12 @@ fn opened_changes(
     }
 }
 
-/// Whether a change of `document` sent whole is read as the changes it carries: a record of a
-/// workspace's files tree that this receiver already has content for, which is where a write a
-/// per-file Deny holds could slip in with the record around it.
-fn whole_read(document: &WrittenDocument<'_>, holding: Option<&automerge::Automerge>) -> bool {
+/// Whether a record of `document` sent whole is read as the changes it carries. A record of a
+/// workspace's files tree always is, whether this receiver keeps it or not: a chunk sent as new
+/// is a founding whose nodes are creates, and one sent into a copy it keeps is a write, each
+/// decided at the node it names, so neither can carry a write a per-file Deny holds.
+fn whole_read(document: &WrittenDocument<'_>) -> bool {
     collab_types::receipt::is_tree_record(document.document)
-        && holding.is_some_and(|held| !held.get_heads().is_empty())
 }
 
 /// Refuse a change named the record's genesis that is not the record's first: one that builds on
