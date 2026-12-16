@@ -2,8 +2,9 @@
 """Walk the Windows daemon under Wine as a person and their agent use it.
 
 The daemon starts as a person's computer starts it, with no profile named, so `app`
-reaches it as it reaches a shipping one. Video is installed from its package, signed by a
-publisher no one vouches for, as a person installs their own app. Then, through the daemon's
+reaches it as it reaches a shipping one. A fresh identity starts the app store.
+Video is installed from a package signed by an unknown publisher, as a person
+installs their own app. Then, through the daemon's
 MCP endpoint (`--connect`), as an agent:
 
 1. Video is opened, and its window looked at as a picture;
@@ -91,9 +92,10 @@ class Mcp:
         if self.process.stdin:
             self.process.stdin.close()
         try:
-            self.process.wait(timeout=30)
+            self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.process.kill()
+            self.process.wait()
 
 
 def started(daemon: Path, log: Path, deadline: float) -> Mcp:
@@ -114,10 +116,30 @@ def started(daemon: Path, log: Path, deadline: float) -> Mcp:
 def walk(walk_dir: Path, clip: Path, out: Path) -> None:
     daemon = walk_dir / "tilo-runtime-unconfined-test.exe"
     log = out / "daemon.log"
+    # The Wine prefix is private to this walk. Both the daemon and app.exe
+    # must see the same empty store, including the runtimes installed at sign-in.
+    os.environ["TILO_APPS_DATA_DIR"] = r"C:\tilo-apps"
+    runtimes = Path(os.environ["WINEPREFIX"]) / "drive_c" / "tilo-apps" / "runtimes"
     with log.open("w") as written:
         running = subprocess.Popen(["wine", str(daemon)], stdout=written, stderr=subprocess.STDOUT)
+    session = None
     try:
-        session = started(daemon, log, time.monotonic() + 300)
+        # The native endpoint answers before the computer has a person.
+        # Only the person's services install the packages beside the daemon.
+        setup = started(daemon, log, time.monotonic() + 300)
+        try:
+            setup.tool("tilo_do", {"path": "devices#found", "args": {"name": "Ada"},
+                                   "wait_ms": 120_000})
+        finally:
+            setup.close()
+        release = os.environ.get("TILO_RUNTIME_RELEASE") or "2026.07"
+        deadline = time.monotonic() + 120
+        while not ((runtimes / release / "bundle.toml").is_file()
+                   and any(runtimes.glob("*+tilolang.*/bundle.toml"))):
+            if running.poll() is not None or time.monotonic() >= deadline:
+                raise Failed(f"first sign-in did not install both runtimes in {runtimes}")
+            time.sleep(0.5)
+        session = started(daemon, log, time.monotonic() + 120)
         apps = sorted((walk_dir / "apps").glob("*.tapp"), key=lambda tapp: tapp.name == "video.tapp")
         for tapp in apps:
             installed = subprocess.run(
@@ -157,13 +179,15 @@ def walk(walk_dir: Path, clip: Path, out: Path) -> None:
         for done in ("Evening", "opened a video", "played a video"):
             if done not in history:
                 raise Failed(f"History does not say {done!r}")
-        session.close()
     finally:
+        if session is not None:
+            session.close()
         running.terminate()
         try:
             running.wait(timeout=30)
         except subprocess.TimeoutExpired:
             running.kill()
+            running.wait()
         subprocess.run(["wineserver", "-k"], check=False)
     print("walked Video on the Windows daemon under Wine", flush=True)
 

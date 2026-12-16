@@ -44,9 +44,16 @@ setup must refuse the internal install before changing the disk.
 For a change to the Windows daemon or app runtime, run
 `t test build/windows-runtime-aarch64 build/windows-runtime-x86_64`.
 Both checks cross-compile the daemon, app host and platform tests on Linux.
-Only x86-64 packs the media runtime. Run `t test wine/windows-x86_64-runtime`
-to exercise that package with the daemon and Video. The host packaging
-tools are cached separately. Installer-only edits can skip these builds.
+The x86-64 build also packages the daemon and the tilolang runtime with its
+media libraries. Run `t test wine/windows-x86_64-daemon` for the portable
+platform tests and a request to the shipping daemon over its named pipe.
+
+`t test wine/windows-x86_64-runtime` adds first sign-in, installation of
+both packages and playback in Video. Wine currently stops at sign-in
+because it cannot prove the identity is stored on a local disk. The app
+store starts only after sign-in, so playback remains unverified. Run
+`t test windows/x86_64-platform` on native Windows for the full storage
+and access checks. Installer-only edits can skip these builds.
 
 Run `t test build/macos-imager-check-aarch64 build/macos-imager-check-x86_64`
 to type-check both Mac installers on Linux. The checks use the same features
