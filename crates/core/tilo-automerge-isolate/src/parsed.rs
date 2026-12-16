@@ -17,7 +17,11 @@
 //!
 //! Reading is a pure function of the bytes, so a copy is what reading them
 //! again gives. Only what read without a refusal is kept, and what is kept is
-//! bounded by the bytes it was read from; the least recently used goes first.
+//! bounded by the bytes it was read from and the changes it was read as, whose
+//! own memory is several times those bytes. A reading is kept for the write
+//! being read, not for the history it belongs to: a device writing a record
+//! would otherwise hold its recent writes decoded beside the bytes it stores of
+//! them. The least recently used goes first.
 
 use std::cell::Cell;
 use std::sync::Mutex;
@@ -28,12 +32,14 @@ use tilo_lock::MutexRecover as _;
 /// Larger inputs are rare (whole documents) and are read again each time.
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
 
-/// Most input bytes the kept readings stand for.
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+/// Most the kept readings stand for: the bytes they were read from and the
+/// changes read from them, whose memory is several times that again.
+const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// Most readings kept: the readers of one write come within a few writes of
-/// each other, and every lookup compares against each reading kept.
-const MAX_READINGS: usize = 256;
+/// each other, so this holds what the writes being read now need, and no more
+/// of a record's history. Every lookup compares against each reading kept.
+const MAX_READINGS: usize = 16;
 
 static KEPT: Mutex<Kept> = Mutex::new(Kept {
     readings: Vec::new(),
@@ -49,13 +55,14 @@ thread_local! {
 
 struct Kept {
     readings: Vec<Reading>,
-    /// What the kept readings' inputs come to.
+    /// What the kept readings hold together.
     bytes: usize,
     uses: u64,
 }
 
 struct Reading {
-    len: usize,
+    /// What it holds: the bytes it was read from and the changes read from them.
+    held: usize,
     digest: [u8; 32],
     bytes: Box<[u8]>,
     changes: Vec<Change>,
@@ -94,7 +101,12 @@ pub(crate) fn changes<E>(
 }
 
 fn keep(bytes: &[u8], digest: [u8; 32], changes: Vec<Change>) {
-    let len = bytes.len();
+    let held = bytes.len().saturating_add(
+        changes
+            .iter()
+            .map(|change| change.raw_bytes().len())
+            .sum::<usize>(),
+    );
     let bytes: Box<[u8]> = bytes.into();
     let mut gone = Vec::new();
     let mut kept = KEPT.lock_recover();
@@ -106,13 +118,13 @@ fn keep(bytes: &[u8], digest: [u8; 32], changes: Vec<Change>) {
         .any(|reading| reading.digest == digest && reading.bytes == bytes)
     {
         kept.readings.push(Reading {
-            len,
+            held,
             digest,
             bytes,
             changes,
             used,
         });
-        kept.bytes = kept.bytes.saturating_add(len);
+        kept.bytes = kept.bytes.saturating_add(held);
     }
     while kept.bytes > MAX_BYTES || kept.readings.len() > MAX_READINGS {
         let Some(oldest) = kept
@@ -125,7 +137,7 @@ fn keep(bytes: &[u8], digest: [u8; 32], changes: Vec<Change>) {
             break;
         };
         let reading = kept.readings.swap_remove(oldest);
-        kept.bytes = kept.bytes.saturating_sub(reading.len);
+        kept.bytes = kept.bytes.saturating_sub(reading.held);
         gone.push(reading);
     }
     drop(kept);
