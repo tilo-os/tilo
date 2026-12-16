@@ -2587,14 +2587,16 @@ timed = true
 # A dispatch may name how many files to move (`files`) and which spans to time (`spans`, a
 # tracing filter), and how long to wait for it past the bound (`wait`, in seconds), to look at
 # where a move's time goes.
-run = "export TILO_FILES_SPEED=\"${T_INPUT_FILES:-full}\"\nif [ -n \"${T_INPUT_SPANS:-}\" ]; then export TILO_FILES_SPEED_SPANS=\"$T_INPUT_SPANS\"; fi\nif [ -n \"${T_INPUT_WAIT:-}\" ]; then export TILO_FILES_SPEED_WAIT=\"$T_INPUT_WAIT\"; fi\ncargo test --locked --release -p tilo-runtime --test it keep::files_at_disk_speed -- --ignored --nocapture\n"
+run = "export TILO_FILES_SPEED=\"${T_INPUT_FILES:-full}\"\nif [ -n \"${T_INPUT_SPANS:-}\" ]; then export TILO_FILES_SPEED_SPANS=\"$T_INPUT_SPANS\"; fi\nif [ -n \"${T_INPUT_WAIT:-}\" ]; then export TILO_FILES_SPEED_WAIT=\"$T_INPUT_WAIT\"; fi\ncargo test --locked --release -p tilo-runtime --test it --no-run\nif [ -n \"${T_INPUT_MEMORY:-}\" ]; then ulimit -v \"$((T_INPUT_MEMORY * 1024 * 1024))\"; fi\ncargo test --locked --release -p tilo-runtime --test it keep::files_at_disk_speed -- --ignored --nocapture\n"
 # The server carries the toolkit, which reads its font catalog at build time.
 needs = ["font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=any"]
 timeout_secs = 3600
 on = ["dispatch", "idle:120m", "stable"]
-dispatch_inputs = { files = "full", spans = "", wait = "" }
+# A dispatch may also cap the address space of the test's process (`memory`, in GiB), so a move
+# that leaks fails there rather than taking the node's memory; the build before it is not capped.
+dispatch_inputs = { files = "full", spans = "", wait = "", memory = "" }
 
 [[check]]
 name = "kept-content-3gib"
