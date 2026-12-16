@@ -68,6 +68,202 @@ pub fn take_presses() -> Vec<Point> {
     PRESSES.with(|presses| std::mem::take(&mut *presses.borrow_mut()))
 }
 
+/// When a control acts on its press.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Acts {
+    /// A click: on a release over the target the press began on, so a person who slides off
+    /// before letting go cancels it.
+    #[default]
+    OnRelease,
+    /// A drag or a hold (a slider's knob, a key that repeats while held): on the press, and the
+    /// press stays the control's wherever the pointer goes, out of the window too, until the
+    /// release.
+    WhileHeld,
+}
+
+/// What a pointer event did to a control's [`Targets`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act<T = ()> {
+    /// The hover or the press moved: only the look changed.
+    Look,
+    /// A click's press landed on `T`; it acts on the release.
+    Held(T),
+    /// A press and its release both landed on `T`: the click acts now.
+    Click(T),
+    /// A drag or hold took `T`: it acts now, and follows the pointer.
+    Grab(T),
+    /// The drag or hold of `T` ended.
+    LetGo(T),
+}
+
+/// The hover and the press over a control's targets: `T = ()` for a control that is one target,
+/// an index or a name for a bar's items, a row of swatches or a trail of segments. A control that
+/// keeps its hover and its press here has a pointer that leaves the window end both, as every
+/// other such control does. It is plain data: a control a view builds again mid-gesture hands it
+/// to its successor whole.
+#[derive(Clone, Copy, Debug)]
+pub struct Targets<T = ()> {
+    acts: Acts,
+    hovered: Option<T>,
+    pressed: Option<T>,
+    held: HeldPress<T>,
+    cursor: Point,
+    /// The pointer is over the window: after a leave there is no place to hover again.
+    present: bool,
+}
+
+impl<T> Default for Targets<T> {
+    fn default() -> Self {
+        Self::new(Acts::OnRelease)
+    }
+}
+
+impl<T> Targets<T> {
+    pub fn new(acts: Acts) -> Self {
+        Self {
+            acts,
+            hovered: None,
+            pressed: None,
+            held: HeldPress::default(),
+            cursor: Point::ZERO,
+            present: false,
+        }
+    }
+
+    pub fn cursor(&self) -> Point {
+        self.cursor
+    }
+}
+
+impl<T: Copy + PartialEq> Targets<T> {
+    pub fn hovered(&self) -> Option<T> {
+        self.hovered
+    }
+
+    pub fn pressed(&self) -> Option<T> {
+        self.pressed
+    }
+
+    fn at(&self, targets: &[(T, Rect)]) -> Option<(T, Rect)> {
+        if !self.present {
+            return None;
+        }
+        targets
+            .iter()
+            .copied()
+            .find(|(_, rect)| rect.contains(self.cursor))
+    }
+
+    /// Follow `event` over `targets`, the first whose rect holds the pointer winning; `key` names
+    /// the control across a rebuild ([`PressAt`]). A press it takes and a release that ends one
+    /// are handled.
+    pub fn handle(
+        &mut self,
+        event: &WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+        key: &str,
+        targets: &[(T, Rect)],
+    ) -> Option<Act<T>> {
+        let look = (self.hovered, self.pressed);
+        let act = match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.hover_at(Some(ctx.logical(position)), targets);
+                None
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.hover_at(None, targets);
+                if self.acts == Acts::OnRelease {
+                    self.cancel();
+                }
+                None
+            }
+            // The window lost the keys with the pointer resting where it was: the hover and a
+            // click's press end, and the next press there still lands.
+            WindowEvent::Focused(false) => {
+                self.hovered = None;
+                if self.acts == Acts::OnRelease {
+                    self.cancel();
+                }
+                None
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => match self.at(targets) {
+                Some((target, rect)) => {
+                    *ctx.handled = true;
+                    self.press(target, key, rect);
+                    Some(match self.acts {
+                        Acts::OnRelease => Act::Held(target),
+                        Acts::WhileHeld => Act::Grab(target),
+                    })
+                }
+                // A press elsewhere: the release of a click held here went to another control, so
+                // that click is over. The press the person makes now is not this control's to end.
+                None if self.acts == Acts::OnRelease => {
+                    self.held.forget();
+                    self.pressed = None;
+                    None
+                }
+                None => None,
+            },
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => match self.acts {
+                Acts::WhileHeld => self.pressed.inspect(|_| *ctx.handled = true).map(|target| {
+                    self.cancel();
+                    Act::LetGo(target)
+                }),
+                Acts::OnRelease => {
+                    let release = self.release(key, self.at(targets));
+                    *ctx.handled |= release.ended();
+                    match release {
+                        Release::Click(target) => Some(Act::Click(target)),
+                        _ => None,
+                    }
+                }
+            },
+            _ => None,
+        };
+        act.or_else(|| (look != (self.hovered, self.pressed)).then_some(Act::Look))
+    }
+
+    /// Hover again where the pointer rests over `targets` as they are now (after a relayout, a
+    /// menu that closed); whether the hover changed.
+    pub fn rehover(&mut self, targets: &[(T, Rect)]) -> bool {
+        self.hover_at(self.present.then_some(self.cursor), targets)
+    }
+
+    /// The pointer is at `at` over `targets` (`None`: it left); whether the hover changed.
+    pub fn hover_at(&mut self, at: Option<Point>, targets: &[(T, Rect)]) -> bool {
+        self.present = at.is_some();
+        self.cursor = at.unwrap_or(self.cursor);
+        let hovered = at.and_then(|_| self.at(targets)).map(|(target, _)| target);
+        std::mem::replace(&mut self.hovered, hovered) != hovered
+    }
+
+    pub fn press(&mut self, target: T, key: &str, rect: Rect) {
+        self.held.press(PressAt { target, key, rect });
+        self.pressed = Some(target);
+    }
+
+    /// A release over `over` (`None` when it is over none of the targets).
+    pub fn release(&mut self, key: &str, over: Option<(T, Rect)>) -> Release<T> {
+        self.pressed = None;
+        self.held
+            .release(over.map(|(target, rect)| PressAt { target, key, rect }))
+    }
+
+    /// The gesture ended without a release this control saw: forget the press.
+    pub fn cancel(&mut self) {
+        self.held.cancel();
+        self.pressed = None;
+    }
+}
+
 #[derive(Default)]
 pub struct Activation {
     id: String,
@@ -78,8 +274,7 @@ pub struct Activation {
     /// and pressing it reports the event.
     names: Option<tilo_actions::ActionAddress>,
     pub state: Interaction,
-    held: HeldPress,
-    cursor: Point,
+    pointer: Targets,
     /// It opens or shows something (a view operation), which a double-click asks for once.
     opens: bool,
     /// A press leaves the keyboard where it is: the ground under a field, which is no control
@@ -174,7 +369,7 @@ impl Activation {
     }
 
     pub fn cursor(&self) -> Point {
-        self.cursor
+        self.pointer.cursor
     }
 
     /// Whether a pointer press on it is taken: an action the person may not run still takes it,
@@ -225,44 +420,28 @@ impl Activation {
         exclude: &[Rect],
     ) -> bool {
         let before = self.state;
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.cursor = ctx.logical(position);
-                self.state.hovered = rect.contains(self.cursor);
+        let surface = [((), rect)];
+        // The surface is hovered over its inner controls too, but a press there is theirs.
+        let targets: &[((), Rect)] = match event {
+            WindowEvent::MouseInput { .. } if !self.takes_press() => return false,
+            WindowEvent::MouseInput { .. }
+                if exclude.iter().any(|inner| inner.contains(self.cursor())) =>
+            {
+                &[]
             }
-            WindowEvent::CursorLeft { .. } => {
-                self.state.hovered = false;
-                self.cancel_press();
+            _ => &surface,
+        };
+        match self.pointer.handle(event, ctx, &self.id, targets) {
+            Some(Act::Held(())) if self.is_enabled() && !self.keeps_focus => {
+                *ctx.focus_target = Some(ctx.node_id);
             }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } if self.takes_press() => {
-                let inside = rect.contains(self.cursor)
-                    && !exclude.iter().any(|inner| inner.contains(self.cursor));
-                match state {
-                    ElementState::Pressed if inside => {
-                        self.press(rect);
-                        if self.is_enabled() && !self.keeps_focus {
-                            *ctx.focus_target = Some(ctx.node_id);
-                        }
-                        *ctx.handled = true;
-                    }
-                    ElementState::Released => {
-                        let release = self.release(rect, inside);
-                        *ctx.handled |= release.ended();
-                        if release == Release::Click(())
-                            && !self.repeats_last_click(ctx.state.doc().get_actor())
-                        {
-                            self.click();
-                        }
-                    }
-                    ElementState::Pressed => {}
-                }
+            Some(Act::Click(())) if !self.repeats_last_click(ctx.state.doc().get_actor()) => {
+                self.click();
             }
             _ => {}
         }
+        self.state.hovered = self.pointer.hovered.is_some();
+        self.state.pressed = self.pointer.pressed.is_some();
         before != self.state
     }
 
@@ -278,30 +457,17 @@ impl Activation {
                     in_window == window
                         && *id == self.id
                         && now.duration_since(*at) < tilo_ui_base::gesture::multi_click_interval()
-                        && place.distance(self.cursor) < tilo_ui_base::gesture::MULTI_CLICK_DIST
+                        && place.distance(self.cursor()) < tilo_ui_base::gesture::MULTI_CLICK_DIST
                 });
             *last = self
                 .opens
-                .then(|| (window.clone(), self.id.clone(), now, self.cursor));
+                .then(|| (window.clone(), self.id.clone(), now, self.cursor()));
             repeats
         })
     }
 
-    pub fn press(&mut self, rect: Rect) {
-        self.held.press(PressAt::one(&self.id, rect));
-        self.state.pressed = true;
-    }
-
-    pub fn release(&mut self, rect: Rect, over: bool) -> Release {
-        let release = self
-            .held
-            .release(over.then_some(PressAt::one(&self.id, rect)));
-        self.state.pressed = false;
-        release
-    }
-
     pub fn cancel_press(&mut self) {
-        self.held.cancel();
+        self.pointer.cancel();
         self.state.pressed = false;
     }
 

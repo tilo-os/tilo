@@ -5,6 +5,7 @@ use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_controls::widget::Interaction;
+use tilo_ui_controls::widget::activation::Act;
 use tilo_ui_controls::widget::bool_control::BoolControl;
 use tilo_ui_controls::{bool_control_api, bool_control_capabilities, bool_control_widget_methods};
 
@@ -149,7 +150,7 @@ impl Toggle {
         let (knob, tint) = self.switch.drawn(tilo_ui_base::motion::frame_now());
         (
             self.control.is_checked,
-            self.control.is_hovered,
+            self.control.is_hovered(),
             self.control.is_focused,
             self.control.effectively_enabled(),
             knob.to_bits(),
@@ -207,12 +208,12 @@ impl Toggle {
     /// over it. A drag settles on the side its release heads for, with its
     /// velocity, and asks for that side only if it is not the value: a
     /// drag back to where it began changes nothing.
-    fn let_go(&mut self) {
+    fn let_go(&mut self, clicked: bool) {
         let Some(hold) = self.hold.take() else {
             return;
         };
         if !hold.dragged {
-            if self.control.is_hovered {
+            if clicked {
                 self.control.flip();
             }
             return;
@@ -911,22 +912,20 @@ impl Widget for Toggle {
             WindowEvent::CursorMoved { position, .. } => {
                 let point = ctx.logical(position);
                 self.pointer_x = point.x;
+                self.control.handle_pointer(event, ctx);
                 if pointer_held {
-                    self.control.is_hovered = self.control.rect.contains(point);
                     self.drag_to(point.x);
                     *ctx.handled = true;
-                } else {
-                    self.control.handle_event(event, ctx);
                 }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } if self.control.is_hovered => {
-                *ctx.handled = true;
-                self.control.pressed_into_focus |= !self.control.is_focused;
-                *ctx.focus_target = Some(ctx.node_id);
+            } => {
+                if self.control.handle_pointer(event, ctx) != Some(Act::Held(())) {
+                    return;
+                }
                 let drawn = self.switch.knob(tilo_ui_base::motion::frame_now());
                 let track = self.drawn_track + self.control.rect.origin().to_vec2();
                 let on_knob = self.label.is_none() || self.pointer_x >= track.x0 - self.slop;
@@ -937,8 +936,9 @@ impl Widget for Toggle {
                 button: MouseButton::Left,
                 ..
             } if pointer_held => {
+                let clicked = self.control.handle_pointer(event, ctx) == Some(Act::Click(()));
                 *ctx.handled = true;
-                self.let_go();
+                self.let_go(clicked);
             }
             _ => self.control.handle_event(event, ctx),
         }

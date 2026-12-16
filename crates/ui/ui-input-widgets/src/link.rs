@@ -4,8 +4,9 @@
 
 use taffy::{NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::widget::ModelPath;
+use tilo_ui_controls::widget::activation::{Act, Targets};
 use vello::kurbo::{Affine, Line, Point, Rect, Stroke};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::WindowEvent;
 
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -20,16 +21,11 @@ use tilo_ui_base::{
 /// adds beside itself, so a menu, a screen reader and an agent find the address to copy.
 const COPY_CHILD: u64 = 0;
 
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "each bool is an independent widget-configuration or ephemeral-UI-state flag (hover/press/focus/enabled), not a state machine; grouping them would misrepresent orthogonal concerns and ripple through every accessor in this file"
-)]
 pub struct Link {
     props: LinkProps,
     style: TextStyle,
     rect: Rect,
-    is_hovered: bool,
-    is_pressed: bool,
+    pointer: Targets,
     is_focused: bool,
     enabled: bool,
     last_activated: Option<String>,
@@ -52,8 +48,7 @@ impl Link {
             },
             style: tilo_ui_base::tokens::typography::stock().style(TextRole::Body),
             rect: Rect::ZERO,
-            is_hovered: false,
-            is_pressed: false,
+            pointer: Targets::default(),
             is_focused: false,
             enabled: true,
             last_activated: None,
@@ -199,6 +194,15 @@ impl Link {
         }
     }
 
+    /// Hovered, pressed and focused, as last drawn.
+    fn look(&self) -> (bool, bool, bool) {
+        (
+            self.pointer.hovered().is_some(),
+            self.pointer.pressed().is_some(),
+            self.is_focused,
+        )
+    }
+
     /// Single entry point shared by mouse, keyboard and AT so all three paths behave identically.
     pub fn activate(&mut self) {
         if !self.effectively_enabled() {
@@ -305,7 +309,7 @@ impl Widget for Link {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
-        self.last_state = (self.is_hovered, self.is_pressed, self.is_focused);
+        self.last_state = self.look();
         // A link reads in your colour, apart from the words around it; held down it dims, so a
         // press answers before the page it opens does.
         let colors = &theme.tokens.colors;
@@ -314,7 +318,7 @@ impl Widget for Link {
             colors.intent.accent_ink,
             tilo_ui_base::tokens::colors::ON_FILL_MIN_CONTRAST,
         );
-        let color = if self.is_pressed {
+        let color = if self.pointer.pressed().is_some() {
             tilo_ui_base::tokens::colors::mix8(ink, colors.surfaces.content, 0.35)
         } else {
             ink
@@ -335,7 +339,11 @@ impl Widget for Link {
         );
 
         let uy = y0 + th - 1.5;
-        let stroke_w = if self.is_hovered { 1.6 } else { 1.0 };
+        let stroke_w = if self.pointer.hovered().is_some() {
+            1.6
+        } else {
+            1.0
+        };
         scene.stroke(
             &Stroke::new(stroke_w),
             transform,
@@ -358,14 +366,14 @@ impl Widget for Link {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.dirty || (self.is_hovered, self.is_pressed, self.is_focused) != self.last_state
+        self.dirty || self.look() != self.last_state
     }
 
     /// A link the frame left out (scrolled out of its view) shows nothing that could be stale:
     /// it rests as it stands, and is drawn whole once it comes back into view.
     fn mark_drawn(&mut self) {
         self.dirty = false;
-        self.last_state = (self.is_hovered, self.is_pressed, self.is_focused);
+        self.last_state = self.look();
     }
 
     fn is_layout_dirty(&self) -> bool {
@@ -376,42 +384,19 @@ impl Widget for Link {
         if !self.enabled {
             return;
         }
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let p = ctx.logical(position);
-                let hover = self.target().contains(p);
-                if hover != self.is_hovered {
-                    self.is_hovered = hover;
-                    *ctx.handled = true;
-                }
+        let target = [((), self.target())];
+        let key = self.id.as_deref().unwrap_or(&self.props.url);
+        match self.pointer.handle(event, ctx, key, &target) {
+            Some(Act::Held(())) if self.effectively_enabled() => {
+                *ctx.focus_target = Some(ctx.node_id);
             }
-            WindowEvent::MouseInput {
-                state: element_state,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if self.is_hovered {
-                    let pressed = *element_state == ElementState::Pressed;
-                    if pressed != self.is_pressed {
-                        self.is_pressed = pressed;
-                        *ctx.handled = true;
-                        if self.is_pressed {
-                            if self.effectively_enabled() {
-                                *ctx.focus_target = Some(ctx.node_id);
-                            }
-                        } else if self.effectively_enabled() {
-                            self.activate();
-                        } else if let Some(action) = &mut self.action
-                            && let Err(error) = action.press(())
-                        {
-                            // The person may not run it here: the press is sent, to be refused
-                            // with why.
-                            tracing::warn!(%error, "action-bound link refused its arguments");
-                        }
-                    }
-                } else if self.is_pressed {
-                    self.is_pressed = false;
-                    *ctx.handled = true;
+            Some(Act::Click(())) if self.effectively_enabled() => self.activate(),
+            Some(Act::Click(())) => {
+                // The person may not run it here: the press is sent, to be refused with why.
+                if let Some(action) = &mut self.action
+                    && let Err(error) = action.press(())
+                {
+                    tracing::warn!(%error, "action-bound link refused its arguments");
                 }
             }
             _ => {}
@@ -423,7 +408,9 @@ impl Widget for Link {
         environment: tilo_ui_base::interaction::InteractionEnvironment,
     ) {
         self.interaction = environment;
-        self.is_hovered &= environment.supports_hover();
+        if !environment.supports_hover() {
+            self.pointer.rehover(&[]);
+        }
     }
 
     fn name(&self) -> &'static str {

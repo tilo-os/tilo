@@ -8,7 +8,7 @@ use tilo_ui_base::{
 };
 use tilo_ui_base::{widget::binding::BoxedBinding, widget::binding::Pulled};
 use vello::kurbo::Rect;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::WindowEvent;
 
 pub type BoolViewHandler = Box<dyn FnMut(bool)>;
 
@@ -84,27 +84,15 @@ impl BoolAction {
     }
 }
 
-/// `is_hovered`, `is_checked`, `is_focused` and `enabled` are four
-/// independent state axes (pointer, CRDT-synced value, keyboard focus,
-/// build-time enablement), each set/read by name — not positional bool
-/// arguments — so bundling them into a bitflags type would touch every
-/// read/write site for no behavioural change.
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "four independent state axes, all set/read by name, not positional bool args"
-)]
 pub struct BoolControl {
     pub rect: Rect,
-    pub is_hovered: bool,
+    /// The pointer's hover and press: a click flips the value on its release over the control.
+    pub pointer: crate::widget::activation::Targets,
     pub is_checked: bool,
     pub is_focused: bool,
     /// The focus came from a click on this control, not from the keyboard:
     /// it is shown as no ring, only the keyboard's is.
     pub pressed_into_focus: bool,
-    /// This control took a press whose release has not come: the release
-    /// over it completes that click, so the row it stands in does not read
-    /// the click as one of its own.
-    pub holds_press: bool,
     pub presence_path: Vec<PathSegment>,
     pub enabled: bool,
     /// Override for `Widget::test_id()`, which otherwise reports the
@@ -149,11 +137,10 @@ impl BoolControl {
     fn bare(accessible_name: Option<String>) -> Self {
         Self {
             rect: Rect::ZERO,
-            is_hovered: false,
+            pointer: crate::widget::activation::Targets::default(),
             is_checked: false,
             is_focused: false,
             pressed_into_focus: false,
-            holds_press: false,
             presence_path: Vec::new(),
             enabled: true,
             id_override: None,
@@ -176,6 +163,11 @@ impl BoolControl {
     }
 
     #[must_use]
+    pub fn is_hovered(&self) -> bool {
+        self.pointer.hovered().is_some()
+    }
+
+    #[must_use]
     pub fn focus_visible(&self) -> bool {
         self.is_focused && !self.pressed_into_focus && tilo_ui_base::focus_visible::shown()
     }
@@ -185,7 +177,7 @@ impl BoolControl {
     #[must_use]
     pub fn shown(&self) -> crate::widget::Interaction {
         crate::widget::shown::interaction(crate::widget::Interaction {
-            hovered: self.is_hovered,
+            hovered: self.is_hovered(),
             pressed: false,
             focused: self.focus_visible(),
             disabled: !self.effectively_enabled(),
@@ -256,7 +248,9 @@ impl BoolControl {
         environment: tilo_ui_base::interaction::InteractionEnvironment,
     ) {
         self.interaction = environment;
-        self.is_hovered &= environment.supports_hover();
+        if !environment.supports_hover() {
+            self.pointer.rehover(&[]);
+        }
     }
 
     pub fn sync(&mut self, state: &AppModel, root: &ModelPath) {
@@ -269,55 +263,43 @@ impl BoolControl {
         }
     }
 
+    /// Follow the pointer over the control; a press it takes focuses it unless its action is
+    /// refused. The release of that press is the control's own, so the row it stands in does not
+    /// read the click as one of its own.
+    pub fn handle_pointer(
+        &mut self,
+        event: &WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+    ) -> Option<crate::widget::activation::Act> {
+        // A view built again between the press and its release completes the click where it stood.
+        let key = self.id_override.as_deref().unwrap_or("bool-control");
+        let act = self.pointer.handle(event, ctx, key, &[((), self.rect)]);
+        if act == Some(crate::widget::activation::Act::Held(())) && !self.refuses_press() {
+            self.pressed_into_focus |= !self.is_focused;
+            *ctx.focus_target = Some(ctx.node_id);
+        }
+        act
+    }
+
+    /// A click on the control: it flips, or its action the person may not run is sent all the
+    /// same, to be refused with why, never dropped unseen.
+    pub fn click(&mut self) {
+        if !self.refuses_press() {
+            self.flip();
+        } else if let Some(action) = &mut self.action {
+            action.press(!self.is_checked);
+        }
+    }
+
     pub fn handle_event(
         &mut self,
         event: &WindowEvent,
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
-        if !self.enabled {
-            return;
-        }
-        // Its action is not the person's to run here: it looks it and keeps its value, and their
-        // press is still sent, to be refused with why, never dropped unseen.
-        let refused = !self.effectively_enabled();
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let logical_pos = ctx.logical(position);
-                // A hover change is a repaint, not consumed input: a parent
-                // that stops at the first handled child must still deliver
-                // this move to the control the pointer went to, or a control
-                // beside this one never learns it is under the pointer.
-                self.is_hovered = self.rect.contains(logical_pos);
-            }
-            WindowEvent::MouseInput {
-                state: element_state,
-                button: MouseButton::Left,
-                ..
-            } if self.is_hovered && *element_state == ElementState::Pressed => {
-                *ctx.handled = true;
-                self.holds_press = true;
-                if refused {
-                    let flipped = !self.is_checked;
-                    if let Some(action) = &mut self.action {
-                        action.press(flipped);
-                    }
-                    return;
-                }
-                self.pressed_into_focus |= !self.is_focused;
-                *ctx.focus_target = Some(ctx.node_id);
-                self.flip();
-            }
-            // The release of the press this control took is its own: a row
-            // that decides a click on its release would otherwise act on
-            // the row as well as on the control pressed.
-            WindowEvent::MouseInput {
-                state: ElementState::Released,
-                button: MouseButton::Left,
-                ..
-            } if std::mem::take(&mut self.holds_press) && self.is_hovered => {
-                *ctx.handled = true;
-            }
-            _ => {}
+        if self.enabled
+            && self.handle_pointer(event, ctx) == Some(crate::widget::activation::Act::Click(()))
+        {
+            self.click();
         }
     }
 

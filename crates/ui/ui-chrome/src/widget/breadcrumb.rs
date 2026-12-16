@@ -10,6 +10,7 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_controls::widget::activation::{Act, Targets};
 use tilo_ui_controls::widget::text::centered_text_top;
 
 #[path = "breadcrumb_component.rs"]
@@ -41,9 +42,10 @@ pub struct Breadcrumb {
     /// Cached visible-segment list as of the last `apply_layout`, so the
     /// draw pass and the click handler agree on labels without recomputing.
     cached_visible: Vec<String>,
-    hover_idx: Option<usize>,
+    /// Over the clickable entries of `segment_rects`: the ancestors, and the ellipsis when it
+    /// opens the hidden ones.
+    pointer: Targets<usize>,
     root_icon: Option<Icon>,
-    last_cursor: Option<Point>,
     on_edit_requested: Option<Box<dyn FnMut()>>,
     on_overflow: Option<Box<dyn FnMut(Vec<usize>, Rect)>>,
     role: TextRole,
@@ -62,9 +64,8 @@ impl Breadcrumb {
             segment_rects: Vec::new(),
             visible_origin: Vec::new(),
             cached_visible: Vec::new(),
-            hover_idx: None,
+            pointer: Targets::default(),
             root_icon: None,
-            last_cursor: None,
             on_edit_requested: None,
             on_overflow: None,
             role: TextRole::Caption,
@@ -312,19 +313,59 @@ impl Breadcrumb {
             .filter(|index| *index != active)
     }
 
+    /// Show `labels` as the trail. A segment pressed before the trail changed leads elsewhere
+    /// now (someone else went on): that press goes nowhere.
+    fn set_segments(&mut self, labels: Vec<String>) {
+        if labels == self.segments {
+            return;
+        }
+        self.segments = labels;
+        self.segment_rects.clear();
+        self.visible_origin.clear();
+        self.cached_visible.clear();
+        self.pointer.cancel();
+        self.pointer.rehover(&[]);
+        self.dirty = true;
+    }
+
     pub(crate) fn hover_at(&mut self, point: Option<Point>) -> bool {
+        let targets = self.targets();
+        self.pointer.hover_at(point, &targets)
+    }
+
+    /// The entries a press goes to: the ancestors, never the page shown, and the ellipsis when
+    /// it opens the hidden ones.
+    fn targets(&self) -> Vec<(usize, Rect)> {
         let active = self.segments.len().saturating_sub(1);
-        let hover = point.and_then(|point| {
-            self.segment_rects
-                .iter()
-                .zip(&self.visible_origin)
-                .position(|(rect, origin)| {
-                    rect.contains(point) && origin.is_some_and(|index| index != active)
-                })
-        });
-        let changed = hover != self.hover_idx;
-        self.hover_idx = hover;
-        changed
+        let overflows = self.on_overflow.is_some();
+        self.segment_rects
+            .iter()
+            .zip(&self.visible_origin)
+            .enumerate()
+            .filter(|(_, (_, origin))| origin.map_or(overflows, |index| index != active))
+            .map(|(i, (rect, _))| (i, *rect))
+            .collect()
+    }
+
+    /// Go where the entry `i` of the visible trail leads: an ancestor, or the hidden ones the
+    /// ellipsis stands for.
+    fn go(&mut self, i: usize) {
+        match self.visible_origin.get(i).copied() {
+            Some(Some(origin)) => self.navigate(origin),
+            Some(None) => {
+                let Some(rect) = self.segment_rects.get(i).copied() else {
+                    return;
+                };
+                let shown: Vec<usize> = self.visible_origin.iter().flatten().copied().collect();
+                let hidden = (0..self.segments.len())
+                    .filter(|index| !shown.contains(index))
+                    .collect();
+                if let Some(cb) = self.on_overflow.as_mut() {
+                    cb(hidden, rect);
+                }
+            }
+            None => {}
+        }
     }
 
     /// Test-only helper: rebuild rects against a synthetic `self.rect`
@@ -397,7 +438,7 @@ impl Widget for Breadcrumb {
             self.visible_origin.first(),
         ) {
             let edge = f64::from(theme.tokens.metrics.icon_sm);
-            let hovered = self.hover_idx == Some(0) && active_origin != 0;
+            let hovered = self.pointer.hovered() == Some(0) && active_origin != 0;
             icon.draw(
                 scene,
                 transform,
@@ -427,7 +468,7 @@ impl Widget for Breadcrumb {
             // menu (it latches hover only then).
             let color = match orig {
                 Some(idx) if idx == active_origin => text_primary,
-                _ if Some(i) == self.hover_idx => text_primary,
+                _ if Some(i) == self.pointer.hovered() => text_primary,
                 _ => text_dim,
             };
             if orig.is_none() {
@@ -473,60 +514,26 @@ impl Widget for Breadcrumb {
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         self.dirty = true;
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let logical = ctx.logical(position);
-                self.last_cursor = Some(logical);
-                let mut new_hover: Option<usize> = None;
-                let active_origin = self.segments.len().saturating_sub(1);
-                for (i, r) in self.segment_rects.iter().enumerate() {
-                    if !r.contains(logical) {
-                        continue;
-                    }
-                    // Only clickable segments latch hover — the active
-                    // segment and the ellipsis are inert.
-                    match self.visible_origin.get(i).copied() {
-                        Some(Some(idx)) if idx != active_origin => {
-                            new_hover = Some(i);
-                            break;
-                        }
-                        Some(None) if self.on_overflow.is_some() => {
-                            new_hover = Some(i);
-                            break;
-                        }
-                        _ => {}
-                    }
+        let targets = self.targets();
+        // A trail built again between the press and its release completes the click where it stood.
+        let key = if self.key.is_empty() {
+            "breadcrumb"
+        } else {
+            &self.key
+        };
+        match self.pointer.handle(event, ctx, key, &targets) {
+            Some(Act::Click(i)) => self.go(i),
+            // A press on the empty space after the trail edits the path, as one in a field does.
+            None if matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    button: MouseButton::Left,
+                    ..
                 }
-                if new_hover != self.hover_idx {
-                    self.hover_idx = new_hover;
-                    *ctx.handled = true;
-                }
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if let Some(hover_idx) = self.hover_idx
-                    && let Some(Some(orig)) = self.visible_origin.get(hover_idx).copied()
-                {
-                    self.navigate(orig);
-                    *ctx.handled = true;
-                } else if let Some(hover_idx) = self.hover_idx
-                    && self.visible_origin.get(hover_idx).copied() == Some(None)
-                    && let Some(rect) = self.segment_rects.get(hover_idx).copied()
-                    && let Some(cb) = self.on_overflow.as_mut()
-                {
-                    let shown: Vec<usize> = self.visible_origin.iter().flatten().copied().collect();
-                    let hidden = (0..self.segments.len())
-                        .filter(|index| !shown.contains(index))
-                        .collect();
-                    cb(hidden, rect);
-                    *ctx.handled = true;
-                } else if let Some(point) = self.last_cursor
-                    && self.in_empty_space(point)
-                    && let Some(cb) = self.on_edit_requested.as_mut()
-                {
+            ) && self.in_empty_space(self.pointer.cursor()) =>
+            {
+                if let Some(cb) = self.on_edit_requested.as_mut() {
                     cb();
                     *ctx.handled = true;
                 }
@@ -706,11 +713,47 @@ mod tests {
                 let middle_center = bc.segment_rects[1].center();
                 dispatch(&mut bc, &cursor_at(middle_center));
                 dispatch(&mut bc, &mouse_press());
+                assert_eq!(*received.borrow(), None, "a segment goes on the release");
+                dispatch(&mut bc, &tilo_ui_base::synthetic_input::mouse_release());
 
                 assert_eq!(
                     *received.borrow(),
                     Some(1),
                     "clicking the middle segment must call on_navigate with the original index 1"
+                );
+            }
+
+            fn a_trail_that_changes_mid_press_goes_nowhere_on_the_release() {
+                let received = Rc::new(RefCell::new(None::<usize>));
+                let told = received.clone();
+                let mut bc = Breadcrumb::new(vec![
+                    "home".to_string(),
+                    "docs".to_string(),
+                    "project".to_string(),
+                ])
+                .on_navigate(move |idx| *told.borrow_mut() = Some(idx));
+                bc.rect = Rect::new(0.0, 0.0, 800.0, 24.0);
+                let mut tr = TextRenderer::new();
+                let theme = Theme::dark();
+                bc.apply_layout_helper(&theme, &mut tr);
+                let middle = bc.segment_rects[1].center();
+                dispatch(&mut bc, &cursor_at(middle));
+                dispatch(&mut bc, &mouse_press());
+                // Someone else goes elsewhere while the press is held: the second segment is
+                // another folder now.
+                bc.set_segments(vec![
+                    "home".to_string(),
+                    "pictures".to_string(),
+                    "holiday".to_string(),
+                ]);
+                bc.apply_layout_helper(&theme, &mut tr);
+                assert!(bc.segment_rects[1].contains(middle));
+                dispatch(&mut bc, &cursor_at(middle));
+                dispatch(&mut bc, &tilo_ui_base::synthetic_input::mouse_release());
+                assert_eq!(
+                    *received.borrow(),
+                    None,
+                    "a press made on a trail that changed since goes nowhere"
                 );
             }
 
@@ -738,6 +781,7 @@ mod tests {
             }
 
             breadcrumb_clicking_middle_segment_calls_on_navigate_with_that_index();
+            a_trail_that_changes_mid_press_goes_nowhere_on_the_release();
             accessibility_reports_list_role_name_and_current_segment();
             accessibility_empty_trail_has_no_value();
         }

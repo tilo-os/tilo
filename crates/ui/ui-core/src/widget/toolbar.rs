@@ -11,6 +11,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use tilo_ui_base::widget::DrawChild;
+use tilo_ui_controls::widget::activation::{Act, Targets};
 use tilo_ui_controls::{widget::context_menu::ContextMenu, widget::context_menu::MenuItem};
 
 #[path = "toolbar_component.rs"]
@@ -139,6 +140,9 @@ pub enum ToolbarItem {
     Element(Box<dyn Widget>),
 }
 
+/// Names a press on the bar across a rebuild.
+const TOOLBAR_KEY: &str = "toolbar";
+
 /// What activating one of the bar's targets does.
 #[derive(Clone, Copy)]
 enum Activation {
@@ -175,9 +179,7 @@ pub struct Toolbar {
     minimum: f32,
     gap: f32,
     overflow_rect: Rect,
-    hovered: Option<Target>,
-    pointer: Option<Point>,
-    pressed: Option<Target>,
+    pointer: Targets<Target>,
     focused: bool,
     focus: Option<Target>,
     menu: ContextMenu,
@@ -211,9 +213,7 @@ impl Toolbar {
             minimum: tilo_ui_base::tokens::Metrics::BASE.min_pointer_target,
             gap: tilo_ui_base::tokens::Spacing::default().s3,
             overflow_rect: Rect::ZERO,
-            hovered: None,
-            pointer: None,
-            pressed: None,
+            pointer: Targets::default(),
             focused: false,
             focus: None,
             menu: ContextMenu::new(),
@@ -1028,7 +1028,13 @@ impl Toolbar {
             self.focus = targets.last().copied();
         }
         self.refresh_hover();
-        self.pressed = self.pressed.filter(|target| targets.contains(target));
+        if self
+            .pointer
+            .pressed()
+            .is_some_and(|target| !targets.contains(&target))
+        {
+            self.pointer.cancel();
+        }
         self.layout_dirty = false;
     }
 
@@ -1169,8 +1175,8 @@ impl Toolbar {
         self.menu
             .open_anchored(self.overflow_rect, self.viewport.unwrap_or(self.rect));
         self.focus = Some(Target::Overflow);
-        self.hovered = None;
-        self.pressed = None;
+        self.pointer.cancel();
+        self.refresh_hover();
         if keyboard {
             self.menu.focus_first_action();
         }
@@ -1189,8 +1195,8 @@ impl Toolbar {
         self.menu.close();
         self.item_menu = Some((index, menu));
         self.focus = Some(Target::Item(index));
-        self.hovered = None;
-        self.pressed = None;
+        self.pointer.cancel();
+        self.refresh_hover();
     }
 
     fn invoke(&mut self, index: usize) {
@@ -1239,27 +1245,27 @@ impl Toolbar {
         }
         if !self.menu.is_open() {
             self.focus = Some(Target::Overflow);
-            self.pressed = None;
+            self.pointer.cancel();
             self.refresh_hover();
         }
     }
 
-    /// Popup routing still updates `pointer`, so closing or relayout cannot
+    /// Popup routing still follows the pointer, so closing or relayout cannot
     /// arm a command using a hover target from before the popup opened.
-    fn refresh_hover(&mut self) -> bool {
-        let hovered = if self.menu.is_open() || self.item_menu.is_some() {
-            None
-        } else {
-            self.pointer.and_then(|point| {
-                self.targets().into_iter().find(|target| {
-                    self.target_rect(*target)
-                        .is_some_and(|rect| rect.contains(point))
-                })
-            })
-        };
-        let changed = hovered != self.hovered;
-        self.hovered = hovered;
-        changed
+    fn refresh_hover(&mut self) {
+        let targets = self.hit_targets();
+        self.pointer.rehover(&targets);
+    }
+
+    /// The targets the pointer can hover and press, and where: none while a menu is open.
+    fn hit_targets(&self) -> Vec<(Target, Rect)> {
+        if self.menu.is_open() || self.item_menu.is_some() {
+            return Vec::new();
+        }
+        self.targets()
+            .into_iter()
+            .filter_map(|target| Some((target, self.target_rect(target)?)))
+            .collect()
     }
 
     fn targets(&self) -> Vec<Target> {
@@ -1845,8 +1851,8 @@ impl Widget for Toolbar {
                     let face = command_face(rect, command)
                         .toggled(command.active.unwrap_or(false) || open)
                         .disabled(!command.is_enabled())
-                        .hovered(command.is_enabled() && self.hovered == Some(target))
-                        .pressed(command.is_enabled() && self.pressed == Some(target))
+                        .hovered(command.is_enabled() && self.pointer.hovered() == Some(target))
+                        .pressed(command.is_enabled() && self.pointer.pressed() == Some(target))
                         .focused(
                             self.focused && self.focus == Some(target) && !self.menu.is_open(),
                         );
@@ -2011,8 +2017,13 @@ impl Widget for Toolbar {
             *ctx.handled = true;
             return;
         }
-        if let WindowEvent::CursorMoved { position, .. } = event {
-            self.pointer = Some(ctx.logical(position));
+        // The hover follows the pointer over the bar's own targets wherever the event goes on to.
+        if matches!(
+            event,
+            WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. }
+        ) {
+            let targets = self.hit_targets();
+            self.pointer.handle(event, ctx, TOOLBAR_KEY, &targets);
         }
         if self.menu.is_open() {
             self.menu
@@ -2083,45 +2094,28 @@ impl Widget for Toolbar {
             }
         }
         match event {
-            WindowEvent::CursorMoved { .. } => {
-                *ctx.handled |= self.refresh_hover();
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                self.refresh_hover();
-                self.pressed = self.hovered.filter(|t| self.takes_press(*t));
-                if let Some(target) = self.pressed {
-                    if self.target_enabled(target) {
-                        self.focus_target(target);
-                        *ctx.focus_target = Some(ctx.node_id);
-                    }
-                    *ctx.handled = true;
-                } else if self.hovered.is_some() {
-                    *ctx.handled = true;
-                }
-            }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
+            } if std::mem::take(&mut self.swallow_release) => {
+                self.pointer.cancel();
+                *ctx.handled = true;
+            }
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                ..
             } => {
-                self.refresh_hover();
-                if self.swallow_release {
-                    self.swallow_release = false;
-                    self.pressed = None;
-                    *ctx.handled = true;
-                    return;
-                }
-                if let Some(target) = self
-                    .pressed
-                    .take()
-                    .filter(|target| Some(*target) == self.hovered)
-                {
-                    self.activate(target, false);
-                    *ctx.handled = true;
+                let targets = self.hit_targets();
+                match self.pointer.handle(event, ctx, TOOLBAR_KEY, &targets) {
+                    // A command that takes no press is still the bar's: the press stops here.
+                    Some(Act::Held(target)) if !self.takes_press(target) => self.pointer.cancel(),
+                    Some(Act::Held(target)) if self.target_enabled(target) => {
+                        self.focus_target(target);
+                        *ctx.focus_target = Some(ctx.node_id);
+                    }
+                    Some(Act::Click(target)) => self.activate(target, false),
+                    _ => {}
                 }
             }
             WindowEvent::KeyboardInput { event, .. }
@@ -2211,7 +2205,7 @@ impl Widget for Toolbar {
         if !focused {
             self.menu.close();
             self.item_menu = None;
-            self.pressed = None;
+            self.pointer.cancel();
             self.refresh_hover();
         }
     }
@@ -2224,7 +2218,7 @@ impl Widget for Toolbar {
     fn wants_pointer_capture(&self) -> bool {
         self.menu.is_open()
             || self.item_menu.is_some()
-            || self.pressed.is_some()
+            || self.pointer.pressed().is_some()
             || self.swallow_release
             || self.items.iter().any(|item| match item {
                 ToolbarItem::Element(element) => element.wants_pointer_capture(),
@@ -2504,8 +2498,8 @@ impl Toolbar {
         .role(tilo_ui_controls::widget::ButtonRole::Plain)
         .toggled(active)
         .disabled(!enabled)
-        .hovered(enabled && self.hovered == Some(target))
-        .pressed(enabled && self.pressed == Some(target))
+        .hovered(enabled && self.pointer.hovered() == Some(target))
+        .pressed(enabled && self.pointer.pressed() == Some(target))
         .focused(self.focused && self.focus == Some(target) && !self.menu.is_open());
         tilo_ui_controls::widget::Button::paint(ctx.scene, ctx.transform, ctx.text, theme, &face);
     }

@@ -28,8 +28,8 @@ impl Toolbar {
     fn pieces(&self) -> Vec<Piece> {
         let face = |target: Target, hasher: &mut rustc_hash::FxHasher| {
             (
-                self.hovered == Some(target),
-                self.pressed == Some(target),
+                self.pointer.hovered() == Some(target),
+                self.pointer.pressed() == Some(target),
                 self.focused && self.focus == Some(target) && !self.menu.is_open(),
             )
                 .hash(hasher);

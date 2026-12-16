@@ -64,7 +64,7 @@ tilo_test_env::scenario! {
 
             dispatch(&mut s, &cursor_moved(20.0, 15.0));
             dispatch(&mut s, &mouse_press());
-            assert!(s.is_dragging, "press inside rect must start drag");
+            assert!(s.dragging(), "press inside rect must start drag");
 
             // Cursor leaves the rect vertically (still within the track's
             // horizontal range). The drag must continue updating `value`.
@@ -87,7 +87,7 @@ tilo_test_env::scenario! {
             );
 
             dispatch(&mut s, &mouse_release());
-            assert!(!s.is_dragging, "release must end drag");
+            assert!(!s.dragging(), "release must end drag");
         }
 
         {
@@ -99,7 +99,7 @@ tilo_test_env::scenario! {
             dispatch(&mut s, &cursor_moved(press_x, 15.0));
             dispatch(&mut s, &mouse_press());
 
-            assert!(s.is_dragging, "press inside rect must start drag");
+            assert!(s.dragging(), "press inside rect must start drag");
             assert!(
                 (s.value - 0.8).abs() < 1e-3,
                 "press on track at x=0.8 of width must jump value to ≈0.8 — got {}",
@@ -117,7 +117,7 @@ tilo_test_env::scenario! {
             dispatch(&mut s, &mouse_press());
             dispatch(&mut s, &cursor_moved(150.0, 15.0));
 
-            assert!(!s.is_dragging, "disabled slider must not start a drag");
+            assert!(!s.dragging(), "disabled slider must not start a drag");
             assert_eq!(s.value, before, "disabled slider must not change its value");
         }
     }
@@ -134,10 +134,10 @@ tilo_test_env::scenario! {
         assert!(!Widget::claims_raw_touch(&s, Point::new(100.0, 90.0)));
 
         assert!(dispatch(&mut s, &finger(TouchPhase::Started, 160.0, 15.0)));
-        assert!(s.is_dragging, "a finger down on the track takes hold");
+        assert!(s.dragging(), "a finger down on the track takes hold");
         assert!((s.value - 0.8).abs() < 1e-6, "got {}", s.value);
         assert!(dispatch(&mut s, &finger(TouchPhase::Ended, 160.0, 15.0)));
-        assert!(!s.is_dragging, "lifting lets go");
+        assert!(!s.dragging(), "lifting lets go");
         assert!((s.value - 0.8).abs() < 1e-6, "got {}", s.value);
 
         // A drag follows the finger, even off the track, and keeps the
@@ -151,7 +151,7 @@ tilo_test_env::scenario! {
             &mut s,
             &finger(TouchPhase::Cancelled, 120.0, 80.0)
         ));
-        assert!(!s.is_dragging && !Widget::wants_pointer_capture(&s));
+        assert!(!s.dragging() && !Widget::wants_pointer_capture(&s));
 
         let mut hidpi = slider_at(0.0, 0.0, 200.0, 30.0);
         Dispatch::new()

@@ -121,6 +121,8 @@ mod driver_metrics_tests;
 #[cfg(test)]
 mod driver_palette_tests;
 #[cfg(test)]
+mod driver_pointer_tests;
+#[cfg(test)]
 mod driver_resource_arguments_tests;
 #[cfg(test)]
 mod driver_tests;

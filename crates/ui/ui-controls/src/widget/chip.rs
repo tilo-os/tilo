@@ -7,9 +7,17 @@ use taffy::{NodeId, Style, TaffyTree};
 use vello::Scene;
 use vello::kurbo::{Affine, Circle, Point, Rect, RoundedRect, Stroke};
 use vello::peniko::{Color, Fill};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::WindowEvent;
 
-use crate::widget::activation::Activation;
+use crate::widget::activation::{Act, Activation, Targets};
+
+/// What a pointer over a chip is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The "×" that removes it.
+    Remove,
+    Body,
+}
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -724,8 +732,9 @@ pub struct Chip {
     remove_press: tilo_ui_base::widget::Press,
     rect: Rect,
     x_rect: Rect,
-    last_cursor: Point,
-    hovered: bool,
+    /// The pointer over the "×" and over the chip: a press runs on its release over the part it
+    /// began on.
+    pointer: Targets<Part>,
     focused: bool,
     activation: Activation,
     tooltip: Option<String>,
@@ -797,8 +806,7 @@ impl Chip {
             remove_press: tilo_ui_base::widget::Press::default(),
             rect: Rect::ZERO,
             x_rect: Rect::ZERO,
-            last_cursor: Point::ZERO,
-            hovered: false,
+            pointer: Targets::default(),
             focused: false,
             metrics: STOCK.clone(),
             min_target: f64::from(tilo_ui_base::tokens::Metrics::BASE.min_pointer_target),
@@ -1016,7 +1024,7 @@ impl Chip {
     }
 
     fn shows_chosen(&self) -> bool {
-        self.selected || self.activation.state.pressed
+        self.selected || self.pointer.pressed() == Some(Part::Body)
     }
 
     #[must_use]
@@ -1315,7 +1323,7 @@ impl Widget for Chip {
         // Highlight over the same grown rect the press handler and
         // `cursor_shape` test, so feedback and behaviour agree in the bands
         // above and below the glyph.
-        let remove_hovered = self.remove_hit_rect().contains(self.last_cursor);
+        let remove_hovered = self.pointer.hovered() == Some(Part::Remove);
         let chosen = self.shows_chosen();
         let now = tilo_ui_base::motion::frame_now();
         let selecting = match &mut self.chosen {
@@ -1337,7 +1345,7 @@ impl Widget for Chip {
             }
         };
         let shown = crate::widget::shown::interaction(crate::widget::Interaction {
-            hovered: self.pressable() && self.hovered && !remove_hovered,
+            hovered: self.pointer.hovered() == Some(Part::Body),
             pressed: false,
             focused: self.focused,
             // A chip that runs nothing is a value, never a control that stands dimmed.
@@ -1375,48 +1383,27 @@ impl Widget for Chip {
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         self.dirty = true;
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.last_cursor =
-                    Point::new(position.x / ctx.scale_factor, position.y / ctx.scale_factor);
-                self.hovered = self.hit_rect().contains(self.last_cursor);
+        let mut parts = Vec::with_capacity(2);
+        if self.removable {
+            parts.push((Part::Remove, self.remove_hit_rect()));
+        }
+        if self.pressable() {
+            parts.push((Part::Body, self.hit_rect()));
+        }
+        match self
+            .pointer
+            .handle(event, ctx, self.activation.id(), &parts)
+        {
+            Some(Act::Held(Part::Body)) if !self.flips() && !self.activation.takes_press() => {
+                self.pointer.cancel();
             }
-            WindowEvent::CursorLeft { .. } => self.hovered = false,
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => {
-                let over_x = self.removable && self.remove_hit_rect().contains(self.last_cursor);
-                let over_body = self.hit_rect().contains(self.last_cursor);
-                match state {
-                    ElementState::Pressed if over_x => {
-                        self.remove_pressed();
-                        *ctx.handled = true;
-                    }
-                    ElementState::Pressed if self.flips() && over_body => {
-                        self.flipped();
-                        *ctx.focus_target = Some(ctx.node_id);
-                        *ctx.handled = true;
-                    }
-                    ElementState::Pressed if self.activation.takes_press() && over_body => {
-                        self.activation.press(self.hit_rect());
-                        if self.activation.is_enabled() {
-                            *ctx.focus_target = Some(ctx.node_id);
-                        }
-                        *ctx.handled = true;
-                    }
-                    ElementState::Released => {
-                        let release = self
-                            .activation
-                            .release(self.hit_rect(), over_body && !over_x);
-                        *ctx.handled |= release.ended();
-                        if release == crate::pointer_replay::Release::Click(()) {
-                            self.activation.click();
-                        }
-                    }
-                    ElementState::Pressed => {}
-                }
+            Some(Act::Held(Part::Body)) if self.flips() || self.activation.is_enabled() => {
+                *ctx.focus_target = Some(ctx.node_id);
+            }
+            Some(Act::Click(Part::Remove)) => self.remove_pressed(),
+            Some(Act::Click(Part::Body)) if self.flips() => self.flipped(),
+            Some(Act::Click(Part::Body)) => {
+                self.activation.click();
             }
             _ => {}
         }
@@ -1774,6 +1761,8 @@ mod tests {
             tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
             dispatch(&mut c, &cursor(center));
             dispatch(&mut c, &mouse_press());
+            assert!(!c.is_selected(), "a chip is picked on the release");
+            dispatch(&mut c, &tilo_ui_base::synthetic_input::mouse_release());
             assert!(c.is_selected());
             draw(&mut c);
             assert!(

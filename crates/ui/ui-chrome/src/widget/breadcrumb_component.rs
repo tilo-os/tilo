@@ -92,14 +92,7 @@ impl Described for Breadcrumb {
             labels.push(segment.label);
             handlers.push(segment.activate.handler());
         }
-        if labels != self.segments {
-            self.segments = labels;
-            self.segment_rects.clear();
-            self.visible_origin.clear();
-            self.cached_visible.clear();
-            self.hover_idx = None;
-            self.dirty = true;
-        }
+        self.set_segments(labels);
         self.root_icon = root_icon;
         if handlers.iter().any(Option::is_some) {
             self.on_navigate = Some(Box::new(move |index| {

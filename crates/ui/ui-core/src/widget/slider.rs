@@ -10,9 +10,10 @@ use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{widget::ActionEmitter, widget::ControlBindingMetadata};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 use tilo_ui_base::{widget::binding::BoxedBinding, widget::binding::Pulled};
+use tilo_ui_controls::widget::activation::{Act, Acts, Targets};
 use vello::Scene;
 use vello::kurbo::{Affine, Circle, Point, Rect, RoundedRect};
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 /// The track runs flush with the slider's rect; the knob overhangs its ends
@@ -129,8 +130,9 @@ impl SliderTouch {
 pub struct Slider {
     semantic_id: String,
     rect: Rect,
-    is_hovered: bool,
-    is_dragging: bool,
+    /// The pointer's hover, and the hand holding the slider (a pointer or a finger): a press
+    /// takes hold at once and drags.
+    pointer: Targets,
     /// The drag under way has invoked the action at least once.
     gesture: bool,
     is_focused: bool,
@@ -156,14 +158,11 @@ pub struct Slider {
     /// finely.
     fine_from: Option<(f64, f64)>,
     action: Option<ActionEmitter<f64>>,
-    refused_press: tilo_ui_base::widget::action_emitter::RefusedPress,
     presence_path: Vec<PathSegment>,
     /// When `false` the slider is disabled: skipped by focus, rejects
     /// input (no drag, no value change, no hover feedback) and renders
     /// dimmed. Default `true`.
     enabled: bool,
-    /// Last observed cursor position in logical-pixel space.
-    last_cursor: Point,
     /// Optional override for the `Widget::test_id()` value.
     id_override: Option<String>,
     /// Spoken name for a slider with no adjacent text label, so a screen reader announces what
@@ -227,8 +226,7 @@ impl Slider {
         Self {
             semantic_id: id.to_string(),
             rect: Rect::ZERO,
-            is_hovered: false,
-            is_dragging: false,
+            pointer: Targets::new(Acts::WhileHeld),
             gesture: false,
             is_focused: false,
             value: 0.5,
@@ -243,10 +241,8 @@ impl Slider {
             drag_from: None,
             fine_from: None,
             action: None,
-            refused_press: tilo_ui_base::widget::action_emitter::RefusedPress::default(),
             presence_path: Vec::new(),
             enabled: true,
-            last_cursor: Point::ZERO,
             id_override: None,
             accessible_name: None,
             name_resolved: false,
@@ -285,13 +281,11 @@ impl Slider {
         self.thumb_placed = kept.placed;
         self.glide_from = kept.glide_from;
         if let Some(held) = kept.held {
-            self.is_dragging = true;
+            self.pointer = held.pointer;
             self.touch = held.touch;
             self.drag_from = held.drag_from;
             self.fine_from = held.fine_from;
             self.gesture = held.gesture;
-            self.last_cursor = held.last_cursor;
-            self.is_hovered = held.hovered && self.interaction.supports_hover();
         }
     }
 
@@ -303,8 +297,8 @@ impl Slider {
                 .get(tilo_ui_base::motion::frame_now())
                 .to_bits(),
             self.interaction.supports_hover(),
-            self.is_hovered,
-            self.is_dragging,
+            self.hovered(),
+            self.dragging(),
             self.is_focused,
             self.effectively_enabled(),
         )
@@ -314,7 +308,7 @@ impl Slider {
     // a dragging finger always follows it on the very same frame.
     fn follow_emphasis(&mut self) {
         let level = if self.effectively_enabled() {
-            emphasis(self.is_hovered, self.is_dragging)
+            emphasis(self.hovered(), self.dragging())
         } else {
             0.0
         };
@@ -652,7 +646,17 @@ impl Slider {
     /// it to them until they let go.
     #[must_use]
     pub fn is_held(&self) -> bool {
-        self.is_dragging || self.touch.is_active()
+        self.dragging() || self.touch.is_active()
+    }
+
+    /// A pointer that hovers rests over the slider.
+    fn hovered(&self) -> bool {
+        self.interaction.supports_hover() && self.pointer.hovered().is_some()
+    }
+
+    /// A pointer or a finger holds the slider.
+    fn dragging(&self) -> bool {
+        self.pointer.pressed().is_some()
     }
 
     #[must_use]
@@ -686,8 +690,11 @@ impl Slider {
         source: tilo_ui_base::tokens::MotionSource,
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
-        self.last_cursor = point;
-        self.is_dragging = true;
+        if !self.dragging() {
+            let key = self.identity().unwrap_or("slider").to_owned();
+            let band = self.hit_band();
+            self.pointer.press((), &key, band);
+        }
         self.gesture = false;
         self.drag_from = Some(self.value);
         *ctx.focus_target = Some(ctx.node_id);
@@ -707,7 +714,7 @@ impl Slider {
     /// The held slider follows `point`; `fine` moves it a tenth as fast
     /// from where fine placement began.
     fn drag_to(&mut self, point: Point, fine: bool, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
-        if !self.is_dragging {
+        if !self.dragging() {
             return;
         }
         let new_value = if fine {
@@ -734,7 +741,7 @@ impl Slider {
     }
 
     fn release(&mut self, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
-        self.is_dragging = false;
+        self.pointer.cancel();
         self.fine_from = None;
         self.glide_from = None;
         *ctx.handled = true;
@@ -776,9 +783,9 @@ impl Slider {
     /// Knob radius for the current visual state. Pressed > hover > idle.
     /// Public so the size contract is testable without poking the scene.
     pub fn knob_radius_for_state(&self) -> f64 {
-        if self.is_dragging {
+        if self.dragging() {
             KNOB_RADIUS * KNOB_RADIUS_PRESS_SCALE
-        } else if self.is_hovered {
+        } else if self.hovered() {
             KNOB_RADIUS * KNOB_RADIUS_HOVER_SCALE
         } else {
             KNOB_RADIUS
@@ -792,9 +799,10 @@ impl Slider {
             return false;
         }
         self.value = new_value;
+        let dragging = self.dragging();
         if let Some(action) = &mut self.action {
-            if !(self.settles && self.is_dragging) {
-                let input = if !self.is_dragging {
+            if !(self.settles && dragging) {
+                let input = if !dragging {
                     tilo_ui_base::widget::input_provenance::Input::Discrete
                 } else if std::mem::replace(&mut self.gesture, true) {
                     tilo_ui_base::widget::input_provenance::Input::Continuing
@@ -817,7 +825,7 @@ impl Slider {
                 binding.publish(&self.value);
             }
             if let Some(on_change) = &mut self.on_change
-                && !(self.settles && self.is_dragging)
+                && !(self.settles && dragging)
             {
                 on_change(self.value);
             }
@@ -1218,7 +1226,6 @@ impl Widget for Slider {
         environment: tilo_ui_base::interaction::InteractionEnvironment,
     ) {
         self.interaction = environment;
-        self.is_hovered &= environment.supports_hover();
     }
 
     fn take_structure_dirty(&mut self) -> bool {
@@ -1354,8 +1361,8 @@ impl Widget for Slider {
         self.drawing = Some(self.painted_now());
         let shown =
             tilo_ui_controls::widget::shown::interaction(tilo_ui_controls::widget::Interaction {
-                hovered: self.is_hovered,
-                pressed: self.is_dragging,
+                hovered: self.hovered(),
+                pressed: self.dragging(),
                 focused: self.is_focused,
                 disabled: !self.effectively_enabled(),
             });
@@ -1422,12 +1429,15 @@ impl Widget for Slider {
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        let band = [((), self.hit_band())];
+        let key = self.id_override.as_deref().unwrap_or(&self.semantic_id);
         if !self.effectively_enabled() {
             self.touch.cancel();
-            if self.enabled
-                && let Some(at) = self.refused_press.pressed(event, ctx, self.hit_band())
-            {
-                let tried = self.value_from_cursor_x(at.x);
+            // A press on a slider whose action the person may not run is sent, to be refused
+            // with why; nothing takes hold.
+            if self.enabled && self.pointer.handle(event, ctx, key, &band) == Some(Act::Grab(())) {
+                self.pointer.cancel();
+                let tried = self.value_from_cursor_x(self.pointer.cursor().x);
                 if tried.total_cmp(&self.value).is_ne()
                     && let Some(action) = &mut self.action
                     && let Err(error) = action.press(tried)
@@ -1437,40 +1447,19 @@ impl Widget for Slider {
             }
             return;
         }
+        match self.pointer.handle(event, ctx, key, &band) {
+            Some(Act::Grab(())) => self.press_at(
+                self.pointer.cursor(),
+                tilo_ui_base::tokens::MotionSource::Pointer,
+                ctx,
+            ),
+            Some(Act::LetGo(())) if !self.touch.is_active() => self.release(ctx),
+            _ => {}
+        }
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let p = ctx.logical(position);
-                self.last_cursor = p;
-                let hover = self.interaction.supports_hover() && self.hit_band().contains(p);
-                if hover != self.is_hovered {
-                    self.is_hovered = hover;
-                    *ctx.handled = true;
-                }
-                if self.is_dragging && !self.touch.is_active() {
-                    let fine = ctx.modifiers.state().shift_key();
-                    self.drag_to(p, fine, ctx);
-                }
-            }
-            WindowEvent::CursorLeft { .. } => self.is_hovered = false,
-            WindowEvent::MouseInput {
-                state: element_state,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if *element_state == ElementState::Pressed
-                    && self.hit_band().contains(self.last_cursor)
-                {
-                    self.press_at(
-                        self.last_cursor,
-                        tilo_ui_base::tokens::MotionSource::Pointer,
-                        ctx,
-                    );
-                } else if *element_state == ElementState::Released
-                    && self.is_dragging
-                    && !self.touch.is_active()
-                {
-                    self.release(ctx);
-                }
+            WindowEvent::CursorMoved { .. } if self.dragging() && !self.touch.is_active() => {
+                let fine = ctx.modifiers.state().shift_key();
+                self.drag_to(self.pointer.cursor(), fine, ctx);
             }
             WindowEvent::Touch(touch) => {
                 let band = self.hit_band();
@@ -1488,7 +1477,7 @@ impl Widget for Slider {
                         *ctx.handled = true;
                     }
                     SliderTouchStep::Release => {
-                        if self.is_dragging {
+                        if self.dragging() {
                             self.release(ctx);
                         }
                         *ctx.handled = true;
@@ -1514,7 +1503,7 @@ impl Widget for Slider {
     /// when the cursor leaves its `rect` — otherwise releasing outside
     /// would silently strand the drag in the engaged state.
     fn wants_pointer_capture(&self) -> bool {
-        self.is_dragging || self.touch.is_active()
+        self.is_held()
     }
 
     fn name(&self) -> &'static str {
@@ -1658,8 +1647,8 @@ struct HeldDrag {
     drag_from: Option<f64>,
     fine_from: Option<(f64, f64)>,
     gesture: bool,
-    last_cursor: Point,
-    hovered: bool,
+    /// The pointer's hover and hold, so the successor still shows and holds them.
+    pointer: Targets,
 }
 
 impl Drop for Slider {
@@ -1669,13 +1658,12 @@ impl Drop for Slider {
             emphasis: self.emphasis,
             placed: self.thumb_placed,
             glide_from: self.glide_from,
-            held: self.is_dragging.then_some(HeldDrag {
+            held: self.dragging().then_some(HeldDrag {
                 touch: self.touch,
                 drag_from: self.drag_from,
                 fine_from: self.fine_from,
                 gesture: self.gesture,
-                last_cursor: self.last_cursor,
-                hovered: self.is_hovered,
+                pointer: self.pointer,
             }),
         };
         self.hand_on.leave(kept);

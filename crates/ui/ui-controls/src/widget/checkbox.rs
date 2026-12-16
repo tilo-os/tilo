@@ -364,7 +364,7 @@ impl Checkbox {
         (
             self.control.is_checked,
             self.indeterminate,
-            self.control.is_hovered,
+            self.control.is_hovered(),
             self.control.is_focused,
             self.control.effectively_enabled(),
             tilo_ui_base::i18n::I18nManager::revision(),
@@ -1310,6 +1310,35 @@ mod tests {
         checkbox.apply_layout(&tree, node, Point::ZERO);
     }
 
+    /// A click whose release went to another control is over once the person presses elsewhere:
+    /// a later press made elsewhere and let go over the box flips nothing.
+    #[test]
+    fn a_press_whose_release_was_lost_never_completes_a_later_click() {
+        use crate::testing::dispatch;
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+        let state = tilo_ui_base::LocalState::new(false);
+        let mut checkbox = Checkbox::from_state(&state);
+        box_at_origin(&mut checkbox);
+        let inside = checkbox.get_rect().center();
+        let outside = Point::new(checkbox.get_rect().x1 + 40.0, inside.y);
+        dispatch(&mut checkbox, &cursor_moved(inside.x, inside.y));
+        dispatch(&mut checkbox, &mouse_press());
+        // The release goes to another control first; the box never hears it. The window ends
+        // the press it recorded once it delivers that release, as it does for every release.
+        crate::pointer_replay::PointerReplay::default().end_press();
+        dispatch(&mut checkbox, &cursor_moved(outside.x, outside.y));
+        dispatch(&mut checkbox, &mouse_press());
+        dispatch(&mut checkbox, &cursor_moved(inside.x, inside.y));
+        dispatch(&mut checkbox, &mouse_release());
+        assert!(
+            !state.get(),
+            "a press made elsewhere and let go over the box flips nothing"
+        );
+        dispatch(&mut checkbox, &mouse_press());
+        dispatch(&mut checkbox, &mouse_release());
+        assert!(state.get(), "a press and release on the box still flips it");
+    }
+
     fn present(checkbox: &mut Checkbox, theme: &Theme) {
         checkbox.draw(&mut tilo_ui_base::draw::DrawCtx::new(
             &mut Scene::new(),
@@ -1325,8 +1354,8 @@ mod tests {
     fn a_click_fades_the_box_in_unchecking_goes_quicker_and_a_key_lands() {
         use crate::testing::dispatch;
         use tilo_process_services::time::testing::with_monotonic_time;
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
         use tilo_ui_base::tokens::MotionSource;
-        use tilo_ui_base::{synthetic_input::cursor_moved, synthetic_input::mouse_press};
         let ms = |t0: tilo_process_services::time::Instant, ms: u64| {
             t0 + tilo_process_services::time::Duration::from_millis(ms)
         };
@@ -1341,7 +1370,12 @@ mod tests {
             tilo_ui_base::motion::note_source(MotionSource::Pointer);
             dispatch(&mut checkbox, &cursor_moved(16.0, 16.0));
             dispatch(&mut checkbox, &mouse_press());
-            assert!(state.get(), "checked on the press, at once");
+            assert!(
+                !state.get(),
+                "a press alone checks nothing: sliding off cancels it"
+            );
+            dispatch(&mut checkbox, &mouse_release());
+            assert!(state.get(), "checked on the release, at once");
             present(&mut checkbox, &theme);
         });
         let came = checkbox.motion.mark.settles_at().expect("fading in") - t0;
@@ -1357,6 +1391,7 @@ mod tests {
             assert!(!checkbox.needs_redraw(), "settled: no repaint");
             tilo_ui_base::motion::note_source(MotionSource::Pointer);
             dispatch(&mut checkbox, &mouse_press());
+            dispatch(&mut checkbox, &mouse_release());
             assert!(!state.get());
             present(&mut checkbox, &theme);
         });

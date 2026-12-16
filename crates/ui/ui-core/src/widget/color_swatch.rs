@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 use taffy::{NodeId, Style, TaffyTree};
 use tilo_ui_base::widget::ModelPath;
+use tilo_ui_controls::widget::activation::{Act, Targets};
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect};
 use vello::peniko::{Color, Fill};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use tilo_ui_base::text_render::TextRenderer;
@@ -369,8 +370,7 @@ pub struct ColorSwatchPicker {
     swatch_rects: Vec<Rect>,
     cell: f64,
     pad: f64,
-    last_cursor: Point,
-    hovered: Option<usize>,
+    pointer: Targets<usize>,
     focused: bool,
     focus_index: usize,
     /// Told each chosen index, as well as [`ColorSwatchPicker::take_choice`].
@@ -416,8 +416,7 @@ impl ColorSwatchPicker {
             swatch_rects: Vec::new(),
             cell: f64::from(metrics.min_pointer_target),
             pad: f64::from(tilo_ui_base::tokens::Spacing::BASE.s1),
-            last_cursor: Point::ZERO,
-            hovered: None,
+            pointer: Targets::default(),
             focused: false,
             focus_index: 0,
             on_change: None,
@@ -793,7 +792,7 @@ impl Widget for ColorSwatchPicker {
             let mut face = ColorSwatchFace::of(*rect, swatch)
                 .selected(chosen == Some(i) && sliding.is_none())
                 .focused(self.focused && self.focus_index == i)
-                .hovered(self.hovered == Some(i));
+                .hovered(self.pointer.hovered() == Some(i));
             if let Some(Some(ink)) = self.inks.get(i) {
                 face = face.marker("Aa");
                 face.marker_ink = Some(*ink);
@@ -822,30 +821,16 @@ impl Widget for ColorSwatchPicker {
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         self.dirty = true;
+        let swatches: Vec<(usize, Rect)> = self.swatch_rects.iter().copied().enumerate().collect();
+        match self.pointer.handle(event, ctx, "swatch", &swatches) {
+            Some(Act::Held(_)) => {
+                self.focused = true;
+                *ctx.focus_target = Some(ctx.node_id);
+            }
+            Some(Act::Click(index)) => self.choose(index),
+            _ => {}
+        }
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.last_cursor = ctx.logical(position);
-                self.hovered = self
-                    .swatch_rects
-                    .iter()
-                    .position(|r| r.contains(self.last_cursor));
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if let Some(i) = self
-                    .swatch_rects
-                    .iter()
-                    .position(|r| r.contains(self.last_cursor))
-                {
-                    self.choose(i);
-                    self.focused = true;
-                    *ctx.focus_target = Some(ctx.node_id);
-                    *ctx.handled = true;
-                }
-            }
             WindowEvent::KeyboardInput {
                 event:
                     winit::event::KeyEvent {
@@ -1068,6 +1053,7 @@ mod tests {
             assert_eq!(picker.tooltip_target_at(at).unwrap().1, "Sepia");
             dispatch(&mut picker, &tilo_ui_base::synthetic_input::cursor_moved(at.x,at.y));
             dispatch(&mut picker, &tilo_ui_base::synthetic_input::mouse_press());
+            dispatch(&mut picker, &tilo_ui_base::synthetic_input::mouse_release());
             let fired = queue.take();
             assert_eq!(fired.len(),1);
             assert_eq!(fired[0].event, "new");
@@ -1099,6 +1085,7 @@ mod tests {
                 &tilo_ui_base::synthetic_input::cursor_moved(third.x, third.y),
             );
             dispatch(&mut picker, &tilo_ui_base::synthetic_input::mouse_press());
+            dispatch(&mut picker, &tilo_ui_base::synthetic_input::mouse_release());
             assert_eq!(*chosen.borrow(), vec![2]);
 
             picker.set_selected(Some(0));
@@ -1225,6 +1212,11 @@ mod tests {
             assert!(dispatch(
                 &mut picker,
                 &tilo_ui_base::synthetic_input::mouse_press()
+            ));
+            assert_eq!(picker.take_choice(), None, "a swatch is chosen on the release");
+            assert!(dispatch(
+                &mut picker,
+                &tilo_ui_base::synthetic_input::mouse_release()
             ));
             assert_eq!(picker.take_choice(), Some(2));
 

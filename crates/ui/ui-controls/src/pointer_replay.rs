@@ -182,6 +182,12 @@ impl<T: Copy + PartialEq> HeldPress<T> {
         }
     }
 
+    /// The press is over, but not the person's current one: a press elsewhere began after it, so
+    /// its record is that press's, kept.
+    pub fn forget(&mut self) {
+        self.held = None;
+    }
+
     /// The gesture ended without a release this control saw (the pointer left the window, the control
     /// was disabled): forget the press, here and for a control rebuilt in its place.
     pub fn cancel(&mut self) {

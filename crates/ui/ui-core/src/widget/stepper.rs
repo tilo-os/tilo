@@ -25,6 +25,7 @@ use vello::peniko::Fill;
 
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
+use tilo_ui_controls::widget::activation::{Act, Targets};
 
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -364,10 +365,9 @@ pub struct Stepper {
     on_station: Option<Box<dyn FnMut(usize)>>,
     /// Where each station was painted, for the pointer.
     stations: Vec<Rect>,
-    hovered: Option<usize>,
+    pointer: Targets<usize>,
     focused: bool,
     focused_station: Option<usize>,
-    last_cursor: Point,
     /// What inputs the host has, from the frame: a station is a finger's target on touch.
     interaction: tilo_ui_base::interaction::InteractionEnvironment,
 }
@@ -386,10 +386,9 @@ impl Stepper {
             id: "stepper".to_owned(),
             on_station: None,
             stations: Vec::new(),
-            hovered: None,
+            pointer: Targets::default(),
             focused: false,
             focused_station: None,
-            last_cursor: Point::ZERO,
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
         }
     }
@@ -478,10 +477,17 @@ impl Stepper {
     }
 
     fn station_at(&self, point: Point) -> Option<usize> {
-        self.stations
-            .iter()
-            .position(|rect| self.interaction.minimum_target_rect(*rect).contains(point))
+        self.targets()
+            .into_iter()
+            .find_map(|(index, rect)| rect.contains(point).then_some(index))
+    }
+
+    /// The stations a pointer can go to, and where each takes a press.
+    fn targets(&self) -> Vec<(usize, Rect)> {
+        (0..self.stations.len())
             .filter(|&index| self.is_station_enabled(index))
+            .filter_map(|index| Some((index, self.station_target(index)?)))
+            .collect()
     }
 
     /// Where a station may be pressed: its face grown to the host's minimum target about its
@@ -495,7 +501,7 @@ impl Stepper {
     fn with_face<R>(&self, f: impl FnOnce(&StepperFace<'_>) -> R) -> R {
         let steps: Vec<&str> = self.props.steps.iter().map(String::as_str).collect();
         f(&StepperFace::new(&steps, self.current_index())
-            .hovered(self.hovered)
+            .hovered(self.pointer.hovered())
             .focused(self.focused.then_some(self.focused_station).flatten()))
     }
 }
@@ -586,30 +592,20 @@ impl Widget for Stepper {
         event: &winit::event::WindowEvent,
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
-        use winit::event::{ElementState, MouseButton, WindowEvent};
+        use winit::event::{ElementState, WindowEvent};
         if self.on_station.is_none() {
             return;
         }
+        let targets = self.targets();
+        match self.pointer.handle(event, ctx, &self.id, &targets) {
+            Some(Act::Click(index)) => {
+                self.go_to(index);
+                self.dirty = true;
+            }
+            Some(_) => self.dirty = true,
+            None => {}
+        }
         match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                self.last_cursor = ctx.logical(position);
-                let hovered = self.station_at(self.last_cursor);
-                if hovered != self.hovered {
-                    self.hovered = hovered;
-                    self.dirty = true;
-                }
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => {
-                if let Some(index) = self.station_at(self.last_cursor)
-                    && self.go_to(index)
-                {
-                    *ctx.handled = true;
-                }
-            }
             WindowEvent::KeyboardInput { event, .. }
                 if self.focused && event.state == ElementState::Pressed =>
             {
@@ -815,7 +811,16 @@ impl Described for Stepper {
         if props.steps.len() != self.count() {
             return false;
         }
-        self.set_current(props.current.and_then(|index| usize::try_from(index).ok()));
+        let current = props.current.and_then(|index| usize::try_from(index).ok());
+        if props.steps != self.props.steps || current != self.current_index() {
+            // A station pressed before the steps moved on leads elsewhere now: that press goes
+            // nowhere.
+            self.pointer.cancel();
+            self.pointer.rehover(&[]);
+            self.props.steps = props.steps;
+            self.dirty = true;
+        }
+        self.set_current(current);
         true
     }
 }

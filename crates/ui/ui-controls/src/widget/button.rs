@@ -1,5 +1,6 @@
 use crate::widget::ControlSize;
 use crate::widget::Interaction;
+use crate::widget::activation::Act;
 use crate::widget::badge::{BadgeMetrics, CountBadge};
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::component::Person;
@@ -17,7 +18,7 @@ use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath, widget::Tone};
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect};
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::WindowEvent;
 
 #[allow(
     clippy::struct_excessive_bools,
@@ -63,9 +64,8 @@ pub struct Button {
     menu_only: bool,
     menu_group: Option<String>,
     rect: Rect,
-    is_hovered: bool,
     light_reveal: Option<f32>,
-    press: crate::pointer_replay::HeldPress,
+    pointer: crate::widget::activation::Targets,
     is_focused: bool,
     /// Focus came from pressing the button: the pointer already shows where
     /// the person is, so the focus ring is kept for keyboard focus.
@@ -221,9 +221,8 @@ impl Button {
             menu_only: false,
             menu_group: None,
             rect: Rect::ZERO,
-            is_hovered: false,
             light_reveal: None,
-            press: crate::pointer_replay::HeldPress::default(),
+            pointer: crate::widget::activation::Targets::default(),
             is_focused: false,
             pressed_into_focus: false,
             icon: None,
@@ -809,7 +808,7 @@ impl Button {
             && self.effectively_enabled()
             && (self.focus_visible()
                 || self.shows_held()
-                || (self.is_hovered && self.interaction.supports_hover()))
+                || (self.is_hovered() && self.interaction.supports_hover()))
     }
 
     /// Follow the frame's shared fade while keeping press feedback local.
@@ -855,7 +854,11 @@ impl Button {
 
     /// Whether its face shows held: while a press holds it, and while the menu it opens is open.
     fn shows_held(&self) -> bool {
-        self.press.is_held() || self.menu_open
+        self.pointer.pressed().is_some() || self.menu_open
+    }
+
+    fn is_hovered(&self) -> bool {
+        self.pointer.hovered().is_some()
     }
 
     #[must_use]
@@ -2500,7 +2503,7 @@ impl Button {
         let interact = super::shown::interaction(Interaction {
             // A hover face is the pointer's answer, so a surface with none never paints one —
             // however the hover was recorded (a pointer replayed where a control was rebuilt).
-            hovered: self.is_hovered && self.interaction.supports_hover(),
+            hovered: self.is_hovered() && self.interaction.supports_hover(),
             pressed: self.shows_held(),
             focused: self.focus_visible(),
             disabled: !self.effectively_enabled(),
@@ -2638,10 +2641,6 @@ impl Button {
         )
     }
 
-    fn takes(&self, point: Point) -> bool {
-        self.rect.contains(point)
-    }
-
     pub fn hit_rect(&self) -> Rect {
         // A finger presses a square: the face may stand narrower than the target its press
         // needs (an action the bar wrote compact), so the rect it is pressed and reported
@@ -2750,13 +2749,15 @@ impl Widget for Button {
                 self.layout_dirty = true;
             }
             self.interaction = environment;
-            self.is_hovered &= environment.supports_hover();
+            if !environment.supports_hover() {
+                self.pointer.rehover(&[]);
+            }
             self.dirty = true;
         }
     }
 
     fn has_held_press(&self) -> bool {
-        self.press.is_held() && self.is_hovered && self.effectively_enabled()
+        self.pointer.pressed().is_some() && self.is_hovered() && self.effectively_enabled()
     }
 
     fn set_visual_scale(&mut self, scale: f64) {
@@ -2981,7 +2982,7 @@ impl Widget for Button {
         let (out_scene, out_transform, text_renderer, theme, mut env) = ctx.parts();
         self.observe_i18n_revision();
         let current_state = (
-            self.is_hovered,
+            self.is_hovered(),
             self.shows_held(),
             self.focus_visible(),
             self.effectively_enabled(),
@@ -2999,7 +3000,7 @@ impl Widget for Button {
         let interact = super::shown::interaction(Interaction {
             // A hover face is the pointer's answer, so a surface with none never paints one —
             // however the hover was recorded (a pointer replayed where a control was rebuilt).
-            hovered: self.is_hovered && self.interaction.supports_hover(),
+            hovered: self.is_hovered() && self.interaction.supports_hover(),
             pressed: self.shows_held(),
             focused: self.focus_visible(),
             disabled: !self.effectively_enabled(),
@@ -3084,7 +3085,7 @@ impl Widget for Button {
             self.scaled_metrics(FaceMetrics::of_role(self.control_size, self.role, theme));
         if let Some((control, _)) = self.transport {
             let face = crate::widget::TransportFace::new(self.rect, control)
-                .hovered(self.is_hovered)
+                .hovered(self.is_hovered())
                 .pressed(self.shows_held())
                 .focused(self.focus_visible())
                 .disabled(!enabled);
@@ -3205,7 +3206,7 @@ impl Widget for Button {
             || self.resize.is_moving(tilo_ui_base::motion::frame_now())
             || self.i18n_revision != tilo_ui_base::i18n::I18nManager::revision()
             || (
-                self.is_hovered,
+                self.is_hovered(),
                 self.shows_held(),
                 self.focus_visible(),
                 self.effectively_enabled(),
@@ -3258,75 +3259,28 @@ impl Widget for Button {
         // Its action is not the person's to run here: it looks it, and their press is still
         // answered, with why ([`ActionEmitter::press`]), never dropped unseen.
         let refused = !self.effectively_enabled();
-        match event {
-            WindowEvent::CursorMoved { position, .. } => {
-                let logical_pos = ctx.logical(position);
-                let hover = self.takes(logical_pos);
-                // A hover change is a repaint (`needs_redraw` compares the
-                // state), not consumed input: a parent that stops at the
-                // first handled child must still deliver this move to the
-                // widget the pointer actually went to. Marking the move
-                // that *left* a button as handled starved the file list of
-                // the press position that followed it.
-                if self.is_hovered != hover {
-                    self.feedback_at = Some(tilo_ui_base::motion::frame_now());
-                    self.is_hovered = hover;
+        // A hover change is a repaint (`needs_redraw` compares the state), not consumed input: a
+        // parent that stops at the first handled child must still deliver a move to the widget
+        // the pointer actually went to.
+        let look = (self.is_hovered(), self.shows_held());
+        let face = [((), self.rect)];
+        match self.pointer.handle(event, ctx, &self.id, &face) {
+            Some(Act::Held(())) if !refused => {
+                self.pressed_into_focus |= !self.is_focused;
+                *ctx.focus_target = Some(ctx.node_id);
+            }
+            Some(Act::Click(())) if refused => {
+                if let Some(action) = &mut self.action
+                    && let Err(error) = action.press(())
+                {
+                    tracing::warn!(%error, button = %self.id, "action-bound control refused its arguments");
                 }
             }
-            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
-                if self.is_hovered || self.press.is_held() {
-                    self.feedback_at = Some(tilo_ui_base::motion::frame_now());
-                }
-                self.is_hovered = false;
-                self.press.cancel();
-            }
-            WindowEvent::MouseInput {
-                state: element_state,
-                button: MouseButton::Left,
-                ..
-            } => {
-                use crate::pointer_replay::{PressAt, Release};
-                let rect = self.hit_rect();
-                let at = PressAt::one(&self.id, rect);
-                match element_state {
-                    ElementState::Pressed if self.is_hovered && !self.press.is_held() => {
-                        self.press.press(at);
-                        *ctx.handled = true;
-                        if !refused {
-                            self.pressed_into_focus |= !self.is_focused;
-                            *ctx.focus_target = Some(ctx.node_id);
-                        }
-                    }
-                    ElementState::Pressed => {
-                        if !self.is_hovered && self.press.is_held() {
-                            self.press.cancel();
-                            *ctx.handled = true;
-                        }
-                    }
-                    ElementState::Released => {
-                        if self.press.is_held() {
-                            self.feedback_at = Some(tilo_ui_base::motion::frame_now());
-                        }
-                        match self.press.release(self.is_hovered.then_some(at)) {
-                            Release::Click(()) if refused => {
-                                *ctx.handled = true;
-                                if let Some(action) = &mut self.action
-                                    && let Err(error) = action.press(())
-                                {
-                                    tracing::warn!(%error, button = %self.id, "action-bound control refused its arguments");
-                                }
-                            }
-                            Release::Click(()) => {
-                                *ctx.handled = true;
-                                self.activate();
-                            }
-                            Release::Cancelled => *ctx.handled = true,
-                            Release::NotHeld => {}
-                        }
-                    }
-                }
-            }
+            Some(Act::Click(())) => self.activate(),
             _ => {}
+        }
+        if look != (self.is_hovered(), self.shows_held()) {
+            self.feedback_at = Some(tilo_ui_base::motion::frame_now());
         }
     }
 
@@ -3389,7 +3343,7 @@ impl Widget for Button {
 
     fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
         // The pointer says where the face was drawn; the press is the whole box layout gave the
-        // button (see `takes`), so the corner of an inset face is still the button's to press.
+        // button, so the corner of an inset face is still the button's to press.
         let shown = match &self.painted_hit {
             Some(hit) => {
                 tilo_ui_base::part_paint::hit_contains(hit, point - self.rect.origin().to_vec2())
