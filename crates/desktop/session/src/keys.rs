@@ -155,9 +155,10 @@ pub(crate) struct ControllerKeys {
     pub(crate) own: Rc<Cell<bool>>,
 }
 
-/// The keys a person typed in the same breath as the search chord, by evdev keycode and whether
-/// pressed: they wait for the search's field to take the keyboard, then reach it in order.
-pub(crate) type WaitingKeys = Rc<RefCell<Vec<(u32, bool)>>>;
+/// The keys typed in the same breath as the search chord, by evdev keycode, whether pressed and
+/// whether the person pressed it: they wait for the search's field to take the keyboard, then
+/// reach it in order, each as what it was.
+pub(crate) type WaitingKeys = Rc<RefCell<Vec<(u32, bool, bool)>>>;
 
 /// The search the person's chord opens: what its field takes, and the keys typed before it
 /// stands.
@@ -376,8 +377,9 @@ pub(crate) struct SessionKeys {
     /// Whether a press the keys held for the search is being answered now: the surface's `key`
     /// takes it no further.
     waiting_took: Cell<bool>,
-    /// The keycodes whose presses the search is waiting for: their releases go with them.
-    waiting_held: RefCell<std::collections::BTreeSet<u32>>,
+    /// The keycodes whose presses the search is waiting for, and whether each was the person's:
+    /// their releases go with them.
+    waiting_held: RefCell<BTreeMap<u32, bool>>,
 }
 
 impl SessionKeys {
@@ -426,7 +428,7 @@ impl SessionKeys {
             controller_keys,
             search: SearchKeys::default(),
             waiting_took: Cell::new(false),
-            waiting_held: RefCell::new(std::collections::BTreeSet::new()),
+            waiting_held: RefCell::new(BTreeMap::new()),
         }
     }
 
@@ -445,26 +447,28 @@ impl SessionKeys {
     /// Hold `press` for the search's field, when it is a key the field is owed: a press, or the
     /// release of one held here. False for the release of a key pressed before the search came,
     /// which goes on to whoever had it.
+    ///
+    /// A press is the person's when the compositor routes it as their press: a key the session
+    /// typed for a caller, or one from another device, is replayed as what it was.
     fn hold_for_search(&self, press: &Press) -> bool {
-        let mut held = self.waiting_held.borrow_mut();
         if press.pressed {
-            held.insert(press.code);
-            self.search.waiting.borrow_mut().push((press.code, true));
+            let person = tilo_session_core::surface::handled_press().is_some();
+            self.waiting_held.borrow_mut().insert(press.code, person);
+            self.search
+                .waiting
+                .borrow_mut()
+                .push((press.code, true, person));
             return true;
         }
-        if !held.remove(&press.code) {
-            return false;
-        }
-        self.search.waiting.borrow_mut().push((press.code, false));
-        true
+        self.release_for_search(press.code)
     }
 
     /// The release of a key the search waits for, which goes with its press.
     fn release_for_search(&self, code: u32) -> bool {
-        if !self.waiting_held.borrow_mut().remove(&code) {
+        let Some(person) = self.waiting_held.borrow_mut().remove(&code) else {
             return false;
-        }
-        self.search.waiting.borrow_mut().push((code, false));
+        };
+        self.search.waiting.borrow_mut().push((code, false, person));
         true
     }
 

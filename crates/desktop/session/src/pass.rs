@@ -390,10 +390,17 @@ impl Session {
             // Still coming up: no field stands to take them yet.
             return Ok(());
         }
-        let waiting: Vec<(u32, bool)> = std::mem::take(&mut *self.shared.waiting_keys.borrow_mut());
-        for (keycode, pressed) in waiting {
-            self.compositor
-                .input(tilo_compositor::InputEvent::Key { keycode, pressed })?;
+        let waiting: Vec<(u32, bool, bool)> =
+            std::mem::take(&mut *self.shared.waiting_keys.borrow_mut());
+        for (keycode, pressed, person) in waiting {
+            // Only the person's own key is their press again: one the session typed for a caller,
+            // or one from another device, is not made theirs by having waited.
+            if person {
+                self.compositor
+                    .input(tilo_compositor::InputEvent::Key { keycode, pressed })?;
+            } else {
+                self.compositor.press_for_caller(keycode, pressed)?;
+            }
         }
         Ok(())
     }

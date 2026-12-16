@@ -398,6 +398,39 @@ tilo_test_env::scenario! {
             Some((window, inside))
         );
 
+        // A key the session presses for a caller, such as the chord that pastes a copy an agent
+        // picked, reaches the window, but nobody pressed it.
+        let before = compositor.last_input_serial(window);
+        compositor.press_for_caller(KEY_A, true).unwrap();
+        assert_ne!(
+            compositor.last_input_serial(window),
+            before,
+            "the key reached the window"
+        );
+        compositor.press_for_caller(KEY_A, false).unwrap();
+        assert!(
+            compositor.person_presses().take().is_empty(),
+            "a key the session pressed for a caller proves nothing"
+        );
+
+        // A key the on-screen keyboard presses for the person's own tap on it is theirs, as one on
+        // a keyboard is. What an agent or an app asks of the keyboard the session presses for a
+        // caller, as above.
+        compositor.press_on_screen_key(KEY_A, true).unwrap();
+        let tapped = compositor
+            .last_input_serial(window)
+            .expect("the tap reached the window with its serial");
+        compositor.press_on_screen_key(KEY_A, false).unwrap();
+        assert_eq!(
+            compositor.person_presses().take(),
+            [PersonPress {
+                window,
+                serial: tapped,
+                at: None,
+            }],
+            "a tap on the on-screen keyboard is the person's press"
+        );
+
         // Another device's input through the shared seat is never the person's own press.
         compositor
             .input_remote(InputEvent::Key {

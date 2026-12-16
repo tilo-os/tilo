@@ -365,6 +365,21 @@ fn only_local_keys_reach_a_local_clipboard() {
             clients[0].seen.keys.len() == expected.len() + 4
         });
         assert_eq!(client.seen.presses.last(), Some(&(V, CONTROL_MASK)));
+        // A paste the session types for a caller is no press of the person's, but it is this
+        // device's own: it reaches the local clipboard as the person's keys do.
+        let chord = [
+            (KEY_LEFTCTRL, true),
+            (V, true),
+            (V, false),
+            (KEY_LEFTCTRL, false),
+        ];
+        for (code, pressed) in chord {
+            compositor.press_for_caller(code, pressed).unwrap();
+        }
+        pump(&mut compositor, &mut [&mut client], |_, clients| {
+            clients[0].seen.keys.len() == expected.len() + 8
+        });
+        assert_eq!(client.seen.keys[expected.len() + 4..], chord, "{app}");
     }
 }
 

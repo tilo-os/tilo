@@ -946,6 +946,100 @@ fn typed_words_compose_correct_and_take_a_correction_back() {
     });
 }
 
+/// The presses the compositor recorded as the person's in `window`, taken after each turn of
+/// the session until `client` has heard `keycode` pressed `times` in all. A press is handed to
+/// the device's daemon at the start of the next turn's settle, so a test that reads them only
+/// once it is done finds none: they are taken here after every turn, before that turn's next.
+#[track_caller]
+fn presses_until_pressed(
+    session: &mut Session,
+    client: &mut TestClient,
+    window: u64,
+    keycode: u32,
+    times: usize,
+    mut recorded: Vec<tilo_compositor::presses::PersonPress>,
+) -> Vec<tilo_compositor::presses::PersonPress> {
+    pump(session, &mut [client], |session, clients| {
+        recorded.extend(session.compositor().person_presses().take());
+        let seen = &clients[0].seen;
+        seen.pressed_count(keycode) == times
+            && seen
+                .keys
+                .iter()
+                .filter(|key| **key == (keycode, false))
+                .count()
+                == times
+    });
+    recorded.extend(session.compositor().person_presses().take());
+    recorded.retain(|press| press.window == window);
+    recorded
+}
+
+/// A finger tapping (`x`, `y` ), as [`finger`] gives one, and the presses the compositor
+/// recorded as the person's after each of its turns, before the next hands them to the daemon.
+fn finger_taking_presses(
+    session: &mut Session,
+    (x, y): (f64, f64),
+) -> Vec<tilo_compositor::presses::PersonPress> {
+    let mut recorded = Vec::new();
+    for event in [
+        InputEvent::TouchDown { slot: 0, x, y },
+        InputEvent::TouchFrame,
+        InputEvent::TouchUp { slot: 0 },
+        InputEvent::TouchFrame,
+    ] {
+        session.compositor().input(event).expect("a touch");
+        session.step(Duration::from_millis(1)).expect("step");
+        recorded.extend(session.compositor().person_presses().take());
+    }
+    recorded
+}
+
+/// A tap on the keyboard's Backspace is the person's press in the window it types into: the
+/// compositor records exactly one there, which a call that window's app makes with its serial
+/// runs as the person by. The same key pressed by a caller through the session's API reaches the
+/// window as well, but no one pressed it there: it records none.
+#[test]
+fn a_tap_on_the_keyboard_is_the_persons_press_in_the_window_and_a_callers_is_not() {
+    use zwp_text_input_v3::{ContentHint, ContentPurpose};
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (_home, mut session, mut client) = typing_for(ContentHint::empty(), ContentPurpose::Normal);
+    let window = session
+        .compositor()
+        .focused_window()
+        .expect("the app's window has the keyboard")
+        .id;
+    let (_, (x, y, w, h)) = controls(&session)
+        .into_iter()
+        .find(|(name, _)| name == "Backspace")
+        .unwrap_or_else(|| panic!("the keyboard shows Backspace: {:?}", controls(&session)));
+    drop(session.compositor().person_presses().take());
+
+    let tapped = finger_taking_presses(&mut session, (x + w / 2.0, y + h / 2.0));
+    let tapped = presses_until_pressed(&mut session, &mut client, window, BACKSPACE, 1, tapped);
+    assert_eq!(
+        tapped.len(),
+        1,
+        "the tap on Backspace is one press of the person's in the window it types into: \
+         {tapped:?}, keys {:?}",
+        client.seen.keys
+    );
+
+    session
+        .press_action(
+            "Backspace",
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
+        .unwrap_or_else(|error| panic!("the keyboard's Backspace is pressed: {error}"));
+    let pressed =
+        presses_until_pressed(&mut session, &mut client, window, BACKSPACE, 2, Vec::new());
+    assert!(
+        pressed.is_empty(),
+        "a caller's press of Backspace was recorded as the person's in the window: {pressed:?}"
+    );
+}
+
 /// Return sends the word as typed, uncorrected, then the key itself; a mark ends a word and goes
 /// in with it.
 #[test]

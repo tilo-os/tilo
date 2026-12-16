@@ -2392,6 +2392,18 @@ impl Compositor {
         self.after_input()
     }
 
+    /// A key the session presses for a caller (`keycode`, down or up): the chord that pastes a
+    /// copy the person or an agent picked, or the arrow an app hands back to the shell. What has
+    /// the keyboard hears it as this device's key, but it is no press of the person's, so a call
+    /// the app in front makes naming its serial does not run as them.
+    ///
+    /// # Errors
+    /// A client could not be told.
+    pub fn press_for_caller(&mut self, keycode: u32, pressed: bool) -> Result<(), Error> {
+        self.data.state.handle_session_key(keycode, pressed);
+        self.after_input()
+    }
+
     /// What follows any input: the drags it asked for start, the text fields follow the
     /// keyboard's focus, blanked panels wake and the clients hear what changed.
     fn after_input(&mut self) -> Result<(), Error> {
@@ -2914,21 +2926,36 @@ impl Compositor {
             let at = tilo_clock::now();
             for modifier in &stroke.modifiers {
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-                self.data
-                    .state
-                    .key(modifier.key, true, serial, time, at, false);
+                self.data.state.key(
+                    modifier.key,
+                    true,
+                    serial,
+                    time,
+                    at,
+                    state::Origin::Elsewhere,
+                );
             }
             for pressed in [true, false] {
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-                self.data
-                    .state
-                    .key(stroke.key, pressed, serial, time, at, false);
+                self.data.state.key(
+                    stroke.key,
+                    pressed,
+                    serial,
+                    time,
+                    at,
+                    state::Origin::Elsewhere,
+                );
             }
             for modifier in stroke.modifiers.iter().rev() {
                 let serial = smithay::utils::SERIAL_COUNTER.next_serial();
-                self.data
-                    .state
-                    .key(modifier.key, false, serial, time, at, false);
+                self.data.state.key(
+                    modifier.key,
+                    false,
+                    serial,
+                    time,
+                    at,
+                    state::Origin::Elsewhere,
+                );
             }
         }
         self.data.state.seat_end(seat, person);

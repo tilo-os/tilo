@@ -3029,7 +3029,17 @@ fn a_copy_is_kept_across_a_restart_and_pasted_into_the_app_in_front() {
     // A copy is kept whole: its second line pastes into the app in front.
     let text = b"meeting notes\nsecond line";
     let copy = std::str::from_utf8(text).expect("the text");
-    let mut session = session();
+    // With no workspace to keep it, the history stays in the device's state directory, which
+    // outlasts the session.
+    let state = tempfile::tempdir().expect("a state directory");
+    let on_device = || {
+        crate::common::headless(Options {
+            collab: false,
+            state: Some(state.path().to_path_buf()),
+            ..Options::default()
+        })
+    };
+    let mut session = on_device();
     session
         .compositor()
         .set_selection(
@@ -3043,9 +3053,9 @@ fn a_copy_is_kept_across_a_restart_and_pasted_into_the_app_in_front() {
     let key = copy_key(&session, copy);
     drop(session);
 
-    // A new session — the person's next login — still has the copy: the history is in this device's
-    // settings, not in the session's memory.
-    let mut session = crate::session::session();
+    // A new session — the person's next login — still has the copy: the history is on this
+    // device, not in the session's memory.
+    let mut session = on_device();
     assert_eq!(copy_key(&session, copy), key);
     let mut client = mapped(&mut session, "org.example.Terminal");
     pump(&mut session, &mut [&mut client], |_, clients| {
@@ -3081,6 +3091,219 @@ fn a_copy_is_kept_across_a_restart_and_pasted_into_the_app_in_front() {
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut reader, &mut bytes).expect("read the copy");
     assert_eq!(bytes, text);
+}
+
+/// `org.example.Notes` in front with the keyboard, and its window's id: nothing the person pressed
+/// before is counted against what follows.
+fn notes_in_front(session: &mut Session) -> (TestClient, u64) {
+    let mut client = mapped(session, "org.example.Notes");
+    pump(session, &mut [&mut client], |_, clients| {
+        clients[0].seen.keyboard_focused
+    });
+    let window = session
+        .compositor()
+        .focused_window()
+        .expect("the app's window has the keyboard")
+        .id;
+    let _ = session.compositor().person_presses().take();
+    (client, window)
+}
+
+/// Ask `resource`'s `action` as the agent `helper`, and pump until the app in front hears
+/// `keycode` go down and up again. What the compositor recorded as the person's presses in
+/// `window` meanwhile, read after every pass: the next pass hands them to the daemon, and a call
+/// the app makes naming one of their serials runs as the person.
+fn presses_while_an_agent_asks(
+    session: &mut Session,
+    client: &mut TestClient,
+    window: u64,
+    (resource, action, arguments): (&str, &str, serde_json::Value),
+    keycode: u32,
+) -> Vec<tilo_compositor::presses::PersonPress> {
+    session
+        .invoke_with_actor(
+            &crate::common::agent("helper"),
+            resource,
+            action,
+            &arguments,
+        )
+        .unwrap_or_else(|error| panic!("the agent may {action} on the person's device: {error:?}"));
+    presses_until_heard(session, client, window, action, keycode)
+}
+
+/// Pump until the app in front hears `keycode` go down and up again, after `action` asked for
+/// it. What the compositor recorded as the person's presses in `window` meanwhile: read now, as
+/// an ask the session settled at once may have pressed its key already, and after every pass,
+/// before the next pass's settle hands them to the daemon.
+fn presses_until_heard(
+    session: &mut Session,
+    client: &mut TestClient,
+    window: u64,
+    action: &str,
+    keycode: u32,
+) -> Vec<tilo_compositor::presses::PersonPress> {
+    let mut recorded = session.compositor().person_presses().take();
+    pump(session, &mut [&mut *client], |session, clients| {
+        recorded.extend(session.compositor().person_presses().take());
+        clients[0].seen.keys.contains(&(keycode, false))
+    });
+    assert!(
+        client.seen.keys.contains(&(keycode, true)),
+        "the {action} reaches the app: {:?}",
+        client.seen.keys
+    );
+    recorded.retain(|press| press.window == window);
+    recorded
+}
+
+/// An agent pasting a copy from the history into the app in front is the agent's act, not the
+/// person's: the chord the session types for it reaches the app, but the compositor records no
+/// press of the person's in that window. A press recorded there is handed to the device's daemon,
+/// and the app's next call naming its serial runs as the person.
+#[test]
+fn a_paste_an_agent_asks_for_is_no_press_of_the_persons() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let text = "the autumn release";
+    let mut session = session();
+    session
+        .compositor()
+        .set_selection(
+            Selection::Clipboard,
+            vec![(TEXT_MIME.to_owned(), text.as_bytes().to_vec())],
+        )
+        .expect("the app copies");
+    pump(&mut session, &mut [], |session, _| {
+        copy_in_history(session, text)
+    });
+    let key = copy_key(&session, text);
+    let (mut client, window) = notes_in_front(&mut session);
+    let pressed = presses_while_an_agent_asks(
+        &mut session,
+        &mut client,
+        window,
+        (
+            CLIPBOARD_RESOURCE,
+            "paste",
+            serde_json::json!({ "copy": key }),
+        ),
+        47,
+    );
+    assert!(
+        pressed.is_empty(),
+        "the agent's paste was recorded as the person's press in the app's window: {pressed:?}"
+    );
+}
+
+/// Keys the session types for a caller while a search is on its way wait for it as the person's
+/// own keys do. When the search goes before taking them, they reach the window in
+/// front as what they were: a caller's, never the person's press there or on the shell.
+#[test]
+fn keys_a_caller_typed_while_search_was_coming_are_no_presses_of_the_persons() {
+    const KEY_A: u32 = 30;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session();
+    let (mut client, _) = notes_in_front(&mut session);
+
+    // Search is asked for, as the `search` verb an agent invokes and an app's `search_app` ask
+    // for it, and is on its way: a key the session types for a caller now waits for its field.
+    session.handle().toggle_search();
+    for pressed in [true, false] {
+        session
+            .compositor()
+            .press_for_caller(KEY_A, pressed)
+            .expect("the key is typed");
+    }
+    client.exchange();
+    assert!(
+        !client.seen.keys.contains(&(KEY_A, true)),
+        "the key waits for the search"
+    );
+    // The search goes before it took the keys: they go where keys go.
+    session.handle().close_search();
+    let mut recorded = Vec::new();
+    pump(&mut session, &mut [&mut client], |session, clients| {
+        recorded.extend(session.compositor().person_presses().take());
+        clients[0].seen.keys.contains(&(KEY_A, false))
+    });
+    assert!(
+        recorded.is_empty(),
+        "keys a caller typed were replayed as the person's presses: {recorded:?}"
+    );
+}
+
+/// A key an agent presses through the on-screen keyboard's resource reaches the app as the
+/// keyboard's keys do, but no one pressed it: it is no press of the person's in the app's window.
+#[test]
+fn a_key_an_agent_presses_through_the_keyboard_is_no_press_of_the_persons() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session();
+    let (mut client, window) = notes_in_front(&mut session);
+    let pressed = presses_while_an_agent_asks(
+        &mut session,
+        &mut client,
+        window,
+        (
+            "keyboard",
+            "press-key",
+            serde_json::json!({ "name": "return" }),
+        ),
+        28,
+    );
+    assert!(
+        pressed.is_empty(),
+        "the agent's key was recorded as the person's press in the app's window: {pressed:?}"
+    );
+}
+
+/// A part of the shell, or a row of search, that asks the on-screen keyboard's resource for a key
+/// while it handles the person's press on it asked for that key, but the person pressed the part,
+/// not a key: the key reaches the app in front, and is no press of the person's in its window.
+/// Only the keyboard's own view, asking under the person's tap on its keys, presses theirs.
+#[test]
+fn a_key_asked_under_a_press_on_another_part_is_no_press_of_the_persons() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session();
+    let (mut client, window) = notes_in_front(&mut session);
+    let enter = serde_json::Map::from_iter([("name".to_owned(), "return".into())]);
+    tilo_session_core::surface::handling_press(Some(1), || {
+        session.invoke("keyboard", "press-key", &enter)
+    })
+    .unwrap_or_else(|error| panic!("the shell may press a key: {error:?}"));
+    let pressed = presses_until_heard(&mut session, &mut client, window, "press-key", 28);
+    assert!(
+        pressed.is_empty(),
+        "a key asked under a press on another part was recorded as the person's press in the \
+         app's window: {pressed:?}"
+    );
+}
+
+/// The editing chord an agent asks of the window in front through the window menu's verb reaches
+/// the app, but no one pressed it: it is no press of the person's in the app's window.
+#[test]
+fn an_edit_an_agent_asks_of_the_window_is_no_press_of_the_persons() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session();
+    let (mut client, window) = notes_in_front(&mut session);
+    let tab = session
+        .desktop()
+        .with_policy(|policy| policy.focused_tab())
+        .expect("the app's window is the tab in front");
+    let pressed = presses_while_an_agent_asks(
+        &mut session,
+        &mut client,
+        window,
+        (
+            CHROME_RESOURCE,
+            "edit-selection",
+            serde_json::json!({ "tab": tab.to_string(), "command": "paste" }),
+        ),
+        47,
+    );
+    assert!(
+        pressed.is_empty(),
+        "the agent's edit chord was recorded as the person's press in the app's window: \
+         {pressed:?}"
+    );
 }
 
 #[test]

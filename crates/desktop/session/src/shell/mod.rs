@@ -2169,7 +2169,8 @@ pub(crate) fn hand_focus_to_shell(
         return;
     }
     // The shell answers the keys while the desktop's focus is its own; the press that left the
-    // window reaches it here, through the same key route a keyboard's press takes.
+    // window reaches it here, through the same key route a keyboard's press takes. The window's
+    // app asked for it, so it is no press of the person's.
     shared.shell_seat.set(true);
     // What a key sends, evdev codes: the arrow the press stood for.
     let keycode = match direction {
@@ -2179,7 +2180,7 @@ pub(crate) fn hand_focus_to_shell(
         part::FocusStep::Right => 106,
     };
     for pressed in [true, false] {
-        drop(compositor.input(tilo_compositor::InputEvent::Key { keycode, pressed }));
+        drop(compositor.press_for_caller(keycode, pressed));
     }
 }
 

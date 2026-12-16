@@ -33,7 +33,7 @@ use smithay::wayland::virtual_keyboard::{VirtualKeyboardHandler, VirtualKeyboard
 
 use crate::input::{InputEvent, Switch};
 use crate::render::OutputRenderElement;
-use crate::state::{ClientState, State};
+use crate::state::{ClientState, Origin, State};
 use tilo_session_surface::surface::{SurfaceIme, SurfaceTextInput};
 
 fn trusted(client: &Client) -> bool {
@@ -391,7 +391,7 @@ impl State {
         self.route_input(
             InputEvent::Key { keycode, pressed },
             tilo_clock::now(),
-            true,
+            Origin::Person,
         );
         self.text_input.reinjected = false;
     }

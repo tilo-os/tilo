@@ -486,6 +486,27 @@ fn seat(display: &DisplayHandle) -> (SeatState<State>, Seat<State>) {
     (seat_state, seat)
 }
 
+/// Where an input event comes from: what it proves and what it may reach.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// The person's own hands on this device: its keyboard, pointer, screen, on-screen keyboard
+    /// or input method. A press is theirs.
+    Person,
+    /// A key the session types for a caller, such as a paste: this device's key, which uses its
+    /// clipboard as the person's keys do, but nobody pressed it.
+    Session,
+    /// Another device or seat: remote input, a shared desktop's driver, an agent's or a viewer's
+    /// seat. Neither the person's press nor this device's own key.
+    Elsewhere,
+}
+
+impl Origin {
+    /// Whether a press from here is the person's.
+    pub(crate) fn person(self) -> bool {
+        self == Self::Person
+    }
+}
+
 impl State {
     /// Offer `wl_shm` buffers in `formats`, the ones the backend's renderer draws: a client takes
     /// the deepest format offered (a GL client's EGL offers a 10-bit config first), and one offered
@@ -1103,7 +1124,7 @@ impl State {
             }
             return;
         }
-        self.route_desktop_input(event, at, true, false);
+        self.route_desktop_input(event, at, Origin::Person, false);
     }
 
     /// Route one event from another device, if the person allows it now.
@@ -1113,7 +1134,20 @@ impl State {
             tracing::debug!(refusal, "remote input refused");
             return;
         }
-        self.route_input(event, now, false);
+        self.route_input(event, now, Origin::Elsewhere);
+    }
+
+    /// A key the session types for a caller (`keycode`, down or up), such as a paste the person or
+    /// an agent asked for. It reaches what has the keyboard as this device's keys do, and remote
+    /// input yields to it as to them, but nobody pressed it: it proves no press of the person's,
+    /// and the assists that pace the person's own hands leave it alone.
+    pub(crate) fn handle_session_key(&mut self, keycode: u32, pressed: bool) {
+        self.remote_input.note_local(Instant::now());
+        self.route_input(
+            InputEvent::Key { keycode, pressed },
+            tilo_clock::now(),
+            Origin::Session,
+        );
     }
 
     /// Wait for the shell's frames drawing on other threads to be in their pixels. The pointer goes
@@ -1129,16 +1163,16 @@ impl State {
     }
 
     /// Route `event` by what the surfaces show.
-    pub(crate) fn route_input(&mut self, event: InputEvent, at: Instant, person: bool) {
+    pub(crate) fn route_input(&mut self, event: InputEvent, at: Instant, origin: Origin) {
         self.cancel_shared_input();
-        self.route_desktop_input(event, at, person, false);
+        self.route_desktop_input(event, at, origin, false);
     }
 
     fn route_desktop_input(
         &mut self,
         event: InputEvent,
         at: Instant,
-        person: bool,
+        origin: Origin,
         shared: bool,
     ) -> bool {
         match event {
@@ -1211,24 +1245,19 @@ impl State {
                 self.pointer_motion(to, serial, time);
             }
             InputEvent::PointerButton { button, pressed } => {
-                self.pointer_button(button, pressed, serial, time, person);
+                self.pointer_button(button, pressed, serial, time, origin.person());
             }
             InputEvent::PointerAxis(scroll) => self.pointer_axis(scroll, time),
             InputEvent::Key { keycode, pressed } => {
                 // The person's own keyboard, kept so a seat's next event puts their held keys aside
                 // and gives them back.
                 self.seats.hold_person_key(keycode, pressed);
-                if shared || !self.await_window_with_key(keycode, pressed, at, person) {
-                    // What the person's key press makes the compositor's own surfaces do (a
-                    // shortcut, the palette's Enter) is that press's.
-                    let press = (pressed && person).then(|| u32::from(serial));
-                    return tilo_session_surface::surface::handling_press(press, || {
-                        self.key(keycode, pressed, serial, time, at, person)
-                    });
+                if shared || !self.await_window_with_key(keycode, pressed, at, origin) {
+                    return self.key(keycode, pressed, serial, time, at, origin);
                 }
             }
             InputEvent::TouchDown { slot, x, y } => {
-                self.touch_down(slot, Point::from((x, y)), serial, time, person);
+                self.touch_down(slot, Point::from((x, y)), serial, time, origin.person());
             }
             InputEvent::TouchMotion { slot, x, y } => {
                 self.touch_motion(slot, Point::from((x, y)), time);
@@ -1250,10 +1279,11 @@ impl State {
     /// the topmost one that wants the keyboard, else to the focused client;
     /// a release to where its press went ([`crate::keys`]). `at` is when the
     /// device says the key changed.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "one routing pass: the filter's answer, then the surface or the client it names"
-    )]
+    ///
+    /// What the key makes the compositor's own surfaces do (a shortcut, the palette's Enter) is
+    /// the person's press only when `origin` says the key is theirs: a key replayed for a window
+    /// that was on its way, or one another seat sent, is handled under its own origin and never
+    /// under a press that happens to be current.
     pub(crate) fn key(
         &mut self,
         keycode: u32,
@@ -1261,7 +1291,26 @@ impl State {
         serial: Serial,
         time: u32,
         at: Instant,
-        person: bool,
+        origin: Origin,
+    ) -> bool {
+        let press = (pressed && origin.person()).then(|| u32::from(serial));
+        tilo_session_surface::surface::handling_press(press, || {
+            self.route_key(keycode, pressed, serial, time, at, origin)
+        })
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one routing pass: the filter's answer, then the surface or the client it names"
+    )]
+    fn route_key(
+        &mut self,
+        keycode: u32,
+        pressed: bool,
+        serial: Serial,
+        time: u32,
+        at: Instant,
+        origin: Origin,
     ) -> bool {
         self.sync_keyboard_owner();
         self.keyboard_grab_follows_lock();
@@ -1277,7 +1326,7 @@ impl State {
         let code = keycode.saturating_add(8);
         let moves_caret = Cell::new(false);
         // Read focus before the keyboard takes its input lock.
-        let local_clipboard = !person
+        let local_clipboard = origin == Origin::Elsewhere
             && pressed
             && self
                 .focused_window()
@@ -1319,7 +1368,8 @@ impl State {
                     text,
                     modifiers,
                 };
-                if !person && state.remote_input.withhold(&key, local_clipboard) {
+                if origin == Origin::Elsewhere && state.remote_input.withhold(&key, local_clipboard)
+                {
                     return FilterResult::Intercept(None);
                 }
                 // Typing and the plain navigation keys move a field's caret; a chord and a
@@ -1373,7 +1423,7 @@ impl State {
                 return false;
             };
             if pressed {
-                self.note_shell_press(serial.into(), person);
+                self.note_shell_press(serial.into(), origin.person());
             }
             if let Some(surface) = self.surfaces.get_mut(index) {
                 surface.key(&key);
@@ -1388,7 +1438,7 @@ impl State {
             if let Some(focus) = &focus {
                 self.note_input_serial(focus, serial.into());
                 if pressed {
-                    self.note_person_press(focus, serial.into(), person, None);
+                    self.note_person_press(focus, serial.into(), origin.person(), None);
                 }
             }
             if pressed && let Some(focus) = focus {

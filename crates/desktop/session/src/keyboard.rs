@@ -199,6 +199,8 @@ pub enum Ask {
         tab: u64,
         field: u64,
         command: EditCommand,
+        /// The person's press the command was chosen with ([`press_asked_under`]).
+        press: Option<u32>,
     },
     /// Show the keyboard, or put it away, until the field it was asked over is left.
     SetVisible(bool),
@@ -214,6 +216,8 @@ pub enum Ask {
         ctrl: bool,
         alt: bool,
         times: u32,
+        /// The person's tap on the keyboard's own keys that asked for it ([`Keyboard::key_press`]).
+        press: Option<u32>,
     },
     /// Type what the clipboard holds into the field the person types into, as it is.
     Paste,
@@ -242,9 +246,42 @@ pub struct Keyboard {
     asked: Rc<Cell<Option<Asked>>>,
     /// The app the session runs as the keyboard: the one app whose asks to type are carried out.
     typist: Rc<RefCell<Option<String>>>,
+    /// The keyboard's own view is asking now ([`Self::asked_by_its_view`]): only its asks to
+    /// press a key carry the person's tap on its keys.
+    viewing: Rc<Cell<bool>>,
+}
+
+/// The person's press an ask answers: the one the session handles while it is asked
+/// ([`tilo_session_core::surface::handling_press`]). An agent's step or an app's call asks under
+/// none.
+fn press_asked_under() -> Option<u32> {
+    tilo_session_core::surface::handled_press()
 }
 
 impl Keyboard {
+    /// Run `ask`, what the keyboard's own view asked the session's API: a key it asks to press
+    /// under the person's tap on its keys is theirs. Any other caller asking to press a key under
+    /// a press of theirs (a part of the shell, a row of search) asked for the key, but the person
+    /// pressed something else: that key is no press of theirs in the window it reaches.
+    pub(crate) fn asked_by_its_view<T>(&self, ask: impl FnOnce() -> T) -> T {
+        let was = self.viewing.replace(true);
+        let answer = ask();
+        self.viewing.set(was);
+        answer
+    }
+
+    /// The person's press a key asked of the keyboard now answers: their tap on the keyboard's
+    /// own keys, and nothing else.
+    fn key_press(&self) -> Option<u32> {
+        if self.viewing.get() {
+            press_asked_under()
+        } else {
+            None
+        }
+    }
+
+    /// The window menu's editing `command` for the window `tab`: its chord is the person's press
+    /// when they chose it on the menu, which asks it under their press on its row.
     pub(crate) fn edit_selection(&self, tab: u64, command: &str) -> Result<(), ApiError> {
         let command = match command {
             "undo" => EditCommand::Undo,
@@ -266,6 +303,7 @@ impl Keyboard {
             tab,
             field,
             command,
+            press: press_asked_under(),
         });
         Ok(())
     }
@@ -388,6 +426,7 @@ impl Service for KeyboardService {
                     alt: alt.unwrap_or(false),
                     times: times
                         .map_or(1, |times| u32::try_from(times.clamp(0, 1024)).unwrap_or(0)),
+                    press: self.state.key_press(),
                 });
             }
             KeyboardAction::Paste => self.state.ask(Ask::Paste),
@@ -800,18 +839,21 @@ impl crate::Session {
             return;
         }
         let published = &self.shared.published;
+        let keyboard = &self.shared.keyboard;
         self.part_views.serve(PART, |ask| {
             let arguments: serde_json::Map<String, Value> = ask
                 .arguments
                 .iter()
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect();
-            published
-                .invoke(
-                    &tilo_actions::ActionAddress::new(&ask.resource, &ask.action),
-                    &arguments,
-                    &mut tilo_session_core::surfaces::Look::none(),
-                )
+            keyboard
+                .asked_by_its_view(|| {
+                    published.invoke(
+                        &tilo_actions::ActionAddress::new(&ask.resource, &ask.action),
+                        &arguments,
+                        &mut tilo_session_core::surfaces::Look::none(),
+                    )
+                })
                 .map(drop)
                 .map_err(|error| error.to_string())
         });
@@ -830,6 +872,7 @@ impl crate::Session {
                     tab,
                     field,
                     command,
+                    press,
                 } => {
                     // A focus change between menu selection and delivery cancels the edit.
                     if !self.compositor.locked()
@@ -843,7 +886,7 @@ impl crate::Session {
                         && !(keyboard.edit_field.get().1
                             && matches!(command, EditCommand::Copy | EditCommand::Cut))
                     {
-                        self.press_key(command.chord(), true, false);
+                        self.press_key(command.chord(), true, false, press);
                     }
                 }
                 Ask::SetVisible(visible) => keyboard.say(visible, wanted_typing),
@@ -862,9 +905,10 @@ impl crate::Session {
                     ctrl,
                     alt,
                     times,
+                    press,
                 } => {
                     for _ in 0..times {
-                        self.press_key(&name, ctrl, alt);
+                        self.press_key(&name, ctrl, alt, press);
                     }
                 }
                 // What the clipboard holds goes in as typed text: literal, so a keyboard never
@@ -948,8 +992,9 @@ impl crate::Session {
 
     /// Press the key `name` in the field the person types into, with Ctrl and Alt held when
     /// asked: the key reaches the field as the person's own keyboard's would, so Return submits a
-    /// single line and Backspace deletes there.
-    fn press_key(&mut self, name: &str, ctrl: bool, alt: bool) {
+    /// single line and Backspace deletes there. It is the person's press only when it answers
+    /// `press`, theirs on the keyboard's keys; an agent's or an app's ask presses no key of theirs.
+    fn press_key(&mut self, name: &str, ctrl: bool, alt: bool, press: Option<u32>) {
         let Some((keysym, shift)) = key_of(name) else {
             tracing::debug!(
                 key = name,
@@ -976,19 +1021,25 @@ impl crate::Session {
         .collect();
         held.sort_unstable();
         held.dedup();
+        let person = press.is_some();
         for modifier in &held {
-            self.send_key(*modifier, true);
+            self.send_key(*modifier, true, person);
         }
-        self.send_key(keycode, true);
-        self.send_key(keycode, false);
+        self.send_key(keycode, true, person);
+        self.send_key(keycode, false, person);
         for modifier in held.iter().rev() {
-            self.send_key(*modifier, false);
+            self.send_key(*modifier, false, person);
         }
     }
 
-    fn send_key(&mut self, keycode: u32, pressed: bool) {
+    fn send_key(&mut self, keycode: u32, pressed: bool, person: bool) {
+        let sent = if person {
+            self.compositor.press_on_screen_key(keycode, pressed)
+        } else {
+            self.compositor.press_for_caller(keycode, pressed)
+        };
         // The compositor refuses a key only while no field takes typing: the key had nowhere to go.
-        if let Err(error) = self.compositor.press_on_screen_key(keycode, pressed) {
+        if let Err(error) = sent {
             tracing::warn!(%error, "a key the keyboard pressed reached no field");
         }
     }
@@ -1114,12 +1165,14 @@ mod tests {
                 Ask::EditSelection {
                     tab: 7,
                     field: 42,
-                    command: EditCommand::Paste
+                    command: EditCommand::Paste,
+                    press: None,
                 },
                 Ask::EditSelection {
                     tab: 7,
                     field: 43,
-                    command: EditCommand::Copy
+                    command: EditCommand::Copy,
+                    press: None,
                 },
             ]
         );
@@ -1173,9 +1226,65 @@ mod tests {
                         ctrl: true,
                         alt: false,
                         times: 1,
+                        press: None,
                     },
                 ],
                 "all of them wait for the loop that has the compositor"
+            );
+        }
+
+        phase a_key_is_the_persons_only_when_asked_under_their_press;
+        // The keyboard's view asks under the person's tap on its keys, and the window menu under
+        // their press on it: those keys are theirs. A key anything else asks for under a press of
+        // theirs is pressed for a caller, as an agent's step or an app's call, which ask under
+        // none.
+        {
+            let keyboard = Keyboard::default();
+            let mut service = KeyboardService::new(keyboard.clone());
+            let enter = arguments(serde_json::json!({ "name": "return" }));
+            keyboard
+                .asked_by_its_view(|| {
+                    tilo_session_core::surface::handling_press(Some(9), || {
+                        service.invoke(KEYBOARD, "press-key", &enter)
+                    })
+                })
+                .expect("the person's tap on the keyboard presses a key");
+            tilo_session_core::surface::handling_press(Some(8), || {
+                service.invoke(KEYBOARD, "press-key", &enter)
+            })
+            .expect("a part of the shell presses a key under the person's press on it");
+            service
+                .invoke(KEYBOARD, "press-key", &enter)
+                .expect("an agent presses a key");
+            tilo_session_core::surface::handling_press(Some(10), || {
+                keyboard.edit_selection(7, "paste")
+            })
+            .expect("the person pastes from the window menu");
+            keyboard
+                .edit_selection(7, "paste")
+                .expect("an agent pastes through the window menu's verb");
+            let key = |press| Ask::PressKey {
+                name: "return".into(),
+                ctrl: false,
+                alt: false,
+                times: 1,
+                press,
+            };
+            let paste = |press| Ask::EditSelection {
+                tab: 7,
+                field: 0,
+                command: EditCommand::Paste,
+                press,
+            };
+            assert_eq!(
+                keyboard.take_asks(),
+                [
+                    key(Some(9)),
+                    key(None),
+                    key(None),
+                    paste(Some(10)),
+                    paste(None)
+                ]
             );
         }
 
@@ -1271,6 +1380,7 @@ mod tests {
                         ctrl: false,
                         alt: false,
                         times: 1,
+                        press: None,
                     },
                 ],
             );

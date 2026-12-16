@@ -10,7 +10,7 @@ use smithay::input::pointer::{ButtonEvent, MotionEvent};
 use smithay::utils::{SERIAL_COUNTER, Serial};
 use tilo_session_surface::super_tap;
 
-use super::State;
+use super::{Origin, State};
 use crate::input::InputEvent;
 
 #[derive(Default)]
@@ -55,7 +55,7 @@ impl State {
                 {
                     return false;
                 }
-                if !self.route_desktop_input(event, now, false, true) {
+                if !self.route_desktop_input(event, now, Origin::Elsewhere, true) {
                     // A clipboard chord may be refused after XKB saw
                     // the press. Its release won't be admitted either.
                     if self.remote_input.forget_withheld(keycode) {
@@ -88,7 +88,7 @@ impl State {
                 if pressed == self.shared.buttons.contains(&button) {
                     return false;
                 }
-                if !self.route_desktop_input(event, now, false, true) {
+                if !self.route_desktop_input(event, now, Origin::Elsewhere, true) {
                     if !pressed {
                         self.cancel_shared_input();
                     }
@@ -107,7 +107,7 @@ impl State {
             InputEvent::PointerMotion { .. }
             | InputEvent::PointerMotionRelative { .. }
             | InputEvent::PointerAxis(_) => {
-                return self.route_desktop_input(event, now, false, true);
+                return self.route_desktop_input(event, now, Origin::Elsewhere, true);
             }
             _ => return false,
         }

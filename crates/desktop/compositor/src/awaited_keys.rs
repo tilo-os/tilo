@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use smithay::utils::SERIAL_COUNTER;
 
 use crate::policy::KeyboardWait;
-use crate::state::State;
+use crate::state::{Origin, State};
 
 /// The longest a key waits for a window: longer than an app takes to show, short enough that a
 /// person whose window never comes gets their keys back.
@@ -33,7 +33,7 @@ pub(crate) const LONGEST_WAIT: Duration = Duration::from_secs(2);
 /// cannot become a press of the person's when the window arrives.
 #[derive(Debug, Default)]
 pub(crate) struct AwaitedKeys {
-    queue: VecDeque<(u32, bool, Instant, bool)>,
+    queue: VecDeque<(u32, bool, Instant, Origin)>,
     /// When the oldest key in the queue started waiting.
     since: Option<Instant>,
     /// The window the keys waited for past [`LONGEST_WAIT`]: keys no longer wait for it.
@@ -81,7 +81,7 @@ impl State {
         keycode: u32,
         pressed: bool,
         at: Instant,
-        person: bool,
+        origin: Origin,
     ) -> bool {
         self.route_awaited_keys();
         let waits = if self.awaited_keys.queue.is_empty() {
@@ -95,7 +95,7 @@ impl State {
             }
             self.awaited_keys
                 .queue
-                .push_back((keycode, pressed, at, person));
+                .push_back((keycode, pressed, at, origin));
         }
         waits
     }
@@ -131,7 +131,7 @@ impl State {
             keys = keys.len(),
             "keys typed for a window on its way reach it"
         );
-        for (keycode, pressed, at, person) in keys {
+        for (keycode, pressed, at, origin) in keys {
             let time = self.now_ms();
             self.key(
                 keycode,
@@ -139,7 +139,7 @@ impl State {
                 SERIAL_COUNTER.next_serial(),
                 time,
                 at,
-                person,
+                origin,
             );
         }
     }

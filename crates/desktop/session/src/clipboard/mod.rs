@@ -34,7 +34,7 @@ use tilo_actions::{ActionOutput, ApiError, ResourceSpec};
 use tilo_compositor::clipboard_history::{
     Copy, History, Pull, Pulled, TEXT_MIME, is_secret, kept_mime,
 };
-use tilo_compositor::{Compositor, InputEvent, Selection};
+use tilo_compositor::{Compositor, Selection};
 
 use crate::hosted::ClipboardCopy;
 use tilo_service::{Service, Started, decode, offer, reading};
@@ -713,7 +713,7 @@ impl Clipboard {
             PasteShortcut::CtrlShiftV => (true, true),
         };
         let press = |compositor: &mut Compositor, keycode: u32, pressed: bool| {
-            if let Err(error) = compositor.input(InputEvent::Key { keycode, pressed }) {
+            if let Err(error) = compositor.press_for_caller(keycode, pressed) {
                 tracing::warn!(%error, keycode, pressed, "the paste chord was not sent");
             }
         };
