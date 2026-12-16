@@ -81,8 +81,17 @@ view shell_view(a: Layout) screen "Desktop shell" {
         // same actions (`shell.md` §6). A style that draws no bar
         // is reached by Settings, which shows the same panel. A phone's shell is narrower than
         // the settings are wide, so there they take the screen rather than a panel over it.
-        if shell.editing != "" and space.compact {
-            ui.Backdrop()
+        if shell.editing != "" {
+            // The active style may take drops anywhere on its canvas. While editing,
+            // mount only the chrome over the wallpaper so the edge targets own drops.
+            if space.compact {
+                ui.Backdrop()
+            } else {
+                shell_around(a, false) {
+                    stack(fill) {
+                    }
+                }
+            }
         } else if shell.settings_open and space.compact {
             style_sheet()
         } else {
@@ -98,7 +107,7 @@ view shell_view(a: Layout) screen "Desktop shell" {
         // What the person keeps on the shell sits over the style and under every surface, its
         // own cards below a settings panel or a sheet: a display too narrow for a strip and a
         // panel side by side has room for neither widget.
-        if not space.compact {
+        if not space.compact and shell.editing == "" {
             widget_layer(a)
         }
         // The control hints stand over all of it: a hint teaches a control beside where it is,
