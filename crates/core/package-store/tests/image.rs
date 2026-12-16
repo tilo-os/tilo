@@ -851,6 +851,28 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_login_can_prepare_a_lower_without_writing_to_the_device_store;
+    {
+        let ci = SigningIdentity::generate();
+        let (_source, runtime) = sealed_runtime(&ci);
+        let (system, _host) = sparse_system_runtime(&runtime, &bytes(2, 60_000));
+        let device = scratch();
+        let store = Store::new(PackageStore::at(device.path()))
+            .with_system(package_store::Layout::new(system.path()));
+        let login = scratch();
+        let cache = PackageStore::at(login.path());
+        let lower = || package_store::local_materialized_tree_in(&store, &runtime.meta.id, &cache);
+        let tree = lower().unwrap();
+        assert!(tree.starts_with(login.path()));
+        assert_eq!(lower().unwrap(), tree);
+        assert!(std::fs::read_dir(device.path()).unwrap().next().is_none());
+
+        let file = tree.join("usr/lib64/libc.so.6");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(file, b"changed").unwrap();
+        assert!(lower().is_err(), "a cache hit still checks the signed tree");
+    }
+
     phase a_host_file_that_is_not_the_signed_bytes_is_refused;
     {
         let ci = SigningIdentity::generate();

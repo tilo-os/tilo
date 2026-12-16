@@ -670,6 +670,22 @@ pub fn materialized_tree(store: &Store, id: &PackageId) -> Result<PathBuf, Mater
 ///
 /// Every call checks current publisher trust before consulting the user's copy.
 pub fn local_materialized_tree(store: &Store, id: &PackageId) -> Result<PathBuf, MaterializeError> {
+    local_materialized_tree_in(store, id, store.user())
+}
+
+/// Prepare a verified overlay lower in a writable cache when the session can
+/// only read the device store. The cache supplies no publishers or manifests
+/// for admission. Even on a cache hit, resolve the image through the device
+/// store and check the cached bytes against its admitted manifest.
+///
+/// # Errors
+///
+/// As [`local_materialized_tree`], including failure to write the cache.
+pub fn local_materialized_tree_in(
+    store: &Store,
+    id: &PackageId,
+    cache: &PackageStore,
+) -> Result<PathBuf, MaterializeError> {
     let Resolved {
         meta,
         tree: source,
@@ -684,18 +700,18 @@ pub fn local_materialized_tree(store: &Store, id: &PackageId) -> Result<PathBuf,
         verify_local_tree(&meta, &source)?;
         return Ok(source);
     }
-    let local = store.user.layout().payload(*id);
-    let _lock = store.user.lock()?;
-    if read_image(store.user.layout(), *id)?.is_some() {
+    let local = cache.layout().payload(*id);
+    let _lock = cache.lock()?;
+    if read_image(cache.layout(), *id)?.is_some() {
         verify_local_tree(&meta, &local)?;
         return Ok(local);
     }
-    let layout = store.user.layout();
+    let layout = cache.layout();
     crate::content::session(&layout.content(), &layout.tmp(), |content| {
         // An image is thousands of files: one database sync for all of them,
         // before the tree is materialised and published, not one per file.
         content.deferred(|| import_image_payload(content, &meta, &source, host.as_ref()))?;
-        store.user.materialise(content, &meta)
+        cache.materialise(content, &meta)
     })?;
     verify_local_tree(&meta, &local)?;
     Ok(local)

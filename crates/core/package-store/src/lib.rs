@@ -36,7 +36,8 @@ pub use catalog::{
 #[cfg(feature = "store")]
 pub use image::{
     FleetSource, HOST_SOURCES_FILE, ImageShelf, ImageTrust, MaterializeError, Store,
-    check_tool_runtime, local_materialized_tree, materialized_tree, serves_in_place, tool_runtime,
+    check_tool_runtime, local_materialized_tree, local_materialized_tree_in, materialized_tree,
+    serves_in_place, tool_runtime,
 };
 pub use layout::Layout;
 pub use registry::{InstalledPackage, Pinning, Registry, RegistryError, TakenOver};

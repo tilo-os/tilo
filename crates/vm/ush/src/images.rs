@@ -49,13 +49,18 @@ pub const IMAGE_SHELF_ENV: &str = "TILO_USH_IMAGE_SHELF";
 pub struct StoreImages {
     store: package_store::Store,
     shelf: Option<package_store::ImageShelf>,
+    lowers: Option<package_store::PackageStore>,
 }
 
 pub const SHELF_DIR: &str = ".tilo/images";
 
 impl StoreImages {
     pub fn new(store: package_store::Store) -> Self {
-        Self { store, shelf: None }
+        Self {
+            store,
+            shelf: None,
+            lowers: None,
+        }
     }
 
     #[must_use]
@@ -87,6 +92,17 @@ impl StoreImages {
             trust = trust.with_publisher(key);
         }
         let mut images = Self::new(store.with_trust(trust));
+        // The system daemon owns the computer's store. A login can read it
+        // but must prepare overlay lowers under its own account.
+        if images.store.user().layout().root()
+            == std::path::Path::new(tilo_paths::COMPUTER_APPS_DIR)
+        {
+            let cache =
+                tilo_paths::cache_dir().ok_or("no cache directory for environment images")?;
+            images.lowers = Some(package_store::PackageStore::at(
+                cache.join("tilo/ush/lowers"),
+            ));
+        }
         let shelf = std::env::var_os(IMAGE_SHELF_ENV)
             .map(PathBuf::from)
             .filter(|shelf| shelf.is_absolute())
@@ -188,19 +204,23 @@ pub fn registry_images() -> Result<Option<tilo_oci_images::OciImages>, String> {
     Ok((!sources.is_empty()).then(|| tilo_oci_images::OciImages::new(sources, cache)))
 }
 
+impl StoreImages {
+    fn lowers(&self) -> &package_store::PackageStore {
+        self.lowers.as_ref().unwrap_or_else(|| self.store.user())
+    }
+}
+
 impl Images for StoreImages {
     fn tree(&self, id: &PackageId) -> Result<PathBuf, String> {
-        package_store::local_materialized_tree(&self.store, id).map_err(|e| e.to_string())
+        package_store::local_materialized_tree_in(&self.store, id, self.lowers())
+            .map_err(|e| e.to_string())
     }
 
     fn is_local(&self, id: &PackageId) -> bool {
         // Whether using the image needs no import: this account holds a copy, or
         // a system store serves the image's tree where it lies (which never
         // fetches).
-        self.store
-            .user()
-            .image(*id)
-            .is_ok_and(|meta| meta.is_some())
+        self.lowers().image(*id).is_ok_and(|meta| meta.is_some())
             || package_store::serves_in_place(&self.store, id).unwrap_or(false)
     }
 
