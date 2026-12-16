@@ -1161,9 +1161,14 @@ fn search_words(reader: Searching) -> Text {
     } else if reader.found.is_empty() { std.say("No places found") } else { "" }
 }
 
+/// Use the actual reading for the hour marked Now, in both the strip and its trend.
+fn forecast_temperature(here: PlaceReading, hour: Hour) -> Float {
+    if hour.at == here.current.at { here.current.temperature } else { hour.temperature }
+}
+
 /// The tile of one hour: its clock, its sky, its temperature and how likely rain is.
 // ---------------------------------------------------------------- the window
-view hour_tile(hour: Hour, imperial: Bool, now_at: Text) {
+view hour_tile(hour: Hour, imperial: Bool, now_at: Text, temperature: Float) {
     stack(gap: .tight, align: .center, min: 3.5rem) {
         ui.Text(
             if hour.at == now_at { "Now" } else { hhmm(hour.at) },
@@ -1171,7 +1176,7 @@ view hour_tile(hour: Hour, imperial: Bool, now_at: Text) {
             secondary: true,
         )
         ui.Icon(hour.icon, description: condition(hour.code))
-        ui.Text(degree_words(hour.temperature, imperial), role: .body, numeric: true)
+        ui.Text(degree_words(temperature, imperial), role: .body, numeric: true)
         if hour.chance > 0.0 {
             row(gap: .tight, align: .center) {
                 ui.Icon(.droplet, size: .small, secondary: true)
@@ -1189,7 +1194,7 @@ view hours_strip(here: PlaceReading, imperial: Bool, now_at: Text) {
         scroll(axis: .horizontal) {
             row(gap: .related, padding: .related) {
                 for hour in here.hours {
-                    hour_tile(hour, imperial, now_at)
+                    hour_tile(hour, imperial, now_at, forecast_temperature(here, hour))
                 }
             }
         }
@@ -1423,13 +1428,14 @@ view place_page(place: Place) {
                     }
                     ui.Section("Next 24 hours") {
                         ui.Sparkline(
-                            here.hours.map(hour -> scaled(hour.temperature, imperial)),
+                            here.hours.map(
+                                hour -> scaled(forecast_temperature(here, hour), imperial),
+                            ),
                             label: "Temperature over the next hours",
                             unit: "°",
                             smooth: true,
                             filled: true,
-                            leading_dot: scaled(here.current.temperature, imperial),
-                            fill,
+                            expanded: true,
                         )
                         hours_strip(here, imperial, here.current.at)
                     }
@@ -1530,19 +1536,25 @@ view weather_window(w: Locations) {
             // the window kept first, and its way out of the list. The bar keeps three in its row
             // and the rest in its More menu.
             if let shown = place {
-                ui.Button("Refresh", icon: .refresh, keys: ["r", "Ctrl+R"]) {
+                ui.Button(
+                    "Refresh",
+                    icon: .refresh,
+                    icon_only: true,
+                    role: .plain,
+                    keys: ["r", "Ctrl+R"],
+                ) {
                     on press: refresh(w, place: .some(shown))
                 }
-                ui.Button("Show first", icon: .pin) {
+                ui.Button("Show first", icon: .pin, icon_only: true, role: .plain) {
                     on press: use_as_default(w, shown)
                 }
-                ui.Button("Move to top", icon: .arrow_up) {
+                ui.Button("Move to top", icon: .arrow_up, icon_only: true, role: .plain) {
                     on press: move_to_top(w, shown)
                 }
-                ui.Button("Rename", icon: .pencil) {
+                ui.Button("Rename", icon: .pencil, icon_only: true, role: .plain) {
                     on press: rename_place(w, shown)
                 }
-                ui.Button("Delete place", icon: .trash_2, role: .destructive) {
+                ui.Button("Delete place", icon: .trash_2, icon_only: true, role: .destructive) {
                     on press: remove_place(w, shown)
                 }
             }

@@ -364,7 +364,7 @@ primary action apply(s: Shell, layout: ChromePreset) (
         s.dock_fit = .full
         s.dock_finish = .solid
         s.dock_showing = .always
-        s.dock_size = .regular
+        s.dock_size = .large
         s.dock_running = true
         s.dock_launcher = true
         s.dock_zoom = false

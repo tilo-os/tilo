@@ -1362,21 +1362,14 @@ mod ported {
                 .next()
                 .unwrap_or_else(|| panic!("the hours are drawn: {}", dump(page.tree())));
             let samples = match trend.props.get("samples") {
-                Some(Value::List(samples)) => samples.len(),
+                Some(Value::List(samples)) => samples,
                 other => panic!("samples are {other:?}"),
             };
-            assert_eq!(samples, 24, "one point an hour, as the strip shows them");
-            let leading = match trend.props.get("leading_dot") {
-                Some(Value::Float(value)) => *value,
-                Some(Value::Int(value)) => f64::from(u32::try_from(*value).unwrap_or_default()),
-                Some(Value::Opt(Some(held))) => match &**held {
-                    Value::Float(value) => *value,
-                    Value::Int(value) => f64::from(u32::try_from(*value).unwrap_or_default()),
-                    other => panic!("the leading dot is {other:?}"),
-                },
-                other => panic!("the leading dot is {other:?}"),
-            };
-            assert!((leading - 20.0).abs() < 0.01, "the trend starts where the sky is: {leading}");
+            assert_eq!(samples.len(), 24, "one point an hour, as the strip shows them");
+            assert!(matches!(samples.first(), Some(Value::Float(now)) if (*now - 20.).abs() < 0.01),
+                "the trend starts at the live reading: {samples:?}");
+            assert!(matches!(samples.get(1), Some(Value::Float(next)) if (*next - 5.).abs() < 0.01),
+                "subsequent hours use the forecast");
             assert_eq!(text(trend, "unit"), "°");
         }
 

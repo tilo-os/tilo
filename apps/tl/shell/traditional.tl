@@ -49,7 +49,9 @@ view minimized_windows(a: Layout) {
         // Restore targets grow with the dock. A fixed small button beside a
         // magnifying app can move out from under the pointer on approach.
         let side = shell.dock_edge == .left or shell.dock_edge == .right
+        let held = shell.minimized.find(m -> m.place == p.key and m.resource == p.resource)
         ui.Magnify(
+            destination: held?.id() ?? "",
             scale: shell.dock_scale,
             zoom: if shell.dock_zoom { shell.dock_zoom_amount } else { 0.0 },
             axis: if side { .vertical } else { .horizontal },
@@ -150,11 +152,14 @@ view front_window(a: Layout, lists: Bool) {
     }
 }
 
-/// The centre of the dock on this display, in shell pixels. The frame uses
+/// Fallback for a hidden dock on this display, in shell pixels. The frame uses
 /// the same reduced-motion-aware flight as a window opened from a control.
 fn dock_destination(s: Shell) -> List<Int> {
     let width = device.screen.width
     let height = device.screen.height
+    if not dock_shows(s) {
+        return [width / 2, height - 24]
+    }
     if s.dock_edge == .left {
         [28, height / 2]
     } else if s.dock_edge == .right {
@@ -187,7 +192,12 @@ view desktop_frame(
         // A window whose place just left stays at its spot and plays its departure; a window that
         // stands is its frame as this desktop draws it.
         if let m = tucked {
-            ui.WindowFrame(leaving: true, control: dock_destination(shell), fill) {
+            ui.WindowFrame(
+                leaving: true,
+                destination: m.id(),
+                control: dock_destination(shell),
+                fill,
+            ) {
                 on departed: set(
                     finished,
                     finished.filter(id -> shell.minimized.any(held -> held.id() == id)) + [m.id()],

@@ -752,10 +752,10 @@ mod cases {
             c.choose_mode(2);
             let mut view = c.window();
             let drawing = of_kind(view.tree(), "ui.Drawing")[0].key.clone();
-            // The grid is read against ten either way, each axis on its own.
+            // Left to right along x, then top to bottom along y.
             assert_eq!(
                 shape_texts(of_kind(view.tree(), "ui.Drawing")[0]),
-                ["-10", "10", "-10", "10"],
+                ["-10", "10", "10", "-10"],
                 "both axes start at ten"
             );
             // Taller takes the y range alone: the x numbers stay where they were.
@@ -770,7 +770,7 @@ mod cases {
             let taller_numbers = shape_texts(of_kind(view.tree(), "ui.Drawing")[0]);
             assert_eq!(
                 taller_numbers,
-                ["-10", "10", "-15", "15"],
+                ["-10", "10", "15", "-15"],
                 "the y range grew and the x range did not"
             );
             // A drag down the drawing pans the graph up: the height it moved stays under the hand.
@@ -787,7 +787,7 @@ mod cases {
             view.poll_patches().unwrap();
             assert_eq!(
                 shape_texts(of_kind(view.tree(), "ui.Drawing")[0]),
-                ["-10", "10", "-22.5", "7.5"],
+                ["-10", "10", "7.5", "-22.5"],
                 "the y range followed the hand up, and x did not move"
             );
         }

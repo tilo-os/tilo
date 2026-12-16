@@ -295,10 +295,12 @@ d-kcycaaaa = Stoppuhr pausieren
     .doc = Pausiert die Stoppuhr, wo sie steht.
 
 d-7twb2otm = Runde
+    .w-start-the-stopwatch-to-record-a = Starte die Stoppuhr, um eine Runde zu erfassen.
     .did = hat eine Runde festgehalten
     .doc = Nimmt eine Runde: die Zeit, bei der die Stoppuhr steht.
 
 d-qcjegi7p = Stoppuhr zurücksetzen
+    .w-the-stopwatch-is-already-reset = Die Stoppuhr ist bereits zurückgesetzt.
     .did = hat die Stoppuhr zurückgesetzt
     .doc = Setzt die Stoppuhr zurück: sie steht auf null und ist gestoppt, ohne Runden.
 
@@ -332,6 +334,10 @@ d-zuavyju4 = Weltuhr umbenennen~present
 
 d-pkrureu6 = Timer umbenennen~present
 
+d-ez5s6cdw = Runde~present
+
+d-uhm53qhh = Stoppuhr zurücksetzen~present
+
 d-qobxx5dl = Uhrenseite
     .w-clocks = Uhren
     .w-world = Welt
@@ -356,7 +362,7 @@ d-sm7xxyrn = Weltseite
 
 d-inqk2nou = Weckerseite
     .w-no-alarms-yet-set-one-for = Noch keine Wecker. Stelle einen für eine kommende Zeit.
-    .w-edit = { $label } bearbeiten
+    .w-edit = Bearbeiten
     .w-edit-2 = { $label } bearbeiten
     .w-enter-alarm-name = Weckernamen eingeben
     .w-hour = Stunde

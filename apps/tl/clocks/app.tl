@@ -384,7 +384,7 @@ action rename_timer(t: Timer, label: Text) (
 /// Pauses a running timer where it stands.
 action pause_timer(t: Timer) uses time (icon: .pause, did: "paused a timer") {
     if let ends = t.ends_at {
-        t.left = .some((ends - now).seconds())
+        t.left = .some(if ends > now { (ends - now).seconds() } else { 0 })
         t.ends_at = .none
     }
     let c = root Clocks
@@ -479,6 +479,7 @@ action pause_stopwatch(c: Clocks) uses time (
 
 /// Keeps a lap: the time the stopwatch stands at.
 action lap(c: Clocks) uses time (icon: .flag, label: "Lap", did: "kept a lap") {
+    require c.stopwatch.since != .none "Start the stopwatch to record a lap"
     if let since = c.stopwatch.since {
         c.stopwatch.laps.insert(Lap(at: c.stopwatch.elapsed + (now - since).seconds()))
     }
@@ -490,6 +491,7 @@ action reset_stopwatch(c: Clocks) (
     label: "Reset the stopwatch",
     did: "reset the stopwatch",
 ) {
+    require c.stopwatch.since != .none or c.stopwatch.elapsed > 0 or not c.stopwatch.laps.is_empty() "The stopwatch is already reset"
     c.stopwatch.elapsed -= c.stopwatch.elapsed
     c.stopwatch.since = .none
     let kept = c.stopwatch.laps.filter(lap -> true)
@@ -503,7 +505,9 @@ action reset_stopwatch(c: Clocks) (
 fn left_text(left: Option<Int>) -> Text {
     if let left = left {
         let secs = left
-        "{secs / 60}:{pad2(secs % 60)}"
+        if secs >= 3600 {
+            "{secs / 3600}:{pad2(secs / 60 % 60)}:{pad2(secs % 60)}"
+        } else { "{secs / 60}:{pad2(secs % 60)}" }
     } else { "" }
 }
 
@@ -828,62 +832,84 @@ view timers_place(c: Clocks) {
                 ui.EmptyState("No timers yet", icon: .hourglass)
             }
             for t in c.timers {
-                ui.Card(title: t.label) {
-                    stack(gap: .related) {
-                        if let ends = t.ends_at {
-                            ui.Countdown(at: ends, total: t.seconds.to_float(), label: t.label)
-                            text("Running", secondary: true)
-                        } else {
-                            text(left_text(t.left), role: .display)
-                            text(if done(t) { "Done" } else { "Paused" }, secondary: true)
+                row(gap: .related, align: .center) {
+                    if let ends = t.ends_at {
+                        ui.Countdown(at: ends, total: t.seconds.to_float())
+                    } else {
+                        ui.ProgressRing(
+                            (t.left ?? 0).to_float() / t.seconds.to_float(),
+                            readout: left_text(t.left),
+                            tone: if done(t) { .success } else { .neutral },
+                        )
+                    }
+                    stack(fill, gap: .related) {
+                        row(gap: .related, align: .center, wrap: true) {
+                            ui.Text(t.label, role: .subheading, fill, truncate)
+                            ui.Text(
+                                if t.ends_at != .none {
+                                    "Running"
+                                } else if done(t) { "Done" } else { "Paused" },
+                                role: .caption,
+                                secondary: true,
+                            )
                         }
                         row(gap: .related, wrap: true) {
-                            ui.Button("+1 min") {
-                                on press: add_minute(t)
-                            }
                             if t.ends_at != .none {
-                                ui.Button("Pause", role: .primary) {
+                                ui.Button(
+                                    "Pause",
+                                    icon: .pause,
+                                    icon_only: space.compact,
+                                    role: .primary,
+                                ) {
                                     on press: pause_timer(t)
                                 }
                             } else if done(t) {
-                                // A timer that has rung starts over from its whole duration.
-                                ui.Button("Restart", icon: .rotate_ccw, role: .primary) {
+                                ui.Button(
+                                    "Restart",
+                                    icon: .rotate_ccw,
+                                    icon_only: space.compact,
+                                    role: .primary,
+                                ) {
                                     on press: resume_timer(t)
                                 }
                             } else {
-                                ui.Button("Resume", role: .primary) {
+                                ui.Button(
+                                    "Resume",
+                                    icon: .play,
+                                    icon_only: space.compact,
+                                    role: .primary,
+                                ) {
                                     on press: resume_timer(t)
                                 }
                             }
-                            button(rename_timer(t))
-                            ui.Button("Delete", role: .destructive) {
+                            ui.Button("+1 min") {
+                                on press: add_minute(t)
+                            }
+                            button(rename_timer(t), icon_only: space.compact)
+                            ui.Button("Delete", icon: .trash, icon_only: true, role: .plain) {
                                 on press: remove_timer(c, t)
                             }
                         }
                     }
                 }
             }
-            ui.Card(title: "Quick starts") {
-                stack(gap: .related) {
-                    row(gap: .related) {
-                        ui.Button("Tea (5 min)") {
-                            on press: add_timer(c, "Tea", 300)
-                        }
-                        ui.Button("Break (10 min)") {
-                            on press: add_timer(c, "Break", 600)
-                        }
+            section("Quick starts") {
+                row(gap: .related, wrap: true) {
+                    ui.Button("Tea (5 min)") {
+                        on press: add_timer(c, "Tea", 300)
                     }
-                    row(gap: .related) {
-                        ui.Button("Focus (25 min)") {
-                            on press: add_timer(c, "Focus", 1500)
-                        }
-                        ui.Button("Laundry (45 min)") {
-                            on press: add_timer(c, "Laundry", 2700)
-                        }
+                    ui.Button("Break (10 min)") {
+                        on press: add_timer(c, "Break", 600)
+                    }
+                    ui.Button("Focus (25 min)") {
+                        on press: add_timer(c, "Focus", 1500)
+                    }
+                    ui.Button("Laundry (45 min)") {
+                        on press: add_timer(c, "Laundry", 2700)
                     }
                 }
             }
-            ui.Card(title: "Custom timer") {
+            section("Custom timer") {
                 stack(gap: .related) {
                     input(bind: timer_label, placeholder: "Enter timer name")
                     row(gap: .related, wrap: true) {
@@ -917,7 +943,7 @@ view timers_place(c: Clocks) {
                         role: .caption,
                         secondary: true,
                     )
-                    ui.Button("Start timer", role: .primary) {
+                    ui.Button("Start timer", icon: .play, role: .primary) {
                         on press: add_timer(
                                 c,
                                 if timer_label.is_empty() { "Timer" } else { timer_label },
@@ -935,33 +961,35 @@ view timers_place(c: Clocks) {
 view stopwatch_place(c: Clocks) {
     page {
         stack(gap: .section) {
-            ui.Card {
-                stack(gap: .related) {
-                    if let since = c.stopwatch.since {
-                        ui.Countdown(at: since - Duration(c.stopwatch.elapsed), label: "Stopwatch")
-                    } else {
-                        text(left_text(.some(c.stopwatch.elapsed)), role: .display)
+            stack(gap: .section, align: .center) {
+                if let since = c.stopwatch.since {
+                    ui.Countdown(at: since - Duration(c.stopwatch.elapsed), label: "Stopwatch")
+                } else {
+                    text(left_text(.some(c.stopwatch.elapsed)), role: .display)
+                }
+                row(gap: .related, wrap: true, distribute: .center) {
+                    ui.Button(
+                        if c.stopwatch.since == .none { "Start" } else { "Pause" },
+                        icon: if c.stopwatch.since == .none { .play } else { .pause },
+                        role: .primary,
+                        keys: ["Space"],
+                    ) {
+                        on press: if c.stopwatch.since == .none {
+                            start_stopwatch(c)
+                        } else { pause_stopwatch(c) }
                     }
-                    row(gap: .related) {
-                        ui.Button(
-                            if c.stopwatch.since == .none { "Start" } else { "Pause" },
-                            role: .primary,
-                            keys: ["Space"],
-                        ) {
-                            on press: if c.stopwatch.since == .none {
-                                start_stopwatch(c)
-                            } else { pause_stopwatch(c) }
-                        }
-                        ui.Button("Lap", keys: ["l"]) {
-                            on press: lap(c)
-                        }
-                        ui.Button("Reset", keys: ["r"]) {
-                            on press: reset_stopwatch(c)
-                        }
+                    ui.Button("Lap", icon: .flag, keys: ["l"]) {
+                        on press: lap(c)
                     }
-                    for lap in c.stopwatch.laps {
-                        text(left_text(.some(lap.at)), secondary: true)
+                    ui.Button("Reset", icon: .rotate_ccw, keys: ["r"]) {
+                        on press: reset_stopwatch(c)
                     }
+                }
+            }
+            for lap in c.stopwatch.laps {
+                row(gap: .related, align: .center) {
+                    ui.Icon(.flag, secondary: true)
+                    ui.Text(left_text(.some(lap.at)), role: .subheading)
                 }
             }
         }

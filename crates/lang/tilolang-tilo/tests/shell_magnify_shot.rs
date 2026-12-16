@@ -357,3 +357,44 @@ fn the_same_pointer_position_gives_the_same_dock_from_either_direction() {
     settle(&mut shell);
     assert_eq!(dock(&shell), resting);
 }
+
+#[test]
+fn a_minimized_window_returns_from_its_own_dock_item() {
+    let mut theme = tilo_ui_base::Theme::light();
+    theme.reduce_motion = false;
+    let mut shell = StagedWindow::staged("the macos preset", (1280, 800), theme);
+    settle(&mut shell);
+    let windows = |shell: &StagedWindow| {
+        shell
+            .accessible()
+            .into_iter()
+            .filter(|node| node.name.as_deref() == Some("Minimize") && node.bounds.is_some())
+            .count()
+    };
+    let before = windows(&shell);
+    assert!(before >= 2, "both windows have a minimize control");
+    shell.press("Minimize");
+    shell.exchange();
+    assert_eq!(
+        windows(&shell) + 1,
+        before,
+        "the departed frame left the desktop"
+    );
+    let item = shell
+        .accessible()
+        .into_iter()
+        .find_map(|node| {
+            let name = node.name?;
+            let rect = node.bounds?;
+            (name.starts_with("Restore ") && rect.y0 > 650.).then_some(name)
+        })
+        .expect("the minimized place has a restore button on the dock");
+    shell.press(&item);
+    assert_eq!(windows(&shell), before);
+    assert!(
+        !shell
+            .accessible()
+            .iter()
+            .any(|node| node.name.as_ref() == Some(&item))
+    );
+}

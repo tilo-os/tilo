@@ -87,7 +87,7 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
 /// The dock's items in a run the person rearranges by dragging one onto another place.
 /// Letting go runs `place_item`, the one action the gesture commits; a press on an item opens
 /// what it stands for. A floating dock is one compact group centred on its edge; a dock that
-/// rides the whole edge is the taskbar: the dock's items leading, then the time and the
+/// rides the whole edge is the taskbar: the apps centred where there is room, then the time and the
 /// device's status trailing, in the one bar the theme draws as a bar's. A dock at a
 /// leading or trailing edge runs top to bottom. A dock along the top or the foot holding more
 /// than its edge has room for scrolls along it, so the dock stays on the output.
@@ -143,8 +143,16 @@ view dock_run(s: Shell) {
             }
         }
     } else if across {
+        // Keep the tray clear even at the largest scale. A long run takes
+        // the whole scrolling lane, including the unused leading space.
+        let tiles = s.dock_items.len() + running.len() + s.minimized.len()
+        let centered = s.preset == .windows
+            and space.width_class == .wide
+            and space.width > 28.0 + tiles.to_float() * 4.0 * s.dock_scale
         row(fill, gap: .sibling, align: .center) {
-            if not space.compact {
+            if centered {
+                spacer()
+            } else if not space.compact {
                 stack(min: 6dp) {
                 }
             }
@@ -155,7 +163,7 @@ view dock_run(s: Shell) {
             } else {
                 1dp * (16.0 + 32.0 * s.dock_scale).max(48.0 * s.dock_scale + 2.0)
             }
-            scroll(axis: .horizontal, fill, height: extent) {
+            scroll(axis: .horizontal, fill: if centered { 0 } else { 1 }, height: extent) {
                 row(gap: .sibling, align: .center, height: extent) {
                     ui.DragRun(
                         axis: .horizontal,
@@ -191,7 +199,7 @@ view dock_run(s: Shell) {
                     }
                 }
             }
-            row(gap: .tight, align: .center) {
+            row(gap: .tight, align: .center, distribute: .end, fill: if centered { 1 } else { 0 }) {
                 if not space.compact {
                     ui.Button("Edit desktop", icon: .settings, icon_only: true, role: .plain) {
                         on press: edit_desktop(s, "dock")

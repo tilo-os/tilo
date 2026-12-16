@@ -390,23 +390,20 @@ view display(
     commit: Action,
     answer: Float,
 ) {
-    ui.Card {
-        stack(gap: .tight) {
-            ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 1) {
-                on submit: commit
-            }
-            row(gap: .related, align: .center, wrap: true) {
-                row(gap: .tight) {
-                    copy_keys(out, typed, valid, answer)
-                }
-                spacer()
-                if valid {
-                    ui.Text(out, role: .display, numeric: true)
-                } else if typed == "" {
-                    ui.Text("0", role: .display, secondary: true, numeric: true)
-                } else {
-                    ui.Text(why, role: .caption, secondary: true)
-                }
+    stack(gap: .tight) {
+        ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 1) {
+            on submit: commit
+        }
+        row(gap: .related, align: .center) {
+            ui.TextInput(
+                text: if valid { out } else if typed == "" { "0" } else { why },
+                read_only: true,
+                title: valid or typed == "",
+                placeholder: "Result",
+                fill: 1.0,
+            )
+            row(gap: .tight) {
+                copy_keys(out, typed, valid, answer)
             }
         }
     }
@@ -419,7 +416,7 @@ template view copy_keys(out: Text, typed: Text, valid: Bool, answer: Float) {
         icon: .copy,
         icon_only: true,
         key: "Ctrl+Shift+C",
-        role: .secondary,
+        role: .plain,
         size: .small,
     ) {
         on press: copy_text(typed)
@@ -430,13 +427,13 @@ template view copy_keys(out: Text, typed: Text, valid: Bool, answer: Float) {
             icon: .clipboard,
             icon_only: true,
             key: "Ctrl+C",
-            role: .secondary,
+            role: .plain,
             size: .small,
         ) {
             on press: copy_text(out)
         }
     }
-    ui.Button("Copy answer", icon: .history, icon_only: true, role: .secondary, size: .small) {
+    ui.Button("Copy answer", icon: .history, icon_only: true, role: .plain, size: .small) {
         on press: copy_text(said(answer))
     }
 }
@@ -477,10 +474,10 @@ view keys(
         // same width, the row as tall as the longer of the two. The memory keys are the
         // keypad's own, in its columns above the digits.
         row(gap: .section, align: .stretch) {
-            stack(fill: 1.0) {
+            stack(fill: 1.0, gap: .tight) {
                 function_columns(expr, fresh, quiet: false)
             }
-            stack(fill: 1.0, gap: .tight) {
+            stack(fill: 1.0, gap: .related) {
                 memory_row(expr, memory, fresh, value, valid)
                 if memory != 0.0 {
                     ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
@@ -504,8 +501,8 @@ template view memory_row(
     row(gap: .tight) {
         ui.Button(
             "M+",
-            role: .secondary,
-            size: .small,
+            role: .plain,
+            size: if space.width_class == .wide { .large } else { .small },
             fill: 1.0,
             enabled: valid,
             description: "The expression is no number yet",
@@ -514,8 +511,8 @@ template view memory_row(
         }
         ui.Button(
             "M−",
-            role: .secondary,
-            size: .small,
+            role: .plain,
+            size: if space.width_class == .wide { .large } else { .small },
             fill: 1.0,
             enabled: valid,
             description: "The expression is no number yet",
@@ -524,8 +521,8 @@ template view memory_row(
         }
         ui.Button(
             "MR",
-            role: .secondary,
-            size: .small,
+            role: .plain,
+            size: if space.width_class == .wide { .large } else { .small },
             fill: 1.0,
             enabled: memory != 0.0,
             description: "The calculator remembers nothing yet",
@@ -534,8 +531,8 @@ template view memory_row(
         }
         ui.Button(
             "MC",
-            role: .secondary,
-            size: .small,
+            role: .plain,
+            size: if space.width_class == .wide { .large } else { .small },
             fill: 1.0,
             enabled: memory != 0.0,
             description: "The calculator remembers nothing yet",
@@ -667,74 +664,75 @@ template view function_columns(expr: State<Text>, fresh: State<Bool>, quiet: Boo
 /// in the same columns as the digits.
 template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit: Action) {
     row(gap: .tight) {
-        ui.Button("AC", role: .key, fill: 1.0) {
+        ui.Button("AC", key: "Escape", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, "").then(set(fresh, false))
         }
-        ui.Button("Delete", icon: .delete, icon_only: true, role: .key, fill: 1.0) {
+        ui.Button("Delete", icon: .delete, icon_only: true, role: .key, size: .large, fill: 1.0) {
             on press: set(expr, backspace(expr)).then(set(fresh, false))
         }
-        ui.Button("%", role: .key, fill: 1.0) {
+        ui.Button("%", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "%").then(set(fresh, false))
         }
-        ui.Button("÷", role: .key, fill: 1.0) {
+        ui.Button("÷", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "/").then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("7", role: .key, fill: 1.0) {
+        ui.Button("7", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "7", fresh)).then(set(fresh, false))
         }
-        ui.Button("8", role: .key, fill: 1.0) {
+        ui.Button("8", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "8", fresh)).then(set(fresh, false))
         }
-        ui.Button("9", role: .key, fill: 1.0) {
+        ui.Button("9", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "9", fresh)).then(set(fresh, false))
         }
-        ui.Button("×", role: .key, fill: 1.0) {
+        ui.Button("×", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "*").then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("4", role: .key, fill: 1.0) {
+        ui.Button("4", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "4", fresh)).then(set(fresh, false))
         }
-        ui.Button("5", role: .key, fill: 1.0) {
+        ui.Button("5", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "5", fresh)).then(set(fresh, false))
         }
-        ui.Button("6", role: .key, fill: 1.0) {
+        ui.Button("6", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "6", fresh)).then(set(fresh, false))
         }
-        ui.Button("−", role: .key, fill: 1.0) {
+        ui.Button("−", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "-").then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("1", role: .key, fill: 1.0) {
+        ui.Button("1", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "1", fresh)).then(set(fresh, false))
         }
-        ui.Button("2", role: .key, fill: 1.0) {
+        ui.Button("2", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "2", fresh)).then(set(fresh, false))
         }
-        ui.Button("3", role: .key, fill: 1.0) {
+        ui.Button("3", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "3", fresh)).then(set(fresh, false))
         }
-        ui.Button("+", role: .key, fill: 1.0) {
+        ui.Button("+", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, expr + "+").then(set(fresh, false))
         }
     }
     row(gap: .tight) {
-        ui.Button("00", role: .key, fill: 1.0) {
+        ui.Button("00", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "00", fresh)).then(set(fresh, false))
         }
-        ui.Button("0", role: .key, fill: 1.0) {
+        ui.Button("0", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, "0", fresh)).then(set(fresh, false))
         }
-        ui.Button(".", role: .key, fill: 1.0) {
+        ui.Button(".", role: .key, size: .large, fill: 1.0) {
             on press: set(expr, begun(expr, ".", fresh)).then(set(fresh, false))
         }
         ui.Button(
             "=",
             role: .primary,
+            size: .large,
             enabled: valid,
             description: "The expression is no number yet",
             fill: 1.0,
@@ -747,26 +745,24 @@ template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit:
 /// The calculations before this one, newest first; pressing one puts its expression back on the
 /// display to work on again.
 view past(c: Calculator, expr: State<Text>, fresh: State<Bool>) {
-    stack(gap: .group) {
+    stack(gap: .related) {
         ui.Text("Earlier", role: .heading)
         if c.calculations.is_empty() {
             ui.Text("Past calculations appear here.", role: .caption, secondary: true)
         } else {
-            ui.Card {
-                ui.VirtualList(in_column: false) {
-                    // A past calculation goes back on the display, to work on again here.
-                    on activate(x: Calculation): set(expr, x.expr).then(set(fresh, false))
-                    for x in c.calculations.sort_by(x -> created(x)?.at, desc) {
-                        ui.ListItem(item: x) {
-                            // The row's own way out of the record, beside the one its menu offers for
-                            // every action of the calculation.
-                            menu: {
-                                ui.MenuItem("Delete", icon: .trash, destructive: true) {
-                                    on choose: forget(x)
-                                }
+            ui.VirtualList(in_column: false) {
+                // A past calculation goes back on the display, to work on again here.
+                on activate(x: Calculation): set(expr, x.expr).then(set(fresh, false))
+                for x in c.calculations.sort_by(x -> created(x)?.at, desc) {
+                    ui.ListItem(item: x) {
+                        // The row's own way out of the record, beside the one its menu offers for
+                        // every action of the calculation.
+                        menu: {
+                            ui.MenuItem("Delete", icon: .trash, destructive: true) {
+                                on choose: forget(x)
                             }
-                            ui.ListRow(x.expr, value: x.result)
                         }
+                        ui.ListRow(x.expr, value: x.result)
                     }
                 }
             }
