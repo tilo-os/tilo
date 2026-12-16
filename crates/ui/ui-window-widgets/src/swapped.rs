@@ -323,9 +323,20 @@ fn weight(fill: Option<f64>) -> f32 {
     }
 }
 
-/// The container's style: one cell both views fill, as tall as the taller of them where the
-/// view's own height is open.
+/// A page fills a single grid cell. Inline content instead measures at its
+/// final width so wrapping text contributes its full height.
 fn container(fill: f32) -> taffy::Style {
+    if fill <= 0.0 {
+        return taffy::Style {
+            flex_direction: taffy::FlexDirection::Column,
+            flex_shrink: 0.0,
+            size: taffy::Size {
+                width: taffy::style_helpers::percent(1.0_f32),
+                height: taffy::Dimension::auto(),
+            },
+            ..Default::default()
+        };
+    }
     let style = taffy::Style {
         display: taffy::Display::Grid,
         grid_template_columns: vec![taffy::style_helpers::minmax(
@@ -340,11 +351,7 @@ fn container(fill: f32) -> taffy::Style {
             width: taffy::style_helpers::percent(1.0_f32),
             // A view given room fills it: its own height is the room, never what the pages it
             // holds happen to be as tall as.
-            height: if fill > 0.0 {
-                taffy::style_helpers::percent(1.0_f32)
-            } else {
-                taffy::Dimension::auto()
-            },
+            height: taffy::style_helpers::percent(1.0_f32),
         },
         min_size: taffy::Size {
             width: taffy::style_helpers::length(0.0_f32),
@@ -356,7 +363,7 @@ fn container(fill: f32) -> taffy::Style {
 }
 
 /// The view shown now, taking the whole of the one cell: its size is what the view is.
-fn cell() -> taffy::Style {
+fn cell(content: taffy::Style) -> taffy::Style {
     let line = taffy::Line {
         start: taffy::style_helpers::line(1),
         end: taffy::GridPlacement::Auto,
@@ -372,13 +379,13 @@ fn cell() -> taffy::Style {
             width: taffy::style_helpers::length(0.0_f32),
             height: taffy::style_helpers::length(0.0_f32),
         },
-        ..taffy::Style::default()
+        ..content
     }
 }
 
 /// The view that is fading out, drawn over the cell the view shown takes: out of the flow, so
 /// what it holds never makes the swap bigger, smaller or wider than the view that stands.
-fn overlay() -> taffy::Style {
+fn overlay(content: taffy::Style) -> taffy::Style {
     taffy::Style {
         position: taffy::Position::Absolute,
         inset: taffy::Rect {
@@ -395,7 +402,7 @@ fn overlay() -> taffy::Style {
             width: taffy::style_helpers::length(0.0_f32),
             height: taffy::style_helpers::length(0.0_f32),
         },
-        ..taffy::Style::default()
+        ..content
     }
 }
 
@@ -433,10 +440,22 @@ impl Widget for Swapped {
             .map(|previous| previous.build_layout(taffy, theme, node_map));
         let mut children = Vec::with_capacity(2);
         if let Some(previous) = previous {
-            let _ = taffy.set_style(previous, overlay());
+            let content = taffy
+                .style(previous)
+                .expect("the departing view just built its node")
+                .clone();
+            let _ = taffy.set_style(previous, overlay(content));
             children.push(previous);
         }
-        let _ = taffy.set_style(current, cell());
+        // Only assign placement in the swap. Replacing the child's style
+        // also turns columns and grids into empty, unpadded flex rows.
+        if self.fill > 0.0 {
+            let content = taffy
+                .style(current)
+                .expect("the incoming view just built its node")
+                .clone();
+            let _ = taffy.set_style(current, cell(content));
+        }
         children.push(current);
         taffy.widget_node(container(self.fill), &children, node_map, self)
     }
@@ -598,5 +617,33 @@ impl Widget for Swapped {
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_ui::widget::arrange::Stack;
+
+    #[test]
+    fn inline_swap_keeps_both_rows_above_the_next_action() {
+        let preview = Stack::stack()
+            .push(Box::new(Spacer::fixed(24.0)))
+            .push(Box::new(Spacer::fixed(80.0)));
+        let mut panel = Stack::stack()
+            .push(Box::new(Swapped::standing(Box::new(preview))))
+            .push(Box::new(Spacer::fixed(32.0)));
+        let mut tree = TaffyTree::new();
+        let root = panel.build_layout(&mut tree, &Theme::light(), &mut HashMap::new());
+        tree.compute_layout(
+            root,
+            taffy::Size {
+                width: taffy::AvailableSpace::Definite(240.0),
+                height: taffy::AvailableSpace::MaxContent,
+            },
+        )
+        .unwrap();
+        let action = tree.child_at_index(root, 1).unwrap();
+        assert!(tree.layout(action).unwrap().location.y >= 104.0);
     }
 }

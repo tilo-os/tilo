@@ -65,10 +65,10 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
     ui.Drawing(
         [
             ui.Shape.line(
-                x1: if side { 0.12 } else { 0.5 },
-                y1: if side { 0.5 } else { 0.12 },
-                x2: if side { 0.88 } else { 0.5 },
-                y2: if side { 0.5 } else { 0.88 },
+                x1: if side { 0.22 } else { 0.5 },
+                y1: if side { 0.5 } else { 0.0 },
+                x2: if side { 0.78 } else { 0.5 },
+                y2: if side { 0.5 } else { 0.55 },
                 stroke: .track,
                 weight: .regular,
             ),
@@ -110,6 +110,7 @@ view dock_run(s: Shell) {
         scroll(axis: .vertical) {
             stack(gap: .sibling, align: if s.dock_edge == .left { .start } else { .end }) {
                 ui.DragRun(
+                    gap: if s.dock_look == .tiles { .tight } else { .sibling },
                     axis: .vertical,
                     distribute: .center,
                     align: if s.dock_edge == .left { .start } else { .end },
@@ -156,7 +157,11 @@ view dock_run(s: Shell) {
             }
             scroll(axis: .horizontal, fill, height: extent) {
                 row(gap: .sibling, align: .center, height: extent) {
-                    ui.DragRun(axis: .horizontal, align: .center) {
+                    ui.DragRun(
+                        axis: .horizontal,
+                        align: .center,
+                        gap: if s.dock_look == .tiles { .tight } else { .sibling },
+                    ) {
                         on drop(moved: DockItem, at: Int): place_item(s, moved, at)
                         for item in s.dock_items {
                             if item.pinned or s.dock_running {
@@ -201,6 +206,7 @@ view dock_run(s: Shell) {
         scroll(axis: .horizontal) {
             row(gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
                 ui.DragRun(
+                    gap: if s.dock_look == .tiles { .tight } else { .sibling },
                     axis: .horizontal,
                     distribute: .center,
                     align: if s.dock_edge == .top { .start } else { .end },
@@ -350,7 +356,9 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
     let zoom = extra?.zoom ?? if s.dock_zoom { s.dock_zoom_amount } else { 0.0 }
     ui.Magnify(
         scale: scale,
-        tile: if look == .tiles { item.key },
+        tile: if look == .tiles {
+            if item.icon == "" { item.key } else { item.icon }
+        },
         zoom: zoom,
         axis: if access { .vertical } else { .horizontal },
     ) {
@@ -399,8 +407,8 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
                 name,
                 icon: item.icon,
                 icon_only: true,
-                role: if focused { .primary } else { .plain },
-                toggled: focused,
+                role: if focused and look != .tiles { .primary } else { .plain },
+                toggled: focused and look != .tiles,
                 description: title,
                 size: if look == .compact or s.dock_size == .small {
                     .small
@@ -437,6 +445,7 @@ view extra_run(s: Shell, d: ExtraDock) {
     } else {
         scroll(axis: if side { .vertical } else { .horizontal }) {
             ui.DragRun(
+                gap: if d.look == .tiles { .tight } else { .sibling },
                 axis: if side { .vertical } else { .horizontal },
                 distribute: .center,
                 align: if d.edge == .left or d.edge == .top { .start } else { .end },

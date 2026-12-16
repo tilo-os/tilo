@@ -3107,7 +3107,7 @@ view folder_contents(f: Files) {
                 ui.Text(name_of(s.here), role: .heading, lines: 1, fill)
                 if let target = resource(f.id()) {
                     // The layout takes selection_preview’s stable id from app.ids.
-                    ui.Button("Preview", icon: .columns_2, role: .plain) {
+                    ui.Button("Preview", icon: .columns_2, icon_only: space.compact, role: .plain) {
                         on press: session.place(resource: target, view: "2iqjwbud", beside: f.id())
                     }
                 }
@@ -3229,6 +3229,7 @@ view files(f: Files) {
         ui.NavShell(
             content_kind: if s.grid { .grid } else { .list },
             title: name_of(s.here),
+            sidebar_title: "Locations",
             count: if s.here == "recent" {
                 f.recent.len()
             } else if s.here == "applications" {
@@ -3726,19 +3727,32 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
             ui.Button("Up one folder", icon: .arrow_up, icon_only: true, role: .plain) {
                 on press: up(f)
             }
-            ui.Breadcrumb(root_icon: .home) {
-                on edit: set(typed, s.here).then(set(typing, true))
-                ui.BreadcrumbSegment("Files") {
-                    on activate: go(f, home_place())
-                }
-                for step in crumbs(s.here) {
-                    ui.BreadcrumbSegment(step.label) {
-                        on activate: go(f, step.path)
+            stack(fill) {
+                ui.Breadcrumb(root_icon: .home) {
+                    on edit: set(typed, s.here).then(set(typing, true))
+                    ui.BreadcrumbSegment("Files") {
+                        on activate: go(f, home_place())
+                    }
+                    for step in crumbs(s.here) {
+                        ui.BreadcrumbSegment(step.label) {
+                            on activate: go(f, step.path)
+                        }
                     }
                 }
             }
             ui.Button("Edit path", icon: .pencil, icon_only: true, role: .plain, key: "Ctrl+L") {
                 on press: set(typed, s.here).then(set(typing, true))
+            }
+            if space.width_class == .expanded or space.width_class == .wide {
+                ui.ToggleGroup(
+                    selected: if s.columns { 2 } else if s.grid { 1 } else { 0 },
+                    label: "How the folder shows",
+                ) {
+                    ui.Segment("List", icon: .list)
+                    ui.Segment("Grid", icon: .layout_grid)
+                    ui.Segment("Columns", icon: .columns_2)
+                    on change(i): choose_view(f, i)
+                }
             }
         }
     }
@@ -3746,153 +3760,142 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
 
 /// How the folder is read: as rows or cards, in which order, and which names show.
 view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) {
-    row(gap: .related, align: .center) {
-        ui.ToggleGroup(
-            selected: if s.columns { 2 } else if s.grid { 1 } else { 0 },
-            label: "How the folder shows",
+    ui.MenuButton("View options", icon: .sliders_horizontal, icon_only: true) {
+        if space.width_class != .expanded and space.width_class != .wide {
+            ui.MenuItem("List", icon: .list, checked: not s.grid and not s.columns) {
+                on choose: choose_view(f, 0)
+            }
+            ui.MenuItem("Grid", icon: .layout_grid, checked: s.grid and not s.columns) {
+                on choose: choose_view(f, 1)
+            }
+            ui.MenuItem("Columns", icon: .columns_2, checked: s.columns) {
+                on choose: choose_view(f, 2)
+            }
+            ui.MenuSeparator()
+        }
+        ui.MenuItem("Sort by name", checked: s.sort == .name) {
+            on choose: sort_by(f, .name)
+        }
+        ui.MenuItem("Sort by size", checked: s.sort == .size) {
+            on choose: sort_by(f, .size)
+        }
+        ui.MenuItem("Sort by kind", checked: s.sort == .format) {
+            on choose: sort_by(f, .format)
+        }
+        ui.MenuItem("Sort by date", checked: s.sort == .modified) {
+            on choose: sort_by(f, .modified)
+        }
+        ui.MenuItem("Ascending", checked: s.ascending) {
+            on choose: ascending(f, true)
+        }
+        ui.MenuItem("Descending", checked: not s.ascending) {
+            on choose: ascending(f, false)
+        }
+        ui.MenuSeparator()
+        ui.MenuItem(if s.hidden { "Hide hidden files" } else { "Show hidden files" }, icon: .eye) {
+            on choose: toggle_hidden(f, not s.hidden)
+        }
+        ui.MenuItem("Larger", icon: .zoom_in, key: "Ctrl+=", disabled: s.zoom == 2) {
+            on choose: zoom_in(f)
+        }
+        ui.MenuItem("Smaller", icon: .zoom_out, key: "Ctrl+-", disabled: s.zoom == 0) {
+            on choose: zoom_out(f)
+        }
+        ui.MenuItem("Actual size", icon: .maximize, disabled: s.zoom == 1) {
+            on choose: zoom_reset(f)
+        }
+        ui.MenuSeparator()
+        ui.MenuItem("New folder", icon: .folder_plus) {
+            on choose: set(naming, "new").then(set(name, ""))
+        }
+        ui.MenuItem("New file", icon: .file_plus) {
+            on choose: start_new_file(f).then(set(naming, "new-file")).then(set(name, ""))
+        }
+        ui.MenuItem("Refresh", icon: .refresh) {
+            on choose: refresh(f)
+        }
+        ui.MenuSeparator()
+        ui.MenuItem("Select all", icon: .check, key: "Ctrl+A") {
+            on choose: select_all(f)
+        }
+        ui.MenuItem("Clear selection", icon: .x, disabled: acted_on(f).is_empty()) {
+            on choose: clear_selection(f)
+        }
+        ui.MenuItem("Undo", icon: .undo_2, key: "Ctrl+Z", disabled: not can_undo(s)) {
+            on choose: undo_last(f)
+        }
+        ui.MenuItem("Keyboard shortcuts", icon: .command, key: "Ctrl+/") {
+            on choose: keyboard_shortcuts(f)
+        }
+        if let mark = f.favorites.find(x -> x.place == s.here) {
+            let at = f.favorites.index_of(mark) ?? 0
+            ui.MenuItem("Remove from Favorites", icon: .star_off) {
+                on choose: remove_current_favorite(f)
+            }
+            if at > 0 {
+                if let before = f.favorites.at(at - 1) {
+                    ui.MenuItem("Move up in Favorites", icon: .arrow_up) {
+                        on choose: move_favorite(f, s.here, before.place, true)
+                    }
+                }
+            }
+            if at + 1 < f.favorites.len() {
+                if let after = f.favorites.at(at + 1) {
+                    ui.MenuItem("Move down in Favorites", icon: .arrow_down) {
+                        on choose: move_favorite(f, s.here, after.place, false)
+                    }
+                }
+            }
+        }
+        ui.MenuSeparator()
+        ui.MenuItem("Share…", icon: .share, disabled: acted_on(f).is_empty()) {
+            on choose: start_share(f, s.selected)
+        }
+        ui.MenuItem("Version history…", icon: .history, disabled: not workspace_place(s.here)) {
+            on choose: show_history(f, s.selected)
+        }
+        ui.MenuItem("Keep offline", icon: .pin, disabled: acted_on(f).is_empty()) {
+            on choose: keep_entry(f, s.selected, true)
+        }
+        ui.MenuItem("Use automatic storage", icon: .pin_off, disabled: acted_on(f).is_empty()) {
+            on choose: keep_entry(f, s.selected, false)
+        }
+        ui.MenuItem(
+            "Free local space",
+            icon: .trash,
+            destructive: true,
+            disabled: acted_on(f).is_empty(),
         ) {
-            ui.Segment("List", icon: .list)
-            ui.Segment("Grid", icon: .layout_grid)
-            ui.Segment("Columns", icon: .columns_2)
-            on change(i): choose_view(f, i)
+            on choose: free_entry(f, s.selected)
         }
-        ui.MenuButton("Sort", icon: .arrow_up_down, icon_only: true) {
-            ui.MenuItem("Sort by name", checked: s.sort == .name) {
-                on choose: sort_by(f, .name)
-            }
-            ui.MenuItem("Sort by size", checked: s.sort == .size) {
-                on choose: sort_by(f, .size)
-            }
-            ui.MenuItem("Sort by kind", checked: s.sort == .format) {
-                on choose: sort_by(f, .format)
-            }
-            ui.MenuItem("Sort by date", checked: s.sort == .modified) {
-                on choose: sort_by(f, .modified)
-            }
-            ui.MenuItem("Ascending", checked: s.ascending) {
-                on choose: ascending(f, true)
-            }
-            ui.MenuItem("Descending", checked: not s.ascending) {
-                on choose: ascending(f, false)
-            }
+        ui.MenuSeparator()
+        ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C", disabled: acted_on(f).is_empty()) {
+            on choose: copy(f)
         }
-        ui.MenuButton("View options", icon: .sliders_horizontal, icon_only: true) {
-            ui.MenuItem(
-                if s.hidden { "Hide hidden files" } else { "Show hidden files" },
-                icon: .eye,
-            ) {
-                on choose: toggle_hidden(f, not s.hidden)
-            }
-            ui.MenuItem("Larger", icon: .zoom_in, key: "Ctrl+=", disabled: s.zoom == 2) {
-                on choose: zoom_in(f)
-            }
-            ui.MenuItem("Smaller", icon: .zoom_out, key: "Ctrl+-", disabled: s.zoom == 0) {
-                on choose: zoom_out(f)
-            }
-            ui.MenuItem("Actual size", icon: .maximize, disabled: s.zoom == 1) {
-                on choose: zoom_reset(f)
-            }
-            ui.MenuSeparator()
-            ui.MenuItem("New folder", icon: .folder_plus) {
-                on choose: set(naming, "new").then(set(name, ""))
-            }
-            ui.MenuItem("New file", icon: .file_plus) {
-                on choose: start_new_file(f).then(set(naming, "new-file")).then(set(name, ""))
-            }
-            ui.MenuItem("Refresh", icon: .refresh) {
-                on choose: refresh(f)
-            }
-            ui.MenuSeparator()
-            ui.MenuItem("Select all", icon: .check, key: "Ctrl+A") {
-                on choose: select_all(f)
-            }
-            ui.MenuItem("Clear selection", icon: .x, disabled: acted_on(f).is_empty()) {
-                on choose: clear_selection(f)
-            }
-            ui.MenuItem("Undo", icon: .undo_2, key: "Ctrl+Z", disabled: not can_undo(s)) {
-                on choose: undo_last(f)
-            }
-            ui.MenuItem("Keyboard shortcuts", icon: .command, key: "Ctrl+/") {
-                on choose: keyboard_shortcuts(f)
-            }
-            if let mark = f.favorites.find(x -> x.place == s.here) {
-                let at = f.favorites.index_of(mark) ?? 0
-                ui.MenuItem("Remove from Favorites", icon: .star_off) {
-                    on choose: remove_current_favorite(f)
-                }
-                if at > 0 {
-                    if let before = f.favorites.at(at - 1) {
-                        ui.MenuItem("Move up in Favorites", icon: .arrow_up) {
-                            on choose: move_favorite(f, s.here, before.place, true)
-                        }
-                    }
-                }
-                if at + 1 < f.favorites.len() {
-                    if let after = f.favorites.at(at + 1) {
-                        ui.MenuItem("Move down in Favorites", icon: .arrow_down) {
-                            on choose: move_favorite(f, s.here, after.place, false)
-                        }
-                    }
-                }
-            }
-            ui.MenuSeparator()
-            ui.MenuItem("Share…", icon: .share, disabled: acted_on(f).is_empty()) {
-                on choose: start_share(f, s.selected)
-            }
-            ui.MenuItem(
-                "Version history…",
-                icon: .history,
-                disabled: not workspace_place(s.here),
-            ) {
-                on choose: show_history(f, s.selected)
-            }
-            ui.MenuItem("Keep offline", icon: .pin, disabled: acted_on(f).is_empty()) {
-                on choose: keep_entry(f, s.selected, true)
-            }
-            ui.MenuItem("Use automatic storage", icon: .pin_off, disabled: acted_on(f).is_empty()) {
-                on choose: keep_entry(f, s.selected, false)
-            }
-            ui.MenuItem(
-                "Free local space",
-                icon: .trash,
-                destructive: true,
-                disabled: acted_on(f).is_empty(),
-            ) {
-                on choose: free_entry(f, s.selected)
-            }
-            ui.MenuSeparator()
-            ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C", disabled: acted_on(f).is_empty()) {
-                on choose: copy(f)
-            }
-            ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X", disabled: acted_on(f).is_empty()) {
-                on choose: cut(f)
-            }
-            ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
-                on choose: paste(f)
-            }
-            ui.MenuItem("Compress to ZIP", icon: .file_archive, disabled: acted_on(f).is_empty()) {
-                on choose: compress_selection(f, true)
-            }
-            ui.MenuItem(
-                "Compress to TAR.ZST",
-                icon: .file_archive,
-                disabled: acted_on(f).is_empty(),
-            ) {
-                on choose: compress_selection(f, false)
-            }
-            ui.MenuItem(
-                "Move to Trash",
-                icon: .trash_2,
-                destructive: true,
-                key: "Delete",
-                disabled: acted_on(f).is_empty(),
-            ) {
-                on choose: trash_entries(f, acted_on(f))
-            }
-            if s.here == "trash" {
-                ui.MenuItem("Empty Trash", icon: .trash, destructive: true) {
-                    on choose: empty_trash(f)
-                }
+        ui.MenuItem("Cut", icon: .scissors, key: "Ctrl+X", disabled: acted_on(f).is_empty()) {
+            on choose: cut(f)
+        }
+        ui.MenuItem("Paste", icon: .clipboard_paste, key: "Ctrl+V") {
+            on choose: paste(f)
+        }
+        ui.MenuItem("Compress to ZIP", icon: .file_archive, disabled: acted_on(f).is_empty()) {
+            on choose: compress_selection(f, true)
+        }
+        ui.MenuItem("Compress to TAR.ZST", icon: .file_archive, disabled: acted_on(f).is_empty()) {
+            on choose: compress_selection(f, false)
+        }
+        ui.MenuItem(
+            "Move to Trash",
+            icon: .trash_2,
+            destructive: true,
+            key: "Delete",
+            disabled: acted_on(f).is_empty(),
+        ) {
+            on choose: trash_entries(f, acted_on(f))
+        }
+        if s.here == "trash" {
+            ui.MenuItem("Empty Trash", icon: .trash, destructive: true) {
+                on choose: empty_trash(f)
             }
         }
     }
@@ -4669,14 +4672,16 @@ view selection_bar(
             if s.chosen.len() > 1 {
                 text(std.size(total_bytes, false), role: .caption, secondary: true)
             }
-            ui.Button("Copy", icon: .copy, size: .small, role: .plain) {
-                on press: copy(f)
-            }
-            ui.Button("Cut", icon: .scissors, size: .small, role: .plain) {
-                on press: cut(f)
-            }
-            ui.Button("Compress", icon: .file_archive, size: .small, role: .plain) {
-                on press: compress_selection(f, true)
+            if not space.compact {
+                ui.Button("Copy", icon: .copy, size: .small, role: .plain) {
+                    on press: copy(f)
+                }
+                ui.Button("Cut", icon: .scissors, size: .small, role: .plain) {
+                    on press: cut(f)
+                }
+                ui.Button("Compress", icon: .file_archive, size: .small, role: .plain) {
+                    on press: compress_selection(f, true)
+                }
             }
             if s.chosen.len() == 1 {
                 if let single = selected_entries.first() {
@@ -4685,8 +4690,10 @@ view selection_bar(
                     }
                 }
             }
-            ui.Button("Move to Trash", icon: .trash_2, size: .small, role: .destructive) {
-                on press: trash_entries(f, acted_on(f))
+            if not space.compact {
+                ui.Button("Move to Trash", icon: .trash_2, size: .small, role: .plain) {
+                    on press: trash_entries(f, acted_on(f))
+                }
             }
             ui.Button("Clear", icon: .x, size: .small, role: .plain) {
                 on press: clear_selection(f)
@@ -4940,7 +4947,22 @@ view inspected(f: Files, s: Session, entries: List<Entry>) {
         }
     } else if let e = picked {
         stack(gap: .group) {
-            text(e.name, role: .title)
+            ui.Swapped(shown: e.path) {
+                stack(gap: .sibling) {
+                    text(e.name, role: .title)
+                    if s.previewed == e.path {
+                        if let picture = s.preview {
+                            ui.Image(src: picture.url, alt: e.name, fit: .contain, aspect: 3 / 2)
+                        } else if s.words != "" {
+                            ui.Card {
+                                body: {
+                                    ui.Text(s.words, lines: 8)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             row(gap: .tight, align: .center, wrap: true) {
                 if s.here == "trash" {
                     ui.Button("Restore", icon: .arrow_up_from_line, size: .small, role: .primary) {
@@ -4966,11 +4988,13 @@ view inspected(f: Files, s: Session, entries: List<Entry>) {
                     ) {
                         on press: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
                     }
-                    ui.Button("Copy", icon: .copy, size: .small) {
-                        on press: carry_row(f, e.path, false)
-                    }
-                    ui.Button("Trash", icon: .trash_2, size: .small, role: .destructive) {
-                        on press: trash_row(f, e.path)
+                    if not folder_place(s.here) {
+                        ui.Button("Copy", icon: .copy, size: .small) {
+                            on press: carry_row(f, e.path, false)
+                        }
+                        ui.Button("Trash", icon: .trash_2, size: .small, role: .destructive) {
+                            on press: trash_row(f, e.path)
+                        }
                     }
                 }
             }
@@ -5021,16 +5045,9 @@ view inspected(f: Files, s: Session, entries: List<Entry>) {
                 }
             }
             keeping(f, s, e)
-            if let picture = s.preview {
-                ui.Image(src: picture.url, alt: e.name, fit: .contain)
-            }
-            if s.words != "" {
-                text(s.words, role: .caption)
-            }
         }
     } else {
         stack(gap: .group) {
-            text(name_of(s.here), role: .title)
             text("Select a file to see what it is.", role: .caption, secondary: true)
             if folder_place(s.here) {
                 ui.Section("Access") {

@@ -233,7 +233,18 @@ impl ChromeBody {
         }
         let radius = match self.shape {
             ChromeShape::Square => 0.0,
-            ChromeShape::Rounded => f64::from(theme.tokens.radii.panel).min(rect.height() / 2.0),
+            ChromeShape::Rounded => {
+                let side = rect.width().min(rect.height());
+                let panel = f64::from(theme.tokens.radii.panel);
+                // Follow the resting tiles, never their animated height. A
+                // vertical dock has the same silhouette as a horizontal one.
+                let radius = if self.reserve {
+                    (self.rest_across.unwrap_or(side) * 0.31).clamp(panel, panel * 1.65)
+                } else {
+                    panel
+                };
+                radius.min(side * 0.5)
+            }
         };
         let body = RoundedRect::from_rect(rect, radius);
         if radius > 0.0 {

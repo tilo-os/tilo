@@ -111,7 +111,7 @@ view traditional_desktop(a: Layout, lists: Bool) {
     state finished: List<Text> = []
     let front = front_place(a)
     let placed = strips_here(a).filter(s -> s.placed)
-    ui.Map(name: "Desktop", ground: true, fill) {
+    ui.Map(name: "Desktop", fill) {
         // A frame's trailing edge or corner dragged: the person sizes the window there, the
         // camera's own edge grab. Without it the map follows the pointer and then takes the size
         // back, so the drag teaches a gesture that never lands.

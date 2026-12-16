@@ -453,6 +453,7 @@ d-x6q5wlkw = Einträge in den Papierkorb~present
 d-dkeycb6f = Favorit hinzufügen~present
 
 d-n9jkqy4o = Dateien
+    .w-locations = Orte
     .w-new-empty-file = Neue leere Datei…
     .w-markdown-document-md = Markdown-Dokument (.md)
     .w-plain-text-txt = Klartext (.txt)
@@ -496,7 +497,6 @@ d-n9jkqy4o = Dateien
     .w-how-the-folder-shows = Wie der Ordner erscheint
     .w-list = Liste
     .w-grid = Raster
-    .w-sort = Sortieren
     .w-sort-by-name = Nach Namen sortieren
     .w-sort-by-size = Nach Größe sortieren
     .w-sort-by-kind = Nach Art sortieren

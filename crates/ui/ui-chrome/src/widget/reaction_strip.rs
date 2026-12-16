@@ -890,7 +890,9 @@ fn paint_pill(
 fn paint_add(ctx: &mut PaintCtx<'_>, rect: Rect, hovered: bool, metrics: &StripMetrics) {
     let ground = ctx.theme.tokens.colors.surfaces.content;
     let colors = ChipStyle::Neutral.colors(ctx.theme, ground, false, hovered);
-    paint_body(ctx, rect, colors.fill, colors.edge);
+    if hovered || ctx.theme.colors_are_forced() {
+        paint_body(ctx, rect, colors.fill, colors.edge);
+    }
     let ink = if hovered { colors.ink } else { colors.lead };
     tilo_ui_base::icons::draw_icon(
         ctx.scene,

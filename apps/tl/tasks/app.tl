@@ -3279,7 +3279,9 @@ fn placed(t: Task, project: Option<Project>) -> Option<Text> {
 /// its steps are and its labels.
 view task_row(t: Task, project: Option<Project>, day: Bool, under: Option<Task>, card: Bool) {
     let due: Option<Date> = if day { .none } else { own_due(t, under) }
-    let standing = if card { subtask_count(t) ?? "" } else { status_word(t.status) }
+    let standing = if card {
+        subtask_count(t) ?? ""
+    } else if t.status == .backlog { "" } else { status_word(t.status) }
     row(
         t.title,
         checkbox: t.done,
@@ -3403,42 +3405,54 @@ template view task_body(t: Task) {
         }
         std.body() {
             std.suggestions(t)
-            facts(t) {
-                ui.MenuButton(t.project?.name ?? "Inbox", icon: .folder) {
-                    ui.MenuItem("Inbox", icon: .inbox, checked: t.project == .none) {
-                        on choose: unfile(t)
-                    }
-                    for p in tasks.projects {
-                        ui.MenuItem(p.name, icon: .folder, checked: t.project == p) {
-                            on choose: file(t, p)
+            stack(gap: .related) {
+                facts(t)
+                row(gap: .related, wrap: true, align: .center) {
+                    ui.MenuButton(
+                        t.project?.name ?? "Inbox",
+                        icon: .folder,
+                        size: .small,
+                        role: .plain,
+                    ) {
+                        ui.MenuItem("Inbox", icon: .inbox, checked: t.project == .none) {
+                            on choose: unfile(t)
+                        }
+                        for p in tasks.projects {
+                            ui.MenuItem(p.name, icon: .folder, checked: t.project == p) {
+                                on choose: file(t, p)
+                            }
                         }
                     }
-                }
-                ui.MenuButton(
-                    if let e = t.estimate { "{e} points" } else { "Estimate" },
-                    icon: .gauge,
-                ) {
-                    for n in [1, 2, 3, 5, 8, 13] {
-                        ui.MenuItem("{n}", checked: t.estimate == .some(n)) {
-                            on choose: estimate(t, .some(n))
+                    ui.MenuButton(
+                        if let e = t.estimate { "{e} points" } else { "Estimate" },
+                        icon: .gauge,
+                        size: .small,
+                        role: .plain,
+                    ) {
+                        for n in [1, 2, 3, 5, 8, 13] {
+                            ui.MenuItem("{n}", checked: t.estimate == .some(n)) {
+                                on choose: estimate(t, .some(n))
+                            }
+                        }
+                        ui.MenuItem("No estimate", checked: t.estimate == .none) {
+                            on choose: estimate(t, .none)
                         }
                     }
-                    ui.MenuItem("No estimate", checked: t.estimate == .none) {
-                        on choose: estimate(t, .none)
+                    ui.MenuButton(
+                        if t.remind == .none { "Remind" } else { "Reminder set" },
+                        icon: .bell,
+                        size: .small,
+                        role: .plain,
+                    ) {
+                        ui.MenuItem("Remind me…", icon: .bell) {
+                            on choose: remind_at(t)
+                        }
+                        ui.MenuItem("No reminder", icon: .bell_off, checked: t.remind == .none) {
+                            on choose: remind_clear(t)
+                        }
                     }
+                    ui.Text("#{t.number}", role: .caption, secondary: true)
                 }
-                ui.MenuButton(
-                    if t.remind == .none { "Remind" } else { "Reminder set" },
-                    icon: .bell,
-                ) {
-                    ui.MenuItem("Remind me…", icon: .bell) {
-                        on choose: remind_at(t)
-                    }
-                    ui.MenuItem("No reminder", icon: .bell_off, checked: t.remind == .none) {
-                        on choose: remind_clear(t)
-                    }
-                }
-                ui.Text("#{t.number}", secondary: true)
             }
             if not t.related.is_empty() {
                 section("Related") {
@@ -3527,7 +3541,13 @@ view project_page(p: Project) {
             stack(gap: .related) {
                 // The page's title is the input the window's own bar names it by, alone on its
                 // line: what the window puts beside a title stands there.
-                ui.TextInput(bind: p.name, placeholder: "Enter name", title: true, fill: 1.0)
+                ui.TextInput(
+                    bind: p.name,
+                    placeholder: "Enter name",
+                    title: true,
+                    min: 4rem,
+                    fill: 1.0,
+                )
                 // Whether it is a project or an area is the field's own chip, and what the one
                 // the project is says of the work it holds.
                 facts(p)

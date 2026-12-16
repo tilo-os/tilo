@@ -1415,6 +1415,8 @@ view notebook(nb: Notebook) {
     state shown_tag: Text = ""
     // The open note's headings, as its editor reports them, and the heading a person last chose
     // in the map of them: what the page shows of them without reading the whole note.
+    state format_ask: Option<Text> = .none
+    state asked: Int = 0
     state heading_lines: List<Text> = []
     state heading_levels: List<Int> = []
     state reveal: Option<Text> = .none
@@ -1503,7 +1505,7 @@ view notebook(nb: Notebook) {
         }
         doc: {
             if let n = open_note {
-                note_page(n, heading_lines, heading_levels, reveal)
+                note_page(n, heading_lines, heading_levels, reveal, format_ask, asked, true)
             } else if filter_mode == "pinned" or filter_mode == "archived" {
                 filtered_notes(nb, filter_mode)
             } else if let t = nb.tags.find(x -> x.name == shown_tag) {
@@ -1637,7 +1639,7 @@ view notebook_head(open: Option<Note>) {
 view notebook_menu(open: Option<Note>) {
     // The notebook is read where a command runs, never where the button draws: the head stands
     // with the window's first frame, before the store answers a read of the notebook.
-    ui.MenuButton("File", icon: .file_plus) {
+    ui.MenuButton("File", icon: .file_plus, role: .plain, size: .small) {
         ui.MenuItem("Import Markdown…", icon: .file_plus) {
             on choose: file.choose(import_markdown(root Notebook), accept: ["text/markdown"])
         }
@@ -1719,11 +1721,88 @@ view note_row(n: Note) {
 
 /// A note's window of its own: its page, as a document the window is for.
 view note_editor(n: Note) {
+    state format_ask: Option<Text> = .none
+    state asked: Int = 0
     state heading_lines: List<Text> = []
     state heading_levels: List<Int> = []
     state reveal: Option<Text> = .none
-    std.document(n) {
-        note_page(n, heading_lines, heading_levels, reveal)
+    ui.NavShell(content_kind: .document, title: meta(n).title) {
+        leading: {
+            note_tools(n, format_ask, asked)
+        }
+        content: {
+            std.document_page {
+                note_page(n, heading_lines, heading_levels, reveal, format_ask, asked, false)
+            }
+        }
+    }
+}
+
+/// The standalone note keeps formatting in its window row as the page scrolls.
+/// Inside the notebook the tree already uses that row for navigation.
+template view note_tools(n: Note, format_ask: State<Option<Text>>, asked: State<Int>) {
+    ui.Toolbar {
+        ui.ToolbarButton("Bold", icon: .bold, key: "Ctrl+B", priority: 20) {
+            on press: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
+        }
+        ui.ToolbarButton("Italic", icon: .italic, key: "Ctrl+I", priority: 19) {
+            on press: set(asked, asked + 1).then(set(format_ask, "italic:{asked + 1}"))
+        }
+        ui.ToolbarButton("Strikethrough", icon: .strikethrough, priority: 18) {
+            on press: set(asked, asked + 1).then(set(format_ask, "strike:{asked + 1}"))
+        }
+        ui.ToolbarButton("Inline code", icon: .code, priority: 17) {
+            on press: set(asked, asked + 1).then(set(format_ask, "code:{asked + 1}"))
+        }
+        ui.ToolbarSeparator()
+        ui.ToolbarButton("Heading 1", icon: .heading_1, priority: 16) {
+            on press: set(asked, asked + 1).then(set(format_ask, "heading:1:{asked + 1}"))
+        }
+        ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 15) {
+            on press: set(asked, asked + 1).then(set(format_ask, "heading:2:{asked + 1}"))
+        }
+        ui.ToolbarButton("Bulleted list", icon: .list, priority: 14) {
+            on press: set(asked, asked + 1).then(set(format_ask, "bullets:{asked + 1}"))
+        }
+        ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 12) {
+            on press: set(asked, asked + 1).then(set(format_ask, "numbers:{asked + 1}"))
+        }
+        ui.ToolbarSeparator()
+        ui.ToolbarButton("Checklist", icon: .circle_check, priority: 11) {
+            on press: set(asked, asked + 1).then(set(format_ask, "checklist:{asked + 1}"))
+        }
+        ui.ToolbarButton("Code block", icon: .file_code, priority: 10) {
+            on press: set(asked, asked + 1).then(set(format_ask, "codeblock:{asked + 1}"))
+        }
+        ui.ToolbarButton("Quote", icon: .quote, priority: 9) {
+            on press: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
+        }
+        ui.ToolbarButton("Callout", icon: .sparkles, priority: 8) {
+            on press: set(asked, asked + 1).then(set(format_ask, "callout:{asked + 1}"))
+        }
+        ui.ToolbarButton("Divider", icon: .minus, priority: 7) {
+            on press: set(asked, asked + 1).then(set(format_ask, "divider:{asked + 1}"))
+        }
+        ui.ToolbarSeparator()
+        ui.ToolbarButton(
+            if n.pinned { "Unpin" } else { "Pin" },
+            icon: if n.pinned { .pin_off } else { .pin },
+            toggled: n.pinned,
+            priority: 6,
+        ) {
+            on press: pin(n)
+        }
+        ui.ToolbarButton(
+            if n.archived { "Restore" } else { "Archive" },
+            icon: .archive,
+            toggled: n.archived,
+            priority: 5,
+        ) {
+            on press: archive(n)
+        }
+        ui.ToolbarButton("Copy link", icon: .link, priority: 4) {
+            on press: copy_link(n)
+        }
     }
 }
 
@@ -1737,6 +1816,9 @@ template view note_page(
     headings: State<List<Text>>,
     heading_levels: State<List<Int>>,
     reveal: State<Option<Text>>,
+    format_ask: State<Option<Text>>,
+    asked: State<Int>,
+    inline_tools: Bool,
 ) {
     let nb = root Notebook
     state linking: Bool = false
@@ -1747,8 +1829,6 @@ template view note_page(
     // one page from the next.
     state page_place: Int = 0
     state page_ask: Int = 0
-    state format_ask: Option<Text> = .none
-    state asked: Int = 0
     let sub_notes: List<Note> = nb.notes.filter(x -> x.parent == n and not x.archived)
     let backlinks: List<Note> = nb.notes.filter(
         other -> other != n
@@ -1797,69 +1877,8 @@ template view note_page(
                     }
                 }
             }
-            // Rich formatting & block insertion toolbar for quick markdown ergonomics.
-            ui.Toolbar {
-                ui.ToolbarButton("Bold", icon: .bold, key: "Ctrl+B", priority: 20) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
-                }
-                ui.ToolbarButton("Italic", icon: .italic, key: "Ctrl+I", priority: 19) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "italic:{asked + 1}"))
-                }
-                ui.ToolbarButton("Strikethrough", icon: .strikethrough, priority: 18) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "strike:{asked + 1}"))
-                }
-                ui.ToolbarButton("Inline code", icon: .code, priority: 17) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "code:{asked + 1}"))
-                }
-                ui.ToolbarSeparator()
-                ui.ToolbarButton("Heading 1", icon: .heading_1, priority: 16) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "heading:1:{asked + 1}"))
-                }
-                ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 15) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "heading:2:{asked + 1}"))
-                }
-                ui.ToolbarButton("Bulleted list", icon: .list, priority: 14) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "bullets:{asked + 1}"))
-                }
-                ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 12) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "numbers:{asked + 1}"))
-                }
-                ui.ToolbarSeparator()
-                ui.ToolbarButton("Checklist", icon: .circle_check, priority: 11) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "checklist:{asked + 1}"))
-                }
-                ui.ToolbarButton("Code block", icon: .file_code, priority: 10) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "codeblock:{asked + 1}"))
-                }
-                ui.ToolbarButton("Quote", icon: .quote, priority: 9) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
-                }
-                ui.ToolbarButton("Callout", icon: .sparkles, priority: 8) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "callout:{asked + 1}"))
-                }
-                ui.ToolbarButton("Divider", icon: .minus, priority: 7) {
-                    on press: set(asked, asked + 1).then(set(format_ask, "divider:{asked + 1}"))
-                }
-                ui.ToolbarSeparator()
-                ui.ToolbarButton(
-                    if n.pinned { "Unpin" } else { "Pin" },
-                    icon: if n.pinned { .pin_off } else { .pin },
-                    toggled: n.pinned,
-                    priority: 6,
-                ) {
-                    on press: pin(n)
-                }
-                ui.ToolbarButton(
-                    if n.archived { "Restore" } else { "Archive" },
-                    icon: .archive,
-                    toggled: n.archived,
-                    priority: 5,
-                ) {
-                    on press: archive(n)
-                }
-                ui.ToolbarButton("Copy link", icon: .link, priority: 4) {
-                    on press: copy_link(n)
-                }
+            if inline_tools {
+                note_tools(n, format_ask, asked)
             }
         }
         // What `[[` offers: the notebook's notes that hold what is typed in it, asked of the
@@ -1917,7 +1936,6 @@ template view note_page(
                             title: meta(child).title,
                             secondary: child.body.excerpt,
                             icon: if child.pinned { .pin } else { .file_text },
-                            dense: true,
                         ) {
                             on activate: open(child)
                         }
@@ -1932,12 +1950,7 @@ template view note_page(
             section("Backlinks ({backlinks.len()})") {
                 stack(gap: .tight) {
                     for b in backlinks {
-                        ui.ListRow(
-                            title: meta(b).title,
-                            secondary: b.body.excerpt,
-                            icon: .link,
-                            dense: true,
-                        ) {
+                        ui.ListRow(title: meta(b).title, secondary: b.body.excerpt, icon: .link) {
                             on activate: open(b)
                         }
                     }
@@ -2016,7 +2029,7 @@ view note_details(n: Note) {
         // fact never breaks: where the line is short of room the whole fact moves down to the
         // next line, beside the trail.
         // The gap separates one fact from the next; no glyph stands between them.
-        row(gap: .related, align: .center, fill: 0.0, wrap: true) {
+        row(gap: .sibling, align: .center, fill: 0.0, wrap: true) {
             // A page brought over from another service says where it came from and whose words
             // it is, once, before the facts of this notebook: it was not made here.
             if n.service != "" {
@@ -2050,11 +2063,9 @@ view note_details(n: Note) {
                     text("1 word", role: .caption, secondary: true)
                 } else {
                     text("{count} words", role: .caption, secondary: true)
-                    text(
-                        if count < 200 { "< 1 min read" } else { "{mins} min read" },
-                        role: .caption,
-                        secondary: true,
-                    )
+                    if count >= 200 {
+                        text("{mins} min read", role: .caption, secondary: true)
+                    }
                 }
             }
             if tasks_total > 0 {

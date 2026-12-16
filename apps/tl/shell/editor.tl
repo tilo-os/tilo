@@ -378,7 +378,7 @@ view desktop_editor(s: Shell, compact: Bool) {
 /// own header. The frame decoration selects its inspector instead of moving it.
 view editor_windows(a: Layout) {
     let front = front_place(a)
-    ui.Map(name: "Desktop", ground: true, fill) {
+    ui.Map(name: "Desktop", fill) {
         for focused in [false, true] {
             for s in strips_here(a).filter(h -> h.placed and not h.leaving) {
                 for p in places_of(a, s.key) {

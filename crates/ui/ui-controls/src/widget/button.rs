@@ -35,7 +35,7 @@ pub struct Button {
     /// The menu it opens stands open ([`MenuButton`](crate::widget::MenuButton)): it shows held,
     /// as while it is pressed, until the menu closes.
     pub menu_open: bool,
-    /// It shows a value chosen from a list ([`Self::showing_choice`]): it wears a field's edge.
+    /// A current value with a menu, such as a date, person or status.
     shows_choice: bool,
     /// Accessible name for an icon-only button (empty visible label);
     /// left unset when the label itself serves as the accessible name.
@@ -422,8 +422,9 @@ impl Button {
     pub fn showing_choice(mut self) -> Self {
         self.opens_menu = true;
         self.shows_choice = true;
-        self.dirty = true;
-        self
+        // The value and disclosure arrow identify an inline choice together.
+        // Keep a whole row of facts quieter than the document's main action.
+        self.control_size(ControlSize::Small)
     }
 
     pub fn set_label(&mut self, label: impl Into<String>, placeholder: bool) {
@@ -1847,13 +1848,15 @@ impl FacePaint<'_> {
         // none does the toolkit's own hairline stand in for the rest edge.
         let bordered = painted.is_some()
             || tilo_ui_base::surface::control_face(ctx.scene, ctx.transform, &shape, fill, theme);
-        // A button showing a choice (a day, a person, a case) is a field that opens a list: it
-        // wears the edge a dropdown wears, so the choosers of one form read as one kind.
-        let edge = if edge.is_some() {
-            edge
-        } else if bordered {
-            None
-        } else if self.field && self.role == ButtonRole::Secondary {
+        let edge = if self.field
+            && self.role == ButtonRole::Secondary
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
+        {
+            // The chevron stays legible on its own. Theme-drawn borders and
+            // keyboard focus take precedence over this quiet resting edge.
+            (!bordered).then_some(theme.tokens.colors.overlay_border_subtle)
+        } else if self.field && self.role == ButtonRole::Secondary && edge.is_none() && !bordered {
             Some(tilo_ui_base::surface::edge_on(
                 theme.tokens.colors.surfaces.raised,
             ))

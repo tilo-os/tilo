@@ -249,7 +249,7 @@ d-6wqou47w = Notizeditor
     .w-quote = Zitat
     .w-callout = Hinweisbox
     .w-divider = Trennlinie
-    .w-sub-notes = Unternotizen
+    .w-sub-notes = Unternotizen ({ $len })
     .w-new-sub-note = Neue Unternotiz
     .w-unpin = Loslösen
     .w-pin = Anpinnen
@@ -272,7 +272,6 @@ d-nki6assy = Notizangaben
     .w-edited = Bearbeitet
     .w-1-word = 1 Wort
     .w-words = { $count } Wörter
-    .w-1-min-read = < 1 Min. Lesezeit
     .w-min-read = { $mins } Min. Lesezeit
     .w-done = { $tasks_done }/{ $tasks_total } erledigt
 

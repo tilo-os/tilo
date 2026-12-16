@@ -11627,7 +11627,7 @@
         },
         {
           "name": "tile",
-          "doc": "App identity for a themed square behind a dock icon. Omit for a bare control.",
+          "doc": "Icon name or app identity for a themed square behind a dock icon. Omit for a bare control.",
           "type": {
             "option": "text"
           }
