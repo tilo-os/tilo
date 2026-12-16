@@ -167,7 +167,7 @@ impl Platform for PinnedPlatform {
 }
 
 /// A platform that overrides only `now()` (leaving `moment()` at the trait default), so tests
-/// verify the default reads and parses `self.now()` at most once per `shown`/`sentence`/`zone`.
+/// verify the default reads and parses `self.now()` once per `shown`/`sentence`/`zone`.
 struct TextOnlyPlatform {
     now: &'static str,
     now_calls: std::cell::Cell<usize>,
@@ -222,7 +222,7 @@ impl Platform for TextOnlyPlatform {
 
 /// An implementer that pins `moment()` (or only `now()`) gets `shown()`, `sentence()` and
 /// `zone()` from that single moment, never building/parsing text when `moment()` is overridden
-/// and parsing `now()` at most once per call (including when unparseable) on the default path.
+/// and parsing `now()` once per call on the default path.
 #[test]
 fn platform_defaults_derive_shown_and_sentence_from_now_and_zone() {
     struct ZoneGuard;
@@ -273,25 +273,4 @@ fn platform_defaults_derive_shown_and_sentence_from_now_and_zone() {
     assert_eq!(text_only.now_calls.get(), 2, "sentence reads now() once");
     assert_eq!(text_only.zone(), 0);
     assert_eq!(text_only.now_calls.get(), 3, "zone reads now() once");
-
-    // 3. Even an unparseable `now()` is read and warned once per call, not twice.
-    let invalid = TextOnlyPlatform::new("not-a-timestamp");
-    let _ = invalid.shown("date", "2026-10-27");
-    assert_eq!(
-        invalid.now_calls.get(),
-        1,
-        "unparseable now() is parsed once per shown() call"
-    );
-    let _ = invalid.sentence("date", "2026-10-27");
-    assert_eq!(
-        invalid.now_calls.get(),
-        2,
-        "unparseable now() is parsed once per sentence() call"
-    );
-    let _ = invalid.zone();
-    assert_eq!(
-        invalid.now_calls.get(),
-        3,
-        "unparseable now() is parsed once per zone() call"
-    );
 }

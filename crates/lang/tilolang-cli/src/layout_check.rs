@@ -3536,6 +3536,7 @@ mod screen_root {
     const SCREEN: &str = "so.tilo.lang.layoutscreen";
 
     fn packages() -> Rc<stage::Packages> {
+        stage::tests::hold_the_capture_wall();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tools/layout-check/tests/layout_check/screen");
         let search = vec![dir.parent().expect("tests/layout_check").to_path_buf()];
@@ -3641,6 +3642,7 @@ mod board_list {
     const BOARD: &str = "so.tilo.lang.layoutboard";
 
     fn packages() -> Rc<stage::Packages> {
+        stage::tests::hold_the_capture_wall();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../tools/layout-check/tests/layout_check/board");
         let search = vec![dir.parent().expect("tests/layout_check").to_path_buf()];

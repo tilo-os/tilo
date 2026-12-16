@@ -10,6 +10,7 @@ use tilo_ui_base::widget::Widget;
 use ui::kurbo::Rect;
 
 fn packages() -> (String, Rc<stage::Packages>) {
+    stage::tests::hold_the_capture_wall();
     let shell = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/shell");
     let search = vec![shell.parent().expect("apps/tl").to_path_buf()];
     let (built, platform) = super::build(&shell, &search, None).expect("the shell compiles");
@@ -23,6 +24,7 @@ fn packages() -> (String, Rc<stage::Packages>) {
 
 /// The app `name` and every package it uses, staged from `apps/tl/<name>`.
 fn app_packages(name: &str) -> Rc<stage::Packages> {
+    stage::tests::hold_the_capture_wall();
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../apps/tl")
         .join(name);
@@ -1824,7 +1826,6 @@ fn input_at(size: (u32, u32)) -> tilo_ui_base::interaction::InteractionEnvironme
 fn a_capture_shows_what_changed_and_its_catch_up_hangs_inside_the_window() {
     on_a_windows_stack(|| {
         tilo_app_window::i18n::ensure();
-        tilo_ui_base::clock::freeze_for_capture();
         let packages = tasks_packages();
         let mut away = away_at(&packages, (1280, 800));
         a_capture_writes_the_scenarios_steps_down_so_what_changed_shows(&mut away);
@@ -2016,7 +2017,6 @@ fn a_catch_up_hangs_inside_the_window_it_belongs_to(
 #[test]
 fn a_task_that_changed_since_you_looked_says_so_on_its_page() {
     tilo_app_window::i18n::ensure();
-    tilo_ui_base::clock::freeze_for_capture();
     let packages = tasks_packages();
     let mut changed = stage::Staged::over(
         "so.tilo.tasks",
@@ -2083,7 +2083,6 @@ fn a_task_that_changed_since_you_looked_says_so_on_its_page() {
 #[test]
 fn chats_header_offers_one_named_way_to_make_a_channel() {
     tilo_app_window::i18n::ensure();
-    tilo_ui_base::clock::freeze_for_capture();
     let packages = app_packages("chat");
     for dark in [false, true] {
         let theme = if dark {
@@ -2208,7 +2207,6 @@ fn check_channel_action(packages: &stage::Packages, chat: &stage::Staged) {
 #[test]
 fn a_channel_counts_what_is_unseen_in_its_header_and_marks_no_message() {
     tilo_app_window::i18n::ensure();
-    tilo_ui_base::clock::freeze_for_capture();
     let packages = app_packages("chat");
     let mut channels = stage::Staged::over(
         "so.tilo.chat",
@@ -2656,7 +2654,6 @@ fn a_narrow_channels_mark_opens_its_catch_up() {
     // and it opens the catch-up as a sheet across the window's foot.
     on_a_windows_stack(|| {
         tilo_app_window::i18n::ensure();
-        tilo_ui_base::clock::freeze_for_capture();
         let packages = app_packages("chat");
         let mut channels = stage::Staged::over(
             "so.tilo.chat",
@@ -2749,7 +2746,6 @@ fn a_narrow_channels_mark_opens_its_catch_up() {
 #[test]
 fn a_catch_up_row_counts_the_messages_a_step_holds_in_its_sentence() {
     tilo_app_window::i18n::ensure();
-    tilo_ui_base::clock::freeze_for_capture();
     let packages = app_packages("chat");
     // A thread two people wrote in: two posts, by two people, and nothing else since.
     let mut thread = stage::Staged::over(
@@ -2795,7 +2791,6 @@ fn a_task_two_people_changed_names_them_both_in_its_catch_up() {
     // One row for the task however many changed it: everyone who did is named on the line, with a
     // face each, and what it says is the newest change's words.
     tilo_app_window::i18n::ensure();
-    tilo_ui_base::clock::freeze_for_capture();
     let packages = tasks_packages();
     let mut page = stage::Staged::over(
         "so.tilo.tasks",
@@ -2886,7 +2881,6 @@ fn a_task_two_people_changed_names_them_both_in_its_catch_up() {
 fn the_gallerys_controls_show_what_their_fields_hold() {
     on_a_windows_stack(|| {
         tilo_app_window::i18n::ensure();
-        tilo_ui_base::clock::freeze_for_capture();
         let packages = app_packages("gallery");
         let ty = packages
             .compiled

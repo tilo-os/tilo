@@ -65,23 +65,6 @@ pub struct Opening<'a> {
     pub open: Option<OpenedFile<'a>>,
     /// The link the app is opened with, which its `open-link` opens as a shell hands one over.
     pub link: Option<&'a str>,
-    /// What `now` reads in the app it runs, as ISO-8601 UTC text: a capture holds it at the time
-    /// it shows, so a staged window never reads the machine's date.
-    pub clock: Option<&'a str>,
-}
-
-/// Hold the clock the app the window runs reads `now` from at `clock`, when the opening names
-/// one: what a capture holds it at, so a scenario that names a week stands on that week and never
-/// on the machine's date.
-fn hold_the_clock(instance: &mut Instance, clock: Option<&str>) {
-    let Some(clock) = clock else { return };
-    // The first sync would create the host and run the opening action on the system clock.
-    // Load it first so the opening action and the views share the capture time.
-    instance.open_host();
-    if let Some(host) = instance.host() {
-        let clock = clock.to_owned();
-        host.set_clock(move || clock.clone());
-    }
 }
 
 impl Opening<'_> {
@@ -103,7 +86,6 @@ impl Opening<'_> {
             states: &[],
             open: None,
             link: None,
-            clock: None,
         }
     }
 }
@@ -147,7 +129,6 @@ impl Window {
             states,
             open,
             link,
-            clock,
         } = opening;
         theme.reduce_motion = true;
         let (app_end, window_end) = pair();
@@ -191,7 +172,6 @@ impl Window {
         if staged_first {
             instance.without_window();
         }
-        hold_the_clock(&mut instance, clock);
         instance.sync();
         // The providers the app uses that run here take its calls to them, so what its scenario
         // and its controls change of theirs is changed by their own actions.
@@ -425,7 +405,6 @@ impl ProtocolWindow {
             states,
             open,
             link,
-            clock,
             ..
         } = opening;
         let (app_end, window_end) = pair();
@@ -460,7 +439,6 @@ impl ProtocolWindow {
         if staged_first {
             instance.without_window();
         }
-        hold_the_clock(&mut instance, clock);
         instance.sync();
         let providers = packages.served(app)?;
         if let (Some(providers), Some(host)) = (&providers, instance.host()) {

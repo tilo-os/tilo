@@ -35,9 +35,6 @@ pub struct Packages {
     /// (`File.of_text`), kept in memory, as a window laid out or run with nothing on disk holds
     /// it.
     content: ContentStore,
-    /// The instant its windows read `now` as, for a run that measures against one moment; `None`
-    /// reads the device's.
-    now: Option<String>,
     /// Whether it publishes what its host holds while its windows run, as an app host does.
     publish: bool,
     /// The providers each window runs beside its app ([`crate::services`]), made fresh for it.
@@ -59,7 +56,6 @@ impl Packages {
             platform,
             clipboard: page_clipboard(),
             content: ContentStore::memory(),
-            now: None,
             publish: false,
             services: Vec::new(),
             grants: std::collections::HashMap::new(),
@@ -105,14 +101,6 @@ impl Packages {
     #[must_use]
     pub fn with_clipboard(mut self, clipboard: Arc<dyn ClipboardBackend>) -> Self {
         self.clipboard = clipboard;
-        self
-    }
-
-    /// The same packages, reading `now` as every window's current instant, for a run that
-    /// measures against one moment.
-    #[must_use]
-    pub fn with_now(mut self, now: impl Into<String>) -> Self {
-        self.now = Some(now.into());
         self
     }
 
@@ -237,9 +225,7 @@ impl Platform for Packages {
     }
 
     fn now(&self) -> String {
-        self.now
-            .clone()
-            .unwrap_or_else(tilolang_tilo::instance::wall_now)
+        tilolang_tilo::instance::wall_now()
     }
 
     fn moment(&self) -> tilolang_tilo::instance::Zoned {

@@ -34,20 +34,18 @@ pub fn wall_moment() -> Zoned {
     tilo_local_time::now()
 }
 
-/// Parse `now` (ISO-8601 UTC text from [`Platform::now`]), falling back to the wall clock when a
-/// synthetic test string is not a valid timestamp.
-fn parse_now(now: &str) -> jiff::Timestamp {
-    match now.parse() {
-        Ok(timestamp) => timestamp,
-        Err(error) => {
-            tracing::warn!(
-                now,
-                %error,
-                "Platform::now returned an unparseable timestamp; falling back to local wall clock"
-            );
-            tilo_local_time::now_instant()
-        }
-    }
+/// The moment `now` (ISO-8601 UTC text from [`Platform::now`]) reads in the person's zone: the one
+/// [`Platform::moment`] reading, so what a view shows as `Today` stands on the same clock as
+/// `now`.
+#[expect(
+    clippy::panic,
+    reason = "a platform that names no time is a caller's bug"
+)]
+fn moment_at(now: &str) -> Zoned {
+    let at: jiff::Timestamp = now
+        .parse()
+        .unwrap_or_else(|error| panic!("`{now}` is not a time: {error}"));
+    tilo_local_time::at(at)
 }
 
 /// How the stored `value` of a day, moment or duration (`kind` is `date`, `time` or `duration`)
@@ -222,14 +220,9 @@ pub trait Platform {
     fn now(&self) -> String;
 
     /// The current moment in the person's local zone, used by [`Self::zone`], [`Self::shown`]
-    /// and [`Self::sentence`].
-    ///
-    /// Live hosts override this with [`wall_moment`] so each call makes one clock read and one
-    /// zone lookup without building or parsing text. The default parses [`Self::now`] once in the
-    /// thread's or device's local zone, so test and benchmark platforms that pin `now()` stay
-    /// consistent and warn at most once per call if `now()` is not ISO-8601.
+    /// and [`Self::sentence`]: what [`Self::now`] names, in that zone.
     fn moment(&self) -> Zoned {
-        tilo_local_time::at(parse_now(&self.now()))
+        moment_at(&self.now())
     }
 
     /// The language the person reads and types in (`de`, `en`): what a date or a time typed in

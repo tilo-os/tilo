@@ -28,7 +28,7 @@ scenario "a task that is late" -> Task {
             title: "Book the engineer's visit",
             parent: call,
             project: flat,
-            due: 2026-07-02,
+            due: 2026-06-30,
         ),
     )
     call

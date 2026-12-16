@@ -203,14 +203,10 @@ fn first_frame(
     Ok(())
 }
 
-/// The packages the cost example's instances run on: the fixed instant every window reads, and
-/// the publication an app host keeps, which the memory it counts includes.
+/// The packages the cost example's instances run on: a capture's held wall clock and publication.
 fn bench_platform(packages: Vec<Compiled>) -> Rc<Packages> {
-    Rc::new(
-        Packages::new(Rc::new(packages), Vec::new())
-            .with_now("2026-10-27T10:00:00Z")
-            .publishing(),
-    )
+    tilo_ui_base::clock::freeze_for_capture();
+    Rc::new(Packages::new(Rc::new(packages), Vec::new()).publishing())
 }
 
 fn main() -> Result<(), String> {

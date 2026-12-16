@@ -1415,7 +1415,7 @@ tilo_test_env::scenario! {
         );
         assert_eq!(
             day("Book the engineer's visit").as_deref(),
-            Some("2026-07-02"),
+            Some("2026-06-30"),
             "a step due another day names it"
         );
         let kind = |title: &str| {

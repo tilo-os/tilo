@@ -20,11 +20,6 @@ const SETTLE_BOUND: tilo_process_services::time::Duration =
 pub use tilolang_window::Packages;
 use tilolang_window::{EXCHANGES, Opening, Window};
 
-/// What `now` reads in a staged window: the time every capture shows
-/// ([`tilo_ui_base::clock::CAPTURE_LOCAL_TIME`], 30 June 2026, 10:42), as ISO-8601 UTC text.
-/// A scenario's days stand on the week they name, never on the machine's date.
-const CAPTURE_CLOCK: &str = "2026-06-30T10:42:00Z";
-
 /// One window of the app, laid out by one frame pipeline that every configuration reuses.
 pub struct Staged {
     #[cfg(test)]
@@ -151,12 +146,18 @@ impl Staged {
             costs,
             states,
         } = staging;
+        // A held wall (a capture's, or a test thread's own) keeps the window off the machine's date.
+        if !tilo_ui_base::time::wall_frozen() {
+            return Err(
+                "the wall clock is not held, so a staged window would read the machine's date"
+                    .to_owned(),
+            );
+        }
         // A package's first scenario stands on what its outside services hold: the samples a
         // program linking those services registered (`tools/layout-check` registers the Mail and
         // Tube apps'), taken in through the services' origins before it runs. With none, it
         // opens on what its scenario writes alone.
         let mut opening = Opening::new(viewport, theme);
-        opening.clock = Some(CAPTURE_CLOCK);
         opening.root.root = root;
         opening.scenario = scenario.as_deref();
         opening.me = (ME, "Ada");
@@ -814,15 +815,25 @@ fn refs_in(value: &RuntimeValue) -> Vec<RuntimeRef> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::Path;
     use tilo_render_protocol::patch::ToUi;
 
+    /// Hold this test thread's wall clock where a capture holds its process's, 30 June 2026 at
+    /// 10:42 in the thread's zone, for the rest of the test: the windows it stages read that day,
+    /// and the other tests of the process keep their own clock.
+    pub(crate) fn hold_the_capture_wall() {
+        let wall = tilo_ui_base::clock_testing::SharedWall::default();
+        wall.pin(tilo_ui_base::clock::capture_wall().expect("the capture time is a time here"));
+        wall.follow();
+    }
+
     /// The packages of the app `name` of the apps the
     /// platform ships (`apps/tl/<name>`) and what it
-    /// uses.
+    /// uses, on a thread holding the capture's wall clock.
     pub(crate) fn app_packages(name: &str) -> Rc<Packages> {
+        hold_the_capture_wall();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../apps/tl")
             .join(name);
@@ -2920,7 +2931,6 @@ mod tests {
         }
 
         tilo_app_window::i18n::ensure();
-        tilo_ui_base::clock::freeze_for_capture();
         let packages = app_packages("gallery");
         let (width, height) = (1280, 800);
         let mut staged = Staged::over(
@@ -3241,6 +3251,28 @@ mod maps_layout {
         );
     }
 
+    /// A staged window reads the wall the capture holds, 30 June 10:42 in the person's zone, and
+    /// not the machine's date: in `Etc/GMT+12` (UTC-12) its day is 30 June, where 10:42 UTC is
+    /// still 29 June.
+    #[test]
+    fn a_staged_window_stands_on_the_captures_day_in_the_persons_zone() {
+        let west = tilo_ui_base::clock::Zone::named("Etc/GMT+12").expect("the zone database");
+        tilo_ui_base::format::region::install_here(None, Some(west));
+        let day = a_calendar_place(&["place=day"]).expect("the calendar opens");
+        let names: Vec<String> = day
+            .harness()
+            .inspection()
+            .root
+            .nodes()
+            .into_iter()
+            .filter_map(|node| node.semantics.as_ref()?.name.clone())
+            .collect();
+        assert!(
+            names.iter().any(|name| name == "Jun 30"),
+            "the day the window stands on is the capture's: {names:?}"
+        );
+    }
+
     /// A state the check is given and the window never reads is reported, not passed over: a
     /// state no view declares is an error, and one a view declares but the window it opened does
     /// not look at is named as unread, where the check fails the run on it.
@@ -3399,5 +3431,30 @@ mod maps_layout {
                 "the {drawn} {state} stands in the window: {sheet:?} in {window:?}"
             );
         }
+    }
+
+    /// A window staged on a thread holding no wall clock is refused, where it would read the
+    /// machine's date: the check fails rather than reporting a week nobody captured.
+    #[test]
+    fn a_window_staged_without_a_held_wall_is_refused() {
+        tilo_test_env::in_own_process(
+            module_path!(),
+            "a_window_staged_without_a_held_wall_is_refused",
+            || {
+                let packages = Rc::new(Packages::new(Rc::new(Vec::new()), Vec::new()));
+                let refused = Staged::over(
+                    "calendar",
+                    &packages,
+                    "a week of work",
+                    (1280, 800),
+                    tilo_ui_base::Theme::light(),
+                    None,
+                    &[],
+                )
+                .err()
+                .expect("no wall is held here, so the window reads a date nobody captured");
+                assert!(refused.contains("the wall clock is not held"), "{refused}");
+            },
+        );
     }
 }
