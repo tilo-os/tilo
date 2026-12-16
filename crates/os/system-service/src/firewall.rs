@@ -1,6 +1,6 @@
 //! The `firewall` resource: what [`tilo_system_resources::firewall`] says it is.
 //!
-//! [`firewall-cmd`](read) answers what this computer's firewalld holds, [`apply`] hands it a
+//! [`firewall-cmd`](reading) answers what this computer's firewalld holds, [`apply`] hands it a
 //! configuration, and [`blocked`] reads the kernel's drops from this device's journal. A
 //! machine with no firewalld says so; it never answers with an empty ruleset.
 
@@ -47,7 +47,7 @@ pub fn surface() -> tilo_resource::surface::Surface {
 /// What this computer's firewalld holds now.
 #[must_use]
 pub fn reading() -> Firewall {
-    match import() {
+    match import(query) {
         Ok(firewall) => firewall,
         Err(problem) => Firewall {
             serving: false,
@@ -92,7 +92,7 @@ impl Invocation {
 
 /// Run a read-only `firewall-cmd` query and return its trimmed stdout.
 ///
-/// Every argument set here is a query (`--get-*`, `--list-all`, `--query-*`, `--state`),
+/// Every argument set here is a query (`--get-*`, `--list-all-zones`, `--query-*`),
 /// never a mutation.
 fn query(args: &[&str]) -> Result<String, String> {
     let output = bounded_command::run(
@@ -118,25 +118,21 @@ fn query(args: &[&str]) -> Result<String, String> {
 ///
 /// # Errors
 /// Why it could not be read.
-fn import() -> Result<Firewall, String> {
-    if query(&["--state"]).ok().as_deref() != Some("running") {
-        return Err("firewalld is not running. Start it, then try again.".to_owned());
-    }
-    let default_name = query(&["--get-default-zone"]).unwrap_or_else(|_| "public".to_owned());
+fn import(query: impl Fn(&[&str]) -> Result<String, String>) -> Result<Firewall, String> {
+    // This runs at login. The default zone also tells us whether firewalld answers.
+    // A separate --state probe reads a D-Bus property that can require configuration
+    // privileges and open an administrator prompt before anyone has opened Firewall.
+    let default_name = query(&["--get-default-zone"])?;
     let default_zone = zone_name(&default_name).map_or_else(|| "public".to_owned(), str::to_owned);
     let panic_mode = query(&["--query-panic"]).is_ok_and(|answer| answer == "yes");
-    let mut zones = Vec::new();
-    for raw in query(&["--get-zones"])
-        .unwrap_or_default()
-        .split_whitespace()
-    {
-        let Some(name) = zone_name(raw) else {
-            continue;
-        };
-        if let Ok(text) = query(&["--zone", raw, "--list-all"]) {
-            zones.push(parse_list_all(name, &text));
-        }
-    }
+    // Read all zones in one process. firewalld prints a blank line between them.
+    let zones = query(&["--list-all-zones"])?
+        .split("\n\n")
+        .filter_map(|block| {
+            let name = zone_name(block.split_whitespace().next()?)?;
+            Some(parse_list_all(name, block))
+        })
+        .collect();
     Ok(Firewall {
         serving: true,
         read_error: None,
@@ -156,7 +152,7 @@ fn zone_name(name: &str) -> Option<&'static str> {
     ALL.into_iter().find(|kind| *kind == name)
 }
 
-/// Parse the block emitted by `firewall-cmd --zone=<zone> --list-all`.
+/// Parse one zone from `firewall-cmd --list-all-zones`.
 fn parse_list_all(kind: &str, text: &str) -> FirewallZone {
     let mut zone = FirewallZone {
         kind: kind.to_owned(),
@@ -727,4 +723,42 @@ pub fn now_ms() -> u64 {
         .map_or(0, |elapsed| {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::import;
+
+    #[test]
+    fn login_reads_zones_with_only_information_access() {
+        let firewall = import(|args| match args {
+            ["--get-default-zone"] => Ok("work".into()),
+            ["--query-panic"] => Ok("no".into()),
+            ["--list-all-zones"] => Ok(concat!(
+                "home\n  services: mdns\n\n",
+                "custom\n  services: http\n\n",
+                "work (active)\n  services: ssh",
+            )
+            .into()),
+            _ => panic!("unexpected request during login: {args:?}"),
+        })
+        .unwrap();
+        assert!(firewall.serving);
+        assert_eq!(firewall.default_zone, "work");
+        assert_eq!(firewall.zones.len(), 2);
+        assert_eq!(firewall.zones[0].services, ["mdns"]);
+        assert_eq!(firewall.zones[1].kind, "work");
+        assert_eq!(firewall.zones[1].services, ["ssh"]);
+    }
+
+    #[test]
+    fn denied_zone_details_do_not_publish_an_empty_configuration() {
+        let result = import(|args| match args {
+            ["--get-default-zone"] => Ok("work".into()),
+            ["--query-panic"] => Ok("no".into()),
+            ["--list-all-zones"] => Err("denied".into()),
+            _ => panic!("unexpected request: {args:?}"),
+        });
+        assert_eq!(result.unwrap_err(), "denied");
+    }
 }
