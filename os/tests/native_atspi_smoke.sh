@@ -144,8 +144,10 @@ node_named() {
 }
 
 wait_for_names() {
-  local missing expected attempt
-  for attempt in $(seq 1 400); do
+  # A full walk makes remote calls for every node. Count that time as well
+  # as the pause between walks, especially on the desktop.
+  local missing="" expected deadline=$((SECONDS + 30))
+  while (( SECONDS < deadline )); do
     if collect_tree; then
       missing=""
       for expected in "$@"; do
@@ -174,8 +176,8 @@ node_containing() {
 }
 
 wait_for_fragments() {
-  local missing fragment
-  for _ in $(seq 1 400); do
+  local missing="" fragment deadline=$((SECONDS + 30))
+  while (( SECONDS < deadline )); do
     if collect_tree; then
       missing=""
       for fragment in "$@"; do
@@ -193,6 +195,9 @@ wait_for_fragments() {
 click_named() {
   local expected=$1 path candidate needle actions result
   needle="'$expected'"
+  if [[ ${2:-} == prefix ]]; then
+    needle="'$expected"
+  fi
   # A labelled control can have a sibling text node with the same spoken
   # label. Resolve the actionable one from the live AT-SPI interfaces rather
   # than relying on traversal order or an implementation-specific path.
@@ -342,8 +347,8 @@ focused_node() {
 }
 
 wait_for_absent() {
-  local expected=$1
-  for _ in $(seq 1 400); do
+  local expected=$1 deadline=$((SECONDS + 30))
+  while (( SECONDS < deadline )); do
     if collect_tree && ! node_named "$expected" >/dev/null; then
       return 0
     fi
@@ -489,8 +494,8 @@ oobe_to_backup() {
   return 1
 }
 
-# Every failure says which mode and step it was, and what the AT-SPI tree and
-# the selection held when it happened. Several commands here report nothing of
+# Every failure says which mode and step it was. Keep clipboard contents
+# out of the report. Several commands here report nothing of
 # their own (a clipboard seed, a bus call), and a bare `set -e` exit would
 # otherwise name neither the step nor the state it saw. `set -E` carries the
 # trap into the helper functions, where the failing command usually is.
@@ -503,9 +508,6 @@ report_failure() {
     "$mode" "$line" "$status" >&2
   if command -v gdbus >/dev/null 2>&1 && collect_tree 2>/dev/null; then
     printf '  the tree it saw:\n%s' "$names" | sed 's/^/    /' >&2
-  fi
-  if command -v wl-paste >/dev/null 2>&1 && [[ -n "${clipboard_socket:-}" ]]; then
-    printf '  the clipboard held: %q\n' "$(clipboard_read)" >&2
   fi
   exit "$status"
 }
@@ -647,7 +649,7 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
     # again and never lands on identity recovery.
     for _ in $(seq 1 1200); do
       collect_tree || { sleep 0.05; continue; }
-      node_named "Tilo workspace" >/dev/null && break
+      node_named "Launcher" >/dev/null && break
       node_containing "identity is ready" >/dev/null && break
       node_containing "needs recovery" >/dev/null && break
       node_named "Use my existing Tilo identity" >/dev/null && break
@@ -660,7 +662,7 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
         exit 1
       fi
     done
-    node_named "Tilo workspace" >/dev/null || node_containing "identity is ready" >/dev/null || {
+    node_named "Launcher" >/dev/null || node_containing "identity is ready" >/dev/null || {
       echo "AT-SPI $mode tree shows neither the desktop nor the post-identity first-use step" >&2
       printf '%s\n' "$names" >&2
       exit 1
@@ -701,12 +703,12 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
     wait_for_absent "Continue to desktop"
     ;;
   desktop)
-    wait_for_names "Tilo workspace"
+    wait_for_names "Desktop shell" "Launcher"
     ;;
   established)
     # A session for an identity this device already holds: the desktop, with
     # neither identity setup nor identity recovery in front of it.
-    wait_for_names "Tilo workspace"
+    wait_for_names "Desktop shell" "Launcher"
     for refused in "Use my existing Tilo identity" "Create a new identity" "Your existing identity needs recovery"; do
       if node_named "$refused" >/dev/null; then
         echo "AT-SPI $mode tree shows '$refused' for an established identity" >&2
@@ -720,49 +722,36 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
     assert_password_role "Password"
     ;;
   quick-settings)
-    # Open Quick Settings from the top bar and change the power profile
-    # there, then confirm the change in the power daemon itself: a panel
-    # that opens but whose controls never reach the system fails here.
-    # Only the profiles the daemon offers may be chosen, so every press
-    # must land on one of them.
+    # The wired VM opens the panel from the connection in the top bar.
+    # The power menu names the current profile and offers each mode by name.
     command -v powerprofilesctl >/dev/null
     before=$(powerprofilesctl get)
-    offered=$(powerprofilesctl list | sed -n 's/^[* ] *\([a-z-]*\):$/\1/p' | wc -l)
-    ((offered >= 2)) || { echo "the power daemon offers only $offered profile(s)" >&2; exit 1; }
-    wait_for_names "Open quick settings"
-    click_named "Open quick settings"
-    wait_for_names "Change power profile"
-    changed=""
-    for press in $(seq 1 "$offered"); do
+    mapfile -t offered < <(powerprofilesctl list | sed -n 's/^[* ]*\([a-z-]*\):$/\1/p')
+    (( ${#offered[@]} >= 2 )) || { echo "fewer than two power profiles" >&2; exit 1; }
+    declare -A labels=([balanced]=Balanced [performance]=Performance [power-saver]="Power saver")
+    wait_for_fragments "Wired"
+    click_named "Wired" prefix
+    wait_for_names "Quick settings"
+    for profile in "${offered[@]}" "$before"; do
       current=$(powerprofilesctl get)
-      # The panel learns which profiles exist from a read that starts
-      # when it opens; a press before that lands may be refused once.
-      # A panel that asks for a profile the daemon lacks keeps failing.
-      for attempt in 1 2 3; do
-        click_named "Change power profile"
-        for _ in $(seq 1 60); do
-          now=$(powerprofilesctl get)
-          [[ $now != "$current" ]] && break
-          sleep 0.05
-        done
-        [[ $now != "$current" ]] && break
-        collect_tree
+      [[ $current != "$profile" ]] || continue
+      wait_for_names "${labels[$current]}"
+      click_named "${labels[$current]}"
+      wait_for_names "${labels[$profile]}"
+      click_named "${labels[$profile]}"
+      for _ in $(seq 1 60); do
+        [[ $(powerprofilesctl get) == "$profile" ]] && break
+        sleep 0.05
       done
-      [[ $now != "$current" ]] || {
-        echo "press $press on the power profile left the daemon at '$current'" >&2
+      [[ $(powerprofilesctl get) == "$profile" ]] || {
+        echo "Quick settings did not switch from $current to $profile" >&2
         exit 1
       }
-      [[ -n $changed ]] || changed=$now
-      collect_tree
     done
-    # Pressing through every offered profile comes back to where it began.
-    [[ $(powerprofilesctl get) == "$before" ]] || {
-      echo "cycling the offered profiles did not return to '$before'" >&2
-      exit 1
-    }
-    echo "Quick Settings changed the power profile from '$before' to '$changed' and back"
-    click_named "Open quick settings"
-    wait_for_absent "Change power profile"
+    echo "Quick settings selected ${offered[*]} and restored $before"
+    wait_for_fragments "Wired"
+    click_named "Wired" prefix
+    wait_for_absent "Quick settings"
     ;;
   auth)
     # Ask polkit for an administrator action on behalf of the graphical
