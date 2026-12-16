@@ -2066,6 +2066,22 @@ impl ui::widget::Decorator for HostedWindow {
         connected_now || received || child || owed
     }
 
+    fn apply_layout(
+        &mut self,
+        taffy: &ui::taffy::TaffyTree<()>,
+        node: ui::taffy::NodeId,
+        origin: ui::vello::kurbo::Point,
+    ) {
+        self.content_mut().apply_layout(taffy, node, origin);
+        // A late first view can be the last frame until input. Deliver the
+        // measured space and visible row ranges while this frame is active.
+        if let Some(connected) = &mut self.connected
+            && connected.view.owes()
+        {
+            connected.flush();
+        }
+    }
+
     fn handle_event(
         &mut self,
         event: &ui::winit::event::WindowEvent,
@@ -2737,6 +2753,25 @@ mod move_tests {
         for _ in 0..6 {
             let _ = window.poll_frame();
         }
+    }
+
+    #[test]
+    fn a_late_first_view_learns_the_phone_width_before_any_input() {
+        let instance = 0x7e57_3016;
+        let mut app = hand_patch(instance);
+        let mut window = ui::headless::Driver::new(
+            ui::State::new(),
+            Box::new(HostedWindow::new(Some(instance))),
+            (390, 844),
+        );
+        frames(&mut window);
+        send(&mut app, &note_page());
+        window.relayout_at((390, 844)).expect("first view");
+        assert!(heard(&mut app).iter().any(|message| matches!(
+            message,
+            ToApp::Space { level: Level::Root, key, width, rem, .. }
+                if key.is_empty() && (width * rem - 390.0).abs() < 1.0
+        )));
     }
 
     /// What the person typed after a press that the process the window's instance ran in never
