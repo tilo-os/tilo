@@ -39,6 +39,7 @@ pub struct ReactionStripWidget {
     names: Rc<dyn Fn(&Reactor) -> String>,
     strip: ReactionStrip,
     metrics: Option<StripMetrics>,
+    place_again: bool,
     rect: Rect,
     hover: Option<Point>,
     focused: bool,
@@ -72,6 +73,7 @@ impl ReactionStripWidget {
             names: Rc::new(|reactor: &Reactor| reactor.by.id().to_owned()),
             strip: ReactionStrip::new(),
             metrics: None,
+            place_again: true,
             rect: Rect::ZERO,
             hover: None,
             focused: false,
@@ -145,6 +147,9 @@ impl ReactionStripWidget {
     }
 
     pub(crate) fn set_groups(&mut self, groups: Vec<ReactionGroup>) {
+        if self.groups == groups {
+            return;
+        }
         self.groups = groups;
         self.metrics = None;
         self.dirty = true;
@@ -310,7 +315,9 @@ impl Widget for ReactionStripWidget {
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        self.metrics = Some(StripMetrics::of(theme).with_faces());
+        let metrics = StripMetrics::of(theme).with_faces();
+        self.place_again |= self.layout_dirty || self.metrics.as_ref() != Some(&metrics);
+        self.metrics = Some(metrics);
         taffy.widget_leaf(Style::default(), node_map, self)
     }
 
@@ -365,7 +372,9 @@ impl Widget for ReactionStripWidget {
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
-        self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        let rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        self.place_again |= self.rect != rect;
+        self.rect = rect;
         self.dirty = true;
     }
 
@@ -388,9 +397,14 @@ impl Widget for ReactionStripWidget {
             && let Some(own) = env.self_member.clone()
         {
             self.me = Some(own);
-            self.layout_dirty = true;
+            self.place_again = true;
         }
-        self.relayout(text, theme);
+        // Hover, focus and count animation need paint only. Reusing the
+        // layout also avoids cloning the whole reactor list on every frame.
+        if self.place_again || self.layout_dirty {
+            self.relayout(text, theme);
+            self.place_again = false;
+        }
         let focus = self.focused_hit();
         self.strip.paint(
             &mut PaintCtx::new(scene, transform, text, theme),

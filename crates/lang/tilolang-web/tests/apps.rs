@@ -97,7 +97,10 @@ fn fire(handle: u32, tag: &str) -> Json {
             .expect("event attribute")
             .to_owned()
     };
-    let cmd = serde_json::json!({"kind":"fire","key":attr("data-k"),"event":attr("data-ev")});
+    let mut cmd = serde_json::json!({"kind":"fire","key":attr("data-k"),"event":attr("data-ev")});
+    if tag.contains("data-val=\"") {
+        cmd["value"] = Json::String(attr("data-val"));
+    }
     let res: Json = serde_json::from_str(&tilolang_web::web_act(handle, &cmd.to_string()))
         .expect("event response");
     assert_eq!(res.get("ok"), Some(&Json::Bool(true)), "{res}");
@@ -1042,4 +1045,30 @@ fn files_marks_the_previewed_row_and_formats_its_modification_time() {
         !changed.contains(r#"data-list-value="~/Field guide/Field notes.txt" aria-current="true""#)
     );
     assert!(tilolang_web::app_close(page));
+}
+
+#[test]
+fn chat_reactions_toggle_on_the_message_and_keep_the_other_people() {
+    fn party(page: &Json) -> &str {
+        page["body"]
+            .as_str()
+            .expect("chat page")
+            .split("<button ")
+            .filter_map(|part| part.split_once("</button>").map(|(button, _)| button))
+            .find(|tag| tag.contains("class=\"w-reaction\"") && tag.contains("data-val=\"🎉\""))
+            .expect("Mia's message has a party reaction")
+    }
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/chat",
+        r#"{"scenario":"a team's channels","width":390,"height":844}"#,
+    );
+    let h = handle(&initial);
+    let before = party(&initial);
+    assert!(before.contains("Leo") && before.contains("Ada"), "{before}");
+    let joined = fire(h, before);
+    assert!(party(&joined).contains(">3</span>"), "{}", party(&joined));
+    let left = fire(h, party(&joined));
+    assert!(party(&left).contains(">2</span>"), "{}", party(&left));
+    assert!(tilolang_web::app_close(h));
 }

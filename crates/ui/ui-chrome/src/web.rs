@@ -48,28 +48,40 @@ impl WebRender for ReactionStripWidget {
         out.push_str("<div class=\"w-reactions\"");
         ctx.write_key_attr(out);
         out.push('>');
-        for (emoji, people) in &props.reactions {
-            if people.is_empty() {
+        let enabled = props.can_react.unwrap_or(true) && ctx.has_event("toggle");
+        let mut rows: Vec<_> = ReactionsProps::groups(props.reactions, props.emoji, props.by)
+            .into_iter()
+            .map(|(emoji, people)| {
+                (
+                    emoji,
+                    people.into_iter().map(|p| p.name).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        for (emoji, names) in ReactionsProps::relayed_names(props.relayed) {
+            if let Some((_, existing)) = rows.iter_mut().find(|(key, _)| *key == emoji) {
+                existing.extend(names);
+            } else {
+                rows.push((emoji, names));
+            }
+        }
+        for (emoji, names) in rows {
+            if names.is_empty() {
                 continue;
+            }
+            out.push_str(r#"<button type="button" class="w-reaction""#);
+            if enabled {
+                ctx.write_event_attrs("toggle", out);
+                let _ = write!(out, r#" data-val="{}""#, escape(&emoji));
+            } else {
+                out.push_str(" disabled");
             }
             let _ = write!(
                 out,
-                "<button type=\"button\" class=\"w-reaction\" data-a=\"fire\" data-ev=\"toggle\" data-k=\"{}\" data-val=\"{}\">{} <span>{}</span></button>",
-                escape(ctx.key()),
-                escape(emoji),
-                escape(emoji),
-                people.len()
-            );
-        }
-        for (i, emoji) in props.emoji.iter().enumerate() {
-            let count = props.by.get(i).map_or(1, Vec::len);
-            let _ = write!(
-                out,
-                "<button type=\"button\" class=\"w-reaction\" data-a=\"fire\" data-ev=\"toggle\" data-k=\"{}\" data-val=\"{}\">{} <span>{}</span></button>",
-                escape(ctx.key()),
-                escape(emoji),
-                escape(emoji),
-                count
+                r#" title="{}">{} <span>{}</span></button>"#,
+                escape(&names.join(", ")),
+                escape(&emoji),
+                names.len()
             );
         }
         out.push_str("</div>");
@@ -97,26 +109,44 @@ impl WebRender for EmojiPickerButton {
 
 impl WebRender for Quote {
     fn render_web(props: QuoteProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<blockquote class=\"w-quote\"");
-        ctx.write_key_attr(out);
-        if ctx.has_event("activate") {
+        out.push_str(r#"<blockquote class="w-quote">"#);
+        let action = ctx.has_event("activate");
+        if action {
+            out.push_str(r#"<button type="button" class="w-quote-lines""#);
             ctx.write_event_attrs("activate", out);
+            out.push('>');
+        } else {
+            out.push_str(r#"<div class="w-quote-lines">"#);
         }
-        out.push('>');
+        if let Some(cap) = props.caption.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, r#"<span class="w-quote-cap">{}</span>"#, escape(cap));
+        }
         if let Some(author) = props.author.as_ref() {
             let _ = write!(
                 out,
-                "<div class=\"w-quote-author\">{}</div>",
+                r#"<span class="w-quote-author">{}</span>"#,
                 escape(&author.name)
             );
         }
         let _ = write!(
             out,
-            "<div class=\"w-quote-body\">{}</div>",
+            r#"<span class="w-quote-body">{}</span>"#,
             escape(&props.excerpt)
         );
-        if let Some(cap) = props.caption.as_deref().filter(|s| !s.is_empty()) {
-            let _ = write!(out, "<div class=\"w-quote-cap\">{}</div>", escape(cap));
+        out.push_str(if action { "</button>" } else { "</div>" });
+        if ctx.has_event("dismiss") {
+            let label = tilo_ui_base::i18n::I18nManager::lookup_plain("quote-dismiss");
+            let _ = write!(
+                out,
+                r#"<button type="button" class="w-btn plain icon-only" aria-label="{}""#,
+                escape(&label)
+            );
+            ctx.write_event_attrs("dismiss", out);
+            let _ = write!(
+                out,
+                ">{}</button>",
+                ctx.icon_svg(tilo_ui_base::icons::Icon::X)
+            );
         }
         out.push_str("</blockquote>");
     }

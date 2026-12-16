@@ -454,3 +454,20 @@ tilo_test_env::scenario! {
     }
 
 }
+
+#[test]
+fn an_empty_composer_fits_its_prompt_before_growing_with_the_draft() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let hint = "Message #planning-for-next-summer";
+    let mut input = ml_input("", 112., 32.).with_placeholder(hint);
+    super::draw_to_populate(&mut input);
+    let fit = input
+        .placeholder_fit()
+        .expect("one line of placeholder text");
+    assert!(fit.width <= fit.limit && !fit.shown.is_empty() && fit.shown != hint);
+    assert_eq!(input.placeholder(), hint);
+    input.set_text("A draft that will wrap onto several lines.");
+    super::draw_to_populate(&mut input);
+    assert!(input.placeholder_fit().is_none());
+    assert_eq!(input.value(), "A draft that will wrap onto several lines.");
+}

@@ -599,3 +599,30 @@ fn choosing_a_reactors_face_says_who_they_are_and_the_pill_still_toggles() {
     click(&mut widget, face.center());
     assert_eq!(*watching.borrow(), ["ada"]);
 }
+
+/// The message lane on a 390-wide phone after its gutter and author.
+#[test]
+fn a_phone_keeps_three_reactions_their_people_and_the_picker_together() {
+    let mut widget = ReactionStripWidget::new(
+        vec![
+            group("🎉", &["ada", "bo"]),
+            group("👍", &["ada"]),
+            group("🚀", &["bo"]),
+        ],
+        None,
+    );
+    let theme = Theme::light();
+    lay_out_and_draw(&mut widget, 286.0, &theme);
+    let strip = widget.strip().laid_out();
+    let add = strip.add_rect().expect("the add button");
+    assert_eq!(strip.member_faces().len(), 4);
+    assert!(
+        strip
+            .pills()
+            .iter()
+            .all(|p| p.rect.center().y == add.center().y && p.rect.x1 < add.x0)
+    );
+    assert!(strip.bounds().width() <= 286.);
+    click(&mut widget, add.center());
+    assert!(widget.is_picking());
+}

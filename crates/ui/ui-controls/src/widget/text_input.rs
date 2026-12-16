@@ -2883,14 +2883,13 @@ impl TextInput {
         let text_transform =
             transform * Affine::translate((self.single_origin.x, self.single_origin.y));
         if self.shows_placeholder() {
-            let placeholder = widget_text(&self.placeholder);
-            tr.draw_style(
+            self.draw_placeholder(
                 scene,
-                &placeholder,
-                theme.tokens.colors.secondary_ink(),
+                tr,
+                theme,
                 text_transform,
-                Some(available_width),
-                &self.placeholder_style(size * self.scale_for(theme.text_scale)),
+                available_width,
+                size * self.scale_for(theme.text_scale),
             );
         } else if let Some(layout) = &self.single_layout {
             let color = if self.effectively_disabled() {
@@ -3154,20 +3153,19 @@ impl TextInput {
         }
 
         if self.shows_placeholder() {
-            let placeholder = widget_text(&self.placeholder);
             #[allow(
                 clippy::arithmetic_side_effects,
                 reason = "Affine transform composition over f64 screen coordinates"
             )]
             let origin = transform
                 * Affine::translate((self.rect.x0 + left, self.multiline_top() - self.scroll_y));
-            tr.draw_style(
+            self.draw_placeholder(
                 scene,
-                &placeholder,
-                theme.tokens.colors.secondary_ink(),
+                tr,
+                theme,
                 origin,
-                Some(avail_w as f32),
-                &self.placeholder_style(size * self.scale_for(theme.text_scale)),
+                avail_w as f32,
+                size * self.scale_for(theme.text_scale),
             );
         }
 
@@ -4389,6 +4387,36 @@ impl TextInput {
             TextRole::Code => FontChoice::Monospace,
             _ => FontChoice::SansSerif,
         }
+    }
+
+    /// Placeholder text cannot grow a wrapping editor. A field still one
+    /// control tall needs the same elision as a single-line field, or its
+    /// second line ends up painted through the lower border. Keep the
+    /// complete hint in accessibility and leave typed text free to wrap.
+    fn draw_placeholder(
+        &mut self,
+        scene: &mut Scene,
+        tr: &mut TextRenderer,
+        theme: &Theme,
+        origin: Affine,
+        limit: f32,
+        size: f32,
+    ) {
+        let placeholder = widget_text(&self.placeholder);
+        let style = self.placeholder_style(size);
+        let ink = theme.tokens.colors.secondary_ink();
+        if self.multiline && (self.plain || self.rect.height() > self.band() + 0.5) {
+            tr.draw_style(scene, &placeholder, ink, origin, Some(limit), &style);
+            return;
+        }
+        let shown = tr.elide_to_width_style(&placeholder, limit, &style);
+        let (width, _) = tr.measure_style(&shown, None, &style);
+        tr.draw_style(scene, &shown, ink, origin, None, &style);
+        self.prompt_fit = Some(PromptFit {
+            shown,
+            width,
+            limit,
+        });
     }
 
     fn placeholder_style(&self, size: f32) -> TextStyle {

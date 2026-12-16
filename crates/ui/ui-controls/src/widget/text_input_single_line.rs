@@ -2,7 +2,6 @@
 //! into per-character offsets, scrolling the caret into view, and drawing
 //! the selection, decorations, text and caret.
 
-use tilo_ui_base::i18n::widget_text;
 use vello::Scene;
 use vello::kurbo::{Affine, Rect, RoundedRect};
 
@@ -342,29 +341,19 @@ impl TextInput {
         };
         self.prompt_fit = None;
         if self.shows_placeholder() {
-            let placeholder = widget_text(&self.placeholder);
-            let style = self.placeholder_style(text_size);
-            let limit = self.text_width(theme);
-            let shown = text_renderer.elide_to_width_style(&placeholder, limit as f32, &style);
-            let (width, _) = text_renderer.measure_style(&shown, None, &style);
             #[allow(
                 clippy::arithmetic_side_effects,
                 reason = "Affine transform composition over f64 screen coordinates"
             )]
             let placeholder_origin = transform * Affine::translate((self.single_origin.x, text_y));
-            text_renderer.draw_style(
+            self.draw_placeholder(
                 scene,
-                &shown,
-                theme.tokens.colors.secondary_ink(),
+                text_renderer,
+                theme,
                 placeholder_origin,
-                None,
-                &style,
+                self.text_width(theme) as f32,
+                text_size,
             );
-            self.prompt_fit = Some(super::PromptFit {
-                shown,
-                width,
-                limit: limit as f32,
-            });
         }
         #[allow(
             clippy::arithmetic_side_effects,

@@ -73,7 +73,11 @@ impl StripMetrics {
     /// then a face counting the rest, each in its person's colour.
     #[must_use]
     pub fn with_faces(mut self) -> Self {
-        self.faces = Some(FaceStack::in_face(self.height));
+        // Keep a little air between a reaction and a member's presence
+        // ring. The stack owns its own outer gap, including the trailing one.
+        self.faces = Some(FaceStack::in_face(self.height - self.gap));
+        self.pad_x = (self.pad_x - self.gap * 0.5).max(self.gap);
+        self.emoji = (self.emoji - self.gap * 0.5).max(self.icon);
         self
     }
 
@@ -561,6 +565,7 @@ fn who_reacted(
 struct PillMotion {
     presence: tilo_ui_base::motion::Presence,
     count: tilo_ui_base::motion::CrossFade<usize>,
+    pulse: tilo_ui_base::motion::Attention,
 }
 
 /// One strip's pills and how they move: what a host keeps per strip it
@@ -648,13 +653,20 @@ impl ReactionStrip {
                 PillMotion {
                     presence,
                     count: tilo_ui_base::motion::CrossFade::new(pill.count),
+                    pulse: tilo_ui_base::motion::Attention::default(),
                 }
             });
+            // The glyph celebrates an additional reaction. Keep the
+            // hit regions, faces and count steady through the pulse.
+            if pill.count > *state.count.shown() && !motion.reduced() {
+                state.pulse.pulse(motion, now);
+            }
             state.count.show(pill.count, motion, source, now);
             settles = settles
                 .into_iter()
                 .chain(state.presence.settles_at())
                 .chain(state.count.settles_at())
+                .chain(state.pulse.settles_at())
                 .max();
         }
         if let Some(until) = settles {
@@ -703,9 +715,9 @@ impl ReactionStrip {
     #[must_use]
     pub fn is_moving(&self) -> bool {
         let now = tilo_ui_base::motion::frame_now();
-        self.motion
-            .values()
-            .any(|pill| pill.presence.is_moving(now) || pill.count.is_moving(now))
+        self.motion.values().any(|pill| {
+            pill.presence.is_moving(now) || pill.count.is_moving(now) || pill.pulse.is_moving(now)
+        })
     }
 
     /// Paint the last layout; `hover` is the pointer, `focus` the control
@@ -726,29 +738,30 @@ impl ReactionStrip {
                     motion,
                 )
             });
-            let counts = state.map_or_else(
-                || vec![(pill.count, 1.0)],
-                |state| {
-                    std::iter::once((*state.count.shown(), state.count.incoming(now)))
-                        .chain(
-                            state
-                                .count
-                                .outgoing(now)
-                                .map(|(count, opacity)| (*count, opacity)),
-                        )
-                        .collect()
-                },
-            );
+            let counts = state.map_or([(pill.count, 1.0), (0, 0.0)], |state| {
+                [
+                    (*state.count.shown(), state.count.incoming(now)),
+                    state
+                        .count
+                        .outgoing(now)
+                        .map_or((0, 0.0), |(count, opacity)| (*count, opacity)),
+                ]
+            });
+            let scale = if motion.reduced() {
+                1.0
+            } else {
+                state.map_or(1.0, |state| state.pulse.scale(now))
+            };
             let focused = matches!(focus, Some(StripHit::Toggle(emoji)) if *emoji == pill.emoji);
             let bounds = pill.rect.inflate(2.0, 2.0);
             let faces = self
                 .layout
                 .faces
-                .map(|stack| (stack, pill_faces(pill, &self.people, ctx.theme)));
+                .map(|stack| (stack, pill_faces(pill, &self.people, ctx.theme, stack.max)));
             let (scene, text, theme) = (&mut *ctx.scene, &mut *ctx.text, ctx.theme);
             pose.paint(scene, ctx.transform, bounds, |scene, xform| {
                 let mut ctx = PaintCtx::new(scene, xform, text, theme);
-                paint_pill(&mut ctx, pill, &counts, hovered(pill.rect), &metrics);
+                paint_pill(&mut ctx, pill, &counts, hovered(pill.rect), &metrics, scale);
                 if let Some((stack, faces)) = &faces {
                     paint_faces(&mut ctx, pill, *stack, faces, hovered(pill.rect), &metrics);
                 }
@@ -781,6 +794,7 @@ fn pill_faces<'a>(
     pill: &'a StripPill,
     people: &'a HashMap<MemberId, tilo_ui_base::component::Person>,
     theme: &Theme,
+    limit: usize,
 ) -> Vec<Face<'a>> {
     let palette = &theme.tokens.colors.presence;
     let derived =
@@ -800,6 +814,7 @@ fn pill_faces<'a>(
                 .iter()
                 .map(|name| Face::new(name, name, derived(name))),
         )
+        .take(limit)
         .collect()
 }
 
@@ -818,11 +833,11 @@ fn paint_faces(
     }
     let ground = ctx.theme.tokens.colors.surfaces.content;
     let colors = ChipStyle::Neutral.colors(ctx.theme, ground, pill.mine, hovered);
-    let (shown, more) = stack.group(faces.len());
+    let (_, more) = stack.group(pill.count);
     stack.paint(
         ctx,
         (pill.rect.x1 - metrics.pad_x, pill.rect.center().y),
-        (&faces[..shown], more),
+        (faces, more),
         colors.fill,
     );
 }
@@ -858,13 +873,23 @@ fn paint_pill(
     counts: &[(usize, f32)],
     hovered: bool,
     metrics: &StripMetrics,
+    scale: f64,
 ) {
     let ground = ctx.theme.tokens.colors.surfaces.content;
     let colors = ChipStyle::Neutral.colors(ctx.theme, ground, pill.mine, hovered);
-    paint_body(ctx, pill.rect, colors.fill, colors.edge);
+    let strong = pill.mine
+        || hovered
+        || ctx.theme.colors_are_forced()
+        || ctx.theme.tokens.colors.palette.high_contrast;
+    paint_body(
+        ctx,
+        pill.rect,
+        colors.fill,
+        if strong { colors.edge } else { None },
+    );
     tilo_ui_controls::widget::emoji_glyph::paint_emoji(
         ctx,
-        pill.glyph,
+        Rect::from_center_size(pill.glyph.center(), pill.glyph.size() * scale),
         &pill.emoji,
         &metrics.count,
         colors.ink,

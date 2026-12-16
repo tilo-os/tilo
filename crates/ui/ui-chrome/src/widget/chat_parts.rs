@@ -54,6 +54,25 @@ pub struct ReactionsProps {
 }
 
 impl ReactionsProps {
+    pub(crate) fn relayed_names(relayed: Vec<String>) -> Vec<(String, Vec<String>)> {
+        // Each given elsewhere under a name of its own, by the emoji it was given with.
+        let mut elsewhere: Vec<(String, Vec<String>)> = Vec::new();
+        for entry in relayed {
+            let Some((emoji, name)) = entry.split_once('\t') else {
+                continue;
+            };
+            let name = name.trim();
+            if emoji.is_empty() || name.is_empty() {
+                continue;
+            }
+            match elsewhere.iter_mut().find(|(with, _)| with == emoji) {
+                Some((_, names)) => names.push(name.to_owned()),
+                None => elsewhere.push((emoji.to_owned(), vec![name.to_owned()])),
+            }
+        }
+        elsewhere
+    }
+
     /// Each emoji with who reacted with it, in the order shown: the map's, else the older form's.
     pub fn groups(
         reactions: BTreeMap<String, BTreeSet<Person>>,
@@ -183,21 +202,7 @@ fn said(
             first_at: i64::try_from(at).unwrap_or(i64::MAX),
         })
         .collect();
-    // Each given elsewhere under a name of its own, by the emoji it was given with.
-    let mut elsewhere: Vec<(String, Vec<String>)> = Vec::new();
-    for entry in relayed {
-        let Some((emoji, name)) = entry.split_once('\t') else {
-            continue;
-        };
-        let name = name.trim();
-        if emoji.is_empty() || name.is_empty() {
-            continue;
-        }
-        match elsewhere.iter_mut().find(|(with, _)| with == emoji) {
-            Some((_, names)) => names.push(name.to_owned()),
-            None => elsewhere.push((emoji.to_owned(), vec![name.to_owned()])),
-        }
-    }
+    let elsewhere = ReactionsProps::relayed_names(relayed);
     (groups, known, elsewhere, can_react.unwrap_or(true), toggle)
 }
 
@@ -499,17 +504,19 @@ impl QuoteLines {
         }
     }
 
-    fn stacked(&self) -> bool {
-        self.caption.is_some()
+    fn stacked(&self, width: f64, natural: f64) -> bool {
+        // When the two cannot share a line give each the full measure.
+        // A long display name must never crowd out the whole excerpt.
+        self.caption.is_some() || (self.author.is_some() && width + 0.5 < natural)
     }
 
     fn line(text: &mut TextRenderer, theme: &Theme) -> f64 {
         f64::from(text.measure_style("Ag", None, &Self::styles(theme).1).1)
     }
 
-    fn height(&self, text: &mut TextRenderer, theme: &Theme) -> f64 {
+    fn height(text: &mut TextRenderer, theme: &Theme, stacked: bool) -> f64 {
         let line = Self::line(text, theme);
-        if self.stacked() {
+        if stacked {
             line * 2.0 + Self::gap(theme)
         } else {
             line
@@ -522,7 +529,7 @@ impl QuoteLines {
             f64::from(text.measure_style(&head, None, &strong).0)
         });
         let excerpt = f64::from(text.measure_style(&self.excerpt, None, &plain).0);
-        let lines = if self.stacked() {
+        let lines = if self.caption.is_some() {
             head.max(excerpt)
         } else if head > 0.0 {
             head + Self::gap(theme) + excerpt
@@ -600,11 +607,15 @@ impl Widget for QuoteLines {
             taffy::AvailableSpace::Definite(w) => natural.min(w),
             _ => natural,
         };
+        let width = known.width.unwrap_or(width);
+        let stacked = self.stacked(f64::from(width), f64::from(natural));
         taffy::Size {
-            width: known.width.unwrap_or(width),
+            width,
             height: known
                 .height
-                .unwrap_or(tilo_ui_base::num::f32_of_f64(self.height(text, &theme))),
+                .unwrap_or(tilo_ui_base::num::f32_of_f64(Self::height(
+                    text, &theme, stacked,
+                ))),
         }
     }
 
@@ -629,7 +640,9 @@ impl Widget for QuoteLines {
         } else {
             colors.text_dim
         };
-        let height = self.height(text, theme);
+        let stacked = self.stacked(rect.width(), self.natural_width(text, theme))
+            && rect.height() + 0.5 >= Self::height(text, theme, true);
+        let height = Self::height(text, theme, stacked);
         let top = rect.y0 + (rect.height() - height) / 2.0;
         let rule = vello::kurbo::RoundedRect::from_rect(
             Rect::new(rect.x0, top, rect.x0 + Self::rule(theme), top + height),
@@ -638,14 +651,14 @@ impl Widget for QuoteLines {
         scene.fill(
             vello::peniko::Fill::NonZero,
             transform,
-            colors.text_tertiary,
+            colors.intent.accent_ink,
             None,
             &rule,
         );
         let (strong, plain) = Self::styles(theme);
         let x = rect.x0 + Self::inset(theme);
         let head = self.head();
-        if self.stacked() {
+        if stacked {
             if let Some(head) = &head {
                 draw_line(
                     scene,
