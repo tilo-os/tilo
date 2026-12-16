@@ -2885,11 +2885,20 @@ mod one_account {
     /// The person's folder as their device mounts it: presented as owned by their account, an
     /// editor's writes admitted, and each request's process named from `procs`.
     fn folder(procs: &tempfile::TempDir) -> (Arc<Mutex<Namespace>>, QuickFS) {
-        let policy = || {
+        folder_granting(procs, Vec::new())
+    }
+
+    /// [`folder`], the workspace also holding `grants`.
+    fn folder_granting(
+        procs: &tempfile::TempDir,
+        grants: Vec<tilo_action_policy::Grant>,
+    ) -> (Arc<Mutex<Namespace>>, QuickFS) {
+        let policy = move || {
             let mut policy = tilo_action_policy::WorkspacePolicy::new("w", hex::encode(PERSON));
             policy
                 .members
                 .insert(hex::encode(PERSON), tilo_action_policy::Role::Editor.into());
+            policy.grants.extend(grants.iter().cloned());
             policy
         };
         let namespace = host();
@@ -2916,6 +2925,32 @@ mod one_account {
             .waiting_at_most(Duration::from_millis(200)),
         ));
         (namespace, fs)
+    }
+
+    /// Name the process `pid` of `procs` as a launch of the Tilo app `app`, by the scope its
+    /// launcher started it in.
+    fn launched_as(procs: &tempfile::TempDir, pid: u32, app: &str) {
+        std::fs::write(
+            procs.path().join(pid.to_string()).join("cgroup"),
+            format!(
+                "0::/user.slice/user-{PERSON_ACCOUNT}.slice/user@{PERSON_ACCOUNT}.service/\
+                 app.slice/app-tilo-{app}-{pid}.scope\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// A grant refusing the app `app` everything of the workspace's files.
+    fn refusing(app: &str) -> tilo_action_policy::Grant {
+        tilo_action_policy::Grant::new(
+            "no-files-for-the-app",
+            tilo_action_policy::Grantee::app(app),
+            tilo_action_policy::TreePath::workspace("w")
+                .joined(&fs_protocol::file_action::tree_node()),
+            tilo_action_types::KindSet::ALL,
+            tilo_action_policy::Answer::Deny,
+            tilo_action_policy::Grantee::person(hex::encode(PERSON)),
+        )
     }
 
     fn create(fs: &QuickFS, pid: u32, name: &[u8]) -> Result<(FileAttr, u64), i32> {
@@ -3112,5 +3147,65 @@ mod one_account {
                 .lookup(ROOT_INO, b"pack.tmp")
                 .is_some()
         );
+    }
+
+    /// A Tilo app the workspace refuses its files finds, lists and opens none of them, though
+    /// the person and another app the workspace grants nothing special read them all: an app's
+    /// grant decides what it reads as it decides what it writes. A refusal is an absence, as a
+    /// file outside a share is.
+    #[tokio::test]
+    async fn an_app_refused_the_files_finds_lists_and_opens_none_of_them() {
+        const REFUSED: &str = "so.example.reader";
+        let procs = processes(&[
+            (4710, PERSON_ACCOUNT),
+            (4714, PERSON_ACCOUNT),
+            (4715, PERSON_ACCOUNT),
+        ]);
+        launched_as(&procs, 4714, REFUSED);
+        launched_as(&procs, 4715, "so.example.writer");
+        let (_, fs) = folder_granting(&procs, vec![refusing(REFUSED)]);
+        let (written, handle) = create(&fs, 4710, b"diary.txt").unwrap();
+        fs.release_request(written.ino.0, handle).unwrap();
+
+        let asker = |pid| Asker::new(pid, PERSON_ACCOUNT, PERSON_ACCOUNT);
+        for (pid, who) in [
+            (4710, "the person"),
+            (4715, "an app the workspace refuses nothing"),
+        ] {
+            assert!(
+                fs.lookup_request(asker(pid), ROOT_INO, b"diary.txt")
+                    .is_ok(),
+                "{who} finds it"
+            );
+            assert_eq!(
+                fs.opendir_request(asker(pid), ROOT_INO),
+                Ok(()),
+                "{who} lists the folder"
+            );
+            assert!(
+                fs.open_request(asker(pid), written.ino.0, libc::O_RDONLY)
+                    .is_ok(),
+                "{who} opens it"
+            );
+        }
+
+        let refused = asker(4714);
+        assert_eq!(
+            fs.lookup_request(refused, ROOT_INO, b"diary.txt")
+                .map(|_| ()),
+            Err(ENOENT),
+            "the refused app found the person's file"
+        );
+        assert_eq!(
+            fs.opendir_request(refused, ROOT_INO),
+            Err(ENOENT),
+            "the refused app listed the person's folder"
+        );
+        for flags in [libc::O_RDONLY, libc::O_RDWR] {
+            assert!(
+                fs.open_request(refused, written.ino.0, flags).is_err(),
+                "the refused app opened the person's file with {flags:#o}"
+            );
+        }
     }
 }

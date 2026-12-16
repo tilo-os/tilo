@@ -28,21 +28,7 @@ impl Filesystem for QuickFS {
     /// the same order, so a nonexistent name and a name hidden by the view cost the same work and
     /// return the same `ENOENT`.
     fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
-        only_its_account!(self, req, reply);
-        let _answering = self.activity.begin();
-        note_request("lookup");
-        let entry = match self.layout.node(parent.0) {
-            Node::Tree(parent) => self
-                .lookup_entry(parent, name.as_bytes())
-                .map(|(attr, ttl)| (self.presented_to(req, attr), ttl)),
-            folder => self.device_entry(req, folder, name.as_bytes()),
-        };
-        match entry {
-            Some((attr, ttl)) => {
-                reply.entry_with_ttls(&self.attr_ttl(ttl), &ttl, &attr, Generation(0));
-            }
-            None => reply.error(to_errno(ENOENT)),
-        }
+        self.lookup_as(Asker::from(req), parent, name, reply);
     }
 
     fn getattr(&self, req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
@@ -61,9 +47,8 @@ impl Filesystem for QuickFS {
         }
     }
 
-    fn opendir(&self, req: &Request, _ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
-        only_its_account!(self, req, reply);
-        reply.opened(FileHandle(0), FopenFlags::empty());
+    fn opendir(&self, req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+        self.opendir_as(Asker::from(req), ino, reply);
     }
 
     fn readdir(
@@ -796,56 +781,32 @@ impl QuickFS {
         let _ = self.sync_namespace();
     }
 
-    pub(crate) fn open_as(&self, req: Asker, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
-        only_its_account!(self, req, reply);
-        let _answering = self.activity.begin();
-        note_request("open");
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            reply.error(to_errno(EISDIR));
-            return;
-        };
-        let ino = INodeNo(ino);
-        let _writer = if matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
-            None
-        } else {
-            match self.admit_writer(req, Some(ino.0), fs_protocol::file_action::verbs::WRITE) {
-                Ok(writer) => Some(writer),
-                Err(errno) => {
-                    reply.error(to_errno(errno));
-                    return;
-                }
+    pub(crate) fn lookup_as(&self, req: Asker, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
+        match self.lookup_request(req, parent.0, name.as_bytes()) {
+            Ok((attr, ttl)) => {
+                reply.entry_with_ttls(&self.attr_ttl(ttl), &ttl, &attr, Generation(0));
             }
-        };
-        let opened_path = {
-            let ns = self.ns();
-            ns.getattr(ino.0).and_then(|_| ns.path_for(ino.0))
-        };
-        let Some(opened_path) = opened_path else {
-            reply.error(to_errno(ENOENT));
-            return;
-        };
-        // Requires the identity to hold the access the open mode implies.
-        // Outside the view ⇒ `ENOENT`; in the view but not writable ⇒
-        // `EROFS`, so opening for writing falls back to read-only.
-        for access in required_accesses(flags.acc_mode()) {
-            if let Err(e) = self.check_path(&opened_path, *access) {
-                reply.error(to_errno(e));
+            Err(errno) => reply.error(to_errno(errno)),
+        }
+    }
+
+    pub(crate) fn opendir_as(&self, req: Asker, ino: INodeNo, reply: ReplyOpen) {
+        match self.opendir_request(req, ino.0) {
+            Ok(()) => reply.opened(FileHandle(0), FopenFlags::empty()),
+            Err(errno) => reply.error(to_errno(errno)),
+        }
+    }
+
+    pub(crate) fn open_as(&self, req: Asker, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+        let _answering = self.activity.begin();
+        let (ino, handle, _writer) = match self.opened(req, ino.0, flags) {
+            Ok(opened) => opened,
+            Err(errno) => {
+                reply.error(to_errno(errno));
                 return;
             }
-        }
-        let handle = self.next_file_handle.fetch_add(1, Ordering::Relaxed);
-        self.open_file_handles.lock_recover().insert(
-            handle,
-            OpenFileHandleState {
-                ino: ino.0,
-                opened_path,
-                writable: matches!(
-                    flags.acc_mode(),
-                    OpenAccMode::O_WRONLY | OpenAccMode::O_RDWR
-                ),
-                append: flags.0 & libc::O_APPEND != 0,
-            },
-        );
+        };
+        let ino = INodeNo(ino);
         let cache = self.open_cache_flags(ino.0);
         if flags.acc_mode() == OpenAccMode::O_RDONLY
             && let Some(backing) = self.passthrough_backing(ino.0)
@@ -1168,6 +1129,93 @@ impl QuickFS {
         Ok(())
     }
 
+    /// `lookup` of `name` in the folder `parent`: the entry's attributes as the asker is shown
+    /// them, and how long the kernel may keep them.
+    ///
+    /// # Errors
+    /// The errno the request is answered with: `ENOENT` for a name the asker finds nothing at.
+    pub fn lookup_request(
+        &self,
+        caller: Asker,
+        parent: u64,
+        name: &[u8],
+    ) -> Result<(FileAttr, Duration), i32> {
+        self.answers(caller.uid())?;
+        let _answering = self.activity.begin();
+        note_request("lookup");
+        match self.layout.node(parent) {
+            Node::Tree(parent) => self
+                .lookup_entry(parent, name)
+                .map(|(attr, ttl)| (self.presented_to(caller, attr), ttl)),
+            folder => self.device_entry(caller, folder, name),
+        }
+        .ok_or(ENOENT)
+    }
+
+    /// `opendir` of the folder `ino`, before its listing is read through the handle it opens.
+    ///
+    /// # Errors
+    /// The errno the request is answered with.
+    pub fn opendir_request(&self, caller: Asker, _ino: u64) -> Result<(), i32> {
+        self.answers(caller.uid())?;
+        Ok(())
+    }
+
+    /// `open` of the file `ino` with `flags`: the handle it is open by.
+    ///
+    /// # Errors
+    /// The errno the request is answered with.
+    pub fn open_request(&self, caller: Asker, ino: u64, flags: i32) -> Result<u64, i32> {
+        let _answering = self.activity.begin();
+        self.opened(caller, ino, OpenFlags(flags))
+            .map(|(_, handle, _)| handle)
+    }
+
+    /// What `open` of `ino` with `flags` makes before it is answered: the tree's inode, the handle
+    /// and, for one that writes, who writes through it while the open is answered.
+    fn opened(
+        &self,
+        req: Asker,
+        ino: u64,
+        flags: OpenFlags,
+    ) -> Result<(u64, u64, Option<WriterNote>), i32> {
+        self.answers(req.uid())?;
+        note_request("open");
+        let Node::Tree(ino) = self.layout.node(ino) else {
+            return Err(EISDIR);
+        };
+        let writer = if matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
+            None
+        } else {
+            Some(self.admit_writer(req, Some(ino), fs_protocol::file_action::verbs::WRITE)?)
+        };
+        let opened_path = {
+            let ns = self.ns();
+            ns.getattr(ino).and_then(|_| ns.path_for(ino))
+        };
+        let opened_path = opened_path.ok_or(ENOENT)?;
+        // Requires the identity to hold the access the open mode implies.
+        // Outside the view ⇒ `ENOENT`; in the view but not writable ⇒
+        // `EROFS`, so opening for writing falls back to read-only.
+        for access in required_accesses(flags.acc_mode()) {
+            self.check_path(&opened_path, *access)?;
+        }
+        let handle = self.next_file_handle.fetch_add(1, Ordering::Relaxed);
+        self.open_file_handles.lock_recover().insert(
+            handle,
+            OpenFileHandleState {
+                ino,
+                opened_path,
+                writable: matches!(
+                    flags.acc_mode(),
+                    OpenAccMode::O_WRONLY | OpenAccMode::O_RDWR
+                ),
+                append: flags.0 & libc::O_APPEND != 0,
+            },
+        );
+        Ok((ino, handle, writer))
+    }
+
     /// `mkdir` of `name` in the folder `parent`, with the permission bits `mode` (the umask
     /// already applied): the new folder's attributes.
     ///
@@ -1336,12 +1384,7 @@ impl QuickFS {
     }
 
     /// What `lookup` answers for `name` in the device's folder `folder`.
-    fn device_entry(
-        &self,
-        req: &Request,
-        folder: Node,
-        name: &[u8],
-    ) -> Option<(FileAttr, Duration)> {
+    fn device_entry(&self, req: Asker, folder: Node, name: &[u8]) -> Option<(FileAttr, Duration)> {
         let child = self.device_child(folder, name)?;
         match self.layout.node(child) {
             Node::Tree(tree) => self

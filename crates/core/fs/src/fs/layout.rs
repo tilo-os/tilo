@@ -226,7 +226,7 @@ impl QuickFS {
     /// The attributes of the device's folder `kernel` (the root or `.workspaces`): a folder
     /// nobody writes, dated as the tree's root.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn device_folder_attr(&self, req: &fuser::Request, kernel: u64) -> FileAttr {
+    pub(super) fn device_folder_attr(&self, req: impl Into<super::Asker>, kernel: u64) -> FileAttr {
         let dated = self
             .ns_read()
             .getattr(ROOT_INO)
