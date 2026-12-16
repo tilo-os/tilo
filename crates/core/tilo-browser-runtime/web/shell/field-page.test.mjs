@@ -1249,3 +1249,124 @@ test('a device slider sends a numeric change and a bound slider edits its field'
   assert.equal(commands[1].text, '1.45');
   await tab.evaluate('window.pane.dispose()');
 });
+
+test('the Music package clip keeps playing through updates and releases its URL on close', async t => {
+  const clip = readFileSync(new URL('../../../../../apps/tl/music/media/first-light.wav', import.meta.url));
+  const tab = await fixture(t, `
+    let playing = false, volume = 0, position = 0;
+    export default function init() {}
+    const page = () => JSON.stringify({ok:true, handle:1, body:
+      '<div class="w-media-transport" data-k="song" data-medium="pkg:media/first-light.wav" data-ended data-length ' +
+      'data-playing="' + playing + '" data-position="' + position + '" data-volume="' + volume + '">' +
+      '<button data-k="song" data-ev="act_play_pause">Play</button>' +
+      '<input type="range" min="0" max="1" step="any" data-k="song" data-a="slide" data-slide="act_volume"></div>'});
+    export function web_open_app() {
+      window.commands = [];
+      window.reads = 0;
+      return page();
+    }
+    export function web_media(handle,key) {
+      if (key !== 'song' || handle !== 1) throw Error('wrong control');
+      window.reads++;
+      return Uint8Array.from(atob('${clip.toString('base64')}'), c => c.charCodeAt(0));
+    }
+    export function web_act(handle,raw) {
+      const cmd = JSON.parse(raw);
+      window.commands.push(cmd.event);
+      if (cmd.event === 'act_play_pause') playing = !playing;
+      if (cmd.event === 'act_volume') volume = cmd.value;
+      if (cmd.event === 'ended') playing = false;
+      return page();
+    }
+    export function web_close_app() {}
+  `);
+  const point = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const AudioElement = window.Audio;
+    window.Audio = class extends AudioElement {
+      constructor(url) { super(url); window.track = this; }
+      play() {
+        if (!window.denied) {
+          window.denied = true;
+          return Promise.reject(new DOMException('blocked','NotAllowedError'));
+        }
+        return super.play();
+      }
+    };
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/music',
+        appId:'so.tilo.music', client:{onChanges(){return ()=>{};}}, onToast:msg=>window.toast=msg, onReady});
+    });
+    document.querySelector('button').click();
+    await new Promise(resolve=>setTimeout(resolve,20));
+    if (!window.toast || document.querySelector('.w-media-transport').dataset.playing !== 'false') {
+      throw Error('blocked playback did not return to paused state');
+    }
+    const button = document.querySelector('button').getBoundingClientRect();
+    return {x:button.x+5, y:button.y+5};
+  })()`);
+  for (const type of ['mousePressed','mouseReleased']) {
+    await tab.send('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
+  }
+  const result = await tab.evaluate(`(async () => {
+    const wait = async f => {
+      for(let i=0;i<150 && !f();i++) await new Promise(resolve=>setTimeout(resolve,20));
+      if (!f()) throw Error('playback failed: ' + JSON.stringify(commands));
+    };
+    await wait(()=>track.currentTime > 0);
+    document.querySelector('button').click();
+    if (!track.paused) throw Error('pause did not reach the player');
+    document.querySelector('button').click();
+    const input = document.querySelector('input');
+    input.value = 0.01;
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    const volume = track.volume;
+    const url = track.src;
+    await wait(()=>commands.includes('ended'));
+    pane.dispose();
+    return {reads,volume,commands,released:!track.hasAttribute('src') &&
+      await fetch(url).then(()=>false,()=>true)};
+  })()`);
+  assert.equal(result.reads,1);
+  assert.equal(result.volume,0.01);
+  assert.equal(result.released,true);
+  assert.ok(result.commands.includes('length'));
+  assert.equal(result.commands.filter(e=>e==='ended').length,1);
+});
+
+test('a channel toolbar keeps the workspace drawer and both sets of actions across updates', async t => {
+  const head = (lead, action) => `<div class="w-nav-head"><div class="w-nav-head-lead">${lead}</div>
+    <div class="w-nav-actions"><details class="w-overflow-menu"><summary>More</summary><div class="w-menu-popup">
+      <button data-ev="press" data-k="${action}">${action}</button></div></details></div></div>`;
+  const page = (header, body, cls='') => `<div class="w-nav-shell ${cls}"><div class="w-nav-columns">
+    <div class="w-nav-main">${header}<div class="w-nav-content">${body}</div></div></div></div>`;
+  const body = page(head('<button class="w-sidebar-toggle" data-a="toggle_sidebar"></button>', 'team'),
+    page(head('Channel', 'channel'), 'messages'), 'has-sidebar').replace('<div class="w-nav-columns">',
+      '<aside><details class="w-nav-disclosure" open><summary>Team</summary></details></aside><div class="w-nav-columns">');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_act(handle,raw){window.action=JSON.parse(raw).key;return web_open_app()}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>mountTilolangApp({container:document.body,appDir:'apps/tl/chat',
+      appId:'so.tilo.chat',client:{onChanges(){return ()=>{};}},onReady}));
+    document.querySelector('summary').click();
+    const more = document.querySelector('.w-overflow-menu summary');
+    const up = () => more.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true,cancelable:true}));
+    if (!up()) throw Error('closed menu consumed navigation');
+    more.click();
+    up();
+    if (document.activeElement.dataset.k !== 'team') throw Error('last action not focused');
+    document.activeElement.click();
+    if (more.parentElement.open) throw Error('menu stayed open');
+    document.querySelector('.w-sidebar-toggle').click();
+    return [window.action,document.querySelector('.w-nav-disclosure').open,document.querySelectorAll('.w-nav-head').length,
+      document.querySelector('.has-sidebar').dataset.drawerOpen,
+      [...document.querySelectorAll('.w-menu-popup button')].map(b=>b.textContent)];
+  })()`);
+  assert.deepEqual(result,['team',false,1,'true',['channel','team']]);
+});

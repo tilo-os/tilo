@@ -1433,7 +1433,7 @@ fn present(index: usize, state: &TransportState, form: Form, handed: &[bool; CHI
 
 const HOUR_MS: f64 = 3_600_000.0;
 
-fn time(ms: f64) -> String {
+pub(crate) fn time(ms: f64) -> String {
     #[allow(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,

@@ -742,6 +742,20 @@ impl WebWindow {
         }
     }
 
+    // A section or a loop may stand between a place and the list that
+    // owns its selection. Keep that context until we reach the place.
+    fn render_nav_entry(&self, level: Level, list: &Node, child: &Node, out: &mut String) {
+        if let Some(name @ ("NavItem" | "NavSection")) = component_name(&child.kind) {
+            self.render_part_component(level, name, child, Some(list), out);
+        } else if matches!(child.kind.as_str(), "fragment" | "part" | "slot") {
+            for entry in &child.children {
+                self.render_nav_entry(level, list, entry, out);
+            }
+        } else {
+            self.render_node(level, child, out);
+        }
+    }
+
     /// Render slot/part-only components (`ui.NavItem`, `ui.NavSection`, `ui.MenuItem`, `ui.Property`,
     /// `ui.Fact`, `ui.DataTableRow`, `ui.BoardList`, etc.) that stand inside a parent's part slot.
     #[allow(
@@ -761,17 +775,41 @@ impl WebWindow {
                 out.push_str("<div class=\"w-nav-section\"");
                 write_node_key(node, out);
                 out.push('>');
-                if let Some(title) = node.props.get("title").and_then(wire_text)
-                    && !title.is_empty()
-                {
-                    let _ = write!(
-                        out,
-                        "<div class=\"w-nav-sec-title\">{}</div>",
-                        escape(title)
-                    );
+                let is_menu = |child: &&Node| {
+                    matches!(child.kind.as_str(), "part" | "slot")
+                        && child.props.get("name").and_then(wire_text) == Some("menu")
+                };
+                let title = node.props.get("title").and_then(wire_text).unwrap_or("");
+                let mut items = String::new();
+                for menu in node.children.iter().filter(is_menu) {
+                    for item in &menu.children {
+                        self.render_node(level, item, &mut items);
+                    }
                 }
-                for child in &node.children {
-                    self.render_node(level, child, out);
+                if !title.is_empty() || !items.is_empty() {
+                    out.push_str(r#"<div class="w-nav-sec-title">"#);
+                    if !title.is_empty()
+                        && node.props.get("collapsible").and_then(wire_bool) == Some(true)
+                    {
+                        let _ = write!(
+                            out,
+                            r#"<details class="w-nav-disclosure" open><summary>{}</summary></details>"#,
+                            escape(title)
+                        );
+                    } else {
+                        let _ = write!(out, "<span>{}</span>", escape(title));
+                    }
+                    if !items.is_empty() {
+                        tilo_ui_nav::web_overflow_menu(out, |out| out.push_str(&items));
+                    }
+                    out.push_str("</div>");
+                }
+                for child in node.children.iter().filter(|child| !is_menu(child)) {
+                    if let Some(list) = tree {
+                        self.render_nav_entry(level, list, child, out);
+                    } else {
+                        self.render_node(level, child, out);
+                    }
                 }
                 out.push_str("</div>");
             }
@@ -782,17 +820,46 @@ impl WebWindow {
                     .or_else(|| node.props.get("title"))
                     .and_then(wire_text)
                     .unwrap_or("");
-                let selected = node
-                    .props
-                    .get("selected")
-                    .and_then(wire_bool)
-                    .unwrap_or(false);
-                let sel = if selected { " selected" } else { "" };
+                let key = node.props.get("key").and_then(wire_text);
+                let selected = tree
+                    .and_then(|list| list.props.get("selected"))
+                    .and_then(wire_text);
+                let current = selected.is_some() && selected == key;
+                let sel = if current || node.props.get("selected").and_then(wire_bool) == Some(true)
+                {
+                    " selected"
+                } else {
+                    ""
+                };
                 let _ = write!(out, "<button type=\"button\" class=\"w-nav-item{sel}\"");
-                write_node_key(node, out);
+                if !sel.is_empty() {
+                    out.push_str(r#" aria-current="page""#);
+                }
+                let mentions = node
+                    .props
+                    .get("mentions")
+                    .and_then(wire_int)
+                    .unwrap_or_default();
+                let live = node
+                    .props
+                    .get("live")
+                    .and_then(wire_int)
+                    .unwrap_or_default();
+                if node.props.get("unread").and_then(wire_bool) == Some(true)
+                    || live > 0
+                    || mentions > 0
+                {
+                    out.push_str(" data-unread");
+                }
                 if node.events.contains_key("select") {
                     write_node_event(node, None, "select", out);
+                } else if let Some(list) = tree.filter(|n| n.events.contains_key("select"))
+                    && let Some(value) = key
+                {
+                    write_node_event(list, None, "select", out);
+                    let _ = write!(out, r#" data-ev-val="{}""#, escape(value));
                 } else {
+                    write_node_key(node, out);
                     write_node_event(node, None, "activate", out);
                 }
                 out.push('>');
@@ -806,7 +873,10 @@ impl WebWindow {
                     "<span class=\"w-nav-item-label\">{}</span>",
                     escape(label)
                 );
-                if let Some(count) = node.props.get("count").and_then(wire_int)
+                if live > 0 || mentions > 0 {
+                    let count = if mentions > 0 { mentions } else { live };
+                    let _ = write!(out, r#"<span class="w-badge tone-info">{count}</span>"#);
+                } else if let Some(count) = node.props.get("count").and_then(wire_int)
                     && count > 0
                 {
                     let _ = write!(out, "<span class=\"w-badge tone-neutral\">{count}</span>");
@@ -1001,7 +1071,16 @@ impl WebWindow {
                 } else {
                     write_node_key(node, out);
                 }
-                let _ = write!(out, "><span>{}</span></button>", escape(label));
+                out.push('>');
+                if let Some(icon) = node
+                    .props
+                    .get("icon")
+                    .and_then(wire_text)
+                    .and_then(tilo_ui_base::icons::Icon::from_name)
+                {
+                    out.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+                }
+                let _ = write!(out, "<span>{}</span></button>", escape(label));
             }
             "MenuSeparator" => {
                 out.push_str("<div class=\"w-menu-sep\" role=\"separator\"></div>");
@@ -1414,7 +1493,10 @@ struct WebNodeHost<'a> {
 
 impl WebNodeHost<'_> {
     fn render_child(&self, node: &Node, out: &mut String) {
-        if component_name(&self.node.kind) == Some("TreeView") && node.kind == "fragment" {
+        if component_name(&self.node.kind) == Some("NavList") {
+            self.window
+                .render_nav_entry(self.level, self.node, node, out);
+        } else if component_name(&self.node.kind) == Some("TreeView") && node.kind == "fragment" {
             // A virtual row's loop key belongs to a transparent fragment.
             for child in &node.children {
                 self.render_child(child, out);

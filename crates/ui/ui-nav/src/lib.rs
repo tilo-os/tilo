@@ -4480,6 +4480,7 @@ impl tilo_ui_base::widget::controls::ActionControls for NavShell {
 mod component;
 mod web;
 pub use component::NavShellProps;
+pub use web::web_overflow_menu;
 
 impl NavShell {
     /// Each column's "…" that stands in its row, as the node a reader, a walk and an agent press

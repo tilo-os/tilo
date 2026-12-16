@@ -672,7 +672,7 @@ fn with_web_page(handle: u32, f: impl FnOnce(&mut WebUiPage) -> Result<Json, Str
 /// ZERO native `AppWindow`, ZERO Taffy pixel layout, ZERO Vello PNGs, ZERO `AccessNode` scraping.
 #[wasm_bindgen]
 pub fn web_open_app(files_json: &str, root: &str, options_json: &str) -> String {
-    let prepared = match prepare_app_open(files_json, root, options_json, (1280, 800), false) {
+    let mut prepared = match prepare_app_open(files_json, root, options_json, (1280, 800), false) {
         Ok(p) => p,
         Err(err_json) => return err_json,
     };
@@ -694,10 +694,20 @@ pub fn web_open_app(files_json: &str, root: &str, options_json: &str) -> String 
         viewer_id: prepared.options.viewer_id.as_deref(),
         viewer_name: prepared.options.viewer_name.as_deref(),
     };
-    let page = match WebUiPage::open(&prepared.app.app, &prepared.packages, staging) {
+    let mut page = match WebUiPage::open(&prepared.app.app, &prepared.packages, staging) {
         Ok(p) => p,
         Err(message) => return refused(message),
     };
+    // Keep package audio scoped to the open app, even when other apps
+    // have a file of the same name or the page embeds extra packages.
+    if let Some(root) = prepared
+        .built
+        .iter_mut()
+        .find(|p| p.compiled.meta.app == prepared.app.app)
+    {
+        page.media
+            .extend(root.source.assets.drain(..).map(|a| (a.name, a.bytes)));
+    }
     let css = page.css();
     let body = page.render();
     let handle = next_handle();
@@ -854,6 +864,20 @@ pub fn web_answer_call(handle: u32, call_id: &str, result_json: &str) -> String 
         let body = page.answer_call(call_id, ok, output, error)?;
         let pressed = page.take_pressed();
         Ok(json!({ "body": body, "pressed": pressed }))
+    })
+}
+
+/// The packaged sound of a currently rendered control. Addressed by
+/// control key, never by an arbitrary file name from the browser.
+#[wasm_bindgen]
+pub fn web_media(handle: u32, key: &str) -> Vec<u8> {
+    WEB_PAGES.with(|pages| {
+        pages
+            .borrow()
+            .get(&handle)
+            .and_then(|page| page.media_for(key))
+            .unwrap_or_default()
+            .to_vec()
     })
 }
 

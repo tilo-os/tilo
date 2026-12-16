@@ -182,6 +182,38 @@ fn a_song_playing_plays_the_tone_the_package_ships() {
     let body = answer["body"].as_str().expect("a body");
     assert!(body.contains("First Light"), "{body}");
     assert!(!body.contains("music.example"), "no fetch to a dead domain");
+    let transport = body
+        .split('<')
+        .find(|tag| tag.starts_with("div class=\"w-media-transport\""))
+        .expect("player");
+    let key = transport
+        .split_once("data-k=\"")
+        .expect("player key")
+        .1
+        .split('"')
+        .next()
+        .expect("key");
+    assert!(
+        transport.contains("data-medium=\"pkg:media/first-light.wav\""),
+        "{transport}"
+    );
+    let h = handle(&answer);
+    assert!(tilolang_web::web_media(h, "pkg:media/first-light.wav").is_empty());
+    assert_eq!(
+        tilolang_web::web_media(h, key),
+        include_bytes!("../../../../apps/tl/music/media/first-light.wav").as_slice()
+    );
+    let pause = body
+        .split('<')
+        .find(|tag| tag.contains("data-ev=\"act_play_pause\""))
+        .expect("pause button");
+    let paused = fire(h, pause);
+    assert!(
+        paused["body"]
+            .as_str()
+            .expect("paused")
+            .contains("data-playing=\"false\"")
+    );
     // The page installed the file the scenario names, and the address the view declares plays
     // its bytes: a page's media element gets a blob URL of them, never a URL to fetch.
     let played =
@@ -200,6 +232,7 @@ fn a_song_playing_plays_the_tone_the_package_ships() {
         );
     }
     tilolang_web::app_close(handle(&answer));
+    assert!(tilolang_web::web_media(h, key).is_empty());
 }
 
 #[test]
@@ -801,4 +834,78 @@ fn quick_settings_volume_keeps_its_device_level_and_action() {
         );
     }
     assert!(tilolang_web::app_close(handle(&answer)));
+}
+
+#[test]
+fn music_marks_the_current_place_across_navigation_sections() {
+    fn item<'a>(answer: &'a Json, title: &str) -> &'a str {
+        answer["body"]
+            .as_str()
+            .expect("page")
+            .split("<button ")
+            .find(|tag| {
+                tag.starts_with("type=\"button\" class=\"w-nav-item")
+                    && tag
+                        .split("</button>")
+                        .next()
+                        .is_some_and(|body| body.contains(&format!(">{title}</span>")))
+            })
+            .expect("navigation item")
+            .split('>')
+            .next()
+            .expect("item attributes")
+    }
+    let files = files_json(&app_files());
+    let initial = open(&files, "apps/tl/music", "");
+    let h = handle(&initial);
+    let home = item(&initial, "Home");
+    assert!(home.contains("aria-current=\"page\""), "{home}");
+    let next = fire(h, item(&initial, "Liked"));
+    assert!(item(&next, "Liked").contains("aria-current=\"page\""));
+    assert!(!item(&next, "Home").contains("aria-current"));
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
+fn an_ebook_without_cover_art_still_has_a_titled_portrait_cover() {
+    let files = files_json(&app_files());
+    let library = open(
+        &files,
+        "apps/tl/ebook",
+        r#"{"scenario":"a shelf with a book"}"#,
+    );
+    let art = library["body"]
+        .as_str()
+        .expect("library")
+        .split_once("w-media-art portrait")
+        .expect("portrait artwork")
+        .1;
+    assert!(
+        art.split("</span>")
+            .next()
+            .expect("book jacket")
+            .contains("The Tide Glass")
+    );
+    assert!(tilolang_web::app_close(handle(&library)));
+}
+
+#[test]
+fn channel_creation_belongs_in_the_group_menu() {
+    let files = files_json(&app_files());
+    let chat = open(
+        &files,
+        "apps/tl/chat",
+        r#"{"scenario":"a team's channels"}"#,
+    );
+    let html = chat["body"].as_str().expect("channel list");
+    let group = html
+        .split_once("<summary>Team</summary>")
+        .expect("collapsible team")
+        .1;
+    let commands = group.split_once("role=\"menu\"").expect("group actions").1;
+    let (menu, channels) = commands.split_once("</details>").expect("menu boundary");
+    assert!(menu.contains("New text channel") && menu.contains("New voice channel"));
+    let first = channels.split_once("</button>").expect("first channel").0;
+    assert!(first.contains("w-nav-item") && first.contains(">design</span>"));
+    assert!(tilolang_web::app_close(handle(&chat)));
 }

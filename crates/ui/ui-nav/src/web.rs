@@ -229,6 +229,19 @@ impl WebRender for NavShell {
     }
 }
 
+/// Render the same action menu on a page header or navigation group.
+pub fn web_overflow_menu(out: &mut String, items: impl FnOnce(&mut String)) {
+    let _ = write!(
+        out,
+        "<details class=\"w-overflow-menu\">\
+                             <summary class=\"w-btn plain icon-only\" aria-label=\"More actions\" title=\"More actions\">{}</summary>\
+                             <div class=\"w-menu-popup\" role=\"menu\">",
+        tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
+    );
+    items(out);
+    out.push_str("</div></details>");
+}
+
 fn header_actions(
     ctx: &mut WebRenderCtx<'_>,
     part: &str,
@@ -264,21 +277,15 @@ fn header_actions(
             out.push_str(item);
         }
         if !commands.is_empty() || !overflow_items.is_empty() {
-            let _ = write!(
-                out,
-                "<details class=\"w-overflow-menu\">\
-                             <summary class=\"w-btn plain icon-only\" aria-label=\"More actions\" title=\"More actions\">{}</summary>\
-                             <div class=\"w-menu-popup\" role=\"menu\">",
-                ctx.icon_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
-            );
-            out.push_str(commands);
-            if !commands.is_empty() && !overflow_items.is_empty() {
-                out.push_str(r#"<div class="w-menu-sep" role="separator"></div>"#);
-            }
-            for item in overflow_items {
-                out.push_str(item);
-            }
-            out.push_str("</div></details>");
+            web_overflow_menu(out, |out| {
+                out.push_str(commands);
+                if !commands.is_empty() && !overflow_items.is_empty() {
+                    out.push_str(r#"<div class="w-menu-sep" role="separator"></div>"#);
+                }
+                for item in overflow_items {
+                    out.push_str(item);
+                }
+            });
         }
     }
 }

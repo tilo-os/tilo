@@ -192,6 +192,7 @@ impl Invoker for WebForeignInvoker {
 
 /// One open tilolang app rendered through the unified `crates/ui/*` [`WebWindow`].
 pub struct WebUiPage {
+    pub(crate) media: BTreeMap<String, Vec<u8>>,
     protocol: ProtocolWindow,
     window: WebWindow,
     requested_lists: BTreeSet<(Level, String)>,
@@ -256,6 +257,7 @@ impl WebUiPage {
         }
 
         let mut page = Self {
+            media: BTreeMap::new(),
             protocol,
             window: WebWindow::new(staging.viewport, theme),
             requested_lists: BTreeSet::new(),
@@ -269,6 +271,19 @@ impl WebUiPage {
         page.foreign_calls.borrow_mut().clear();
         page.pending_calls.borrow_mut().clear();
         Ok(page)
+    }
+
+    pub(crate) fn media_for(&self, key: &str) -> Option<&[u8]> {
+        let (_, node) = self.window.find_node(key)?;
+        if !node.events.contains_key("act_play_pause") {
+            return None;
+        }
+        let WireVal::Text(address) = node.props.get("source")? else {
+            return None;
+        };
+        self.media
+            .get(address.strip_prefix("pkg:")?)
+            .map(Vec::as_slice)
     }
 
     /// Resume a suspended foreign call (`Invoked::Pending(call_id)`) once the daemon answers.

@@ -239,11 +239,13 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const previousFormat = existing.dataset?.richFormat;
   const nextNames = new Set(next.getAttributeNames());
   for (const attr of existing.getAttributeNames()) {
+    if (attr === 'open' && existing.matches('details.w-overflow-menu')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open') continue;
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
     if (!nextNames.has(attr)) existing.removeAttribute(attr);
   }
   for (const attr of nextNames) {
+    if (attr === 'open' && existing.classList.contains('w-nav-disclosure')) continue;
     if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {
       const nextVal = next.getAttribute(attr) ?? '';
       const clearedByApp = nextVal === '' && !preserveInputValue;
@@ -549,6 +551,148 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
     cadence = 1000;
   }
   return cadence ? cadence - nowMs % cadence : null;
+}
+
+// Compose a titleless navigation wrapper with the page it contains.
+// Move the real controls before reconciliation, keeping keys and menus.
+function composePageHeaders(root) {
+  for (const header of root.querySelectorAll('.w-nav-head')) {
+    const search = header.querySelectorAll(':scope > .w-nav-actions > button[data-a="search"]');
+    const seen = new Set();
+    for (const item of search) {
+      const scope = [item.dataset.record, item.dataset.scope, item.title].join('\n');
+      if (seen.has(scope)) item.remove();
+      seen.add(scope);
+    }
+    if (!header.matches('.has-sidebar > .w-nav-columns > .w-nav-main > .w-nav-head')) continue;
+    const toggle = header.querySelector(':scope > .w-nav-head-lead > .w-sidebar-toggle:only-child');
+    const actions = header.querySelector(':scope > .w-nav-actions > .w-overflow-menu:only-child > .w-menu-popup');
+    if (!toggle || !actions || header.childElementCount !== 2) continue;
+    const inner = header.parentElement.querySelector(':scope > .w-nav-content > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head');
+    const lead = inner?.querySelector(':scope > .w-nav-head-lead');
+    const menu = inner?.querySelector(':scope > .w-nav-actions > .w-overflow-menu > .w-menu-popup');
+    if (!lead || !menu) continue;
+    toggle.setAttribute('data-outer-nav','');
+    lead.prepend(toggle);
+    const divider = root.ownerDocument.createElement('div');
+    divider.className = 'w-menu-sep';
+    divider.setAttribute('role','separator');
+    menu.append(divider, ...actions.childNodes);
+    header.remove();
+  }
+}
+
+// A transport can survive a page morph. Keep the audio element outside
+// the tree and retain it only while the same control presents this song.
+// Only the open package's own media is available through this bridge.
+function packageAudio(surface, read, send, notify) {
+  const win = surface.ownerDocument.defaultView;
+  const tracks = new Map();
+  function open(el) {
+    const {k, medium} = el.dataset;
+    const bytes = read(k);
+    if (!bytes?.length) return null;
+    const url = win.URL.createObjectURL(new win.Blob([bytes]));
+    const audio = new win.Audio(url);
+    let position, step = 0, failed = false, blocked = false, wasPlaying = false;
+    const current = () => tracks.get(k)?.audio === audio;
+    function fire(event, value) {
+      if (current() && el.hasAttribute('data-' + event)) send({kind:'fire', key:k, event, value});
+    }
+    function report(force) {
+      if (!(audio.duration > 0 && Number.isFinite(audio.duration))) return;
+      const now = Math.floor(audio.currentTime / 5);
+      if (!force && now === step) return;
+      step = now;
+      fire('progress', audio.currentTime / audio.duration);
+    }
+    function paint() {
+      if (!current() || !(audio.duration > 0)) return;
+      const slider = el.querySelector('[data-slide="act_seek"]');
+      if (!slider || slider.matches(':active')) return;
+      slider.value = audio.currentTime / audio.duration;
+      slider.style.setProperty('--w-pct', slider.value * 100 + '%');
+      const seconds = Math.floor(audio.currentTime);
+      const mins = Math.floor(seconds / 60);
+      const pad = n => String(n).padStart(2,'0');
+      slider.parentElement.firstElementChild.textContent =
+        (mins >= 60 ? Math.floor(mins/60) + ':' + pad(mins%60) : mins) + ':' + pad(seconds%60);
+    }
+    function fail() {
+      if (!current() || failed) return;
+      failed = true;
+      fire('fail', ['This audio could not be played.', audio.currentTime]);
+    }
+    function play() {
+      if (failed || !audio.paused || blocked) return;
+      audio.play().catch(error => {
+        if (!current() || error.name === 'AbortError') return;
+        if (error.name === 'NotAllowedError') {
+          blocked = true;
+          notify('Press Play to start the audio.');
+          if (el.dataset.playing === 'true') send({kind:'fire',key:k,event:'act_play_pause'});
+        } else fail();
+      });
+    }
+    audio.onloadedmetadata = () => {
+      if (!current() || !Number.isFinite(audio.duration)) return;
+      if (position > 0) audio.currentTime = Math.min(position, audio.duration);
+      fire('length', audio.duration);
+    };
+    audio.ontimeupdate = () => { paint(); report(false); };
+    audio.onended = () => { report(true); fire('ended'); };
+    audio.onerror = fail;
+    return {
+      audio, medium,
+      sync(node) {
+        el = node;
+        const next = Number(node.dataset.position);
+        if (position !== next && audio.readyState && Math.abs(audio.currentTime - next) > .3) {
+          audio.currentTime = next;
+        }
+        position = next;
+        audio.volume = Math.max(0, Math.min(1, Number(node.dataset.volume)));
+        const resume = !wasPlaying;
+        wasPlaying = node.dataset.playing === 'true';
+        if (wasPlaying) {
+          if (resume || !audio.ended) play();
+        } else {
+          blocked = false;
+          if (!audio.paused) { audio.pause(); report(true); }
+        }
+        paint();
+      },
+      close() {
+        audio.onerror = audio.onended = audio.ontimeupdate = audio.onloadedmetadata = null;
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+        win.URL.revokeObjectURL(url);
+      },
+    };
+  }
+  return {
+    refresh() {
+      const present = new Map(Array.from(surface.querySelectorAll('.w-media-transport[data-medium]'),
+        el => [el.dataset.k, el]));
+      for (const [key, track] of tracks) {
+        if (track.medium !== present.get(key)?.dataset.medium) {
+          tracks.delete(key);
+          track.close();
+        }
+      }
+      for (const [key, el] of present) {
+        const track = tracks.get(key) ?? open(el);
+        if (!track) continue;
+        tracks.set(key, track);
+        track.sync(el);
+      }
+    },
+    dispose() {
+      for (const track of tracks.values()) track.close();
+      tracks.clear();
+    },
+  };
 }
 
 // Drawings use fractions of the drawing, including coordinates outside
@@ -1027,7 +1171,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock, canvases, drawings;
+  let dock, canvases, drawings, audio;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   function renderSkeleton() {
@@ -1727,9 +1871,11 @@ export function mountTilolangApp({
     const active = doc.activeElement;
     if (wasEmpty) {
       surface.innerHTML = html;
+      if (html.includes('w-nav-head')) composePageHeaders(surface);
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
+      if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
       morphChildren(surface, tpl.content, active, preserveInputValue);
     }
     if (!dock && html.includes('w-magnify')) dock = dockMotion(surface);
@@ -1738,6 +1884,10 @@ export function mountTilolangApp({
     canvases?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();
+    if (!audio && html.includes('data-medium') && engine?.mod.web_media) {
+      audio = packageAudio(surface, key => engine.mod.web_media(handle, key), sendWebCmd, onToast);
+    }
+    audio?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
     positionOpenMenus();
@@ -1835,6 +1985,13 @@ export function mountTilolangApp({
   }
 
   // Click handling for direct `WebUiPage` elements
+  // Close native overflow menus even when the action handler returns early.
+  surface.addEventListener('click', ev => {
+    for (const menu of surface.querySelectorAll('details.w-overflow-menu[open]')) {
+      if (!menu.contains(ev.target) || ev.target.closest('button')) menu.open = false;
+    }
+  }, true);
+
   surface.addEventListener('click', ev => {
     const stopEl = ev.target?.closest?.('[data-stop-prop]');
     const stopPropActive = Boolean(stopEl && stopEl.dataset.stopProp !== 'false');
@@ -1987,7 +2144,7 @@ export function mountTilolangApp({
 
     const drawerToggle = ev.target?.closest?.('[data-drawer-toggle="true"], [data-a="toggle_sidebar"]');
     if (drawerToggle) {
-      const shell = drawerToggle.closest('.w-nav-shell');
+      const shell = drawerToggle.closest('.w-nav-shell.has-sidebar');
       if (shell) {
         const isMobile = (doc.defaultView?.innerWidth ?? 1200) <= 768
           || (shell.closest('.w-window-frame')?.clientWidth ?? Infinity) <= 768;
@@ -2081,11 +2238,8 @@ export function mountTilolangApp({
     }
 
     // Clicking anywhere outside an open menu closes it cleanly
-    if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup') && !ev.target?.closest?.('.w-menu-wrap, .w-menu-popup, .w-overflow-menu')) {
+    if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]') && !ev.target?.closest?.('.w-menu-wrap, .w-menu-popup, .w-overflow-menu')) {
       sendWebCmd({kind: 'menu_close'});
-    }
-    for (const det of surface.querySelectorAll('details.w-overflow-menu[open]')) {
-      if (!det.contains(ev.target)) det.removeAttribute('open');
     }
   });
 
@@ -2387,7 +2541,7 @@ export function mountTilolangApp({
   // Close open floating menu when clicking anywhere in the document outside this surface
   const onDocClick = ev => {
     if (!disposed && !surface.contains(ev.target)) {
-      if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup')) {
+      if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
         sendWebCmd({kind: 'menu_close'});
       }
       for (const det of surface.querySelectorAll('details.w-overflow-menu[open]')) {
@@ -2430,7 +2584,7 @@ export function mountTilolangApp({
       const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
       el.style.setProperty('--w-pct', `${pct.toFixed(2)}%`);
       if (el.dataset.a === 'slide') {
-        sendWebCmd({kind:'fire', key:el.dataset.k, event:'change', value:val}, {debounceForward:true});
+        sendWebCmd({kind:'fire', key:el.dataset.k, event:el.dataset.slide ?? 'change', value:val}, {debounceForward:true});
         return;
       }
     }
@@ -2483,6 +2637,13 @@ export function mountTilolangApp({
 
   surface.addEventListener('keydown', ev => {
     if (ev.key === 'Escape') {
+      const openOverflow = surface.querySelector('details.w-overflow-menu[open]');
+      if (openOverflow) {
+        ev.preventDefault();
+        openOverflow.open = false;
+        openOverflow.querySelector('summary')?.focus();
+        return;
+      }
       const openDrawer = surface.querySelector('.w-nav-shell[data-drawer-open="true"]');
       if (openDrawer) {
         ev.preventDefault();
@@ -2494,26 +2655,22 @@ export function mountTilolangApp({
         ev.preventDefault();
         return;
       }
-      const openOverflow = surface.querySelector('details.w-overflow-menu[open]');
-      if (openOverflow) {
-        ev.preventDefault();
-        openOverflow.removeAttribute('open');
-        return;
-      }
+
     }
-    if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup')) {
+    if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
       ev.preventDefault();
       sendWebCmd({kind: 'menu_close'});
       return;
     }
-    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup')) {
-      const items = [...surface.querySelectorAll('.w-menu-popup .w-menu-item:not(:disabled)')];
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      const menu = surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for], details.w-overflow-menu[open] > .w-menu-popup');
+      const items = menu ? [...menu.querySelectorAll('button:not(:disabled)')] : [];
       if (items.length > 0) {
         ev.preventDefault();
         const idx = items.indexOf(doc.activeElement);
         const nextIdx = ev.key === 'ArrowDown'
           ? (idx + 1) % items.length
-          : (idx - 1 + items.length) % items.length;
+          : (idx <= 0 ? items.length - 1 : idx - 1);
         items[nextIdx]?.focus();
         return;
       }
@@ -2861,6 +3018,7 @@ export function mountTilolangApp({
       dock?.dispose();
       canvases?.dispose();
       drawings?.dispose();
+      audio?.dispose();
       flushPendingEditPressed();
       clearTimeout(resizeTimer);
       clearTimeout(hydrateDebounceTimer);

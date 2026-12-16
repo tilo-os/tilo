@@ -494,6 +494,12 @@ impl WebRender for DescribedList {
     fn render_web(props: VirtualListProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         out.push_str("<div class=\"w-vlist\" role=\"list\"");
         ctx.write_key_attr(out);
+        if props.follow_end {
+            out.push_str(r#" data-follow-end="true""#);
+        }
+        if props.page_column {
+            out.push_str(" data-page-column");
+        }
         if let Some(n) = props.name.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(n));
         }
@@ -1466,30 +1472,227 @@ impl WebRender for Terminal {
     }
 }
 
-impl WebRender for DeclaredTransport {
-    fn render_web(props: MediaTransportProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-media-transport\"");
-        ctx.write_key_attr(out);
-        out.push('>');
+fn media_art(
+    ctx: &WebRenderCtx<'_>,
+    out: &mut String,
+    src: Option<&str>,
+    icon: Option<tilo_ui_base::icons::Icon>,
+    title: &str,
+    aspect: tilo_ui_base::widget::MediaAspect,
+) {
+    use tilo_ui_base::widget::MediaAspect;
+    let shape = match aspect {
+        MediaAspect::Portrait => " portrait",
+        MediaAspect::Circle => " circle",
+        _ => "",
+    };
+    let _ = write!(
+        out,
+        r#"<span class="w-media-art{shape}" style="aspect-ratio:{}" aria-hidden="true">"#,
+        aspect.ratio()
+    );
+    if let Some(icon) = icon {
+        out.push_str(&ctx.icon_svg(icon));
+    } else if !title.is_empty() {
         let _ = write!(
             out,
-            "<button type=\"button\" class=\"w-btn plain icon-only\" aria-label=\"{}\"",
-            if props.playing { "Pause" } else { "Play" }
+            r#"<span class="w-media-monogram"><span>{}</span></span>"#,
+            escape(&if aspect == MediaAspect::Portrait {
+                title.to_owned()
+            } else {
+                initials(title)
+            })
         );
-        ctx.write_event_attrs("act_play_pause", out);
-        let _ = write!(out, ">{}</button>", if props.playing { "⏸" } else { "▶" });
-        out.push_str("<div class=\"w-transport-info\">");
-        if !props.title.is_empty() {
+    } else {
+        out.push_str(&ctx.icon_svg(tilo_ui_base::icons::Icon::Image));
+    }
+    if let Some(src) = src.filter(|src| web_image(src)) {
+        let _ = write!(
+            out,
+            r#"<img src="{}" alt="" loading="lazy" decoding="async">"#,
+            escape(src)
+        );
+    }
+    out.push_str("</span>");
+}
+
+fn transport_slider(
+    ctx: &WebRenderCtx<'_>,
+    out: &mut String,
+    event: &str,
+    label: &str,
+    share: f64,
+    disabled: bool,
+) {
+    let value = share.clamp(0.0, 1.0);
+    let _ = write!(
+        out,
+        r#"<input class="w-slider-input" type="range" min="0" max="1" step="any" value="{value}" style="--w-pct:{:.3}%" aria-label="{}" data-a="slide" data-slide="{event}""#,
+        value * 100.0,
+        escape(&tilo_ui_base::i18n::widget_format(label, &[]))
+    );
+    ctx.write_key_attr(out);
+    if disabled || !ctx.has_event(event) {
+        out.push_str(" disabled");
+    }
+    out.push('>');
+}
+
+impl WebRender for DeclaredTransport {
+    fn render_web(props: MediaTransportProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        use crate::widget::{TransportRepeat, media_transport::time};
+        use tilo_ui_base::icons::Icon;
+        let state = props.state();
+        let button = |out: &mut String,
+                      event: &str,
+                      icon: Icon,
+                      name: &str,
+                      pressed: Option<bool>| {
+            if !ctx.has_event(event) && event != "act_play_pause" {
+                return;
+            }
+            let label = escape(&tilo_ui_base::i18n::widget_format(name, &[]));
+            let style = if event == "act_play_pause" {
+                "primary"
+            } else {
+                "plain"
+            };
             let _ = write!(
                 out,
-                "<span class=\"w-row-title\">{}</span>",
-                escape(&props.title)
+                r#"<button type="button" class="w-btn {style} icon-only" title="{label}" aria-label="{label}""#
+            );
+            if let Some(on) = pressed {
+                let _ = write!(out, r#" aria-pressed="{on}""#);
+            }
+            if props.idle || !ctx.has_event(event) {
+                out.push_str(" disabled");
+            }
+            ctx.write_event_attrs(event, out);
+            let _ = write!(out, ">{}</button>", ctx.icon_svg(icon));
+        };
+        out.push_str(r#"<div class="w-media-transport" role="group""#);
+        ctx.write_key_attr(out);
+        if props.panel {
+            out.push_str(" data-panel");
+        }
+        if !props.idle
+            && let Some(src) = props
+                .source
+                .as_deref()
+                .filter(|s| s.starts_with("pkg:media/"))
+        {
+            let _ = write!(
+                out,
+                r#" data-medium="{}" data-playing="{}" data-position="{}" data-volume="{}""#,
+                escape(src),
+                props.playing,
+                state.position_ms / 1000.0,
+                state.volume
+            );
+            for ev in ["progress", "ended", "length", "fail"] {
+                if ctx.has_event(ev) {
+                    let _ = write!(out, " data-{ev}");
+                }
+            }
+        }
+        out.push_str(r#"><div class="w-track">"#);
+        media_art(
+            ctx,
+            out,
+            props.art.as_ref().map(|p| p.src.as_str()),
+            None,
+            props.art_name.as_deref().unwrap_or(&props.title),
+            tilo_ui_base::widget::MediaAspect::Square,
+        );
+        let _ = write!(
+            out,
+            r#"<div class="w-transport-info"><span class="w-row-title">{}</span>"#,
+            escape(&props.title)
+        );
+        if let Some(s) = props.subtitle.as_deref() {
+            let tone = if props.error { " tone-danger" } else { "" };
+            let _ = write!(out, r#"<span class="w-row-sub{tone}">{}</span>"#, escape(s));
+        }
+        out.push_str("</div>");
+        if let Some(liked) = props.liked {
+            button(
+                out,
+                "act_like",
+                if liked {
+                    Icon::HeartFilled
+                } else {
+                    Icon::Heart
+                },
+                "media-like",
+                Some(liked),
             );
         }
-        if let Some(s) = props.subtitle.as_deref() {
-            let _ = write!(out, "<span class=\"w-row-sub\">{}</span>", escape(s));
+        out.push_str(r#"</div><div class="w-playback">"#);
+        if let Some(on) = props.shuffle {
+            button(out, "act_shuffle", Icon::Shuffle, "media-shuffle", Some(on));
         }
-        out.push_str("</div></div>");
+        if props.can_previous != Some(false) {
+            button(out, "act_previous", Icon::SkipBack, "media-previous", None);
+        }
+        let (icon, label) = if props.playing {
+            (Icon::Pause, "media-pause")
+        } else {
+            (Icon::Play, "media-play")
+        };
+        button(out, "act_play_pause", icon, label, None);
+        if props.can_next != Some(false) {
+            button(out, "act_next", Icon::SkipForward, "media-next", None);
+        }
+        if let Some(mode) = props.repeat {
+            let (icon, label) = match mode {
+                TransportRepeat::One => (Icon::Repeat1, "media-repeat-one"),
+                TransportRepeat::All => (Icon::Repeat, "media-repeat-all"),
+                TransportRepeat::Off => (Icon::Repeat, "media-repeat"),
+            };
+            button(
+                out,
+                "act_repeat",
+                icon,
+                label,
+                Some(mode != TransportRepeat::Off),
+            );
+        }
+        out.push_str(r#"</div><div class="w-track-tools">"#);
+        if props.lyrics.is_some() {
+            button(out, "act_lyrics", Icon::Captions, "media-lyrics", None);
+        }
+        if props.queue.is_some() {
+            button(out, "act_queue", Icon::ListMusic, "media-queue", None);
+        }
+        if let Some(volume) = props.volume {
+            let (icon, label) = if volume <= 0.0 {
+                (Icon::VolumeX, "media-unmute")
+            } else {
+                (Icon::Volume2, "media-mute")
+            };
+            button(out, "act_mute", icon, label, None);
+            if ctx.has_event("act_volume") {
+                transport_slider(ctx, out, "act_volume", "media-volume", volume, props.idle);
+            }
+        }
+        out.push_str("</div>");
+        if state.duration_ms > 0.0 || ctx.has_event("act_seek") {
+            let _ = write!(
+                out,
+                r#"<div class="w-playhead"><span>{}</span>"#,
+                time(state.position_ms)
+            );
+            transport_slider(
+                ctx,
+                out,
+                "act_seek",
+                "media-position",
+                state.position_ms / state.duration_ms.max(1.0),
+                props.idle || state.duration_ms <= 0.0,
+            );
+            let _ = write!(out, "<span>{}</span></div>", time(state.duration_ms));
+        }
+        out.push_str("</div>");
     }
 }
 
@@ -1501,18 +1704,26 @@ impl WebRender for MediaCard {
         if ctx.has_event("activate") {
             ctx.write_event_attrs("activate", out);
         }
+        if props.compact {
+            out.push_str(" data-compact");
+        }
         out.push('>');
-        out.push_str(r#"<span class="w-media-art">"#);
-        if let Some(picture) = props.picture.as_ref().filter(|p| web_image(&p.src)) {
+        media_art(
+            ctx,
+            out,
+            props.picture.as_ref().map(|p| p.src.as_str()),
+            props.icon,
+            props.title.as_deref().unwrap_or(""),
+            props.aspect.unwrap_or_default(),
+        );
+        if let Some(progress) = props.progress {
+            let share = progress.clamp(0.0, 1.0) * 100.0;
             let _ = write!(
                 out,
-                r#"<img src="{}" alt="" loading="lazy" decoding="async">"#,
-                escape(&picture.src)
+                r#"<span class="w-media-progress" role="progressbar" aria-valuenow="{share:.0}" aria-label="{}" style="--share:{share:.3}%"></span>"#,
+                escape(props.title.as_deref().unwrap_or(""))
             );
-        } else if let Some(icon) = props.icon {
-            out.push_str(&ctx.icon_svg(icon));
         }
-        out.push_str("</span>");
         if let Some(title) = props.title.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(out, "<span class=\"w-row-title\">{}</span>", escape(title));
         }
