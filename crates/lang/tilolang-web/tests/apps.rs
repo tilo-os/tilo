@@ -779,11 +779,11 @@ fn minimize_and_restore(width: u32, height: u32) {
         .expect("departing window");
     let target = frame
         .split_once("data-flight-to=\"")
-        .unwrap()
+        .expect("departing window names its dock target")
         .1
-        .split('"')
-        .next()
-        .unwrap();
+        .split_once('"')
+        .expect("dock target attribute has a closing quote")
+        .0;
     assert!(!target.is_empty());
     assert!(body(&held).contains(&format!("data-landing=\"{target}\"")));
     let landed = fire(shell, &format!("{frame} data-ev=\"departed\""));
