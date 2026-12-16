@@ -975,9 +975,7 @@ impl<C: Widget + 'static> ModalDialog<C> {
 
     #[must_use]
     pub fn with_foot_sheet(mut self) -> Self {
-        let mut sheet = super::BottomSheet::new();
-        sheet.snap_to(super::SheetDetent::Full);
-        self.foot = Some(sheet);
+        self.foot = Some(super::BottomSheet::modal());
         self
     }
 
@@ -1078,6 +1076,9 @@ impl<C: Widget + 'static> ModalDialog<C> {
             // A live update can reapply open between motion and button down.
             // Only a new presentation invalidates the last pointer position.
             self.pointer_inside = false;
+            if let Some(sheet) = &mut self.foot {
+                *sheet = super::BottomSheet::modal();
+            }
             self.scroll = 0.0;
             self.stale = true;
             self.remeasure = true;
@@ -1451,7 +1452,10 @@ impl ModalDialog<dyn Widget> {
             .anchor(self.anchor);
         let mut layout = layout_for(self.window, &spec, text_renderer, theme, self.environment);
         drop(actions);
-        if self.foot.is_some() {
+        if self.foot.is_some()
+            && self.dismiss_on_scrim
+            && (self.dismiss.is_some() || self.secondary_action.is_some())
+        {
             rise_from_foot(
                 &mut layout,
                 self.content_size.1,
@@ -1491,6 +1495,17 @@ impl ModalDialog<dyn Widget> {
                 .position(|s| *s == key.slot)
                 .and_then(|i| layout.actions.get(i).copied())
                 .unwrap_or(Rect::ZERO);
+        }
+        if let Some(sheet) = &mut self.foot {
+            if layout.foot {
+                sheet.place(
+                    foot_frame(&layout, target(theme, self.environment)),
+                    1.0,
+                    true,
+                );
+            } else {
+                *sheet = super::BottomSheet::modal();
+            }
         }
         self.layout = Some(layout);
         self.laid_out_for = Some(self.key(theme));
@@ -1637,6 +1652,55 @@ impl ModalDialog<dyn Widget> {
             event,
             ctx,
         )
+    }
+
+    fn grip(&self) -> Option<&super::BottomSheet> {
+        self.foot
+            .as_ref()
+            .filter(|_| self.up() && self.layout.as_ref().is_some_and(|l| l.foot))
+    }
+
+    fn drag_sheet(
+        &mut self,
+        event: &WindowEvent,
+        ctx: &tilo_ui_base::widget::EventCtx<'_>,
+    ) -> bool {
+        let Some(grip) = self.grip() else {
+            return false;
+        };
+        if !grip.is_dragging() && self.content_overlay_open() {
+            return false;
+        }
+        let motion = self.layout_theme.motion();
+        let Some(sheet) = &mut self.foot else {
+            return false;
+        };
+        if matches!(event, WindowEvent::Focused(false)) && sheet.is_dragging() {
+            sheet.cancel_drag(motion);
+            return false;
+        }
+        if !sheet.handle_event(event, ctx, motion).taken() {
+            // While the grip returns, a press must not activate a footer
+            // action at its resting position underneath the moving body.
+            return matches!(
+                event,
+                WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                }
+            ) && (sheet.is_dragging() || sheet.is_moving());
+        }
+        if sheet.detent() != super::SheetDetent::Full {
+            // The owner decides whether to close. If it keeps the dialog
+            // open (for example to confirm a discard), return to full height.
+            sheet.set_detent(
+                super::SheetDetent::Full,
+                tilo_ui_base::tokens::MotionSource::Gesture,
+                motion,
+            );
+            self.dismiss();
+        }
+        true
     }
 
     /// Whether the dialog had a way out to take.
@@ -2036,7 +2100,21 @@ impl Widget for ModalDialog<dyn Widget> {
         for key in &mut self.keys {
             key.enabled = key.slot != Slot::Primary || primary_enabled;
         }
-        let mut foot = self.foot.clone().filter(|_| layout.foot);
+        let mut offset = 0.0;
+        if let Some(sheet) = self.foot.as_mut().filter(|_| layout.foot) {
+            sheet.advance(tilo_ui_base::motion::frame_now());
+            let reveal = if theme.motion().reduced() {
+                1.0
+            } else {
+                self.appear.progress()
+            };
+            let placed = sheet.place(
+                foot_frame(&layout, target(theme, self.environment)),
+                reveal,
+                true,
+            );
+            offset = layout.card.height() - placed.panel.height();
+        }
         let focused = self.focused_slot();
         let (mut actions, slots) = self.actions();
         for ((action, rect), slot) in actions.iter_mut().zip(&layout.actions).zip(&slots) {
@@ -2062,25 +2140,22 @@ impl Widget for ModalDialog<dyn Widget> {
             transform: Affine::IDENTITY,
         };
         if let Some(at) = scrim.begin(scene, transform, layout.scrim) {
-            paint_scrim(scene, at, theme, &layout, pose.drawn_rect(layout.card));
+            paint_scrim(
+                scene,
+                at,
+                theme,
+                &layout,
+                pose.drawn_rect(layout.card) + Vec2::new(0.0, offset),
+            );
             scrim.end(scene);
         }
         let Some(transform) = pose.begin(scene, transform, layout.scrim) else {
             return;
         };
-        if let Some(sheet) = &mut foot {
-            sheet.place(
-                super::SheetFrame {
-                    area: layout.card,
-                    peek: 0.0,
-                    grip: f64::from(theme.tokens.metrics.min_pointer_target),
-                    least_half: 0.0,
-                },
-                1.0,
-                true,
-            );
+        if let Some(sheet) = self.foot.as_ref().filter(|_| layout.foot) {
             sheet.paint(scene, transform, theme);
         }
+        let transform = transform * Affine::translate((0.0, offset));
         paint_sheet(scene, transform, text_renderer, theme, &layout, &spec);
         paint_actions(scene, transform, text_renderer, theme, &layout, &spec);
         drop(actions);
@@ -2128,6 +2203,10 @@ impl Widget for ModalDialog<dyn Widget> {
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         if !self.up() {
+            return;
+        }
+        if self.drag_sheet(event, ctx) {
+            *ctx.handled = true;
             return;
         }
         match event {
@@ -2275,6 +2354,14 @@ impl Widget for ModalDialog<dyn Widget> {
         self.test_id.as_deref()
     }
 
+    fn claims_raw_touch(&self, point: Point) -> bool {
+        self.grip().is_some_and(|sheet| sheet.claims_touch(point))
+    }
+
+    fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
+        self.grip()?.cursor_shape(point)
+    }
+
     fn modal_capture(&self) -> Option<Rect> {
         self.up().then(|| self.dialog_rect())
     }
@@ -2382,6 +2469,7 @@ impl Widget for ModalDialog<dyn Widget> {
         // otherwise changes only through its content or an event.
         self.stale
             || self.appear.is_moving()
+            || self.grip().is_some_and(super::BottomSheet::is_moving)
             || (self.is_drawn()
                 && (self.content.needs_redraw()
                     || self.content.needs_animation_frame()
@@ -2393,6 +2481,7 @@ impl Widget for ModalDialog<dyn Widget> {
 
     fn needs_animation_frame(&self) -> bool {
         self.appear.is_moving()
+            || self.grip().is_some_and(super::BottomSheet::is_moving)
             || (self.is_drawn()
                 && (self.stale
                     || self.content.needs_animation_frame()
@@ -2716,6 +2805,14 @@ impl<C: Widget + 'static> Widget for ModalDialog<C> {
         self.as_dyn().test_id()
     }
 
+    fn claims_raw_touch(&self, point: Point) -> bool {
+        self.as_dyn().claims_raw_touch(point)
+    }
+
+    fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
+        self.as_dyn().cursor_shape(point)
+    }
+
     fn modal_capture(&self) -> Option<Rect> {
         self.as_dyn().modal_capture()
     }
@@ -2840,6 +2937,15 @@ fn tree_window(taffy: &TaffyTree<()>, node: NodeId) -> Option<Rect> {
         (f64::from(l.size.width), f64::from(l.size.height)),
     );
     (window.width() > 0.0 && window.height() > 0.0).then_some(window)
+}
+
+fn foot_frame(layout: &ModalLayout, grip: f64) -> super::SheetFrame {
+    super::SheetFrame {
+        area: layout.card,
+        peek: 0.0,
+        grip,
+        least_half: 0.0,
+    }
 }
 
 fn theme_line(theme: &Theme) -> f32 {

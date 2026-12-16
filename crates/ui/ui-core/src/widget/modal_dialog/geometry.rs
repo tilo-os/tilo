@@ -224,14 +224,25 @@ pub fn rise_from_foot(layout: &mut ModalLayout, content_h: f64, grip: f64) -> bo
     let window = layout.scrim;
     let above = layout.body.y0 - layout.card.y0;
     let below = layout.card.y1 - layout.body.y1;
-    let needed = grip + above + content_h.max(0.0) + below;
-    if needed > window.height() * 0.85 {
+    // The grip already separates the title from the top edge. Count the
+    // existing page inset towards it instead of leaving two empty rows.
+    let extra = (grip - (layout.title.y0 - layout.card.y0)).max(0.0);
+    // Keep a full pointer target of scrim above the sheet. On short
+    // screens the title can share half its trailing space with the grip.
+    let gap = layout.header.unwrap_or(layout.body).y0 - layout.title.y1;
+    let wanted = extra + above + content_h.max(0.0) + below;
+    let compact = (wanted + grip - window.height())
+        .max(0.0)
+        .min(gap.max(0.0) / 2.0);
+    let needed = wanted - compact;
+    if needed + grip > window.height() {
         return false;
     }
     let card = Rect::new(window.x0, window.y1 - needed, window.x1, window.y1);
-    let shift = Vec2::new(0.0, card.y0 + grip - layout.card.y0);
+    let shift = Vec2::new(0.0, card.y0 + extra - layout.card.y0);
     layout.title = layout.title + shift;
     layout.close = layout.close.map(|close| close + shift);
+    let shift = shift - Vec2::new(0.0, compact);
     layout.header = layout.header.map(|header| header + shift);
     layout.body.y0 += shift.y;
     layout.card = card;

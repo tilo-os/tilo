@@ -286,6 +286,22 @@ impl Widget for DeclaredModal {
         Widget::layout_needs_measure(&self.dialog)
     }
 
+    fn claims_raw_touch(&self, point: Point) -> bool {
+        self.dialog.claims_raw_touch(point)
+    }
+
+    fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
+        self.dialog.cursor_shape(point)
+    }
+
+    fn needs_animation_frame(&self) -> bool {
+        self.dialog.needs_animation_frame()
+    }
+
+    fn needs_redraw(&self) -> bool {
+        self.dialog.needs_redraw()
+    }
+
     fn get_rect(&self) -> Rect {
         self.dialog.get_rect()
     }
@@ -1721,6 +1737,72 @@ mod tests {
                 "opened with {first} rows, holding {then}: the wheel stops at {reached} of {ends}"
             );
         }
+    }
+
+    #[test]
+    fn pulling_a_sheet_by_its_grip_only_dismisses_on_a_deliberate_release() {
+        use tilo_ui_base::component::Intent;
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+        use tilo_ui_controls::testing::dispatch;
+        use winit::event::{DeviceId, Touch, TouchPhase, WindowEvent};
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = tilo_ui_base::theme::Theme::dark();
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let events = tilo_ui_base::Intents::default();
+        let mut modal = DeclaredModal::new(ModalProps {
+            title: "Go to location".into(),
+            open: true,
+            primary: Some("Go".into()),
+            secondary: Some("Cancel".into()),
+            act_primary: Event::View(Intent::new(&events, "sheet", "go")),
+            dismiss: Event::View(Intent::new(&events, "sheet", "dismiss")),
+            body: vec![rows(5)],
+            ..ModalProps::default()
+        });
+        let mut tree = taffy::TaffyTree::<()>::new();
+        let mut nodes = std::collections::HashMap::new();
+        let node = modal.build_layout(&mut tree, &theme, &mut nodes);
+        solve_in(&mut modal, &mut tree, node, &nodes, &mut text, (320., 568.));
+        let card = modal.dialog().dialog_rect();
+        let go = modal.dialog().primary_rect().center();
+        let y = card.y0 + 16.;
+        assert!(card.y0 > 0.);
+        assert!(modal.claims_raw_touch(Point::new(go.x, y)));
+        assert!(!modal.claims_raw_touch(go));
+        let finger = |phase, at| {
+            WindowEvent::Touch(Touch {
+                device_id: DeviceId::dummy(),
+                phase,
+                location: winit::dpi::PhysicalPosition::new(go.x, at),
+                force: None,
+                id: 1,
+            })
+        };
+        for (end, at) in [
+            (TouchPhase::Ended, y),
+            (TouchPhase::Ended, y + 12.),
+            (TouchPhase::Cancelled, go.y),
+            (TouchPhase::Ended, go.y),
+        ] {
+            assert!(dispatch(&mut modal, &finger(TouchPhase::Started, y)));
+            assert!(dispatch(&mut modal, &finger(TouchPhase::Moved, at)));
+            assert!(modal.needs_animation_frame());
+            assert!(dispatch(&mut modal, &finger(end, at)));
+            let fired = events.take();
+            if end == TouchPhase::Ended && at == go.y {
+                assert_eq!(fired.len(), 1);
+                assert_eq!(fired[0].event, "dismiss");
+            } else {
+                assert!(fired.is_empty());
+            }
+        }
+        dispatch(&mut modal, &cursor_moved(go.x, y));
+        dispatch(&mut modal, &mouse_press());
+        dispatch(&mut modal, &cursor_moved(go.x, go.y));
+        dispatch(&mut modal, &mouse_release());
+        let fired = events.take();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].event, "dismiss");
     }
 
     #[test]

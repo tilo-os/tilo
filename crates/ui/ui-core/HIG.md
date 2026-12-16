@@ -761,9 +761,13 @@ after the window's own chrome. A modal's `surfaces.scrim` dims the background
 throughout the window, including sidebars, while excluding its foreground.
 Its floating material must not sample its own scrim or shadow. A popover is
 never clipped by the pane it was opened from. On compact viewports (either
-axis below `panel_width_sheet`) a modal fills the window as an opaque page,
-without rounded floating edges, shadow or scrim; its body scrolls while its
-footer stays reachable. On larger viewports a sheet follows its content
+axis below `panel_width_sheet`), a short, dismissible declared dialog rises
+from the bottom when a full pointer target of scrim fits above it. Pulling
+the grip down dismisses it through the same action as Escape. A tap, a
+short pull or a cancelled drag leaves the dialog open. Keep a visible way
+to dismiss it without a gesture. Longer forms fill the window as an opaque
+page with a scrolling body and a reachable footer. On larger viewports a
+sheet follows its content
 height. Its title is a `Title`, and its actions are Regular buttons anchored
 to its footer in the platform's order.
 Immediate-mode hosts use the same chrome through `modal_dialog::layout`,

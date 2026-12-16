@@ -157,6 +157,7 @@ pub struct BottomSheet {
     pos: MotionValue<f64>,
     drawn: f64,
     drag: Option<Drag>,
+    modal: bool,
     focused: bool,
     pointer: Point,
     frame: SheetFrame,
@@ -178,11 +179,26 @@ impl BottomSheet {
             pos: MotionValue::new(detent.index()),
             drawn: detent.index(),
             drag: None,
+            modal: false,
             focused: false,
             pointer: Point::ORIGIN,
             frame: SheetFrame::default(),
             geometry: SheetGeometry::default(),
         }
+    }
+
+    /// A modal has no resting state below full height. Only a deliberate
+    /// pull can request dismissal. A tap never steps it down.
+    pub(super) fn modal() -> Self {
+        let mut sheet = Self::new();
+        sheet.modal = true;
+        sheet.snap_to(SheetDetent::Full);
+        sheet
+    }
+
+    pub(super) fn cancel_drag(&mut self, motion: EffectiveMotion) {
+        self.drag = None;
+        self.set_detent(self.detent, MotionSource::Gesture, motion);
     }
 
     #[must_use]
@@ -386,9 +402,11 @@ impl BottomSheet {
                         SheetInput::Taken { moved: false }
                     }
                     TouchPhase::Moved if self.held_by(touch.id) => self.drag_to(p.y),
-                    TouchPhase::Ended | TouchPhase::Cancelled if self.held_by(touch.id) => {
-                        self.let_go(motion)
+                    TouchPhase::Cancelled if self.held_by(touch.id) => {
+                        self.cancel_drag(motion);
+                        SheetInput::Taken { moved: true }
                     }
+                    TouchPhase::Ended if self.held_by(touch.id) => self.let_go(motion),
                     _ => SheetInput::Ignored,
                 }
             }
@@ -426,7 +444,7 @@ impl BottomSheet {
     fn take(&mut self, y: f64, touch: Option<u64>) {
         let from_height = self.frame.height_at(self.drawn);
         self.pos.snap(self.drawn);
-        self.focused = touch.is_none();
+        self.focused = !self.modal && touch.is_none();
         let mut path = super::finger_path::FingerPath::default();
         path.push(tilo_process_services::time::now(), 0.0);
         self.drag = Some(Drag {
@@ -460,6 +478,13 @@ impl BottomSheet {
         let Some(drag) = self.drag.take() else {
             return SheetInput::Ignored;
         };
+        // A quick nudge or a pull reversed back to the grip must not
+        // discard a draft, regardless of the sampled release speed.
+        let travel = drag.from_height - self.frame.height_at(self.drawn);
+        if self.modal && (!drag.moved || travel < self.frame.grip / 2.0) {
+            self.set_detent(self.detent, MotionSource::Gesture, motion);
+            return SheetInput::Taken { moved: false };
+        }
         if !drag.moved {
             let up = self.detent != SheetDetent::Full;
             let moved = self.step(up, MotionSource::Pointer, motion);
