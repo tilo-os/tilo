@@ -581,6 +581,35 @@ impl CountBadge {
         (fill, ink)
     }
 
+    /// Separate the badge from the artwork even when both share the accent.
+    pub(super) fn paint_tile(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        rect: Rect,
+        text: &mut TextRenderer,
+        theme: &Theme,
+    ) {
+        let ring = (rect.height() * 0.1).clamp(1.0, 2.0);
+        let outer = rect.inset(ring);
+        scene.fill(
+            vello::peniko::Fill::NonZero,
+            transform,
+            theme.tokens.colors.surfaces.content,
+            None,
+            &vello::kurbo::RoundedRect::from_rect(outer, outer.height() / 2.0),
+        );
+        let colors = &theme.tokens.colors;
+        let fill = match self.style {
+            ChipStyle::Tinted(tone) if !theme.colors_are_forced() => tone.colour(theme),
+            _ => colors.intent.accent,
+        };
+        let ink = colors
+            .on_surface_at(fill, tilo_ui_base::tokens::colors::ON_FILL_MIN_CONTRAST)
+            .ink;
+        self.paint_face(scene, transform, rect, text, (fill, ink));
+    }
+
     pub fn paint(
         &self,
         scene: &mut Scene,
@@ -589,16 +618,26 @@ impl CountBadge {
         text: &mut TextRenderer,
         theme: &Theme,
     ) {
-        let Some(label) = label_of(&self.content) else {
+        if matches!(
+            self.content,
+            BadgeContent::Dot | BadgeContent::Modified | BadgeContent::Count(0)
+        ) {
             BadgeFace::dot(rect)
                 .style(self.style)
                 .paint(scene, transform, text, theme);
             return;
-        };
-        let Some(metrics) = &self.metrics else {
-            return;
-        };
-        let (fill, ink) = self.colors(theme);
+        }
+        self.paint_face(scene, transform, rect, text, self.colors(theme));
+    }
+
+    fn paint_face(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        rect: Rect,
+        text: &mut TextRenderer,
+        (fill, ink): (vello::peniko::Color, vello::peniko::Color),
+    ) {
         scene.fill(
             vello::peniko::Fill::NonZero,
             transform,
@@ -606,6 +645,9 @@ impl CountBadge {
             None,
             &vello::kurbo::RoundedRect::from_rect(rect, rect.height() / 2.0),
         );
+        let (Some(metrics), Some(label)) = (&self.metrics, label_of(&self.content)) else {
+            return;
+        };
         let style = Self::label_style(metrics);
         let (w, h) = text.measure_style(&label, None, &style);
         let at = rect.center() - vello::kurbo::Vec2::new(f64::from(w) / 2.0, f64::from(h) / 2.0);

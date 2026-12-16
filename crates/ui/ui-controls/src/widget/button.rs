@@ -87,6 +87,10 @@ pub struct Button {
     /// measured, in `adjust_layout_style`.
     count: Option<CountBadge>,
     count_size: vello::kurbo::Size,
+    // Only an incoming notification needs a motion. The first draw
+    // supplies the active theme and starts it on the presentation clock.
+    count_arrived: bool,
+    count_pulse: Option<Box<tilo_ui_base::motion::Attention>>,
     /// Stretch to the parent's width instead of sizing to the label.
     fill_width: bool,
     role: ButtonRole,
@@ -227,6 +231,8 @@ impl Button {
             badge: None,
             count: None,
             count_size: vello::kurbo::Size::ZERO,
+            count_arrived: false,
+            count_pulse: None,
             fill_width: false,
             role: ButtonRole::Secondary,
             primary_on_hover: false,
@@ -568,6 +574,18 @@ impl Button {
             self.rect.center().x + icon / 2.0 + offset,
             self.rect.center().y - icon / 2.0 - offset,
         );
+        if self.role == ButtonRole::Tile {
+            // Leave room for the separator and for the artwork's optical
+            // shift toward the workspace, whichever edge the dock is on.
+            let inset = (self.rect.width().min(self.rect.height()) * 0.05).min(3.0) + 2.0;
+            return Some(Rect::from_origin_size(
+                (
+                    (self.rect.x1 - inset - self.count_size.width).max(self.rect.x0),
+                    self.rect.y0 + inset,
+                ),
+                self.count_size,
+            ));
+        }
         let count = Rect::from_center_size(corner, self.count_size);
         // The face is what paints and presses the control, so the count stands on the icon's
         // corner only as far as that leaves it inside the face, on every side: a count that
@@ -2522,12 +2540,19 @@ impl Button {
     /// and stay as the parent gave them.
     fn measure_count(&mut self, text: &mut TextRenderer) {
         let base = self.count_base.clone();
+        // A tile has a coloured face behind its icon. Reserve a larger
+        // counter on that face, without changing the button's layout.
         let scale = self.current_scale();
+        let tile = self.role == ButtonRole::Tile;
         self.count_size = self
             .count
             .as_mut()
             .map_or(vello::kurbo::Size::ZERO, |count| {
-                count.metrics = base.map(|badge| badge.scaled(scale));
+                let factor = match (&count.content, tile) {
+                    (crate::widget::BadgeContent::Count(10..), _) | (_, false) => 1.0,
+                    _ => 1.25,
+                };
+                count.metrics = base.map(|badge| badge.scaled(scale * factor));
                 count.size(text)
             });
     }
@@ -2607,6 +2632,7 @@ impl Widget for Button {
 
     fn needs_animation_frame(&self) -> bool {
         self.fade_from.is_some()
+            || self.count_pulse.is_some()
             || self.resize.is_moving(tilo_ui_base::motion::frame_now())
             || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
                 self.for_each_child(visit)
@@ -2821,6 +2847,18 @@ impl Widget for Button {
         });
         let on = self.is_toggled();
         let now = tilo_ui_base::motion::frame_now();
+        if std::mem::take(&mut self.count_arrived) && !theme.motion().reduced() {
+            self.count_pulse
+                .get_or_insert_with(Box::default)
+                .pulse(theme.motion(), now);
+        }
+        if let Some(pulse) = &self.count_pulse {
+            // Repaint the last settled frame before returning to the cache.
+            self.dirty = true;
+            if theme.motion().reduced() || !pulse.is_moving(now) {
+                self.count_pulse = None;
+            }
+        }
         let states = container_states(interact, on);
         let previous = self.motion.target();
         let moving = self.fade_from.is_some();
@@ -2964,13 +3002,27 @@ impl Widget for Button {
         self.shown_fill = shown;
         self.face = cached;
         if let (Some(count), Some(rect)) = (&self.count, self.count_rect()) {
-            count.paint(
-                self.face.scene_mut(),
-                Affine::IDENTITY,
-                rect,
-                text_renderer,
-                theme,
-            );
+            if self.role == ButtonRole::Tile {
+                let scale = self
+                    .count_pulse
+                    .as_ref()
+                    .map_or(1.0, |pulse| pulse.scale(now));
+                count.paint_tile(
+                    self.face.scene_mut(),
+                    Affine::scale_about(scale, rect.center()),
+                    rect,
+                    text_renderer,
+                    theme,
+                );
+            } else {
+                count.paint(
+                    self.face.scene_mut(),
+                    Affine::IDENTITY,
+                    rect,
+                    text_renderer,
+                    theme,
+                );
+            }
         }
         self.painted_hit = hit.map(|hit| Affine::translate(-self.rect.origin().to_vec2()) * hit);
         self.face.append(out_scene, out_transform, self.rect);
@@ -2988,6 +3040,7 @@ impl Widget for Button {
 
     fn needs_redraw(&self) -> bool {
         self.dirty
+            || self.count_pulse.is_some()
             || self.fade_from.is_some()
             || self.resize.is_moving(tilo_ui_base::motion::frame_now())
             || self.i18n_revision != tilo_ui_base::i18n::I18nManager::revision()

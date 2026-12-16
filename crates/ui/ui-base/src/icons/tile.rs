@@ -84,6 +84,51 @@ pub fn write_stops(out: &mut String, identity: &str) {
     }
 }
 
+/// A soft pool of reflected colour on the dock, between the icon and
+/// its running mark. Keep the gradient inside the untransformed tile so
+/// adjacent controls never need extra damage or a backdrop sample.
+pub fn reflection(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    theme: &crate::theme::Theme,
+    identity: &str,
+    toward_edge: vello::kurbo::Vec2,
+    growth: f64,
+) {
+    if theme.reduce_transparency
+        || theme.colors_are_forced()
+        || theme.tokens.colors.palette.high_contrast
+    {
+        return;
+    }
+    let side = rect.width().min(rect.height());
+    if side <= 0.0 {
+        return;
+    }
+    let dark = theme.tokens.colors.palette.dark;
+    let [_, middle, _] = tile_stops(tile_hue(identity), dark, identity);
+    let lift = crate::num::f32_of_f64(growth.clamp(0.0, 1.0));
+    let alpha = if dark { 0.42 } else { 0.28 } + 0.16 * lift;
+    let pool = vello::peniko::Gradient::new_radial((0.0, 0.0), 1.0)
+        .with_stops([middle.with_alpha(alpha), middle.with_alpha(0.0)].as_slice());
+    let along = side * 0.5;
+    let across = side * 0.22;
+    let center = rect.center() + toward_edge * (along - across);
+    let scale = if toward_edge.x == 0.0 {
+        Affine::scale_non_uniform(along, across)
+    } else {
+        Affine::scale_non_uniform(across, along)
+    };
+    scene.fill(
+        Fill::NonZero,
+        transform * Affine::translate(center.to_vec2()) * scale,
+        &pool,
+        None,
+        &vello::kurbo::Circle::new((0.0, 0.0), 1.0),
+    );
+}
+
 /// Paint the tile behind an app mark. Growth lifts the contact shadow
 /// while the pointer moves along a dock. Static previews use zero.
 pub fn background(

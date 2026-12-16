@@ -739,8 +739,15 @@ html, body {
 .w-btn.icon-only.large { width: 38px; }
 .w-btn:is(.plain,.secondary):active:not(:disabled) { background: var(--tilo-pressed, var(--tilo-selected)); }
 .w-btn.tile { position: relative; border-radius: 25%; }
-.w-btn.tile :is(.w-badge, .w-dot) { position: absolute; inset-inline-end: -3px; top: -3px; }
-.w-btn.tile .w-badge { min-width: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; }
+.w-btn.tile :is(.w-badge, .w-dot) {
+  position: absolute; inset-inline-end: -3px; top: -3px;
+  box-shadow: 0 0 0 1.5px var(--tilo-raised);
+}
+.w-btn.tile .w-badge {
+  box-sizing: border-box; min-width: 16px; height: 16px; padding: 0 3px;
+  font-size: 11px; line-height: 16px;
+}
+.w-btn.tile .w-dot { width: 10px; height: 10px; }
 .w-btn.tile:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
 .w-btn.tile:active:not(:disabled) { background: rgb(0 0 0 / 14%); }
 :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark { width: 75%; height: 75%; flex: none; }
@@ -2360,6 +2367,17 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-icon.app-tile, .w-magnify.tiled::before {
   background: linear-gradient(165deg, var(--tile-0), var(--tile-1), var(--tile-2));
   box-shadow: inset 0 1px rgb(255 255 255 / 40%), 0 1px 3px rgb(0 0 0 / 18%);
+}
+/* Reflect the tile on the edge it stands on. The light shares its
+   transform and never adds another animated layer or hit target. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) and (prefers-reduced-transparency: no-preference) {
+  .w-chrome-body[data-edge="top"] { --tile-pool: 50% 22% at 50% 22%; }
+  .w-chrome-body[data-edge="leading"] { --tile-pool: 22% 50% at 22% 50%; }
+  .w-chrome-body[data-edge="trailing"] { --tile-pool: 22% 50% at 78% 50%; }
+  .w-magnify.tiled {
+    background: radial-gradient(ellipse var(--tile-pool, 50% 22% at 50% 78%),
+      color-mix(in srgb, var(--tile-1) 34%, transparent), transparent);
+  }
 }
 /* Keep the pointer target and the layout pitch fixed during a press. */
 @media (prefers-reduced-motion: no-preference) {

@@ -18,6 +18,14 @@ fn count_content(count: Option<i64>, dot: bool) -> Option<BadgeContent> {
     }
 }
 
+fn count_style(alert: bool) -> ChipStyle {
+    if alert {
+        ChipStyle::Tinted(Tone::Warning)
+    } else {
+        ChipStyle::Live
+    }
+}
+
 /// A button: pressing it does one thing.
 #[derive(Clone, Component)]
 #[component(name = "Button", role = "Button", label = "label")]
@@ -198,12 +206,7 @@ impl Described for Button {
             button = button.control_size(size);
         }
         if let Some(content) = count_content(count, dot) {
-            let style = if alert {
-                ChipStyle::Tinted(Tone::Warning)
-            } else {
-                ChipStyle::Live
-            };
-            button = button.with_count(content, style);
+            button = button.with_count(content, count_style(alert));
         }
         let button = if in_menu { button.in_menu() } else { button };
         let button = if default_focus {
@@ -263,7 +266,17 @@ impl Described for Button {
             .as_deref()
             .filter(|key| !key.trim().is_empty())
             .map(tilo_ui_base::platform::Shortcut::from);
-        let same_face = named
+        let count = count_content(props.count, props.dot);
+        let changed = !self.shows_count(count.as_ref(), props.alert);
+        // The shell includes the live count in the accessible name. Keep
+        // the tile mounted across an update, including during a press.
+        let update_count = changed
+            && role == ButtonRole::Tile
+            && props.icon_only
+            && props.icon.is_some()
+            && !faces
+            && self.label.is_empty();
+        let same_face = (named || update_count)
             && props.faces.len() == self.faces.len()
             && props
                 .faces
@@ -274,7 +287,7 @@ impl Described for Button {
             && role == self.role
             && props.toggled.is_some() == self.toggled.is_some()
             && shortcut == self.declared_key()
-            && self.shows_count(count_content(props.count, props.dot).as_ref(), props.alert)
+            && (!changed || update_count)
             && props.in_menu == self.is_menu_only()
             && props.group == self.menu_group
             && props.description == self.description
@@ -288,6 +301,9 @@ impl Described for Button {
             };
         if !same_face || matches!(props.press, Event::Action(_)) {
             return false;
+        }
+        if update_count {
+            self.update_tile_count(&props, count);
         }
         // The face takes a new size in place, growing there through the shared motion: the bar
         // and the dock it stands in make room in frames rather than in one jump.
@@ -303,5 +319,43 @@ impl Described for Button {
         }
         self.live = props.live;
         true
+    }
+}
+
+impl Button {
+    fn update_tile_count(&mut self, props: &ButtonProps, count: Option<BadgeContent>) {
+        let old = self.count.as_ref().map(|badge| &badge.content);
+        self.count_arrived = match (old, &count) {
+            (_, None) => false,
+            (Some(BadgeContent::Count(a)), Some(BadgeContent::Count(b))) => b > a,
+            (Some(_), Some(BadgeContent::Dot)) => props.alert,
+            _ => true,
+        };
+        if !self.count_arrived {
+            self.count_pulse = None;
+        }
+        self.count = count.map(|content| super::CountBadge {
+            content,
+            style: count_style(props.alert),
+            metrics: None,
+        });
+        let name = props.accessible_name.as_deref().unwrap_or(&props.label);
+        self.set_accessible_name(name);
+        let tooltip = props
+            .description
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(if props.label.is_empty() {
+                name
+            } else {
+                &props.label
+            });
+        self.tooltip = Some(tooltip.to_owned());
+        if let Event::View(intent) = &props.press {
+            self.names = intent.names().cloned();
+            self.on_click = Some(Box::new(intent.sender()));
+        }
+        self.dirty = true;
+        self.layout_dirty = true;
     }
 }

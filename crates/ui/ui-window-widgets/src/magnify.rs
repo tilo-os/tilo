@@ -391,13 +391,22 @@ impl Widget for Magnify {
             let offset = (side * 0.05).min(3.0);
             // The running mark stays on the screen edge. Lift the artwork
             // towards the workspace without changing its hit target.
-            let lift = match self.edge {
-                ChromeEdge::Bottom => (0.0, -offset),
-                ChromeEdge::Top => (0.0, offset),
-                ChromeEdge::Leading => (offset, 0.0),
-                ChromeEdge::Trailing => (-offset, 0.0),
-            };
-            let lift = vello::kurbo::Vec2::from(lift);
+            let outward = vello::kurbo::Vec2::from(match self.edge {
+                ChromeEdge::Bottom => (0.0, 1.0),
+                ChromeEdge::Top => (0.0, -1.0),
+                ChromeEdge::Leading => (-1.0, 0.0),
+                ChromeEdge::Trailing => (1.0, 0.0),
+            });
+            tilo_ui_base::icons::tile::reflection(
+                scene,
+                transform,
+                self.rect,
+                theme,
+                identity,
+                outward,
+                self.applied,
+            );
+            let lift = outward * -offset;
             ink *= vello::kurbo::Affine::translate(lift);
             tilo_ui_base::icons::tile::background(
                 scene,

@@ -610,3 +610,48 @@ fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
         "the tile now under the pointer grows"
     );
 }
+
+#[test]
+fn new_mail_while_pressing_a_tile_preserves_its_press_and_settles() {
+    use tilo_ui_app::widget::{ButtonProps, ButtonRole};
+    use tilo_ui_base::component::{Event, Fired, Intent};
+    use tilo_ui_base::icons::Icon;
+    for reduced in [false, true] {
+        let taps: tilo_ui_base::Intents<Fired> = tilo_ui_base::Intents::default();
+        let mail = |count| ButtonProps {
+            role: Some(ButtonRole::Tile),
+            label: format!("Mail, {count} new"),
+            description: Some("Mail".into()),
+            icon: Some(Icon::Mail),
+            icon_only: true,
+            count: Some(count),
+            press: Event::View(Intent::new(&taps, "mail", "press")),
+            ..Default::default()
+        };
+        let mut host = Driver::for_root(
+            tilo_ui_app::State::new(),
+            <Button as Described>::from_props("mail", mail(3)),
+            (56, 56),
+            Theme::light().with_reduce_motion(reduced),
+        );
+        host.relayout();
+        let rest = host.targets()["mail"];
+        let at = rest.center();
+        host.press_and_hold_at(at.x, at.y);
+        assert!(host.root_widget().has_held_press());
+        assert!(host.root_mut::<Button>().set_props(mail(12)));
+        host.relayout();
+        assert_eq!(host.targets()["mail"], rest);
+        assert!(host.root_widget().has_held_press());
+        host.release_here();
+        assert_eq!(taps.take().len(), 1);
+        assert!(
+            settle(&mut host, &mut Vec::new()),
+            "the dock idles after the update"
+        );
+        assert!(host.root_mut::<Button>().set_props(mail(0)));
+        host.relayout();
+        assert_eq!(host.targets()["mail"], rest);
+        assert!(!host.root_widget().has_held_press());
+    }
+}
