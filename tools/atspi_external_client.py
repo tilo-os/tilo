@@ -246,13 +246,13 @@ class AtspiClient:
             path, "org.freedesktop.DBus.Properties.Get", "org.a11y.atspi.Accessible", name,
         )
 
-    def tree(self, limit: int = TREE_NODE_LIMIT) -> dict[str, str]:
+    def tree(self, limit: int = TREE_NODE_LIMIT, *, exclude: str | None = None) -> dict[str, str]:
         pending = [self.root]
         seen: set[str] = set()
         result: dict[str, str] = {}
         while pending and len(seen) < limit:
             path = pending.pop(0)
-            if path in seen:
+            if path == exclude or path in seen:
                 continue
             seen.add(path)
             try:
@@ -1066,13 +1066,34 @@ def select_settings_pane(client: AtspiClient, pane: str) -> None:
     client.click(tree, pane)
 
 
+def confirm_device_add(shell: AtspiClient, settings: AtspiClient) -> None:
+    # The shell's confirmation has the same name as the Settings button.
+    # Exclude the window from this walk so it can never be pressed twice.
+    exclude = settings.root if shell.bus_name == settings.bus_name else None
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            tree = shell.tree(SHELL_TREE_NODE_LIMIT, exclude=exclude)
+        except CheckError:
+            # The prompt can replace part of the tree during a walk.
+            time.sleep(POLL_SECONDS)
+            continue
+        if len(shell.clickable(tree, "Add a device")) == 1:
+            shell.click(tree, "Add a device")
+            return
+        time.sleep(POLL_SECONDS * 4)
+    raise CheckError("the shell did not offer a unique device confirmation")
+
+
 def settings_device_code(address: str) -> str:
     """Copy a one-use ticket from Settings in the disposable issuing guest."""
     bus, pid = open_in_session(address, SETTINGS_APP_NAME)
     try:
-        select_settings_pane(AtspiClient(address, bus), "Devices and access")
-        click_in_app(address, bus, "Add a device", LAUNCH_TIMEOUT_SECONDS)
-        click_in_app(address, bus, "Copy code", LAUNCH_TIMEOUT_SECONDS)
+        settings = AtspiClient(address, bus)
+        select_settings_pane(settings, "Devices and access")
+        click_in_app(address, bus, "Add a device", START_TIMEOUT_SECONDS)
+        confirm_device_add(shell_client(address), settings)
+        click_in_app(address, bus, "Copy code", START_TIMEOUT_SECONDS)
         display = f"WAYLAND_DISPLAY=tilo-privileged-{shell_pid()}"
         deadline = time.monotonic() + START_TIMEOUT_SECONDS
         while time.monotonic() < deadline:
