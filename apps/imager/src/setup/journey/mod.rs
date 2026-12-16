@@ -506,17 +506,12 @@ impl InstallerPreview {
                     .compact()
                     .control_size(ui::widget::ControlSize::Large)
                     .with_accessible_name(label.clone());
-                let mut picker = layout::related()
-                    .push(Box::new(
-                        Text::new(&label)
-                            .with_role(TextRole::Subheading)
-                            .with_align(tilo_ui_base::ParagraphAlign::Center),
-                    ))
-                    .push(Box::new(
-                        Row::new()
-                            .with_justify(taffy::JustifyContent::Center)
-                            .push(Box::new(input)),
-                    ));
+                let size = Row::new()
+                    .with_justify(taffy::JustifyContent::SpaceBetween)
+                    .with_align_items(taffy::AlignItems::Center)
+                    .push(Box::new(Text::new(&label)))
+                    .push(Box::new(input));
+                let mut picker = layout::related().push(Box::new(size));
                 if min < max {
                     let endpoint = |gib: u64| {
                         Text::new(&sized(gib << 30, Units::Binary)).with_role(TextRole::Caption)
