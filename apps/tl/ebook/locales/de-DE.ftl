@@ -377,6 +377,7 @@ d-o6ubqh53 = Sichtbare Blöcke
 d-o6ubqh53-blocks = Blöcke
 
 d-o6ubqh53-chapter = Kapitel
+d-o6ubqh53-place = Stelle
 
 d-jafomspk = Kapitellängen
     .doc = Relative Längen in Lesereihenfolge.

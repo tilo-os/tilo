@@ -789,19 +789,27 @@ fn passage_fraction(location: List<Int>) -> Float {
     } else { -1.0 }
 }
 
-/// The first frame can show a passage before it reports its page count.
-action saw_blocks(b: Book, blocks: List<Int>, chapter: Int = -1) uses time {
+/// Save the passage and its layout in one change. Older surfaces report
+/// just the first word, without a measured page or scroll position.
+action saw_blocks(b: Book, blocks: List<Int>, chapter: Int = -1, place: Float = 0.0) uses time {
     let section = if chapter < 0 { my_chapter(b, invoker) } else { chapter }
-    let block = blocks.at(0) ?? 0
-    if my_progress(b, invoker) == .none or my_chapter(b, invoker) != section {
-        record_at(b, section, block, 0, 0.0)
+    if (blocks.at(4) ?? section) != section {
+        return
     }
-    if let held = my_progress(b, invoker) {
+    let block = blocks.at(0) ?? 0
+    if let page = blocks.at(5), pages = blocks.at(6) {
+        record_at(b, section, block, page.max(0), place.clamp(0.0, 1.0))
+        measured_chapter(b, section, pages > 0, pages)
+    } else if my_progress(b, invoker) == .none or my_chapter(b, invoker) != section {
+        record_at(b, section, block, 0, 0.0)
+    } else if let held = my_progress(b, invoker) {
         held.block = block
-        held.character = blocks.at(1) ?? -1
-        held.within = passage_fraction(blocks)
         held.at = today
         held.last_read = .some(now)
+    }
+    if let held = my_progress(b, invoker) {
+        held.character = blocks.at(1) ?? -1
+        held.within = passage_fraction(blocks)
     }
 }
 
@@ -3793,29 +3801,9 @@ view book_page(b: Book) {
                         highlights: passage_bands(chapter_marks),
                         fill,
                     ) {
-                        on turned(p: Int, top: Int): record_at(b, chapter, top, p, 0.0)
-                            .then(set(page, p))
-                            .then(set(reveal, []))
-                        on boundary(step: Int): cross_chapter(b, chapter, step, paged)
+                        on boundary(step: Int): set(page, if step < 0 and paged { -1 } else { 0 })
                             .then(
-                                set(
-                                    page,
-                                    if step < 0 and chapter > 0 and paged {
-                                        -1
-                                    } else if step > 0 and chapter < total_chapters - 1 {
-                                        0
-                                    } else { page },
-                                ),
-                            )
-                            .then(
-                                set(
-                                    place,
-                                    if step < 0 and chapter > 0 and not paged {
-                                        1.0
-                                    } else if step > 0 and chapter < total_chapters - 1 {
-                                        0.0
-                                    } else { place },
-                                ),
+                                set(place, if step < 0 and not paged { 1.0 } else { 0.0 }),
                             )
                             .then(
                                 set(chapter, (chapter + step).clamp(0, total_chapters - 1)),
@@ -3827,10 +3815,6 @@ view book_page(b: Book) {
                             end_chapter,
                             if reached { chapter } else { -1 },
                         )
-                        on pages(n: Int): measured_chapter(b, chapter, paged, n).then(set(pages, n))
-                        on moved(p: Float): show_place(b, chapter, block_here, page, p)
-                            .then(set(place, p))
-                            .then(set(reveal, []))
                         on previewed(position: List<Int>): set(
                                 inspected,
                                 if seeking and same and not current {
@@ -3845,9 +3829,22 @@ view book_page(b: Book) {
                                     } else { other },
                                 ),
                             )
-                        on showing(seeing: List<Int>): set(visible, seeing)
-                            .then(set(visible_chapter, chapter))
-                            .then(saw_blocks(b, seeing, chapter))
+                        on positioned(seeing: List<Int>, fraction: Float): set(
+                                visible,
+                                seeing.take(4),
+                            )
+                            .then(
+                                set(visible_chapter, seeing.at(4) ?? chapter),
+                            )
+                            .then(set(page, seeing.at(5) ?? 0))
+                            .then(set(place, fraction))
+                            .then(set(reveal, []))
+                            .then(
+                                set(pages, (seeing.at(6) ?? 1).max(1)),
+                            )
+                            .then(
+                                saw_blocks(b, seeing, chapter, fraction),
+                            )
                         on selected(at: List<Int>): set(picked, at)
                             .then(set(noting, false))
                             .then(set(note_text, RichText("")))
@@ -3897,14 +3894,9 @@ view book_page(b: Book) {
                             },
                         ) {
                             on press: if paged and page > 0 {
-                                seek_to(b, chapter, page - 1, 0.0)
-                                    .then(set(page, page - 1))
-                                    .then(set(reveal, []))
+                                set(page, page - 1).then(set(reveal, []))
                             } else {
-                                record_at(b, previous, 0, 0, 0.0)
-                                    .then(
-                                        set(chapter, previous),
-                                    )
+                                set(chapter, previous)
                                     .then(
                                         set(page, if paged { -1 } else { 0 }),
                                     )
@@ -3965,18 +3957,9 @@ view book_page(b: Book) {
                                 icon_only: true,
                             ) {
                                 on press: if paged and page < pages - 1 {
-                                    seek_to(b, chapter, page + 1, 0.0)
-                                        .then(
-                                            set(page, page + 1),
-                                        )
-                                        .then(
-                                            set(reveal, []),
-                                        )
+                                    set(page, page + 1).then(set(reveal, []))
                                 } else {
-                                    record_at(b, following, 0, 0, 0.0)
-                                        .then(
-                                            set(chapter, following),
-                                        )
+                                    set(chapter, following)
                                         .then(set(page, 0))
                                         .then(
                                             set(place, 0.0),
