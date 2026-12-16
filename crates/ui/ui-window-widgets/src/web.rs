@@ -156,6 +156,9 @@ impl WebRender for Magnify {
         }
         out.push('"');
         ctx.write_key_attr(out);
+        if let Some(target) = props.destination.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, r#" data-landing="{}""#, escape(target));
+        }
         out.push('>');
         ctx.render_part("body", out);
         out.push_str("</div>");

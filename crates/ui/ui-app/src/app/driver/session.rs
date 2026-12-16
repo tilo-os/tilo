@@ -632,7 +632,8 @@ impl<'a> Walk<'a> {
             tilo_ui_controls::widget::ButtonRole::Plain
             | tilo_ui_controls::widget::ButtonRole::Tile => Some("plain"),
             tilo_ui_controls::widget::ButtonRole::Destructive => Some("destructive"),
-            tilo_ui_controls::widget::ButtonRole::Bar => Some("bar"),
+            tilo_ui_controls::widget::ButtonRole::Bar
+            | tilo_ui_controls::widget::ButtonRole::WindowLight => Some("bar"),
             tilo_ui_controls::widget::ButtonRole::Key => None,
         };
         let surface_level_str = |level: crate::widget::SurfaceLevel| match level {

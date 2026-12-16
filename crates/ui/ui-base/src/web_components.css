@@ -1888,6 +1888,20 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     }
   }
 }
+/* With the sidebar folded, the overview title and actions are the
+   window header. Reserve space on the first line only so tabs still span
+   the entire pane. A window tab strip always keeps its own band. */
+@container app-window (500px <= width <= 768px) {
+  .w-window-bar.shares-overview {
+    position: absolute; inset: 0 0 auto auto; z-index: 2;
+    width: 188px; height: 52px; border: none; background: transparent;
+    & > .w-window-title {
+      position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
+    }
+  }
+  .w-nav-pane-head.shares-window .w-kbd { display: none; }
+  .w-nav-pane-head.shares-window::after { content: ""; flex: 0 0 174px; }
+}
 .w-place-controls { transition: opacity var(--tilo-fade, 120ms) ease; }
 @media (hover: hover) {
   .w-canvas-place:not(:hover,:focus-within) > .w-place-controls { opacity: 0; }
@@ -2232,6 +2246,22 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 @media (prefers-reduced-motion: no-preference) {
   .w-dock-label { animation: dock-label-in var(--tilo-fade, 130ms) ease-out; }
   @keyframes dock-label-in { from { opacity: 0; scale: .94; } }
+}
+/* Keep the full window control target around a compact coloured face. */
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .w-btn.window-light.close { --signal: var(--tilo-danger); }
+  .w-btn.window-light.minimize { --signal: var(--tilo-warning); }
+  .w-btn.window-light.zoom { --signal: var(--tilo-success); }
+  .w-btn.window-light.icon-only:enabled > .tilo-glyph {
+    width: 18px; height: 18px; padding: 3px; box-sizing: border-box;
+    border-radius: 50%; background: var(--signal); color: var(--tilo-ground, Canvas);
+    stroke-width: 2;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-btn.window-light > .tilo-glyph { transition: scale var(--tilo-fade) ease-out; }
+  .w-btn.window-light:hover:enabled > .tilo-glyph { scale: 1.1; }
+  .w-btn.window-light:active:enabled > .tilo-glyph { scale: .88; }
 }
 /* Keep a common baseline as the dock grows into the workspace. */
 .w-drag-run:has(.w-magnify) { display: flex; justify-content: center; align-items: end; gap: 4px; }

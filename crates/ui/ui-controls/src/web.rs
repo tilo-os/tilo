@@ -38,7 +38,7 @@ fn button_role_class(role: Option<ButtonRole>, icon_only: bool) -> &'static str 
     match role {
         Some(ButtonRole::Primary) => "primary",
         Some(ButtonRole::Destructive) => "destructive",
-        Some(ButtonRole::Plain | ButtonRole::Bar) => "plain",
+        Some(ButtonRole::Plain | ButtonRole::Bar | ButtonRole::WindowLight) => "plain",
         Some(ButtonRole::Tile) => "plain tile",
         None if icon_only => "plain",
         Some(ButtonRole::Secondary | ButtonRole::Key) | None => "secondary",
@@ -96,6 +96,17 @@ impl WebRender for Button {
             button_role_class(props.role, props.icon_only || !props.faces.is_empty())
         };
         let size = size_class(props.size);
+        let light = if props.role == Some(ButtonRole::WindowLight) && props.icon_only {
+            use tilo_ui_base::icons::Icon;
+            match props.icon {
+                Some(Icon::X) => " window-light close",
+                Some(Icon::Minus) => " window-light minimize",
+                Some(Icon::Maximize2 | Icon::Minimize2) => " window-light zoom",
+                _ => "",
+            }
+        } else {
+            ""
+        };
         let toggled = if props.toggled == Some(true) {
             " toggled"
         } else {
@@ -111,7 +122,7 @@ impl WebRender for Button {
 
         let _ = write!(
             out,
-            "<button type=\"button\" class=\"w-btn {role}{size}{toggled}{icon_only_cls}\"{disabled_attr}"
+            "<button type=\"button\" class=\"w-btn {role}{size}{toggled}{icon_only_cls}{light}\"{disabled_attr}"
         );
         ctx.write_key_attr(out);
         if let Some(weight) = ctx

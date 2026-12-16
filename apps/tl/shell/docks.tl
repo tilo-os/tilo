@@ -62,23 +62,32 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
     let edge = extra?.edge ?? s.dock_edge
     let side = edge == .left or edge == .right
     let scale = extra?.scale ?? s.dock_scale
-    // Keep the hit area fixed while the tiles move. The divider widens
-    // and takes the accent while the person's hand is on it.
+    // Six dots spread during a resize. Their hit area stays fixed.
     let active = preview > 0.0
-    let thickness = if active { 0.22 } else { 0.125 }
-    let inset = (1.0 - thickness) / 2.0
     let extent = if space.compact or s.dock_size == .large { 48.0 } else { 36.0 }
+    let size = if active { 3.0 } else { 2.5 }
+    let space_between = if active { 8.0 } else { 5.5 }
     ui.Drawing(
-        [
-            ui.Shape.rect(
-                x: if side { 0.12 } else { inset },
-                y: if side { inset } else { 0.12 },
-                w: if side { 0.76 } else { thickness },
-                h: if side { thickness } else { 0.76 },
-                round: 0.5,
-                fill: .some(if active { .accent } else { .muted }),
+        [0.32, 0.68]
+            .flat_map(
+                centre -> [-1.0, 0.0, 1.0]
+                    .map(
+                        index -> ui.Shape.rect(
+                            x: if side {
+                                0.5 + (index * space_between - size / 2.0) / extent
+                            } else { centre - size / 32.0 },
+                            y: if side {
+                                centre - size / 32.0
+                            } else {
+                                0.5 + (index * space_between - size / 2.0) / extent
+                            },
+                            w: if side { size / extent } else { size / 16.0 },
+                            h: if side { size / 16.0 } else { size / extent },
+                            round: 0.5,
+                            fill: .some(if active { .accent } else { .muted }),
+                        ),
+                    ),
             ),
-        ],
         cursor: if side { .resize_horizontal } else { .resize_vertical },
         meaning: .picture,
         label: .some("Resize dock"),

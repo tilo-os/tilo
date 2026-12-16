@@ -280,13 +280,13 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
     let strip = a.strips.find(s -> s.key == p.strip)
     row(gap: .tight, align: .center) {
         if shell.window_buttons == .macos {
-            ui.Button("Close", icon: .x, icon_only: true, role: .bar) {
+            ui.Button("Close", icon: .x, icon_only: true, role: .window_light) {
                 on press: if shell.editing != "" {
                     edit_desktop(shell, "windows")
                 } else { session.close(place: the_place(p.key)) }
             }
             if floating {
-                ui.Button("Minimize", icon: .minus, icon_only: true, role: .bar) {
+                ui.Button("Minimize", icon: .minus, icon_only: true, role: .window_light) {
                     on press: if shell.editing != "" {
                         edit_desktop(shell, "windows")
                     } else { minimize_window(shell, p.key) }
@@ -294,7 +294,7 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
             }
             if let s = strip {
                 if s.maximized {
-                    ui.Button("Restore", icon: .minimize_2, icon_only: true, role: .bar) {
+                    ui.Button("Restore", icon: .minimize_2, icon_only: true, role: .window_light) {
                         on press: if shell.editing != "" {
                             edit_desktop(shell, "windows")
                         } else {
@@ -302,7 +302,7 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
                         }
                     }
                 } else {
-                    ui.Button("Maximize", icon: .maximize_2, icon_only: true, role: .bar) {
+                    ui.Button("Maximize", icon: .maximize_2, icon_only: true, role: .window_light) {
                         on press: if shell.editing != "" {
                             edit_desktop(shell, "windows")
                         } else {

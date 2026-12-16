@@ -1383,3 +1383,54 @@ test('a channel toolbar keeps the workspace drawer and both sets of actions acro
   })()`);
   assert.deepEqual(result,['team',false,1,'true',['channel','team']]);
 });
+
+test('minimize follows its dock tile, cancels on restore and acknowledges reduced motion', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const buttons = '<button data-k="min" data-ev="press">Minimize</button><button data-k="restore" data-ev="press">Restore</button>';
+    const frame = '<section data-k="win" style="position:absolute;left:40px;top:80px;width:400px;height:200px" ';
+    const tile = '<div data-landing="tile" style="position:absolute;left:640px;top:400px;width:40px;height:40px"></div>';
+    const page = html => JSON.stringify({ok:true, handle:1, body:buttons + html});
+    export function web_open_app() {
+      window.done = 0;
+      return page(frame + '></section>');
+    }
+    export function web_act(handle, raw) {
+      const {key,event} = JSON.parse(raw);
+      if (key === 'win' && event === 'departed') { window.done++; return page(tile); }
+      if (key === 'restore') return page(frame + '></section>');
+      return page(frame + 'inert data-flight-to="tile" data-departed></section>' + tile);
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({
+        container: document.body, appDir: 'apps/tl/shell', appId: 'so.tilo.shell',
+        client: {onChanges() { return () => {}; }}, onReady,
+      });
+    });
+    window.press = key => document.querySelector('[data-k="' + key + '"]').click();
+    press('min');
+    const first = document.querySelector('[data-flight-to]').getAnimations()[0];
+    press('restore');
+    if (first.playState !== 'idle') throw Error('stale flight');
+    press('min');
+    const frame = document.querySelector('[data-flight-to]');
+    const flight = frame.getAnimations()[0];
+    flight.finish();
+    const box = frame.getBoundingClientRect();
+    const tile = document.querySelector('[data-landing]').getBoundingClientRect();
+    window.landed = Math.abs(box.x + box.width / 2 - tile.x - tile.width / 2) < 1
+      && Math.abs(box.y + box.height / 2 - tile.y - tile.height / 2) < 1;
+  })()`);
+  assert.equal(await tab.evaluate('landed'), true);
+  await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  assert.equal(await tab.evaluate('done'), 1);
+  await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+  await tab.evaluate("press('restore'); press('min')");
+  assert.equal(await tab.evaluate('done'), 2);
+  assert.equal(await tab.evaluate("document.querySelector('[data-flight-to]') === null"), true);
+  await tab.evaluate('pane.dispose()');
+});

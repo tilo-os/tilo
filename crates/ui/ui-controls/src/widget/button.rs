@@ -993,6 +993,8 @@ pub enum ButtonRole {
     Destructive,
     Plain,
     Tile,
+    /// A window control with a coloured disc and a persistent action glyph.
+    WindowLight,
     Key,
     Bar,
 }
@@ -1009,6 +1011,7 @@ tilo_ui_base::choice!(ButtonRole, "ButtonRole", {
     Destructive => "destructive",
     Plain => "plain",
     Tile => "tile",
+    WindowLight => "window_light",
     Key => "key",
     Bar => "bar",
 });
@@ -1061,7 +1064,10 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             colors.text_primary,
             ON_FILL_MIN_CONTRAST,
         );
-        return if matches!(role, ButtonRole::Plain | ButtonRole::Bar | ButtonRole::Tile) {
+        return if matches!(
+            role,
+            ButtonRole::Plain | ButtonRole::Bar | ButtonRole::WindowLight | ButtonRole::Tile
+        ) {
             // A face with no fill states its own dim ink at the non-text floor, rather than
             // taking the same group veil a filled face does: a chrome glyph dimmed under a veil
             // can fall below the floor against a light ground, while a bare one keeps its place.
@@ -1177,7 +1183,7 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             };
             (fill, None, ink)
         }
-        ButtonRole::Bar => {
+        ButtonRole::Bar | ButtonRole::WindowLight => {
             let ([hover, pressed], ink) = lifts_under_label(
                 colors,
                 colors.surfaces.content,
@@ -1317,7 +1323,7 @@ impl FaceMetrics {
             });
             metrics.icon = f64::from(metrics.label_style.size).round();
         }
-        if role == ButtonRole::Bar {
+        if matches!(role, ButtonRole::Bar | ButtonRole::WindowLight) {
             // A bar control fills the bar's band inside the chrome's tight inset, so its size is
             // the band's height less that inset: `Small`, `Regular` and `Large` make the bar 28,
             // 32 and 40 tall at 1×, which is what the bar's size setting asks for.
@@ -1763,7 +1769,8 @@ fn hint_ink(
         | ButtonRole::Plain
         | ButtonRole::Key
         | ButtonRole::Tile
-        | ButtonRole::Bar => {
+        | ButtonRole::Bar
+        | ButtonRole::WindowLight => {
             let ground = if fill.components[3] > 0.0 {
                 fill
             } else {
@@ -1857,6 +1864,59 @@ impl FacePaint<'_> {
             .hit
     }
 
+    /// The disc is optical. Layout, focus and hit testing keep the full
+    /// bar button. Always draw the glyph so colour never carries the action alone.
+    fn window_light(&self, ctx: &mut PaintCtx<'_>) -> bool {
+        use tilo_ui_base::icons::Icon;
+        let colors = &ctx.theme.tokens.colors;
+        if self.role != ButtonRole::WindowLight
+            || self.interact.disabled
+            || !self.content.label.is_empty()
+            || ctx.theme.colors_are_forced()
+            || colors.palette.high_contrast
+        {
+            return false;
+        }
+        let Some(icon) = self.content.icon else {
+            return false;
+        };
+        let tone = match icon {
+            Icon::X => colors.semantic.danger,
+            Icon::Minus => colors.semantic.warning,
+            Icon::Maximize2 | Icon::Minimize2 => colors.semantic.success,
+            _ => return false,
+        };
+        let active = |state: States| {
+            if state.contains(States::PRESSED) {
+                0.88
+            } else if state.contains(States::HOVERED) {
+                1.1
+            } else {
+                1.0
+            }
+        };
+        let from = active(self.moment.state.was);
+        let scale = from + (active(self.moment.state.now) - from) * f64::from(self.moment.progress);
+        let diameter = (self.metrics.icon * 1.12 * scale).min(self.rect.height());
+        let disc = vello::kurbo::Circle::new(self.rect.center(), diameter / 2.0);
+        let ink = colors.ink_on_any(&[tone], colors.text_primary, ON_FILL_MIN_CONTRAST);
+        ctx.scene.fill(
+            vello::peniko::Fill::NonZero,
+            ctx.transform,
+            tone,
+            None,
+            &disc,
+        );
+        let side = diameter * 0.7;
+        self.content.draw_icon(
+            ctx,
+            icon,
+            Rect::from_center_size(self.rect.center(), (side, side)),
+            ink,
+        );
+        true
+    }
+
     fn paint(&self, ctx: &mut PaintCtx<'_>) -> Option<vello::kurbo::BezPath> {
         let theme = ctx.theme;
         let disabled = self.interact.disabled;
@@ -1907,8 +1967,10 @@ impl FacePaint<'_> {
         };
         let hit = painted.and_then(|painted| painted.hit);
         let hint = hint_ink(theme, self.role, ink, fill);
-        self.content
-            .paint(ctx, self.rect, self.metrics, ink, hint, self.role);
+        if !self.window_light(ctx) {
+            self.content
+                .paint(ctx, self.rect, self.metrics, ink, hint, self.role);
+        }
         // Rest edge and focus ring share one half-pixel-inset outline. A disabled face's edge
         // dims with the face under the one group alpha, so it reads as the same button,
         // disabled, rather than as an outlined button of another style.

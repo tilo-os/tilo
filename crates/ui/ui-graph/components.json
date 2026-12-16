@@ -5239,6 +5239,7 @@
                   "destructive",
                   "plain",
                   "tile",
+                  "window_light",
                   "key",
                   "bar"
                 ]
@@ -5656,6 +5657,7 @@
                   "destructive",
                   "plain",
                   "tile",
+                  "window_light",
                   "key",
                   "bar"
                 ]

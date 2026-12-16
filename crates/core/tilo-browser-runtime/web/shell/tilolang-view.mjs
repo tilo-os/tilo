@@ -556,6 +556,14 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
 // Compose a titleless navigation wrapper with the page it contains.
 // Move the real controls before reconciliation, keeping keys and menus.
 function composePageHeaders(root) {
+  for (const bar of root.querySelectorAll('.w-window-bar:has(> .w-window-title + .w-row:last-child)')) {
+    const shell = bar.parentElement?.querySelector(':scope > .w-window-body > .w-layer > .w-nav-shell.overview-only');
+    const head = shell?.querySelector(':scope > .w-nav-columns > .w-nav-overview > .w-nav-pane-head');
+    if (head?.querySelector('.w-sidebar-toggle') && head.querySelector('.w-view-tabs')) {
+      bar.classList.add('shares-overview');
+      head.classList.add('shares-window');
+    }
+  }
   for (const header of root.querySelectorAll('.w-nav-head')) {
     const search = header.querySelectorAll(':scope > .w-nav-actions > button[data-a="search"]');
     const seen = new Set();
@@ -957,6 +965,61 @@ function canvasMotion(surface, send) {
   };
 }
 
+// Only measure on departure. The compositor can then move the window without
+// running layout on each frame, even when its canvas is zoomed.
+function windowFlights(surface, send) {
+  const doc = surface.ownerDocument;
+  const reduced = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+  const active = new Map();
+  function refresh() {
+    for (const [frame, flight] of active) {
+      if (surface.contains(frame) && frame.dataset.flightTo === flight.to && frame.dataset.k === flight.key) continue;
+      active.delete(frame);
+      flight.animation?.cancel();
+    }
+    const pending = [...surface.querySelectorAll('[data-flight-to]')].filter(frame => !active.has(frame));
+    if (!pending.length) return;
+    const targets = new Map([...surface.querySelectorAll('[data-landing]')].map(el => [el.dataset.landing, el]));
+    for (const frame of pending) {
+      const {flightTo: to, k: key, controlPoint} = frame.dataset;
+      const flight = {to, key};
+      active.set(frame, flight);
+      function finish() {
+        if (active.get(frame) !== flight || !surface.contains(frame)) return;
+        if (frame.hasAttribute('data-departed')) send({kind: 'fire', key, event: 'departed'});
+      }
+      if (reduced.matches || doc.hidden || !frame.animate) {
+        // Keep this out of the current render. The acknowledgement can morph the tree.
+        queueMicrotask(finish);
+        continue;
+      }
+      const from = frame.getBoundingClientRect();
+      const tile = targets.get(to)?.getBoundingClientRect();
+      const point = controlPoint?.split(',').map(Number);
+      const root = point && !tile ? surface.getBoundingClientRect() : null;
+      const dx = tile ? tile.x + tile.width / 2 : root && root.x + point[0];
+      const dy = tile ? tile.y + tile.height / 2 : root && root.y + point[1];
+      const x = dx == null || !from.width ? 0 : (dx - from.x) / from.width * 100 - 50;
+      const y = dy == null || !from.height ? 0 : (dy - from.y) / from.height * 100 - 50;
+      const scale = tile && from.width && from.height
+        ? Math.min(1, tile.width / from.width, tile.height / from.height) : to ? 0.06 : 0.92;
+      flight.animation = frame.animate([
+        {transform: 'translate(0%, 0%) scale(1)', opacity: 1},
+        {opacity: 0.96, offset: 0.68},
+        {transform: 'translate(' + x + '%, ' + y + '%) scale(' + scale + ')', opacity: 0},
+      ], {duration: to ? 270 : 160, easing: 'cubic-bezier(.32,0,.18,1)', fill: 'forwards'});
+      flight.animation.onfinish = finish;
+    }
+  }
+  return {
+    refresh,
+    dispose() {
+      for (const flight of active.values()) flight.animation?.cancel();
+      active.clear();
+    },
+  };
+}
+
 // The outer layers stay at rest. Measure them before writing transforms so
 // the wave never depends on the direction the pointer approached from.
 function dockMotion(surface) {
@@ -1240,7 +1303,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock, canvases, drawings, audio;
+  let dock, flights, canvases, drawings, audio;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   function renderSkeleton() {
@@ -1951,6 +2014,8 @@ export function mountTilolangApp({
     dock?.refresh();
     if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
     canvases?.refresh();
+    if (!flights && html.includes('data-flight-to')) flights = windowFlights(surface, sendWebCmd);
+    flights?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();
     if (!audio && html.includes('data-medium') && engine?.mod.web_media) {
@@ -3084,6 +3149,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      flights?.dispose();
       dock?.dispose();
       canvases?.dispose();
       drawings?.dispose();

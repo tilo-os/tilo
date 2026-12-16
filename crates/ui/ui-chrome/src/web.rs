@@ -150,6 +150,20 @@ impl WebRender for WindowFrame {
         let focused = if props.focused { " focused" } else { "" };
         let _ = write!(out, "<section class=\"w-window-frame{focused}\"");
         ctx.write_key_attr(out);
+        if props.leaving {
+            out.push_str(" inert");
+            let _ = write!(
+                out,
+                r#" data-flight-to="{}""#,
+                escape(props.destination.as_deref().unwrap_or_default())
+            );
+            if let [x, y] = props.control.as_slice() {
+                let _ = write!(out, r#" data-control-point="{x},{y}""#);
+            }
+            if ctx.has_event("departed") {
+                out.push_str(" data-departed");
+            }
+        }
         out.push('>');
         if props.name.is_some() || ctx.has_part("tabs") || ctx.has_part("controls") {
             out.push_str(r#"<header class="w-window-bar""#);

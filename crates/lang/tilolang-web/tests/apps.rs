@@ -715,6 +715,53 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
 }
 
 #[test]
+fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
+    fn body(answer: &Json) -> &str {
+        answer["body"].as_str().expect("shell page")
+    }
+    let files = files_json(&app_files());
+    let initial = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"the macos preset","width":1280,"height":800}"#,
+    );
+    let shell = handle(&initial);
+    let minimize = body(&initial)
+        .split('<')
+        .find(|tag| {
+            tag.contains("window-light minimize") && tag.contains("aria-label=\"Minimize\"")
+        })
+        .expect("minimize button");
+    let held = fire(shell, minimize);
+    let frame = body(&held)
+        .split('<')
+        .find(|tag| tag.contains("data-departed"))
+        .expect("departing window");
+    let target = frame
+        .split_once("data-flight-to=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert!(!target.is_empty());
+    assert!(body(&held).contains(&format!("data-landing=\"{target}\"")));
+    let landed = fire(shell, &format!("{frame} data-ev=\"departed\""));
+    assert!(!body(&landed).contains("data-departed"));
+    let restore = body(&landed)
+        .split('<')
+        .find(|tag| tag.starts_with("button ") && tag.contains("aria-label=\"Restore "))
+        .expect("restore tile");
+    let restored = fire(shell, restore);
+    assert!(!body(&restored).contains("data-landing="));
+    assert_eq!(
+        body(&restored).matches("window-light minimize").count(),
+        body(&initial).matches("window-light minimize").count()
+    );
+    assert!(tilolang_web::app_close(shell));
+}
+
+#[test]
 fn dock_resize_previews_cancels_and_commits_in_shell() {
     let files = files_json(&app_files());
     let initial = open(
