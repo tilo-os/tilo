@@ -249,6 +249,7 @@ pub struct ListRowFace<'a> {
     meta: Option<&'a str>,
     meta_spans: &'a [(&'a str, Tone)],
     value: Option<(&'a str, RowValue)>,
+    value_digits: u8,
     avatar: Option<AvatarFace<'a>>,
     /// Who made it, as its own cell: the person's face and name, and the writer's
     /// chip ([`ListRow::author_cell`]).
@@ -357,6 +358,7 @@ impl<'a> ListRowFace<'a> {
             meta: None,
             meta_spans: &[],
             value: None,
+            value_digits: 0,
             avatar: None,
             author: None,
             mark_label: None,
@@ -571,6 +573,14 @@ impl<'a> ListRowFace<'a> {
     #[must_use]
     pub fn value(mut self, text: &'a str) -> Self {
         self.value = Some((text, RowValue::Body));
+        self
+    }
+
+    /// Align trailing values across rows, including rows with no value,
+    /// by reserving this many tabular digits in the current caption font.
+    #[must_use]
+    pub fn value_digits(mut self, digits: u8) -> Self {
+        self.value_digits = digits;
         self
     }
 
@@ -1204,6 +1214,7 @@ pub struct ListRow {
     meta: Option<String>,
     meta_spans: Vec<(String, Tone)>,
     value: Option<(String, RowValue)>,
+    value_digits: u8,
     mark: Option<Icon>,
     mark_label: Option<String>,
     mark_tone: Tone,
@@ -1343,6 +1354,7 @@ impl ListRow {
             meta: None,
             meta_spans: Vec::new(),
             value: None,
+            value_digits: 0,
             mark: None,
             mark_label: None,
             mark_tone: Tone::Neutral,
@@ -1609,6 +1621,14 @@ impl ListRow {
     #[must_use]
     pub fn value(mut self, text: impl Into<String>) -> Self {
         self.value = Some((text.into(), RowValue::Body));
+        self
+    }
+
+    /// Align trailing values across rows, including rows with no value,
+    /// by reserving this many tabular digits in the current caption font.
+    #[must_use]
+    pub fn value_digits(mut self, digits: u8) -> Self {
+        self.value_digits = digits;
         self
     }
 
@@ -2459,6 +2479,7 @@ impl ListRow {
         if let Some(meta) = &self.meta {
             face = face.meta(meta);
         }
+        face.value_digits = self.value_digits;
         if let Some((value, size)) = &self.value {
             face = match size {
                 RowValue::Body => face.value(value),

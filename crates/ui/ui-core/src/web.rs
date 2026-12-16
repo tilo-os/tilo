@@ -339,6 +339,7 @@ fn status_mark(
 
 impl WebRender for ListRow {
     fn render_web(props: ListRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let digits = props.column_digits();
         let interactive = ctx.has_event("activate") || props.item.is_some();
         let mut cls = String::from("w-list-row");
         if props.selected {
@@ -435,9 +436,6 @@ impl WebRender for ListRow {
         }
         out.push_str("</div>");
         status_mark(ctx, out, props.mark, props.mark_label.as_deref());
-        if let Some(val) = props.value.as_deref().filter(|s| !s.is_empty()) {
-            let _ = write!(out, "<span class=\"w-row-val\">{}</span>", escape(val));
-        }
         if let Some(meta) = props.meta.as_deref().filter(|s| !s.is_empty()) {
             let tone = tone_cls(props.meta_tone);
             let _ = write!(
@@ -445,6 +443,16 @@ impl WebRender for ListRow {
                 "<span class=\"w-row-meta {tone}\">{}</span>",
                 escape(meta)
             );
+        }
+        let value = props.value.as_deref().unwrap_or_default();
+        if digits > 0 {
+            let _ = write!(
+                out,
+                r#"<span class="w-row-val" style="min-width:min({digits}ch,35%);text-align:end">{}</span>"#,
+                escape(value)
+            );
+        } else if !value.is_empty() {
+            let _ = write!(out, "<span class=\"w-row-val\">{}</span>", escape(value));
         }
         if ctx.has_part("trailing") {
             out.push_str("<div class=\"w-row-trail\" data-stop-prop=\"true\">");

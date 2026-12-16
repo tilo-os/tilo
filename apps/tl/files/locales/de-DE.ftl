@@ -221,6 +221,13 @@ d-mrkltxcn-place = Ort
 
 d-mrkltxcn-carrying = Trägt
 
+d-xvf5tkcd = Ordner öffnen
+    .doc = Setzt beim Wechsel des Ordners die Auswahl und die Vorschau zurück. Die Zwischenablage bleibt erhalten.
+
+d-xvf5tkcd-to = Zielordner
+
+d-xvf5tkcd-carrying = Auswahl beim Ziehen beibehalten
+
 d-cj9hqb9z = Zurück
     .doc = Geht zurück zu dem Ort, von dem die Person kam.
     .w-there-is-nowhere-to-go-back = Es gibt keinen Weg zurück
@@ -579,9 +586,6 @@ d-qfj1tkgq = Geprüft
     .w-folders = Ordner
     .w-files = Dateien
     .w-copy = Kopieren
-    .w-cut = Ausschneiden
-    .w-compress-zip = Als ZIP komprimieren
-    .w-move-to-trash = In den Papierkorb
     .w-restore = Wiederherstellen
     .w-delete-permanently = Endgültig löschen
     .w-open-folder = Ordner öffnen

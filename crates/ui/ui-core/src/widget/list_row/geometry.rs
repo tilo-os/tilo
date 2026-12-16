@@ -417,7 +417,7 @@ impl ListRowFace<'_> {
             geo.trailing = Some(Rect::new(right - width, rect.y0, right, rect.y1));
             right -= width + m.column_gap;
         }
-        if self.value.is_some() {
+        if self.value.is_some() || self.value_digits > 0 {
             // The value keeps the row's trailing edge, and the title keeps a
             // column: a value wider than what is left of the row elides in
             // place instead of running under the name or out of the row. What
@@ -439,7 +439,15 @@ impl ListRowFace<'_> {
             let room =
                 (right - geo.text_x - f64::from(theme.tokens.metrics.row_title_min_width) - facts)
                     .max(0.0);
-            let width = self.value_width(m, text).min(room);
+            // The column depends on typography alone. Scrolling a new
+            // row into a virtual list must never move the other columns.
+            let minimum = if self.value_digits > 0 {
+                f64::from(self.value_digits)
+                    * f64::from(text.measure_style("0", None, &m.value_body).0)
+            } else {
+                0.0
+            };
+            let width = self.value_width(m, text).max(minimum).min(room);
             geo.value_left = right - width;
             if width > 0.0 {
                 right -= width + m.column_gap;
@@ -847,6 +855,30 @@ mod tests {
     use tilo_ui_base::presence::Face;
     use tilo_ui_base::tokens::PresenceHue;
     use tilo_ui_base::widget::AvatarFace;
+
+    #[test]
+    fn folder_dates_align_with_file_dates_across_different_sizes() {
+        let theme = Theme::light();
+        let mut text = TextRenderer::new();
+        let metrics = RowMetrics::new(&theme);
+        let mut layout = |row: ListRowFace<'_>, width| {
+            row.meta("Today").value_digits(9).geometry(
+                Rect::new(0.0, 0.0, width, 44.0),
+                &metrics,
+                &mut text,
+                &theme,
+            )
+        };
+        let folder = layout(ListRowFace::new("Photos"), 560.0);
+        for size in ["3 B", "235.9 MB"] {
+            let file = layout(ListRowFace::new("Dunes.jpg").value(size), 560.0);
+            assert!((file.meta_right - folder.meta_right).abs() < 0.5);
+            assert!(file.meta_right < file.value_left);
+        }
+        let narrow = layout(ListRowFace::new("Dunes.jpg").value("235.9 MB"), 128.0);
+        assert!(narrow.text_right > narrow.text_x);
+        assert!(narrow.text_right <= narrow.value_left);
+    }
 
     /// A face holds one size down a list's leading column, whether its row carries a second line
     /// or not: the names after the faces start at one edge, and a person's face is one size

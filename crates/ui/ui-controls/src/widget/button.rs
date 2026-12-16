@@ -1064,19 +1064,21 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             colors.text_primary,
             ON_FILL_MIN_CONTRAST,
         );
-        return if matches!(
-            role,
-            ButtonRole::Plain | ButtonRole::Bar | ButtonRole::WindowLight | ButtonRole::Tile
-        ) {
-            // A face with no fill states its own dim ink at the non-text floor, rather than
-            // taking the same group veil a filled face does: a chrome glyph dimmed under a veil
-            // can fall below the floor against a light ground, while a bare one keeps its place.
+        return if matches!(role, ButtonRole::Plain | ButtonRole::Bar) {
+            // These bare buttons skip the disabled group veil. Start at
+            // tertiary ink and raise contrast only where the ground needs it.
             let dim = colors.ink_on_any(
-                &[colors.surfaces.raised],
-                colors.text_primary,
+                &[
+                    colors.surfaces.content,
+                    colors.surfaces.raised,
+                    colors.surfaces.base,
+                ],
+                colors.text_tertiary,
                 tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
             );
             (Color::TRANSPARENT, None, dim)
+        } else if matches!(role, ButtonRole::WindowLight | ButtonRole::Tile) {
+            (Color::TRANSPARENT, None, ink)
         } else if role == ButtonRole::Key {
             (colors.lift_on(colors.surfaces.content, 0.5), None, ink)
         } else {

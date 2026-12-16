@@ -285,6 +285,12 @@ file = "apps/tl/files/0001-a-folder-with-a-selection.scenario.tl"
 title = "a folder with a selection"
 
 [[scenario]]
+name = "files/a-mixed-selection"
+app = "files"
+file = "apps/tl/files/0002-a-mixed-selection.scenario.tl"
+title = "a mixed selection"
+
+[[scenario]]
 name = "gallery/basics"
 app = "gallery"
 file = "apps/tl/gallery/0001-basics.scenario.tl"

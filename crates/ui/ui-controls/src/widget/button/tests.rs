@@ -346,20 +346,30 @@ fn disabled_faces_are_neutral_and_reject_input() {
                     "{name} {style:?}: disabled label is only {ratio:.2}:1 on {bg:?}"
                 );
             }
-            let (bg, border, fg) = face_colors(&theme, ButtonRole::Plain, disabled);
-            assert!(
-                bg.components[3] <= 0.0,
-                "{name}: a disabled plain button stays bare"
-            );
-            assert_eq!(border, None);
-            // A bare disabled glyph keeps its own dim ink at the non-text floor, never a veil
-            // that can leave a chrome glyph under 3:1 on a light ground.
-            let raised = theme.tokens.colors.surfaces.raised;
-            let ratio = contrast_ratio(fg, raised);
-            assert!(
-                ratio >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
-                "{name}: a disabled plain glyph reads {ratio:.2}:1 on its ground"
-            );
+            for role in [ButtonRole::Plain, ButtonRole::Bar] {
+                let (bg, border, fg) = face_colors(&theme, role, disabled);
+                assert!(
+                    bg.components[3] <= 0.0,
+                    "{name}: disabled {role:?} stays bare"
+                );
+                assert_eq!(border, None);
+                let colors = &theme.tokens.colors;
+                for ground in [
+                    colors.surfaces.content,
+                    colors.surfaces.raised,
+                    colors.surfaces.base,
+                ] {
+                    let ratio = contrast_ratio(fg, ground);
+                    assert!(
+                        ratio >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+                        "{name}: disabled {role:?} reads {ratio:.2}:1 on its ground"
+                    );
+                }
+                if !colors.palette.high_contrast && !theme.colors_are_forced() {
+                    let (_, _, active) = face_colors(&theme, role, Interaction::default());
+                    assert_ne!(fg, active, "{name}: disabled {role:?} looks enabled");
+                }
+            }
         }
     }
 

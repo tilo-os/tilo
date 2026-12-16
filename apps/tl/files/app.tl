@@ -717,6 +717,12 @@ action go(f: Files, place: Text, carrying: Bool = false) uses files, time {
         s.went = s.went + [s.here]
         s.ahead = []
     }
+    enter_folder(f, to, carrying)
+}
+
+/// Clears folder-local selection and previews on every navigation path. The clipboard survives.
+action enter_folder(f: Files, to: Text, carrying: Bool = false) uses files, time {
+    let s = f.sessions.first() ?? f.sessions.insert(Session())
     s.here = to
     s.selected = ""
     if not carrying {
@@ -738,8 +744,7 @@ action back(f: Files) uses files, time {
     if let last = s.went.last() {
         s.went = s.went.take(s.went.len() - 1)
         s.ahead = s.ahead + [s.here]
-        s.here = last
-        read_listing(f, last)
+        enter_folder(f, last)
     }
 }
 
@@ -750,8 +755,7 @@ action forward(f: Files) uses files, time {
     if let next = s.ahead.last() {
         s.ahead = s.ahead.take(s.ahead.len() - 1)
         s.went = s.went + [s.here]
-        s.here = next
-        read_listing(f, next)
+        enter_folder(f, next)
     }
 }
 
@@ -3380,9 +3384,6 @@ view files(f: Files) {
                     }
                     if s.here == "trash" and not visible.is_empty() {
                         trash_bar(f, s)
-                    } else if folder_place(s.here)
-                        and (not s.chosen.is_empty() or not s.carrying.is_empty()) {
-                        selection_bar(f, s, chosen, naming, name)
                     }
                     if s.here == "recent" {
                         recent_files(f, s)
@@ -3453,6 +3454,11 @@ view files(f: Files) {
                         }
                     } else {
                         ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
+                    }
+                    // Keep the file under the pointer when selection changes.
+                    if folder_place(s.here)
+                        and (not s.chosen.is_empty() or not s.carrying.is_empty()) {
+                        selection_bar(f, s, chosen, naming, name)
                     }
                 }
             }
@@ -4578,6 +4584,7 @@ view entry_row(f: Files, s: Session, e: Entry, smaller: Bool) {
         file_icon: not e.folder,
         picture: if smaller { "" } else { picture_url(s, e) },
         meta: if not space.compact and not s.columns { e.modified },
+        value_digits: if not space.compact and not s.columns { 9 } else { 0 },
         wrap_title: space.compact or s.columns,
         value: if e.folder { "" } else { std.size(e.size, false) },
         dense: smaller,
@@ -4668,7 +4675,7 @@ view recent_files(f: Files, s: Session) {
     }
 }
 
-/// Contextual batch-selection and clipboard action bar above the listing.
+/// The selection and clipboard stay in reach below the scrolling folder.
 view selection_bar(
     f: Files,
     s: Session,
@@ -4676,54 +4683,77 @@ view selection_bar(
     naming: State<Text>,
     name: State<Text>,
 ) {
-    row(gap: .related, align: .center, padding: .related, wrap: true) {
-        if not s.chosen.is_empty() {
-            text(
-                if s.chosen.len() == 1 { "1 selected" } else { "{s.chosen.len()} selected" },
-                role: .label,
-            )
-            if s.chosen.len() > 1 {
-                let total_bytes = selected_entries.map(e -> e.size).sum()
-                text(std.size(total_bytes, false), role: .caption, secondary: true)
-            }
-            spacer()
-            if not space.compact {
-                ui.Button("Copy", icon: .copy, role: .plain) {
-                    on press: copy(f)
-                }
-                ui.Button("Cut", icon: .scissors, icon_only: true, role: .plain) {
-                    on press: cut(f)
-                }
-                ui.Button("Compress", icon: .file_archive, icon_only: true, role: .plain) {
-                    on press: compress_selection(f, true)
-                }
-            }
-            if s.chosen.len() == 1 {
-                if let single = selected_entries.first() {
-                    ui.Button("Rename", icon: .pencil, icon_only: space.compact, role: .plain) {
-                        on press: set(naming, single.path).then(set(name, single.name))
+    let roomy = space.width_class == .expanded or space.width_class == .wide
+    stack(gap: .none) {
+        divider()
+        row(gap: .related, align: .center, padding: .related) {
+            if not s.chosen.is_empty() {
+                stack(gap: .tight, max: 10rem) {
+                    ui.Text(
+                        if s.chosen.len() == 1 {
+                            "1 selected"
+                        } else { "{s.chosen.len()} selected" },
+                        role: .label,
+                        lines: 1,
+                        truncate,
+                    )
+                    if s.chosen.len() > 1 and roomy {
+                        let total_bytes = selected_entries.map(e -> e.size).sum()
+                        text(std.size(total_bytes, false), role: .caption, secondary: true)
                     }
                 }
-            }
-            if not space.compact {
-                ui.Button("Move to Trash", icon: .trash_2, icon_only: true, role: .plain) {
-                    on press: trash_entries(f, acted_on(f))
+                ui.Toolbar(fill) {
+                    ui.ToolbarSpacer()
+                    ui.ToolbarButton("Copy", icon: .copy, labelled: roomy, priority: 20) {
+                        on press: copy(f)
+                    }
+                    ui.ToolbarButton("Cut", icon: .scissors, priority: 10) {
+                        on press: cut(f)
+                    }
+                    if not s.carrying.is_empty() {
+                        ui.ToolbarButton(
+                            if s.cutting {
+                                "Move {s.carrying.len()} here"
+                            } else { "Paste {s.carrying.len()} here" },
+                            icon: .clipboard_paste,
+                            priority: 25,
+                        ) {
+                            on press: paste(f)
+                        }
+                    }
+                    ui.ToolbarButton("Compress", icon: .file_archive, priority: 5) {
+                        on press: compress_selection(f, true)
+                    }
+                    if s.chosen.len() == 1 {
+                        if let single = selected_entries.first() {
+                            ui.ToolbarButton(
+                                "Rename",
+                                icon: .pencil,
+                                labelled: roomy,
+                                priority: 18,
+                            ) {
+                                on press: set(naming, single.path).then(set(name, single.name))
+                            }
+                        }
+                    }
+                    ui.ToolbarButton("Move to Trash", icon: .trash_2, priority: 8) {
+                        on press: trash_entries(f, acted_on(f))
+                    }
                 }
-            }
-            ui.Button("Clear", icon: .x, icon_only: true, role: .plain) {
-                on press: clear_selection(f)
-            }
-        }
-        if not s.carrying.is_empty() {
-            ui.Button(
-                if s.cutting {
-                    "Move {s.carrying.len()} here"
-                } else { "Paste {s.carrying.len()} here" },
-                icon: .clipboard_paste,
-                size: .small,
-                role: .primary,
-            ) {
-                on press: paste(f)
+                ui.Button("Clear", icon: .x, icon_only: true, role: .plain) {
+                    on press: clear_selection(f)
+                }
+            } else if not s.carrying.is_empty() {
+                spacer()
+                ui.Button(
+                    if s.cutting {
+                        "Move {s.carrying.len()} here"
+                    } else { "Paste {s.carrying.len()} here" },
+                    icon: .clipboard_paste,
+                    role: .primary,
+                ) {
+                    on press: paste(f)
+                }
             }
         }
     }
@@ -4927,8 +4957,7 @@ view shared_files(f: Files, s: Session) {
 }
 
 /// What is chosen: its kind, its size, when it changed and where it stands, and the picture or
-/// the first words a file holds. Several chosen show how many, and the entry the inspector shows
-/// last.
+/// the first words a file holds. Small selections show each name alongside their combined size.
 view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List<Entry>) {
     if s.chosen.len() > 1 {
         let total_size = chosen_entries.map(e -> e.size).sum()
@@ -4945,19 +4974,17 @@ view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List
                     ui.Property("Files", "{file_count}")
                 }
             }
-            if folder_place(s.here) {
-                row(gap: .related, align: .center, wrap: true) {
-                    ui.Button("Copy", icon: .copy, size: .small) {
-                        on press: copy(f)
-                    }
-                    ui.Button("Cut", icon: .scissors, size: .small) {
-                        on press: cut(f)
-                    }
-                    ui.Button("Compress ZIP", icon: .file_archive, size: .small) {
-                        on press: compress_selection(f, true)
-                    }
-                    ui.Button("Move to Trash", icon: .trash_2, size: .small, role: .destructive) {
-                        on press: trash_entries(f, acted_on(f))
+            // Keep small selections identifiable even after scrolling away from the files.
+            if chosen_entries.len() <= 8 {
+                stack(gap: .sibling) {
+                    for entry in chosen_entries {
+                        row(gap: .related, align: .center) {
+                            ui.Icon(
+                                if entry.folder { .folder } else { .file },
+                                file_name: if not entry.folder { entry.name },
+                            )
+                            ui.Text(entry.name, fill, lines: 2, truncate)
+                        }
                     }
                 }
             }

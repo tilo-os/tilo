@@ -59,6 +59,9 @@ pub struct ListRowProps {
     pub meta_tone: Tone,
     /// The item's figure among its facts, as a setting shows it.
     pub value: Option<String>,
+    /// Minimum width of the trailing value in tabular digits. Rows without
+    /// a value reserve the same column. Zero fits the value to its text.
+    pub value_digits: i64,
     /// A short code in the leading column: a method, a kind.
     pub badge: Option<String>,
     /// A mark on the row's edge, after every other fact: pinned, starred, an item's priority.
@@ -132,6 +135,10 @@ pub struct ListRowProps {
 }
 
 impl ListRowProps {
+    pub(crate) fn column_digits(&self) -> u8 {
+        u8::try_from(self.value_digits.max(0)).unwrap_or(u8::MAX)
+    }
+
     pub(crate) fn glyph(&self) -> Option<Icon> {
         self.icon.or_else(|| {
             self.file_icon.then(|| {
@@ -162,6 +169,7 @@ impl ListRowProps {
             meta: self.meta.clone(),
             meta_tone: self.meta_tone,
             value: self.value.clone(),
+            value_digits: self.value_digits,
             badge: self.badge.clone(),
             mark: self.mark,
             mark_label: self.mark_label.clone(),
@@ -284,6 +292,7 @@ impl ListRow {
     )]
     fn apply(&mut self, props: ListRowProps) {
         let icon = props.glyph();
+        self.value_digits = props.column_digits();
         let ListRowProps {
             key: _,
             title,
@@ -299,6 +308,7 @@ impl ListRow {
             meta,
             meta_tone,
             value,
+            value_digits: _,
             badge,
             mark,
             mark_label,
