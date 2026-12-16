@@ -167,17 +167,28 @@ fn a_dock_item_press_opens_or_focuses_what_it_stands_for() {
     until(&mut session, "the dock's items", |session| {
         on_screen(session, "Notes").is_some() && on_screen(session, "Mail").is_some()
     });
-    assert_eq!(
-        focused_app(&session).as_deref(),
-        Some("so.tilo.notes"),
-        "the shell was left on the note's window"
-    );
-
-    // The press brings mail's window, which the dock stands for by its app, to the front there.
-    crate::common::press(&mut session, "Mail");
-    crate::common::wait_for(&mut session, "the dock's press", |session| {
-        (focused_app(session).as_deref() == Some("so.tilo.mail")).then_some(())
-    });
+    // The active app has the same accessible name in two places. Press its
+    // dock neighbour, then return, checking both the session and menu bar.
+    for (name, app) in [("Notes", "so.tilo.notes"), ("Mail", "so.tilo.mail")] {
+        crate::common::press_where(&mut session, name, |session| {
+            let (_, top, _, height) = widest_named(session, "Dock")?;
+            session
+                .shell_controls(name)
+                .into_iter()
+                .find(|(_, y, _, h)| (top..=top + height).contains(&(y + h / 2.)))
+        });
+        until(
+            &mut session,
+            "focus and the application menu follow the dock",
+            |session| {
+                focused_app(session).as_deref() == Some(app)
+                    && session
+                        .shell_controls(name)
+                        .iter()
+                        .any(|(_, y, _, _)| *y < 40.)
+            },
+        );
+    }
     assert_eq!(
         crate::common::places(&session).len(),
         2,
