@@ -139,6 +139,39 @@ view history(n: Note, version: Text) {
             .clone()
     }
 
+    /// A window's bar opens History as a view written over the system's (`std.history`), whose
+    /// states std declares: it shows the steps of what the window shows, with the field a person
+    /// names the version in bound to std's own state.
+    #[test]
+    fn a_windows_history_shows_over_the_systems_view() {
+        let view = Review::new();
+        let note = view.add_note("Groceries");
+        view.retitle(&note, "Shopping");
+        let history = view
+            .rt
+            .open_written_view(
+                &me(),
+                "view history(of: host.Resource) {\n    std.history(of)\n}\n",
+                &me(),
+                vec![Value::resource(&note)],
+            )
+            .unwrap();
+        let tree = history.tree();
+        assert!(
+            tree.of_kind("ui.Section").iter().any(|node| {
+                node.props.get("title").and_then(Value::as_text) == Some("tilolang-history-of")
+            }),
+            "the window's History shows: {tree:?}"
+        );
+        assert!(
+            tree.of_kind("ui.TextInput").iter().any(|node| {
+                node.props.get("placeholder").and_then(Value::as_text)
+                    == Some("tilolang-history-name-placeholder")
+            }),
+            "it offers to name the version the note stands at"
+        );
+    }
+
     #[test]
     fn history_says_what_it_can_show_in_words() {
         let view = Review::new();
