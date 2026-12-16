@@ -5708,7 +5708,7 @@ mod store {
         );
         // A member's device writes the same node with its name kept as text.
         let ((), named_as_text) = here
-            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+            .edit_content(TREE, "chunk.1", &stamp("write", "i3"), |tx, root| {
                 let (_, nodes) = tx.get(root, "nodes")?.unwrap();
                 let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
                 tx.put(&node, "name", "file.txt")?;
@@ -5813,6 +5813,122 @@ mod store {
         );
     }
 
+    /// A change `here` makes by hand to the store document that holds `chunk.1`'s record, stamped
+    /// `stamp`, as a member's device could send it: one that re-makes the record or gives it
+    /// another kind, which no action of the store's makes.
+    fn remaking(
+        here: &Store,
+        stamp: &Stamp,
+        edit: impl FnOnce(
+            &mut automerge::transaction::Transaction<'_>,
+            &automerge::ObjId,
+        ) -> Result<(), automerge::AutomergeError>,
+    ) -> Written {
+        const TREE: &str = "files.tree";
+        let held = here
+            .index()
+            .get(TREE, "chunk.1")
+            .expect("the chunk is indexed");
+        let doc = held.doc.clone();
+        let readers = here.index().readers(&doc).unwrap_or_default().to_owned();
+        let bytes = here
+            .document(&doc)
+            .expect("the document is in memory")
+            .save();
+        let mut copy = automerge::Automerge::load(&bytes).unwrap();
+        {
+            let mut tx = copy.transaction();
+            edit(&mut tx, &automerge::ROOT).unwrap();
+            tx.commit_with(
+                automerge::transaction::CommitOptions::default().with_message(stamp.message()),
+            );
+        }
+        let change = copy.get_last_local_change().expect("the change");
+        Written {
+            doc,
+            readers,
+            change,
+        }
+    }
+
+    /// A tree's record is made by its founding and by a redo or a restore that brings it back,
+    /// and by nothing else: a change that re-makes it to put a member in its containers names
+    /// that member to the tree's readers, and is refused.
+    #[test]
+    fn a_tree_record_made_again_to_name_content_is_refused() {
+        use automerge::ObjType;
+        use automerge::transaction::Transactable as _;
+        let address = format!("tilo.content:{}", "e".repeat(64));
+        let (device, mut peer) = tree_and_peer();
+        let written = remaking(&device, &stamp("$undo", "i3"), |tx, root| {
+            let record = tx.put_object(root, "r:chunk.1", ObjType::Map)?;
+            tx.put(&record, "k", "files.tree")?;
+            let fields = tx.put_object(&record, "f", ObjType::Map)?;
+            let nodes = tx.put_object(&fields, "nodes", ObjType::Map)?;
+            tx.put(&nodes, address.as_str(), true)?;
+            Ok(())
+        });
+        assert!(
+            matches!(
+                deliver(&[written], &mut peer, &|_: &Proposal<'_>| true).as_slice(),
+                [Refusal::Undeclared(_)]
+            ),
+            "a record made again to name content is refused"
+        );
+        assert!(
+            peer.naming_content(&address, &|_| true).is_empty(),
+            "a refused record names nothing to the peer"
+        );
+    }
+
+    /// A tree's record is kept as the tree: a change that gives it another kind hides what its
+    /// fields name from every check that reads the kind, so it is refused.
+    #[test]
+    fn a_tree_record_given_another_kind_is_refused() {
+        use automerge::ReadDoc as _;
+        use automerge::transaction::Transactable as _;
+        let address = format!("tilo.content:{}", "f".repeat(64));
+        let (device, mut peer) = tree_and_peer();
+        let written = remaking(&device, &stamp("$undo", "i3"), |tx, root| {
+            let (_, record) = tx.get(root, "r:chunk.1")?.unwrap();
+            tx.put(&record, "k", "test.other")?;
+            let fields = tx.put_object(&record, "f", automerge::ObjType::Map)?;
+            let nodes = tx.put_object(&fields, "nodes", automerge::ObjType::Map)?;
+            tx.put(&nodes, address.as_str(), true)?;
+            Ok(())
+        });
+        assert!(
+            matches!(
+                deliver(&[written], &mut peer, &|_: &Proposal<'_>| true).as_slice(),
+                [Refusal::Undeclared(_)]
+            ),
+            "a record given another kind is refused"
+        );
+        assert!(
+            peer.naming_content(&address, &|_| true).is_empty(),
+            "a refused record names nothing to the peer"
+        );
+    }
+
+    /// A record a deletion took away and an undo brings back is made again as its founding made
+    /// it, and every holder takes it.
+    #[test]
+    fn a_tree_record_an_undo_makes_again_is_taken() {
+        const TREE: &str = "files.tree";
+        let (mut device, mut peer) = tree_and_peer();
+        let anyone = |_: &Proposal<'_>| true;
+        let removed = device
+            .remove(TREE, "chunk.1", &stamp("write", "i3"))
+            .unwrap();
+        assert!(deliver(&[removed], &mut peer, &anyone).is_empty());
+        let put_back = device.undo("i3", &stamp("$undo", "i4")).unwrap();
+        assert!(!put_back.is_empty(), "the undo puts the record back");
+        assert!(
+            deliver(&put_back, &mut peer, &anyone).is_empty(),
+            "a record an undo makes again is taken"
+        );
+    }
+
     /// A device and a peer that has taken its chunk, both declaring the tree: one chunk holding
     /// one node, its name kept as the mount keeps it.
     fn tree_and_peer() -> (Store, Store) {
@@ -5824,15 +5940,27 @@ mod store {
             let mut store = Store::new(WORKSPACE);
             store
                 .declare(Schema {
-                    types: vec![Type {
-                        name: TREE.to_owned(),
-                        fields: Vec::new(),
-                        nested: Vec::new(),
-                        live: None,
-                        founding: Vec::new(),
-                        origin: None,
-                        version: 1,
-                    }],
+                    types: vec![
+                        Type {
+                            name: TREE.to_owned(),
+                            fields: Vec::new(),
+                            nested: Vec::new(),
+                            live: None,
+                            founding: Vec::new(),
+                            origin: None,
+                            version: 1,
+                        },
+                        // A kind a record could be given instead of the tree's.
+                        Type {
+                            name: "test.other".to_owned(),
+                            fields: Vec::new(),
+                            nested: Vec::new(),
+                            live: None,
+                            founding: Vec::new(),
+                            origin: None,
+                            version: 1,
+                        },
+                    ],
                     ..Schema::default()
                 })
                 .unwrap();
@@ -5852,12 +5980,12 @@ mod store {
                     fields: BTreeMap::new(),
                     read: None,
                 },
-                &Stamp::default(),
+                &stamp("write", "i1"),
             )
             .unwrap();
         assert!(deliver(&made, &mut peer, &anyone).is_empty());
         let ((), held) = device
-            .edit_content(TREE, "chunk.1", &stamp("write", "i1"), |tx, root| {
+            .edit_content(TREE, "chunk.1", &stamp("write", "i3"), |tx, root| {
                 let nodes = tx.put_object(root, "nodes", ObjType::Map)?;
                 let node = tx.put_object(&nodes, "node-1", ObjType::Map)?;
                 tx.put(&node, "name", ScalarValue::Bytes(b"file.txt".to_vec()))?;
@@ -5881,7 +6009,7 @@ mod store {
         const TREE: &str = "files.tree";
         let (mut device, mut peer) = tree_and_peer();
         let ((), written) = device
-            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, _| edit(tx))
+            .edit_content(TREE, "chunk.1", &stamp("write", "i3"), |tx, _| edit(tx))
             .unwrap();
         let refused = matches!(
             deliver(&[written.unwrap()], &mut peer, &|_: &Proposal<'_>| true).as_slice(),
@@ -6009,7 +6137,7 @@ mod store {
                     fields,
                     read: None,
                 },
-                &stamp("$undo", "i2"),
+                &stamp("$undo", "i3"),
             )
             .unwrap();
         assert!(
