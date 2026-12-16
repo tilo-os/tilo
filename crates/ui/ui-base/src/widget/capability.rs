@@ -21,6 +21,41 @@ use std::marker::PhantomData;
 use std::ptr::NonNull;
 
 use super::Widget;
+use winit::keyboard::{Key, ModifiersState, NamedKey};
+
+/// Navigation that leaves immersive reading controls hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadingNavigation {
+    Backward,
+    Forward,
+    Start,
+    End,
+}
+
+impl ReadingNavigation {
+    /// Leave system shortcuts and selection key combinations to the host.
+    #[must_use]
+    pub fn from_key(key: &Key, modifiers: ModifiersState) -> Option<Self> {
+        let Key::Named(key) = key else { return None };
+        if modifiers == ModifiersState::SHIFT && *key == NamedKey::Space {
+            return Some(Self::Backward);
+        }
+        if !modifiers.is_empty() {
+            return None;
+        }
+        match key {
+            NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::PageUp => Some(Self::Backward),
+            NamedKey::ArrowRight
+            | NamedKey::ArrowDown
+            | NamedKey::PageDown
+            | NamedKey::Space
+            | NamedKey::Enter => Some(Self::Forward),
+            NamedKey::Home => Some(Self::Start),
+            NamedKey::End => Some(Self::End),
+            _ => None,
+        }
+    }
+}
 
 /// A surface that can be read with the window controls out of sight.
 /// The page keeps its measure while the surrounding controls fade.

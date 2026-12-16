@@ -2,10 +2,10 @@
 //! and measured into pages, shown a page (or a spread, or scrolled) at a time, with the passages
 //! a reader marked drawn under their words.
 
+use tilo_ui_base::widget::capability::ReadingNavigation;
 use vello::kurbo::{Affine, Rect};
 use vello::peniko::Color;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
-use winit::keyboard::{Key, NamedKey};
 
 use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_base::{
@@ -250,17 +250,6 @@ impl Turn {
         }
     }
 }
-
-const PAGE_TURN_KEYS: [NamedKey; 8] = [
-    NamedKey::ArrowLeft,
-    NamedKey::ArrowRight,
-    NamedKey::ArrowUp,
-    NamedKey::ArrowDown,
-    NamedKey::PageUp,
-    NamedKey::PageDown,
-    NamedKey::Space,
-    NamedKey::Enter,
-];
 
 impl Reading {
     /// The face the page is shaped in: one of the toolkit's own, or any family the device
@@ -1518,18 +1507,37 @@ impl Widget for Reading {
                     },
                 ..
             } => {
-                let Key::Named(key) = logical_key else { return };
-                if !PAGE_TURN_KEYS.contains(key) {
+                let Some(command) = ReadingNavigation::from_key(logical_key, ctx.modifiers.state())
+                else {
                     return;
-                }
+                };
                 self.cancel_press();
                 self.cancel_gesture();
-                let back = matches!(
-                    key,
-                    NamedKey::ArrowLeft | NamedKey::ArrowUp | NamedKey::PageUp
-                );
-                let step = self.content_rect().height().max(1.0) * 0.9;
-                *ctx.handled = self.advance(if back { -step } else { step });
+                *ctx.handled |= match command {
+                    ReadingNavigation::Backward | ReadingNavigation::Forward => {
+                        let step = self.content_rect().height().max(1.0) * 0.9;
+                        self.advance(if command == ReadingNavigation::Backward {
+                            -step
+                        } else {
+                            step
+                        })
+                    }
+                    ReadingNavigation::Start | ReadingNavigation::End => {
+                        let end = command == ReadingNavigation::End;
+                        if self.mode == ReadingMode::Continuous {
+                            if self
+                                .laid
+                                .as_ref()
+                                .is_some_and(|laid| self.scroll_extent(laid) > 0.0)
+                            {
+                                self.scroll_to(if end { 1.0 } else { 0.0 });
+                            }
+                        } else {
+                            self.turn_to(if end { self.bound() } else { 0 });
+                        }
+                        true
+                    }
+                };
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.move_press(ctx.logical(position));
@@ -1636,6 +1644,54 @@ mod tests {
             tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
         ));
         Ok(())
+    }
+
+    #[test]
+    fn chapter_keys_keep_the_reader_and_accessible_position_together() {
+        use tilo_ui_base::synthetic_input::named_key;
+        use tilo_ui_controls::testing::Dispatch;
+        use winit::keyboard::ModifiersState;
+
+        for mode in [
+            ReadingMode::Paged,
+            ReadingMode::TwoUp,
+            ReadingMode::Continuous,
+        ] {
+            let (mut book, queue) = reader(&long_text(), None);
+            book.mode = mode;
+            book.boundary = Event::View(Intent::new(&queue, "r", "boundary"));
+            let position = |book: &mut Reading| {
+                lay_out(book, 480.0, 216.0).unwrap();
+                book.accessibility().unwrap().description.unwrap()
+            };
+            let first = position(&mut book);
+            assert!(
+                !Dispatch::new()
+                    .modifiers(ModifiersState::CONTROL)
+                    .send(&mut book, &named_key(NamedKey::End))
+                    .handled
+            );
+            assert_eq!(position(&mut book), first);
+            assert!(dispatch(&mut book, &named_key(NamedKey::End)));
+            let last = position(&mut book);
+            assert_ne!(first, last);
+            if mode == ReadingMode::Continuous {
+                assert_eq!(last, "100%");
+            }
+            assert!(dispatch(&mut book, &named_key(NamedKey::End)));
+            assert!(
+                Dispatch::new()
+                    .modifiers(ModifiersState::SHIFT)
+                    .send(&mut book, &named_key(NamedKey::Space))
+                    .handled
+            );
+            let previous = position(&mut book);
+            assert_ne!(previous, last);
+            assert_ne!(previous, first);
+            assert!(dispatch(&mut book, &named_key(NamedKey::Home)));
+            assert_eq!(position(&mut book), first);
+            assert!(!queue.take().iter().any(|e| e.event == "boundary"));
+        }
     }
 
     #[test]

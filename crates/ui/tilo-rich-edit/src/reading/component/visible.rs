@@ -137,6 +137,15 @@ impl Reading {
 
     pub(super) fn document(&self, laid: &Laid) -> AccessNode {
         let mut node = AccessNode::new(Role::Document);
+        if !self.sample {
+            if self.mode == ReadingMode::Continuous {
+                if self.scroll_extent(laid) > 0.0 {
+                    node = node.with_description(format!("{:.0}%", (self.place * 100.0).floor()));
+                }
+            } else if self.page_count() > 1 {
+                node = node.with_description(format!("{} / {}", self.page + 1, self.page_count()));
+            }
+        }
         let mut name = String::new();
         let mut previous = None;
         for fragment in self.visible_blocks(laid) {

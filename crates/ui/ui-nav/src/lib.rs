@@ -3496,7 +3496,9 @@ impl Widget for NavShell {
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
-        if self.reading_input(event, ctx.scale_factor) || self.handle_own_event(event, ctx) {
+        if self.reading_input(event, ctx.scale_factor, ctx.modifiers.state())
+            || self.handle_own_event(event, ctx)
+        {
             *ctx.handled = true;
             return;
         }

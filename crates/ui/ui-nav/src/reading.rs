@@ -1,13 +1,13 @@
 //! Reading leaves the type and page breaks in place. Only the space around
 //! the page changes when the controls recede.
 use super::{
-    Column, ElementState, Frame, Instant, Key, MouseButton, NamedKey, NavShell, Point, Rect,
-    Widget, WindowEvent,
+    Column, ElementState, Frame, Instant, MouseButton, NavShell, Point, Rect, Widget, WindowEvent,
 };
 use tilo_ui_base::motion::{CROSS_FADE, Presence, frame_now};
 use tilo_ui_base::tokens::MotionSource;
-use tilo_ui_base::widget::capability::{ReadingSurface, capability};
+use tilo_ui_base::widget::capability::{ReadingNavigation, ReadingSurface, capability};
 use vello::peniko::{Color, Fill};
+use winit::keyboard::ModifiersState;
 
 const DELAY: std::time::Duration = std::time::Duration::from_secs(4);
 
@@ -121,7 +121,12 @@ impl NavShell {
         false
     }
 
-    pub(super) fn reading_input(&mut self, event: &WindowEvent, scale: f64) -> bool {
+    pub(super) fn reading_input(
+        &mut self,
+        event: &WindowEvent,
+        scale: f64,
+        modifiers: ModifiersState,
+    ) -> bool {
         let Some(page) = self.reading.page else {
             return false;
         };
@@ -142,18 +147,7 @@ impl NavShell {
                 self.reading_controls(false, now);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if !matches!(
-                    event.logical_key,
-                    Key::Named(
-                        NamedKey::PageDown
-                            | NamedKey::PageUp
-                            | NamedKey::ArrowLeft
-                            | NamedKey::ArrowRight
-                            | NamedKey::ArrowUp
-                            | NamedKey::ArrowDown
-                            | NamedKey::Space
-                    )
-                ) {
+                if ReadingNavigation::from_key(&event.logical_key, modifiers).is_none() {
                     self.reading_controls(false, now);
                 }
             }
@@ -187,6 +181,7 @@ mod tests {
     use tilo_ui_base::synthetic_input::{
         cursor_moved, mouse_press, mouse_release, mouse_wheel, named_key,
     };
+    use winit::keyboard::NamedKey;
 
     #[test]
     fn closing_contents_preserves_both_ways_out_of_the_document() {
@@ -214,34 +209,43 @@ mod tests {
         shell.rect = Rect::new(0.0, 0.0, 360.0, 600.0);
         let page = Rect::new(0.0, 56.0, 360.0, 536.0);
         shell.reading_page(page, false, tilo_clock::time::now());
-        shell.reading_input(&cursor_moved(140.0, 30.0), 1.0);
+        shell.reading_input(&cursor_moved(140.0, 30.0), 1.0, ModifiersState::empty());
         assert!(shell.next_wake_deadline().is_none());
-        shell.reading_input(&cursor_moved(180.0, 190.0), 1.0);
+        shell.reading_input(&cursor_moved(180.0, 190.0), 1.0, ModifiersState::empty());
         let due = shell
             .next_wake_deadline()
             .expect("leaving the controls starts the wait");
-        shell.reading_input(&mouse_wheel(0.0, -1.0), 1.0);
+        shell.reading_input(&mouse_wheel(0.0, -1.0), 1.0, ModifiersState::empty());
         assert_eq!(shell.next_wake_deadline(), Some(due));
         assert!(shell.serve_deadline(due));
-        shell.reading_input(&named_key(NamedKey::PageDown), 1.0);
+        for key in [
+            NamedKey::PageDown,
+            NamedKey::Home,
+            NamedKey::End,
+            NamedKey::Enter,
+        ] {
+            shell.reading_input(&named_key(key), 1.0, ModifiersState::empty());
+            assert!(shell.reading.hidden.is_open());
+        }
+        shell.reading_input(&named_key(NamedKey::Space), 1.0, ModifiersState::SHIFT);
         assert!(shell.reading.hidden.is_open());
         shell.last_cursor = Point::new(180.0, 190.0);
         // The reader takes the press even when controls are hidden. It can
         // still turn into a selection until the person lifts their finger.
-        assert!(!shell.reading_input(&mouse_press(), 1.0));
-        assert!(!shell.reading_input(&mouse_release(), 1.0));
+        assert!(!shell.reading_input(&mouse_press(), 1.0, ModifiersState::empty()));
+        assert!(!shell.reading_input(&mouse_release(), 1.0, ModifiersState::empty()));
         assert!(shell.reading.hidden.is_open());
         shell.reading_page(page, true, due);
         assert!(!shell.reading.hidden.is_open());
         shell.reading_page(page, true, due);
-        shell.reading_input(&cursor_moved(-1.0, -1.0), 1.0);
+        shell.reading_input(&cursor_moved(-1.0, -1.0), 1.0, ModifiersState::empty());
         assert!(shell.reading.hidden.is_open());
         assert!(shell.next_wake_deadline().is_none());
         shell.reading_page(page, true, due);
-        shell.reading_input(&cursor_moved(-1.0, -1.0), 1.0);
+        shell.reading_input(&cursor_moved(-1.0, -1.0), 1.0, ModifiersState::empty());
         let next = shell.next_wake_deadline().unwrap();
         assert!(shell.serve_deadline(next));
-        shell.reading_input(&named_key(NamedKey::Tab), 1.0);
+        shell.reading_input(&named_key(NamedKey::Tab), 1.0, ModifiersState::empty());
         assert!(!shell.reading.hidden.is_open());
     }
 }
