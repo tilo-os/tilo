@@ -5646,6 +5646,84 @@ mod store {
         assert_eq!(touch.kind.as_deref(), Some(ISSUE));
     }
 
+    /// A member's device keeps a tree chunk's nodes as the protocol writes them, and every
+    /// device that takes a change of the chunk reads each value as its type: a node's name kept
+    /// as text, which the protocol writes as bytes and which whoever lists the tree reads as a
+    /// content address, is refused like any other change the types do not allow.
+    #[test]
+    fn a_tree_chunk_naming_a_file_as_text_is_refused() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{ObjType, ReadDoc as _, ScalarValue};
+        use tilo_resource_store::{Schema, Type};
+        const TREE: &str = "files.tree";
+        let tree = || {
+            let mut store = Store::new(WORKSPACE);
+            store
+                .declare(Schema {
+                    types: vec![Type {
+                        name: TREE.to_owned(),
+                        fields: Vec::new(),
+                        nested: Vec::new(),
+                        live: None,
+                        founding: Vec::new(),
+                        origin: None,
+                        version: 1,
+                    }],
+                    ..Schema::default()
+                })
+                .unwrap();
+            store
+        };
+        let mut here = tree();
+        let mut there = tree();
+        let anyone = |_: &Proposal<'_>| true;
+        let made = here
+            .put(
+                TREE,
+                "chunk.1",
+                Resource {
+                    readers: MEMBERS.to_owned(),
+                    parent: Some("files".to_owned()),
+                    order: None,
+                    fields: BTreeMap::new(),
+                    read: None,
+                },
+                &Stamp::default(),
+            )
+            .unwrap();
+        assert!(deliver(&made, &mut there, &anyone).is_empty());
+        // The chunk as the protocol writes it: the node's name kept as bytes.
+        let ((), held) = here
+            .edit_content(TREE, "chunk.1", &stamp("write", "i1"), |tx, root| {
+                let nodes = tx.put_object(root, "nodes", ObjType::Map)?;
+                let node = tx.put_object(&nodes, "node-1", ObjType::Map)?;
+                tx.put(&node, "name", ScalarValue::Bytes(b"file.txt".to_vec()))?;
+                tx.put(&node, "parent", "ROOT")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            deliver(&[held.unwrap()], &mut there, &anyone).is_empty(),
+            "a name kept as bytes is what the protocol writes"
+        );
+        // A member's device writes the same node with its name kept as text.
+        let ((), named_as_text) = here
+            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
+                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
+                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                tx.put(&node, "name", "file.txt")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            matches!(
+                deliver(&[named_as_text.unwrap()], &mut there, &anyone).as_slice(),
+                [Refusal::Undeclared(why)] if why.contains("name")
+            ),
+            "a name kept as text is refused"
+        );
+    }
+
     #[test]
     fn a_full_document_starts_the_next_and_a_query_reads_across_them() {
         let mut store = issues();
