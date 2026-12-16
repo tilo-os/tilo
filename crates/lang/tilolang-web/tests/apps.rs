@@ -716,6 +716,12 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
 
 #[test]
 fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
+    for (width, height) in [(1280, 800), (390, 844)] {
+        minimize_and_restore(width, height);
+    }
+}
+
+fn minimize_and_restore(width: u32, height: u32) {
     fn body(answer: &Json) -> &str {
         answer["body"].as_str().expect("shell page")
     }
@@ -723,7 +729,7 @@ fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
     let initial = open(
         &files,
         "apps/tl/shell",
-        r#"{"scenario":"the macos preset","width":1280,"height":800}"#,
+        &format!(r#"{{"scenario":"the macos preset","width":{width},"height":{height}}}"#),
     );
     let shell = handle(&initial);
     let minimize = body(&initial)

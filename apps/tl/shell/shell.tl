@@ -508,26 +508,24 @@ view frameless(a: Layout) {
 /// chrome, as a phone does.
 view desktop(a: Layout) {
     let lists = shell_lists(true, space.width_class == .expanded or space.width_class == .wide)
-    if not space.compact {
-        style_shell(a, true) {
-            layers(fill) {
+    style_shell(a, true) {
+        layers(fill) {
+            if space.compact {
+                front_window(a, lists, fill)
+            } else {
                 traditional_desktop(a, lists, fill)
-                if not dock_shows(shell) and not minimized_here(a).is_empty() {
-                    row(at: .bottom, distribute: .center, padding: .related) {
-                        ui.MenuButton("Restore window", icon: .app_window) {
-                            for p in minimized_here(a) {
-                                ui.MenuItem(place_title(p)) {
-                                    on choose: restore_window(shell, p.key)
-                                }
+            }
+            if not dock_shows(shell) and not minimized_here(a).is_empty() {
+                row(at: .bottom, distribute: .center, padding: .related) {
+                    ui.MenuButton("Restore window", icon: .app_window) {
+                        for p in minimized_here(a) {
+                            ui.MenuItem(place_title(p)) {
+                                on choose: restore_window(shell, p.key)
                             }
                         }
                     }
                 }
             }
-        }
-    } else {
-        style_shell(a, true) {
-            front_window(a, lists, fill)
         }
     }
 }

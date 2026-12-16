@@ -38,6 +38,7 @@ use tilo_ui::{
 };
 use tilo_ui::{widget::primitives::SurfaceLevel, widget::primitives::paint_surface};
 use tilo_ui_base::icons::Icon;
+use tilo_ui_base::interaction::InteractionEnvironment;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::Length;
@@ -221,6 +222,7 @@ pub struct WindowFrame {
     glyph: Option<Icon>,
     /// The glyph the bar last built.
     shown_glyph: Option<Icon>,
+    interaction: InteractionEnvironment,
     /// The header row's measures in the theme of the last layout.
     metrics: Option<HeaderRowMetrics>,
     rect: Rect,
@@ -364,12 +366,30 @@ fn name_fit(tabbed: bool) -> Fit {
     if tabbed { Fit::hug() } else { Fit::fill(1.0) }
 }
 
-/// The standard allowance an app's own header reserves for the window controls.
-/// In a frame that draws its own bar the controls participate in the row directly.
-fn controls_room(m: &HeaderRowMetrics) -> f64 {
-    use crate::widget::window_controls::{LEAD_GAP, PILL_PAD};
-    const MOST: f64 = 3.0;
-    MOST * m.chip + (MOST - 1.0) * m.gap + 2.0 * PILL_PAD + m.inset + LEAD_GAP
+/// Count controls only inside the shell's mounted slot. Stop at each button so
+/// the commands inside a menu never take space in the app's toolbar.
+fn control_slots(widget: &dyn Widget) -> usize {
+    if widget.is_focusable() {
+        1
+    } else {
+        widget
+            .children()
+            .iter()
+            .map(|child| control_slots(*child))
+            .sum()
+    }
+}
+
+fn controls_room(m: &HeaderRowMetrics, slots: usize) -> f64 {
+    use crate::widget::window_controls::{CONTROL_GAP, PILL_PAD};
+    if slots == 0 {
+        // Even without buttons, the app hosts the bar and its trailing inset.
+        return m.inset;
+    }
+    let count = tilo_ui_base::num::f64_of_usize(slots);
+    // The host already leaves its trailing inset and a gutter before the
+    // controls. Only reserve the buttons and the leading lip of the pill.
+    count * m.chip + (count - 1.0) * CONTROL_GAP + PILL_PAD
 }
 
 /// Whether `widget` holds the window's tabs: a view names the tabs part on every window, so
@@ -503,6 +523,7 @@ impl Described for WindowFrame {
             title: None,
             glyph: glyph.as_deref().and_then(Icon::from_name),
             shown_glyph: None,
+            interaction: InteractionEnvironment::default(),
             metrics: None,
             rect: Rect::ZERO,
             bar: Rect::ZERO,
@@ -759,8 +780,12 @@ impl WindowFrame {
             self.merged = !self.tabbed;
             return;
         }
+        let slots = self
+            .controls_row()
+            .and_then(|row| row.child_mut(ACTIONS))
+            .map_or(0, |actions| control_slots(actions.as_ref()));
         let bar = WindowBar {
-            controls_width: controls_room(m),
+            controls_width: controls_room(m, slots),
             lists_actions: self.lists_actions,
         };
         self.merged = self.body_mut().is_some_and(|body| {
@@ -1155,6 +1180,11 @@ impl Decorator for WindowFrame {
         &mut self.layers
     }
 
+    fn set_interaction_environment(&mut self, environment: InteractionEnvironment) {
+        self.interaction = environment;
+        self.layers.set_interaction_environment(environment);
+    }
+
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
         // A window on its way out takes nothing: its place is gone from the layout, so a press on
         // its bar or in its content would reach an action that cannot run.
@@ -1336,7 +1366,7 @@ impl Decorator for WindowFrame {
         node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         self.motion = theme.motion();
-        let m = HeaderRowMetrics::resolve(theme);
+        let m = HeaderRowMetrics::resolve_for(theme, self.interaction);
         self.offer_bar(&m);
         self.build_bar(self.shape(), &m);
         #[allow(
@@ -1978,7 +2008,6 @@ mod tests {
     /// a page's tabs. A long name and a tab must both end before the glass.
     #[test]
     fn page_titles_and_tabs_leave_the_mounted_share_controls_clear() {
-        use tilo_ui_base::interaction::InteractionEnvironment;
         use tilo_ui_controls::widget::Button;
         for (input, width) in [
             (InteractionEnvironment::TOUCH, 320.0),

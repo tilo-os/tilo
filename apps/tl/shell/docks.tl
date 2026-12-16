@@ -140,8 +140,12 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     let access = s.dock_edge == .left or s.dock_edge == .right
     let across = s.dock_fit == .full
     let running = if s.dock_running { unfiled_running(s) } else { [] }
-    let loose = running.len()
-        + if shown_style() == "so.tilo.shell:desktop" { s.minimized.len() } else { 0 }
+    // On compact screens the trailing end can be outside the scroll viewport.
+    // Put restore targets within reach even when every window is minimized.
+    let held = if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
+        minimized_here(layout)
+    } else { [] }
+    let loose = running.len() + held.len()
     let count = s.dock_items.count(i -> i.pinned or s.dock_running) + loose
     let fitted = fitted_scale(s, span, count, loose)
     let preferred = if preview > 0.0 { preview } else { fitted }
@@ -157,6 +161,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
         ui.Scroll(strip: true) {
             stack(gap: .sibling, align: if s.dock_edge == .left { .start } else { .end }) {
+                if compact_width > 0.0 and not held.is_empty() {
+                    minimized_windows(held, shown)
+                }
                 ui.DragRun(
                     gap: if s.dock_look == .tiles { .tight } else { .sibling },
                     axis: .vertical,
@@ -184,8 +191,8 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     vertical: true,
                     to_end: s.dock_edge == .right,
                 )
-                if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
-                    minimized_windows(layout, shown)
+                if compact_width == 0.0 and not held.is_empty() {
+                    minimized_windows(held, shown)
                 }
                 if not fitting {
                     dock_grip(s, preview, fitted: fitted)
@@ -227,6 +234,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 height: extent,
             ) {
                 row(gap: .sibling, align: .center, height: extent) {
+                    if compact_width > 0.0 and not held.is_empty() {
+                        minimized_windows(held, shown)
+                    }
                     ui.DragRun(
                         axis: .horizontal,
                         align: .center,
@@ -255,8 +265,8 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         vertical: false,
                         to_end: s.dock_edge != .top,
                     )
-                    if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
-                        minimized_windows(layout, shown)
+                    if compact_width == 0.0 and not held.is_empty() {
+                        minimized_windows(held, shown)
                     }
                     if s.editing != "" {
                         dock_grip(s, preview)
@@ -287,6 +297,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
         ui.Scroll(strip: true, across: true) {
             row(gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
+                if compact_width > 0.0 and not held.is_empty() {
+                    minimized_windows(held, shown)
+                }
                 ui.DragRun(
                     gap: if s.dock_look == .tiles { .tight } else { .sibling },
                     axis: .horizontal,
@@ -314,8 +327,8 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     vertical: false,
                     to_end: s.dock_edge != .top,
                 )
-                if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
-                    minimized_windows(layout, shown)
+                if compact_width == 0.0 and not held.is_empty() {
+                    minimized_windows(held, shown)
                 }
                 if not fitting {
                     dock_grip(s, preview, fitted: fitted)

@@ -44,8 +44,8 @@ action restore_window(s: Shell, key: Text) (label: "Restore window") {
     session.activate(place: the_place(key))
 }
 
-view minimized_windows(a: Layout, scale: Float) {
-    for p in minimized_here(a) {
+view minimized_windows(places: List<LayoutPlace>, scale: Float) {
+    for p in places {
         // Restore targets grow with the dock. A fixed small button beside a
         // magnifying app can move out from under the pointer on approach.
         let side = shell.dock_edge == .left or shell.dock_edge == .right
@@ -62,6 +62,7 @@ view minimized_windows(a: Layout, scale: Float) {
                     icon: w.icon,
                     icon_only: true,
                     role: .secondary,
+                    description: place_title(p),
                     size: if shell.dock_size == .large { .large } else { .regular },
                 ) {
                     on press: restore_window(shell, p.key)
@@ -72,6 +73,7 @@ view minimized_windows(a: Layout, scale: Float) {
                     icon: .app_window,
                     icon_only: true,
                     role: .secondary,
+                    description: place_title(p),
                     size: if shell.dock_size == .large { .large } else { .regular },
                 ) {
                     on press: restore_window(shell, p.key)
@@ -145,9 +147,35 @@ view traditional_desktop(a: Layout, lists: Bool) {
 /// desktop (`desktop`), where windows left where they were would show their corners cut
 /// off and the window the person is in could stand behind another.
 view front_window(a: Layout, lists: Bool) {
-    if let s = focused_strip(a) {
-        if let p = active_place(a, s) {
-            frame_classic(a, p, true, lists, false, fill)
+    state finished: List<Text> = []
+    layers(fill) {
+        if let s = focused_strip(a) {
+            if let p = active_place(a, s) {
+                frame_classic(a, p, true, lists, false, fill)
+            }
+        }
+        // Let the outgoing window fly over the one it reveals, including when
+        // there is no next window. Already minimized places stay in the dock.
+        for p in minimized_here(a) {
+            if let m = shell.minimized.find(
+                    held -> held.place == p.key and held.resource == p.resource,
+                ) {
+                if not finished.contains(m.id()) {
+                    minimizing_frame(p, m, finished)
+                }
+            }
+        }
+    }
+}
+
+view minimizing_frame(p: LayoutPlace, m: MinimizedWindow, finished: State<List<Text>>) {
+    ui.WindowFrame(leaving: true, destination: m.id(), control: dock_destination(shell), fill) {
+        on departed: set(
+            finished,
+            finished.filter(id -> shell.minimized.any(held -> held.id() == id)) + [m.id()],
+        )
+        body: {
+            place_content(p)
         }
     }
 }
@@ -192,20 +220,7 @@ view desktop_frame(
         // A window whose place just left stays at its spot and plays its departure; a window that
         // stands is its frame as this desktop draws it.
         if let m = tucked {
-            ui.WindowFrame(
-                leaving: true,
-                destination: m.id(),
-                control: dock_destination(shell),
-                fill,
-            ) {
-                on departed: set(
-                    finished,
-                    finished.filter(id -> shell.minimized.any(held -> held.id() == id)) + [m.id()],
-                )
-                body: {
-                    place_content(p)
-                }
-            }
+            minimizing_frame(p, m, finished)
         } else if s.leaving {
             leaving_place(s, p)
         } else {
@@ -277,7 +292,8 @@ fn place_own_title(p: LayoutPlace) -> Text {
 /// front's resource (`lists`), the frame's menu keeps the shell's controls alone, so every action
 /// stands once.
 view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
-    let strip = a.strips.find(s -> s.key == p.strip)
+    // A compact window already occupies the whole desktop. Preserve its saved size.
+    let strip = a.strips.find(s -> floating and s.key == p.strip)
     row(gap: .tight, align: .center) {
         if shell.window_buttons == .macos {
             ui.Button("Close", icon: .x, icon_only: true, role: .window_light) {
@@ -285,12 +301,10 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
                     edit_desktop(shell, "windows")
                 } else { session.close(place: the_place(p.key)) }
             }
-            if floating {
-                ui.Button("Minimize", icon: .minus, icon_only: true, role: .window_light) {
-                    on press: if shell.editing != "" {
-                        edit_desktop(shell, "windows")
-                    } else { minimize_window(shell, p.key) }
-                }
+            ui.Button("Minimize", icon: .minus, icon_only: true, role: .window_light) {
+                on press: if shell.editing != "" {
+                    edit_desktop(shell, "windows")
+                } else { minimize_window(shell, p.key) }
             }
             if let s = strip {
                 if s.maximized {
@@ -313,14 +327,14 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
             }
         }
         if shell.editing != "" {
-            ui.Button("This window", icon: .more_horizontal, icon_only: true, role: .bar) {
+            ui.Button("This window", icon: .app_window, icon_only: true, role: .bar) {
                 on press: edit_desktop(shell, "windows")
             }
         } else {
             share_control(.some(p), true)
             ui.MenuButton(
                 "This window",
-                icon: .more_horizontal,
+                icon: .app_window,
                 icon_only: true,
                 role: .bar,
                 target: menu_resource(p, lists),
@@ -328,10 +342,8 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
                 if front_place(a) == p.key and not lists {
                     edit_commands(p)
                 }
-                if floating {
-                    ui.MenuItem("Minimize", icon: .minus) {
-                        on choose: minimize_window(shell, p.key)
-                    }
+                ui.MenuItem("Minimize", icon: .minus) {
+                    on choose: minimize_window(shell, p.key)
                 }
                 if let s = strip {
                     if s.maximized {
@@ -361,12 +373,10 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool, floating: Bool) {
             }
         }
         if shell.window_buttons != .macos and shell.window_buttons != .frameless {
-            if floating {
-                ui.Button("Minimize", icon: .minus, icon_only: true, role: .bar) {
-                    on press: if shell.editing != "" {
-                        edit_desktop(shell, "windows")
-                    } else { minimize_window(shell, p.key) }
-                }
+            ui.Button("Minimize", icon: .minus, icon_only: true, role: .bar) {
+                on press: if shell.editing != "" {
+                    edit_desktop(shell, "windows")
+                } else { minimize_window(shell, p.key) }
             }
             if let s = strip {
                 if s.maximized {

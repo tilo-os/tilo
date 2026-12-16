@@ -417,6 +417,56 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
 }
 
 #[test]
+fn a_compact_desktop_can_minimize_its_last_window_and_restore_either_place() {
+    let mut shell = StagedWindow::staged(
+        "the windows preset",
+        (320, 568),
+        tilo_ui_base::Theme::dark().with_reduce_motion(false),
+    );
+    settle(&mut shell);
+    let visible = |shell: &StagedWindow, name: &str| {
+        shell
+            .accessible()
+            .into_iter()
+            .any(|node| node.name.as_deref() == Some(name) && node.bounds.is_some())
+    };
+    assert!(visible(&shell, "Minimize"));
+    assert!(!visible(&shell, "Maximize"));
+    shell.press("Minimize");
+    shell.exchange();
+    assert!(visible(&shell, "Minimize"), "Tasks came forward");
+    shell.press("Minimize");
+    shell.exchange();
+    assert!(!visible(&shell, "Minimize"));
+    let restores: Vec<_> = shell
+        .accessible()
+        .into_iter()
+        .filter_map(|node| {
+            let name = node.name?;
+            let r = node.bounds?;
+            (name.starts_with("Restore ")
+                && r.x0 >= 0.
+                && r.x1 <= 320.
+                && r.y0 > 480.
+                && r.y1 <= 568.)
+                .then_some(name)
+        })
+        .collect();
+    assert_eq!(
+        restores.len(),
+        2,
+        "both restore buttons fit the visible dock"
+    );
+    let note = restores.iter().find(|name| name.contains("Notes")).unwrap();
+    shell.press(note);
+    assert!(visible(&shell, "Minimize"));
+    assert!(!visible(&shell, note));
+    assert!(visible(&shell, "Restore Tasks"));
+    shell.press("Restore Tasks");
+    assert!(!visible(&shell, "Restore Tasks"));
+}
+
+#[test]
 fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
     let mut theme = tilo_ui_base::Theme::light();
     theme.reduce_motion = false;
