@@ -440,20 +440,16 @@ impl Widget for Swapped {
             .map(|previous| previous.build_layout(taffy, theme, node_map));
         let mut children = Vec::with_capacity(2);
         if let Some(previous) = previous {
-            let content = taffy
-                .style(previous)
-                .expect("the departing view just built its node")
-                .clone();
-            let _ = taffy.set_style(previous, overlay(content));
+            if let Ok(content) = taffy.style(previous).cloned() {
+                let _ = taffy.set_style(previous, overlay(content));
+            }
             children.push(previous);
         }
         // Only assign placement in the swap. Replacing the child's style
         // also turns columns and grids into empty, unpadded flex rows.
-        if self.fill > 0.0 {
-            let content = taffy
-                .style(current)
-                .expect("the incoming view just built its node")
-                .clone();
+        if self.fill > 0.0
+            && let Ok(content) = taffy.style(current).cloned()
+        {
             let _ = taffy.set_style(current, cell(content));
         }
         children.push(current);
