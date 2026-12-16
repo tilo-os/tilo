@@ -379,3 +379,39 @@ fn the_people_list_names_each_person_and_what_they_are_doing() {
         node.description()
     );
 }
+
+/// The first launch on an empty desktop, as the installed desktop's AT-SPI
+/// client drives it. The welcome card must lead to an editable search field.
+#[test]
+fn open_an_app_leads_to_an_editable_search_field() {
+    use tilo_ui_base::a11y::Action;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session(&[(0, 0)]);
+    let target = |session: &Session, name: &str, action| {
+        windows(session).into_iter().find_map(|(place, _, tree)| {
+            tree.nodes
+                .iter()
+                .find(|(_, node)| {
+                    node.label() == Some(name) && !node.is_hidden() && node.supports_action(action)
+                })
+                .map(|(id, _)| (place, *id))
+        })
+    };
+    let (place, opener) = crate::common::steps_within(&mut session, Duration::from_secs(10), |s| {
+        target(s, "Open an app", ui::accesskit::Action::Click)
+    })
+    .expect("an accessible launcher button");
+    assert!(session.a11y_perform(place, opener, &Action::Activate));
+    let (place, field) = crate::common::steps_within(&mut session, Duration::from_secs(10), |s| {
+        target(
+            s,
+            crate::common::LAUNCHER_SEARCH,
+            ui::accesskit::Action::SetValue,
+        )
+    })
+    .unwrap_or_else(|| panic!("no editable search: {:?}", session.accessible_labels()));
+    assert!(session.a11y_perform(place, field, &Action::SetValue("Files".into())));
+    until(&mut session, "the launcher shows the typed query", |s| {
+        crate::common::helpers::editable_field(s, "Files").is_some()
+    });
+}
