@@ -68,7 +68,7 @@ workspace-hack = { version = "0.1" }
 # Opus's ARM CPU probe calls MSVC's `__emit`, which clang-cl has no AArch64
 # form for; the cross build detects no features at runtime and runs the NEON
 # the target itself declares.
-opusic-sys = { version = "0.7.5", features = ["no-runtime-feature-detection"] }
+opusic-sys = { version = "0.7.9", features = ["no-runtime-feature-detection"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # A page reaches a server that takes no WebTransport (one behind a NAT) through its packet

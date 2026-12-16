@@ -171,6 +171,12 @@ print(paths[0])' "${TMPDIR:-/tmp}/$crate-tests.json")"
     # x86_64 daemon can be run under Wine to prove it refuses legibly. The
     # daemon's Windows port is partial: it compiles, and its CLI answers the
     # refusal until its services have Windows bodies.
+    if [ "$arch" = aarch64 ]; then
+      # With CPU probing off, Opus builds the NEON kernels but its CMake
+      # files omit the guard for their declarations in celt/arm/pitch_arm.h.
+      # Keep the ARM64 intrinsics without enabling the MSVC-only CPU probe.
+      export CL="${CL:+$CL }/DOPUS_ARM_MAY_HAVE_NEON_INTR"
+    fi
     cargo xwin build --locked -p tilo-daemon -p tilolang-process \
       --features tilolang-process/app-launch --target "$target"
     install -m 0644 "${CARGO_TARGET_DIR:-target}/$target/debug/tilo-runtime.exe" "$out/tilo-runtime.exe"
