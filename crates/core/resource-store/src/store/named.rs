@@ -33,7 +33,11 @@ impl Store {
             .and_then(|patches| named_after(doc, before.clone(), patches))
             .unwrap_or_else(|| {
                 let mut named = BTreeSet::new();
-                object(doc, &ROOT, &mut named);
+                // A read of everything the document names, marked so an observation of a write
+                // tells it from a write that read only what it changed.
+                tilo_actions::profiling::measure("store.named_whole_read", || {
+                    object(doc, &ROOT, &mut named)
+                });
                 named
             });
         if named == before {
@@ -170,4 +174,185 @@ fn hydrated(value: &hydrate::Value, named: &mut BTreeSet<String>) {
 /// What `text` names, anywhere in it.
 fn words(text: &str, named: &mut BTreeSet<String>) {
     named.extend(tilo_actions::contents_named_in(text));
+}
+
+#[cfg(test)]
+mod tests {
+    use automerge::transaction::Transactable as _;
+    use automerge::{ObjType, ROOT, ReadDoc as _, ScalarValue};
+    use tilo_actions::profiling::observe;
+
+    use crate::{Schema, Stamp, Store, Type};
+
+    /// The kind a workspace's tree is kept as, each of its chunks the content of one record.
+    const TREE: &str = "files.tree";
+    /// The nodes one chunk of the tree holds when it is full.
+    const CHUNK_NODES: usize = 1024;
+    /// The scope a read of everything a document names runs as.
+    const WHOLE_READ: &str = "store.named_whole_read";
+
+    fn hash(n: usize) -> String {
+        format!("{n:064x}")
+    }
+
+    /// What the store's index says names the content `hash(7)`: the resources that name it.
+    fn named_by(store: &Store) -> Vec<(String, String)> {
+        store.naming_content(&hash(7), &|_| true)
+    }
+
+    /// A store holding one full chunk of a tree, each node as the mount writes it, its name
+    /// as bytes; the node `odd` is named `odd_name` instead.
+    fn chunk(odd_name: ScalarValue) -> Store {
+        let mut store = Store::new("5d2e7c1a-9b3f-4e8d-a6c4-1f0b2e3d4c5a");
+        store
+            .declare(Schema {
+                types: vec![Type {
+                    name: TREE.to_owned(),
+                    fields: Vec::new(),
+                    nested: Vec::new(),
+                    live: None,
+                    founding: Vec::new(),
+                    origin: None,
+                    version: 1,
+                }],
+                ..Schema::default()
+            })
+            .unwrap();
+        store
+            .put(
+                TREE,
+                "chunk.1",
+                collab_types::store::Resource {
+                    readers: "*".to_owned(),
+                    parent: None,
+                    order: None,
+                    fields: std::collections::BTreeMap::new(),
+                    read: None,
+                },
+                &Stamp::default(),
+            )
+            .unwrap();
+        store
+            .edit_content(TREE, "chunk.1", &Stamp::default(), |tx, root| {
+                let nodes = tx.put_object(root, "nodes", ObjType::Map)?;
+                for n in 0..CHUNK_NODES {
+                    let node = tx.put_object(&nodes, format!("node-{n}"), ObjType::Map)?;
+                    let name = if n == 1 {
+                        odd_name.clone()
+                    } else {
+                        ScalarValue::Bytes(format!("file {n}.txt").into_bytes())
+                    };
+                    tx.put(&node, "name", name)?;
+                    tx.put(&node, "parent", "root")?;
+                    tx.put(&node, "kind", "file")?;
+                    tx.put(&node, "hash", hash(n))?;
+                    tx.put(&node, "size", 12_u64)?;
+                    tx.put(&node, "mtime", 1_u64)?;
+                    tx.put(&node, "author", "ada")?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+    }
+
+    /// What overwriting the file `node` of the chunk reads whole of what the chunk names, as the
+    /// mount writes a file's new content: its hash, size, time and author.
+    fn whole_reads(store: &mut Store, node: &str) -> usize {
+        let (((), written), samples) = observe(|| {
+            store
+                .edit_content(TREE, "chunk.1", &Stamp::default(), |tx, _| {
+                    let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+                    let (_, node) = tx.get(&nodes, node)?.unwrap();
+                    tx.put(&node, "hash", hash(CHUNK_NODES.saturating_add(1)))?;
+                    tx.put(&node, "size", 13_u64)?;
+                    tx.put(&node, "mtime", 2_u64)?;
+                    tx.put(&node, "author", "bo")?;
+                    Ok(())
+                })
+                .unwrap()
+        });
+        assert!(written.is_some(), "the overwrite is a change");
+        samples
+            .iter()
+            .filter(|sample| sample.phase == WHOLE_READ)
+            .map(|sample| sample.calls)
+            .sum()
+    }
+
+    /// A file's overwrite reads what it wrote, not its chunk, whatever another file of the chunk
+    /// is named. A member's device writes the tree's chunks as content, which the store admits
+    /// by who may write the tree and not by what each value holds, and every reader of the tree
+    /// takes a name kept as text (as older devices kept it) as the file's name: a name kept that
+    /// way that reads as a content address must not make every later write of the chunk read
+    /// everything the chunk names again.
+    #[test]
+    fn a_files_overwrite_reads_one_node_whatever_its_chunk_names() {
+        let address = format!("tilo.content:{}", hash(7));
+        // Control: the same name kept as bytes, as the mount and Files' verbs keep every name.
+        let mut plain = chunk(ScalarValue::Bytes(address.clone().into_bytes()));
+        assert!(
+            named_by(&plain).is_empty(),
+            "a name kept as bytes names no content"
+        );
+        let whole = whole_reads(&mut plain, "node-500");
+        assert_eq!(
+            whole, 0,
+            "an overwrite in a chunk that names nothing read everything the chunk names"
+        );
+        for name in [
+            address.clone(),
+            format!("blake3:{}:12", hash(7)),
+            format!("see tilo.content:{} here", hash(7)),
+        ] {
+            let mut named = chunk(ScalarValue::Str(name.clone().into()));
+            assert_eq!(
+                named_by(&named),
+                vec![(TREE.to_owned(), "chunk.1".to_owned())],
+                "a file named {name:?} makes its chunk name the address"
+            );
+            for node in ["node-500", "node-1"] {
+                let whole = whole_reads(&mut named, node);
+                assert_eq!(
+                    whole, 0,
+                    "overwriting {node} in a chunk with a file named {name:?} read everything \
+                     the chunk of {CHUNK_NODES} nodes names, not the node it wrote"
+                );
+            }
+        }
+    }
+
+    /// A name written back as bytes takes its address with it, and written as text again names
+    /// it: a write that replaces a name puts its names back, read wherever the name was held.
+    #[test]
+    fn a_name_kept_as_bytes_again_un_names_the_hash() {
+        let address = format!("tilo.content:{}", hash(7));
+        let mut store = chunk(ScalarValue::Str(address.clone().into()));
+        assert_eq!(
+            named_by(&store),
+            vec![(TREE.to_owned(), "chunk.1".to_owned())],
+            "the chunk names the address of the name it holds as text"
+        );
+        let rename = |store: &mut Store, name: ScalarValue| {
+            store
+                .edit_content(TREE, "chunk.1", &Stamp::default(), |tx, _| {
+                    let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+                    let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                    tx.put(&node, "name", name)?;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        rename(&mut store, ScalarValue::Bytes(b"file 1.txt".to_vec()));
+        assert!(
+            named_by(&store).is_empty(),
+            "a name kept as bytes again no longer names the hash"
+        );
+        rename(&mut store, ScalarValue::Str(address.into()));
+        assert_eq!(
+            named_by(&store),
+            vec![(TREE.to_owned(), "chunk.1".to_owned())],
+            "the name kept as text again names the hash"
+        );
+    }
 }
