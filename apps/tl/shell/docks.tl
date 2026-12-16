@@ -14,7 +14,7 @@
 /// one on the leading or trailing edge stands up it.
 view dock(s: Shell, compact_width: Float, span: Float) {
     if dock_shows(s) {
-        if s.editing != "" {
+        if s.editing != "" and compact_width == 0.0 {
             if s.dock_edge == .left or s.dock_edge == .right {
                 stack(align: .center) {
                     editor_handle(s, "dock", s.id(), "Dock")
@@ -158,7 +158,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     if access {
         // Leave a compact document and its touch toolbar room alongside
         // the dock. Keep the saved scale for the next wider display.
-        let fitting = compact_width > 0.0 and s.editing == ""
+        let fitting = compact_width > 0.0
         let limit = ((compact_width - 272.0) / 48.0).max(1.0)
         let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
         ui.Scroll(strip: true) {
@@ -202,7 +202,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let tiles = count
         let shown = if preview > 0.0 {
             preview
-        } else if compact_width > 0.0 and s.editing == "" {
+        } else if compact_width > 0.0 {
             s.dock_scale.min(
                 ((compact_width - 144.0) / tiles.max(1).to_float() - 4.0).max(48.0) / 48.0,
             )
@@ -260,7 +260,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     if compact_width == 0.0 and not held.is_empty() {
                         minimized_windows(held, shown)
                     }
-                    if s.editing != "" {
+                    if s.editing != "" and compact_width == 0.0 {
                         dock_grip(s, preview)
                     }
                 }
@@ -288,7 +288,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     } else {
         // A phone still gives every icon its full touch target. Spend spare
         // width on the preferred size before letting a long dock scroll.
-        let fitting = compact_width > 0.0 and s.editing == ""
+        let fitting = compact_width > 0.0
         // Spend the gaps before hiding a touch target below a scroll edge.
         let tight = fitting and compact_width < 36.0 + count.to_float() * 54.0
         let room = compact_width - 36.0
@@ -565,11 +565,11 @@ view dock_tile(
     }
 }
 
-view extra_run(s: Shell, d: ExtraDock) {
+view extra_run(s: Shell, d: ExtraDock, compact: Bool) {
     state preview: Float = 0.0
     let side = d.edge == .left or d.edge == .right
     let front = dock_focus(s)
-    if s.editing != "" {
+    if s.editing != "" and not compact {
         editor_handle(s, d.id(), d.id(), d.edge.label())
     }
     if d.items.is_empty() {
@@ -599,12 +599,12 @@ view extra_run(s: Shell, d: ExtraDock) {
             }
         }
     }
-    if s.editing != "" {
+    if s.editing != "" and not compact {
         dock_grip(s, preview, d)
     }
 }
 
-view extra_dock(s: Shell, d: ExtraDock) {
+view extra_dock(s: Shell, d: ExtraDock, compact: Bool) {
     if d.edge == .left or d.edge == .right {
         row(fill: 0, align: .center, padding: .related) {
             ui.Chrome(
@@ -615,7 +615,7 @@ view extra_dock(s: Shell, d: ExtraDock) {
                 reserve: true,
             ) {
                 stack(align: .center) {
-                    extra_run(s, d)
+                    extra_run(s, d, compact)
                 }
             }
         }
@@ -629,7 +629,7 @@ view extra_dock(s: Shell, d: ExtraDock) {
                 reserve: true,
             ) {
                 row(align: .center) {
-                    extra_run(s, d)
+                    extra_run(s, d, compact)
                 }
             }
         }

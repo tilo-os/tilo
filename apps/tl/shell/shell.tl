@@ -80,7 +80,7 @@ template view shell_around(
                     }
                 }
                 if let d = s.docks.find(d -> d.edge == .top) {
-                    extra_dock(s, d)
+                    extra_dock(s, d, dock_width > 0.0)
                 }
                 if side_takes_room or s.docks.any(d -> d.edge == .left or d.edge == .right) {
                     // The dock takes its own column beside the band, so nothing of the page
@@ -88,7 +88,7 @@ template view shell_around(
                     // magnifies grows over the page without moving it.
                     row(fill, gap: if space.compact { .tight } else { .sibling }) {
                         if let d = s.docks.find(d -> d.edge == .left) {
-                            extra_dock(s, d)
+                            extra_dock(s, d, dock_width > 0.0)
                         } else if side_takes_room and s.dock_edge == .left {
                             side_dock(s, .left, dock_width, dock_span)
                         }
@@ -96,7 +96,7 @@ template view shell_around(
                             content
                         }
                         if let d = s.docks.find(d -> d.edge == .right) {
-                            extra_dock(s, d)
+                            extra_dock(s, d, dock_width > 0.0)
                         } else if side_takes_room and s.dock_edge == .right {
                             side_dock(s, .right, dock_width, dock_span)
                         }
@@ -111,7 +111,7 @@ template view shell_around(
                 }
             }
             if let d = s.docks.find(d -> d.edge == .bottom) {
-                extra_dock(s, d)
+                extra_dock(s, d, dock_width > 0.0)
             }
             if dock_takes_room and s.dock_edge == .bottom {
                 // The dock's own height, under the band: `fill` here would share the shell's
@@ -635,7 +635,7 @@ view top_bar(traditional: Bool, shared: Option<LayoutStrip>) {
     // A display that is not the one in use carries the compact bar, whichever style the person
     // picked: its traditional bar lists the focused window's commands, which are the commands of
     // the window the person is working in, on the display they are working on.
-    if shell.editing != "" {
+    if shell.editing != "" and not space.compact {
         row(fill, align: .center, gap: .related) {
             editor_handle(shell, "bar", viewing.id(), "Top bar")
             if (traditional or bar_is_traditional(shell)) and on_primary() {

@@ -76,7 +76,7 @@ view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
     ui.DragSource(address, title: title) {
         on activate: edit_desktop(s, element)
         row(gap: .tight, align: .center, padding: .related) {
-            ui.Icon(.grip_vertical, secondary: s.editing != element)
+            ui.Icon(.grip_vertical, accent: s.editing == element, secondary: s.editing != element)
             if not space.compact {
                 ui.Text(title, role: .label, secondary: s.editing != element)
             }
@@ -84,11 +84,19 @@ view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
     }
 }
 
-view edge_target(s: Shell, edge: Edge) {
-    ui.DropTarget {
-        on drop(held: host.Resource): dock_drop(s, held, edge)
-        ui.Button(edge.label(), role: .secondary, size: .small) {
-            on press: move_chrome(s, s.editing, edge)
+view edge_target(s: Shell, edge: Edge, span: Float) {
+    // Give the lane a definite height even when its content is empty.
+    // Only the animated drop highlight paints over the workspace.
+    let side = edge == .left or edge == .right
+    stack(min: if side { 84dp } else { span * 1dp }, height: if side { span * 1dp } else { 84dp }) {
+        ui.DropTarget(fill_height: true) {
+            on drop(held: host.Resource): dock_drop(s, held, edge)
+            ui.Drawing(
+                [],
+                meaning: .decoration,
+                width: .some(if side { 84.0 } else { span }),
+                height: .some(if side { span } else { 84.0 }),
+            )
         }
     }
 }
@@ -258,128 +266,205 @@ view edit_dock(s: Shell) {
 // Use the desktop's offer. The inspector itself is always a narrow column.
 view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
     let wide = not compact and room >= 1060.0
-    let viewport = (height_px - if compact { 346.0 } else { 350.0 }).max(100.0).min(480.0)
+    let viewport = (height_px - if compact { 356.0 } else { 350.0 }).max(100.0).min(480.0)
     let selected = s.docks.find(d -> d.id() == s.editing)
     let current = if s.editing == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
+    // Leave the corners unambiguous. The lanes meet the actual edge so
+    // a pointer pushed to the screen boundary can release there.
     if not compact and s.editing != "windows" {
+        let across = (room - 168.0).max(48.0)
+        let along = (height_px - 168.0).max(48.0)
         if current != .top {
-            stack(at: .top, padding: .section) {
-                stack(height: 88dp) {
-                }
-                edge_target(s, .top)
+            stack(at: .top) {
+                edge_target(s, .top, across)
             }
         }
         if current != .bottom {
-            stack(at: .bottom, padding: .section) {
-                edge_target(s, .bottom)
-                stack(height: 88dp) {
-                }
+            stack(at: .bottom) {
+                edge_target(s, .bottom, across)
             }
         }
         if s.editing != "bar" {
             if current != .left {
-                row(at: .leading, padding: .section) {
-                    stack(min: if wide and current == .right { 384dp } else { 100dp }) {
-                    }
-                    edge_target(s, .left)
+                stack(at: .leading) {
+                    edge_target(s, .left, along)
                 }
             }
             if current != .right {
-                row(at: .trailing, padding: .section) {
-                    edge_target(s, .right)
-                    stack(min: if wide { 384dp } else { 100dp }) {
-                    }
+                stack(at: .trailing) {
+                    edge_target(s, .right, along)
                 }
             }
         }
     }
-    if not wide {
+    // At phone widths, favour a clear view of the selected edge. A
+    // centred inspector can cover half of a side dock on these screens.
+    let leading = current == .left or current != .right and s.docks.any(d -> d.edge == .left)
+    let trailing = current == .right or current != .left and s.docks.any(d -> d.edge == .right)
+    let width = if compact { 288.0 } else { 364.0 }
+    if compact and (leading or trailing) {
+        stack(at: if leading { .trailing } else { .leading }, padding: .group) {
+            edit_panel(s, compact, viewport, width.min((room - 114.0).max(216.0)))
+        }
+    } else if not wide {
         stack(at: .center) {
-            edit_panel(s, compact, viewport)
+            edit_panel(s, compact, viewport, width)
         }
     } else if current == .right {
         stack(at: .leading, padding: .related) {
-            edit_panel(s, compact, viewport)
+            edit_panel(s, compact, viewport, width)
         }
     } else {
         stack(at: .trailing, padding: .related) {
-            edit_panel(s, compact, viewport)
+            edit_panel(s, compact, viewport, width)
         }
     }
 }
 
-view edit_panel(s: Shell, compact: Bool, viewport: Float) {
+view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
+    state previewing: Text = ""
     let free = cases(Edge)
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
     let selected = s.docks.find(d -> d.id() == s.editing)
-    stack(max: if compact { 288dp } else { 364dp }, min: if compact { 288dp } else { 364dp }) {
-        ui.FloatingPanel(width: if compact { 288.0 } else { 364.0 }) {
-            header: {
-                row(align: .center) {
-                    ui.Text("Edit desktop", role: .heading, fill)
-                    if not free.is_empty() {
-                        ui.MenuButton("Add dock", icon: .plus, icon_only: true) {
-                            for edge in free {
-                                ui.MenuItem(edge.label()) {
-                                    on choose: add_dock(s, edge)
-                                }
-                            }
-                        }
+    // Keep a way back on screen while inspecting the dock at full size.
+    // Selecting another element opens its controls immediately.
+    if previewing == s.editing {
+        ui.FloatingPanel(width: width.min(240.0)) {
+            body: {
+                row(align: .center, distribute: .center) {
+                    ui.Button("Edit desktop", icon: .sliders_horizontal) {
+                        on press: set(previewing, "")
                     }
-                    ui.Button("Done", role: .primary) {
+                    ui.Button("Done", icon: .check, icon_only: true, role: .primary) {
                         on press: finish_editing(s)
                     }
                 }
             }
-            body: {
-                stack(gap: .related) {
-                    row(gap: .tight, wrap: true) {
-                        ui.Chip("Desktop", selected: s.editing == "windows") {
-                            on press: edit_desktop(s, "windows")
+        }
+    } else {
+        stack(max: 1dp * width, min: 1dp * width) {
+            ui.FloatingPanel(width: width) {
+                header: {
+                    row(gap: .tight, align: .center) {
+                        if compact {
+                            let active = if s.editing == "windows" {
+                                std.say("Desktop")
+                            } else if s.editing == "bar" {
+                                std.say("Top bar")
+                            } else {
+                                if let extra = selected {
+                                    extra.edge.label()
+                                } else { std.say("Dock") }
+                            }
+                            ui.MenuButton(active, role: .plain) {
+                                ui.MenuItem("Desktop", checked: s.editing == "windows") {
+                                    on choose: edit_desktop(s, "windows")
+                                }
+                                ui.MenuItem("Top bar", checked: s.editing == "bar") {
+                                    on choose: edit_desktop(s, "bar")
+                                }
+                                ui.MenuItem("Dock", checked: s.editing == "dock") {
+                                    on choose: edit_desktop(s, "dock")
+                                }
+                                for d in s.docks {
+                                    ui.MenuItem(d.edge.label(), checked: s.editing == d.id()) {
+                                        on choose: edit_desktop(s, d.id())
+                                    }
+                                }
+                                if width < 272.0 {
+                                    for edge in free {
+                                        ui.MenuItem(edge.label(), group: "Add dock", icon: .plus) {
+                                            on choose: add_dock(s, edge)
+                                        }
+                                    }
+                                }
+                            }
+                            spacer()
+                        } else {
+                            ui.Text("Edit desktop", role: .heading, fill)
                         }
-                        ui.Chip("Top bar", selected: s.editing == "bar") {
-                            on press: edit_desktop(s, "bar")
+                        ui.Button("Preview", icon: .eye, icon_only: true, role: .plain) {
+                            on press: set(previewing, s.editing)
                         }
-                        ui.Chip("Dock", selected: s.editing == "dock") {
-                            on press: edit_desktop(s, "dock")
-                        }
-                        for d in s.docks {
-                            ui.Chip(d.edge.label(), selected: s.editing == d.id()) {
-                                on press: edit_desktop(s, d.id())
+                        if width >= 272.0 and not free.is_empty() {
+                            ui.MenuButton("Add dock", icon: .plus, icon_only: true) {
+                                for edge in free {
+                                    ui.MenuItem(edge.label()) {
+                                        on choose: add_dock(s, edge)
+                                    }
+                                }
                             }
                         }
+                        ui.Button(
+                            "Done",
+                            icon: if compact { .check },
+                            icon_only: compact,
+                            role: .primary,
+                        ) {
+                            on press: finish_editing(s)
+                        }
                     }
-                    scroll(height: 1dp * viewport) {
-                        stack(gap: .related) {
-                            if s.editing == "windows" {
-                                edit_windows(s)
-                            } else if s.editing == "bar" {
-                                edit_bar(s)
-                            } else {
-                                ui.ToggleGroup(caption: "Dock edge", fill: true) {
-                                    for edge in cases(Edge) {
-                                        ui.Segment(
-                                            edge.label(),
-                                            chosen: (selected?.edge ?? s.dock_edge) == edge,
-                                        ) {
-                                            on press: move_chrome(s, s.editing, edge)
-                                        }
+                }
+                body: {
+                    stack(gap: .related) {
+                        if not compact {
+                            row(gap: .tight, wrap: true) {
+                                ui.Chip("Desktop", selected: s.editing == "windows") {
+                                    on press: edit_desktop(s, "windows")
+                                }
+                                ui.Chip("Top bar", selected: s.editing == "bar") {
+                                    on press: edit_desktop(s, "bar")
+                                }
+                                ui.Chip("Dock", selected: s.editing == "dock") {
+                                    on press: edit_desktop(s, "dock")
+                                }
+                                for d in s.docks {
+                                    ui.Chip(d.edge.label(), selected: s.editing == d.id()) {
+                                        on press: edit_desktop(s, d.id())
                                     }
                                 }
-                                ui.ToggleGroup(caption: "Dock style", fill: true) {
-                                    for look in cases(DockLook) {
-                                        ui.Segment(
-                                            look.label(),
-                                            chosen: (selected?.look ?? s.dock_look) == look,
-                                        ) {
-                                            on press: dock_look(s, s.editing, look)
+                            }
+                        }
+                        // Bound the transition itself so neither settings
+                        // page can grow the inspector beyond the viewport.
+                        stack(height: 1dp * viewport, gap: .none) {
+                            ui.Swapped(shown: s.editing, motion: .brisk, fill) {
+                                scroll(height: 1dp * viewport) {
+                                    stack(gap: .related) {
+                                        if s.editing == "windows" {
+                                            edit_windows(s)
+                                        } else if s.editing == "bar" {
+                                            edit_bar(s)
+                                        } else {
+                                            ui.ToggleGroup(caption: "Dock edge", fill: true) {
+                                                for edge in cases(Edge) {
+                                                    ui.Segment(
+                                                        edge.label(),
+                                                        chosen: (selected?.edge ?? s.dock_edge)
+                                                            == edge,
+                                                    ) {
+                                                        on press: move_chrome(s, s.editing, edge)
+                                                    }
+                                                }
+                                            }
+                                            ui.ToggleGroup(caption: "Dock style", fill: true) {
+                                                for look in cases(DockLook) {
+                                                    ui.Segment(
+                                                        look.label(),
+                                                        chosen: (selected?.look ?? s.dock_look)
+                                                            == look,
+                                                    ) {
+                                                        on press: dock_look(s, s.editing, look)
+                                                    }
+                                                }
+                                            }
+                                            if let d = selected {
+                                                extra_options(s, d)
+                                            } else {
+                                                edit_dock(s)
+                                            }
                                         }
                                     }
-                                }
-                                if let d = selected {
-                                    extra_options(s, d)
-                                } else {
-                                    edit_dock(s)
                                 }
                             }
                         }

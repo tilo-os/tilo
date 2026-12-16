@@ -708,3 +708,101 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
         samples[samples.len().saturating_mul(95) / 100]
     );
 }
+
+#[test]
+fn compact_desktop_edits_the_live_dock_and_keeps_its_edge_after_preview() {
+    let mut shell = StagedWindow::staged(
+        "editing the desktop",
+        (390, 844),
+        tilo_ui_base::Theme::dark().with_reduce_motion(true),
+    );
+    shell
+        .harness
+        .set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    shell.harness.relayout();
+    settle(&mut shell);
+    let button = |shell: &StagedWindow, name: &str| {
+        shell
+            .accessible()
+            .into_iter()
+            .find_map(|node| {
+                let bounds = node.bounds?;
+                (node.name.as_deref() == Some(name)
+                    && bounds.x1 - bounds.x0 >= 40.0
+                    && bounds.y1 - bounds.y0 >= 40.0)
+                    .then_some(bounds)
+            })
+            .unwrap_or_else(|| panic!("missing {name}: {:?}", shell.said()))
+    };
+    let tap = |shell: &mut StagedWindow, name: &str| {
+        let bounds = button(shell, name);
+        shell.harness.tap_at(
+            f64::midpoint(bounds.x0, bounds.x1),
+            f64::midpoint(bounds.y0, bounds.y1),
+        );
+        shell.exchange();
+    };
+    let bottom = button(&shell, "Files");
+    assert!(bottom.y0 > 740.0 && bottom.y1 <= 844.0, "{bottom:?}");
+    tap(&mut shell, "Left");
+    shell.exchange();
+    settle(&mut shell);
+    let left = button(&shell, "Files");
+    assert!(left.x0 >= 0.0 && left.x1 < 94.0, "{left:?}");
+    tap(&mut shell, "Preview");
+    settle(&mut shell);
+    let preview = button(&shell, "Files");
+    assert_eq!(preview, left);
+    tap(&mut shell, "Edit desktop");
+    settle(&mut shell);
+    tap(&mut shell, "Done");
+    settle(&mut shell);
+    let result = button(&shell, "Files");
+    assert_eq!(
+        result, left,
+        "the dock keeps the size and edge shown while editing"
+    );
+}
+
+#[test]
+fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
+    fn bottom_grip(widget: &dyn tilo_ui_base::Widget) -> Option<Point> {
+        let rect = widget.get_rect();
+        if widget.name() == "DragSource" && rect.y0 > 700.0 {
+            return Some(rect.center());
+        }
+        let mut found = None;
+        widget.for_each_child(&mut |child| {
+            if found.is_none() {
+                found = bottom_grip(child);
+            }
+        });
+        found
+    }
+    let mut shell = StagedWindow::staged(
+        "editing the desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::light(),
+    );
+    settle(&mut shell);
+    let grip = bottom_grip(shell.harness.root_widget()).expect("dock drag handle");
+    shell.harness.drag_at((grip.x, grip.y), (1279.0, 400.0));
+    shell.exchange();
+    settle(&mut shell);
+    shell.exchange();
+    let files = shell
+        .accessible()
+        .into_iter()
+        .filter_map(|node| {
+            (node.name.as_deref() == Some("Files"))
+                .then_some(node.bounds)
+                .flatten()
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        files
+            .iter()
+            .any(|rect| rect.x0 > 1180.0 && rect.x1 <= 1280.0),
+        "dragged from {grip:?}: {files:?}"
+    );
+}

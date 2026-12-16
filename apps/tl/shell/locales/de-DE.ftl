@@ -3198,6 +3198,7 @@ d-p5kvyqun = Dock bearbeiten
 d-je7wp2nt = Schreibtischeditor
 
 d-d4hvfyj7 = Desktop bearbeiten
+    .w-preview = Vorschau
     .w-dock-style = Dock-Stil
     .w-desktop = Desktop
     .w-edit-desktop = Schreibtisch bearbeiten

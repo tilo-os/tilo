@@ -84,15 +84,11 @@ view shell_view(a: Layout) screen "Desktop shell" {
         if shell.editing != "" {
             // Preview the real places, without the desktop's resize or drop handlers.
             // Only the editor's handles and edge targets may rearrange the chrome.
-            if space.compact {
-                ui.Backdrop()
-            } else {
-                shell_around(a, shown_style() == "so.tilo.shell:desktop", .none) {
-                    if shown_style() == "so.tilo.shell:desktop" {
-                        editor_windows(a, fill)
-                    } else {
-                        stack(fill) {
-                        }
+            shell_around(a, shown_style() == "so.tilo.shell:desktop", .none) {
+                if not space.compact and shown_style() == "so.tilo.shell:desktop" {
+                    editor_windows(a, fill)
+                } else {
+                    stack(fill) {
                     }
                 }
             }
