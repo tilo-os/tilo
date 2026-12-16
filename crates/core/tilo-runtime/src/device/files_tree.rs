@@ -149,6 +149,7 @@ async fn follow_access(
     });
     loop {
         let seen = watch.arm();
+        let mut writes = copies.document_writes();
         let listed = copies.files_access(&person, Some(device)).await;
         if let Some(at) = listed.refresh_at {
             tilo_identity::policy_change::wake_at(at.saturating_mul(1_000_000));
@@ -168,8 +169,42 @@ async fn follow_access(
         if told.is_closed() {
             return;
         }
-        if tilo_identity::policy_change::epoch() == seen {
+        if tilo_identity::policy_change::epoch() != seen {
+            continue;
+        }
+        if listed.follows_trees {
+            tokio::select! {
+                () = changed.notified() => {}
+                () = tree_written(&mut writes) => {}
+            }
+        } else {
             changed.notified().await;
+        }
+    }
+}
+
+/// Until a workspace's files tree takes a write, from this device or any other: a rename or a
+/// move changes the path a rule on an item is listed at.
+async fn tree_written(
+    writes: &mut tokio::sync::broadcast::Receiver<
+        tilo_workspace_service::workspaces::ResourceWrite,
+    >,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match writes.recv().await {
+            Ok(write) => {
+                // A write the store took in is told by the document it keeps the record in.
+                let record = collab_types::store_content_resource(&write.record)
+                    .map_or(write.record.as_str(), |(_, id)| id);
+                if write.app == fs_protocol::tree::FILES_APP
+                    && fs_protocol::tree::chunk_of_record(record).is_some()
+                {
+                    return;
+                }
+            }
+            Err(RecvError::Closed) => std::future::pending().await,
+            Err(RecvError::Lagged(_)) => return,
         }
     }
 }

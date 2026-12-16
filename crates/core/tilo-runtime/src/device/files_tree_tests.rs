@@ -1256,3 +1256,177 @@ async fn an_item_deny_keeps_a_role_member_out_of_that_folder() {
         );
     }
 }
+
+/// A folder a Deny keeps from a member stays kept from them by the mount under its new name when
+/// the owner renames it, and again when the owner moves it into a folder the member reads: the
+/// Deny is on the folder's item, and the mount's list places it by the path the tree gives it now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_denied_folder_renamed_or_moved_stays_kept_from_the_member() {
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
+    let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+    let (ada_key, ada_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
+    let (bob_key, bob_cert) = enrol(&bob, "Bob's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server = start_kept_server(
+        state.path().join("server"),
+        &ada,
+        server_key,
+        server_cert.clone(),
+    )
+    .await;
+    let hosted = server
+        .workspaces()
+        .expect("the server has workspaces")
+        .clone();
+    let workspace = hosted.create("Studio").await.unwrap().workspace;
+    hosted
+        .add_member(
+            &workspace,
+            &server_cert,
+            tilo_workspace_service::workspaces::AddMemberRequest {
+                request_id: fresh_id(),
+                user_public_key: bob_cert.user_public_key,
+                place: tilo_workspace_service::workspaces::MemberPlace::Role(Role::Editor),
+                name: Some("Bob".into()),
+            },
+        )
+        .await
+        .expect("the owner adds Bob as an editor");
+    for (cert, key) in [(&ada_cert, &ada_key), (&bob_cert, &bob_key)] {
+        hosted
+            .enter(&workspace, (cert, key))
+            .await
+            .expect("a member's device enters the workspace");
+    }
+    let site = Site {
+        server,
+        cert: server_cert.clone(),
+        workspace: workspace.clone(),
+    };
+    let ada_laptop = laptop(&state.path().join("ada"), (&ada_key, &ada_cert), &site).await;
+    let bob_laptop = laptop(&state.path().join("bob"), (&bob_key, &bob_cert), &site).await;
+    let ada_mount = mount(&ada_laptop, &state.path().join("ada-mount"), &workspace).await;
+    let bob_mount = mount(&bob_laptop, &state.path().join("bob-mount"), &workspace).await;
+
+    let (secret, open) = ("secret/plan.md", "open/notes.md");
+    ada_mount.file(secret);
+    ada_mount.file(open);
+    bob_mount
+        .until_held("Bob's mount holds Ada's secret file", secret)
+        .await;
+    bob_mount
+        .until_held("Bob's mount holds Ada's open file", open)
+        .await;
+    let folder_node = {
+        let mut namespace = bob_mount.tree.namespace.lock().unwrap();
+        let folder = namespace.resolve_path_ino("secret").unwrap();
+        namespace.id_for_ino(folder).unwrap().to_owned()
+    };
+
+    // What the list Bob's daemon tells his mount lets him do at the tree's `path`, as every open
+    // of the mount decides it.
+    let root = tilo_paths::workspace_tree(
+        Path::new(tilo_workspace_service::files::access::WORKSPACE_FILES),
+        &workspace,
+    )
+    .expect("the workspace's place in the mount");
+    let bob_hex = hex::encode(bob_cert.user_public_key);
+    let bob_may = |list: &str, path: &str, access| {
+        let list: tilo_capabilities::FsAuthority = serde_json::from_str(list).unwrap();
+        tilo_capabilities::decide_capability(
+            &tilo_member_types::Acting::person(bob_hex.clone()),
+            &tilo_capabilities::ResourceRef::FsPath(root.join(path).to_string_lossy().into()),
+            access,
+            &list.capabilities,
+            None,
+        ) == tilo_capabilities::CapDecision::Allow
+    };
+    let kept = |list: &str, path: &str| {
+        !bob_may(list, path, tilo_capabilities::Access::Read)
+            && !bob_may(list, path, tilo_capabilities::Access::Write)
+    };
+    let mut told = bob_mount.service.access();
+    let mut told_until = async |what: &str, holds: &dyn Fn(&str) -> bool| {
+        tilo_test_env::within(what, async {
+            loop {
+                if let Some(list) = told.borrow_and_update().clone()
+                    && holds(&list)
+                {
+                    return list;
+                }
+                told.changed()
+                    .await
+                    .expect("the daemon keeps telling the mount");
+            }
+        })
+        .await
+    };
+    told_until("Bob's mount is told he writes the secret folder", &|list| {
+        bob_may(list, secret, tilo_capabilities::Access::Write)
+    })
+    .await;
+
+    let deny = tilo_action_policy::Grant::new(
+        "deny-secret",
+        tilo_action_policy::Grantee::person(bob_hex.clone()),
+        fs_protocol::file_action::node_scope(&workspace, &folder_node),
+        tilo_action_types::KindSet::ALL,
+        tilo_action_policy::Answer::Deny,
+        tilo_action_policy::Grantee::person(hex::encode(ada_cert.user_public_key)),
+    );
+    hosted
+        .change(
+            &workspace,
+            (&server_cert, fresh_id()),
+            tilo_action_policy::Change::Grant(deny),
+        )
+        .await
+        .expect("the owner keeps Bob out of the folder");
+    told_until(
+        "Bob's mount is told the secret folder is kept from him",
+        &|list| kept(list, secret),
+    )
+    .await;
+
+    // Ada renames the folder: Bob's list keeps it from him under its new name.
+    {
+        let mut namespace = ada_mount.tree.namespace.lock().unwrap();
+        assert!(namespace.rename(
+            tilo_fs::ROOT_INO,
+            "secret",
+            tilo_fs::ROOT_INO,
+            "hidden",
+            2_000
+        ));
+    }
+    let renamed = "hidden/plan.md";
+    bob_mount
+        .until_held("Bob's mount holds the renamed folder", renamed)
+        .await;
+    told_until(
+        "Bob's mount is told the renamed folder is kept from him",
+        &|list| kept(list, renamed),
+    )
+    .await;
+
+    // Ada moves it into the folder Bob reads and writes: it stays kept from him there.
+    {
+        let mut namespace = ada_mount.tree.namespace.lock().unwrap();
+        let open_folder = namespace.resolve_path_ino("open").unwrap();
+        assert!(namespace.rename(tilo_fs::ROOT_INO, "hidden", open_folder, "hidden", 3_000));
+    }
+    let moved = "open/hidden/plan.md";
+    bob_mount
+        .until_held("Bob's mount holds the moved folder", moved)
+        .await;
+    let list = told_until(
+        "Bob's mount is told the moved folder is kept from him",
+        &|list| kept(list, moved),
+    )
+    .await;
+    assert!(
+        bob_may(&list, open, tilo_capabilities::Access::Write),
+        "the rest of the workspace is still Bob's to write"
+    );
+}

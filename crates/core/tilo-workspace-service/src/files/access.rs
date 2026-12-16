@@ -743,6 +743,10 @@ pub struct Listed {
     /// The earliest instant (Unix milliseconds) a member's time-limited grant lapses at: the list
     /// is to be made again then.
     pub refresh_at: Option<u64>,
+    /// Whether a workspace's policy holds a rule on an item of its tree: the list places that
+    /// item by the path it stands at, which a write of the tree (a rename, a move, a new item)
+    /// changes, so the list is to be made again at each write of a tree.
+    pub follows_trees: bool,
 }
 
 /// The file access of `workspaces`, as the Files mounts of this device enforce it: the folders
@@ -755,7 +759,7 @@ pub struct Listed {
 /// a revoked one takes both away.
 #[must_use]
 pub fn list<'a>(
-    workspaces: impl IntoIterator<Item = &'a tilo_desktop_model::Workspace>,
+    workspaces: impl IntoIterator<Item = &'a tilo_desktop_model::Workspace> + Clone,
     person: &str,
     device: Option<[u8; 32]>,
     trees: &BTreeMap<String, Vec<(String, String, bool)>>,
@@ -771,7 +775,7 @@ pub fn list<'a>(
     let mut capabilities = Vec::new();
     let context = Context::at_time(tilo_clock::wall());
     let mut next_refresh: Option<u64> = None;
-    for workspace in workspaces {
+    for workspace in workspaces.clone() {
         for capability in workspace.sandbox.iter().filter(|capability| {
             capability.is_durable()
                 && matches!(capability.scope, Scope::FsPath(_))
@@ -866,7 +870,14 @@ pub fn list<'a>(
     Listed {
         authority: tilo_capabilities::FsAuthority { capabilities },
         refresh_at: next_refresh,
+        follows_trees: workspaces.into_iter().any(rules_an_item),
     }
+}
+
+/// Whether `workspace`'s policy holds a rule on an item of its tree.
+fn rules_an_item(workspace: &tilo_desktop_model::Workspace) -> bool {
+    (workspace.policy.grants.iter())
+        .any(|grant| fs_protocol::file_action::node_of_scope(&grant.node).is_some())
 }
 
 /// What `reach`'s places reach, kept off each item below them that `grantee` gets less of
