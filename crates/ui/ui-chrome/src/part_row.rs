@@ -709,6 +709,20 @@ impl PartRow {
 
         let mut handled = false;
         let mut focus = None;
+        // A result control can take focus without ending Find. Dismiss
+        // Find before the document interprets Escape as Back, while leaving
+        // the search field's options and any app dialog their own Escape.
+        if let WindowEvent::KeyboardInput { event: key, .. } = event
+            && key.state == ElementState::Pressed
+            && key.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
+            && self.search.is_open()
+            && !self.search.has_keyboard()
+            && host.search_root().modal_capture().is_none()
+        {
+            self.search.close(MotionSource::Keyboard);
+            self.repaint = true;
+            return (true, true);
+        }
         if let Some(opening) = crate::widget::window_search::search_chord(
             event,
             input.modifiers.state(),
