@@ -28,6 +28,7 @@ mod chat_persona_shot;
 mod chat_small;
 mod common;
 mod containers;
+mod db_client_statements;
 mod device_roots;
 mod example_qr_code;
 mod firewall;

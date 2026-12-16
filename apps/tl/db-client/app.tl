@@ -8,7 +8,10 @@ app so.tilo.db-client "Database Client" (
 
 op "open"
 op "close"
-op "query"
+
+/// Any SQL the person writes: it can change the database file on the device or a server's
+/// rows outside Tilo, and the workspace's undo takes neither back.
+op "query" changes device, reaches outside
 op "keys"
 op "indexes"
 op "browse"
