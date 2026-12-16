@@ -7,8 +7,8 @@
 
 use crate::node::FileType;
 
-use super::{join, names};
-use crate::namespace::{Namespace, NodeKind, ROOT_ID};
+use super::{join, names, no_entry};
+use crate::namespace::{Namespace, NodeKind, ROOT_ID, TRASH_ID};
 
 /// The most entries one page of a folder, or of the trash, lists.
 pub const MOST_LISTED: usize = 200;
@@ -39,6 +39,9 @@ pub struct Trashed {
     pub name: String,
     /// Where it was, as a path in the workspace.
     pub was: String,
+    /// The folders it was deleted from, by their keys in the tree, nearest first
+    /// ([`Namespace::deleted_from`]).
+    pub within: Vec<String>,
     /// Whether it is a folder.
     pub folder: bool,
     /// When it last changed, in milliseconds since 1970.
@@ -153,6 +156,7 @@ impl Namespace {
                     .unwrap_or_default();
                 Some(Trashed {
                     was: join(within.trim_matches('/'), &name),
+                    within: self.deleted_from(&id),
                     folder: self.node_is_dir(&id).unwrap_or(false),
                     changed: self.entry(&id).map_or(0, |entry| entry.mtime),
                     name,
@@ -168,6 +172,26 @@ impl Namespace {
         }
     }
 
+    /// The folders the entry `id` of the trash was deleted from, by their keys in the tree,
+    /// nearest first: its folder, then the folder above that, on up to the workspace's own. A
+    /// folder that went to the trash itself is followed to where it was deleted from, so an
+    /// entry of a trashed folder is still known by every folder it was in.
+    #[must_use]
+    pub fn deleted_from(&self, id: &str) -> Vec<String> {
+        let mut folders: Vec<String> = Vec::new();
+        let mut at = self.prev_parent(id);
+        while let Some(folder) = at.filter(|folder| {
+            folder != ROOT_ID && folder != TRASH_ID && folder != id && !folders.contains(folder)
+        }) {
+            at = match self.node_parent_name(&folder) {
+                Some((parent, _)) if parent == TRASH_ID => self.prev_parent(&folder),
+                above => above.map(|(parent, _)| parent),
+            };
+            folders.push(folder);
+        }
+        folders
+    }
+
     /// The file at `path`, and what its content is read from.
     ///
     /// # Errors
@@ -180,9 +204,7 @@ impl Namespace {
         let holder = folders.join("/");
         let parent = self.folder_at(&holder)?;
         let at = join(&holder, name);
-        let attr = self
-            .lookup(parent, name)
-            .ok_or_else(|| format!("the workspace has no {at:?}"))?;
+        let attr = self.lookup(parent, name).ok_or_else(|| no_entry(&at))?;
         if attr.kind == FileType::Directory {
             return Err(format!("{at:?} is a folder: `list` answers what it holds"));
         }
@@ -190,7 +212,7 @@ impl Namespace {
         let entry = self
             .id_for_ino(ino)
             .and_then(|id| self.entry_for_node(id))
-            .ok_or_else(|| format!("the workspace has no {at:?}"))?;
+            .ok_or_else(|| no_entry(&at))?;
         Ok(FileAt {
             id: entry.id,
             ino,

@@ -2998,28 +2998,10 @@ impl Workspaces {
                 "You can share only what you can read",
             ));
         }
-        // A Deny is final: a share to edit where a rule keeps the person from changing the item
-        // would say they edit what they can't, so it is refused in words instead.
-        let grantee = tilo_action_policy::Grantee::member(member.clone());
-        let party = grantee.person_id().map_or_else(
-            || policy.party_of(grantee.clone()),
-            |person| policy.party(person),
-        );
-        let context = tilo_action_policy::Context::at_time(tilo_clock::wall());
-        let index = crate::files::access::TreeIndex::new(call.workspace, &tree);
-        if role == Some(tilo_action_policy::Role::Editor)
-            && party
-                .denied_on(
-                    &index.chain(&path),
-                    tilo_action_types::ActionKind::Undoable,
-                    &context,
-                )
-                .is_some()
+        if let Some(refused) =
+            Self::kept_from(&policy, &member, (call.workspace, &path, &tree), role)
         {
-            return Err(ActionCallError::refused(format!(
-                "This can't be shared to edit: a rule keeps that person from changing “{path}”. \
-                 Share it to view, or take the rule away first."
-            )));
+            return Err(refused);
         }
         let scope = TreePath::workspace(call.workspace)
             .joined(&fs_protocol::file_action::tree_node())
@@ -3034,6 +3016,48 @@ impl Workspaces {
             .await
             .map_err(|error| ActionCallError::refused(error.to_string()))?;
         Ok(json!({ "path": path, "changed": changed }))
+    }
+
+    /// Making the share would say `member` can what a rule keeps them from: reading the item at
+    /// `path` of `workspace`'s `tree`, or changing it for a share to edit, by a Deny on it, a
+    /// folder above it or the tree's own records. A Deny is final, so the share is refused in
+    /// words instead.
+    #[cfg(feature = "files")]
+    fn kept_from(
+        policy: &tilo_action_policy::WorkspacePolicy,
+        member: &tilo_member_types::MemberId,
+        (workspace, path, tree): (&str, &str, &[(String, String, bool)]),
+        role: Option<tilo_action_policy::Role>,
+    ) -> Option<ActionCallError> {
+        let grantee = tilo_action_policy::Grantee::member(member.clone());
+        let party = grantee.person_id().map_or_else(
+            || policy.party_of(grantee.clone()),
+            |person| policy.party(person),
+        );
+        let context = tilo_action_policy::Context::at_time(tilo_clock::wall());
+        let chain = crate::files::access::TreeIndex::new(workspace, tree).chain(path);
+        // The tree's own records too: a Deny over them is one on the folder above everything.
+        let [records, ..] = crate::files::access::nodes(workspace);
+        let whole = [records];
+        let item = tilo_action_policy::Item {
+            whole: &whole,
+            chain: &chain,
+        };
+        let denied = |kind| party.denied_item(item, kind, &context).is_some();
+        let key = if role.is_some() && denied(tilo_action_types::ActionKind::Read) {
+            "files-share-kept-from-reading"
+        } else if role == Some(tilo_action_policy::Role::Editor)
+            && denied(tilo_action_types::ActionKind::Undoable)
+        {
+            "files-share-kept-from-changing"
+        } else {
+            return None;
+        };
+        let mut args = tilo_history::FluentArgs::new();
+        args.set("path", path.to_owned());
+        Some(ActionCallError::refused(crate::i18n::message(
+            None, key, &args,
+        )))
     }
 
     /// Whether whoever asks `call` reads the tree item at `path`, as a share of it needs: the

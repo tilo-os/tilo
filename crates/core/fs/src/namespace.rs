@@ -60,7 +60,7 @@ pub use leases::{LeaseRequest, VersionFence, WriteLease};
 pub use posix::{DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, PosixAttrs};
 pub use verbs::{
     Changed, FileAt, FileToPut, MOST_COPIED, MOST_LISTED, Page, PlacedFile, Row, Touched, Trashed,
-    Written,
+    Written, in_workspace, no_entry, no_folder,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -131,7 +131,7 @@ fn asked(resource: &str) -> Option<(String, Map<String, Value>)> {
 
 /// What the folder `resource` names holds, as the workspace's tree has it now.
 fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Value, String> {
-    let (folder, arguments) = asked(resource)
+    let (_, arguments) = asked(resource)
         .ok_or_else(|| format!("`{resource}` is no folder of a workspace's tree"))?;
     let workspace = caller.workspace.as_str();
     let id = WorkspaceId::parse(workspace).ok_or("that workspace has no id this device reads")?;
@@ -141,24 +141,24 @@ fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Val
     // What the reader reaches, as the one decision on each item answers it: a member whose role
     // is over the whole workspace reads every entry but what a Deny keeps from them, and one let
     // into items alone reads theirs. The tree is read only where an item holds a rule for them.
-    let items = if rules_on_items(folders, caller, workspace) {
-        tree_of(folders, workspace)
-            .ok_or("The workspace's folder is not served on this computer.")?
+    let (trash, items) = if rules_on_items(folders, caller, workspace) {
+        let trash = access::trashed(&mut |arguments| puts.read(id, tree::LIST, arguments))?;
+        let items = tree_of(folders, workspace)
+            .ok_or("The workspace's folder is not served on this computer.")?;
+        (trash, items)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
-    let tree = access::TreeIndex::new(workspace, &items);
+    let tree = access::TreeIndex::new(workspace, &items).with_trash(&trash);
     let reach = reach_of(folders, caller, workspace, &tree)
         .filter(access::TreeReach::reads_any)
         .ok_or("You can't read this workspace's files: it doesn't let you.")?;
-    // A folder kept from the reader reads exactly as one that is not there.
-    if !folder.is_empty() && !reach.shows(&folder) {
-        return Err(format!("the workspace has no folder {folder:?}"));
-    }
-    // A trashed entry is checked by where it stood, as a folder's entry is by where it is.
-    let mut listing = as_shown(puts.read(id, tree::LIST, &arguments)?);
-    reach.retain_entries(&mut listing);
-    Ok(listing)
+    // A folder kept from the reader reads exactly as one that is not there, and a trashed entry
+    // is checked by the folders it was deleted from, as a folder's entry is by where it is.
+    let listing = reach.list(&arguments, &mut |arguments| {
+        puts.read(id, tree::LIST, arguments)
+    })?;
+    Ok(as_shown(listing))
 }
 
 /// `listing` as a view reads it: each entry's `changed` as a time, and a trashed entry's `path`
@@ -389,6 +389,31 @@ mod tests {
     struct Tree {
         workspace: Workspace,
         entries: Vec<(String, String, bool)>,
+        /// What the trash holds: `(id, where it was, folder)`.
+        trashed: Vec<(String, String, bool)>,
+    }
+
+    /// The page of `entries` `arguments` asks for, as Files' `list` answers it: at most `limit`
+    /// (and never more than its most) from `from`, with where the next starts and how many in all.
+    fn page_of(entries: Vec<Value>, arguments: &serde_json::Map<String, Value>) -> Value {
+        let place = |key| {
+            arguments
+                .get(key)
+                .and_then(Value::as_u64)
+                .map(|at| usize::try_from(at).unwrap())
+        };
+        let total = entries.len();
+        let from = place("from").unwrap_or(0).min(total);
+        let limit = place("limit").unwrap_or(tilo_fs::namespace::MOST_LISTED);
+        let to = from
+            .saturating_add(limit.clamp(1, tilo_fs::namespace::MOST_LISTED))
+            .min(total);
+        let entries: Vec<Value> = entries
+            .into_iter()
+            .skip(from)
+            .take(to.saturating_sub(from))
+            .collect();
+        serde_json::json!({ "entries": entries, "from": from, "next": (to < total).then_some(to), "total": total })
     }
 
     impl FilesTreePuts for Tree {
@@ -432,6 +457,22 @@ mod tests {
             if action != tree::LIST {
                 return Err("this test reads a folder".to_owned());
             }
+            if arguments.get("trash") == Some(&Value::Bool(true)) {
+                let trashed = (self.trashed.iter())
+                    .map(|(id, was, folder)| {
+                        serde_json::json!({
+                            "id": id,
+                            "name": was.rsplit_once('/').map_or(was.as_str(), |(_, name)| name),
+                            "was": was,
+                            "kind": if *folder { "folder" } else { "file" },
+                            "changed": 0,
+                        })
+                    })
+                    .collect();
+                let mut page = page_of(trashed, arguments);
+                page["trash"] = true.into();
+                return Ok(page);
+            }
             let folder = arguments
                 .get("folder")
                 .and_then(Value::as_str)
@@ -454,9 +495,9 @@ mod tests {
                     })
                 })
                 .collect();
-            Ok(
-                serde_json::json!({ "folder": folder, "entries": entries, "from": 0, "next": null, "total": entries.len() }),
-            )
+            let mut page = page_of(entries, arguments);
+            page["folder"] = folder.into();
+            Ok(page)
         }
 
         fn change(
@@ -481,7 +522,24 @@ mod tests {
             let mut workspace = Workspace::new(WorkspaceId::parse(&id).unwrap(), "Home");
             workspace.policy = policy;
             Self {
-                tree: Arc::new(Tree { workspace, entries }),
+                tree: Arc::new(Tree {
+                    workspace,
+                    entries,
+                    trashed: Vec::new(),
+                }),
+            }
+        }
+
+        /// [`Self::new`], its trash holding `trashed`: `(id, where it was, folder)`.
+        fn with_trash(
+            policy: WorkspacePolicy,
+            entries: Vec<(String, String, bool)>,
+            trashed: Vec<(String, String, bool)>,
+        ) -> Self {
+            let folders = Self::new(policy, entries);
+            let tree = Arc::into_inner(folders.tree).unwrap();
+            Self {
+                tree: Arc::new(Tree { trashed, ..tree }),
             }
         }
     }
@@ -865,10 +923,12 @@ mod tests {
         let listing =
             reading(&folders, &caller(&id), "files/folder~Trip").expect("the share reads");
         assert_eq!(entry_paths(&listing), ["Trip/notes.md"], "{listing}");
-        assert!(
-            reading(&folders, &caller(&id), "files/folder~Trip/private").is_err(),
-            "the denied folder does not read"
-        );
+        for denied in ["files/folder~Trip/private", "files/folder~Trip//private"] {
+            assert!(
+                reading(&folders, &caller(&id), denied).is_err(),
+                "the denied folder does not read as {denied}"
+            );
+        }
 
         let mut workspace = Workspace::new(WorkspaceId::parse(&id).unwrap(), "Home");
         workspace.policy = policy;
@@ -914,5 +974,101 @@ mod tests {
             reading(&none, &caller(&id), "files/folder~Trip").map(|_| ()),
             "a banned person reads as one with no share"
         );
+    }
+
+    /// A member whose role is over the whole workspace, with a Deny on `Trip/private`.
+    fn denied_private() -> WorkspacePolicy {
+        let id = WorkspaceId::new().to_string();
+        let mut policy = WorkspacePolicy::new(id.clone(), OWNER);
+        policy.grants.push(Grant::new(
+            "role:viewer",
+            tilo_action_policy::Grantee::person(ME),
+            tilo_action_policy::TreePath::workspace(id),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(OWNER),
+        ));
+        rule(&mut policy, "record:private", KindSet::ALL, Answer::Deny);
+        policy
+    }
+
+    /// A folder's count and pages are of what shows to the reader alone: a denied folder in it is
+    /// not counted, and no page comes back short for it.
+    #[test]
+    fn a_folders_count_and_pages_leave_out_what_is_denied() {
+        let policy = denied_private();
+        let id = policy.workspace.clone();
+        let mut entries = trip_tree();
+        entries.extend(
+            (0..250).map(|at| (format!("record:n{at}"), format!("Trip/n{at:03}.md"), false)),
+        );
+        let folders = Folders::new(policy, entries);
+        let listing = reading(&folders, &caller(&id), "files/folder~Trip").unwrap();
+        assert_eq!(listing["total"], 251, "{}", listing["total"]);
+        assert!(
+            !entry_paths(&listing).contains(&"Trip/private".to_owned()),
+            "the denied folder is listed"
+        );
+        assert_eq!(
+            entry_paths(&listing).len(),
+            tilo_fs::namespace::MOST_LISTED,
+            "the first page is full"
+        );
+    }
+
+    /// A folder a Deny keeps from the reader stays out of the trash once it is trashed: its name
+    /// reads there no more than it did in the tree. What else the trash holds still reads.
+    #[test]
+    fn a_trashed_denied_folder_stays_out_of_the_trash() {
+        let policy = denied_private();
+        let id = policy.workspace.clone();
+        let live: Vec<_> = (trip_tree().into_iter())
+            .filter(|(node, ..)| node == "record:trip" || node == "record:notes")
+            .collect();
+        let trashed = vec![
+            ("record:private".to_owned(), "Trip/private".to_owned(), true),
+            ("record:old".to_owned(), "Trip/old.md".to_owned(), false),
+        ];
+        let folders = Folders::with_trash(policy, live, trashed);
+        let listing = reading(&folders, &caller(&id), tree::TRASH_READING).unwrap();
+        assert_eq!(entry_paths(&listing), ["Trip/old.md"], "{listing}");
+        assert_eq!(listing["total"], 1);
+    }
+
+    /// An agent reads a folder by its own grants, and a Deny naming the agent keeps a folder from
+    /// it though its person reads that folder: listed as missing, and not read when asked by
+    /// name.
+    #[test]
+    fn a_deny_on_an_agent_keeps_a_folder_its_person_reads_from_it() {
+        let mut policy = denied_private();
+        policy.grants.retain(|grant| grant.answer == Answer::Allow);
+        let id = policy.workspace.clone();
+        let agent = tilo_action_policy::Grantee::agent("agent-a", ME);
+        policy.grants.push(Grant::new(
+            "agent:reads",
+            agent.clone(),
+            tilo_action_policy::TreePath::workspace(id.clone()),
+            KindSet::READ,
+            Answer::Allow,
+            tilo_action_policy::Grantee::person(ME),
+        ));
+        policy.grants.push(Grant::new(
+            "agent:not-private",
+            agent,
+            fs_protocol::file_action::node_scope(&id, "record:private"),
+            KindSet::ALL,
+            Answer::Deny,
+            tilo_action_policy::Grantee::person(ME),
+        ));
+        let folders = Folders::new(policy, trip_tree());
+        let as_agent = opened_for(
+            &id,
+            tilo_actions::remote::Caller::local_agent("agent-a", ME),
+        );
+        let listing = reading(&folders, &as_agent, "files/folder~Trip").unwrap();
+        assert_eq!(entry_paths(&listing), ["Trip/notes.md"], "{listing}");
+        assert!(reading(&folders, &as_agent, "files/folder~Trip/private").is_err());
+        let own = reading(&folders, &caller(&id), "files/folder~Trip").unwrap();
+        assert_eq!(entry_paths(&own), ["Trip/notes.md", "Trip/private"]);
     }
 }

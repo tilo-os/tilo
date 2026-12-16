@@ -364,19 +364,20 @@ impl OpenedFiles {
         folder: &str,
         below: bool,
     ) -> Result<Vec<FilesEntry>, String> {
-        let folder = super::paths::path_of(folder)?;
+        // Read as the tree's `list` reads a folder, and refused in its words.
+        let folder = tilo_fs::namespace::in_workspace(folder.trim())?;
         let mut entries = Vec::new();
         tilo_rt::app()
             .block_on(self.workspaces.puts().read(workspace, &mut |tree| {
                 entries.clear();
                 let start = tree
                     .resolve_path_ino(&folder)
-                    .ok_or_else(|| format!("{folder:?} is no folder of this workspace"))?;
+                    .ok_or_else(|| tilo_fs::namespace::no_folder(&folder))?;
                 let mut folders = vec![(start, folder.clone())];
                 while let Some((ino, path)) = folders.pop() {
                     let children = tree
                         .readdir(ino)
-                        .ok_or_else(|| format!("{path:?} is no folder of this workspace"))?;
+                        .ok_or_else(|| format!("{path:?} is a file, not a folder"))?;
                     for (child, kind, name) in children {
                         // A name that is not UTF-8 is no path a listing offers, and the tree lists
                         // its dot entries as any directory does.

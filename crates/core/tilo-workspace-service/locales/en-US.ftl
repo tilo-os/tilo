@@ -392,3 +392,8 @@ app-package-unsigned = This package is not signed by a publisher. Get it again f
 # the release names: the version is not recorded. The keys are short fingerprints.
 app-package-file-other = This package file is not the package the workspace recorded.
 app-package-file-publisher = This package file is signed by { $signed }, not { $publisher }.
+
+# A share refused because a rule keeps the person it is for from what it would let them do: the
+# item's path, and what to do instead.
+files-share-kept-from-reading = This can't be shared: a rule keeps that person from reading “{ $path }”. Take the rule away first.
+files-share-kept-from-changing = This can't be shared to edit: a rule keeps that person from changing “{ $path }”. Share it to view, or take the rule away first.

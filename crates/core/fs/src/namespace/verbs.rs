@@ -65,6 +65,28 @@ fn folder_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
+/// `path` as the tree's verbs and reads take it: its names alone, so a doubled or trailing `/`
+/// names the item it leads to.
+///
+/// # Errors
+/// A path that is none of the workspace: one with a leading `/`, or a name no item may have.
+pub fn in_workspace(path: &str) -> Result<String, String> {
+    Ok(names(path)?.join("/"))
+}
+
+/// What the tree answers for the folder at `path` ([`in_workspace`]) when it is not there.
+#[must_use]
+pub fn no_folder(path: &str) -> String {
+    format!("the workspace has no folder {path:?}")
+}
+
+/// What the tree answers for the entry at `path` ([`in_workspace`]) when it is not there, in a
+/// folder that is.
+#[must_use]
+pub fn no_entry(path: &str) -> String {
+    format!("the workspace has no {path:?}")
+}
+
 /// How a refusal names the folder at `path`.
 fn shown(path: &str) -> String {
     if path.is_empty() {
@@ -119,8 +141,7 @@ impl Namespace {
 
     /// The folder at `path`, which is there.
     fn folder_at(&mut self, path: &str) -> Result<u64, String> {
-        self.folder_if_there(path)?
-            .ok_or_else(|| format!("the workspace has no folder {path:?}"))
+        self.folder_if_there(path)?.ok_or_else(|| no_folder(path))
     }
 
     /// The folder at `path`, made with every folder on the way that is not there yet; each one
@@ -169,9 +190,7 @@ impl Namespace {
             let holder = join(&base, &folders.join("/"));
             let parent = self.folder_at(&holder)?;
             let path = join(&holder, name);
-            let attr = self
-                .lookup(parent, name)
-                .ok_or_else(|| format!("the workspace has no {path:?}"))?;
+            let attr = self.lookup(parent, name).ok_or_else(|| no_entry(&path))?;
             let ino: u64 = attr.ino.into();
             if !seen.insert(ino) {
                 return Err(format!("{path:?} is named twice"));

@@ -80,16 +80,17 @@ pub(super) fn with_reach<R>(
 ) -> Result<R, String> {
     let authority = access.authority();
     let context = Context::at_secs(now);
-    let items: Vec<(String, String, bool)> = if access::names_items(authority.ruled_nodes(&context))
-    {
-        (puts.entries(workspace, "", true)?.into_iter())
+    let (trash, items) = if access::names_items(authority.ruled_nodes(&context)) {
+        let trash = access::trashed(&mut |arguments| puts.read(workspace, LIST, arguments))?;
+        let items: Vec<access::TreeItem> = (puts.entries(workspace, "", true)?.into_iter())
             .map(|entry| (entry.id, entry.path, entry.folder))
-            .collect()
+            .collect();
+        (trash, items)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     let id = workspace.to_string();
-    let tree = access::TreeIndex::new(&id, &items);
+    let tree = access::TreeIndex::new(&id, &items).with_trash(&trash);
     Ok(answer(&access::TreeReach::of_authority(
         &authority, &tree, &context,
     )))
@@ -278,10 +279,8 @@ impl AppBrokerState {
             let answer = with_reach(&*puts, (id, &access, now), |reach| {
                 // A folder kept from the caller is listed exactly as one that is not there, and
                 // an item kept from them is not among what a folder holds.
-                if !folder.is_empty() && !reach.shows(&folder) {
-                    return Err(format!("the workspace has no folder {folder:?}"));
-                }
                 let mut entries = puts.entries(id, &folder, below)?;
+                reach.reads_folder(&folder)?;
                 entries.retain(|entry| reach.shows(&entry.path));
                 let rows = entry_rows(&provider, &parent, &folder, entries);
                 Ok(CataloguePage::from_rows(revision_of(&rows), rows, &query))
@@ -308,29 +307,13 @@ fn read_reached(
     action: &str,
     arguments: &Map<String, Value>,
 ) -> Result<Value, String> {
-    let named = |key| {
-        arguments
-            .get(key)
-            .and_then(Value::as_str)
-            .map(|path| path.trim().trim_matches('/'))
-            .filter(|path| !path.is_empty())
-    };
     if action == LIST {
-        if let Some(folder) = named("folder")
-            && !reach.shows(folder)
-        {
-            return Err(format!("the workspace has no folder {folder:?}"));
-        }
-    } else if let Some(file) = named("file")
-        && reach.access(file).is_none()
-    {
-        return Err(format!("the workspace has no {file:?}"));
+        return reach.list(arguments, &mut |arguments| puts.read(id, action, arguments));
     }
-    let mut read = puts.read(id, action, arguments)?;
-    if action == LIST {
-        reach.retain_entries(&mut read);
+    if action == READ_TEXT {
+        reach.reads_text(arguments)?;
     }
-    Ok(read)
+    puts.read(id, action, arguments)
 }
 
 /// The rows a broker that keeps `puts` adds to the top of `workspace`'s listing for `actor`.

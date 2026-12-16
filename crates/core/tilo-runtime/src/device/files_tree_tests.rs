@@ -1237,4 +1237,22 @@ async fn an_item_deny_keeps_a_role_member_out_of_that_folder() {
         Some(nowhere),
         "the denied folder reads as one that is not there"
     );
+    // However its path is spelled, the denied folder reads as a missing one spelled alike.
+    for (denied, missing) in [
+        ("files/folder~/secret", "files/folder~/nowhere"),
+        ("files/folder~secret/", "files/folder~nowhere/"),
+        ("files/folder~secret//", "files/folder~nowhere//"),
+        ("files/folder~secret/inner", "files/folder~nowhere/inner"),
+    ] {
+        let absent = read(missing).await.expect("a missing folder answers");
+        let absent = serde_json::to_string(&absent)
+            .unwrap()
+            .replace("nowhere", "secret");
+        let refused = read(denied).await.expect("a denied folder answers");
+        assert_eq!(
+            serde_json::to_string(&refused).unwrap(),
+            absent,
+            "{denied} reads unlike {missing}"
+        );
+    }
 }

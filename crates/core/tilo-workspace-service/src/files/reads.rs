@@ -37,7 +37,10 @@ const MOST_TEXT_BYTES: u64 = 1024 * 1024;
 const PAGE_CHARS: usize = 64 * 1024;
 
 /// The whole number `name` gives, `None` when it gives none.
-fn place(arguments: &Map<String, Value>, name: &str) -> Result<Option<usize>, String> {
+pub(in crate::files) fn place(
+    arguments: &Map<String, Value>,
+    name: &str,
+) -> Result<Option<usize>, String> {
     match arguments.get(name) {
         None | Some(Value::Null) => Ok(None),
         Some(value) => value
@@ -84,9 +87,13 @@ fn page(text: &str, from: usize) -> (String, usize, Option<usize>, usize) {
 
 /// What `list` answers: the entries of the folder `folder` names (the workspace's own when it
 /// names none), by name, each with its path, whether it is a folder, a file's size and when it
-/// last changed; or, with `trash`, what the trash holds, each with the id that brings it back.
+/// last changed; or, with `trash`, what the trash holds, each with the id that brings it back
+/// and the ids of the folders it was deleted from (`within`, nearest first).
 /// A page at a time: `from` is where it starts, `next` where the page after it does.
-fn listing(tree: &mut Namespace, arguments: &Map<String, Value>) -> Result<Value, String> {
+pub(in crate::files) fn listing(
+    tree: &mut Namespace,
+    arguments: &Map<String, Value>,
+) -> Result<Value, String> {
     let from = place(arguments, "from")?.unwrap_or(0);
     let limit = place(arguments, "limit")?.unwrap_or(MOST_LISTED);
     match arguments.get("trash") {
@@ -101,6 +108,7 @@ fn listing(tree: &mut Namespace, arguments: &Map<String, Value>) -> Result<Value
                         "id": entry.id,
                         "name": entry.name,
                         "was": entry.was,
+                        "within": entry.within,
                         "kind": kind(entry.folder),
                         "changed": entry.changed,
 

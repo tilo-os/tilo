@@ -3235,7 +3235,9 @@ fn describe_capability(cap: &CapOverride) -> String {
     };
     let effect = match cap.effect {
         Effect::Grant | Effect::WorkspaceFileAccess => "grant",
-        Effect::Restrict | Effect::WorkspaceFileBoundary => "restrict",
+        Effect::Restrict | Effect::WorkspaceFileBoundary | Effect::WorkspaceFileExclusion => {
+            "restrict"
+        }
     };
     t_args(
         "activity-capability",

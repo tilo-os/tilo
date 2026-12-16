@@ -379,3 +379,8 @@ app-package-unsigned = Dieses Paket ist von keinem Herausgeber signiert. Hole es
 
 app-package-file-other = Diese Paketdatei ist nicht das Paket, das der Arbeitsbereich festgehalten hat.
 app-package-file-publisher = Diese Paketdatei ist von { $signed } signiert, nicht von { $publisher }.
+
+# A share refused because a rule keeps the person it is for from what it would let them do: the
+# item's path, and what to do instead.
+files-share-kept-from-reading = Das lässt sich nicht teilen: Eine Regel hält diese Person davon ab, „{ $path }“ zu lesen. Nimm die Regel zuerst weg.
+files-share-kept-from-changing = Das lässt sich nicht zum Bearbeiten teilen: Eine Regel hält diese Person davon ab, „{ $path }“ zu ändern. Teile es zum Ansehen, oder nimm die Regel zuerst weg.

@@ -482,10 +482,11 @@ async fn an_owner_lets_an_app_reach_part_of_the_workspace_and_takes_it_back() {
 
 /// A Deny is final: an owner sharing a folder to edit with someone a rule keeps from changing it
 /// is told so in words, and the share isn't made. Shared to view, or the folder around it to
-/// edit, it is.
+/// edit, it is, until a rule keeps them from reading it too: then a share to view is refused in
+/// words as well.
 #[cfg(feature = "files")]
 #[tokio::test]
-async fn a_share_to_edit_against_a_deny_on_writing_is_refused_in_words() {
+async fn a_share_against_a_deny_is_refused_in_words() {
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
     let server = test_host(dir.path(), &key, &owner).await;
@@ -514,20 +515,22 @@ async fn a_share_to_edit_against_a_deny_on_writing_is_refused_in_words() {
         .map(|(node, ..)| node.clone())
         .expect("the folder is made");
     let ada_hex = hex::encode(ada.user_public_key);
-    let deny = tilo_action_policy::Grant::new(
+    let keep_ada = |id: &str, kinds| {
+        tilo_action_policy::Change::Grant(tilo_action_policy::Grant::new(
+            id,
+            Grantee::person(ada_hex.clone()),
+            fs_protocol::file_action::node_scope(&workspace, &private),
+            kinds,
+            tilo_action_policy::Answer::Deny,
+            Grantee::person(hex::encode(owner.user_public_key)),
+        ))
+    };
+    let from_writing = keep_ada(
         "keep-ada-from-writing",
-        Grantee::person(ada_hex.clone()),
-        fs_protocol::file_action::node_scope(&workspace, &private),
         tilo_action_types::KindSet::UNDOABLE,
-        tilo_action_policy::Answer::Deny,
-        Grantee::person(hex::encode(owner.user_public_key)),
     );
     workspaces
-        .change(
-            &workspace,
-            (&owner, [41; 32]),
-            tilo_action_policy::Change::Grant(deny),
-        )
+        .change(&workspace, (&owner, [41; 32]), from_writing)
         .await
         .unwrap();
     let asked = Asked {
@@ -557,5 +560,81 @@ async fn a_share_to_edit_against_a_deny_on_writing_is_refused_in_words() {
         .call(&owner, share_file, share("trip", "editor"))
         .await
         .expect("the folder around it is shared to edit");
+
+    let from_reading = keep_ada("keep-ada-from-reading", tilo_action_types::KindSet::READ);
+    workspaces
+        .change(&workspace, (&owner, [42; 32]), from_reading)
+        .await
+        .unwrap();
+    let reason = refused(
+        asked
+            .call(&owner, share_file, share("trip/private", "viewer"))
+            .await,
+    );
+    assert_eq!(
+        reason,
+        "This can't be shared: a rule keeps that person from reading “trip/private”. Take the \
+         rule away first."
+    );
+    let mut args = tilo_history::FluentArgs::new();
+    args.set("path", "trip/private");
+    assert_eq!(
+        crate::i18n::message(Some("de-DE"), "files-share-kept-from-reading", &args),
+        "Das lässt sich nicht teilen: Eine Regel hält diese Person davon ab, „trip/private“ zu \
+         lesen. Nimm die Regel zuerst weg."
+    );
+    server.shutdown().await;
+}
+
+/// A Deny over all of Files is one on the folder above everything: a share of any folder
+/// against it is refused in words, as one against a Deny on the folder itself is.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_share_against_a_deny_over_files_is_refused_in_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, id, host) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let paths = crate::files::paths::Paths::new(
+        workspaces.clone(),
+        None,
+        tokio::runtime::Handle::current(),
+    );
+    let made = workspace.clone();
+    tokio::task::spawn_blocking(move || paths.make_folder(&made, "trip").unwrap())
+        .await
+        .unwrap();
+    let ada_hex = hex::encode(ada.user_public_key);
+    let over_files = tilo_action_policy::Change::Grant(tilo_action_policy::Grant::new(
+        "keep-ada-from-files",
+        Grantee::person(ada_hex.clone()),
+        tilo_action_policy::TreePath::workspace(&workspace).app(fs_protocol::tree::FILES_APP),
+        tilo_action_types::KindSet::READ,
+        tilo_action_policy::Answer::Deny,
+        Grantee::person(hex::encode(owner.user_public_key)),
+    ));
+    workspaces
+        .change(&workspace, (&owner, [43; 32]), over_files)
+        .await
+        .unwrap();
+    let asked = Asked {
+        workspaces,
+        workspace: workspace.clone(),
+        id,
+        host,
+    };
+    let share = json!({ "path": "trip", "member": {"person": ada_hex}, "role": "viewer" });
+    let reason = refused(
+        asked
+            .call(&owner, tilo_actions::remote::WORKSPACE_SHARE_FILE, share)
+            .await,
+    );
+    assert_eq!(
+        reason,
+        "This can't be shared: a rule keeps that person from reading “trip”. Take the rule away \
+         first."
+    );
     server.shutdown().await;
 }

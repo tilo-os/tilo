@@ -372,6 +372,10 @@ pub enum Effect {
     WorkspaceFileAccess,
     /// Marks a workspace file tree so ordinary path capabilities cannot authorize its contents.
     WorkspaceFileBoundary,
+    /// Keeps the grantee from everything within the scope, reading included, whatever a wider
+    /// [`Self::WorkspaceFileAccess`] reaches: an item of a workspace file tree a Deny keeps from
+    /// them, inside a place they otherwise reach.
+    WorkspaceFileExclusion,
 }
 
 /// One sandbox capability.
@@ -551,6 +555,7 @@ fn decide(
             Effect::Grant if cap.access.implies(access) => granted = true,
             Effect::WorkspaceFileAccess if cap.access.implies(access) => workspace_granted = true,
             Effect::Restrict if !cap.access.implies(access) => restricted = true,
+            Effect::WorkspaceFileExclusion => restricted = true,
             _ => {}
         }
     }

@@ -651,6 +651,22 @@ What a peer can check from a signed invocation:
 - **Not that the host ran it faithfully.** The envelope proves who asked, not what the executor did
   with the request. A change the executor writes is still checked as its own operation (§7.2).
 
+
+### 7.6 A Deny on a file or folder
+
+A workspace's Files tree keeps each file and folder as its own item, so a rule on a folder's item
+says nothing by itself about what the folder holds. Every reader of the tree decides an item with
+the folders above it: a live Deny naming a person, their role, their agent or their app on the item,
+on any folder above it, or on the tree as a whole, is final, whatever a share or a role allows. What
+it denies is missing. It is not listed or counted in a folder or the trash, it does not read by its
+path however that path is spelled, the mount does not reach it, and a share of it to that person is
+refused in words. Every write path decides a write the same way: the mount, Files' actions and tree
+verbs, and what native capture or a nearby device brings in.
+
+**The limit of a Deny.** A Deny hides items in every view and access path, but the tree's names and
+the group keys still reach every member device, so a Deny does not keep a name off a member's own
+device. Keeping it off would need encryption per folder, which is a separate design.
+
 ---
 
 ## 8. Attestation between people
@@ -698,6 +714,8 @@ right now. Continuous enforcement comes from the sealed root, not from attestati
 - That a downgraded image will refuse to boot. It will fail to unseal (§4.4).
 - That peer-supplied rendering code is isolated to the standard claimed elsewhere (§2.2).
 - That redaction can un-share data (§2.2).
+- That a Deny on a file or folder keeps its name off a member's own device. It keeps the item out of
+  every view and access path there; the tree's names and the group keys still reach the device (§7.6).
 - That attestation proves anything about the running state after boot (§8).
 - That a machine without a TPM is equally protected against a thief. It is equally protected
   against every *other* adversary, and that distinction is the design (§4.7).

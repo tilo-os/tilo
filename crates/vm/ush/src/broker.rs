@@ -775,7 +775,9 @@ impl BrokerState {
                     "{} {:?}",
                     match c.effect {
                         Effect::Grant | Effect::WorkspaceFileAccess => "grant",
-                        Effect::Restrict | Effect::WorkspaceFileBoundary => "restrict",
+                        Effect::Restrict
+                        | Effect::WorkspaceFileBoundary
+                        | Effect::WorkspaceFileExclusion => "restrict",
                     },
                     c.access
                 ),
