@@ -171,7 +171,7 @@ pub struct ReadingProps {
     /// section and the section length. A paragraph break counts as one character.
     #[component(event(value = Vec<i64>))]
     pub showing: Event,
-    /// One resume point after layout. The list starts with the four fields of
+    /// One resume point once navigation settles. The list starts with the four fields of
     /// showing, then section, page and page count (zero in continuous mode).
     /// The second argument is the exact scroll fraction within the section.
     #[component(event(value = Vec<i64>, at = f64))]
@@ -633,13 +633,17 @@ impl Reading {
         // A short chapter can use up fewer turns than were requested.
         // Crossing its edge uses one more. Report the visible passage first.
         let remaining = steps - (page.cast_signed() - landing.cast_signed());
-        if remaining == 0 || !self.request_section(remaining > 0, remaining - remaining.signum()) {
-            self.report_position();
+        if remaining != 0 {
+            self.request_section(remaining > 0, remaining - remaining.signum());
         }
     }
 
     fn report_position(&mut self) {
-        if self.positioned.is_none() || self.crossing.is_some() {
+        if self.positioned.is_none()
+            || self.crossing.is_some()
+            || self.turn.is_some()
+            || self.column.as_ref().is_some_and(|column| column.moving())
+        {
             return;
         }
         let Some(laid) = &self.laid else { return };
@@ -832,9 +836,11 @@ impl Reading {
     fn advance(&mut self, distance: f64) -> bool {
         let forward = distance > 0.0;
         if let Some(crossing) = &mut self.crossing {
-            // A host can decline a boundary request. A later gesture must
-            // still be able to retry it.
-            if self.section == Some(crossing.destination)
+            // With a known chapter count we already checked this destination.
+            // A slow layout must not turn a second notch into a duplicate request.
+            // An unbounded host can decline the request at either end.
+            if self.section_count.is_some()
+                || self.section == Some(crossing.destination)
                 || tilo_ui_base::motion::frame_now().saturating_duration_since(crossing.requested)
                     < tilo_ui_base::widget::WHEEL_GESTURE_GAP
             {
@@ -1964,6 +1970,11 @@ impl Widget for Reading {
             self.present_page(text);
         }
         self.paint(scene, transform, text, theme);
+        // Paint retires a completed turn. Persistence follows the resting
+        // passage so it cannot interrupt a drag or a burst of wheel input.
+        if !self.sample {
+            self.report_position();
+        }
     }
 
     fn needs_redraw(&self) -> bool {

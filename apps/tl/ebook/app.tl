@@ -3829,22 +3829,26 @@ view book_page(b: Book) {
                                     } else { other },
                                 ),
                             )
-                        on positioned(seeing: List<Int>, fraction: Float): set(
-                                visible,
-                                seeing.take(4),
-                            )
-                            .then(
-                                set(visible_chapter, seeing.at(4) ?? chapter),
-                            )
-                            .then(set(page, seeing.at(5) ?? 0))
-                            .then(set(place, fraction))
+                        // Accept navigation during input. A later layout can update the
+                        // bookmark, but must never send the window back to an older page.
+                        on turned(p: Int, top: Int): set(page, p)
                             .then(set(reveal, []))
                             .then(
-                                set(pages, (seeing.at(6) ?? 1).max(1)),
+                                set(
+                                    visible,
+                                    if visible.at(0) == .some(top) { visible } else { [top] },
+                                ),
                             )
-                            .then(
-                                saw_blocks(b, seeing, chapter, fraction),
-                            )
+                        on moved(at: Float): set(place, at).then(set(reveal, []))
+                        on pages(n: Int): set(pages, n.max(1))
+                        on showing(seeing: List<Int>): set(visible, seeing)
+                            .then(set(visible_chapter, chapter))
+                        on positioned(seeing: List<Int>, fraction: Float): saw_blocks(
+                            b,
+                            seeing,
+                            chapter,
+                            fraction,
+                        )
                         on selected(at: List<Int>): set(picked, at)
                             .then(set(noting, false))
                             .then(set(note_text, RichText("")))
