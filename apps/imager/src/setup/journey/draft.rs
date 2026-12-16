@@ -187,9 +187,10 @@ impl TargetChoices {
             architecture: String::new(),
             report: target.report().cloned(),
         };
-        if target.report().is_none() && target.architecture() != super::target::host_architecture()
-        {
-            target.architecture().clone_into(&mut choices.architecture);
+        if target.manual_architecture() != super::target::host_architecture() {
+            target
+                .manual_architecture()
+                .clone_into(&mut choices.architecture);
         }
         if let Some(report) = &choices.report
             && !serde_json::to_vec(report).is_ok_and(|bytes| bytes.len() <= MAX_REPORT_BYTES)
@@ -214,12 +215,11 @@ impl Target {
         if !choices.architecture.is_empty() {
             let _ = self.set_architecture(choices.architecture.clone());
         }
-        self.set_report(
-            choices
-                .report
-                .clone()
-                .filter(|report| report.validate().is_ok()),
-        );
+        if let Some(report) = &choices.report
+            && report.validate().is_ok()
+        {
+            let _ = self.accept(report.clone());
+        }
     }
 }
 

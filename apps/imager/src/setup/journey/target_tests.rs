@@ -257,6 +257,28 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase removing_a_report_restores_the_manual_architecture_even_after_reopening;
+    {
+        let host = super::target::host_architecture();
+        let other = if host == "aarch64" { "x86_64" } else { "aarch64" };
+        let mut original = preview();
+        original.apply(InstallerPreviewEffect::ContinuePreview).unwrap();
+        original.apply(InstallerPreviewEffect::SetTargetArchitecture {
+            architecture: other.into(),
+        }).unwrap();
+        let bytes = report(Some(host), vec![supported_graphics()]).to_json().unwrap();
+        original.target.import_bytes(Some("device.json".into()), &bytes).unwrap();
+
+        let mut reopened = preview();
+        original.choices().restore(&mut reopened.journey, &mut reopened.target);
+        reopened.apply(InstallerPreviewEffect::ContinuePreview).unwrap();
+        for mut setup in [original, reopened] {
+            assert_eq!(setup.target.architecture(), host);
+            setup.apply(InstallerPreviewEffect::ClearTargetHardwareReport).unwrap();
+            assert_eq!(setup.target.architecture(), other);
+        }
+    }
+
     phase architecture_boundaries_state_why_tilo_cannot_run_there;
     {
         let boundaries: [(&[&str], &str); 3] = [

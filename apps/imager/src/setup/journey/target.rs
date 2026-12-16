@@ -207,8 +207,9 @@ impl Target {
         self.sku.set(sku.to_owned());
     }
 
-    pub(super) fn set_report(&mut self, report: Option<SupportReport>) {
-        self.report = report;
+    /// The manual choice survives importing and removing a report.
+    pub(super) fn manual_architecture(&self) -> &str {
+        &self.architecture
     }
 
     pub(super) fn set_field(&mut self, field: &str, value: String) -> Result<(), &'static str> {
@@ -281,7 +282,7 @@ impl Target {
         Ok(())
     }
 
-    fn accept(&mut self, report: SupportReport) -> Result<(), &'static str> {
+    pub(super) fn accept(&mut self, report: SupportReport) -> Result<(), &'static str> {
         if report.identity.source != ReportSource::Imported {
             self.error = Some(t("installer-preview-target-report-invalid"));
             return Err("installer-preview-target-report-invalid");
@@ -294,7 +295,6 @@ impl Target {
             self.error = Some(t(boundary));
             return Err("installer-preview-target-report-unsupported-architecture");
         }
-        self.architecture = architecture.to_string();
         self.report = Some(report);
         Ok(())
     }
