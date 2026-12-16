@@ -694,12 +694,17 @@ fn texts_in(node: &UiNode, out: &mut Vec<String>) {
     for prop in [
         "value",
         "title",
+        "subtitle",
         "secondary",
         "label",
         "description",
         "message",
     ] {
-        if let Some(RtValue::Text(text)) = node.props.get(prop) {
+        let value = match node.props.get(prop) {
+            Some(RtValue::Opt(value)) => value.as_deref(),
+            other => other,
+        };
+        if let Some(RtValue::Text(text)) = value {
             out.push(text.clone());
         }
     }

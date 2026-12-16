@@ -161,7 +161,7 @@ fn an_error_in_a_library_template_names_the_library_file_and_line() {
     let (library, text) = crate::stdlib::template_source();
     let line = text
         .lines()
-        .position(|l| l.contains("let writing = not draft.body.is_empty()"))
+        .position(|l| l.contains("draft.body"))
         .expect("the composer reads its draft's body")
         + 1;
     let placed: Vec<_> = diags.iter().map(|d| (d.file.as_deref(), d.line)).collect();

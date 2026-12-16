@@ -2678,10 +2678,10 @@ mod cases {
                 .into_iter()
                 .find(|n| text_prop_opt(n, "label").as_deref() == Some("Work"))
                 .expect("the calendar's place");
-            let tone = format!("{:?}", place.props.get("tone"));
-            assert!(
-                tone.contains("second"),
-                "emerald is the series' second place, and the dot names it: {tone}"
+            assert_eq!(
+                text_prop_opt(place, "tone").as_deref(),
+                Some("third"),
+                "the sidebar uses the same emerald swatch as the event"
             );
             s.call(
                 "show_calendar",
