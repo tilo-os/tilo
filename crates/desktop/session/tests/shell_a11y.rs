@@ -380,10 +380,18 @@ fn the_people_list_names_each_person_and_what_they_are_doing() {
     );
 }
 
-/// The first launch on an empty desktop, as the installed desktop's AT-SPI
-/// client drives it. The welcome card must lead to an editable search field.
 #[test]
 fn open_an_app_leads_to_an_editable_search_field() {
+    check_launcher_search("Open an app");
+}
+
+/// The installed desktop's AT-SPI client uses the dock even on an empty desktop.
+#[test]
+fn dock_launcher_leads_to_an_editable_search_field() {
+    check_launcher_search("Launcher");
+}
+
+fn check_launcher_search(button: &str) {
     use tilo_ui_base::a11y::Action;
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session(&[(0, 0)]);
@@ -398,7 +406,7 @@ fn open_an_app_leads_to_an_editable_search_field() {
         })
     };
     let (place, opener) = crate::common::steps_within(&mut session, Duration::from_secs(10), |s| {
-        target(s, "Open an app", ui::accesskit::Action::Click)
+        target(s, button, ui::accesskit::Action::Click)
     })
     .expect("an accessible launcher button");
     assert!(session.a11y_perform(place, opener, &Action::Activate));
