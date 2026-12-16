@@ -9,7 +9,8 @@
 # test-only minting or bypass enters the image.
 #
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
-#                                         [--base-digest sha256:...]
+#                                         [--base-digest sha256:...] [--admin-only]
+# --admin-only runs the device admin actions after first use, then stops the guest.
 #
 # DISK_QCOW2 is never booted or modified. --base-digest is the OS image the dev
 # image was built on, which the device's status step must report. The live system update is
@@ -24,8 +25,10 @@ shift
 out="$PWD/installed-desktop-artifacts"
 display="${TILO_VM_DISPLAY:-gl}"
 base_digest=""
+admin_only=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --admin-only) admin_only=true; shift ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --display) display="${2:?--display needs gl or 2d}"; shift 2 ;;
     --base-digest) base_digest="${2:?--base-digest needs a digest}"; shift 2 ;;
@@ -305,6 +308,18 @@ done
 "$vm" keys ret
 "$vm" test native-atspi-smoke.sh oobe-finished
 
+# The device admin drives the session over SSH through the action model.
+# The focused run uses the same login and checks as the full desktop run.
+admin_actions() {
+  at "the device admin's actions"
+  "$vm" test installed-admin-actions.sh
+}
+if "$admin_only"; then
+  admin_actions
+  note "the installed device admin actions passed"
+  exit 0
+fi
+
 # A desktop that reached its first session can still be degraded. No unit may
 # have failed by now, and the rollback confirmation (which refuses to confirm
 # a degraded generation) must have run and succeeded. Before the app checks,
@@ -428,10 +443,7 @@ at 'the desktop chrome'
 # in its first minute.
 at "the session's context"
 "$vm" test session-context-check.sh
-# The device admin drives the session through the action model over their own
-# ssh login: no test control socket, no synthetic input.
-at "the device admin's actions"
-"$vm" test installed-admin-actions.sh
+admin_actions
 # Nothing an app runs is the device daemon's account: a launch with no person's session runs at
 # the app host as tilo-app, and so does the tilolang process Notes' window starts.
 "$vm" test booted-app-host.sh "$TILO_PASS"

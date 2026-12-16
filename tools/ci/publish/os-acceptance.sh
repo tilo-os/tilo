@@ -74,6 +74,11 @@ desktop() {
 splash() {
   python3 os/dev/check-boot-splash.py --arch "$arch" --out "$out/boot-splash" "oci:$image/oci:tilo"
 }
+# A focused desktop run has its own evidence and no full desktop verdict.
+admin() {
+  bash os/dev/test-installed-desktop.sh "$disk" --out "$out/admin" --admin-only
+}
+
 tracks=(devices desktop splash)
 # A run asked for some of the tracks boots those (`--input tracks=desktop`); the default boots all.
 if [[ -n ${T_INPUT_TRACKS:-} ]]; then
@@ -82,6 +87,7 @@ fi
 for track in "${tracks[@]}"; do
   case $track in
     devices|desktop|splash) ;;
+    admin) (( ${#tracks[@]} == 1 )) || die "run tracks=admin alone; desktop includes it" ;;
     *) die "unknown track: $track" ;;
   esac
 done
@@ -128,6 +134,7 @@ if ((status != 0)); then
   for track in "${failed[@]}"; do
     case $track in
       devices) failure="$out/joined-device/failure.txt" ;;
+      admin) failure="$out/admin/failure.txt" ;;
       desktop) failure="$out/installed-desktop/failure.txt" ;;
       *) continue ;;
     esac
