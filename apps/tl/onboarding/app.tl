@@ -146,7 +146,7 @@ fn codecs_outcome_title(s: session.Setup) -> Text {
 
 fn codecs_outcome_message(s: session.Setup) -> Text {
     if s.codecs_state == "failed" {
-        "You can skip this step and install more formats later in Settings → Updates."
+        "You can skip this step and install more formats later under Updates in Settings."
     } else if s.codecs_error != "" {
         s.codecs_error
     } else if s.codecs_state == "not-installed" and s.codecs_running {
@@ -408,7 +408,7 @@ template view nearby_page(s: session.Setup, code: State<Text>) {
     stack(gap: .section) {
         page_title("Add this computer with a code")
         paragraph(
-            "On your other device, open Settings → Devices and access → Add a device. Enter the code here, then approve this computer there.",
+            "On your other device, open Settings. Under Devices and access, choose “Add a device”. Enter the code here, then approve this computer there.",
         )
         if s.error != "" {
             // The banner's title names the cause, which a screen reader speaks first.
@@ -1190,7 +1190,7 @@ view footer(s: session.Setup, full_screen: Bool) {
                     "Use a code from another device",
                     icon: .monitor,
                     secondary: "Get a code in Settings",
-                    description: "On your other device, open Settings → Devices and access → Add a device",
+                    description: "On your other device, open Settings. Under Devices and access, choose “Add a device”",
                     disclosure: true,
                 ) {
                     on activate: session.choose(s, option: "nearby")

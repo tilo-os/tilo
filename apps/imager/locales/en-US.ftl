@@ -218,7 +218,7 @@ installer-preview-migrate-heading = Files and accounts
 installer-preview-migrate-intro = One identity opens your workspaces on every device.
 
 installer-preview-ticket-label = One-time code
-installer-migrate-ticket-help = On your other device, open Settings → Devices and access → Add a device. Enter the code here, then approve this computer there.
+installer-migrate-ticket-help = On your other device, open Settings. Under Devices and access, choose “Add a device”. Enter the code here, then approve this computer there.
 installer-migrate-later = Later
 
 installer-migrate-sign-in = Sign in
