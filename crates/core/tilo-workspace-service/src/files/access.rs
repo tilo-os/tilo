@@ -412,7 +412,7 @@ pub fn reads_path(
 /// Whether the item at `path` reads to `whole`, the party deciding the whole tree, or to `items`,
 /// the one the rules on items are decided for. An agent's `items` names the agent alone, so a
 /// share made to its person does not reach it. A live Deny either holds on the item, a folder
-/// above it or the whole tree is final for both.
+/// above it or the tree's own records is final for both.
 #[must_use]
 pub fn reads_path_as(
     (whole, items): (&Party<'_>, &Party<'_>),
@@ -422,13 +422,11 @@ pub fn reads_path_as(
     let [records, listing, _] = &tree.whole;
     let reading = [records.clone(), listing.clone()];
     let chain = tree.chain(path);
-    let refused = |party: &Party<'_>| {
-        party.denied_on(&chain, ActionKind::Read, context).is_some()
-            || reading.iter().any(|node| {
-                let decision = party.decide(node, ActionKind::Read, context);
-                decision.answer == Answer::Deny && decision.grant().is_some()
-            })
+    let item = Item {
+        whole: &reading,
+        chain: &chain,
     };
+    let refused = |party: &Party<'_>| party.denied_item(item, ActionKind::Read, context).is_some();
     if refused(whole) || refused(items) {
         return false;
     }

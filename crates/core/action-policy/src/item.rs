@@ -22,7 +22,10 @@ use crate::{Answer, Authority, Basis, Context, Decision, Party, TreePath};
 #[derive(Clone, Copy, Debug)]
 pub struct Item<'a> {
     /// The nodes the tree as a whole is decided at for this item: the party's role over the
-    /// whole tree lets it in only where every one of them allows.
+    /// whole tree lets it in only where every one of them allows. The first is the tree's own
+    /// records: a Deny there keeps the party from all of the tree. A Deny on another (listing
+    /// the tree, writing a file anywhere in it) keeps only what the whole tree's decision gives,
+    /// and a share of an item still lets them into that item.
     pub whole: &'a [TreePath],
     /// The item's own node, then each folder's above it, nearest first.
     pub chain: &'a [TreePath],
@@ -32,7 +35,7 @@ impl<'g> Party<'g> {
     /// The one decision for `kind` on `item` ([`crate::item`]).
     #[must_use]
     pub fn decide_item(&self, item: Item<'_>, kind: ActionKind, cx: &Context<'_>) -> Decision<'g> {
-        if let Some(denied) = self.denied_on(item.chain, kind, cx) {
+        if let Some(denied) = self.denied_item(item, kind, cx) {
             return denied;
         }
         let nearest = (item.chain.iter()).find(|node| self.rules_at(node, kind, cx));
@@ -55,6 +58,42 @@ impl<'g> Party<'g> {
         }
     }
 
+    /// The live Deny naming the party for `kind` that refuses `item` whatever else allows it
+    /// ([`crate::item`]): one on the item or a folder above it ([`Self::denied_on`]), or one
+    /// whose node covers the tree's own records, the first of `item.whole` (on the tree, its app
+    /// or the whole workspace), which is a Deny on the folder above everything.
+    #[must_use]
+    pub fn denied_item(
+        &self,
+        item: Item<'_>,
+        kind: ActionKind,
+        cx: &Context<'_>,
+    ) -> Option<Decision<'g>> {
+        self.denied_on(item.chain, kind, cx).or_else(|| {
+            let records = item.whole.first()?;
+            let here = self.decide_unscoped(records, kind, cx);
+            if here.answer == Answer::Allow && matches!(here.basis, Basis::Owner) {
+                return None;
+            }
+            if here.answer == Answer::Deny && here.grant().is_some() {
+                return Some(here);
+            }
+            // Any live Deny naming the party over the records, whatever Allow a more specific
+            // node or grantee wins the decision there with.
+            self.deciding(cx)
+                .find(|grant| {
+                    grant.answer == Answer::Deny
+                        && grant.kinds.contains(kind)
+                        && grant.is_live(cx)
+                        && cx.covers(&grant.node, records)
+                })
+                .map(|deny| Decision {
+                    answer: Answer::Deny,
+                    basis: Basis::Grant(deny),
+                })
+        })
+    }
+
     /// The live Deny naming the party for `kind` on one of `chain` (an item's node and its
     /// folders'), which refuses the item whatever else allows it ([`crate::item`]). Found
     /// whatever part of the workspace the party's role is over: a share of a folder makes a Deny
@@ -68,8 +107,25 @@ impl<'g> Party<'g> {
     ) -> Option<Decision<'g>> {
         chain.iter().find_map(|node| {
             let here = self.decide_unscoped(node, kind, cx);
-            (here.answer == Answer::Deny && here.grant().is_some_and(|deny| deny.node == *node))
-                .then_some(here)
+            if here.answer == Answer::Allow && matches!(here.basis, Basis::Owner) {
+                return None;
+            }
+            if here.answer == Answer::Deny && here.grant().is_some_and(|deny| deny.node == *node) {
+                return Some(here);
+            }
+            // Any live Deny naming the party there, whatever Allow a more specific grantee wins
+            // the node's decision with: a Deny to their role stands beside a share to them.
+            self.deciding(cx)
+                .find(|grant| {
+                    grant.answer == Answer::Deny
+                        && grant.node == *node
+                        && grant.kinds.contains(kind)
+                        && grant.is_live(cx)
+                })
+                .map(|deny| Decision {
+                    answer: Answer::Deny,
+                    basis: Basis::Grant(deny),
+                })
         })
     }
 
@@ -253,6 +309,83 @@ mod tests {
         tree.policy
             .grants
             .push(roles::block_grant("w", PERSON, Grantee::person(OWNER)));
+        assert_eq!(tree.answer(&NOTES, ActionKind::Read), Answer::Deny);
+    }
+
+    /// A Deny over the whole tree is one on the folder above everything: a share of an item
+    /// inside it lifts none of it.
+    #[test]
+    fn a_deny_over_the_whole_tree_outranks_a_share() {
+        let mut tree = Tree::new();
+        tree.share("trip", Role::Editor);
+        assert_eq!(tree.answer(&NOTES, ActionKind::Read), Answer::Allow);
+        tree.policy.grants.push(Grant::new(
+            "deny-files",
+            Grantee::person(PERSON),
+            TreePath::workspace("w").app("files"),
+            KindSet::ALL,
+            Answer::Deny,
+            Grantee::person(OWNER),
+        ));
+        assert_eq!(tree.answer(&NOTES, ActionKind::Read), Answer::Deny);
+    }
+
+    /// A Deny over the tree's records, on the app that keeps the tree or on the workspace, is one
+    /// on the folder above everything too: a share of an item inside it lifts none of it.
+    #[test]
+    fn a_deny_above_the_trees_records_outranks_a_share() {
+        let records = TreePath::workspace("w")
+            .app("files")
+            .kind("tree")
+            .resource("tree");
+        for over in [
+            TreePath::workspace("w").app("files"),
+            TreePath::workspace("w"),
+        ] {
+            let mut tree = Tree::new();
+            tree.share("trip", Role::Editor);
+            tree.policy.grants.push(Grant::new(
+                "deny-over",
+                Grantee::person(PERSON),
+                over.clone(),
+                KindSet::READ,
+                Answer::Deny,
+                Grantee::person(OWNER),
+            ));
+            let whole = [records.clone()];
+            let chain: Vec<TreePath> = NOTES.iter().map(|at| item("w", at)).collect();
+            let cx = Context::at(1);
+            let party = tree.policy.party(PERSON);
+            let item = Item {
+                whole: &whole,
+                chain: &chain,
+            };
+            assert_eq!(
+                party.decide_item(item, ActionKind::Read, &cx).answer,
+                Answer::Deny,
+                "a Deny on {over:?} is lifted by a share"
+            );
+            assert!(party.denied_item(item, ActionKind::Read, &cx).is_some());
+        }
+    }
+
+    /// A Deny to a role the person holds stands beside a share of the same folder to them: the
+    /// share names them more closely, and the Deny is still final.
+    #[test]
+    fn a_deny_to_their_role_stands_beside_a_share_to_them() {
+        let mut tree = Tree::new();
+        tree.policy
+            .members
+            .insert(PERSON.into(), Role::Viewer.into());
+        tree.grant("share", "trip", KindSet::ALL, Answer::Allow);
+        tree.policy.grants.push(Grant::new(
+            "deny-viewers",
+            Grantee::role(Role::Viewer),
+            item("w", "trip"),
+            KindSet::ALL,
+            Answer::Deny,
+            Grantee::person(OWNER),
+        ));
         assert_eq!(tree.answer(&NOTES, ActionKind::Read), Answer::Deny);
     }
 }
