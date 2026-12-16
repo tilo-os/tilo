@@ -126,6 +126,10 @@ pub struct ReadingProps {
     /// How far down the column the reader scrolled in the continuous mode: carries `0`..`1`.
     #[component(event(value = f64))]
     pub moved: Event,
+    /// Whether the last page, spread or bottom of the scrolling section is visible.
+    /// Reported after layout and whenever that answer changes, including on resize.
+    #[component(event(value = bool))]
+    pub at_end: Event,
     /// The passage the reader selected: carries the block, its first and last character.
     #[component(event(value = Vec<i64>))]
     pub selected: Event,
@@ -169,6 +173,8 @@ pub struct Reading {
     pages: Event,
     turned: Event,
     moved: Event,
+    at_end: Event,
+    reported_end: Option<bool>,
     selected: Event,
     showing: Event,
     rect: Rect,
@@ -457,6 +463,20 @@ impl Reading {
             self.report_turn();
         }
         self.note_page_start();
+        // The text anchor can stay fixed while resizing reveals or hides the end.
+        // Measure the settled viewport independently of passage notifications.
+        if !self.at_end.is_none()
+            && let Some(laid) = &self.laid
+        {
+            let at_end = match self.mode {
+                ReadingMode::Continuous => self.scroll_extent(laid) * (1.0 - self.place) <= 0.5,
+                ReadingMode::Paged | ReadingMode::TwoUp => self.page == self.bound(),
+            };
+            if self.reported_end != Some(at_end) {
+                self.reported_end = Some(at_end);
+                self.at_end.fire(Some(Value::Bool(at_end)));
+            }
+        }
     }
 
     /// Keep a source location through repeated reflows. Choosing the first word of
@@ -1073,6 +1093,8 @@ impl Described for Reading {
             boundary: Event::None,
             turned: Event::None,
             moved: Event::None,
+            at_end: Event::None,
+            reported_end: None,
             selected: Event::None,
             showing: Event::None,
             rect: Rect::ZERO,
@@ -1152,6 +1174,7 @@ impl Described for Reading {
             animate_turns,
             boundary,
             moved,
+            at_end,
             selected,
             showing,
         } = props;
@@ -1244,6 +1267,10 @@ impl Described for Reading {
             self.dirty = true;
         }
         self.moved = moved;
+        if self.section != section || text_changed || mode_changed || self.at_end.is_none() {
+            self.reported_end = None;
+        }
+        self.at_end = at_end;
         self.selected = selected;
         self.showing = showing;
         let reveal = reveal.and_then(|block| {
@@ -1609,6 +1636,51 @@ mod tests {
             tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
         ));
         Ok(())
+    }
+
+    #[test]
+    fn the_end_follows_the_visible_section_across_navigation_and_reflow() {
+        use tilo_ui_base::synthetic_input::named_key;
+
+        for mode in [
+            ReadingMode::Paged,
+            ReadingMode::TwoUp,
+            ReadingMode::Continuous,
+        ] {
+            let (mut book, queue) = reader(
+                &"A path leads from the garden to the sea. ".repeat(18),
+                None,
+            );
+            book.mode = mode;
+            book.at_end = Event::View(Intent::new(&queue, "r", "at_end"));
+            let report = || {
+                queue
+                    .take()
+                    .into_iter()
+                    .filter(|event| event.event == "at_end")
+                    .filter_map(|event| event.value)
+                    .collect::<Vec<_>>()
+            };
+            lay_out(&mut book, 480.0, 216.0).unwrap();
+            assert_eq!(report(), [Value::Bool(false)], "{mode:?}");
+            lay_out(&mut book, 480.0, 216.0).unwrap();
+            assert!(report().is_empty());
+            // The first word stays put while a taller viewport reveals the last.
+            lay_out(&mut book, 480.0, 1600.0).unwrap();
+            assert_eq!(report(), [Value::Bool(true)], "{mode:?}");
+            lay_out(&mut book, 480.0, 216.0).unwrap();
+            assert_eq!(report(), [Value::Bool(false)]);
+            for _ in 0..40 {
+                if !dispatch(&mut book, &named_key(NamedKey::PageDown)) {
+                    break;
+                }
+                lay_out(&mut book, 480.0, 216.0).unwrap();
+            }
+            assert_eq!(report(), [Value::Bool(true)], "{mode:?}");
+            assert!(dispatch(&mut book, &named_key(NamedKey::PageUp)));
+            lay_out(&mut book, 480.0, 216.0).unwrap();
+            assert_eq!(report(), [Value::Bool(false)]);
+        }
     }
 
     #[test]
