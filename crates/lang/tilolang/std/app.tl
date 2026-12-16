@@ -1364,10 +1364,11 @@ view thread_chip<T, M>(thread: T, count: Int, last: Option<M> = .none, archived:
             ui.Text(phrase("tilolang-thread-archived"), role: .caption, secondary: true)
         }
         if let m = last, made = created(m) {
-            ui.Avatar(who: made.who)
-            text(meta(m).title, role: .caption, secondary: true, truncate)
-            ui.Text("·", role: .caption, secondary: true)
-            ui.Time(made.at, role: .caption, secondary: true)
+            row(fill, min: 12rem, gap: .tight, align: .center) {
+                ui.Avatar(who: made.who, size: .small)
+                ui.Text(meta(m).title, role: .caption, secondary: true, fill: 1.0, truncate)
+                ui.Time(made.at, role: .caption, secondary: true)
+            }
         }
     }
 }

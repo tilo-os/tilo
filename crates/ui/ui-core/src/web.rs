@@ -1659,10 +1659,22 @@ impl WebRender for DeclaredTransport {
         }
         out.push_str(r#"</div><div class="w-track-tools">"#);
         if props.lyrics.is_some() {
-            button(out, "act_lyrics", Icon::Captions, "media-lyrics", None);
+            button(
+                out,
+                "act_lyrics",
+                Icon::Captions,
+                "media-lyrics",
+                props.lyrics,
+            );
         }
         if props.queue.is_some() {
-            button(out, "act_queue", Icon::ListMusic, "media-queue", None);
+            button(
+                out,
+                "act_queue",
+                Icon::ListMusic,
+                "media-queue",
+                props.queue,
+            );
         }
         if let Some(volume) = props.volume {
             let (icon, label) = if volume <= 0.0 {

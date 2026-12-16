@@ -369,7 +369,7 @@ view library(lib: Library) {
             }
         }
         band: {
-            band(lib)
+            band(lib, place)
         }
         actions: {
             ui.SearchButton()
@@ -435,7 +435,7 @@ view library(lib: Library) {
 /// the song is kept offline and the catalogue's stream otherwise; the band plays it on the
 /// window's engine, so its place and length are the sound's own. Under it, a stream its source
 /// stopped serving partway through says where it stopped, and one press continues it there.
-view band(lib: Library) {
+view band(lib: Library, place: Text) {
     let stopped = clock(lib.player_at.max(0.0).to_int())
     stack(fill, gap: .tight) {
         if let p = lib.playing {
@@ -444,6 +444,7 @@ view band(lib: Library) {
                 subtitle: if lib.player_trouble != "" { lib.player_trouble } else { p.artist },
                 error: lib.player_trouble != "",
                 art: p.cover,
+                art_name: p.title,
                 playing: p.state == .playing,
                 idle: p.track == "",
                 position: p.at,
@@ -456,8 +457,8 @@ view band(lib: Library) {
                 liked: if let s = lib.tracks.find(t -> t.id == p.track) {
                     s.liked
                 } else { false },
-                lyrics: true,
-                queue: true,
+                lyrics: place == "now_playing",
+                queue: place == "queue",
                 source: playing_source(lib, p),
                 fill,
             ) {
@@ -507,7 +508,7 @@ view track(tr: Track) {
             button(keep_offline(tr)) as keep_song
             button(like(tr)) as like_song
         }
-        band(lib)
+        band(lib, "")
         stack(gap: .related) {
             text(tr.title, role: .title)
             text(tr.artist, role: .subheading)
@@ -755,25 +756,47 @@ view mixtape(m: Mixtape) {
 }
 
 /// Keep the same footprint for a record whose cover is unavailable.
-view record_cover(cover: Text, title: Text) {
+view record_cover(cover: Text, title: Text, playing: Bool) {
     if cover != "" {
-        stack(min: 9rem, max: 9rem, height: 9rem) {
+        stack(min: 7rem, max: 7rem, height: 7rem) {
             ui.Image(cover, alt: title, fit: .cover)
         }
     } else {
+        // The pickup swings onto the groove as playback starts. Keeping
+        // the same shapes lets Drawing interpolate and honour reduced motion.
+        let tip = if playing { 0.66 } else { 0.91 }
+        let end = if playing { 0.62 } else { 0.91 }
         ui.Drawing(
             [
-                ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.1, fill: .some(.track)),
-                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.44, ry: 0.44, fill: .some(.ink)),
-                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.39, ry: 0.39, stroke: .some(.muted)),
-                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.35, ry: 0.35, stroke: .some(.muted)),
-                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.31, ry: 0.31, stroke: .some(.muted)),
-                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.19, ry: 0.19, fill: .some(.accent)),
-                ui.Shape.ellipse(cx: 0.5, cy: 0.5, rx: 0.035, ry: 0.035, fill: .some(.surface)),
+                ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.12, fill: .some(.track)),
+                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.4, ry: 0.4, fill: .some(.ink)),
+                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.36, ry: 0.36, stroke: .some(.muted)),
+                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.32, ry: 0.32, stroke: .some(.muted)),
+                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.26, ry: 0.26, stroke: .some(.muted)),
+                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.16, ry: 0.16, fill: .some(.accent)),
+                ui.Shape.ellipse(cx: 0.45, cy: 0.5, rx: 0.03, ry: 0.03, fill: .some(.surface)),
+                ui.Shape.line(
+                    x1: 0.89,
+                    y1: 0.13,
+                    x2: tip,
+                    y2: 0.62,
+                    stroke: .surface,
+                    weight: .strong,
+                ),
+                ui.Shape.line(
+                    x1: tip,
+                    y1: 0.62,
+                    x2: end,
+                    y2: 0.69,
+                    stroke: .accent,
+                    weight: .strong,
+                ),
+                ui.Shape.ellipse(cx: 0.89, cy: 0.13, rx: 0.055, ry: 0.055, fill: .some(.ink)),
+                ui.Shape.ellipse(cx: 0.89, cy: 0.13, rx: 0.023, ry: 0.023, fill: .some(.surface)),
             ],
             meaning: .decoration,
-            width: .some(144.0),
-            height: .some(144.0),
+            width: .some(112.0),
+            height: .some(112.0),
         )
     }
 }
@@ -788,12 +811,14 @@ view home_page(lib: Library, place: State<Text>) {
             if let p = lib.playing {
                 ui.Card {
                     row(gap: .section, align: .center, wrap: true) {
-                        record_cover(p.cover, p.title)
-                        stack(fill, min: 10rem, gap: .related) {
+                        record_cover(p.cover, p.title, p.state == .playing)
+                        stack(fill, min: 9rem, gap: .related) {
                             stack(gap: .tight) {
                                 text(p.title, role: .title)
-                                if p.artist != "" {
-                                    text(p.artist, role: .subheading, secondary: true)
+                                if let song = lib.tracks.find(t -> t.id == p.track) {
+                                    text(row_line(song), role: .body, secondary: true)
+                                } else if p.artist != "" {
+                                    text(p.artist, role: .body, secondary: true)
                                 }
                             }
                             row(gap: .tight, wrap: true) {
@@ -804,7 +829,12 @@ view home_page(lib: Library, place: State<Text>) {
                                 ) {
                                     on press: set(place, "now_playing")
                                 }
-                                ui.Button(place_title("queue"), icon: .list) {
+                                ui.Button(
+                                    place_title("queue"),
+                                    icon: .list,
+                                    icon_only: true,
+                                    role: .plain,
+                                ) {
                                     on press: set(place, "queue")
                                 }
                             }
@@ -1079,7 +1109,7 @@ view now_playing_page(lib: Library) {
             } else {
                 let song = lib.tracks.find(t -> t.id == p.track)
                 row(gap: .group, align: .start, wrap: true) {
-                    record_cover(p.cover, p.title)
+                    record_cover(p.cover, p.title, p.state == .playing)
                     stack(gap: .related, fill) {
                         text(p.title, role: .title)
                         text(p.artist, role: .subheading, secondary: true)

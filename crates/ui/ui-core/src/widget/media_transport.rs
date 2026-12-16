@@ -281,10 +281,60 @@ pub(crate) mod metrics_local {
         m: &Metrics,
         width: f64,
     ) -> (Form, [Rect; CHILDREN], f64) {
-        layout(state, handed, m, width)
+        let (band, rects, height) = layout(state, handed, m, width);
+        (band.form, rects, height)
     }
 }
 use metrics_local::{Form, Metrics};
+
+/// Both the layout and the interactive tree follow the same fit decision.
+/// A caller with a More menu already owns its compact actions. Otherwise
+/// keep the playback modes beside play, and tools beside the track name.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Band {
+    form: Form,
+    modes: bool,
+    like: bool,
+    queue: bool,
+    lyrics: bool,
+}
+
+impl Band {
+    fn fit(state: &TransportState, handed: &[bool; CHILDREN], m: &Metrics, width: f64) -> Self {
+        let form = m.form(width);
+        if form != Form::Compact || state.more {
+            return Self {
+                form,
+                ..Self::default()
+            };
+        }
+        let inner = width - 2.0 * m.section;
+        let control = m.control_side();
+        let play = m.play.max(m.target);
+        let skip = m.skip.max(m.target);
+        let modes = inner >= play + 2.0 * (skip + m.related + control + m.tight);
+        // Preserve a full cover and a readable title even on a touch screen.
+        let mut room = inner - m.top(form) - m.related - m.small * 0.75;
+        let mut reserve = |index: usize, offered: bool| {
+            if !handed[index] || !offered || room < control + m.tight {
+                return false;
+            }
+            room -= control + m.tight;
+            true
+        };
+        reserve(VOLUME_MENU, state.volume_known);
+        let queue = reserve(QUEUE, state.queue.is_some());
+        let like = reserve(LIKE, state.liked.is_some());
+        let lyrics = reserve(LYRICS, state.lyrics.is_some());
+        Self {
+            form,
+            modes,
+            like,
+            queue,
+            lyrics,
+        }
+    }
+}
 
 #[derive(Default)]
 struct Shared {
@@ -292,7 +342,7 @@ struct Shared {
     revision: Cell<u64>,
     events: RefCell<Vec<TransportEvent>>,
     metrics: Cell<Metrics>,
-    form: Cell<Form>,
+    form: Cell<Band>,
     more: Cell<Rect>,
     origin: Cell<Point>,
     placed: Cell<[Rect; CHILDREN]>,
@@ -1393,7 +1443,8 @@ fn handed(actions: &TransportActions) -> [bool; CHILDREN] {
     })
 }
 
-fn present(index: usize, state: &TransportState, form: Form, handed: &[bool; CHILDREN]) -> bool {
+fn present(index: usize, state: &TransportState, band: Band, handed: &[bool; CHILDREN]) -> bool {
+    let form = band.form;
     // The rail is a reading, not only a control: a track whose length is known shows where it is
     // even where the lock screen hands nothing that could move it.
     if !handed[index] && index != SCRUBBER {
@@ -1419,11 +1470,11 @@ fn present(index: usize, state: &TransportState, form: Form, handed: &[bool; CHI
                     && state.art == TransportArt::Placeholder
                     && state.art_name.trim().is_empty())
         }
-        LIKE => wide && state.liked.is_some(),
-        LYRICS => wide && state.lyrics.is_some(),
-        SHUFFLE => wide && state.shuffle.is_some(),
-        REPEAT => wide && state.repeat.is_some(),
-        QUEUE => wide && state.queue.is_some(),
+        LIKE => (wide || band.like) && state.liked.is_some(),
+        LYRICS => (wide || band.lyrics) && state.lyrics.is_some(),
+        SHUFFLE => (wide || band.modes) && state.shuffle.is_some(),
+        REPEAT => (wide || band.modes) && state.repeat.is_some(),
+        QUEUE => (wide || band.queue) && state.queue.is_some(),
         VOLUME | MUTE => form == Form::WideWithVolume,
         VOLUME_MENU => form != Form::WideWithVolume,
         MORE => !wide && state.more,
@@ -1917,10 +1968,9 @@ fn place_song(
 
 fn place_scrub(rects: &mut [Rect; CHILDREN], m: &Metrics, x0: f64, x1: f64, y: f64) {
     let row = Rect::new(x0, y, x1, y + m.scrub());
-    // The words stand at the row's foot, on the band's own inset, and the rail's line on theirs:
-    // the rest of the row is the target a finger reaches for, kept above the words rather than
-    // below them, so the plate's foot reads as deep as its head.
-    let ink = Rect::new(row.x0, row.y1 - m.caption, row.x1, row.y1);
+    // Centre the ink in the full hit area. A tall finger target must not
+    // run off the bottom of the window or leave a void under the controls.
+    let ink = Rect::from_center_size(row.center(), (row.width(), m.caption));
     let text = |a: f64, b: f64| Rect::new(a, ink.y0, b, ink.y1);
     rects[ELAPSED] = text(ink.x0, ink.x0 + m.time);
     rects[TOTAL] = text(ink.x1 - m.time, ink.x1);
@@ -1940,9 +1990,10 @@ fn layout(
     handed: &[bool; CHILDREN],
     m: &Metrics,
     width: f64,
-) -> (Form, [Rect; CHILDREN], f64) {
-    let form = m.form(width);
-    let on = std::array::from_fn(|index| present(index, state, form, handed));
+) -> (Band, [Rect; CHILDREN], f64) {
+    let band = Band::fit(state, handed, m, width);
+    let form = band.form;
+    let on = std::array::from_fn(|index| present(index, state, band, handed));
     let mut rects = [Rect::ZERO; CHILDREN];
     let known = state.duration_ms > 0.0;
     let height = if known {
@@ -1980,41 +2031,36 @@ fn layout(
         };
         run.push_back(MORE, m.control_side(), m.control_side(), m.sibling);
         run.push_back(VOLUME_MENU, m.control_side(), m.control_side(), m.sibling);
+        for index in [QUEUE, LYRICS, LIKE] {
+            run.push_back(index, m.control_side(), m.control_side(), m.tight);
+        }
         let text_end = run.x;
-        nudge_ink(&mut rects, &on, &[MORE, VOLUME_MENU]);
+        nudge_ink(&mut rects, &on, &[MORE, VOLUME_MENU, QUEUE, LYRICS, LIKE]);
         place_song(&mut rects, on, m, (x0, text_end), top, mid);
         let controls_y = y0 + top + m.related;
         let controls_mid = controls_y + controls_h / 2.0;
-        // Only the controls the band holds take room: the place stands in the middle of
-        // whatever is there, with no space kept for a previous or next song it does not have.
-        let trio = [
-            (PREVIOUS, m.skip, m.related),
-            (PLAY, m.play, m.related),
-            (NEXT, m.skip, 0.0),
-        ];
-        let row = trio.iter().fold(
-            (0.0, 0.0, false),
-            |(span, last_gap, any), (index, side, gap)| {
-                if on[*index] {
-                    (span + if any { last_gap } else { 0.0 } + side, *gap, true)
-                } else {
-                    (span, last_gap, any)
-                }
-            },
-        );
-        let mut run = Run {
-            rects: &mut rects,
-            on,
-            x: f64::midpoint(x0, x1) - row.0 / 2.0,
-            mid: controls_mid,
-        };
-        run.push(PREVIOUS, m.skip, m.related);
-        run.push(PLAY, m.play, m.related);
-        run.push(NEXT, m.skip, 0.0);
+        // Anchor play independently of whether a neighbour is available.
+        let center = f64::midpoint(x0, x1);
+        let play = m.play.max(m.target);
+        let skip = m.skip.max(m.target);
+        let control = m.control_side();
+        let pitch = (play + skip) / 2.0 + m.related;
+        let mode_pitch = pitch + (skip + control) / 2.0 + m.tight;
+        for (index, delta, size) in [
+            (SHUFFLE, -mode_pitch, control),
+            (PREVIOUS, -pitch, skip),
+            (PLAY, 0.0, play),
+            (NEXT, pitch, skip),
+            (REPEAT, mode_pitch, control),
+        ] {
+            if on[index] {
+                rects[index] = square(center + delta - size / 2.0, controls_mid, size);
+            }
+        }
         if known {
             place_scrub(&mut rects, m, x0, x1, controls_y + controls_h + m.tight);
         }
-        return (form, rects, height);
+        return (band, rects, height);
     }
     let inner = x1 - x0;
     let middle = y0 + (height - 2.0 * side) / 2.0;
@@ -2090,7 +2136,7 @@ fn layout(
     if known {
         place_scrub(&mut rects, m, c0, c1, scrub_y);
     }
-    (form, rects, height)
+    (band, rects, height)
 }
 
 fn policy(shared: &Shared, ctx: &mut ManualContext<'_>) -> Result<Size<f32>, WidgetLayoutError> {
@@ -2101,13 +2147,13 @@ fn policy(shared: &Shared, ctx: &mut ManualContext<'_>) -> Result<Size<f32>, Wid
     } else {
         0.0
     };
-    let (form, rects, height) = layout(
+    let (band, rects, height) = layout(
         &shared.state.borrow(),
         &shared.handed.get(),
         &metrics,
         width,
     );
-    shared.form.set(form);
+    shared.form.set(band);
     shared.more.set(rects[MORE]);
     shared.placed.set(rects);
     for (index, rect) in rects.into_iter().enumerate() {
@@ -2127,7 +2173,7 @@ pub struct MediaTransport {
     content: Manual,
     shared: Rc<Shared>,
     theme: Option<Theme>,
-    built_form: Form,
+    built_form: Band,
     structure_dirty: bool,
     swipe: Option<Point>,
     cursor: Point,

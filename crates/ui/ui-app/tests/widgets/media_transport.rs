@@ -274,6 +274,52 @@ fn the_state_follows_its_declaration() {
 }
 
 #[test]
+fn the_player_keeps_its_actions_on_a_phone_without_a_more_menu() {
+    use tilo_ui_base::interaction::InteractionEnvironment;
+
+    let (mut h, feed) = banded(
+        TransportState {
+            more: false,
+            ..playing()
+        },
+        390,
+    );
+    h.set_interaction_environment(InteractionEnvironment::TOUCH);
+    for width in [390, 240, 390, 1280, 390] {
+        for _ in 0..3 {
+            h.relayout_at((width, 700)).expect("resize player");
+        }
+        let play = control(&h, "transport.play").expect("play remains reachable");
+        assert!((play.center().x - f64::from(width) / 2.0).abs() < 1.0);
+        let seek = control(&h, "transport.position").expect("seek");
+        assert!(play.y1 <= seek.y0 && seek.y1 <= 700.0);
+        if width == 240 {
+            assert!(control(&h, "transport.shuffle").is_none());
+            continue;
+        }
+        let keys = bindings(&h);
+        for id in ["transport.shuffle", "transport.repeat", "transport.like"] {
+            assert!(
+                control(&h, id).is_some() && keys.contains_key(id),
+                "{id} at {width}"
+            );
+        }
+        let queue = control(&h, "transport.queue").expect("queue");
+        h.tap_at(queue.center().x, queue.center().y);
+        assert_eq!(
+            feed.take_events(),
+            vec![TransportEvent::Queue],
+            "at {width} queue {queue:?}, play {play:?}, scrub {seek:?}"
+        );
+    }
+    // Moving a mouse after touch reflows the band for the finer pointer.
+    h.hover_at(10.0, 10.0);
+    h.relayout_at((390, 700)).expect("switch to pointer");
+    press(&mut h, "transport.queue");
+    assert_eq!(feed.take_events(), vec![TransportEvent::Queue]);
+}
+
+#[test]
 fn a_narrow_transport_folds_the_rest_behind_more() {
     let (mut h, feed) = banded(playing(), 480);
     for id in ["transport.shuffle", "transport.repeat", "transport.volume"] {

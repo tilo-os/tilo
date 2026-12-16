@@ -7,10 +7,8 @@ use std::cell::Cell;
 use vello::kurbo::Rect;
 
 use super::layout::plan_columns;
-use super::{
-    Frame, Inputs, ManualContext, NavGeometry, NavShell, Part, WidgetLayoutError, measure,
-};
-use tilo_ui_base::widget::Element;
+use super::{Frame, Inputs, ManualContext, NavGeometry, NavShell, Part, WidgetLayoutError};
+use tilo_ui_base::widget::{Element, manual::MeasureConstraint};
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Band {
@@ -67,8 +65,16 @@ pub(super) fn measure_band(
     width: f64,
 ) -> Result<(), WidgetLayoutError> {
     if let Some(index) = inputs.parts.iter().position(|part| *part == Part::Band) {
-        let (_, height) = measure(ctx, index, Some(width))?;
-        inputs.band.height.set(height);
+        // The band spans every column. Measuring at its natural width can
+        // reserve a stacked player's height even when the controls fit in one row.
+        let band = ctx.measure(
+            index,
+            taffy::Size {
+                width: MeasureConstraint::Exact(tilo_ui_base::num::f32_of_f64(width)),
+                height: MeasureConstraint::Intrinsic,
+            },
+        )?;
+        inputs.band.height.set(f64::from(band.size.height));
     }
     Ok(())
 }
