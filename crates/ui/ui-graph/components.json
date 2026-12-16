@@ -7514,6 +7514,14 @@
           "value": {
             "list": "int"
           }
+        },
+        {
+          "name": "positioned",
+          "doc": "One resume point after layout. The list starts with the four fields of showing, then section, page and page count (zero in continuous mode). The second argument is the exact scroll fraction within the section.",
+          "value": {
+            "list": "int"
+          },
+          "at": "float"
         }
       ],
       "semantics": {

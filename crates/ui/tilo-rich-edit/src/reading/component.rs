@@ -171,6 +171,11 @@ pub struct ReadingProps {
     /// section and the section length. A paragraph break counts as one character.
     #[component(event(value = Vec<i64>))]
     pub showing: Event,
+    /// One resume point after layout. The list starts with the four fields of
+    /// showing, then section, page and page count (zero in continuous mode).
+    /// The second argument is the exact scroll fraction within the section.
+    #[component(event(value = Vec<i64>, at = f64))]
+    pub positioned: Event,
 }
 
 /// The passages a reader selected here, in the text's coordinates.
@@ -219,6 +224,8 @@ pub struct Reading {
     reported_preview: Option<[i64; 7]>,
     selected: Event,
     showing: Event,
+    positioned: Event,
+    reported_position: Option<([i64; 7], f64)>,
     rect: Rect,
     laid: Option<Laid>,
     reported: Option<usize>,
@@ -626,8 +633,38 @@ impl Reading {
         // A short chapter can use up fewer turns than were requested.
         // Crossing its edge uses one more. Report the visible passage first.
         let remaining = steps - (page.cast_signed() - landing.cast_signed());
-        if remaining != 0 {
-            self.request_section(remaining > 0, remaining - remaining.signum());
+        if remaining == 0 || !self.request_section(remaining > 0, remaining - remaining.signum()) {
+            self.report_position();
+        }
+    }
+
+    fn report_position(&mut self) {
+        if self.positioned.is_none() || self.crossing.is_some() {
+            return;
+        }
+        let Some(laid) = &self.laid else { return };
+        let (block, character) = self.anchor.unwrap_or_default();
+        let [block, character, offset, length] = Self::passage_position(laid, block, character);
+        let (pages, place) = if self.mode == ReadingMode::Continuous {
+            (0, self.place)
+        } else {
+            (self.page_count(), 0.0)
+        };
+        let position = [
+            block,
+            character,
+            offset,
+            length,
+            self.section.unwrap_or_default(),
+            i64::try_from(self.page).unwrap_or(i64::MAX),
+            i64::try_from(pages).unwrap_or(i64::MAX),
+        ];
+        if self.reported_position != Some((position, place)) {
+            self.reported_position = Some((position, place));
+            self.positioned.fire(Some(Value::List(vec![
+                Value::List(position.map(Value::Int).into()),
+                Value::Float(place),
+            ])));
         }
     }
 
@@ -1443,6 +1480,8 @@ impl Described for Reading {
             reported_preview: None,
             selected: Event::None,
             showing: Event::None,
+            positioned: Event::None,
+            reported_position: None,
             rect: Rect::ZERO,
             laid: None,
             reported: None,
@@ -1538,6 +1577,7 @@ impl Described for Reading {
             at_end,
             selected,
             showing,
+            positioned,
         } = props;
         let mut style = ReadingStyle::with_scale(scale.map_or(1.0, tilo_ui_base::num::f32_of_f64));
         if let Some(spacing) = spacing {
@@ -1720,6 +1760,10 @@ impl Described for Reading {
         self.previewed = previewed;
         self.selected = selected;
         self.showing = showing;
+        if self.positioned.is_none() || text_changed {
+            self.reported_position = None;
+        }
+        self.positioned = positioned;
         let reveal = reveal.and_then(|block| {
             let block = usize::try_from(block).ok()?;
             let character = reveal_character
