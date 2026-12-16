@@ -1376,7 +1376,14 @@ view thread_chip<T, M>(thread: T, count: Int, last: Option<M> = .none, archived:
         if let m = last, made = created(m) {
             row(fill, min: 12rem, gap: .tight, align: .center) {
                 ui.Avatar(who: made.who, size: .small)
-                ui.Text(meta(m).title, role: .caption, secondary: true, fill: 1.0, truncate)
+                ui.Text(
+                    meta(m).title,
+                    role: .caption,
+                    secondary: true,
+                    fill: 1.0,
+                    lines: if space.compact { 2 } else { 1 },
+                    truncate,
+                )
                 ui.Time(made.at, role: .caption, secondary: true)
             }
         }

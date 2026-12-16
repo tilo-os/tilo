@@ -3989,27 +3989,12 @@ view composer(
     let stop: Option<Action> = if let t = working_turn(said) {
         .some(host.cancel(t.record))
     } else { .none }
+    // Keep the conversation in view on a phone. The editor stays
+    // mounted across width changes, including its selection and draft.
+    let compact = space.compact
     stack(gap: .tight) {
-        row(gap: .tight, align: .center, wrap: true) {
-            if space.compact {
-                ui.MenuButton("Format", icon: .bold, role: .plain) {
-                    ui.MenuItem("Bold", icon: .bold) {
-                        on choose: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
-                    }
-                    ui.MenuItem("Italic", icon: .italic) {
-                        on choose: set(asked, asked + 1).then(set(format_ask, "italic:{asked + 1}"))
-                    }
-                    ui.MenuItem("Inline code", icon: .code) {
-                        on choose: set(asked, asked + 1).then(set(format_ask, "code:{asked + 1}"))
-                    }
-                    ui.MenuItem("Code block", icon: .file_code) {
-                        on choose: set(asked, asked + 1).then(set(format_ask, "fence:{asked + 1}"))
-                    }
-                    ui.MenuItem("Quote", icon: .quote) {
-                        on choose: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
-                    }
-                }
-            } else {
+        if not compact {
+            row(gap: .tight, align: .center, wrap: true) {
                 ui.Button("Bold", icon: .bold, icon_only: true, role: .plain, size: .small) {
                     on press: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
                 }
@@ -4031,26 +4016,34 @@ view composer(
                 ui.Button("Quote", icon: .quote, icon_only: true, role: .plain, size: .small) {
                     on press: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
                 }
+                spacer()
+                share_menu(to, compact, asked, format_ask)
             }
-            spacer()
-            share_menu(to)
         }
-        std.composer_draft(
-            draft,
-            placeholder,
-            if draft.files.is_empty()
-                and (agent or has_agent_turn(said))
-                and reads_as_call(draft.body.text) {
-                run_line(to, draft.body.text).then(clear_line(draft))
-            } else {
-                send(to, draft: .some(draft), reply_to: replying).then(set(replying, .none))
-            },
-            speakers: speakers(said),
-            attach: .some(file.choose(attach(draft))),
-            stop: stop,
-            ready: not draft.files.is_empty(),
-            format: format_ask,
-        )
+        row(gap: .none, align: .center) {
+            if compact {
+                share_menu(to, compact, asked, format_ask)
+            }
+            stack(fill) {
+                std.composer_draft(
+                    draft,
+                    placeholder,
+                    if draft.files.is_empty()
+                        and (agent or has_agent_turn(said))
+                        and reads_as_call(draft.body.text) {
+                        run_line(to, draft.body.text).then(clear_line(draft))
+                    } else {
+                        send(to, draft: .some(draft), reply_to: replying)
+                            .then(set(replying, .none))
+                    },
+                    speakers: speakers(said),
+                    attach: .some(file.choose(attach(draft))),
+                    stop: stop,
+                    ready: not draft.files.is_empty(),
+                    format: format_ask,
+                )
+            }
+        }
     }
 }
 
@@ -4848,14 +4841,49 @@ view live_share(m: Message, s: LiveShare) {
 
 /// The windows of this device a person may share into `to`, each through the shell's own share,
 /// the one they used last first.
-view share_menu(to: TextChannel | Thread | Direct) {
+view share_menu(
+    to: TextChannel | Thread | Direct,
+    compact: Bool,
+    asked: State<Int>,
+    format_ask: State<Option<Text>>,
+) {
     let mine = device.windows.all.filter(w -> not w.elsewhere).sort_by(w -> w.recency)
-    ui.MenuButton("Share a window", icon: .screen_share, icon_only: true) {
+    ui.MenuButton(
+        if compact { "Message tools" } else { "Share a window" },
+        icon: if compact { .ellipsis } else { .screen_share },
+        icon_only: true,
+        role: .plain,
+    ) {
+        if compact {
+            ui.MenuItem("Bold", icon: .bold, group: "Format") {
+                on choose: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
+            }
+            ui.MenuItem("Italic", icon: .italic, group: "Format") {
+                on choose: set(asked, asked + 1).then(set(format_ask, "italic:{asked + 1}"))
+            }
+            ui.MenuItem("Inline code", icon: .code, group: "Format") {
+                on choose: set(asked, asked + 1).then(set(format_ask, "code:{asked + 1}"))
+            }
+            ui.MenuItem("Code block", icon: .file_code, group: "Format") {
+                on choose: set(asked, asked + 1).then(set(format_ask, "fence:{asked + 1}"))
+            }
+            ui.MenuItem("Quote", icon: .quote, group: "Format") {
+                on choose: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
+            }
+        }
         if mine.is_empty() {
-            ui.MenuItem("Open the window you want to share, then come back here.", disabled: true)
+            ui.MenuItem(
+                "Open the window you want to share, then come back here.",
+                disabled: true,
+                group: if compact { "Share a window" },
+            )
         }
         for w in mine {
-            ui.MenuItem(std.say("Share {w.title}"), icon: .app_window) {
+            ui.MenuItem(
+                std.say("Share {w.title}"),
+                icon: .app_window,
+                group: if compact { "Share a window" },
+            ) {
                 on choose: share_window(to, window: w.key)
             }
         }
