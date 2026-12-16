@@ -1100,6 +1100,20 @@ action open_window(resource: host.Resource) {
             let projected = prop(of_kind(destination, "ui.ProgressBar")[0], "value")
                 .parse::<f64>().unwrap();
             assert!(projected > 0.2 && projected < 0.3, "the preview counts the book, not just this chapter");
+            assert_eq!(number_prop(of_kind(window.tree(), "ui.Reading")[0], "preview_at"), Some(8));
+            // A measurement for a page the slider already passed can arrive late.
+            let shows_destination = |window: &ViewInstance| {
+                let sheet = of_kind(window.tree(), "ui.ModalDialog").into_iter()
+                    .find(|node| node.key == dialog).unwrap();
+                of_kind(sheet, "ui.Text").iter().any(|node|
+                    text_prop(node, "value").starts_with("found it on the shingle"))
+            };
+            for (page, visible) in [(7, false), (8, true)] {
+                let measured = Value::List([2, 8, 145, 600, page, 0].map(Value::Int).into());
+                window.fire_with(&reading, "previewed", Some(&measured)).unwrap();
+                window.poll_patches().unwrap();
+                assert_eq!(shows_destination(&window), visible);
+            }
             assert_eq!(books.progress(&book, "page"), serde_json::json!(0));
             window.fire(&dialog, "act_secondary").unwrap();
             window.poll_patches().unwrap();
@@ -1147,6 +1161,7 @@ action open_window(resource: host.Resource) {
             ]));
             window.poll_patches().unwrap();
             let dialog = preview(&mut window, "Position in chapter", 75.0);
+            assert_eq!(number_prop(of_kind(window.tree(), "ui.Reading")[0], "preview_at"), Some(75));
             window.fire(&dialog, "act_primary").unwrap();
             window.poll_patches().unwrap();
             assert_eq!(books.progress(&book, "place"), serde_json::json!(0.75));

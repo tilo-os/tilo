@@ -3422,6 +3422,7 @@ view book_page(b: Book) {
     state destination: Int = 0
     state draft_page: Int = 0
     state draft_place: Float = 0.0
+    state inspected: List<Int> = []
     // In-reader quick settings and annotations panels.
     state show_settings: Bool = false
     state show_marks: Bool = false
@@ -3475,6 +3476,13 @@ view book_page(b: Book) {
     let finished = finished_by(b, invoker)
     let book_share = if last and finished { 1.0 } else { book_progress(b, chapter, within) }
     let book_pct = if last and finished { 100 } else { (book_share * 100.0).to_int().min(99) }
+    let target = destination.clamp(0, total_chapters - 1)
+    let same = target == chapter
+    let scrolling = mode == "continuous"
+    let target_page = if same and not scrolling { draft_page.clamp(0, pages.max(1) - 1) } else { 0 }
+    let target_place = if same and scrolling { draft_place } else { 0.0 }
+    let current = same and if scrolling { target_place == place } else { target_page == page }
+    let requested = if scrolling { (target_place * 100.0 + 0.5).to_int() } else { target_page }
     ui.NavShell(
         content_kind: .reading,
         title: b.title,
@@ -3689,6 +3697,7 @@ view book_page(b: Book) {
                             and find.trim() == "",
                         page: page,
                         place: place,
+                        preview_at: if seeking and same and not current { requested },
                         reveal: reveal.at(0),
                         reveal_character: reveal.at(1),
                         active_match: if found.at(3) == .some(chapter) {
@@ -3737,6 +3746,7 @@ view book_page(b: Book) {
                         on moved(p: Float): show_place(b, chapter, block_here, page, p)
                             .then(set(place, p))
                             .then(set(reveal, []))
+                        on previewed(position: List<Int>): set(inspected, position)
                         on showing(seeing: List<Int>): set(visible, seeing)
                             .then(set(visible_chapter, chapter))
                             .then(saw_blocks(b, seeing, chapter))
@@ -3818,7 +3828,8 @@ view book_page(b: Book) {
                             icon: .chevron_down,
                             description: "Go to location",
                         ) {
-                            on press: set(destination, chapter)
+                            on press: set(inspected, [])
+                                .then(set(destination, chapter))
                                 .then(set(draft_page, page.max(0)))
                                 .then(set(draft_place, place))
                                 .then(set(seeking, true))
@@ -3891,18 +3902,17 @@ view book_page(b: Book) {
         }
     }
     if seeking {
-        let target = destination.clamp(0, total_chapters - 1)
-        let same = target == chapter
-        let scrolling = mode == "continuous"
-        let target_page = if same and not scrolling {
-            draft_page.clamp(0, pages.max(1) - 1)
-        } else { 0 }
-        let target_place = if same and scrolling { draft_place } else { 0.0 }
-        let current = same and if scrolling { target_place == place } else { target_page == page }
+        // A slider can move again before the previous measurement arrives.
+        let measured = same
+            and not current
+            and inspected.at(4) == .some(requested)
+            and inspected.at(5) == .some(chapter)
         let preview = if current {
             book_share
         } else if not same {
             book_progress(b, target, 0.0)
+        } else if measured {
+            book_progress(b, target, passage_fraction(inspected))
         } else if scrolling {
             book_progress(b, target, target_place)
         } else {
@@ -3932,7 +3942,9 @@ view book_page(b: Book) {
                     )
                     spacer()
                     text(
-                        if same and not current { "≈{percent}%" } else { "{percent}%" },
+                        if same and not current and not measured {
+                            "≈{percent}%"
+                        } else { "{percent}%" },
                         role: .caption,
                     )
                 }
@@ -3983,11 +3995,11 @@ view book_page(b: Book) {
                 } else {
                     text("Start of chapter", secondary: true)
                 }
-                // Only quote a known position. A page number alone has no
-                // source offset until the reader has laid out that page.
                 let opening = target_page == 0 and target_place == 0.0
                 let excerpt = if current {
                     reading_excerpt(b, chapter, block_here, character)
+                } else if measured {
+                    reading_excerpt(b, target, inspected.at(0) ?? 0, inspected.at(1) ?? 0)
                 } else if opening { reading_excerpt(b, target, 0, 0) } else { "" }
                 let heading = b.chapters.at(target)?.title ?? ""
                 if heading != "" {
