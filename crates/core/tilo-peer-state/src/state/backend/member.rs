@@ -17,13 +17,12 @@ pub(in crate::state) fn role_in(
     if policy.owner.as_deref() == Some(person) {
         return Some(Role::Owner);
     }
-    let own = policy
-        .owner()
-        .and_then(tilo_action_policy::roles::workspace_of_person);
-    if own.as_deref() == Some(workspace) && !policy.kept_for_owner(device) {
+    let role = policy.members.get(person)?.role();
+    let own = (policy.owner())
+        .is_some_and(|owner| tilo_action_policy::roles::is_workspace_of_person(workspace, owner));
+    if own && !policy.kept_for_owner(device) {
         return None;
     }
-    let role = policy.members.get(person)?.role();
     let node = tilo_action_policy::TreePath::workspace(workspace);
     let blocked = policy.grants.iter().any(|grant| {
         grant.grantee.person_id() == Some(person)

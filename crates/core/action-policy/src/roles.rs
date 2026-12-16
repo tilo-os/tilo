@@ -63,6 +63,16 @@ pub fn workspace_of_person(person: &str) -> Option<String> {
     Some(person_workspace_id(&root))
 }
 
+/// Whether `workspace` is [`workspace_of_person`] of `person`, asked without writing either out:
+/// every write to a workspace asks it.
+#[must_use]
+pub fn is_workspace_of_person(workspace: &str, person: &str) -> bool {
+    let mut root = [0; 32];
+    let mut own = [0; uuid::fmt::Hyphenated::LENGTH];
+    hex::decode_to_slice(person, &mut root).is_ok()
+        && person_workspace(&root).hyphenated().encode_lower(&mut own) == workspace
+}
+
 /// Whether `node` is a device's settings resource: the settings app's
 /// `devices/<device>/settings/<name>` (`settings_store::placement`), kept in that device's person's
 /// own workspace. A device's settings are its owner's, so neither the workspace's ownership nor

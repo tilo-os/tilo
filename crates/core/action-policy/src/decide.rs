@@ -467,9 +467,7 @@ impl<'g> Party<'g> {
         self.grantees
             .iter()
             .filter_map(Grantee::person_id)
-            .any(|person| {
-                crate::roles::workspace_of_person(person).is_some_and(|own| own == workspace)
-            })
+            .any(|person| crate::roles::is_workspace_of_person(workspace, person))
     }
 
     /// The grants that can decide for this party: those naming one of its grantees

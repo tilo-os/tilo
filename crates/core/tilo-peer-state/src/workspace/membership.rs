@@ -836,10 +836,8 @@ fn entered(
 
 /// Whether `workspace`, as `policy` holds it, is its owner's own.
 fn persons_own(policy: &WorkspacePolicy, workspace: &str) -> bool {
-    let own = policy
-        .owner()
-        .and_then(tilo_action_policy::roles::workspace_of_person);
-    own.as_deref() == Some(workspace)
+    (policy.owner())
+        .is_some_and(|owner| tilo_action_policy::roles::is_workspace_of_person(workspace, owner))
 }
 
 /// The person, by user key in hex, of the device `device` (its key in hex) as `doc` names it by a
