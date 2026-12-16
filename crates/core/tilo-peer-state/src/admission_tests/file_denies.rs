@@ -153,6 +153,37 @@ fn member_change_in(
     sent(record, envelope)
 }
 
+/// The op this device signs founding `record`: `edit` makes its first change, in a document this
+/// device starts, and `message` writes its history entry.
+fn founding_op(
+    record: &str,
+    (key, _): (&SigningKey, &DeviceCert),
+    message: impl FnOnce(&AutoCommit) -> String,
+    edit: impl FnOnce(&mut AutoCommit),
+    now: SystemTime,
+) -> collab_types::SignedOp {
+    let mut doc = AutoCommit::new().with_actor(automerge::ActorId::from(
+        key.verifying_key().to_bytes().to_vec(),
+    ));
+    edit(&mut doc);
+    let message = message(&doc);
+    doc.commit_with(CommitOptions::default().with_message(message));
+    let author = collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes());
+    let mut envelope = collab_types::SignedOp::new_unsigned(
+        collab_types::DocumentMutation::Incremental(doc.save_after(&[]))
+            .encode()
+            .unwrap(),
+        collab_types::document_artifact_id(FILES, WORKSPACE, record),
+        author,
+        collab_types::document_attestation_id(FILES, WORKSPACE, record),
+        collab_types::OpKind::Change,
+        now,
+        1,
+    );
+    collab_types::sign_op(&mut envelope, key).unwrap();
+    envelope
+}
+
 /// `envelope`, a write of `record`, as this device sends it.
 fn sent(record: &str, envelope: collab_types::SignedOp) -> NeighbourMsg {
     NeighbourMsg::AppDocument {
@@ -342,8 +373,7 @@ tilo_test_env::scenario! {
             now,
         );
         let refused = take(&mut peer, message, now)
-            .err()
-            .expect("the claim on the file beside the kept one covers the kept file");
+            .expect_err("the claim on the file beside the kept one covers the kept file");
         assert_eq!(
             node_of(&peer, SECRET),
             secret,
@@ -440,8 +470,7 @@ tilo_test_env::scenario! {
             now,
         );
         take(&mut peer, message, now)
-            .err()
-            .expect("a chunk that does not hold the kept node was taken as making one");
+            .expect_err("a chunk that does not hold the kept node was taken as making one");
         assert_eq!(
             node_of(&peer, SECRET),
             secret,
@@ -472,8 +501,7 @@ tilo_test_env::scenario! {
             doc.put(&node, "kind", "file").unwrap();
         }, now);
         take(&mut peer, message, now)
-            .err()
-            .expect("replacing the map of nodes took the kept file with it");
+            .expect_err("replacing the map of nodes took the kept file with it");
         assert_eq!(
             node_of(&peer, SECRET),
             secret,
@@ -494,8 +522,7 @@ tilo_test_env::scenario! {
             doc.delete(ROOT, "nodes").unwrap();
         }, now);
         take(&mut peer, message, now)
-            .err()
-            .expect("deleting the map of nodes took the kept file with it");
+            .expect_err("deleting the map of nodes took the kept file with it");
         assert_eq!(
             node_of(&peer, SECRET),
             secret,
@@ -568,8 +595,7 @@ tilo_test_env::scenario! {
             now,
         );
         let refused = take(&mut peer, message, now)
-            .err()
-            .expect("the record the store keeps kept the file the tree's route does not name");
+            .expect_err("the record the store keeps kept the file the tree's route does not name");
         assert_eq!(
             node_of_in(&peer, &record, SECRET),
             secret,
@@ -706,8 +732,7 @@ tilo_test_env::scenario! {
             now,
         );
         let refused = take(&mut peer, message, now)
-            .err()
-            .expect("a file action re-addressed the kept file's content");
+            .expect_err("a file action re-addressed the kept file's content");
         assert!(
             aliases_of(&peer, &chunk()).is_empty(),
             "the kept file's content was re-addressed"
@@ -741,11 +766,35 @@ tilo_test_env::scenario! {
             now,
         );
         take(&mut peer, sent(&chunk(), envelope), now)
-            .err()
-            .expect("a migration claim re-addressed the kept file's content");
+            .expect_err("a migration claim re-addressed the kept file's content");
         assert!(
             aliases_of(&peer, &chunk()).is_empty(),
             "the kept file's content was re-addressed under a migration claim"
+        );
+    }
+
+    phase a_records_founding_may_carry_them_for_an_import;
+    {
+        let (peer, key, cert, now) = kept_from_secret();
+        let content = "aa".repeat(32);
+        // A record's founding carries what an import re-addressed, as a branch's records arrive
+        // whole: a receiver holding nothing takes it.
+        let envelope = founding_op(
+            &stored(&chunk()),
+            (&key, &cert),
+            |_| tilo_actions::FrameworkChange::Migrate.change_message(),
+            |doc| {
+                doc.put_object(ROOT, "nodes", ObjType::Map).unwrap();
+                let aliases = doc
+                    .put_object(ROOT, "file_version_aliases", ObjType::Map)
+                    .unwrap();
+                doc.put(&aliases, content.as_str(), "bb".repeat(32)).unwrap();
+            },
+            now,
+        );
+        assert!(
+            !decides_holding_nothing(&peer, &stored(&chunk()), &envelope, (&cert, now)),
+            "a record's founding could not carry the aliases an import re-addressed"
         );
     }
 }
@@ -769,8 +818,7 @@ tilo_test_env::scenario! {
             now,
         );
         take(&mut peer, message, now)
-            .err()
-            .expect("a chunk that keeps the kept file was taken off the list");
+            .expect_err("a chunk that keeps the kept file was taken off the list");
         assert_eq!(
             chunks_of(&peer),
             listed,

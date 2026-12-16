@@ -484,10 +484,10 @@ pub fn check_claims(
             None if claims_any_unit || inside => false,
             None => in_outbox(&claim.units),
         };
-        let queued_nothing = !queues && !outboxes.is_empty();
-        let mut footprint: Vec<UnitPath> = (queues || in_outbox(&claim.units))
-            .then(|| outboxes.clone())
-            .unwrap_or_default();
+        let mut footprint: Vec<UnitPath> = Vec::new();
+        if queues || in_outbox(&claim.units) {
+            footprint.extend(outboxes.iter().cloned());
+        }
         // A store's change is decided as the verb it was written under, which the store judged
         // when it wrote it: its edits of whole records bound what it may write, and grant nothing
         // beside the verb.
@@ -516,7 +516,7 @@ pub fn check_claims(
             };
             let kind = match kind {
                 _ if queues => ActionKind::Outside,
-                ActionKind::Outside if queued_nothing => ActionKind::Undoable,
+                ActionKind::Outside if !outboxes.is_empty() => ActionKind::Undoable,
                 kind => kind,
             };
             if store_member && !matches!(member, ClaimedAction::Verb { .. }) {
@@ -910,7 +910,8 @@ fn tree_write(
             // The record's own keys: its nodes, the chunks it lists, the hashes it re-addressed.
             Some([]) => match &op.key {
                 Key::Map(key) if key == FILES_TREE_NODES => write.anywhere(held),
-                Key::Map(key) if key == FILES_TREE_CHUNKS => write.listing(held, &op.action),
+                Key::Map(key) if key == FILES_TREE_CHUNKS => write.listing(held),
+                Key::Map(key) if key == FILES_TREE_ALIASES => write.aliases(held, None, None),
                 _ => write.tree = true,
             },
             // The op writes the node the map of nodes keeps at its own key, or a field of a node
@@ -925,7 +926,7 @@ fn tree_write(
             // An entry of the list of chunks, or of the re-addressed hashes.
             Some([key]) if key.as_str() == FILES_TREE_CHUNKS => write.chunk(&op.action),
             Some([key]) if key.as_str() == FILES_TREE_ALIASES => {
-                write.alias(held, taken, &op.key);
+                write.aliases(held, Some(taken), Some(&op.key));
             }
             // The tree's own structure, and a write this receiver cannot place.
             Some(_) => write.tree = true,
@@ -970,7 +971,7 @@ impl TreeWrite {
     /// record already keeps is replaced or deleted by nothing a build does, so it is refused —
     /// unlisting a chunk would take the nodes it keeps away from every device that rebuilds the
     /// tree from the list.
-    fn listing(&mut self, held: Option<&automerge::Automerge>, action: &automerge::legacy::OpType) {
+    fn listing(&mut self, held: Option<&automerge::Automerge>) {
         if chunks_map(held).is_some() {
             self.refuse = true;
         } else {
@@ -988,57 +989,29 @@ impl TreeWrite {
         }
     }
 
-    /// Note a write of the re-addressed hash `key` of the alias map. An older hash stands for the
-    /// content of every node that shows it, so the write is decided at each of them; and only a
-    /// branch's import re-addresses content (`FrameworkChange::Migrate`), so any other change
-    /// writing one is refused.
-    fn alias(
+    /// Note a write of the aliases, as the map itself or as one of its entries: refused once the
+    /// record has anything, and refused for a change that does not name a branch's import.
+    fn aliases(
         &mut self,
         held: Option<&automerge::Automerge>,
-        change: &automerge::Change,
-        key: &automerge::legacy::Key,
+        change: Option<&automerge::Change>,
+        key: Option<&automerge::legacy::Key>,
     ) {
-        if !is_migration(change) {
+        // A record's aliases answer older content hashes, and the nodes that show them live in
+        // the tree's chunks, never in the record that writes one: nothing here can be decided at
+        // a node. What is decided is that a branch's copied record arrives founded, so only a
+        // record with nothing yet may carry aliases, and only the change that names the import
+        // may write them. A stamp is the writer's own word, which is why nothing kept is
+        // accepted at all.
+        let kept = held.is_some_and(|held| !held.get_heads().is_empty());
+        let entry = key.is_none_or(|key| matches!(key, automerge::legacy::Key::Map(_)));
+        let import = change.is_none_or(is_migration);
+        if kept || !entry || !import {
             self.refuse = true;
-            return;
-        }
-        let automerge::legacy::Key::Map(hash) = key else {
-            self.tree = true;
-            return;
-        };
-        let showing = nodes_showing(held, hash);
-        if showing.is_empty() {
+        } else {
             self.tree = true;
         }
-        self.nodes.extend(showing);
     }
-}
-
-/// The nodes the record `held` keeps whose content is `hash`.
-fn nodes_showing(held: Option<&automerge::Automerge>, hash: &str) -> BTreeSet<String> {
-    use automerge::ReadDoc as _;
-    let Some(held) = held else {
-        return BTreeSet::new();
-    };
-    let mut showing = BTreeSet::new();
-    for map in nodes_maps(held) {
-        for node in held.keys(&map) {
-            let Ok(Some((automerge::Value::Object(automerge::ObjType::Map), entry))) =
-                held.get(&map, &node)
-            else {
-                continue;
-            };
-            let content = held
-                .get(&entry, FILES_TREE_HASH)
-                .ok()
-                .flatten()
-                .and_then(|(value, _)| value.into_string().ok());
-            if content.as_deref() == Some(hash) {
-                showing.insert(node);
-            }
-        }
-    }
-    showing
 }
 
 /// Whether `change` is the framework's own storage migration, the change a branch's import
