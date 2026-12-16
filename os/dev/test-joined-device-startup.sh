@@ -269,12 +269,6 @@ diff -u "$out/identity-before-notes.txt" "$out/identity-after-notes.txt" >&2 \
   || die "opening Notes wrote the identity directory"
 vm_b shot joined-notes >/dev/null 2>&1 \
   && cp -f "$run_b/joined-notes.png" "$out/" 2>/dev/null || true
-# Close that Notes again: the next one opens from the empty workspace's
-# launcher, as a person starting a note does.
-notes_pid="$(awk 'NF == 2 && $1 ~ /^:/ && $2 ~ /^[0-9]+$/ { pid = $2 } END { print pid }' "$out/notes-open.txt")"
-[[ "$notes_pid" =~ ^[0-9]+$ ]] || die "opening Notes named no process: $(cat "$out/notes-open.txt")"
-vm_b ssh "kill $notes_pid; for _ in \$(seq 1 50); do kill -0 $notes_pid 2>/dev/null || exit 0; sleep 0.1; done; exit 1" \
-  || die "the Notes the launch check opened did not close"
 # A note written on the joined device is durable, and Notes says so: the
 # keyboard types it, and the save state reads "Saved", never "Not saved".
 joined_sentence='Written on the joined device.'

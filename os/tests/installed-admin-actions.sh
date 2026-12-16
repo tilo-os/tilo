@@ -61,11 +61,6 @@ sys.exit(not any(sys.argv[1] in hit["label"] for hit in hits))' "$title" <<<"$fo
   [[ -n $found ]] || fail "nothing is offered on the note \"$title\" after 30 s"
 }
 
-if [[ ${1:-} == --find-note ]]; then
-  find_note "${2:?missing note title}"
-  exit 0
-fi
-
 # Each Notes window, by the resource its actions act on.
 notes_windows() {
   tilo-control windows --json \
@@ -83,17 +78,13 @@ close_notes() {
     }
   done
   for _ in $(seq 1 30); do
-    [[ -z $(notes_windows) ]] && return 0
+    open_windows=$(notes_windows) || { echo "windows read failed" >&2; return 1; }
+    [[ -z $open_windows ]] && return 0
     sleep 1
   done
-  echo "Notes windows still open 30 s after closing them: $(notes_windows)" >&2
+  echo "Notes windows still open 30 s after closing them: $open_windows" >&2
   return 1
 }
-
-# Earlier checks may have left Notes open, and opening an open app only
-# focuses it. Close those windows first, so the open below must produce a
-# new one.
-close_notes || fail "Notes was open before the check and did not close"
 
 # The checks after this one open apps from an empty workspace: leave it so,
 # whether this check passes or fails.
@@ -106,6 +97,20 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
+
+# The joined desktop opened Notes through the launcher. Check that same
+# window and let the normal cleanup close it before the keyboard check.
+if [[ ${1:-} == --find-note ]]; then
+  opened=$(notes_windows) || fail "windows read failed"
+  [[ -n $opened ]] || fail "no Notes window on the joined desktop"
+  find_note "${2:?missing note title}"
+  exit 0
+fi
+
+# Earlier checks may have left Notes open, and opening an open app only
+# focuses it. Close those windows first, so the open below must produce a
+# new one.
+close_notes || fail "Notes was open before the check and did not close"
 
 tilo open notes || fail "tilo open notes failed"
 
