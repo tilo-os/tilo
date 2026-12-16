@@ -178,7 +178,9 @@ check_browser() {
   wait_app_screen 16-browser-picker 'Browser[[:space:][:digit:]]+Network' 15 1 \
     || die "the app picker did not show the Browser application"
   "$vm" keys ret
-  wait_app_screen 17-browser-open 'Address[[:space:]]+and[[:space:]]+search' 30 2 \
+  # Some themes leave only the new-page instructions legible to OCR.
+  wait_app_screen 17-browser-open \
+    'Address and search|Enter a web address or search above' 30 2 \
     || die "installed Browser did not launch into the desktop session"
   "$vm" keys ctrl-l ctrl-a backspace
   "$vm" type "$1"

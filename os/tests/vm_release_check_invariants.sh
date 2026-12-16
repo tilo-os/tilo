@@ -171,7 +171,7 @@ TOUR
   check_browser http://fixture.invalid/ <<'BROWSER'
 keys meta_l-spc|Apps
 type browser|Books\nOffice\nBookmarks\nBrowser
-keys ret|Address and search
+keys ret|Enter a web address or search above.
 keys ctrl-l ctrl-a backspace|
 type http://fixture.invalid/|
 keys ret|Tilo browser offline ready
