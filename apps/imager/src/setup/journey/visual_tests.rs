@@ -210,6 +210,7 @@ fn guided_pages_paint_at_small_normal_and_large_host_scales_in_both_themes() {
             &[
                 "installer.storage.size",
                 "installer.storage.slider",
+                "installer.storage.details",
                 "installer.next",
             ],
         ),

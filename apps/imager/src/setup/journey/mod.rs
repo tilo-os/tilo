@@ -565,9 +565,8 @@ impl InstallerPreview {
                     &[("size", sized(existing, Units::Binary).into())],
                 ));
             }
-            content = content.push(Box::new(summary));
-            content = content.push(Box::new(
-                self.button(
+            let details = self
+                .button(
                     "installer.storage.details",
                     if self.storage.details {
                         "installer-preview-hide-details"
@@ -576,8 +575,8 @@ impl InstallerPreview {
                     },
                     InstallerPreviewEffect::ToggleStorageDetails,
                 )
-                .role(ButtonRole::Plain),
-            ));
+                .role(ButtonRole::Plain);
+            content = content.push(Box::new(summary.trailing(Box::new(details))));
             if self.storage.details {
                 content = content.push(Box::new(
                     ListRow::new(
