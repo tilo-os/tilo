@@ -351,11 +351,10 @@ if "$vm" ssh /usr/libexec/tilo/airplay-encrypted-session-test.sh; then
 else
   note 'AirPlay encrypted-session acceptance failed (reported, not guarding)'
 fi
-"$vm" test collaborative-files-image-contract.sh runtime
-# The signed Settings and Files payloads, driven as an independent AT-SPI
-# client.
+# Files must be present. Run the other signed scenarios in the same session
+# so we only launch Files once.
 at 'the installed apps'
-"$vm" test installed-atspi-apps.sh
+"$vm" test collaborative-files-image-contract.sh runtime --include-others
 # The sandboxed Settings reads the device's network through the system
 # authorities it is granted: its Network pane says what nmcli says.
 "$vm" test installed-atspi-apps.sh settings-network

@@ -3,8 +3,8 @@
 
 This is deliberately an *external* client: it asks the running Tilo session
 to open an installed app the way a screen-reader user does (the compositor's
-"Open an app" palette, over AT-SPI), finds the app's window on the
-accessibility bus, walks exported objects, and invokes an action using the
+launcher, over AT-SPI), finds the app's window on the accessibility bus,
+walks exported objects, and invokes an action using the
 public AT-SPI interfaces.  The app therefore starts exactly as a user's would:
 through the launcher, inside its sandbox, attached to the session's runtime
 host.  The client does not import the UI crate or inspect an in-process
@@ -26,8 +26,8 @@ types that address on the real keyboard. The check passes when Browser's engine 
 the page and Browser names the loaded document after its title.
 
 ``scenario APP_ID`` runs one installed package's certified accessibility
-scenario by its package id, when a check must prove one app rather than every
-installed one; with no command, every installed scenario runs.
+scenario by its package id. With ``--include-others``, the named app is required
+and runs first. With no command, every installed scenario runs.
 
 ``settings-network`` opens Settings' Network pane and requires what it reads
 out to match ``nmcli`` on the same device: the connected Wi-Fi network, the
@@ -77,15 +77,16 @@ ROOT_PATH = "/org/a11y/atspi/accessible/root"
 PATH_RE = re.compile(r"'(/[A-Za-z0-9_/]+)'")
 POLL_SECONDS = 0.05
 START_TIMEOUT_SECONDS = 20
-TREE_NODE_LIMIT = 128
-# A catalogue window (the App Store) exposes a page of cards and their
-# controls; walking it whole needs more than one app scenario's limit.
+# A window exposes its published actions alongside the rendered controls.
+# Files alone can list over 128 nodes before reaching its sidebar.
 APP_TREE_NODE_LIMIT = 2048
 SHELL_TREE_NODE_LIMIT = 1024
 # The session's compositor owns this backend name; it identifies the shell's
 # AT-SPI connection without reading another process's /proc entry.
 SHELL_BUS_NAME = "org.freedesktop.impl.portal.desktop.tilo"
-OPEN_APP_ACTION = "Open an app"
+# The dock launcher is available even with windows open. The workspace
+# card named "Open an app" only exists on an empty desktop.
+OPEN_APP_ACTION = "Launcher"
 APP_QUERY = "Search apps, windows, actions and files"
 # AT-SPI role numbers (AtspiRole) the check tells apart.
 ROLE_PAGE_TAB = 37
@@ -247,7 +248,7 @@ class AtspiClient:
             path, "org.freedesktop.DBus.Properties.Get", "org.a11y.atspi.Accessible", name,
         )
 
-    def tree(self, limit: int = TREE_NODE_LIMIT, *, exclude: str | None = None) -> dict[str, str]:
+    def tree(self, limit: int = APP_TREE_NODE_LIMIT, *, exclude: str | None = None) -> dict[str, str]:
         pending = [self.root]
         seen: set[str] = set()
         result: dict[str, str] = {}
@@ -308,7 +309,7 @@ def wait_for_reachable(
     client: AtspiClient,
     names: tuple[str, ...],
     subject: str,
-    limit: int = TREE_NODE_LIMIT,
+    limit: int = APP_TREE_NODE_LIMIT,
     clickable: bool = False,
 ) -> dict[str, str]:
     """The app's tree once it exposes every name in NAMES (as something that
@@ -837,6 +838,7 @@ def wait_for_tree(client: AtspiClient, names: tuple[str, ...], subject: str) -> 
 
 
 def exercise(scenario: Scenario, address: str) -> None:
+    print(f"AT-SPI: opening {scenario.app_id}", flush=True)
     bus_name, pid = open_in_session(address, scenario.app_name)
     try:
         client = AtspiClient(address, bus_name)
@@ -1579,6 +1581,10 @@ def main() -> int:
         help="run one installed app's [accessibility.atspi_acceptance] scenario by its package id",
     )
     scenario.add_argument("app_id")
+    scenario.add_argument(
+        "--include-others", action="store_true",
+        help="require this scenario first, then run every other installed scenario",
+    )
     opener = sub.add_parser(
         "open",
         help="open an installed app in the session; print its window (BUS@PATH) and pid",
@@ -1725,17 +1731,21 @@ def main() -> int:
             close_app(pid)
             print(f"AT-SPI external client passed: launchpad card {args.card_name!r} opened {args.app_name}")
             return 0
+        scenarios = [s for s, _ in installed_scenarios(args.payload_root, args.runtime_root)]
         if args.command == "scenario":
-            for candidate, _binary in installed_scenarios(args.payload_root, args.runtime_root):
-                if candidate.app_id == args.app_id:
-                    exercise(candidate, address)
-                    return 0
-            raise CheckError(
-                f"no installed [accessibility.atspi_acceptance] scenario for {args.app_id} "
-                f"under {args.payload_root}"
-            )
-        for scenario, _binary in installed_scenarios(args.payload_root, args.runtime_root):
-            exercise(scenario, address)
+            selected = next((s for s in scenarios if s.app_id == args.app_id), None)
+            if selected is None:
+                raise CheckError(
+                    f"no installed [accessibility.atspi_acceptance] scenario for {args.app_id} "
+                    f"under {args.payload_root}"
+                )
+            if not args.include_others:
+                scenarios = [selected]
+            else:
+                scenarios.remove(selected)
+                scenarios.insert(0, selected)
+        for candidate in scenarios:
+            exercise(candidate, address)
     except CheckError as error:
         print(f"AT-SPI external-client failed: {error}", file=sys.stderr)
         return 1

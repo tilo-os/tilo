@@ -2,10 +2,10 @@
 # Fail-closed contract for the collaborative Files stack shipped by Tilo.
 #
 #   OS_ROOT=/path/to/rootfs ... image   validate an assembled image tree
-#   ... runtime                        additionally validate the installed,
+#   ... runtime [--include-others]     additionally validate the installed,
 #                                      booted system and logged-in user session
 #
-# The image mode runs during os/Containerfile itself.  Runtime mode is driven
+# The image check runs against the assembled image.  Runtime mode is driven
 # over SSH by the installed-desktop check (t's os-acceptance-{arch}) after bootc
 # installation and graphical login, through `os/dev/vm.sh test`, which copies
 # this script and the external AT-SPI client (test tooling the image does not
@@ -18,7 +18,7 @@ set -euo pipefail
 mode="${1:-image}"
 case "$mode" in
   image|runtime) ;;
-  *) echo "usage: $0 [image|runtime]" >&2; exit 2 ;;
+  *) echo "usage: $0 [image|runtime [--include-others]]" >&2; exit 2 ;;
 esac
 
 root="${OS_ROOT:-/}"
@@ -335,7 +335,16 @@ if [ "$mode" = runtime ]; then
   else
     case "$fs_type" in fuse|fuse.*) ;; *) die "/var/workspace type is $fs_type without a store, not FUSE" ;; esac
   fi
-  [ -r /var/lib/tilo/fs/capabilities.json ] || die "live ACL seed is missing"
+  # After login the daemon replaces the seed with the session's private
+  # list. Check the running daemon applied it without exposing it over SSH.
+  acl=/var/lib/tilo/fs/capabilities.json
+  [[ -f "$acl" && -s "$acl" && ! -L "$acl" && ! -w "$acl" ]] \
+    || die "live ACL is missing, empty, linked or writable by the login user"
+  invocation="$(systemctl show -p InvocationID --value fs.service)"
+  [[ -n "$invocation" ]] || die "cannot identify the running Files service"
+  journalctl -b --no-pager -o cat "_SYSTEMD_INVOCATION_ID=$invocation" \
+    | grep -E '^Capability list from the session: [0-9]+ in force$' \
+    || die "the running Files service has not applied the session's access list"
 
   # This command is run as the installed login user over SSH, after the
   # graphical login has started its systemd --user manager.
@@ -358,11 +367,11 @@ if [ "$mode" = runtime ]; then
   id -nG | tr ' ' '\n' | grep -Fqx tilo-identity \
     || die "login user is not a member of tilo-identity"
   for identity_file in \
-    "$HOME/.config/tilo/identity/primary.json" \
+    "$HOME/.config/tilo/identity/accounts/$(id -u)"/identity-*.json \
     /var/lib/tilo/user-identity/pubkey.bin; do
     [ -s "$identity_file" ] || die "identity artifact is absent or empty: $identity_file"
   done
-  compgen -G /var/lib/tilo/device/certs/*.bin >/dev/null \
+  compgen -G '/var/lib/tilo/device/certs/*.bin' >/dev/null \
     || die "identity artifact is absent: no device certificate in /var/lib/tilo/device/certs"
   # Only the device's daemon reads the private key: the person's account is not
   # given it, and signs through the daemon instead.
@@ -370,7 +379,7 @@ if [ "$mode" = runtime ]; then
      || [ -x /var/lib/tilo/device-private ]; then
     die "the login user can reach this device's private key"
   fi
-  /usr/bin/tilo-session --verify-collaboration-identity >/dev/null \
+  DBUS_SESSION_BUS_ADDRESS="unix:path=$user_runtime/bus" /usr/bin/tilo-session --verify-collaboration-identity >/dev/null \
     || die "installed collaboration identity chain does not verify"
 
   # SSH does not inherit the graphical user's display variables. Import only
@@ -406,8 +415,8 @@ if [ "$mode" = runtime ]; then
   # sandbox, attached to the session's runtime host. The scenario is the one
   # the package's signed manifest declares, so a renamed control fails here.
   guest_tests="${TILO_GUEST_TESTS:?runtime mode runs through os/dev/vm.sh test, which sets TILO_GUEST_TESTS}"
-  "$guest_tests/installed-atspi-apps.sh" scenario so.tilo.file-explorer \
-    || die "installed Files AT-SPI scenario failed"
+  "$guest_tests/installed-atspi-apps.sh" scenario so.tilo.file-explorer "${@:2}" \
+    || die "installed app AT-SPI scenario failed"
 fi
 
 echo "collaborative-files-image-contract: PASS ($mode)"
