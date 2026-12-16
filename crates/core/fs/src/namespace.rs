@@ -35,7 +35,6 @@ const STRUCTURAL_CONFLICT_MARKER: &[u8] = b".sync-conflict-";
 
 pub const MAX_LIVE_RECORD_BLOB_SCAN: usize = 100_000;
 mod changes;
-mod changesets;
 mod chunks;
 mod records;
 pub use records::ResourceWrite;
@@ -51,7 +50,6 @@ mod leases;
 mod posix;
 mod trash;
 mod verbs;
-pub use changesets::ChangesetMark;
 use chunks::Chunks;
 pub(crate) use chunks::Obj;
 pub use files::{FileBytes, TreeFiles};
