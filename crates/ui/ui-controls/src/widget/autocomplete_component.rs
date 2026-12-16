@@ -231,9 +231,9 @@ impl Described for Autocomplete {
 
     fn set_props(&mut self, props: AutocompleteProps) -> bool {
         let text = props.value.state.get();
-        // Results can arrive between a keystroke and the update that
-        // reports it. Keep the pending edit while refreshing the rows.
-        if !self.edited && text != self.text() {
+        // A frame may repeat the previous query even after update reported
+        // another edit. Only a changed host value can replace local typing.
+        if !self.edited && text != self.rows_for && text != self.text() {
             self.set_text(&text);
         }
         self.set_open_list(props.open_list);
@@ -246,6 +246,8 @@ impl Described for Autocomplete {
         self.on_adjust(props.adjust);
         self.on_change(props.change);
         self.offer_rows(props.suggestions);
+        // Enter must never accept a row computed for older text.
+        self.rows_for = text;
         self.open_if_listed();
         self.set_selected(props.selected);
         true

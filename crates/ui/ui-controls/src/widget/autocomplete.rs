@@ -2282,13 +2282,18 @@ fn a_view_offered_list_narrows_as_text_is_typed() {
 fn refreshing_suggestions_preserves_typing_the_host_has_not_heard() {
     use crate::testing::dispatch;
     use tilo_ui_base::component::{Described, Event, Intent, Value};
-    use tilo_ui_base::synthetic_input::char_key;
+    use tilo_ui_base::synthetic_input::{char_key, named_key};
 
     let queue = tilo_ui_base::Intents::default();
     let props = |query: &str| {
         let props = AutocompleteProps {
             change: Event::View(Intent::new(&queue, "search", "change")),
-            status: Some(format!("Results for {query}")),
+            open_list: true,
+            filter: false,
+            suggestions: vec![SuggestionProps {
+                value: "app:books".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
         props.value.state.set(query.to_owned());
@@ -2308,6 +2313,17 @@ fn refreshing_suggestions_preserves_typing_the_host_has_not_heard() {
     assert!(
         matches!(queue.take().last().and_then(|event| event.value.as_ref()), Some(Value::Text(s)) if s == "br")
     );
+    // A refresh can repeat the same query after the edit was sent but
+    // before its result arrives. Its rows still answer only the first key.
+    field.set_props(props("b"));
+    assert_eq!(field.text(), "br");
+    assert_eq!(field.highlighted().unwrap().value, "app:books");
+    dispatch(&mut field, &named_key(NamedKey::Enter));
+    assert_eq!(
+        field.take_outcome(),
+        AutocompleteOutcome::Accepted("br".into())
+    );
+    Widget::update(&mut field, &doc, &automerge::ROOT);
     field.set_props(props("elsewhere"));
     assert_eq!(field.text(), "elsewhere");
 }
