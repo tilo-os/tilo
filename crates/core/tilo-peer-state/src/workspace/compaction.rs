@@ -231,12 +231,12 @@ fn known_owner(
 /// an administrator signed ([`compacted_by`]). Such a device knows no owner
 /// yet: it ties the history to the workspace by the devices it lists.
 ///
-/// A document that never had a base starts at its founding: its `owner` row
-/// names its founder, as its first change wrote it or as the founder's own
-/// device signed at the root of its member list; and every operation of that
-/// list written on no other is a device's of the founder, or one recording a
-/// redemption, whose authority is the invitation replay checks and not its
-/// writer.
+/// A document that never had a base starts at its founding: one first change,
+/// naming its founder in its `owner` row, whose last write is a membership
+/// operation a device of the founder signed over every write before it, the
+/// root of its member list; and every other operation of that list written on
+/// no other is a device's of the founder, or one recording a redemption, whose
+/// authority is the invitation replay checks and not its writer.
 ///
 /// # Errors
 ///
@@ -250,7 +250,6 @@ pub fn verified_start(doc: &AutoCommit, workspace: &str) -> Result<(), Compactio
     };
     let ops = crate::members::ops(doc);
     let roots: Vec<_> = ops.values().filter(|op| op.parents.is_empty()).collect();
-    let signed_by_founder = roots.iter().any(|op| op.person() == founder);
     let admits = |op: &crate::members::SignedMembershipOp| {
         matches!(
             op.command,
@@ -260,20 +259,31 @@ pub fn verified_start(doc: &AutoCommit, workspace: &str) -> Result<(), Compactio
     if !roots.iter().all(|op| op.person() == founder || admits(op)) {
         return Err(CompactionRefusal::NotFounded);
     }
-    let starts_at_founding = signed_by_founder || {
-        let mut whole = doc.clone();
-        let first: Vec<_> = whole
-            .get_changes(&[])
-            .into_iter()
-            .filter(|change| change.deps().is_empty())
-            .map(|change| change.hash())
-            .collect();
-        let at_founding = whole
-            .fork_at(&first)
-            .map_err(|error| CompactionRefusal::Unproven(error.to_string()))?;
-        super::governance_of(Some(&at_founding)).owner.as_deref() == Some(founder.as_str())
+    // The history starts from one change, its founding, signed whole by a device of the owner it
+    // names: its last write is the member list's root, signing every write before it.
+    let mut whole = doc.clone();
+    let first: Vec<_> = whole
+        .get_changes(&[])
+        .into_iter()
+        .filter(|change| change.deps().is_empty())
+        .collect();
+    let [founding] = first.as_slice() else {
+        return Err(CompactionRefusal::NotFounded);
     };
-    if starts_at_founding {
+    let signed = crate::members::op::writes_of(founding).is_ok_and(|writes| {
+        !writes.trailing
+            && writes.ops.last().is_some_and(|(op, before)| {
+                op.parents.is_empty()
+                    && op.writes == Some(*before)
+                    && op.person() == founder
+                    && op.verify().is_ok()
+            })
+    });
+    let at_founding = whole
+        .fork_at(&[founding.hash()])
+        .map_err(|error| CompactionRefusal::Unproven(error.to_string()))?;
+    if signed && super::governance_of(Some(&at_founding)).owner.as_deref() == Some(founder.as_str())
+    {
         Ok(())
     } else {
         Err(CompactionRefusal::NotFounded)

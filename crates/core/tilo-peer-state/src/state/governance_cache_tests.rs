@@ -33,9 +33,11 @@ fn crowded_workspace(
     let roster: Vec<DeviceCert> = std::iter::once(owner.clone())
         .chain(people.iter().cloned())
         .collect();
-    let mut doc =
-        crate::workspace::candidate(None, &seed_workspace(workspace, &owner, &roster).unwrap())
-            .unwrap();
+    let mut doc = crate::workspace::candidate(
+        None,
+        &seed_workspace(workspace, (&owner, &owner_key), &roster).unwrap(),
+    )
+    .unwrap();
     let hidden = hex::encode(people[0].user_public_key);
     let changes = people
         .iter()

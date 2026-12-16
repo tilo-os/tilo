@@ -123,7 +123,7 @@ impl TestWorkspace {
             SeedState {
                 workspace_changes: seed_workspace(
                     &workspace,
-                    &device,
+                    (&device, &key),
                     std::slice::from_ref(&device),
                 )
                 .unwrap(),
@@ -180,7 +180,7 @@ impl TestWorkspace {
             SeedState {
                 workspace_changes: seed_workspace(
                     workspace,
-                    &device,
+                    (&device, &key),
                     std::slice::from_ref(&device),
                 )?,
                 documents: Vec::new(),

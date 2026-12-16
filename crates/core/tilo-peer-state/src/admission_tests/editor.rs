@@ -47,7 +47,7 @@ fn editor_with_devices(
     certificates.extend(extra);
     let mut doc = crate::workspace::candidate(
         None,
-        &seed_workspace(workspace, &owner, &certificates).unwrap(),
+        &seed_workspace(workspace, (&owner, &owner_key), &certificates).unwrap(),
     )
     .unwrap();
     let person = hex::encode(bc.user_public_key);

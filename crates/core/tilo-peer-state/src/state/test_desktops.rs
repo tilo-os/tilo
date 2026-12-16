@@ -18,7 +18,7 @@ pub(crate) fn desktops() -> (StatePeer, SigningKey, StatePeer, SigningKey) {
     let left_cert = primary_cert(&root, &left_key, "left");
     let right_cert = primary_cert(&root, &right_key, "right");
     let roster = vec![left_cert.clone(), right_cert.clone()];
-    let seed = seed_workspace(WORKSPACE, &left_cert, &roster).unwrap();
+    let seed = seed_workspace(WORKSPACE, (&left_cert, &left_key), &roster).unwrap();
     let mut left = StatePeer::new(
         WORKSPACE,
         left_cert,

@@ -4,6 +4,7 @@ use super::DeviceRow;
 use super::err;
 use super::{SeedDocument, SeedState, SystemTime};
 use automerge::{AutoCommit, ObjType, ROOT, transaction::Transactable};
+use collab_types::signer::DeviceSigner;
 use tilo_user_identity::DeviceCert;
 
 /// The workspace document's key naming the device that created it
@@ -19,7 +20,7 @@ pub(crate) const FOUNDER: &str = "founder";
 /// built.
 pub fn workspace_seed(
     workspace: &str,
-    authority: &DeviceCert,
+    (authority, key): (&DeviceCert, &dyn DeviceSigner),
     roster: &[DeviceCert],
     name: &str,
     now: SystemTime,
@@ -39,6 +40,7 @@ pub fn workspace_seed(
         roster,
     )?;
     doc.put(ROOT, "desktop_counter_v1", 1_u64).map_err(err)?;
+    founded_by(&mut doc, (authority, key), super::now_ns(now))?;
     super::commit_governance(&mut doc, super::now_secs(now), None);
     Ok(SeedState {
         workspace_changes: changes_of(&mut doc),
@@ -59,7 +61,7 @@ pub fn workspace_seed(
 /// Returns an error if `workspace` is not a UUID or the workspace document cannot be built.
 pub fn seed_workspace(
     workspace: &str,
-    authority: &DeviceCert,
+    authority: (&DeviceCert, &dyn DeviceSigner),
     roster: &[DeviceCert],
 ) -> Result<Vec<Vec<u8>>, String> {
     seed_workspace_at(workspace, authority, roster, super::wall_secs())
@@ -72,7 +74,7 @@ pub fn seed_workspace(
 /// Returns an error if `workspace` is not a UUID or the document cannot be built.
 pub fn seed_workspace_at(
     workspace: &str,
-    authority: &DeviceCert,
+    (authority, key): (&DeviceCert, &dyn DeviceSigner),
     roster: &[DeviceCert],
     unix_secs: i64,
 ) -> Result<Vec<Vec<u8>>, String> {
@@ -88,8 +90,34 @@ pub fn seed_workspace_at(
         &hex::encode(authority.device_public_key),
         roster,
     )?;
+    let at_ns = u64::try_from(unix_secs)
+        .unwrap_or_default()
+        .saturating_mul(1_000_000_000);
+    founded_by(&mut doc, (authority, key), at_ns)?;
     super::commit_governance(&mut doc, unix_secs, None);
     Ok(changes_of(&mut doc))
+}
+
+/// Sign the founding `doc` holds as `authority`'s device: one operation, the root of the member
+/// list, after every write of the founding and signing them all, the owner they name included. A
+/// device taking the workspace in first takes its owner only from a founding a device of theirs
+/// signed ([`crate::workspace::compaction::verified_start`]).
+fn founded_by(
+    doc: &mut AutoCommit,
+    (authority, key): (&DeviceCert, &dyn DeviceSigner),
+    at_ns: u64,
+) -> Result<(), String> {
+    use crate::members::{MembershipOpCommand, SignedMembershipOp};
+    let op = SignedMembershipOp::signed_writing(
+        authority,
+        key,
+        (Vec::new(), at_ns),
+        MembershipOpCommand::Governance {
+            rows: vec![crate::workspace::GovernanceRow::Owner],
+        },
+        Some(crate::members::op::pending_writes(doc)?),
+    )?;
+    crate::members::put_op(doc, &op).map(drop)
 }
 
 /// The changes `doc` holds, encoded.
@@ -103,7 +131,7 @@ fn changes_of(doc: &mut AutoCommit) -> Vec<Vec<u8>> {
 /// The governance rows a founding installs in `doc`: the workspace it is, its
 /// `name`, its owner `person`, its `founder`, the maps every device and
 /// administrator adds to, and the `roster`'s certificates.
-fn founding_rows(
+pub(crate) fn founding_rows(
     doc: &mut AutoCommit,
     workspace: &str,
     name: &str,

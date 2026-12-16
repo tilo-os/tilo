@@ -52,7 +52,7 @@ fn workspace() -> (StatePeer, SigningKey, SystemTime) {
         .collect();
     peer.install_seed(
         SeedState {
-            workspace_changes: seed_workspace(WORKSPACE, &a_cert, &roster).unwrap(),
+            workspace_changes: seed_workspace(WORKSPACE, (&a_cert, &a), &roster).unwrap(),
             documents,
         },
         &a,

@@ -6608,7 +6608,8 @@ mod tests {
             .collect::<Vec<_>>();
         peer.install_seed(
             crate::SeedState {
-                workspace_changes: crate::seed_workspace(WORKSPACE, authority, &roster).unwrap(),
+                workspace_changes: crate::seed_workspace(WORKSPACE, (authority, key), &roster)
+                    .unwrap(),
                 documents: Vec::new(),
             },
             key,

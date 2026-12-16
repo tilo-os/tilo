@@ -377,7 +377,7 @@ fn seeded(now: SystemTime) -> Seeded {
         SeedState {
             workspace_changes: seed_workspace(
                 WORKSPACE,
-                &owner_copy,
+                (&owner_copy, &owner_copy_key),
                 std::slice::from_ref(&owner_copy),
             )
             .unwrap(),

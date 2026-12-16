@@ -83,7 +83,8 @@ impl HostedWorkspace {
             now,
         )?;
         select_exact_admission(&mut peer)?;
-        let mut seed = tilo_peer_state::workspace_seed(&workspace, authority, &roster, name, now)?;
+        let mut seed =
+            tilo_peer_state::workspace_seed(&workspace, (authority, key), &roster, name, now)?;
         // The workspace's records are sealed channels this device opens on
         // first use: a seed record would go out in the clear before its
         // channel exists, and every member who joins after the channel

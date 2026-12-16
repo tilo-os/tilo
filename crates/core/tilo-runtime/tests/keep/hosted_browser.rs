@@ -2061,8 +2061,12 @@ async fn workspace_seed(fixture: &Fixture) -> tilo_peer_state::StatePeer {
         .expect("its admissions stand");
     peer.install_seed(
         tilo_peer_state::SeedState {
-            workspace_changes: tilo_peer_state::seed_workspace(WS_NAME, &authority, &roster)
-                .expect("the workspace seeds"),
+            workspace_changes: tilo_peer_state::seed_workspace(
+                WS_NAME,
+                (&authority, &fixture.host_device.sk),
+                &roster,
+            )
+            .expect("the workspace seeds"),
             documents: Vec::new(),
         },
         &fixture.host_device.sk,

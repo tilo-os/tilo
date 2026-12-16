@@ -58,7 +58,7 @@ pub(super) fn fixture_holding(records: &[&str]) -> Fixture {
     let roster = vec![authority.clone(), other_cert, editor_cert.clone()];
     let mut workspace = workspace::candidate(
         None,
-        &seed_workspace(WORKSPACE, &authority, &roster).unwrap(),
+        &seed_workspace(WORKSPACE, (&authority, &owner), &roster).unwrap(),
     )
     .unwrap();
     crate::members::op::tests_support::set_member(

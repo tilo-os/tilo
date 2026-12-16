@@ -60,7 +60,7 @@ tilo_test_env::scenario! {
         )
         .unwrap();
         peer.install_seed(
-            workspace_seed(WORKSPACE, &cert, &roster, "Workspace", made).unwrap(),
+            workspace_seed(WORKSPACE, (&cert, &key), &roster, "Workspace", made).unwrap(),
             &key,
             made,
         )

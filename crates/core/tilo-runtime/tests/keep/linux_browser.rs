@@ -175,7 +175,12 @@ async fn machine(placed: &Placed) -> Machine {
     peer.select_exact_admissions().unwrap();
     peer.install_seed(
         SeedState {
-            workspace_changes: seed_workspace(&placed.workspace, &device.cert, &roster).unwrap(),
+            workspace_changes: seed_workspace(
+                &placed.workspace,
+                (&device.cert, &device.sk),
+                &roster,
+            )
+            .unwrap(),
             documents: Vec::new(),
         },
         &device.sk,

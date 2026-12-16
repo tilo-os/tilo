@@ -287,8 +287,12 @@ impl Founding {
     #[must_use]
     pub fn seed(&self) -> SeedState {
         SeedState {
-            workspace_changes: seed_workspace(&self.workspace, &self.authority.1, &self.roster)
-                .unwrap(),
+            workspace_changes: seed_workspace(
+                &self.workspace,
+                (&self.authority.1, &self.authority.0),
+                &self.roster,
+            )
+            .unwrap(),
             documents: self.documents.clone(),
         }
     }
@@ -522,7 +526,7 @@ pub fn found(
     let workspace = peer.workspace_id().to_owned();
     peer.install_seed(
         SeedState {
-            workspace_changes: seed_workspace(&workspace, authority, roster).unwrap(),
+            workspace_changes: seed_workspace(&workspace, (authority, key), roster).unwrap(),
             documents,
         },
         key,

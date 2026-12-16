@@ -425,7 +425,7 @@ mod tests {
         ));
         peer.install_seed(
             SeedState {
-                workspace_changes: seed_workspace(WORKSPACE, &cert, &[cert.clone(), other])
+                workspace_changes: seed_workspace(WORKSPACE, (&cert, &key), &[cert.clone(), other])
                     .expect("the workspace's governance"),
                 documents: vec![SeedDocument {
                     app_id: DESKTOP_APP.into(),

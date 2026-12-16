@@ -84,14 +84,10 @@ tilo_test_env::scenario! {
         use tilo_action_types::{ActionKind, KindSet, Lifetime};
         let (key, cert, _, other, now) = fixtures();
         let workspace_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-        let mut doc = crate::workspace::candidate(
-            None,
-            &seed_workspace(workspace_id, &cert, &[cert.clone(), other.clone()]).unwrap(),
-        )
-        .unwrap();
         let owner = other_owner();
-        doc.put(ROOT, "owner", hex::encode(owner.1.user_public_key))
-            .unwrap();
+        let roster = [cert.clone(), other.clone()];
+        let seed = seed_workspace(workspace_id, (&owner.1, &owner.0), &roster).unwrap();
+        let mut doc = crate::workspace::candidate(None, &seed).unwrap();
         let person = hex::encode(cert.user_public_key);
         // A time-limited hold on undoable changes, rechecked at every decision.
         let hold = Grant::new(
@@ -199,7 +195,7 @@ tilo_test_env::scenario! {
         document.put(ROOT, "value", "native").unwrap();
         document.commit_edit("fixture", "value", &ac.user_public_key);
         let seed = SeedState {
-            workspace_changes: seed_workspace(workspace, &ac, &[ac.clone(), bc.clone()]).unwrap(),
+            workspace_changes: seed_workspace(workspace, (&ac, &a), &[ac.clone(), bc.clone()]).unwrap(),
             documents: vec![SeedDocument {
                 app_id: "test.app".into(),
                 document_id: "tab:1".into(),

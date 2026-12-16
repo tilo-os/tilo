@@ -351,7 +351,8 @@ mod tests {
         )
         .unwrap();
         peer.install_seed(
-            super::super::workspace_seed(WORKSPACE, &cert, &roster, "Workspace", now).unwrap(),
+            super::super::workspace_seed(WORKSPACE, (&cert, &device), &roster, "Workspace", now)
+                .unwrap(),
             &device,
             now,
         )

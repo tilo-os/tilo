@@ -244,7 +244,7 @@ fn workspace_of(
         tilo_peer_state::SeedState {
             workspace_changes: tilo_peer_state::seed_workspace(
                 &id.to_string(),
-                &host.cert,
+                (&host.cert, &host.sk),
                 &roster,
             )
             .expect("the workspace seeds"),

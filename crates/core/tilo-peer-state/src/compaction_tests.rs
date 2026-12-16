@@ -48,6 +48,59 @@ fn sent(doc: &AutoCommit) -> NeighbourMsg {
     }
 }
 
+/// A founding of [`WORKSPACE`] in one change, naming `owner` its owner and listing their device:
+/// unsigned, or carrying the membership operation `sign` makes of the founding's writes.
+fn founding_naming(
+    owner: &DeviceCert,
+    sign: Option<&dyn Fn(&AutoCommit) -> crate::members::SignedMembershipOp>,
+) -> AutoCommit {
+    let mut doc = AutoCommit::new();
+    crate::state::seed::founding_rows(
+        &mut doc,
+        WORKSPACE,
+        "Founded",
+        &owner.user_public_key,
+        &hex::encode(owner.device_public_key),
+        std::slice::from_ref(owner),
+    )
+    .unwrap();
+    if let Some(sign) = sign {
+        let op = sign(&doc);
+        crate::members::put_op(&mut doc, &op).unwrap();
+    }
+    doc.commit();
+    doc
+}
+
+/// The operation naming the founding's `owner` row, as `device` signs it with `key`, on top of
+/// `parents`, over the writes `writes`.
+fn owner_row_op(
+    (device, key): (&DeviceCert, &SigningKey),
+    parents: Vec<crate::members::OpId>,
+    writes: [u8; 32],
+) -> crate::members::SignedMembershipOp {
+    crate::members::SignedMembershipOp::signed_writing(
+        device,
+        key,
+        (parents, 1),
+        crate::members::MembershipOpCommand::Governance {
+            rows: vec![crate::workspace::GovernanceRow::Owner],
+        },
+        Some(writes),
+    )
+    .unwrap()
+}
+
+/// How a device that joined through the owner's device, holding nothing yet, takes `doc`'s
+/// whole history, and what checking its start alone says: refused as founded by nobody, or not.
+fn first_copy_of(doc: &AutoCommit) -> (Result<(), String>, Result<(), CompactionRefusal>) {
+    let (_, owner) = owner();
+    (
+        handed(&mut newcomer(), owner.device_public_key, sent(doc)),
+        compaction::verified_start(doc, WORKSPACE),
+    )
+}
+
 /// Whether anything `doc` ever held, in any change of its history, holds `text`.
 fn ever_held(doc: &AutoCommit, text: &str) -> bool {
     doc.clone()
@@ -196,6 +249,69 @@ tilo_test_env::scenario! {
             peer.compact_workspace(&guest, &key, at()).is_err(),
             "an editor's device makes no compaction"
         );
+    }
+
+    phase a_first_copy_takes_its_owner_only_from_a_founding_they_signed;
+    // Anyone can write a first change naming the owner and listing the devices a newcomer
+    // trusts. The newcomer takes its owner from it only when a device of that owner signed the
+    // founding whole: not from one nobody signed, nor one carrying the owner's certificate
+    // signed by another key, nor one whose signature the owner made over something else, nor
+    // one whose member list has no root operation at all.
+    {
+        let (owner_key, owner) = owner();
+        let stranger_key = SigningKey::from_bytes(&[62; 32]);
+        let pending = |doc: &AutoCommit| crate::members::op::pending_writes(doc).unwrap();
+
+        let signed = founding_naming(
+            &owner,
+            Some(&|doc| owner_row_op((&owner, &owner_key), Vec::new(), pending(doc))),
+        );
+        let mut copy = newcomer();
+        handed(&mut copy, owner.device_public_key, sent(&signed))
+            .expect("a founding the owner's device signed whole");
+        assert_eq!(compaction::verified_start(&signed, WORKSPACE), Ok(()));
+
+        let unsigned = founding_naming(&owner, None);
+        let by_another_key = founding_naming(
+            &owner,
+            Some(&|doc| owner_row_op((&owner, &stranger_key), Vec::new(), pending(doc))),
+        );
+        let over_something_else = founding_naming(
+            &owner,
+            Some(&|_| owner_row_op((&owner, &owner_key), Vec::new(), [7; 32])),
+        );
+        let without_a_root = founding_naming(
+            &owner,
+            Some(&|doc| {
+                owner_row_op(
+                    (&owner, &owner_key),
+                    vec![crate::members::OpId([9; 32])],
+                    pending(doc),
+                )
+            }),
+        );
+        assert!(
+            crate::members::ops(&without_a_root)
+                .values()
+                .all(|op| !op.parents.is_empty()),
+            "the member list starts from no root"
+        );
+        let taken: Vec<_> = vec![
+            ("a founding nobody signed", unsigned),
+            ("the owner's certificate, signed by another key", by_another_key),
+            ("the owner's signature over writes not the founding's", over_something_else),
+            ("a member list with no root", without_a_root),
+        ]
+        .into_iter()
+        .map(|(forged, doc)| (forged, first_copy_of(&doc)))
+        .filter(|(_, (taken, start))| {
+            !taken
+                .as_ref()
+                .is_err_and(|refusal| refusal.contains(&CompactionRefusal::NotFounded.to_string()))
+                || *start != Err(CompactionRefusal::NotFounded)
+        })
+        .collect();
+        assert!(taken.is_empty(), "a newcomer takes its owner from {taken:?}");
     }
 
     phase a_newcomer_replays_from_an_administrators_compaction_without_what_was_withdrawn;

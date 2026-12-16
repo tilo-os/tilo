@@ -13,7 +13,7 @@ fn fixture() -> (AutoCommit, SigningKey, String) {
     );
     let changes = crate::state::seed_workspace(
         &uuid::Uuid::from_bytes([1; 16]).to_string(),
-        &cert,
+        (&cert, &device),
         std::slice::from_ref(&cert),
     )
     .unwrap();

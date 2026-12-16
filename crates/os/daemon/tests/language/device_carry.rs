@@ -177,7 +177,7 @@ fn the_daemon_carries_a_programs_steps_to_another_device_as_its_own() {
         peer.select_exact_admissions().unwrap();
         peer.install_seed(
             SeedState {
-                workspace_changes: seed_workspace(WORKSPACE, &other, &roster).unwrap(),
+                workspace_changes: seed_workspace(WORKSPACE, (&other, &key), &roster).unwrap(),
                 documents: Vec::new(),
             },
             &key,

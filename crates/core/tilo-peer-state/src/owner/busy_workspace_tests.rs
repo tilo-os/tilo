@@ -176,7 +176,7 @@ fn busy_workspace(messages_each: u64) -> BusyWorkspace {
         SeedState {
             workspace_changes: seed_workspace(
                 WORKSPACE,
-                &owner_copy,
+                (&owner_copy, &owner_copy_key),
                 std::slice::from_ref(&owner_copy),
             )
             .unwrap(),

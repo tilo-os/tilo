@@ -109,7 +109,7 @@ async fn a_copy_moves_to_the_base_the_other_made_with_every_change_kept() {
     a.select_exact_admissions().unwrap();
     a.install_seed(
         SeedState {
-            workspace_changes: seed_workspace(WORKSPACE, &a_cert, &roster).unwrap(),
+            workspace_changes: seed_workspace(WORKSPACE, (&a_cert, &a_key), &roster).unwrap(),
             documents: Vec::new(),
         },
         &a_key,

@@ -994,7 +994,7 @@ fn a_founded_workspace_names_its_owner_a_member_and_its_founder_their_device() {
     let now = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
     let seed = crate::workspace_seed(
         &workspace,
-        &founder,
+        (&founder, &founder_key),
         std::slice::from_ref(&founder),
         "Studio",
         now,

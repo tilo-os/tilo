@@ -111,7 +111,8 @@ fn replica() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
         .collect();
     peer.install_seed(
         SeedState {
-            workspace_changes: seed_workspace(WORKSPACE, &ac, std::slice::from_ref(&ac)).unwrap(),
+            workspace_changes: seed_workspace(WORKSPACE, (&ac, &a), std::slice::from_ref(&ac))
+                .unwrap(),
             documents,
         },
         &a,

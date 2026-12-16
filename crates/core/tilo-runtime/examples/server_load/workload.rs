@@ -448,8 +448,12 @@ impl Workspace {
         document.commit();
         seed.install_seed(
             SeedState {
-                workspace_changes: seed_workspace(&uuid, &authority.cert, &certificates)
-                    .map_err(|error| anyhow!("{error}"))?,
+                workspace_changes: seed_workspace(
+                    &uuid,
+                    (&authority.cert, &authority.sk),
+                    &certificates,
+                )
+                .map_err(|error| anyhow!("{error}"))?,
                 documents: vec![SeedDocument {
                     app_id: APP.into(),
                     document_id: RECORD.into(),

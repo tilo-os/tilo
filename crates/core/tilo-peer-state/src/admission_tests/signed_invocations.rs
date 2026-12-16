@@ -67,7 +67,8 @@ fn seeded_records(revocations: RevocationList, with_agents: bool, empty: &[&str]
     doc.commit_edit("fixture", "value", &ac.user_public_key);
     peer.install_seed(
         SeedState {
-            workspace_changes: seed_workspace(WORKSPACE, &ac, &[ac.clone(), bc.clone()]).unwrap(),
+            workspace_changes: seed_workspace(WORKSPACE, (&ac, &a), &[ac.clone(), bc.clone()])
+                .unwrap(),
             documents: [
                 Some(SeedDocument {
                     app_id: APP.into(),

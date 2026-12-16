@@ -1431,8 +1431,9 @@ fn name_of(doc: &AutoCommit) -> Option<String> {
 /// Two devices holding the workspace document its founder seeded: the founder
 /// seeds it once, and every other device starts from the changes it sent.
 fn two_devices_founded_by_seed() -> (AutoCommit, AutoCommit) {
-    let (_, cert) = owner_device();
-    let seed = crate::seed_workspace(WORKSPACE, &cert, std::slice::from_ref(&cert)).unwrap();
+    let (key, cert) = owner_device();
+    let seed =
+        crate::seed_workspace(WORKSPACE, (&cert, &key), std::slice::from_ref(&cert)).unwrap();
     let mut a = crate::workspace::candidate(None, &seed).unwrap();
     a.set_actor(automerge::ActorId::from(vec![0x51; 32]));
     let mut b = crate::workspace::candidate(None, &seed).unwrap();
@@ -1488,16 +1489,18 @@ fn two_devices_first_durability_receipts_both_survive_a_merge() {
 }
 
 /// Another device of the owner's: the owner's root certifies a key of its own.
-fn owners_other_device(seed: u8) -> DeviceCert {
+fn owners_other_device(seed: u8) -> (ed25519_dalek::SigningKey, DeviceCert) {
     let root = ed25519_dalek::SigningKey::from_bytes(&[0x11; 32]);
     let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
-    crate::fixture::cert(&root, &key, DeviceCapabilities::member())
+    let cert = crate::fixture::cert(&root, &key, DeviceCapabilities::member());
+    (key, cert)
 }
 
 /// The workspace document `founder` seeds, started over from a base `bases` times, as a
 /// host does at each admission.
-fn founded_by(founder: &DeviceCert, bases: u64) -> AutoCommit {
-    let seed = crate::seed_workspace(WORKSPACE, founder, std::slice::from_ref(founder)).unwrap();
+fn founded_by((key, founder): &(ed25519_dalek::SigningKey, DeviceCert), bases: u64) -> AutoCommit {
+    let seed =
+        crate::seed_workspace(WORKSPACE, (founder, key), std::slice::from_ref(founder)).unwrap();
     let mut doc = crate::workspace::candidate(None, &seed).unwrap();
     for _ in 0..bases {
         doc = super::super::base::rebase(&doc, automerge::ActorId::random()).unwrap();
@@ -1511,12 +1514,12 @@ fn founded_by(founder: &DeviceCert, bases: u64) -> AutoCommit {
 /// replaces the document as before.
 #[test]
 fn a_workspace_founded_again_under_its_id_replaces_nothing_its_host_holds() {
-    let (host_key, host) = owner_device();
+    let host = owner_device();
     let mut held = founded_by(&host, 1);
     hold_document(&mut held, "file:/plan.md");
     held.commit();
     let restored = owners_other_device(0x77);
-    let restored_key = hex::encode(restored.device_public_key);
+    let restored_key = hex::encode(restored.1.device_public_key);
     for (bases, what) in [
         (0, "its founding"),
         (1, "a base as old as the host's"),
@@ -1559,7 +1562,7 @@ fn a_workspace_founded_again_under_its_id_replaces_nothing_its_host_holds() {
         &super::super::compaction::compact(
             &held,
             automerge::ActorId::random(),
-            (&host, &host_key),
+            (&host.1, &host.0),
             WORKSPACE,
             1,
         )
@@ -1586,8 +1589,7 @@ fn a_workspace_founded_again_under_its_id_replaces_nothing_its_host_holds() {
 /// The workspace its owner founded and made `admin_root` an administrator of, and the device
 /// that keeps its history: `admin_device()`.
 fn administrator_keeps() -> (AutoCommit, (ed25519_dalek::SigningKey, DeviceCert), String) {
-    let (_, host) = owner_device();
-    let mut held = founded_by(&host, 1);
+    let mut held = founded_by(&owner_device(), 1);
     sign(
         &mut held,
         &owner_device(),

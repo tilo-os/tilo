@@ -59,10 +59,10 @@ fn founded_pair() -> (AutoCommit, AutoCommit) {
 /// devices of [`founded_pair`] found one history, which only holds if the
 /// founding is stamped at the same second on both.
 fn seeded_doc() -> AutoCommit {
-    let (_, _, _, _, _, cert, _) = pair();
+    let (_, _, _, _, key, cert, _) = pair();
     let seed = crate::seed_workspace_at(
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        &cert,
+        (&cert, &key),
         std::slice::from_ref(&cert),
         0,
     )

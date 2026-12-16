@@ -254,7 +254,8 @@ fn asking_action_service(laptop: &TestDevice, host: &TestDevice, workspace: &str
     peer.select_exact_admissions().unwrap();
     peer.install_seed(
         SeedState {
-            workspace_changes: seed_workspace(workspace, &laptop.cert, &roster).unwrap(),
+            workspace_changes: seed_workspace(workspace, (&laptop.cert, &laptop.sk), &roster)
+                .unwrap(),
             documents: Vec::new(),
         },
         &laptop.sk,
