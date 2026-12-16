@@ -259,9 +259,33 @@ pub fn last_part_tasks() -> usize {
 /// part's runtime shuts down. Keep it while the work it ends still calls into the part, and drop
 /// it with whatever that work kept.
 pub fn part_ended() -> impl Future<Output = ()> + Send + Unpin + 'static {
-    let (ended, hold) = RUNNING
-        .lock_recover()
-        .as_ref()
+    ended_of(RUNNING.lock_recover().as_ref())
+}
+
+/// The runtime of the part running now and the wait on its end ([`part_ended`]), both read under
+/// the one lock that says what serves: work spawned on the runtime hears that same part end. The
+/// app runtime with a wait that never ends where no part ever ran.
+///
+/// # Errors
+/// The part this process ran has ended: nothing serves work for it any more.
+pub fn part_and_its_end() -> Result<
+    (
+        &'static AppRuntime,
+        impl Future<Output = ()> + Send + Unpin + 'static,
+    ),
+    ServicesEnded,
+> {
+    let running = RUNNING.lock_recover();
+    match &*running {
+        Some(part) => Ok((part.runtime, ended_of(Some(part)))),
+        None if PARTS.load(Ordering::Relaxed) == 0 => Ok((crate::app(), ended_of(None))),
+        None => Err(ServicesEnded),
+    }
+}
+
+/// The wait on `running`'s end, holding it; one that never ends where no part runs.
+fn ended_of(running: Option<&Running>) -> PartEnded {
+    let (ended, hold) = running
         .map(|running| (running.ended.clone(), running.holds.hold()))
         .unzip();
     PartEnded {

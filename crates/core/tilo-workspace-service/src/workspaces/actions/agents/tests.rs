@@ -641,3 +641,310 @@ async fn nobody_but_its_person_answers_for_their_agent() {
     assert_eq!(answers("claude", &owners).await, 1, "the owner for theirs");
     server.shutdown().await;
 }
+
+/// An agent shares only what it reads itself: once a rule keeps it from the workspace's files, it
+/// shares none of them, though the person it acts for reads and shares them.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn an_agent_shares_no_folder_it_cannot_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, workspace_id, actions) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let paths = crate::files::paths::Paths::new(
+        workspaces.clone(),
+        None,
+        tokio::runtime::Handle::current(),
+    );
+    let made = workspace.clone();
+    tokio::task::spawn_blocking(move || {
+        paths.make_folder(&made, "trip").unwrap();
+        paths.make_folder(&made, "trip/private").unwrap();
+    })
+    .await
+    .unwrap();
+    let _allowing = Answering::approving();
+    let share = |path: &str| {
+        request(
+            &workspace,
+            tilo_actions::remote::WORKSPACE_SHARE_FILE,
+            json!({
+                "path": path,
+                "member": {"person": hex::encode(ada.user_public_key)},
+                "role": "viewer",
+            }),
+        )
+    };
+    let agent = agent_of(&owner);
+    in_workspace(&actions, workspace_id, &agent, share("trip"))
+        .await
+        .expect("an agent shares a folder it reads");
+
+    let owner_hex = hex::encode(owner.user_public_key);
+    let [files, ..] = crate::files::access::nodes(&workspace);
+    let kept_out = tilo_action_policy::Grant::new(
+        "keep-claude-from-the-files",
+        Grantee::agent("claude", owner_hex.clone()),
+        files,
+        tilo_action_types::KindSet::ALL,
+        Answer::Deny,
+        Grantee::person(owner_hex),
+    );
+    given(workspaces, &workspace, &owner, vec![kept_out]).await;
+    let refused = in_workspace(&actions, workspace_id, &agent, share("trip/private")).await;
+    assert!(
+        matches!(&refused, Err(ActionCallError::Refused { reason }) if reason.ends_with("You can share only what you can read")),
+        "{refused:?}"
+    );
+    in_workspace(
+        &actions,
+        workspace_id,
+        &caller(&owner),
+        share("trip/private"),
+    )
+    .await
+    .expect("its person shares the folder");
+    server.shutdown().await;
+}
+
+/// `trip` and `trip/private` made in `workspace`'s tree, and the node each stands at.
+#[cfg(feature = "files")]
+async fn trip_folders(workspaces: &Workspaces, workspace: &str, id: WorkspaceId) -> [String; 2] {
+    let paths = crate::files::paths::Paths::new(
+        workspaces.clone(),
+        None,
+        tokio::runtime::Handle::current(),
+    );
+    let made = workspace.to_owned();
+    tokio::task::spawn_blocking(move || {
+        paths.make_folder(&made, "trip").unwrap();
+        paths.make_folder(&made, "trip/private").unwrap();
+    })
+    .await
+    .unwrap();
+    let tree = workspaces
+        .tree_items(id)
+        .await
+        .expect("the tree is held here");
+    ["trip", "trip/private"].map(|path| {
+        tree.iter()
+            .find(|(_, at, _)| at == path)
+            .map(|(node, ..)| node.clone())
+            .expect("the folder is made")
+    })
+}
+
+/// `caller`'s share of `path` with `member` to view, as the workspace's line answers it.
+#[cfg(feature = "files")]
+async fn share_as(
+    actions: &ServiceWorkspaceActions,
+    (workspace, id): (&str, WorkspaceId),
+    caller: &Caller,
+    (path, member): (&str, &DeviceCert),
+) -> Result<Value, ActionCallError> {
+    let asked = request(
+        workspace,
+        tilo_actions::remote::WORKSPACE_SHARE_FILE,
+        json!({
+            "path": path,
+            "member": {"person": hex::encode(member.user_public_key)},
+            "role": "viewer",
+        }),
+    );
+    in_workspace(actions, id, caller, asked).await
+}
+
+/// Whether `answer` is the refusal a share of something its caller does not read gets.
+fn not_theirs_to_share(answer: &Result<Value, ActionCallError>) -> bool {
+    matches!(answer, Err(ActionCallError::Refused { reason }) if reason.ends_with("You can share only what you can read"))
+}
+
+/// An agent kept from the workspace's files shares none of them through a share made to its
+/// person: what reaches the person does not reach the agent.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_share_made_to_its_person_does_not_reach_an_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, workspace_id, actions) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let [trip, _] = trip_folders(workspaces, &workspace, workspace_id).await;
+    let _allowing = Answering::approving();
+    let owner_hex = hex::encode(owner.user_public_key);
+    let [files, ..] = crate::files::access::nodes(&workspace);
+    let rule = |id: &str, grantee: Grantee, at, answer| {
+        tilo_action_policy::Grant::new(
+            id,
+            grantee,
+            at,
+            tilo_action_types::KindSet::ALL,
+            answer,
+            Grantee::person(owner_hex.clone()),
+        )
+    };
+    let trip = fs_protocol::file_action::node_scope(&workspace, &trip);
+    let grants = vec![
+        rule(
+            "keep-claude-from-the-files",
+            Grantee::agent("claude", owner_hex.clone()),
+            files,
+            Answer::Deny,
+        ),
+        rule(
+            "trip-to-its-person",
+            Grantee::person(owner_hex.clone()),
+            trip,
+            Answer::Allow,
+        ),
+    ];
+    given(workspaces, &workspace, &owner, grants).await;
+    let here = (workspace.as_str(), workspace_id);
+    let refused = share_as(&actions, here, &agent_of(&owner), ("trip", &ada)).await;
+    assert!(not_theirs_to_share(&refused), "{refused:?}");
+    server.shutdown().await;
+}
+
+/// An agent shares only as far as its person reads, whatever its own delegation lets it: a person
+/// the workspace keeps from its files has an agent that shares none of them.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn an_agent_shares_nothing_its_person_does_not_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, workspace_id, actions) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    trip_folders(workspaces, &workspace, workspace_id).await;
+    let _allowing = Answering::approving();
+    let kept_out = crate::files::access::nodes(&workspace).map(|node| {
+        tilo_action_policy::Grant::new(
+            format!("keep-ada-from-the-files:{node}"),
+            Grantee::person(hex::encode(ada.user_public_key)),
+            node,
+            tilo_action_types::KindSet::ALL,
+            Answer::Deny,
+            Grantee::person(hex::encode(owner.user_public_key)),
+        )
+    });
+    given(workspaces, &workspace, &owner, kept_out).await;
+    let here = (workspace.as_str(), workspace_id);
+    let bob = admit(workspaces, &workspace, &owner, 2).await;
+    let refused = share_as(&actions, here, &agent_of(&ada), ("trip", &bob)).await;
+    assert!(not_theirs_to_share(&refused), "{refused:?}");
+    server.shutdown().await;
+}
+
+/// A share of an item is decided as the grant it is: one that lapsed, or one a Deny on the same
+/// item stands beside, lets its holder share nothing of it.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn a_lapsed_or_denied_share_is_not_shared_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, workspace_id, actions) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let [trip, private] = trip_folders(workspaces, &workspace, workspace_id).await;
+    let _allowing = Answering::approving();
+    let owner_hex = hex::encode(owner.user_public_key);
+    let notes = Grantee::app("so.tilo.notes");
+    let rule = |id: &str, node: &str, answer| {
+        tilo_action_policy::Grant::new(
+            id,
+            notes.clone(),
+            fs_protocol::file_action::node_scope(&workspace, node),
+            tilo_action_types::KindSet::ALL,
+            answer,
+            Grantee::person(owner_hex.clone()),
+        )
+    };
+    let lapsed = rule("trip-to-notes", &trip, Answer::Allow)
+        .with_lifetime(tilo_action_types::Lifetime::Until(1));
+    let grants = vec![
+        lapsed,
+        rule("private-to-notes", &private, Answer::Allow),
+        rule("keep-notes-from-private", &private, Answer::Deny),
+    ];
+    given(workspaces, &workspace, &owner, grants).await;
+    let here = (workspace.as_str(), workspace_id);
+    let in_notes = caller(&owner).through_app("so.tilo.notes");
+    for path in ["trip", "trip/private"] {
+        let refused = share_as(&actions, here, &in_notes, (path, &ada)).await;
+        assert!(not_theirs_to_share(&refused), "{path}: {refused:?}");
+    }
+    server.shutdown().await;
+}
+
+/// A person working in an app shares what the app reads too: an app the workspace gave none of
+/// its files shares none of them, and one it gave them to shares them.
+#[cfg(feature = "files")]
+#[tokio::test]
+async fn an_app_shares_only_what_it_reads_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, workspace_id, actions) = hosted(workspaces).await;
+    let here = (workspace.as_str(), workspace_id);
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    trip_folders(workspaces, &workspace, workspace_id).await;
+    let _allowing = Answering::approving();
+    let notes = caller(&owner).through_app("so.tilo.notes");
+
+    let refused = share_as(&actions, here, &notes, ("trip", &ada)).await;
+    assert!(not_theirs_to_share(&refused), "{refused:?}");
+
+    let reads = crate::files::access::nodes(&workspace).map(|node| {
+        tilo_action_policy::Grant::new(
+            format!("files-to-notes:{node}"),
+            Grantee::app("so.tilo.notes"),
+            node,
+            tilo_action_types::KindSet::ALL,
+            Answer::Allow,
+            Grantee::person(hex::encode(owner.user_public_key)),
+        )
+    });
+    given(workspaces, &workspace, &owner, reads).await;
+    share_as(&actions, here, &notes, ("trip", &ada))
+        .await
+        .expect("an app given the files shares them");
+    server.shutdown().await;
+}
+
+/// A read of the tree asked once the device's part has ended is not made: nothing serves the
+/// workspace's records any more, and a read that waited for them would never answer and would
+/// keep the workspaces it reads alive.
+#[cfg(feature = "files")]
+#[test]
+fn a_tree_read_asked_once_the_part_ended_is_not_made() {
+    if !tilo_test_env::in_own_process_here(
+        module_path!(),
+        "a_tree_read_asked_once_the_part_ended_is_not_made",
+    ) {
+        return;
+    }
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    runtime.block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces();
+        let (_, workspace_id, _) = hosted(workspaces).await;
+        tilo_rt::Part::begin()
+            .unwrap()
+            .end(std::time::Duration::from_secs(5));
+        let read = tilo_test_env::within(
+            "a read asked after the part ended answers",
+            workspaces.tree_items(workspace_id),
+        )
+        .await;
+        assert!(read.is_none(), "the tree was read with no part serving it");
+        server.shutdown().await;
+    });
+}

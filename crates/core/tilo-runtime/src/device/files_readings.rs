@@ -129,18 +129,8 @@ fn only_their_items(
     let Some(tree) = tree_of(folders, workspace) else {
         return listing;
     };
-    let acting = Acting::person(person.clone());
-    let allowed = |at: &str| {
-        access::reads_path(
-            &held.policy,
-            workspace,
-            &person,
-            &acting,
-            at,
-            &tree,
-            &context,
-        )
-    };
+    let allowed =
+        |at: &str| access::reads_path(&held.policy, workspace, &person, at, &tree, &context);
     if let Some(entries) = listing.get_mut("entries").and_then(Value::as_array_mut) {
         entries.retain(|entry| {
             entry

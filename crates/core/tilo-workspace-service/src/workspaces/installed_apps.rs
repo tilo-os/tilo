@@ -472,6 +472,7 @@ impl Workspaces {
         let call = GovernanceCall {
             workspace,
             device: &device,
+            caller: &own_caller(&device),
             request_id: rand::random(),
             args: &args,
         };
@@ -515,6 +516,7 @@ impl Workspaces {
             device,
             request_id,
             args,
+            ..
         } = call;
         let refused = |error: &dyn std::fmt::Display| ActionCallError::refused(error.to_string());
         let state = self.workspace(workspace).await.map_err(|e| refused(&e))?;
@@ -1232,6 +1234,11 @@ pub(super) fn publisher_verified(
         })
 }
 
+/// The caller a call this host makes itself is asked as: its own person, on `device`.
+fn own_caller(device: &tilo_user_identity::DeviceCert) -> tilo_actions::remote::Caller {
+    tilo_actions::remote::Caller::authenticated(device.user_public_key, device.device_public_key)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1553,6 +1560,7 @@ type = "gui"
         let call = GovernanceCall {
             workspace: &workspace,
             device: &cert,
+            caller: &own_caller(&cert),
             request_id: [1; 32],
             args: &args,
         };

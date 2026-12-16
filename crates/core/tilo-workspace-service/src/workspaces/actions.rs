@@ -2421,6 +2421,7 @@ impl Workspaces {
         let call = GovernanceCall {
             workspace: &workspace,
             device: &device,
+            caller,
             request_id: request_id(&device.user_public_key, request.invocation),
             args: &args,
         };
@@ -2974,7 +2975,9 @@ impl Workspaces {
             tilo_server_protocol::WorkspaceId::parse(call.workspace).ok_or_else(|| {
                 ActionCallError::invalid_request("the workspace has no id this device reads")
             })?;
-        let tree = self.tree_items(workspace_id);
+        let tree = self.tree_items(workspace_id).await.ok_or_else(|| {
+            ActionCallError::refused("the workspace's files are not here to decide the share")
+        })?;
         let Some(node) = tree
             .iter()
             .find(|(_, at, _)| at == &path)
@@ -2987,18 +2990,10 @@ impl Workspaces {
         let policy = self.policy_of(call.workspace).await.ok_or_else(|| {
             ActionCallError::refused("the workspace's policy is not here to decide the share")
         })?;
-        let person = hex::encode(call.device.user_public_key);
-        let acting = tilo_member_types::Acting::person(person.clone());
-        let context = tilo_action_policy::Context::at_time(tilo_clock::wall());
-        if !crate::files::access::reads_path(
-            &policy,
-            call.workspace,
-            &person,
-            &acting,
-            &path,
-            &tree,
-            &context,
-        ) {
+        if !self
+            .reads_what_it_shares(&call, workspace_id, &policy, (&path, &tree))
+            .await
+        {
             return Err(ActionCallError::refused(
                 "You can share only what you can read",
             ));
@@ -3016,6 +3011,61 @@ impl Workspaces {
             .await
             .map_err(|error| ActionCallError::refused(error.to_string()))?;
         Ok(json!({ "path": path, "changed": changed }))
+    }
+
+    /// Whether whoever asks `call` reads the tree item at `path`, as a share of it needs: the
+    /// device's person, and everyone the call acts through as well. An agent reads by its own
+    /// reach, its person's bounded by the rules on it, through the shares its person made to it
+    /// alone, and only as far as its person reads; an app as far as the app reads.
+    #[cfg(feature = "files")]
+    async fn reads_what_it_shares(
+        &self,
+        call: &GovernanceCall<'_>,
+        workspace_id: tilo_server_protocol::WorkspaceId,
+        policy: &tilo_action_policy::WorkspacePolicy,
+        item: (&str, &[(String, String, bool)]),
+    ) -> bool {
+        use crate::files::access::reads_path_as;
+        use tilo_action_policy::{Grantee, Party};
+        let context = tilo_action_policy::Context::at_time(tilo_clock::wall());
+        let reads = |whole: &Party<'_>, items: &Party<'_>| {
+            reads_path_as((whole, items), call.workspace, item, &context)
+        };
+        let person = policy.party(&hex::encode(call.device.user_public_key));
+        if !reads(&person, &person) {
+            return false;
+        }
+        let acting = call.caller.acting();
+        let top = self.agent_grants(Some(workspace_id), call.caller).await;
+        for (at, node) in acting.nodes().into_iter().enumerate() {
+            if let Some(app) = &node.app {
+                let app = policy.party_of(Grantee::app(app.to_string()));
+                if !reads(&app, &app) {
+                    return false;
+                }
+            }
+            let Some((agent, agents_person)) = node.by.member_id().and_then(|m| m.as_agent())
+            else {
+                continue;
+            };
+            let theirs = Grantee::agent(agent, agents_person.as_str());
+            let whole = if at == 0 {
+                top.party()
+            } else {
+                Some(policy.party_of_agent(agent, agents_person.as_str()))
+            };
+            let named = policy.grants.iter().filter(|grant| {
+                grant.grantee == theirs
+                    && grant.granted_by.person_id() == Some(agents_person.as_str())
+                    && !tilo_action_policy::is_session_answer(grant)
+            });
+            let items = Party::new(vec![theirs.clone()], &[]).with_grants(named);
+            let owner = policy.party(agents_person.as_str());
+            if !whole.is_some_and(|whole| reads(&whole, &items)) || !reads(&owner, &owner) {
+                return false;
+            }
+        }
+        true
     }
 
     /// Making the workspace a public workspace, taking it back, and what its entry
@@ -3243,6 +3293,7 @@ impl Workspaces {
             device,
             request_id,
             args,
+            ..
         } = call;
         let now = tilo_clock::unix_now_ns();
         let expires_at_ns = now.saturating_add(invitation_lifetime(args)?);
@@ -3328,6 +3379,7 @@ impl Workspaces {
             device,
             request_id,
             args,
+            ..
         } = call;
         match action {
             INVITATIONS => {
@@ -3605,6 +3657,9 @@ impl Workspaces {
 pub(super) struct GovernanceCall<'a> {
     pub(super) workspace: &'a str,
     pub(super) device: &'a DeviceCert,
+    /// Who asked: a person, an agent or an app over the workspace's line, or this host's own
+    /// person for its own calls.
+    pub(super) caller: &'a Caller,
     pub(super) request_id: [u8; 32],
     pub(super) args: &'a Args,
 }

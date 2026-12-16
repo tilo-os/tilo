@@ -112,6 +112,21 @@ pub(crate) struct AgentGrants {
 }
 
 impl AgentGrants {
+    /// The party the agent is decided by here: its person's, bounded by the rules on the agent
+    /// and what it was handed. `None` where it may do nothing here.
+    pub(crate) fn party(&self) -> Option<Party<'_>> {
+        let (agent, person) = self
+            .agent
+            .as_ref()
+            .and_then(tilo_member_types::MemberId::as_agent)?;
+        let policy = self.policy.as_deref()?;
+        Some(
+            policy
+                .party_of_agent(agent, person.as_str())
+                .with_grants(&self.granted),
+        )
+    }
+
     const NONE: Self = Self {
         agent: None,
         workspace: String::new(),
