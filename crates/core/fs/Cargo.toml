@@ -48,7 +48,6 @@ filesystem = [
     "dep:tilo-nm",
     "dep:host-fs",
     "document-media",
-    "dep:libc",
     "dep:rustix",
     "dep:tilo-sandbox-core",
     "dep:serde_bytes",
@@ -156,7 +155,8 @@ host-fs = { version = "0.1.0", path = "../host-fs", optional = true }
 runtime-fs = { package = "tilo-runtime-fs", version = "0.1.0", path = "../runtime-fs", optional = true }
 tilo-fs-client = { version = "0.1.0", path = "../tilo-fs-client", optional = true }
 tilo-net = { version = "0.1.0", path = "../../platform/tilo-net", optional = true }
-libc = { workspace = true, optional = true }
+# The content store uses Linux reflinks even without the filesystem service.
+libc.workspace = true
 rustix = { workspace = true, features = ["fs", "mount", "param", "process", "thread"], optional = true }
 # The confined files service's shim command line, which the launcher's shim reads.
 tilo-sandbox-core = { version = "0.1.0", path = "../../platform/sandbox-core", optional = true }

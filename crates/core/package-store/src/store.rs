@@ -811,6 +811,17 @@ impl PackageStore {
             }
             if let Some(spec) = &image {
                 spec.apply(&tree)?;
+                // The blob store's commit precedes export. A power cut can
+                // otherwise leave a published Linux guest image with unwritten
+                // files. Flush the staged tree in one batch before either
+                // rename, so a failed flush leaves the old image selected.
+                #[cfg(target_os = "linux")]
+                {
+                    let dir = std::fs::File::open(&tree).map_err(crate::io_at("open", &tree))?;
+                    rustix::fs::syncfs(dir)
+                        .map_err(std::io::Error::from)
+                        .map_err(crate::io_at("flush image filesystem for", &tree))?;
+                }
             }
             create_shared_dir(&record).map_err(crate::io_at("create", &record))?;
             let signed_root = record.join(SIGNED_ROOT_FILE);

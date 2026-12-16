@@ -1090,22 +1090,25 @@ fn forget_materialized_image(store: &PackageStore, id: PackageId) {
     std::fs::remove_dir_all(store.layout().meta_dir(id)).unwrap();
 }
 
-/// A system store that installed `image`, and a user store that did too and
-/// then lost its materialised tree: the state an update or a rollback leaves,
-/// where the user copy's content must come back from the system's tree.
-fn system_and_cached_user(image: &Packed) -> (tempfile::TempDir, PackageStore, tempfile::TempDir) {
+/// Use a sparse system image so even a host that can serve complete trees
+/// in place must rebuild the user's missing tree from cached content.
+fn system_and_cached_user(
+    image: &Packed,
+) -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    PackageStore,
+    tempfile::TempDir,
+) {
+    let (system, host) = sparse_system_runtime(image, &bytes(2, 60_000));
     let admit = |_: &tilo_app_package::PackageMeta| Ok(Admission::default());
-    let system = scratch();
-    PackageStore::at(system.path())
-        .install_image(full_tapp(image).as_slice(), admit, None)
-        .unwrap();
     let user = scratch();
     let packages = PackageStore::at(user.path());
     packages
         .install_image(full_tapp(image).as_slice(), admit, None)
         .unwrap();
     forget_materialized_image(&packages, image.meta.id);
-    (system, packages, user)
+    (system, host, packages, user)
 }
 
 tilo_test_env::scenario! {
@@ -1122,7 +1125,7 @@ tilo_test_env::scenario! {
             &identity,
             runtime_with_large_blob,
         );
-        let (system, packages, _user) = system_and_cached_user(&image);
+        let (system, _host, packages, _user) = system_and_cached_user(&image);
         let watch = watch_staging(&packages.layout().tmp());
         let store = Store::new(packages).with_system(package_store::Layout::new(system.path()));
         let local = package_store::local_materialized_tree(&store, &image.meta.id).unwrap();
@@ -1157,7 +1160,7 @@ tilo_test_env::scenario! {
             &identity,
             runtime_with_two_large_blobs,
         );
-        let (system, packages, _user) = system_and_cached_user(&image);
+        let (system, _host, packages, _user) = system_and_cached_user(&image);
         let missing = image.meta.collection.entries["usr/lib64/missing.bin"];
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1217,7 +1220,7 @@ fn local_overlay_still_checks_modified_and_missing_source_with_cached_content() 
             &identity,
             runtime_with_large_blob,
         );
-        let (system, packages, _user) = system_and_cached_user(&image);
+        let (system, _host, packages, _user) = system_and_cached_user(&image);
         let source = PackageStore::at(system.path())
             .layout()
             .payload(image.meta.id)
@@ -1250,7 +1253,7 @@ fn local_overlay_refuses_corrupt_cached_bytes_and_reimports_truncated_ones() {
             &identity,
             runtime_with_large_blob,
         );
-        let (system, packages, user) = system_and_cached_user(&image);
+        let (system, _host, packages, user) = system_and_cached_user(&image);
         let expected = image.meta.collection.entries["usr/lib64/cached.bin"];
         let cached = stored_blob_file(user.path(), &expected);
         assert!(

@@ -92,7 +92,7 @@ workspace = true
 [target.'cfg(unix)'.dependencies]
 # A publisher list is opened without following a link and judged by what was opened.
 libc.workspace = true
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["fs", "process"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

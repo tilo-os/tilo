@@ -3006,7 +3006,7 @@ pub fn hash_file(path: &Path) -> io::Result<[u8; 32]> {
     Ok(*hasher.finalize().as_bytes())
 }
 
-#[cfg(all(target_os = "linux", feature = "filesystem"))]
+#[cfg(target_os = "linux")]
 fn reflink(source: &File, target: &File) -> io::Result<()> {
     use std::os::fd::AsRawFd as _;
     /// `_IOW(0x94, 9, int)`, typed as each C library takes ioctl's request.
@@ -3021,7 +3021,7 @@ fn reflink(source: &File, target: &File) -> io::Result<()> {
     }
 }
 
-#[cfg(not(all(target_os = "linux", feature = "filesystem")))]
+#[cfg(not(target_os = "linux"))]
 fn reflink(_source: &File, _target: &File) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
@@ -3042,7 +3042,7 @@ fn clone_or_copy(source: &File, target: &File, len: u64) -> io::Result<()> {
 /// Copies `len` bytes from `source` at `from` to `dest` at `to`; the kernel clones shared extents
 /// where it can (`copy_file_range`).
 pub fn copy_range(source: &File, from: u64, dest: &File, to: u64, len: u64) -> io::Result<()> {
-    #[cfg(all(target_os = "linux", feature = "filesystem"))]
+    #[cfg(target_os = "linux")]
     {
         use std::os::fd::AsRawFd as _;
         let (mut off_in, mut off_out) = (
@@ -3097,7 +3097,7 @@ pub fn copy_range(source: &File, from: u64, dest: &File, to: u64, len: u64) -> i
             left,
         )
     }
-    #[cfg(not(all(target_os = "linux", feature = "filesystem")))]
+    #[cfg(not(target_os = "linux"))]
     copy_buffered(source, from, dest, to, len)
 }
 
