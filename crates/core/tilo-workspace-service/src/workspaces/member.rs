@@ -799,6 +799,9 @@ fn replica(bootstrap: &JoinBootstrap, now: web_time::SystemTime) -> Result<State
         &bootstrap.revocations,
         now,
     )?;
+    // What this device signed on the governance it was answered, its own admission, anchors
+    // the copy where the device serving it signed nothing there: a server keeping it.
+    peer.write_as_device(bootstrap.device_cert.device_public_key);
     take_governance(&mut peer, bootstrap, now)?;
     if !peer.has_governance() {
         return Err("the workspace was answered without its governance".into());

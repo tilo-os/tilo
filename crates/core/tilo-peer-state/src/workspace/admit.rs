@@ -79,7 +79,7 @@ pub struct WorkspaceAdmission<'a> {
     pub administrators: &'a [[u8; 32]],
     /// The devices whose signed operations on the workspace's founding anchor
     /// a first governance this replica takes in with nothing held before it:
-    /// the device it was joined through ([`first_member_list`]).
+    /// the device it was joined through and its own ([`first_member_list`]).
     pub anchors: &'a [[u8; 32]],
     /// The instant the batch is judged at, in nanoseconds since the Unix
     /// epoch: grant expiry, and the certificate a saved shortcut's proof
@@ -420,9 +420,10 @@ pub fn admit_workspace_changes(
 /// The workspace's governance as this replica first takes it in, with nothing
 /// held to judge it against: whoever sends it, every membership operation it
 /// holds proves its author, it names this workspace and an owner, and one of
-/// `input.anchors` (the device this replica joined through) signed its
-/// founding or an operation written on top of it. A document founded anywhere
-/// else holds none, so it changes nothing here.
+/// `input.anchors` signed its founding or an operation written on top of it:
+/// the device this replica joined through, or its own device, which signs its
+/// admission only on the governance that device answered its join with. A
+/// document founded anywhere else holds none, so it changes nothing here.
 fn first_member_list(
     input: &WorkspaceAdmission<'_>,
     changes: &[Vec<u8>],

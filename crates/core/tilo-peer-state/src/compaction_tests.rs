@@ -376,6 +376,11 @@ tilo_test_env::scenario! {
             copy
         };
 
+        let keeper = primary_cert(
+            &SigningKey::from_bytes(&[73; 32]),
+            &SigningKey::from_bytes(&[74; 32]),
+            "keeper",
+        );
         let stranger_key = SigningKey::from_bytes(&[62; 32]);
         let stranger = primary_cert(&SigningKey::from_bytes(&[61; 32]), &stranger_key, "stranger");
         let mut theirs = StatePeer::new(
@@ -471,20 +476,39 @@ tilo_test_env::scenario! {
                 );
                 assert_eq!(copy.owner(), owner.user_public_key, "{history}");
             }
+            // A server keeping the workspace for its owner signed nothing in it: the member's
+            // device that joins through it takes the history on its own signed admission.
+            let mut copy = StatePeer::joined(
+                WORKSPACE,
+                keeper.clone(),
+                vec![],
+                RevocationList::new(),
+                at(),
+            )
+            .unwrap();
+            copy.write_as_device(guest.device_public_key);
+            copy.set_surfaces(Surfaces::from_source(Arc::new(Source(true))));
+            handed(&mut copy, keeper.device_public_key, message.clone()).unwrap_or_else(
+                |refusal| panic!("the {history} history, through its keeper: {refusal}"),
+            );
+            assert_eq!(copy.owner(), owner.user_public_key, "{history}");
         }
-        let taken: Vec<_> = forgeries
-            .into_iter()
-            .flat_map(|(forged, message)| {
-                [stranger.device_public_key, owner.device_public_key]
-                    .map(|from| (forged, from, message.clone()))
-            })
-            .filter_map(|(forged, from, message)| {
-                let mut copy = joined_through(&owner);
-                handed(&mut copy, from, message)
-                    .is_ok()
-                    .then(|| (forged, hex::encode(&from[..4]), hex::encode(copy.owner())))
-            })
-            .collect();
+        let mut taken = Vec::new();
+        for (forged, message) in forgeries {
+            for admitter in [&owner, &keeper] {
+                for from in [stranger.device_public_key, admitter.device_public_key] {
+                    let mut copy = joined_through(admitter);
+                    if handed(&mut copy, from, message.clone()).is_ok() {
+                        taken.push((
+                            forged,
+                            admitter.device_label.clone(),
+                            hex::encode(&from[..4]),
+                            hex::encode(copy.owner()),
+                        ));
+                    }
+                }
+            }
+        }
         assert!(taken.is_empty(), "a newcomer takes a stranger's workspace: {taken:?}");
 
     }

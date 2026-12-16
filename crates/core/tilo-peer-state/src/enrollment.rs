@@ -385,7 +385,7 @@ pub(crate) fn install_governance(
 ) -> Result<usize, crate::AdmissionError> {
     let origin = TransportOrigin::RetainedServerDelta(bootstrap.host.device_public_key);
     // The governance is taken in as this device's, anchored on what the host
-    // signed on it ([`crate::workspace::admit_workspace_changes`]).
+    // or this device signed on it ([`crate::workspace::admit_workspace_changes`]).
     peer.write_as_device(bootstrap.device_cert.device_public_key);
     let mut app_messages = 0usize;
     for bytes in &bootstrap.governance_messages {
