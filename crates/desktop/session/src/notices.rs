@@ -478,16 +478,32 @@ fn tell_files_mount_refused(notifications: &Notifications) {
             None
         }
     };
-    // The person's own folder refuses them only while it opens for them (the store preparation
-    // their sign-in started names them, then the mount restarts): that is no refusal to tell.
-    if owner == Some(rustix::process::getuid().as_raw()) {
-        return;
+    let whose = files_mount_whose(
+        owner,
+        rustix::process::getuid().as_raw(),
+        tilo_identity::provisioning::account_display_name,
+    );
+    tell_daemon(&files_mount_refused_notice(&whose), notifications);
+}
+
+/// Whose this computer's Files folder is, to a person it refused.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FilesWhose {
+    /// Theirs: named for them, but not yet opened for them (the files service has not started
+    /// again since their sign-in named them, or did not).
+    Yours,
+    /// Another person's, by their account's name.
+    Theirs(String),
+    /// Nobody's yet: no account is named, or only root.
+    Nobody,
+}
+
+fn files_mount_whose(owner: Option<u32>, me: u32, name_of: impl Fn(u32) -> String) -> FilesWhose {
+    match owner {
+        Some(owner) if owner == me => FilesWhose::Yours,
+        Some(owner) if owner != 0 => FilesWhose::Theirs(name_of(owner)),
+        _ => FilesWhose::Nobody,
     }
-    // Root owning the folder means no person does.
-    let name = owner
-        .filter(|&uid| uid != 0)
-        .map(tilo_identity::provisioning::account_display_name);
-    tell_daemon(&files_mount_refused_notice(name.as_deref()), notifications);
 }
 
 /// The account `backend` (the store preparation's `fs.env`) names as owning the Files folder.
@@ -503,15 +519,21 @@ fn files_mount_owner(backend: &str) -> Option<u32> {
         })
 }
 
-/// The notice that this computer's Files folder is `owner`'s, named as their account names them,
-/// or nobody's yet.
-pub(crate) fn files_mount_refused_notice(owner: Option<&str>) -> Notice {
-    let (title, body) = match owner {
-        Some(name) => (
-            t_args("files-mount-not-yours-title", &[("name", name.into())]),
-            t_args("files-mount-not-yours-body", &[("name", name.into())]),
+/// The notice that this computer's Files folder refused the person, saying whose it is.
+pub(crate) fn files_mount_refused_notice(whose: &FilesWhose) -> Notice {
+    let (title, body) = match whose {
+        FilesWhose::Yours => (t("files-mount-yours-title"), t("files-mount-yours-body")),
+        FilesWhose::Theirs(name) => (
+            t_args(
+                "files-mount-not-yours-title",
+                &[("name", name.as_str().into())],
+            ),
+            t_args(
+                "files-mount-not-yours-body",
+                &[("name", name.as_str().into())],
+            ),
         ),
-        None => (
+        FilesWhose::Nobody => (
             t("files-mount-unowned-title"),
             t("files-mount-unowned-body"),
         ),
@@ -1474,9 +1496,22 @@ mod tests {
             files_mount_owner("TILO_FS_BACKEND_ARGS=\"--backend=fuse\"\n"),
             None
         );
+        let name = |uid: u32| format!("account {uid}");
+        assert_eq!(files_mount_whose(Some(1000), 1000, name), FilesWhose::Yours);
+        assert_eq!(
+            files_mount_whose(Some(1002), 1000, name),
+            FilesWhose::Theirs("account 1002".to_owned())
+        );
+        assert_eq!(files_mount_whose(Some(0), 1000, name), FilesWhose::Nobody);
+        assert_eq!(files_mount_whose(None, 1000, name), FilesWhose::Nobody);
         let words = || {
-            [Some("Ada Lovelace"), None].map(|owner| {
-                let notice = files_mount_refused_notice(owner);
+            [
+                FilesWhose::Theirs("Ada Lovelace".to_owned()),
+                FilesWhose::Nobody,
+                FilesWhose::Yours,
+            ]
+            .map(|whose| {
+                let notice = files_mount_refused_notice(&whose);
                 (notice.title, notice.body)
             })
         };
@@ -1498,7 +1533,17 @@ mod tests {
                     "They open for the person they belong to once that person signs in here."
                         .to_owned()
                 ),
+                (
+                    "Your files on this computer are not open yet".to_owned(),
+                    "They open once this computer's files service starts again for you. \
+                     Restarting the computer starts it."
+                        .to_owned()
+                ),
             ]
+        );
+        assert_eq!(
+            german[2].0, "Deine Dateien auf diesem Computer sind noch nicht geöffnet",
+            "{german:?}"
         );
         assert_eq!(
             german[0].0, "Das sind die Dateien von Ada Lovelace",

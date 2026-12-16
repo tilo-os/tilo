@@ -32,6 +32,8 @@ files-mount-not-yours-title = Das sind die Dateien von { $name }
 files-mount-not-yours-body = Auf diesem Computer öffnet sie nur das Konto von { $name }. Melde dich als { $name } an, um sie zu nutzen.
 files-mount-unowned-title = Die Dateien auf diesem Computer sind noch nicht geöffnet
 files-mount-unowned-body = Sie öffnen sich für die Person, der sie gehören, sobald diese Person sich hier anmeldet.
+files-mount-yours-title = Deine Dateien auf diesem Computer sind noch nicht geöffnet
+files-mount-yours-body = Sie öffnen sich, sobald der Dateidienst dieses Computers für dich neu startet. Ein Neustart des Computers startet ihn.
 
 codec-app-name = Video- und Audioformate
 codec-hardware-ready = Hardware-H.264/HEVC ist bereit
