@@ -479,6 +479,52 @@ const SESSION_OPEN_ACTIONS = new Set([
   'open',
 ]);
 
+// Refresh on mount and after every patch, then only at the next visible
+// change. A finished timer and an ordinary app both have no deadline.
+export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
+  let cadence = 0;
+  const write = (node, value) => {
+    if (node && node.textContent !== value) node.textContent = value;
+  };
+  for (const el of surface.querySelectorAll('.w-clock[data-zone]')) {
+    const timeEl = el.querySelector('.w-clock-time');
+    if (!timeEl) continue;
+    const zone = el.dataset.zone;
+    try {
+      const opts = {hour: '2-digit', minute: '2-digit'};
+      if (zone && zone !== 'Local') opts.timeZone = zone;
+      write(timeEl, new Intl.DateTimeFormat(locale || undefined, opts).format(nowMs));
+    } catch {
+      write(timeEl, new Date(nowMs).toTimeString().slice(0, 5));
+    }
+    cadence = 60000;
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  const pad = n => String(n).padStart(2, '0');
+  for (const el of surface.querySelectorAll('.w-countdown[data-at]')) {
+    const target = Number(el.dataset.at);
+    if (!Number.isFinite(target)) continue;
+    const total = Number(el.dataset.total);
+    const left = target - nowSec;
+    const seconds = total > 0 ? Math.max(0, left) : Math.abs(left);
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor(seconds / 60) % 60;
+    const leading = hours ? hours + ':' + pad(minutes) : String(minutes);
+    write(el.querySelector('.w-countdown-value'), leading + ':' + pad(seconds % 60));
+    if (total > 0) {
+      const ring = el.querySelector('.w-countdown-ring circle:last-child');
+      if (ring) {
+        const fraction = Math.min(1, seconds / total);
+        ring.setAttribute('stroke-dashoffset', (2 * Math.PI * 34 * (1 - fraction)).toFixed(2));
+        ring.classList.toggle('urgent', total <= 60 && seconds > 0 && seconds <= 5);
+      }
+      if (seconds === 0) continue;
+    }
+    cadence = 1000;
+  }
+  return cadence ? cadence - nowMs % cadence : null;
+}
+
 /**
  * Mount a real `.tl` app (e.g. `apps/tl/assistant`, `apps/tl/files`, `apps/tl/notes`,
  * `apps/tl/word-processor`, `apps/tl/chat`, or any of the 60+ apps in `apps/tl/*`)
@@ -516,6 +562,7 @@ export function mountTilolangApp({
   let lastInviteState = {link: '', ticket: ''};
   let resizeObserver = null;
   let resizeTimer = null;
+  let liveWidgetTimer = null;
   let hydrateDebounceTimer = null;
   let editForwardTimer = null;
   let pendingEditPressed = [];
@@ -1271,6 +1318,7 @@ export function mountTilolangApp({
       tpl.innerHTML = html;
       morphChildren(surface, tpl.content, active, preserveInputValue);
     }
+    tickLiveWidgets();
     enableEditableBlocks();
     positionOpenMenus();
     if (wasEmpty) {
@@ -1902,41 +1950,14 @@ export function mountTilolangApp({
     live.textContent = buf;
   });
 
-  // Live 1-second ticker for WallClock and Countdown widgets
   function tickLiveWidgets() {
-    if (disposed) return;
-    const now = new Date();
-    for (const el of surface.querySelectorAll('.w-clock[data-zone]')) {
-      const timeEl = el.querySelector('.w-clock-time');
-      if (!timeEl) continue;
-      const zone = el.dataset.zone;
-      try {
-        const opts = {hour: '2-digit', minute: '2-digit'};
-        if (zone && zone !== 'Local') opts.timeZone = zone;
-        timeEl.textContent = new Intl.DateTimeFormat(locale || undefined, opts).format(now);
-      } catch {
-        timeEl.textContent = now.toTimeString().slice(0, 5);
-      }
-    }
-    const nowSec = Math.floor(Date.now() / 1000);
-    for (const el of surface.querySelectorAll('.w-countdown[data-at]')) {
-      const target = Number(el.dataset.at);
-      const total = Number(el.dataset.total || 0);
-      if (!Number.isFinite(target) || target <= 0) continue;
-      const rem = Math.max(0, target - nowSec);
-      const m = Math.floor(rem / 60);
-      const s = rem % 60;
-      const valEl = el.querySelector('.w-countdown-value');
-      if (valEl) valEl.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-      const ring = el.querySelectorAll('.w-countdown-ring circle')[1];
-      if (ring && total > 0) {
-        const circ = 2 * Math.PI * 34;
-        const frac = Math.max(0, Math.min(1, rem / total));
-        ring.setAttribute('stroke-dashoffset', String((circ * (1 - frac)).toFixed(2)));
-      }
-    }
+    clearTimeout(liveWidgetTimer);
+    liveWidgetTimer = null;
+    if (disposed || doc.hidden) return;
+    const wait = refreshTimeWidgets(surface, locale);
+    if (wait !== null) liveWidgetTimer = setTimeout(tickLiveWidgets, wait);
   }
-  const liveWidgetTimer = setInterval(tickLiveWidgets, 1000);
+  doc.addEventListener('visibilitychange', tickLiveWidgets);
 
   // Close open floating menu when clicking anywhere in the document outside this surface
   const onDocClick = ev => {
@@ -2411,7 +2432,8 @@ export function mountTilolangApp({
       flushPendingEditPressed();
       clearTimeout(resizeTimer);
       clearTimeout(hydrateDebounceTimer);
-      clearInterval(liveWidgetTimer);
+      clearTimeout(liveWidgetTimer);
+      doc.removeEventListener('visibilitychange', tickLiveWidgets);
       doc.removeEventListener('click', onDocClick);
       resizeObserver?.disconnect();
       unsubChanges?.();

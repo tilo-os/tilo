@@ -55,7 +55,7 @@ pub fn reading(at: i64, total: Option<f64>, now: i64) -> CountdownReading {
     let left = at.saturating_sub(now);
     let Some(total) = total.filter(|total| *total > 0.0) else {
         return CountdownReading {
-            secs: u64::try_from(left.saturating_neg()).unwrap_or(u64::MAX),
+            secs: left.unsigned_abs(),
             fraction: None,
             moving: true,
         };
@@ -88,9 +88,10 @@ impl Countdown {
         key: &str,
     ) -> Self {
         let mut children: Vec<Box<dyn Widget>> = Vec::new();
-        if total.is_some_and(|total| total > 0.0) {
+        let now = tilo_process_services::time::unix_now_i64();
+        if let Some(fraction) = reading(at, total, now).fraction {
             children.push(Box::new(
-                ProgressRing::new(1.0)
+                ProgressRing::new(fraction)
                     .size(size.unwrap_or(ProgressRingSize::Regular))
                     .value(format_timecode(0))
                     .caption(label.unwrap_or_default()),
@@ -111,7 +112,7 @@ impl Countdown {
             size,
             changes_at: Cell::new(None),
         };
-        countdown.read(tilo_process_services::time::unix_now_i64());
+        countdown.read(now);
         countdown
     }
 
@@ -125,8 +126,7 @@ impl Countdown {
             && reading.secs > 0
             && reading.secs <= 5;
         let mut changed = false;
-        let mut children = self.column.take_children();
-        for child in &mut children {
+        for child in self.column.children_mut() {
             let Some(any) = child.as_any_mut() else {
                 continue;
             };
@@ -142,7 +142,6 @@ impl Countdown {
                 changed |= label.resolved_label() != before;
             }
         }
-        self.column.set_children(children);
         changed
     }
 
@@ -204,10 +203,24 @@ impl Described for Countdown {
         Self::new(props.at.0, props.total, props.label, props.size, key)
     }
 
-    /// Another moment, another whole or another look builds it again: its ring is drawn from what
-    /// it is, never patched from another countdown's.
     fn set_props(&mut self, props: CountdownProps) -> bool {
-        props.at.0 == self.at && props.total == self.total && props.size == self.size
+        let ring = |total: Option<f64>| total.is_some_and(|t| t > 0.0);
+        if props.size != self.size || ring(props.total) != ring(self.total) {
+            return false;
+        }
+        if let Some(child) = self.column.children_mut().into_iter().next()
+            && let Some(ring) = child
+                .as_any_mut()
+                .and_then(|any| any.downcast_mut::<ProgressRing>())
+        {
+            ring.set_caption(props.label.unwrap_or_default());
+        }
+        if self.at != props.at.0 || self.total != props.total {
+            self.at = props.at.0;
+            self.total = props.total;
+            self.read(tilo_process_services::time::unix_now_i64());
+        }
+        true
     }
 }
 
@@ -254,6 +267,7 @@ mod tests {
                 moving: true
             }
         );
+        assert_eq!(format_timecode(reading(1_075, None, 1_000).secs), "1:15");
         assert_eq!(format_timecode(75), "1:15");
     }
 }

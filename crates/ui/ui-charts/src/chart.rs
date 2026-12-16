@@ -151,6 +151,24 @@ pub struct TrendRange {
 }
 
 impl TrendRange {
+    /// A live trend without an explicit ceiling fits its samples, including
+    /// negative readings. A fixed ceiling retains a zero baseline for meters.
+    pub(crate) fn samples<T: Copy + Into<f64>>(data: &[T], max: Option<f64>) -> Self {
+        let Some(max) = max else {
+            return Self::fit(data);
+        };
+        let lo = data
+            .iter()
+            .copied()
+            .map(Into::into)
+            .filter(|v: &f64| v.is_finite())
+            .fold(0.0_f64, f64::min);
+        Self {
+            lo,
+            hi: max.max(lo + 1e-3),
+        }
+    }
+
     /// `0..=max`, with `max` floored away from zero so the projection never
     /// divides by ~0.
     pub fn up_to(max: f64) -> Self {
@@ -852,6 +870,7 @@ pub struct Sparkline {
     pub(crate) max: Option<f32>,
     width: f32,
     height: f32,
+    expanded: bool,
     style: TrendStyle,
     rect: Rect,
     pub(crate) label: Option<String>,
@@ -884,6 +903,7 @@ impl Sparkline {
             data,
             color: None,
             max: None,
+            expanded: false,
             width: 64.0,
             height: 20.0,
             style: TrendStyle::SPARKLINE,
@@ -964,7 +984,7 @@ impl Sparkline {
     }
 
     fn range(&self) -> TrendRange {
-        TrendRange::up_to(f64::from(self.ceiling()))
+        TrendRange::samples(&self.data, self.max.map(f64::from))
     }
 
     /// The sample nearest the pointer anywhere over the line: what hovering reads.
@@ -1005,11 +1025,6 @@ impl Sparkline {
     pub fn set_data(&mut self, data: Vec<f32>) {
         self.dirty = true;
         self.data = data;
-    }
-
-    fn ceiling(&self) -> f32 {
-        let derived = self.data.iter().copied().fold(0.0_f32, f32::max);
-        self.max.unwrap_or(derived).max(1e-3)
     }
 
     #[must_use]
@@ -1071,7 +1086,14 @@ impl Widget for Sparkline {
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         let style = Style {
-            size: Size::from_lengths(self.width, self.height),
+            size: if self.expanded {
+                Size {
+                    width: taffy::Dimension::percent(1.0),
+                    height: taffy::Dimension::length(48.0),
+                }
+            } else {
+                Size::from_lengths(self.width, self.height)
+            },
             flex_shrink: 0.0,
             ..Default::default()
         };
@@ -1160,3 +1182,22 @@ impl InteractiveChart for Sparkline {
 mod chart_component;
 mod sparkline_component;
 pub use chart_component::{ChartLine, ChartProps, series_description};
+
+#[cfg(test)]
+mod sparkline_tests {
+    use super::*;
+
+    #[test]
+    fn a_freezing_forecast_and_its_fahrenheit_equivalent_draw_the_same_trend() {
+        let plot = Rect::new(0., 0., 300., 48.);
+        let trace = |samples: Vec<f32>| {
+            let line = Sparkline::accented(samples);
+            Sparkline::points(plot, &line.data, line.range())
+        };
+        let cold = trace(vec![-10., -5., 0.]);
+        assert!(cold[0].y > cold[1].y && cold[1].y > cold[2].y);
+        assert_eq!(cold, trace(vec![14., 23., 32.]));
+        let steady = trace(vec![-5., -5.]);
+        assert_eq!(steady[0].y, plot.center().y);
+    }
+}

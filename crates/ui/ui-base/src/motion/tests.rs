@@ -1480,6 +1480,11 @@ tilo_test_env::scenario! {
             (mark.center() - control).hypot() < 1.0,
             "out of the control the person pressed: {mark:?}"
         );
+        for large in [Rect::new(0., 0., 3840., 2160.), Rect::new(0., 0., 100., 900.)] {
+            let icon = WindowMotion::flying_pose(0., large, control, on()).drawn_rect(large);
+            assert!(icon.width().max(icon.height()) <= 57.0);
+            assert!((icon.width() / icon.height() - large.width() / large.height()).abs() < 0.001);
+        }
         let half = WindowMotion::flying_pose(0.5, frame, control, on()).drawn_rect(frame);
         assert!(half.width() > mark.width() && half.width() < frame.width(), "{half:?}");
         assert!(

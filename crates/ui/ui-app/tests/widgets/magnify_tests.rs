@@ -51,6 +51,7 @@ fn scaled_dock(zoom: f64, count: usize, scale: Option<f64>) -> Row {
         row = row.push(Box::new(Magnify::from_props(
             &format!("m{index}"),
             MagnifyProps {
+                destination: None,
                 scale,
                 tile: scale.map(|_| format!("app-{index}")),
                 zoom,
@@ -222,6 +223,7 @@ fn a_row_of_bare_tiles_at_touch_keeps_them_apart() {
         row = row.push(Box::new(Magnify::from_props(
             &format!("m{index}"),
             MagnifyProps {
+                destination: None,
                 scale: None,
                 tile: None,
                 zoom: 0.6,
@@ -384,6 +386,7 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
     let magnify = Magnify::from_props(
         "m",
         MagnifyProps {
+            destination: None,
             scale: None,
             tile: None,
             zoom: 0.6,

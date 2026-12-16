@@ -535,7 +535,7 @@ impl NumberInput {
     }
 
     /// Control width that holds `display` in the field beside two
-    /// `height`-square steppers: `field_padding` either side of the text,
+    /// `height`-square steppers: the field’s combined insets and caret room,
     /// the two buttons and the gaps between, never below `minimum.width`.
     fn required_width(
         minimum: Size<f32>,
@@ -547,7 +547,7 @@ impl NumberInput {
         let (value_width, _) = text.measure_style(display, None, style);
         minimum
             .width
-            .max(value_width + field_padding * 2.0 + minimum.height * 2.0 + f32_of_f64(GAP * 2.0))
+            .max(value_width + field_padding + minimum.height * 2.0 + f32_of_f64(GAP * 2.0))
             .ceil()
     }
 
@@ -578,7 +578,7 @@ impl NumberInput {
     /// its steppers.
     pub fn preferred_width(&self, theme: &Theme, text: &mut TextRenderer) -> f64 {
         let minimum = self.base_footprint(theme);
-        let padding = f32_of_f64(self.field.text_padding_x(theme));
+        let padding = f32_of_f64(self.field.field_padding(theme));
         let style = self.value_style_in(theme);
         let widest = [self.value, self.min, self.max]
             .into_iter()
@@ -720,7 +720,7 @@ impl Widget for NumberInput {
     ) -> NodeId {
         let size = self.base_footprint(theme);
         self.minimum = size;
-        self.field_padding = f32_of_f64(self.field.text_padding_x(theme));
+        self.field_padding = f32_of_f64(self.field.field_padding(theme));
         self.value_style = self.value_style_in(theme);
         let style = Style {
             size: Size::from_lengths(size.width, size.height),

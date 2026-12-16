@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 
 use tilo_ui_base::component::{WebRender, WebRenderCtx};
 use tilo_ui_base::page_css::escape;
+use tilo_ui_controls::widget::ProgressRingSize;
 
 use crate::{
     ClockProps, ColorPicker, ColorPickerProps, Countdown, CountdownProps, EnumField,
@@ -100,13 +101,17 @@ impl WebRender for Countdown {
     fn render_web(props: CountdownProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let label = props.label.as_deref().unwrap_or("");
         let total = props.total.unwrap_or(0.0).max(0.0);
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "total is clamped non-negative before rounding to whole seconds"
-        )]
-        let secs = total.round() as u64;
-        let formatted = tilo_ui_base::format::timecode(secs);
+        let reading = crate::countdown::reading(
+            props.at.0,
+            props.total,
+            tilo_process_services::time::unix_now_i64(),
+        );
+        let formatted = tilo_ui_base::format::timecode(reading.secs);
+        let dim = match props.size.unwrap_or_default() {
+            ProgressRingSize::Small => 24,
+            ProgressRingSize::Regular => 96,
+            ProgressRingSize::Large => 112,
+        };
         let circ = 2.0 * std::f64::consts::PI * 34.0;
         let _ = write!(
             out,
@@ -115,13 +120,14 @@ impl WebRender for Countdown {
         );
         ctx.write_key_attr(out);
         out.push('>');
-        if total > 0.0 {
+        if let Some(fraction) = reading.fraction {
+            let offset = circ * (1.0 - fraction);
             let _ = write!(
                 out,
-                "<svg class=\"w-countdown-ring\" viewBox=\"0 0 80 80\" width=\"80\" height=\"80\" aria-hidden=\"true\">\
+                "<svg class=\"w-countdown-ring\" viewBox=\"0 0 80 80\" width=\"{dim}\" height=\"{dim}\" aria-hidden=\"true\">\
                  <circle cx=\"40\" cy=\"40\" r=\"34\" fill=\"none\" stroke=\"var(--tilo-border)\" stroke-width=\"5\"/>\
                  <circle cx=\"40\" cy=\"40\" r=\"34\" fill=\"none\" stroke=\"var(--tilo-accent)\" stroke-width=\"5\" \
-                  stroke-dasharray=\"{circ:.2}\" stroke-dashoffset=\"0\" stroke-linecap=\"round\" transform=\"rotate(-90 40 40)\"/>\
+                  stroke-dasharray=\"{circ:.2}\" stroke-dashoffset=\"{offset:.2}\" stroke-linecap=\"round\" transform=\"rotate(-90 40 40)\"/>\
                  </svg>"
             );
         }

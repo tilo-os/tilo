@@ -68,14 +68,10 @@ fn sparkline_svg(
     }
     let w = 120.0_f64;
     let h = 32.0_f64;
-    let min_v = samples
-        .iter()
-        .copied()
-        .fold(f64::INFINITY, f64::min)
-        .min(0.0);
-    let max_v = max_override
-        .unwrap_or_else(|| samples.iter().copied().fold(f64::NEG_INFINITY, f64::max))
-        .max(min_v + 1e-6);
+    let crate::chart::TrendRange {
+        lo: min_v,
+        hi: max_v,
+    } = crate::chart::TrendRange::samples(samples, max_override);
     let span = max_v - min_v;
     let step = if samples.len() > 1 {
         w / (samples.len() - 1) as f64
@@ -123,6 +119,9 @@ impl WebRender for Sparkline {
             _ => "var(--tilo-accent)",
         };
         out.push_str("<div class=\"w-sparkline-wrap\" role=\"img\"");
+        if props.expanded {
+            out.push_str(" data-expanded");
+        }
         ctx.write_key_attr(out);
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));

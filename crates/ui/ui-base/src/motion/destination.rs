@@ -1,0 +1,108 @@
+//! A dock item can be laid out after the frame flying into it. Publish the
+//! measured centre during layout and resolve it at paint, within one tree.
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+use taffy::TaffyTree;
+use vello::kurbo::Point;
+
+struct Target {
+    name: String,
+    layout: std::cell::Cell<Option<(*const TaffyTree<()>, Point)>>,
+}
+
+thread_local! {
+    static TARGETS: RefCell<Vec<Weak<Target>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A live destination owned by a single dock item.
+pub struct Destination(Rc<Target>);
+
+impl Destination {
+    #[must_use]
+    pub fn new(name: String) -> Self {
+        let target = Rc::new(Target {
+            name,
+            layout: Default::default(),
+        });
+        TARGETS.with_borrow_mut(|items| items.push(Rc::downgrade(&target)));
+        Self(target)
+    }
+
+    pub fn place(&self, tree: &TaffyTree<()>, centre: Point) {
+        self.0.layout.set(Some((std::ptr::from_ref(tree), centre)));
+    }
+
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+}
+
+impl Drop for Destination {
+    fn drop(&mut self) {
+        let _ = TARGETS.try_with(|items| {
+            items
+                .borrow_mut()
+                .retain(|item| !std::ptr::eq(item.as_ptr(), Rc::as_ptr(&self.0)))
+        });
+    }
+}
+
+/// The tree address is only an identity for comparing layouts. Never dereferenced.
+#[derive(Default)]
+pub struct Flight {
+    name: Option<String>,
+    tree: Option<*const TaffyTree<()>>,
+}
+
+impl Flight {
+    #[must_use]
+    pub fn new(name: Option<String>) -> Self {
+        Self { name, tree: None }
+    }
+
+    pub fn bind(&mut self, name: Option<String>) {
+        self.name = name;
+    }
+
+    pub fn layout(&mut self, tree: &TaffyTree<()>) {
+        self.tree = Some(std::ptr::from_ref(tree));
+    }
+
+    #[must_use]
+    pub fn centre(&self) -> Option<Point> {
+        let name = self.name.as_ref()?;
+        let tree = self.tree?;
+        TARGETS.with_borrow(|items| {
+            items.iter().filter_map(Weak::upgrade).find_map(|item| {
+                let (owner, point) = item.layout.get()?;
+                (owner == tree && &item.name == name).then_some(point)
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flight_tracks_its_live_item_only_on_its_own_desktop() {
+        let first = TaffyTree::new();
+        let second = TaffyTree::new();
+        let mut flight = Flight::new(Some("writer".into()));
+        flight.layout(&first);
+        let other = Destination::new("writer".into());
+        other.place(&second, Point::ZERO);
+        let files = Destination::new("files".into());
+        files.place(&first, Point::ZERO);
+        assert_eq!(flight.centre(), None);
+        let writer = Destination::new("writer".into());
+        for at in [Point::new(745., 764.), Point::new(32., 530.)] {
+            writer.place(&first, at);
+            assert_eq!(flight.centre(), Some(at));
+        }
+        drop(writer);
+        assert_eq!(flight.centre(), None);
+    }
+}

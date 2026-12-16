@@ -6583,6 +6583,13 @@
           }
         },
         {
+          "name": "destination",
+          "doc": "A measured dock item takes precedence over the fallback control.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "enabled",
           "doc": "Whether the window's bar takes a press now.",
           "type": "bool"
@@ -7914,6 +7921,11 @@
           "type": {
             "option": "float"
           }
+        },
+        {
+          "name": "expanded",
+          "doc": "Occupy the available width as a standalone trend above a set of readings.",
+          "type": "bool"
         },
         {
           "name": "filled",
@@ -11635,6 +11647,13 @@
         {
           "name": "tile",
           "doc": "Icon name or app identity for a themed square behind a dock icon. Omit for a bare control.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "destination",
+          "doc": "Link a window flight to the measured centre of this item.",
           "type": {
             "option": "text"
           }

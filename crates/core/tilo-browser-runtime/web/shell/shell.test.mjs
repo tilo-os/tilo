@@ -20,6 +20,7 @@ import {
   mergePendingEdits,
   parseTargetApp,
   resolveSettingsPane,
+  refreshTimeWidgets,
 } from './tilolang-view.mjs';
 
 test('normalizeActionName converts underscores to hyphens and trims', () => {
@@ -1065,4 +1066,33 @@ test('shell recovery-words request stays browser-local, surfaces non-secret fall
   assert.deepEqual(failed, {shown: false, reason: 'error'});
   assert.equal(toasts.length, 2);
   assert.ok(!toasts[1].includes('abandon'), 'error toast never echoes secret words');
+});
+
+test('live clocks wake at the next visible change and stop when the last timer expires', () => {
+  const clocks = [];
+  const timers = [];
+  const surface = {querySelectorAll: selector => selector.includes('data-zone') ? clocks : timers};
+  const reading = {textContent: ''};
+  const ring = {
+    setAttribute(name, value) { this[name] = value; },
+    classList: {toggle(name, active) { this[name] = active; }},
+  };
+  const timer = {
+    dataset: {at: '90', total: '60'},
+    querySelector: selector => selector === '.w-countdown-value' ? reading : ring,
+  };
+  assert.equal(refreshTimeWidgets(surface, 'en', 89500), null);
+  timers.push(timer);
+  assert.equal(refreshTimeWidgets(surface, 'en', 89500), 500);
+  assert.equal(reading.textContent, '0:01');
+  assert.equal(ring.classList.urgent, true);
+  assert.equal(refreshTimeWidgets(surface, 'en', 90000), null);
+  assert.equal(reading.textContent, '0:00');
+  assert.equal(ring.classList.urgent, false);
+  assert.ok(Number(ring['stroke-dashoffset']) > 210);
+  clocks.push({dataset: {zone: 'UTC'}, querySelector: () => ({})});
+  assert.equal(refreshTimeWidgets(surface, 'en', 90000), 30000);
+  timer.dataset.total = '0';
+  assert.equal(refreshTimeWidgets(surface, 'en', 3815250), 750);
+  assert.equal(reading.textContent, '1:02:05');
 });

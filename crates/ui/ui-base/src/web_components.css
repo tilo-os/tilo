@@ -1204,6 +1204,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-stat-change.trend-up { color: var(--tilo-success); }
 .w-stat-change.trend-down { color: var(--tilo-danger); }
 .w-stat-note { font-size: 12px; color: var(--tilo-text-dim); }
+.w-sparkline-wrap[data-expanded] { width: 100%; }
+.w-sparkline-wrap[data-expanded] .w-sparkline { height: 48px; }
 .w-sparkline { width: 100%; height: 32px; display: block; }
 .w-chart { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--tilo-radius, 10px); background: var(--tilo-raised); border: 1px solid var(--tilo-border); }
 .w-chart-title { font-size: 13.5px; font-weight: 600; }
@@ -1830,7 +1832,13 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-slideshow-next { position: absolute; right: 10px; bottom: 10px; }
 
 .w-countdown { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; position: relative; }
-.w-countdown-value { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.w-countdown:has(.w-countdown-ring) { display: inline-grid; justify-items: center; }
+.w-countdown-ring, .w-countdown-ring + .w-countdown-value { grid-area: 1 / 1; }
+.w-countdown-ring + .w-countdown-value { font-size: 16px; }
+.w-countdown-ring[width="24"] + .w-countdown-value { grid-area: auto; font-size: 12px; }
+.w-countdown-ring circle:last-child { transition: stroke-dashoffset var(--tilo-move) var(--tilo-settle), stroke var(--tilo-fade) var(--tilo-settle); }
+.w-countdown-ring circle.urgent { stroke: var(--tilo-danger); }
+.w-countdown-value { font-size: 28px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .w-clock { display: inline-flex; flex-direction: column; gap: 2px; }
 .w-clock-zone { font-size: 11px; color: var(--tilo-text-dim); }
 .w-drawing { display: inline-flex; align-items: center; justify-content: center; width: 100%; }

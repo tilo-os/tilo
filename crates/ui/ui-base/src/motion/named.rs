@@ -7,7 +7,7 @@ use super::spring::SpringSpec;
 use super::value::{MotionValue, Timing};
 use crate::time::Instant;
 use crate::tokens::{EffectiveMotion, MotionSource};
-use vello::kurbo::{Affine, Point, Rect, Size, Vec2};
+use vello::kurbo::{Affine, Point, Rect, Vec2};
 
 /// `x` clamped to `0..=1` as an opacity.
 #[allow(
@@ -835,6 +835,7 @@ impl WindowMotion {
     /// reads as coming out of the control rather than out of itself.
     const FLY_START_SHARE: f64 = 0.22;
     const FLY_START_MIN: f64 = 32.0;
+    const FLY_START_MAX: f64 = 56.0;
     /// The share of its opening by which a window on its way out of a control is whole: it is
     /// readable well before it lands.
     const FLY_OPAQUE_AT: f64 = 0.55;
@@ -869,13 +870,14 @@ impl WindowMotion {
         if motion.reduced() || p >= 1.0 || rect.area() <= 1.0 {
             return Self::content_pose(p, rect, motion);
         }
-        let start = Rect::from_center_size(
-            control,
-            Size::new(
-                (rect.width() * Self::FLY_START_SHARE).max(Self::FLY_START_MIN),
-                (rect.height() * Self::FLY_START_SHARE).max(Self::FLY_START_MIN),
-            ),
-        );
+        // Preserve the window's aspect ratio even for a narrow inspector.
+        // A maximized window should still disappear into a single icon.
+        let longest = rect.width().max(rect.height());
+        let scale = (longest * Self::FLY_START_SHARE)
+            .clamp(Self::FLY_START_MIN, Self::FLY_START_MAX)
+            .min(longest)
+            / longest;
+        let start = Rect::from_center_size(control, rect.size() * scale);
         let drawn = Zoom::rect_at(start, rect, p);
         let sx = drawn.width() / rect.width().max(1.0);
         let sy = drawn.height() / rect.height().max(1.0);

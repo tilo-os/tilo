@@ -107,6 +107,8 @@ pub struct MagnifyProps {
     pub scale: Option<f64>,
     /// Icon name or app identity for a themed square behind a dock icon. Omit for a bare control.
     pub tile: Option<String>,
+    /// Link a window flight to the measured centre of this item.
+    pub destination: Option<String>,
     /// The direction the run lies in: `horizontal` for a dock along the foot, `vertical` for one
     /// up an edge.
     pub axis: Option<MagnifyAxis>,
@@ -119,6 +121,7 @@ pub struct Magnify {
     zoom: f64,
     scale: f64,
     tile: Option<String>,
+    destination: Option<tilo_ui_base::motion::Destination>,
     axis: MagnifyAxis,
     child: Element,
     /// How much larger than its own size the item stands this frame, and the motion taking it
@@ -144,6 +147,7 @@ impl Magnify {
             axis: MagnifyAxis::default(),
             scale: 1.0,
             tile: None,
+            destination: None,
             child,
             extra: MotionValue::new(0.0),
             applied: 0.0,
@@ -228,6 +232,7 @@ impl Described for Magnify {
             body,
             scale,
             tile,
+            destination,
         } = props;
         let child = body.unwrap_or_else(|| {
             Box::new(Spacer::token(tilo_ui_base::tokens::SpacingStep::S0)) as Element
@@ -236,10 +241,19 @@ impl Described for Magnify {
         magnify.axis = axis.unwrap_or_default();
         magnify.scale = scale.unwrap_or(1.0).clamp(0.75, 2.5);
         magnify.tile = tile;
+        magnify.destination = destination.map(tilo_ui_base::motion::Destination::new);
         magnify
     }
 
     fn set_props(&mut self, props: MagnifyProps) -> bool {
+        if self
+            .destination
+            .as_ref()
+            .map(tilo_ui_base::motion::Destination::name)
+            != props.destination.as_deref()
+        {
+            return false;
+        }
         let scale = props.scale.unwrap_or(1.0).clamp(0.75, 2.5);
         let axis = props.axis.unwrap_or_default();
         if (self.scale - scale).abs() > 1e-4 || self.tile != props.tile || axis != self.axis {
@@ -325,6 +339,11 @@ impl Widget for Magnify {
     fn apply_layout(&mut self, taffy: &taffy::TaffyTree<()>, node: NodeId, origin: Point) {
         self.child.apply_layout(taffy, node, origin);
         let rect = self.child.get_rect();
+        if let Some(target) = &self.destination
+            && rect.area() > 0.0
+        {
+            target.place(taffy, rect.center());
+        }
         if rect != self.rect {
             self.rect = rect;
             self.dirty = true;

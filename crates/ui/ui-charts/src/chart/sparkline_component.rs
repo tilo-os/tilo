@@ -18,6 +18,8 @@ pub struct SparklineProps {
     /// The vertical maximum, which may be more than the samples reach; without one it is the highest
     /// sample.
     pub max: Option<f64>,
+    /// Occupy the available width as a standalone trend above a set of readings.
+    pub expanded: bool,
     /// The area under the line filled in the same colour, which a sparkline draws unless it is told not to:
     /// `true` unless said.
     pub filled: Option<bool>,
@@ -43,6 +45,7 @@ impl Described for Sparkline {
             samples,
             label,
             max,
+            expanded,
             filled,
             smooth,
             leading_dot,
@@ -55,6 +58,7 @@ impl Described for Sparkline {
         if let Some(max) = max {
             spark = spark.with_max(max as f32);
         }
+        spark.expanded = expanded;
         spark.label = label;
         spark.tone = tone;
         spark.unit = unit.unwrap_or_default();
@@ -68,6 +72,9 @@ impl Described for Sparkline {
         reason = "a trend sample, well inside f32"
     )]
     fn set_props(&mut self, props: SparklineProps) -> bool {
+        if self.expanded != props.expanded {
+            return false;
+        }
         self.set_data(props.samples.iter().map(|sample| *sample as f32).collect());
         self.max = props.max.map(|max| max as f32);
         self.set_look(

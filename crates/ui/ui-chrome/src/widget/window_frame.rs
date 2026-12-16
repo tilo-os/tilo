@@ -103,6 +103,8 @@ pub struct WindowFrameProps {
     /// search row a window comes out of and goes back into. Empty for a window a shortcut or an
     /// agent asked for, which lands and grows where it stands.
     pub control: Vec<i64>,
+    /// A measured dock item takes precedence over the fallback control.
+    pub destination: Option<String>,
     /// Whether the window's bar takes a press now.
     pub enabled: bool,
     /// Why it cannot be pressed now, where the name does not say (an action whose requirement
@@ -159,6 +161,7 @@ impl Default for WindowFrameProps {
             leaving: false,
             departed: Event::None,
             control: Vec::new(),
+            destination: None,
             enabled: true,
             description: None,
             resizable: false,
@@ -225,6 +228,8 @@ pub struct WindowFrame {
     /// once for a still theme and reduced motion). Drawn as a component of the shell's do: a window a
     /// view builds again each time the layout changes still moves rather than jumping.
     placed: tilo_ui_base::motion::Placed,
+    flight: tilo_ui_base::motion::Flight,
+    last_painted: Option<Rect>,
     /// The resource the bar carries when it is picked up, by its published address: what a
     /// press on the bar's empty area publishes on the drag bus once it travels past the
     /// threshold, so a place on the canvas reaches a composer or the canvas itself by its own
@@ -427,6 +432,7 @@ impl Described for WindowFrame {
             leaving,
             departed,
             control,
+            destination,
             enabled,
             description,
             resizable,
@@ -494,6 +500,8 @@ impl Described for WindowFrame {
             rect: Rect::ZERO,
             bar: Rect::ZERO,
             pill: Rect::ZERO,
+            flight: tilo_ui_base::motion::Flight::new(destination),
+            last_painted: None,
             placed: if leaving {
                 // A window the shell keeps only as it leaves: it starts whole where it stood and
                 // goes from there, back into the control it was asked for from.
@@ -566,6 +574,7 @@ impl Described for WindowFrame {
         }
         self.leaving = props.leaving;
         self.departed = tilo_ui_base::widget::Press::of(props.departed);
+        self.flight.bind(props.destination);
         self.placed.set_control(control_of(&props.control));
         self.enabled = props.enabled;
         self.description = props.description;
@@ -1342,6 +1351,7 @@ impl Decorator for WindowFrame {
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
+        self.flight.layout(taffy);
         self.layers.apply_layout(taffy, node, origin);
         self.rect = self.layers.get_rect();
         let Some(m) = self.metrics else {
@@ -1376,7 +1386,10 @@ impl Decorator for WindowFrame {
     /// Whether the window is arriving, going or moving: what asks for frames while it does,
     /// and what its own content asks for, and the edge light coming up or the size chip fading.
     fn needs_animation_frame(&self) -> bool {
-        self.placed.is_moving(tilo_ui_base::motion::frame_now())
+        // A late frame can land after the spring settles. Draw once more
+        // to clear the last pixels and acknowledge the departure.
+        (self.leaving && !self.departure_sent && self.rect.area() > 0.0)
+            || self.placed.is_moving(tilo_ui_base::motion::frame_now())
             || self.layers.needs_animation_frame()
             || self
                 .feedback
@@ -1386,9 +1399,15 @@ impl Decorator for WindowFrame {
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         self.layers.collect_damage(regions);
         let now = tilo_ui_base::motion::frame_now();
-        let drawn = self.placed.rect(now);
-        if drawn != self.rect {
-            regions.push(drawn.union(self.rect));
+        // The flight can leave the layout box entirely. Cover both samples
+        // even when the next paint skips straight to the end of the motion.
+        let previous = self.last_painted.unwrap_or(self.rect);
+        if self.placed.is_moving(now)
+            || previous != self.rect
+            || (self.leaving && !self.departure_sent)
+        {
+            let next = self.placed.pose(self.rect, now).drawn_rect(self.rect);
+            regions.push(previous.union(next));
         }
     }
 
@@ -1404,6 +1423,7 @@ impl Decorator for WindowFrame {
             return;
         }
         let now = tilo_ui_base::motion::frame_now();
+        self.placed.set_control(self.flight.centre());
         self.placed.follow(
             rect,
             !self.leaving,
@@ -1412,6 +1432,7 @@ impl Decorator for WindowFrame {
             now,
         );
         if self.leaving && !self.placed.is_visible(now) {
+            self.last_painted = None;
             if !self.departure_sent {
                 self.departure_sent = true;
                 self.departed.run();
@@ -1419,7 +1440,9 @@ impl Decorator for WindowFrame {
             return;
         }
         let pose = self.placed.pose(rect, now);
-        let bounds = rect.union(pose.drawn_rect(rect));
+        let drawn = pose.drawn_rect(rect);
+        self.last_painted = Some(drawn);
+        let bounds = rect.union(drawn);
         pose.paint(scene, transform, bounds, |scene, transform| {
             self.paint_frame(
                 &mut tilo_ui_base::draw::DrawCtx::new(scene, transform, text, theme, env),
@@ -2674,10 +2697,16 @@ mod tests {
                 && (going.center() - control).hypot() < (rect.center() - control).hypot(),
             "it travels back toward the control it came out of: {going:?}"
         );
+        let _ = drawn(&theme, &mut frame);
         let _end = tilo_ui_base::motion::pin_frame_at(
             mid + tilo_process_services::time::Duration::from_secs(2),
         );
+        assert!(Widget::needs_animation_frame(frame.as_ref()));
+        let mut damage = Vec::new();
+        Widget::collect_damage(frame.as_ref(), &mut damage);
+        assert!(damage.iter().any(|area| area.contains(going.center())));
         let _ = drawn(&theme, &mut frame);
+        assert!(!Widget::needs_animation_frame(frame.as_ref()));
         let _ = drawn(&theme, &mut frame);
         assert_eq!(
             queue.take().len(),

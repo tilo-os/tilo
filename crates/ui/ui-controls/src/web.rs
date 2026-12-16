@@ -564,7 +564,7 @@ impl WebRender for ProgressRing {
         let frac = props.value.clamp(0.0, 1.0);
         let (dim, stroke) = match props.size.unwrap_or_default() {
             ProgressRingSize::Small => (24.0_f64, 3.0_f64),
-            ProgressRingSize::Regular => (64.0, 5.0),
+            ProgressRingSize::Regular => (96.0, 6.0),
             ProgressRingSize::Large => (112.0, 7.0),
         };
         let r = (dim - stroke) / 2.0;

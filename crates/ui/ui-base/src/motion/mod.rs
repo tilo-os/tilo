@@ -25,6 +25,7 @@ mod appearing;
 mod beckon;
 mod clock;
 mod curve;
+mod destination;
 mod disclosure;
 mod feel;
 mod kept;
@@ -57,6 +58,7 @@ pub use clock::{
     frames_wanted_by, on_surface, testing, want_frames_until,
 };
 pub use curve::blend_across;
+pub use destination::{Destination, Flight};
 pub use disclosure::Disclosure;
 pub use feel::Feel;
 pub use kept::{
