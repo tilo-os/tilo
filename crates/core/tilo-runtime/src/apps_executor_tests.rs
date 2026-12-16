@@ -268,7 +268,7 @@ tilo_test_env::scenario! {
         std::fs::write(&display, b"").unwrap();
         let mut environment = tilo_test_env::ScopedEnv::new();
         environment.set("WAYLAND_DISPLAY", &display);
-        let stand_in = tilo_test_env::stand_in(root.join("tilo-launcher"), "sleep 30\n").unwrap();
+        let stand_in = tilo_test_env::stand_in(root.join("tilo-launcher"), "hold\n").unwrap();
         let apps = Arc::new(apps(&store, &root, vec![stand_in.path().to_owned()]));
         let launcher = DeviceLauncher(Arc::clone(&apps));
         let ticket = apps.launch_asked(&LaunchAsk::package(VIEWER, WORKSPACE)).unwrap();
@@ -282,9 +282,10 @@ tilo_test_env::scenario! {
             launcher.admitted(ticket).map(|launch| launch.app),
             Some(VIEWER.to_owned())
         );
-        let _ = std::process::Command::new("kill")
-            .arg(pid.to_string())
-            .status_locked();
+        drop(stand_in);
+        tilo_test_env::wait_until("the local window to be reaped", || {
+            apps.launched.ticket(*pid).is_none()
+        });
     }
 
     phase a_refused_launch_never_starts_a_process;
@@ -458,6 +459,21 @@ tilo_test_env::scenario! {
                 None,
                 "its ticket admits one connection"
             );
+
+            // The same package opened by an action that needs its window
+            // must reach the seat, even though it can also run headlessly.
+            if seat {
+                let ticket = apps.start_running(TL, WORKSPACE, Shows::Window, None)
+                    .unwrap().expect("a window launch ticket");
+                let orders = orders_now(&launcher);
+                let [window] = orders.as_slice() else {
+                    panic!("expected one order for the window: {orders:?}");
+                };
+                assert_eq!((window.ticket, window.app.as_str()), (ticket, TL));
+                assert!(!window.windowless);
+                assert!(matches!(window.command, OrderCommand::Package(_)));
+                assert_eq!(launcher.admitted(ticket), None);
+            }
 
             let unhosted = launcher.launch(hosted(VIEWER)).unwrap_err();
             assert!(unhosted.contains("tilolang host"), "{unhosted}");

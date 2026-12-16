@@ -1296,13 +1296,6 @@ impl Apps {
         workspace: &str,
         guard: Option<advisory_lock::FileLock>,
     ) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
-        if crate::device::package_runs::runs_in_process(app_id) {
-            let started = self.start_tilolang_window(app_id, workspace);
-            // The lock is a launch's: no window process of its own runs to keep it.
-            drop(guard);
-            return started;
-        }
         if self.executor == executor::Executor::Seat {
             // The seat's shell starts the window as its person; the lock is the launch's.
             drop(guard);
@@ -1311,6 +1304,13 @@ impl Apps {
                     app_id, workspace,
                 ))
                 .map(drop);
+        }
+        #[cfg(target_os = "linux")]
+        if crate::device::package_runs::runs_in_process(app_id) {
+            let started = self.start_tilolang_window(app_id, workspace);
+            // The lock is a launch's: no window process of its own runs to keep it.
+            drop(guard);
+            return started;
         }
         let launch = self.start(app_id, workspace).await?;
         self.watch(app_id, launch, move |_, _| {
@@ -1686,6 +1686,16 @@ impl Apps {
         shows: Shows,
         record: Option<&str>,
     ) -> Result<Option<u64>, String> {
+        // A device daemon must ask the seat to open the window, even for
+        // tilolang. Starting the instance alone gives it no window to draw in.
+        #[cfg(target_os = "linux")]
+        if shows == Shows::Window
+            && self.executor == executor::Executor::Local
+            && crate::device::package_runs::runs_in_process(app)
+        {
+            self.start_tilolang_window(app, workspace)?;
+            return Ok(None);
+        }
         let mut ask = runtime_collab::wire::shell::LaunchAsk::package(app, workspace);
         ask.windowless = shows != Shows::Window;
         ask.open = record.map(str::to_owned);
@@ -1927,10 +1937,7 @@ impl LauncherServices for Apps {
             .collect()
     }
 
-    /// A standalone runtime draws no shell, so there is no place to open at;
-    /// it opens the app's default record. A tilolang app's window is a session's,
-    /// drawn where the person's layout shows it: this runtime starts the code behind
-    /// it, an instance of the app, and nothing waits for a process to connect.
+    /// Open the app's default window in the requested workspace.
     fn launch(
         &self,
         app: &str,
@@ -1938,10 +1945,6 @@ impl LauncherServices for Apps {
         _: Option<&str>,
         _: &LaunchPlace,
     ) -> Result<(), String> {
-        #[cfg(target_os = "linux")]
-        if crate::device::package_runs::runs_in_process(app) {
-            return self.start_tilolang_window(app, &workspace.id().to_string());
-        }
         self.start_running(app, &workspace.id().to_string(), Shows::Window, None)
             .map(drop)
     }
@@ -1957,13 +1960,6 @@ impl LauncherServices for Apps {
     ) -> Result<LaunchOutcome, String> {
         if !content.hash.is_empty() {
             return Err("opening launch content is unsupported on this host".into());
-        }
-        #[cfg(target_os = "linux")]
-        if crate::device::package_runs::runs_in_process(app) {
-            self.start_tilolang_window(app, &workspace.id().to_string())?;
-            // The instance this runtime started answers for the app; it is no
-            // process of the app's with a launch ticket to connect with.
-            return Ok(LaunchOutcome::Unconfirmed);
         }
         Ok(self
             .start_running(app, &workspace.id().to_string(), Shows::Window, None)?
