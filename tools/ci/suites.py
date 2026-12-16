@@ -308,6 +308,37 @@ def run(root: Path, suites: list[str], jobs: int) -> int:
     if unknown:
         print(f"not declared in {MANIFEST}: {', '.join(unknown)}", file=sys.stderr)
         return 2
+    return run_selected(root, suites, jobs)
+
+
+def run_security(root: Path, manifest: Path, jobs: int, list_only: bool) -> int:
+    """Validate the whole security manifest before starting any of its checks."""
+    if not manifest.is_file():
+        print(f"security invariant manifest not found: {manifest}", file=sys.stderr)
+        return 2
+    suites: list[str] = []
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        path = line.rstrip()
+        if not path or path.lstrip().startswith("#"):
+            continue
+        if (Path(path).is_absolute() or ".." in path or re.search(r"\s", path)
+                or not path.endswith((".py", ".sh")) or not (root / path).is_file()):
+            print(f"invalid security invariant path: {path}", file=sys.stderr)
+            return 2
+        if path in suites:
+            print(f"duplicate security invariant: {path}", file=sys.stderr)
+            return 2
+        suites.append(path)
+    if not suites:
+        print(f"security invariant manifest is empty: {manifest}", file=sys.stderr)
+        return 2
+    if list_only:
+        print("\n".join(suites))
+        return 0
+    return run_selected(root, suites, jobs)
+
+
+def run_selected(root: Path, suites: list[str], jobs: int) -> int:
     if not suites:
         print("no suites selected", file=sys.stderr)
         return 2
@@ -345,7 +376,7 @@ def run(root: Path, suites: list[str], jobs: int) -> int:
             print("::endgroup::", flush=True)
             if code:
                 failed.append(suite)
-                output += f"\n{suite} exited with {code}\n"
+                output = f"{output.rstrip()}\n{suite} exited with {code}\n"
             results.append(Result(Path(suite), code == 0, elapsed, sum(int(n) for n in RAN.findall(output)), output))
     print(report(results), flush=True)
     print(f"{len(suites) - len(failed)}/{len(suites)} suites passed in {time.monotonic() - started:.1f}s")
@@ -954,10 +985,17 @@ def main(argv: list[str] | None = None) -> int:
     run_parser.add_argument("--group", action="append", default=[], metavar="NAME",
                             help="run every suite of this group (repeatable)")
     run_parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    security = commands.add_parser("security", help="run every security boundary invariant")
+    security.add_argument("--jobs", type=int, default=4)
+    security.add_argument("--list", action="store_true")
     commands.add_parser("list", help="print every declared suite")
     commands.add_parser("report", help="print the unrequired suites no t check executes yet")
     check_parser = commands.add_parser("check", help="verify every test-shaped file is accounted for")
     args = parser.parse_args(argv)
+    if args.command == "security":
+        root = Path(os.environ.get("TILO_REPO_ROOT") or ROOT)
+        manifest = root / (os.environ.get("TILO_SECURITY_INVARIANT_MANIFEST") or SECURITY_MANIFEST)
+        return run_security(root, manifest, args.jobs, args.list)
     if args.command == "list":
         print("\n".join(load(ROOT).suites()))
         return 0

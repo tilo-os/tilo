@@ -19,6 +19,25 @@ def manifest_entries() -> list[str]:
 
 
 class SecurityBoundaryInvariantSuiteTests(unittest.TestCase):
+    def test_list_preserves_the_checked_in_order(self):
+        result = subprocess.run(["bash", str(RUNNER), "--list"], capture_output=True,
+                                text=True, check=True)
+        self.assertEqual(result.stdout.splitlines(), manifest_entries())
+
+    def test_invalid_manifest_runs_nothing(self):
+        with tempfile.TemporaryDirectory() as tree:
+            root = pathlib.Path(tree)
+            (root / "first.sh").write_text("touch ran\n", encoding="utf-8")
+            for invalid in ("first.sh", "../first.sh", "/first.sh", "missing.sh", "bad name.sh"):
+                with self.subTest(invalid=invalid):
+                    (root / "manifest.txt").write_text(f"first.sh\n{invalid}\n", encoding="utf-8")
+                    result = subprocess.run(
+                        ["bash", str(RUNNER)], capture_output=True, text=True, check=False,
+                        env={**os.environ, "TILO_REPO_ROOT": tree,
+                             "TILO_SECURITY_INVARIANT_MANIFEST": "manifest.txt"})
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertFalse((root / "ran").exists())
+
     def test_every_invariant_runs_and_the_failed_ones_are_reported_as_tests(self):
         with tempfile.TemporaryDirectory() as tree:
             root = pathlib.Path(tree)
