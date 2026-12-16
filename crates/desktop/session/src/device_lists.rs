@@ -1287,11 +1287,13 @@ impl DeviceLists {
     /// daemon issues it, and keep it for the invite reading Settings' devices page shows: the
     /// page copies it, and a machine of theirs without anyone at it takes it as `tilo.ticket`.
     fn issue_device_ticket(&self) -> Result<Started, ApiError> {
-        let asked = self.view()?.ask_device_ticket();
+        let asked = self.view()?.ask_device_ticket(self.workspace_id(None)?);
         let kept = Arc::clone(&self.issued);
         Ok(answered_by_service(asked, move |answer| {
+            // The code belongs in the Settings reading only, never in an
+            // action receipt that can be forwarded to a different caller.
             kept.lock_recover().device_ticket(&answer)?;
-            Ok(answer)
+            Ok(Value::Null)
         }))
     }
 }

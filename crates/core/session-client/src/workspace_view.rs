@@ -550,9 +550,8 @@ impl WorkspaceView {
     /// (`tilo.device devices#issue`): the code Settings' "Add a device" shows, and the one a
     /// machine without anyone at it takes as its `tilo.ticket` credential.
     #[must_use]
-    pub fn ask_device_ticket(&self) -> ServiceAnswer {
-        self.asks
-            .invoke(None, request(device_ticket(ISSUE), serde_json::Map::new()))
+    pub fn ask_device_ticket(&self, workspace: WorkspaceId) -> ServiceAnswer {
+        self.ask_in(workspace, device_ticket(ISSUE), serde_json::Map::new())
     }
 
     /// Ask `workspace`'s key access and membership action `action` with `arguments`, as the person on this

@@ -513,3 +513,41 @@ fn a_native_invitation_scans_from_the_sheet_and_admits_over_iroh() {
         "a spent link cannot be fetched again"
     );
 }
+
+/// The person's press in Settings must make the code available there,
+/// without putting it in an unscoped session reading.
+#[test]
+fn adding_a_device_delivers_the_approved_code_to_settings() {
+    use tilo_app_id::apps::SETTINGS;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut fixture = crate::common::linked::Builder::of(SETTINGS)
+        .installing_beside(&["settings"])
+        .start();
+    let session = &mut fixture.session;
+    let offers = |session: &Session, name: &str| {
+        session
+            .controls()
+            .into_iter()
+            .any(|c| c.name == name && c.pressable)
+    };
+    crate::common::until(session, "the Settings navigation", |s| {
+        offers(s, "Devices and access")
+    });
+    session
+        .press_action(
+            "Devices and access",
+            ui::window_targets::TargetAction::Activate,
+            tilo_session_core::surfaces::PressBy::Caller,
+        )
+        .unwrap();
+    crate::common::until(session, "Settings offers pairing", |s| {
+        offers(s, "Add a device")
+    });
+    assert!(!offers(session, "Copy code"));
+    crate::common::press_control(session, "Add a device");
+    crate::common::until(session, "Settings offers to copy the code", |s| {
+        offers(s, "Copy code")
+    });
+    assert!(offers(session, "Show code"));
+    assert!(session.read("session:invite").unwrap()["ticket"] == "");
+}
