@@ -15433,6 +15433,7 @@ dependencies = [
  "tilo-neighbour-wire",
  "tilo-net",
  "tilo-notify",
+ "tilo-paths",
  "tilo-peer-facts",
  "tilo-peer-state",
  "tilo-person-services",

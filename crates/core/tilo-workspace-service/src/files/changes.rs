@@ -27,7 +27,8 @@ use super::{OpenedFiles, Putting, put_scope};
 use tilo_broker_core::services::{FilesConfirm, FilesPutCall};
 
 /// One verb's change of the tree, answered with what the verb answers.
-pub(super) type TreeChange<'a> = Box<dyn FnMut(&mut Namespace) -> Result<Value, String> + 'a>;
+pub(super) type TreeChange<'a> =
+    Box<dyn FnMut(&mut Namespace) -> Result<Value, String> + Send + 'a>;
 
 /// The most text one `write-file` takes, as Files on a device does: a longer file is put into
 /// the workspace and named by its `content`.

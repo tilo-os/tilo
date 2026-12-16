@@ -232,14 +232,95 @@ async fn a_moment_that_came_fires_its_shortcut_once_workspace_wide() {
     host.shutdown().await;
 }
 
+/// Make the folder `name` at the root of `workspace`'s tree, as a put does.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+async fn tree_folder(
+    puts: &tilo_workspace_service::files::Puts,
+    id: tilo_server_protocol::WorkspaceId,
+    name: &str,
+) {
+    puts.change(id, None, &mut |tree| {
+        let root = tree
+            .resolve_path_ino("")
+            .ok_or_else(|| "the tree has no root".to_owned())?;
+        tree.create_dir(root, name, tilo_clock::unix_now_ms())
+            .map(|_| Value::Null)
+            .ok_or_else(|| format!("{name:?} was not made"))
+    })
+    .await
+    .expect("the folder is in the tree");
+}
+
+/// Make the file `name` in the folder `folder` of `workspace`'s tree, as a put does.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+async fn tree_file(
+    puts: &tilo_workspace_service::files::Puts,
+    id: tilo_server_protocol::WorkspaceId,
+    folder: &str,
+    name: &str,
+) {
+    puts.change(id, None, &mut |tree| {
+        let parent = tree
+            .resolve_path_ino(folder)
+            .ok_or_else(|| format!("{folder:?} is not in the tree"))?;
+        tree.create_file(parent, name, None, 2, tilo_clock::unix_now_ms())
+            .map(|_| Value::Null)
+            .ok_or_else(|| format!("{name:?} was not made"))
+    })
+    .await
+    .expect("the file is in the tree");
+}
+
+/// A device that starts every run and announces each firing on a channel, so a test waits for
+/// the firing a change causes rather than asking on a clock.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+#[derive(Default)]
+struct Announced {
+    started: Started,
+    firings: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Firing>>>,
+}
+
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+impl Announced {
+    /// A device announcing its firings, and the channel they arrive on.
+    fn new() -> (Arc<Self>, tokio::sync::mpsc::UnboundedReceiver<Firing>) {
+        let (sender, firings) = tokio::sync::mpsc::unbounded_channel();
+        let announced = Self {
+            started: Started::default(),
+            firings: Mutex::new(Some(sender)),
+        };
+        (Arc::new(announced), firings)
+    }
+}
+
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+impl StartRun for Announced {
+    fn start(
+        &self,
+        firing: &Firing,
+        run: tilo_automation::AutomationInvocationId,
+    ) -> Result<u64, tilo_actions::remote::ActionCallError> {
+        if let Some(firings) = self.firings.lock().unwrap().as_ref() {
+            let _ = firings.send(firing.clone());
+        }
+        self.started.start(firing, run)
+    }
+
+    fn ended(
+        &self,
+        firing: &Firing,
+        run: tilo_automation::AutomationInvocationId,
+    ) -> Option<InvocationReport> {
+        self.started.ended(firing, run)
+    }
+}
+
 /// A shortcut watching a folder fires on a file made in it from the workspace's own tree: the
 /// folder the shortcut names is a path of the tree, so the device running the shortcut reads the
 /// change there and needs no mount of the workspace's files at all.
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_in_a_watched_folder_fires_its_shortcut_from_the_workspace_tree() {
-    use tilo_peer_state::workspace_membership::{SettingsChange, WorkspaceMembershipCommand};
-
     let dir = tempfile::tempdir().unwrap();
     let (key, cert) = hosting_device();
     let host = test_host(dir.path(), &key, &cert).await;
@@ -251,16 +332,7 @@ async fn a_file_in_a_watched_folder_fires_its_shortcut_from_the_workspace_tree()
 
     // The folder the shortcut watches is in the workspace's tree alone: no folder of this
     // device's own disk holds it.
-    puts.change(id, None, &mut |tree| {
-        let root = tree
-            .resolve_path_ino("")
-            .ok_or_else(|| "the tree has no root".to_owned())?;
-        tree.create_dir(root, "Inbox", tilo_clock::unix_now_ms())
-            .map(|_| Value::Null)
-            .ok_or_else(|| "the folder was not made".to_owned())
-    })
-    .await
-    .expect("the folder is in the tree");
+    tree_folder(&puts, id, "Inbox").await;
     workspaces
         .commit_own_membership(
             &workspace,
@@ -300,50 +372,32 @@ async fn a_file_in_a_watched_folder_fires_its_shortcut_from_the_workspace_tree()
         .await
         .unwrap();
 
-    let started = Arc::new(Started::default());
+    let (announced, mut firings) = Announced::new();
     let mut runner = Runner::new(
         workspaces.clone(),
-        Arc::clone(&started) as Arc<dyn StartRun>,
+        Arc::clone(&announced) as Arc<dyn StartRun>,
         Order::WORKSPACE,
     );
     runner.arm().await;
-    puts.change(id, None, &mut |tree| {
-        let inbox = tree
-            .resolve_path_ino("Inbox")
-            .ok_or_else(|| "the folder is not in the tree".to_owned())?;
-        tree.create_file(inbox, "scan.pdf", None, 2, tilo_clock::unix_now_ms())
-            .map(|_| Value::Null)
-            .ok_or_else(|| "the file was not made".to_owned())
-    })
-    .await
-    .expect("the file is in the tree");
-
-    // The file has to settle before the shortcut runs on it: what a pass reads is asked again
-    // until the firing is there.
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        runner.pass(Vec::new()).await;
-        if !started.0.lock().unwrap().is_empty() {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the file made in the folder never fired its shortcut"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    let firings = started.0.lock().unwrap().clone();
-    assert_eq!(firings.len(), 1, "{firings:?}");
-    assert_eq!(firings[0].shortcut, "tidy");
+    // The runner looks as a device's does, on its own tick, so the change is read there rather
+    // than by a test asking it again.
+    let running = tokio::spawn(runner.run());
+    tree_file(&puts, id, "Inbox", "scan.pdf").await;
+    let firing = tokio::time::timeout(Duration::from_secs(30), firings.recv())
+        .await
+        .expect("the file made in the folder never fired its shortcut")
+        .expect("the runner stays up");
+    assert_eq!(firing.shortcut, "tidy");
     assert_eq!(
-        firings[0].inputs.get("file").and_then(Value::as_str),
+        firing.inputs.get("file").and_then(Value::as_str),
         Some("scan.pdf")
     );
     assert_eq!(
-        firings[0].inputs.get("change").and_then(Value::as_str),
+        firing.inputs.get("change").and_then(Value::as_str),
         Some("created"),
-        "the file appearing is the change: {firings:?}"
+        "the file appearing is the change: {firing:?}"
     );
+    running.abort();
     host.shutdown().await;
 }
 

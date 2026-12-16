@@ -1262,7 +1262,9 @@ impl Runner {
                 .difference(&before)
                 .map(|(workspace, _, _)| workspace.clone()),
         );
-        self.folders.watch(folders::watched_folders(&self.armed));
+        self.folders
+            .watch(&self.workspaces, folders::watched_folders(&self.armed))
+            .await;
         let names: BTreeMap<String, String> = described
             .iter()
             .map(|workspace| (workspace.id().to_string(), workspace.name.clone()))
@@ -1300,7 +1302,7 @@ impl Runner {
         self.mail(now_ms).await;
         #[cfg(feature = "agents")]
         self.outside_changes(now_ms).await;
-        self.files(now_ms);
+        self.files(now_ms).await;
         self.connector_events(now_ms);
         self.take_turns().await;
         self.tend(now_ms).await;
@@ -1721,9 +1723,9 @@ impl Runner {
     }
 
     /// Fire the file-changed triggers on what settled in the folders they watch.
-    fn files(&mut self, now_ms: i64) {
+    async fn files(&mut self, now_ms: i64) {
         let device = self.workspaces.device_cert().device_public_key;
-        let changes: Vec<FolderChange> = self.folders.changes();
+        let changes: Vec<FolderChange> = self.folders.changes(&self.workspaces).await;
         let mut firings = Vec::new();
         for change in &changes {
             for armed in self

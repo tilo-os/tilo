@@ -519,7 +519,7 @@ impl Paths {
     fn read_tree<T: DeserializeOwned>(
         &self,
         id: WorkspaceId,
-        mut read: impl FnMut(&mut Namespace) -> Result<Value, String>,
+        mut read: impl FnMut(&mut Namespace) -> Result<Value, String> + Send,
     ) -> Result<T, String> {
         let puts = self.workspaces.puts();
         let value = self.runtime.block_on(puts.read(id, &mut read))?;
@@ -530,7 +530,7 @@ impl Paths {
     fn change(
         &self,
         id: WorkspaceId,
-        mut change: impl FnMut(&mut Namespace) -> Result<Value, String>,
+        mut change: impl FnMut(&mut Namespace) -> Result<Value, String> + Send,
     ) -> Result<(), String> {
         let puts = self.workspaces.puts();
         self.runtime

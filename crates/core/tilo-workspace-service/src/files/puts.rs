@@ -25,6 +25,11 @@ use crate::workspaces::{WeakWorkspaces, Workspaces};
 /// folders they moved are told once.
 const SETTLE: Duration = Duration::from_millis(150);
 
+/// One change of, or read of, a workspace's tree, as a caller asks for it. It may move between
+/// threads, so a task this service spawns can make the change or take the read.
+type TreeCall<'a> =
+    dyn FnMut(&mut tilo_fs::namespace::Namespace) -> Result<serde_json::Value, String> + Send + 'a;
+
 /// The trees this service puts files into, by workspace.
 pub struct Puts {
     /// The workspaces the trees are put into, held weakly: they keep these puts, so a strong
@@ -40,6 +45,20 @@ pub struct Puts {
 /// A watch of a workspace's files ([`Puts::watch`]): the watch ends when this is dropped.
 pub struct FilesWatch {
     task: tokio::task::JoinHandle<()>,
+}
+
+/// An entry beneath a folder of a workspace's tree, as a watcher of that folder compares it with
+/// its last look ([`Puts::entries_below`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderEntry {
+    /// The entry's path below the folder looked at, with no leading slash.
+    pub path: String,
+    /// Whether the entry is a folder.
+    pub folder: bool,
+    /// The file's size in bytes, `0` for a folder.
+    pub size: u64,
+    /// When the tree last changed the entry, in Unix milliseconds; `0` when it does not say.
+    pub modified_ms: u64,
 }
 
 impl Drop for FilesWatch {
@@ -97,9 +116,7 @@ impl Puts {
         &self,
         workspace: WorkspaceId,
         acting: Option<tilo_actions::ActionContext>,
-        change: &mut dyn FnMut(
-            &mut tilo_fs::namespace::Namespace,
-        ) -> Result<serde_json::Value, String>,
+        change: &mut TreeCall<'_>,
     ) -> Result<serde_json::Value, String> {
         let tree = self.held_tree(workspace).await?;
         tree.change(acting, change).await
@@ -116,9 +133,7 @@ impl Puts {
     pub async fn read(
         &self,
         workspace: WorkspaceId,
-        read: &mut dyn FnMut(
-            &mut tilo_fs::namespace::Namespace,
-        ) -> Result<serde_json::Value, String>,
+        read: &mut TreeCall<'_>,
     ) -> Result<serde_json::Value, String> {
         let tree = self.held_tree(workspace).await?;
         tree.read(read).await
@@ -166,6 +181,78 @@ impl Puts {
             }
         });
         Ok(FilesWatch { task })
+    }
+
+    /// Every entry `folder` of `workspace` holds, everything beneath it too, as the tree has it
+    /// now: what a watcher of the folder compares with its last look to know what moved inside
+    /// it, the folder itself being the root when empty.
+    ///
+    /// # Errors
+    /// A path that leaves the workspace or names no folder of it, or this device does not hold
+    /// the workspace.
+    pub async fn entries_below(
+        &self,
+        workspace: WorkspaceId,
+        folder: &str,
+    ) -> Result<Vec<FolderEntry>, String> {
+        let folder = super::paths::path_of(folder)?;
+        let mut entries = Vec::new();
+        self.read(workspace, &mut |tree| {
+            entries.clear();
+            let start = tree
+                .resolve_path_ino(&folder)
+                .ok_or_else(|| format!("{folder:?} is no folder of this workspace"))?;
+            // Each folder is taken with the path its entries are named by below the folder looked
+            // at, and the path it stands at in the tree, which a failure names.
+            let mut folders = vec![(start, String::new(), folder.clone())];
+            while let Some((ino, at, held)) = folders.pop() {
+                let children = tree
+                    .readdir(ino)
+                    .ok_or_else(|| format!("{held:?} is no folder of this workspace"))?;
+                for (child, _, name) in children {
+                    // A name that is not UTF-8 is no path a listing offers, and the tree lists
+                    // its dot entries as any directory does.
+                    let Ok(name) = String::from_utf8(name.as_bytes().to_vec()) else {
+                        continue;
+                    };
+                    if name == "." || name == ".." {
+                        continue;
+                    }
+                    let Some(attr) = tree.getattr(child) else {
+                        continue;
+                    };
+                    let path = if at.is_empty() {
+                        name
+                    } else {
+                        format!("{at}/{name}")
+                    };
+                    let is_folder = attr.kind == tilo_fs::node::FileType::Directory;
+                    entries.push(FolderEntry {
+                        folder: is_folder,
+                        size: if is_folder { 0 } else { attr.size },
+                        modified_ms: attr
+                            .mtime
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |since| {
+                                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+                            }),
+                        path: path.clone(),
+                    });
+                    if is_folder {
+                        let below = if folder.is_empty() {
+                            path.clone()
+                        } else {
+                            format!("{folder}/{path}")
+                        };
+                        folders.push((child, path, below));
+                    }
+                }
+            }
+            Ok(serde_json::Value::Null)
+        })
+        .await?;
+        entries.sort_by(|one, other| one.path.cmp(&other.path));
+        Ok(entries)
     }
 
     /// The tree `workspace`'s files are changed and read through, holding the workspace here,
