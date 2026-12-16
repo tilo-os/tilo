@@ -637,6 +637,7 @@ esac
                 (False, 10 * gib, "btrfs", "40G", None),
                 (False, 17 * gib + 800 * mib, "btrfs", "54G", "raspberry-pi-4b"),
                 (False, 10 * gib, "btrfs", "40G", "raspberry-pi-400"),
+                (False, 10 * gib, "btrfs", "40G", "raspberry-pi-cm4-io"),
                 (True, 10 * gib, "ext4", "40G", "raspberry-pi-5"),
                 (True, 17 * gib + 800 * mib, "ext4", "40G", None),
             ):

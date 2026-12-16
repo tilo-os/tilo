@@ -7,7 +7,7 @@ helper="$repo/os/dev/raspberry-pi-boot.py"
 loader="${1:?supply an ARM64 EFI application}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for board in raspberry-pi-4b raspberry-pi-400 raspberry-pi-5; do
+for board in raspberry-pi-4b raspberry-pi-400 raspberry-pi-cm4-io raspberry-pi-5; do
   dir="$work/$board"
   stage="$dir/stage"
   esp="$dir/esp"
@@ -53,12 +53,17 @@ PY
   refuse "checksum mismatch"
   mv "$dir/good" "$stage/u-boot.bin"
   # Same SoC and U-Boot, different device trees. Reject a renamed 4B tree.
-  if [ "$board" = raspberry-pi-400 ]; then
-    tree="$stage/bcm2711-rpi-400.dtb"
-    mv "$tree" "$dir/400.dtb"
-    cp "$work/raspberry-pi-4b/stage/bcm2711-rpi-4-b.dtb" "$tree"
-    refuse "checksum mismatch for bcm2711-rpi-400.dtb"
-    mv "$dir/400.dtb" "$tree"
+  case "$board" in
+    raspberry-pi-4b) dtb=bcm2711-rpi-4-b.dtb ;;
+    raspberry-pi-400) dtb=bcm2711-rpi-400.dtb ;;
+    raspberry-pi-cm4-io) dtb=bcm2711-rpi-cm4.dtb ;;
+    raspberry-pi-5) dtb=bcm2712-rpi-5-b.dtb ;;
+  esac
+  if [[ $board == raspberry-pi-400 || $board == raspberry-pi-cm4-io ]]; then
+    mv "$stage/$dtb" "$dir/original.dtb"
+    cp "$work/raspberry-pi-4b/stage/bcm2711-rpi-4-b.dtb" "$stage/$dtb"
+    refuse "checksum mismatch for $dtb"
+    mv "$dir/original.dtb" "$stage/$dtb"
   fi
   "${install[@]}"
   truncate -s 96M "$dir/fat.img"
@@ -69,18 +74,13 @@ PY
   cmp "$loader" "$boot"
   grep -Fxq 'kernel=u-boot.bin' "$esp/config.txt"
   if [ "$board" != raspberry-pi-5 ]; then
-    if [ "$board" = raspberry-pi-400 ]; then
-      test -s "$esp/bcm2711-rpi-400.dtb"
-      test ! -e "$esp/bcm2711-rpi-4-b.dtb"
-    else
-      test -s "$esp/bcm2711-rpi-4-b.dtb"
-      test ! -e "$esp/bcm2711-rpi-400.dtb"
-    fi
+    trees=("$esp"/*.dtb)
+    [[ ${#trees[@]} == 1 && ${trees[0]} == "$esp/$dtb" ]]
+    test -s "$esp/$dtb"
     test -s "$esp/start4.elf"
     test -s "$esp/fixup4.dat"
-    test ! -e "$esp/bcm2712-rpi-5-b.dtb"
   else
-    test -s "$esp/bcm2712-rpi-5-b.dtb"
+    test -s "$esp/$dtb"
     test -s "$esp/bcm2712-d-rpi-5-b.dtb"
     test ! -e "$esp/start4.elf"
   fi

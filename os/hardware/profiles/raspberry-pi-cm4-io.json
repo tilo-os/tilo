@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "id": "raspberry-pi-cm4-io",
+  "architecture": "aarch64",
+  "devicetree": "broadcom/bcm2711-rpi-cm4-io.dtb",
+  "system_firmware": [],
+  "firmware_exclude": [
+    "nvidia-gpu-firmware",
+    "amd-gpu-firmware",
+    "intel-gpu-firmware",
+    "intel-audio-firmware",
+    "intel-npu-firmware",
+    "amd-ucode-firmware",
+    "mt7xxx-firmware",
+    "nxpwireless-firmware",
+    "tiwilink-firmware"
+  ],
+  "always_on": false,
+  "crash_record": {
+    "storage": "none",
+    "watchdog": "module",
+    "lockup": "none"
+  },
+  "kernel_args": [
+    "systemd.watchdog_sec=30"
+  ],
+  "boot_modules": [
+    "sdhci-iproc",
+    "mmc_block",
+    "mmc_core",
+    "pwrseq_simple",
+    "dwc2",
+    "bcm2835_wdt",
+    "brcmfmac",
+    "brcmutil",
+    "cfg80211",
+    "vc4",
+    "v3d"
+  ],
+  "firmware": {}
+}

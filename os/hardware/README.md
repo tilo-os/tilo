@@ -609,7 +609,7 @@ keyboard appearing for a text field, suspend and resume from the power button,
 and the modem and audio paths (which need `pd-mapper`, `rmtfs`,
 `ModemManager` and `callaudiod`, none of which the image installs today).
 
-## Raspberry Pi 4B, 400 and 5
+## Raspberry Pi 4B, 400, Compute Module 4 and 5
 
 Choose the exact model for a development SD disk. The firmware loads a tree
 from the EFI system partition for U-Boot. Linux uses the separate device tree
@@ -619,15 +619,23 @@ embedded in the unified kernel image (UKI).
 | --- | --- | --- |
 | Raspberry Pi 4 Model B | `raspberry-pi-4b` | `bcm2711-rpi-4-b.dtb` |
 | Raspberry Pi 400 | `raspberry-pi-400` | `bcm2711-rpi-400.dtb` |
+| Compute Module 4 Lite on the official IO Board | `raspberry-pi-cm4-io` | `bcm2711-rpi-cm4-io.dtb` |
 | Raspberry Pi 5 | `raspberry-pi-5` | `bcm2712-rpi-5-b.dtb` |
 
-The 4B and 400 share a BCM2711 and use the same
+The 4B, 400 and CM4 share a BCM2711 and use the same
 [U-Boot build](https://docs.u-boot.org/en/latest/board/broadcom/raspberrypi.html).
 The [400 device tree](https://github.com/torvalds/linux/blob/master/arch/arm/boot/dts/broadcom/bcm2711-rpi-400.dts)
 describes its own power controls. On a physical 400, check shutdown and
 power-on, keyboard input at disk unlock, Wi-Fi and recovery from a spare
 card before relying on the image. Physical qualification is outstanding.
-Pi 500 and Compute Modules need separate profiles and device checks.
+
+The CM4 development disk targets the [Lite module on Raspberry Pi’s IO Board](https://www.raspberrypi.com/documentation/computers/compute-module.html)
+with at least 4 GiB of RAM and a spare microSD card. The boot partition carries
+`bcm2711-rpi-cm4.dtb` for the firmware. The kernel uses the IO Board tree
+listed above, which selects USB host mode. The initramfs includes `dwc2` for
+early USB input. Verify keyboard input at unlock, HDMI, Ethernet and SD
+recovery on the board before relying on it.
+The eMMC variants, other carrier boards and Pi 500 remain unqualified.
 
 The Pi 5 tree includes the RP1 nodes. The builder uses the self-contained
 tree so no RP1 overlay is needed at runtime.
@@ -668,7 +676,7 @@ line makes a stuck CPU panic.
 
 ### Development SD images
 
-Run `t test os-raspberry-pi-boot` for a quick check of all three models. It stages
+Run `t test os-raspberry-pi-boot` for a quick check of all listed boards. It stages
 the pinned boot files with an ARM64 EFI test application, rejects mismatched
 models and architectures, and reads the files back from a disposable FAT32
 image. It does not boot the board.
@@ -688,14 +696,14 @@ table when running `./os/build.sh`. Set `TILO_DISK_RAW=1` to keep the raw disk. 
 and Fedora 44's `uboot-images-armv8` RPM.
 
 The disk step adds `config.txt`, the board's firmware device trees and
-Fedora's `rpi_arm64` U-Boot to the EFI system partition. The 4B and 400 also get
+Fedora's `rpi_arm64` U-Boot to the EFI system partition. The 4B, 400 and CM4 also get
 `start4.elf` and `fixup4.dat`. U-Boot starts the existing
 `EFI/BOOT/BOOTAA64.EFI` loader. The kernel device tree embedded in the UKI
 remains separate. The script verifies the staged files again before writing
 and refuses to replace existing firmware.
 
 Run `bash os/tests/raspberry_pi_boot.sh /path/to/systemd-bootaa64.efi` with
-mtools to exercise all three firmware sets on disposable FAT32 images. The test
+mtools to exercise each firmware set on disposable FAT32 images. The test
 also rejects damaged firmware, a conflicting configuration and a loader
 for another CPU. It needs no physical disk.
 
