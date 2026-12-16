@@ -312,11 +312,10 @@ done
 at 'the boot units after the first session'
 "$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/libexec/tilo/boot-units-check.sh"
 
-# The recovery story on this booted disk: the repair image is on the ESP, its
-# sealed command line names repair mode and this deployment, the boot loader
-# offers it after every deployment and does not make it the default.
-at 'the repair entry on the boot disk'
-"$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/libexec/tilo-recovery-boot-check"
+# Containerfile.dev unseals the kernel. The encrypted installer cycle
+# checks the sealed repair image on the actual installation.
+at 'the development kernel and initrd on the boot disk'
+"$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/libexec/tilo-recovery-boot-check --dev-split-boot"
 
 # The compositor presented this login's first-use flow on the presenter its
 # GPU allows, within budget. The guest renders with Mesa software Vulkan, so

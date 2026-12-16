@@ -18,6 +18,14 @@
 # reported missing.
 set -uo pipefail
 
+# Only the development disk is unsealed (Containerfile.dev). Never infer
+# that layout from a missing repair image on a regular installation.
+case "$#:${1-}" in
+  0:) split=no ;;
+  1:--dev-split-boot) split=yes ;;
+  *) echo "usage: $0 [--dev-split-boot]" >&2; exit 2 ;;
+esac
+
 fail=0
 ok()   { printf 'ok    %s\n' "$*"; }
 bad()  { printf 'FAIL  %s\n' "$*" >&2; fail=1; }
@@ -67,7 +75,26 @@ CUR="$(bootctl 2>/dev/null | sed -n 's/^ *Current Entry: *//p' | head -1)"
 # `bootc status` fails outright on a foreign one, so the absence of a .conf here
 # is an assertion, not an omission.
 REPAIR_UKI="$ESP/EFI/Linux/tilo-repair.efi"
-if [ -f "$REPAIR_UKI" ]; then
+if [ "$split" = yes ]; then
+  [ ! -e "$REPAIR_UKI" ] || bad "stale sealed repair image on the unsealed development disk"
+  REPAIR_UKI=""
+  entry="$ESP/loader/entries/$CUR"
+  if [[ "$CUR" == bootc*.conf && "$CUR" != */* && -r "$entry" ]]; then
+    for field in linux initrd; do
+      path="$(awk -v key="$field" '$1 == key {print $2}' "$entry")"
+      if [[ "$path" == /* && -s "$ESP$path" ]]; then
+        ok "the running development entry has a separate $field on the ESP"
+      else
+        bad "missing or unreadable $field for $CUR"
+      fi
+    done
+    if grep -Eq '^[[:space:]]*efi[[:space:]]' "$entry"; then
+      bad "the development entry still points at a sealed image"
+    fi
+  else
+    bad "cannot read the current bootc deployment entry"
+  fi
+elif [ -f "$REPAIR_UKI" ]; then
   ok "the repair image is on the ESP: EFI/Linux/tilo-repair.efi ($(stat -c %s "$REPAIR_UKI") bytes)"
 else
   bad "no $REPAIR_UKI. tilo-boot-entries.service is what makes it; its journal says
@@ -82,7 +109,7 @@ else
   ok "and no loader entry beside it, which is what keeps bootc able to read its own"
 fi
 if bootc status --format json >/dev/null 2>&1; then
-  ok "bootc can still read its own state with the repair image present"
+  ok "bootc can read the deployment state"
 else
   bad "bootc status FAILS on this machine. The repair image must not be able to do
       that; whatever is in loader/entries is the first place to look.
@@ -166,7 +193,11 @@ if [ -n "$REPAIR_UKI" ] && [ -f "$REPAIR_UKI" ]; then
 fi
 
 # --- sd-boot actually offers it ----------------------------------------------
-if bootctl list 2>/dev/null | grep -q 'id: *tilo-repair.efi'; then
+if [ "$split" = yes ]; then
+  if bootctl list 2>/dev/null | grep -q 'id: *tilo-repair[.]efi'; then
+    bad "sd-boot still offers a sealed repair entry on the development disk"
+  fi
+elif bootctl list 2>/dev/null | grep -q 'id: *tilo-repair[.]efi'; then
   ok "sd-boot lists the repair entry"
 else
   bad "bootctl list does not show tilo-repair.efi. The image may be on the ESP and
@@ -187,6 +218,8 @@ DEFAULT="$(bootctl list 2>/dev/null | awk '
 if [ -z "$DEFAULT" ]; then
   bad "bootctl list named no default entry, so what the next boot would pick is
       unknown and the fallback order cannot be checked."
+elif [ "$split" = yes ] && [ "$DEFAULT" != "$CUR" ]; then
+  bad "expected the freshly installed development entry $CUR to be the default, got $DEFAULT"
 elif [ "$DEFAULT" = "tilo-repair.efi" ]; then
   if bootctl list 2>/dev/null | grep -q 'id: *bootc'; then
     bad "repair mode is the DEFAULT entry while deployment entries exist. Every

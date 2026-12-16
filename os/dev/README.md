@@ -270,6 +270,8 @@ check runs on a native KVM worker.
 | What changed | Command | What runs |
 | --- | --- | --- |
 | VM host, tools or profile overlay | `t test medium/preflight-aarch64` | Check the worker and fixtures without building the OS |
+| Pairing or returning to a workspace | `t test os-acceptance-lean-aarch64 --input tracks=devices` | Issue a code in Settings and sign in on a second VM |
+| Installed desktop or development boot entries | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Boot the development disk and check its separate kernel and initrd |
 | Installer, encryption or first login | `t test installer-cycle-aarch64` | Install the development image onto an empty virtual disk, cold boot, unlock and check the desktop |
 | Distribution disk or partition handling | `t test medium/cycle-aarch64` | Exercise erase, prepared alongside and guided alongside on the release medium |
 
@@ -277,6 +279,10 @@ The single install reuses the development OS build without release LTO.
 For screenshots and logs from that exact run, use
 `t outputs --run RUN_ID installer-cycle-aarch64` and look under
 `target/installer-cycle/aarch64/`. The development disk is unsigned.
+After login, `recovery-entry.txt` records whether the boot loader offers
+the sealed repair image and defaults to the normal deployment. This checks
+the menu and boot policy without starting repair mode. The development
+desktop VM uses an unsealed disk and cannot provide that evidence.
 Release qualification still requires both architectures and all three modes.
 
 Read `cycle-timing.txt` for time inside the VM cycle. The run duration in
