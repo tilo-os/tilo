@@ -357,8 +357,10 @@ at 'the installed apps'
 "$vm" test collaborative-files-image-contract.sh runtime --include-others --settings-network
 # The empty workspace's cards perform what they name.
 "$vm" test installed-atspi-apps.sh card Notes Notes
-"$vm" test installed-atspi-apps.sh 'card "Start a call" Chat --expect "Leave call"'
-"$vm" test installed-atspi-apps.sh 'card Tasks Calendar --expect "Task list"'
+"$vm" test installed-atspi-apps.sh 'card Tasks Tasks --expect "New task"'
+"$vm" test installed-atspi-apps.sh 'card "Connect an agent" Console --expect "Set up your agent"'
+# A new private workspace has no call card. The workspace action is still in search.
+"$vm" test installed-atspi-apps.sh 'action "Start a call" Chat --expect "Leave call"'
 
 # Browser renders a page through its Chromium engine runtime: it opens through
 # the app palette's action, the page comes from a server in the guest, the

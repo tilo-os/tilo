@@ -478,8 +478,8 @@ def is_app_connection(client: AtspiClient) -> bool:
     return re.search(r"'[^']+'", name) is not None
 
 
-def open_in_session(address: str, app_name: str) -> tuple[str, int]:
-    """Open APP_NAME through the compositor's app palette.
+def open_in_session(address: str, app_name: str, *, action: str | None = None) -> tuple[str, int]:
+    """Launch an app or its named action through the compositor's palette.
 
     Return the window to drive and the app's pid: a ``bus@path`` window of the
     session's own AT-SPI application for a Tilo app, whose tree the session
@@ -487,23 +487,24 @@ def open_in_session(address: str, app_name: str) -> tuple[str, int]:
     shell = shell_client(address)
     before_buses = set(bus_pids(address))
     before_pids = set(all_pids())
+    query = action or app_name
     field = open_search_field(shell)
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         # The palette can replace its initial field after accepting a write.
         # Retry only a missing query, never the launch or another window's input.
-        if field_text(shell, field) != app_name:
-            shell.set_text(field, app_name)
+        if field_text(shell, field) != query:
+            shell.set_text(field, query)
         time.sleep(POLL_SECONDS * 4)
         tree = shell_tree(shell)
-        rows = shell.clickable(tree, app_name)
+        rows = shell.clickable(tree, query)
         if rows:
             break
         fields = shell.named(tree, APP_QUERY)
         if fields:
             field = fields[0]
     else:
-        raise CheckError(f"the app palette offered no launch row for {app_name!r}")
+        raise CheckError(f"the app palette offered no launch row for {query!r}")
     # The windows the session exports before the launch, with the palette
     # open: the app's window is the one that joins them.
     before_windows = session_windows(shell)
@@ -516,7 +517,7 @@ def open_in_session(address: str, app_name: str) -> tuple[str, int]:
         return opened_window(
             address, shell, before_buses, before_pids, before_windows, app_name
         )
-    raise CheckError(f"no {app_name!r} row accepted its activation; session log: {app_log(app_name)}")
+    raise CheckError(f"no {query!r} row accepted its activation; session log: {app_log(app_name)}")
 
 
 def all_pids() -> list[int]:
@@ -551,6 +552,18 @@ def package_id_for(app_name: str) -> str | None:
     return None
 
 
+def process_package(pid: int) -> str | None:
+    """Read only the launcher's package identity into the comparison."""
+    try:
+        entries = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    for entry in entries:
+        if entry.startswith(b"TILO_PACKAGE_ID="):
+            return entry.partition(b"=")[2].decode(errors="replace")
+    return None
+
+
 def new_app_process(before: set[int], app_name: str) -> int:
     """The process drawing a window the launch opened: the newest one carrying the
     package id the launcher sets, else the newest tilolang runtime process. A
@@ -561,12 +574,8 @@ def new_app_process(before: set[int], app_name: str) -> int:
     for pid in all_pids():
         if pid == os.getpid():
             continue
-        try:
-            environ = Path(f"/proc/{pid}/environ").read_bytes()
-        except OSError:
-            environ = b""
-        marker = f"TILO_PACKAGE_ID={wanted}".encode() if wanted else b"TILO_PACKAGE_ID="
-        if marker in environ:
+        package = process_package(pid)
+        if package and (not wanted or package == wanted):
             packaged.append(pid)
             continue
         if pid in before:
@@ -631,14 +640,8 @@ def opened_window(
     )
 
 
-def open_from_launchpad_card(
-    address: str, card: str, app_name: str, expected: tuple[str, ...] = (),
-) -> tuple[str, int]:
-    """Activate the empty workspace's CARD and require that it opens APP_NAME
-    itself. A card that only pre-fills the app launcher starts nothing, so
-    no window joins the session's export and this fails. EXPECTED names nodes
-    the app must then expose: what the card's action did in it, such as the
-    screen it opened on or the call it started."""
+def open_from_launchpad_card(address: str, card: str, app_name: str) -> tuple[str, int]:
+    """Activate the empty workspace's card and wait for its window."""
     shell = shell_client(address)
     before_buses = set(bus_pids(address))
     before_pids = set(all_pids())
@@ -647,36 +650,23 @@ def open_from_launchpad_card(
     result = shell.call(node, "org.a11y.atspi.Action.DoAction", "0")
     if "true" not in result:
         raise CheckError(f"AT-SPI launchpad card {card!r} was rejected: {result.strip()}")
-    bus, pid = opened_window(
-        address, shell, before_buses, before_pids, before_windows, app_name
-    )
-    # A Tilo app's window carries the name its app gives it, which its process
-    # names too; a sandboxed one is behind its proxy, so its command line names
-    # it as well.
-    client = AtspiClient(address, bus)
+    return opened_window(address, shell, before_buses, before_pids, before_windows, app_name)
+
+
+def check_launch(client: AtspiClient, pid: int, app_name: str, expected: tuple[str, ...]) -> None:
+    """Check the requested page, or identify the app for a plain launch."""
+    # A hosted window can have a page title and a shared runtime process.
+    # Its first frame can also precede delivery of the requested action.
+    if expected:
+        wait_for_tree(client, expected, app_name)
+        return
     root_name = client.property(client.root, "Name")
     identity = f"{root_name} {process_command(pid)}"
     package = package_id_for(app_name)
-    if package:
-        try:
-            identity += " " + Path(f"/proc/{pid}/environ").read_bytes().decode(errors="replace")
-        except OSError:
-            pass
-    if app_name.lower() not in identity.lower() and (
-        not package or f"TILO_PACKAGE_ID={package}" not in identity
+    if app_name.casefold() not in identity.casefold() and not (
+        package and process_package(pid) == package
     ):
-        close_app(pid)
-        raise CheckError(
-            f"launchpad card {card!r} opened {root_name.strip()} "
-            f"({process_command(pid)}), not {app_name}"
-        )
-    if expected:
-        try:
-            wait_for_tree(AtspiClient(address, bus), expected, app_name)
-        except CheckError as error:
-            close_app(pid)
-            raise CheckError(f"launchpad card {card!r} opened {app_name} but not what it names: {error}") from error
-    return bus, pid
+        raise CheckError(f"the launcher opened {root_name.strip()} (pid {pid}), not {app_name}")
 
 
 def app_names(address: str, bus: str) -> list[str]:
@@ -803,6 +793,31 @@ def new_tab(address: str, app_name: str) -> None:
             close_app(pid)
 
 
+def close_window(client: AtspiClient, pid: int) -> None:
+    """Return a single-window scenario to the empty workspace through the shell."""
+    if client.root == ROOT_PATH:
+        close_app(pid)
+        return
+    # A hosted app can reuse a spare process. Its PID need not identify the
+    # open window. Chrome belongs to the shell, outside the app's subtree.
+    shell = AtspiClient(client.address, client.bus_name)
+    windows = session_windows(shell)
+    if client.root not in windows or len(windows) != 2:
+        raise CheckError(f"expected just the desktop and {client.root}, found {sorted(windows)}")
+    (desktop,) = windows - {client.root}
+    chrome = AtspiClient(client.address, f"{client.bus_name}@{desktop}")
+    tree = shell_tree(chrome)
+    if len(chrome.clickable(tree, "Close")) != 1:
+        raise CheckError("the shell did not expose one Close control for the open app")
+    chrome.click(tree, "Close")
+    deadline = time.monotonic() + START_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if session_windows(shell) == {desktop}:
+            return
+        time.sleep(POLL_SECONDS)
+    raise CheckError(f"the shell did not close {client.root}")
+
+
 def close_app(pid: int) -> None:
     """End the app the session opened, so the next scenario starts clean.
 
@@ -850,8 +865,8 @@ def wait_for_tree(client: AtspiClient, names: tuple[str, ...], subject: str) -> 
 def exercise(scenario: Scenario, address: str, *, check_network: bool = False) -> None:
     print(f"AT-SPI: opening {scenario.app_id}", flush=True)
     bus_name, pid = open_in_session(address, scenario.app_name)
+    client = AtspiClient(address, bus_name)
     try:
-        client = AtspiClient(address, bus_name)
         initial = wait_for_reachable(client, (scenario.root, *scenario.required), scenario.app_id)
         client.click(initial, scenario.action)
         wait_for_tree(client, scenario.after_action, scenario.app_id)
@@ -860,7 +875,7 @@ def exercise(scenario: Scenario, address: str, *, check_network: bool = False) -
     except CheckError as error:
         raise CheckError(f"{scenario.app_id}: {error}") from error
     finally:
-        close_app(pid)
+        close_window(client, pid)
     print(f"AT-SPI external client passed: {scenario.app_id} ({scenario.action} action round trip)")
 
 
@@ -1671,15 +1686,17 @@ def main() -> int:
     present.add_argument("app_name")
     present.add_argument("name")
     present.add_argument("--state", type=Path, required=True)
-    card = sub.add_parser(
-        "card", help="activate a launchpad card on the empty workspace; require that it opens its app",
-    )
-    card.add_argument("card_name")
-    card.add_argument("app_name")
-    card.add_argument(
-        "--expect", action="append", default=[], metavar="NAME",
-        help="an accessible name the app must expose after the card's action (repeatable)",
-    )
+    for command_name, help_text in [
+        ("card", "activate a start card on the empty workspace"),
+        ("action", "run a named action from the desktop launcher"),
+    ]:
+        launch = sub.add_parser(command_name, help=help_text)
+        launch.add_argument("label")
+        launch.add_argument("app_name")
+        launch.add_argument(
+            "--expect", action="append", default=[], metavar="NAME",
+            help="an accessible name the app must expose after launch (repeatable)",
+        )
     page = sub.add_parser(
         "page", help="open Browser, wait for the caller to type the printed address, require the page to load",
     )
@@ -1750,12 +1767,17 @@ def main() -> int:
         if args.command == "new-tab":
             new_tab(address, args.app_name)
             return 0
-        if args.command == "card":
-            _bus_name, pid = open_from_launchpad_card(
-                address, args.card_name, args.app_name, tuple(args.expect),
-            )
-            close_app(pid)
-            print(f"AT-SPI external client passed: launchpad card {args.card_name!r} opened {args.app_name}")
+        if args.command in ("card", "action"):
+            if args.command == "card":
+                bus, pid = open_from_launchpad_card(address, args.label, args.app_name)
+            else:
+                bus, pid = open_in_session(address, args.app_name, action=args.label)
+            client = AtspiClient(address, bus)
+            try:
+                check_launch(client, pid, args.app_name, tuple(args.expect))
+            finally:
+                close_window(client, pid)
+            print(f"AT-SPI external client passed: {args.command} {args.label!r} opened {args.app_name}")
             return 0
         scenarios = [s for s, _ in installed_scenarios(args.payload_root, args.runtime_root)]
         if args.command == "scenario":
