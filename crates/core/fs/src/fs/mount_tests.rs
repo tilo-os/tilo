@@ -236,6 +236,12 @@ fn a_tree_removed_takes_every_name_with_it() {
 /// from the desktop, as its scope names it), so every request the kernel hands the mount from
 /// this thread comes from that program.
 fn editor_procs(dir: &Path) -> crate::writer::WriterResolver {
+    procs_as(dir, "app-gnome-org.gnome.TextEditor-4242.scope")
+}
+
+/// A process table naming this test's own thread as the program the systemd unit `scope`
+/// holds.
+fn procs_as(dir: &Path, scope: &str) -> crate::writer::WriterResolver {
     let proc = dir.join("proc");
     let pid = std::process::id();
     let tid = rustix::thread::gettid()
@@ -261,7 +267,7 @@ fn editor_procs(dir: &Path) -> crate::writer::WriterResolver {
     std::fs::write(proc.join(pid.to_string()).join("environ"), b"").unwrap();
     std::fs::write(
         proc.join(pid.to_string()).join("cgroup"),
-        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-org.gnome.TextEditor-4242.scope\n",
+        format!("0::/user.slice/user-1000.slice/user@1000.service/app.slice/{scope}\n"),
     )
     .unwrap();
     let applications = dir.join("applications");
@@ -335,6 +341,64 @@ fn a_desktop_editor_saves_with_its_person_s_access() {
             assert_eq!(now, b"before", "{role:?}: the file is as it was");
         }
     }
+}
+
+/// A Tilo app the workspace refuses its files reads none of them through the folder, though
+/// the person reads them there: the app's grant decides what it reads as it decides what it
+/// writes. Its sandbox holds the folder only as long as the grant does; the mount is what
+/// refuses a process that reached it anyway.
+#[test]
+fn an_app_refused_the_workspaces_files_reads_none_of_them() {
+    const APP: &str = "so.example.reader";
+    require_fuse!();
+    let tmp = tempfile::tempdir().unwrap();
+    let at = tmp.path().join("mnt");
+    std::fs::create_dir(&at).unwrap();
+    let (fs, runtime) = mounted(tmp.path());
+    fs.apply_local_file(Path::new("diary.txt"), b"secret", 1_000)
+        .unwrap();
+    let mut policy = policy_with(tilo_action_policy::Role::Editor);
+    policy.grants.push(tilo_action_policy::Grant::new(
+        "no-reads-for-the-reader",
+        tilo_action_policy::Grantee::app(APP),
+        tilo_action_policy::TreePath::workspace("w").joined(&fs_protocol::file_action::tree_node()),
+        tilo_action_types::KindSet::ALL,
+        tilo_action_policy::Answer::Deny,
+        tilo_action_policy::Grantee::person("11".repeat(32)),
+    ));
+    let admission = crate::admission::FileAdmission::new(
+        &"03".repeat(32),
+        Box::new(move || Some(policy.clone())),
+        crate::admission::tests::invoked_by(),
+    )
+    .unwrap();
+    let fs = fs
+        .with_writers(Arc::new(procs_as(
+            tmp.path(),
+            &format!("app-tilo-{APP}-4243.scope"),
+        )))
+        .with_admission(Arc::new(admission));
+    let session = mount(fs, &at);
+
+    let read = std::fs::read(at.join("diary.txt"));
+    let listed = std::fs::read_dir(&at).map(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .collect::<Vec<_>>()
+    });
+    unmount(session, &at);
+    drop(runtime);
+
+    assert!(
+        read.is_err(),
+        "the refused app read the person's file: {:?}",
+        read.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    );
+    assert!(
+        !listed.as_ref().is_ok_and(|names| !names.is_empty()),
+        "the refused app was shown the folder: {listed:?}"
+    );
 }
 
 /// A device's mount shows the workspace it serves at `.workspaces/<id>`, as the device lays
