@@ -291,7 +291,8 @@ class TestEnvironmentSetupTests(unittest.TestCase):
                          "ci inherits the default profile's PAM module")
         # The session's app-open tests start the installed apps and the launcher
         # itself, and time the session's opening against their manifests' splash
-        # budgets: the run builds each of them first.
+        # budgets, and the idle cost's session is the same development build: the
+        # run builds each of them first.
         opened = scripts.pop("app-open-siblings")
         self.assertEqual(opened["command"], ["bash", "tools/build-sibling-binaries.sh",
                                              "tilo-daemon:tilo-runtime=tilo-daemon/test-support,tilo-daemon/agents",
@@ -300,7 +301,8 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "app-open-siblings" in setups(rule)]
-            expected = ([("package(tilo-session) and binary(it) and test(app_open_budget::)",
+            expected = ([("package(tilo-session) and binary(it) and "
+                          "(test(app_open_budget::) or test(idle_cpu::))",
                           {"host": 'cfg(target_os = "linux")'})]
                         if profile == "default" else [])
             self.assertEqual(
@@ -374,7 +376,7 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         # given to the run's environment rather than the job's.
         self.assertEqual(rules, {"all()": "test-runtime",
                                  "package(tilo-session) and binary(it) and "
-                                 "test(app_open_budget::)": "timed-programs",
+                                 "(test(app_open_budget::) or test(idle_cpu::))": "timed-programs",
                                  "package(tilo-auth) or package(tilo-rollback) or "
                                  "package(tilo-test-env)": "swtpm",
                                  "package(tilo-pdf) or "

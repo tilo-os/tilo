@@ -40,5 +40,6 @@ test(/^flow_[a-z0-9_]+::/) or test(/::flow_[a-z0-9_]+::/)
 # optimised program and a loaded shard fails no timing.
 budgets = """
 (package(tilo-session) and binary(it) and test(app_open_budget::)) or
+(package(tilo-session) and binary(it) and test(idle_cpu::)) or
 (package(tilo-daemon) and binary(it) and test(language::start_budget::))
 """

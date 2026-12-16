@@ -527,10 +527,11 @@ args = ["--locked", "--profile", "ci", "--tests", "--no-tests=pass", "-E", "(pac
 needs = ["font-seed", "test-assets"]
 on = ["schedule:0 3 * * *", "idle:240m", "stable"]
 
-# The app-open budget: the session opens every installed app and holds each open to the splash
-# budget its manifest declares, counted as the work the session, the launcher and the app run
-# (crates/desktop/session/tests/app_open_budget.rs). That work is a person's only on optimised
-# builds, so the programs it times are the development session's own: the session and the
+# The app-open budget and the idle cost: the session opens every installed app and holds each open
+# to the splash budget its manifest declares, counted as the work the session, the launcher and the
+# app run (crates/desktop/session/tests/app_open_budget.rs), and a session at rest on a workspace
+# is held to a fiftieth of a core (crates/desktop/session/tests/idle_cpu.rs). Both are about
+# optimised builds, so the programs they time are the development session's own: the session and the
 # launcher of `session-host`'s piece, side by side as a session finds its launcher
 # (`TILO_TIMED_PROGRAMS`), and the tilolang host of `app-open-tilolang` (`app-launch`, which the
 # session's tilolang piece leaves out), handed to the tests as the run's tilolang host. Those are
@@ -555,7 +556,7 @@ requires = ["arch=x86_64"]
 wrapper = ["bash", "-c", "T_NEXTEST_RUNS=budgets exec bash tools/ci/nextest.sh \"$@\"", "budgets"]
 unify = "workspace-unify"
 packages = ["tilo-session", "tilo-daemon"]
-args = ["--locked", "--profile", "ci", "--tests", "-E", "(package(tilo-session) and binary(it) and test(app_open_budget::)) or (package(tilo-daemon) and binary(it) and test(language::start_budget::))"]
+args = ["--locked", "--profile", "ci", "--tests", "-E", "(package(tilo-session) and binary(it) and (test(app_open_budget::) or test(idle_cpu::))) or (package(tilo-daemon) and binary(it) and test(language::start_budget::))"]
 isolation = { nested = ["tilo-session", "tilo-daemon"] }
 needs = ["font-seed", "test-assets", "session-host", "app-open-tilolang"]
 # The programs it times are the ci profile's `timed-programs` setup step, not this family's

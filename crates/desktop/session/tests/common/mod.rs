@@ -17,6 +17,7 @@
 )]
 
 pub mod audio;
+pub mod cost;
 pub use test_server::dev_apps;
 pub mod directory;
 pub mod held;

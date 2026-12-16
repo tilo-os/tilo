@@ -225,7 +225,7 @@ command = [
 
 [[profile.default.scripts]]
 platform = { host = 'cfg(target_os = "linux")' }
-filter = "package(tilo-session) and binary(it) and test(app_open_budget::)"
+filter = "package(tilo-session) and binary(it) and (test(app_open_budget::) or test(idle_cpu::))"
 setup = "app-open-siblings"
 
 # The budget times the development session's own optimised programs, not the run's debug builds:
@@ -234,7 +234,7 @@ setup = "app-open-siblings"
 # timing the wrong programs.
 [[profile.ci.scripts]]
 platform = { host = 'cfg(target_os = "linux")' }
-filter = "package(tilo-session) and binary(it) and test(app_open_budget::)"
+filter = "package(tilo-session) and binary(it) and (test(app_open_budget::) or test(idle_cpu::))"
 setup = "timed-programs"
 
 # A device's views of its installed tilolang apps start the app's window as the device does:
@@ -309,6 +309,12 @@ success-output = "final"
 # crosses it.
 [[profile.default.overrides]]
 filter = 'package(tilo-session) and binary(it) and test(app_open_budget::)'
+success-output = "final"
+
+# What an idle session spends, by thread, printed on a pass too: the reading against the bound it
+# is held to, so a drift toward the bound shows in every run's log before a run crosses it.
+[[profile.default.overrides]]
+filter = 'package(tilo-session) and binary(it) and test(idle_cpu::)'
 success-output = "final"
 
 # The turns and layout reads an idle second of the session's own loop took,

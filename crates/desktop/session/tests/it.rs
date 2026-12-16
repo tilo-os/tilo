@@ -61,6 +61,8 @@ mod firstboot;
 mod flow_four_devices;
 #[path = "home_find.rs"]
 mod home_find;
+#[path = "idle_cpu.rs"]
+mod idle_cpu;
 #[path = "layout_gestures.rs"]
 mod layout_gestures;
 #[path = "layout_shortcuts.rs"]

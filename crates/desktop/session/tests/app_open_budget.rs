@@ -51,26 +51,16 @@ use std::time::Duration;
 
 use tilo_app_package::manifest::Manifest;
 
+use crate::common::cost::{
+    Cpu, SEEDED_APPS, install_runtimes, install_seeded_apps, ms, start_showing_a_workspace,
+    system_store, threads, timed_session,
+};
 use crate::common::people::{Device, Person};
 
 /// The installed apps this test opens: the apps of other packages that the run builds for
 /// `tilo-session` (t.toml's `starts`) and whose harness installs a real package and starts it in
 /// a session.
 const APPS: [&str; 1] = ["so.tilo.passwords"];
-
-/// The seeded tilolang apps this test opens, by package id: the apps of `apps/tl` a device
-/// carries in place of the Rust apps they replaced, each an installed package of its own. An app
-/// stands after the apps it uses (Calendar uses Settings and Mail), as a store installs nothing
-/// whose imports it does not hold.
-const TL_APPS: [&str; 7] = [
-    "so.tilo.settings",
-    "so.tilo.mail",
-    "so.tilo.calendar",
-    "so.tilo.notes",
-    "so.tilo.tasks",
-    "so.tilo.chat",
-    "so.tilo.tube",
-];
 
 /// How an app is installed and opened: a Rust app's own package opens a process of its own, and a
 /// tilolang app's opens through the tilolang host the session starts for it.
@@ -89,50 +79,8 @@ fn install(device: &Device, app: &str) {
     }
 }
 
-/// The store `device`'s image ships its apps in, as `/usr/share/tilo-apps` is a device's.
-fn system_store(device: &Device) -> PathBuf {
-    device.directory().join("system/tilo-apps")
-}
-
-/// Install every seeded tilolang app this test opens the way a device that carries them holds
-/// them: signed packages from the run's build, in the system store its image ships them in
-/// (`/usr/share/tilo-apps` on a device, and where the development session holds them), with the
-/// build's publisher listed as the system's, as an image lists the key it signs its apps with, so
-/// Settings holds what only the system's Settings may. An app the image ships starts at once; one
-/// the person installed first asks them what it may reach (Mail declares its mail servers), and
-/// their answer is no part of what an open costs.
-fn install_tl(device: &mut Device) {
-    let system = system_store(device);
-    let installed = crate::common::dev_apps::install_named(&system, &TL_APPS);
-    crate::common::dev_apps::list_as_the_systems_publisher(&system);
-    device.env(package_store::layout::SYSTEM_DIR_ENV, system);
-    assert_eq!(
-        installed.len(),
-        TL_APPS.len(),
-        "every seeded tilolang app this test opens is installed: {installed:?}"
-    );
-    device.seed_apps();
-}
-
-/// Take the runtime bundles a device with the seeded tilolang apps carries into `device`'s store of
-/// runtimes, and answer the publishers its launcher trusts. A sold device has both in its image; a
-/// test bakes them from the programs its run built (`common::dev_apps`).
-fn install_runtimes(device: &Device) -> PathBuf {
-    crate::common::dev_apps::install_runtimes(&device.directory().join("data/tilo-apps/runtimes"));
-    crate::common::dev_apps::runtimes().trusted.clone()
-}
-
-/// Start `device`'s session and wait until it shows a workspace: what the applications action
-/// opens an app into.
-fn start_showing_a_workspace(device: &mut Device) {
-    device.start();
-    tilo_test_env::wait_for(format!("{} showing a workspace", device.label), || {
-        device.showing().filter(|showing| !showing.is_empty())
-    });
-}
-
 /// The splash budget `app`'s installed package declares, read from the manifest the store that
-/// holds it registers: the system store for a seeded tilolang app ([`install_tl`]), the person's
+/// holds it registers: the system store for a seeded tilolang app ([`install_seeded_apps`]), the person's
 /// own for the rest.
 fn budget_ms(device: &Device, app: &str, kind: Kind) -> u32 {
     let store = match kind {
@@ -343,57 +291,6 @@ fn open_and_time(device: &Device, app: &str) -> Open {
     open
 }
 
-/// `ns` nanoseconds in milliseconds.
-fn ms(ns: u64) -> f64 {
-    Duration::from_nanos(ns).as_secs_f64() * 1000.0
-}
-
-/// What a set of threads ran on a core and waited for one, summed, from the kernel's per-thread
-/// scheduler statistics (`/proc/<pid>/task/<tid>/schedstat`).
-#[derive(Clone, Copy, Default)]
-struct Cpu {
-    ran_ns: u64,
-    waited_ns: u64,
-}
-
-impl Cpu {
-    fn add(self, other: Self) -> Self {
-        Self {
-            ran_ns: self.ran_ns + other.ran_ns,
-            waited_ns: self.waited_ns + other.waited_ns,
-        }
-    }
-
-    fn since(self, earlier: Self) -> Self {
-        Self {
-            ran_ns: self.ran_ns.saturating_sub(earlier.ran_ns),
-            waited_ns: self.waited_ns.saturating_sub(earlier.waited_ns),
-        }
-    }
-}
-
-/// Each live thread of `pid` and what it has run and waited.
-fn threads(pid: u32) -> Vec<(u32, Cpu)> {
-    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
-        return Vec::new();
-    };
-    tasks
-        .filter_map(|task| {
-            let task = task.ok()?;
-            let tid = task.file_name().to_str()?.parse().ok()?;
-            let stat = std::fs::read_to_string(task.path().join("schedstat")).ok()?;
-            let mut fields = stat.split_whitespace().map(str::parse::<u64>);
-            Some((
-                tid,
-                Cpu {
-                    ran_ns: fields.next()?.ok()?,
-                    waited_ns: fields.next()?.ok()?,
-                },
-            ))
-        })
-        .collect()
-}
-
 /// The parent of process `pid`: the field after the state in `/proc/<pid>/stat`, read after the
 /// command name, which may hold spaces and parentheses.
 fn parent(pid: u32) -> Option<u32> {
@@ -509,32 +406,6 @@ fn descends(pid: u32, session: u32, under: &mut HashMap<u32, bool>) -> bool {
     answer
 }
 
-/// The session the budget times, in the directory that holds the launcher it starts apps
-/// through, where an installed session finds its launcher: the development session's own
-/// optimised build, `session-host`'s piece, which t.toml's `app-open-budget` hands its runs as
-/// `TILO_TIMED_PROGRAMS`. Its passes are what the budget counts: the tests' own debug build spends
-/// several times the work on the same pass, so a run handed no optimised one has nothing to judge
-/// and says so.
-fn timed_session() -> PathBuf {
-    let Some(programs) = std::env::var_os("TILO_TIMED_PROGRAMS").map(PathBuf::from) else {
-        panic!(
-            "no optimised session to time: the budget is about the development session's \
-             optimised build, which `t test app-open-budget` hands over as \
-             TILO_TIMED_PROGRAMS (the `session-host` check's programs). Set it to a directory \
-             holding tilo-session and tilo-launcher built with `--profile lounge-local \
-             --features tilo-session/dev-overrides,launcher/dev-overrides`"
-        );
-    };
-    for program in ["tilo-session", "tilo-launcher"] {
-        assert!(
-            programs.join(program).is_file(),
-            "TILO_TIMED_PROGRAMS ({}) holds no {program}",
-            programs.display()
-        );
-    }
-    programs.join("tilo-session")
-}
-
 /// One busy thread per core of the job, spinning until it is dropped: the CPU contention the
 /// loaded pass opens under.
 struct Load {
@@ -576,21 +447,25 @@ fn every_installed_app_opens_within_the_budget_its_manifest_declares() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let session = timed_session();
     let ada = Person::new("Ada");
-    let apps: Vec<&str> = APPS.iter().chain(TL_APPS.iter()).copied().collect();
+    let apps: Vec<&str> = APPS.iter().chain(SEEDED_APPS.iter()).copied().collect();
 
     let mut idle = ada.device("Ada's laptop");
     idle.run_session(session.clone());
     for app in APPS {
         install(&idle, app);
     }
-    install_tl(&mut idle);
+    install_seeded_apps(&mut idle);
     let trusted = install_runtimes(&idle);
     idle.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     start_showing_a_workspace(&mut idle);
     let budgets: Vec<u32> = APPS
         .iter()
         .map(|app| budget_ms(&idle, app, Kind::Native))
-        .chain(TL_APPS.iter().map(|app| budget_ms(&idle, app, Kind::Tl)))
+        .chain(
+            SEEDED_APPS
+                .iter()
+                .map(|app| budget_ms(&idle, app, Kind::Tl)),
+        )
         .collect();
     let idle_opens: Vec<Open> = apps.iter().map(|app| open_and_time(&idle, app)).collect();
     idle.stop();
@@ -600,7 +475,7 @@ fn every_installed_app_opens_within_the_budget_its_manifest_declares() {
     for app in APPS {
         install(&loaded, app);
     }
-    install_tl(&mut loaded);
+    install_seeded_apps(&mut loaded);
     let trusted = install_runtimes(&loaded);
     loaded.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     start_showing_a_workspace(&mut loaded);
@@ -626,7 +501,7 @@ fn every_installed_app_opens_within_the_budget_its_manifest_declares() {
             loaded_open.work_ms(),
             loaded_open.total_ms,
         );
-        let tl = if TL_APPS.contains(app) {
+        let tl = if SEEDED_APPS.contains(app) {
             let idle_report = tl_open_report(&idle.log(), app);
             let loaded_report = tl_open_report(&loaded.log(), app);
             println!("{app}: tl idle {idle_report}");
@@ -666,7 +541,7 @@ fn an_apps_first_frame_is_mapped_without_waiting_a_second_one() {
     // The session finds the launcher beside its own program, as an installed one does.
     let session = timed_session();
     device.run_session(session);
-    install_tl(&mut device);
+    install_seeded_apps(&mut device);
     let trusted = install_runtimes(&device);
     device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     device.start();
@@ -715,7 +590,7 @@ fn an_apps_open_reaches_its_first_frame_within_the_bar() {
     let mut device = ada.device("Ada's laptop");
     let session = timed_session();
     device.run_session(session);
-    install_tl(&mut device);
+    install_seeded_apps(&mut device);
     let trusted = install_runtimes(&device);
     device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     device.start();
@@ -747,7 +622,7 @@ fn a_tilolang_apps_open_says_where_its_time_went() {
     let ada = Person::new("Ada");
     let mut device = ada.device("Ada's laptop");
     device.run_session(timed_session());
-    install_tl(&mut device);
+    install_seeded_apps(&mut device);
     let trusted = install_runtimes(&device);
     device.env("TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE", trusted);
     start_showing_a_workspace(&mut device);
