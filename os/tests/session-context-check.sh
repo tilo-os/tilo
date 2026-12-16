@@ -59,15 +59,13 @@ if [ "$age_s" -lt 60 ]; then
 fi
 
 session_procs="/sys/fs/cgroup/user.slice/user-$uid.slice/$scope/cgroup.procs"
-shell_pid=
-if [ -r "$session_procs" ]; then
-  while read -r pid; do
-    if [ "$(comm_of "$pid")" = shell ] && [ "$(uid_of "$pid")" = "$uid" ]; then
-      shell_pid=$pid
-    fi
-  done <"$session_procs"
-fi
-if [ -n "$shell_pid" ]; then
+# The portal belongs to the compositor. A thread name is neither stable nor
+# unique. Verify that the bus owner belongs to this user and this login.
+shell_pid=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+  org.freedesktop.DBus GetConnectionUnixProcessID s org.freedesktop.impl.portal.desktop.tilo \
+  | awk '$1 == "u" {print $2}')
+if [[ $shell_pid =~ ^[0-9]+$ ]] && grep -Fxq "$shell_pid" "$session_procs" \
+   && [ "$(uid_of "$shell_pid")" = "$uid" ]; then
   ok "the compositor (pid $shell_pid) runs in $scope"
   shell_domain=$(domain_of "$shell_pid")
   if [ "$shell_domain" = "$user_domain" ]; then
@@ -86,21 +84,37 @@ else
 fi
 
 # --- host apps ------------------------------------------------------------
-# The session starts its XDG autostart entries through tilo-launcher machine-app
-# as soon as the desktop has a workspace; each must get a scope of its own.
+# Autostart entries can exit before the audit. Launch an installed host app
+# and require the actual child, not just the launcher, in its own scope.
+display=$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p')
+socket="$XDG_RUNTIME_DIR/$display"
+[[ -S $socket ]] || { bad "no session Wayland socket at $socket"; exit 1; }
+tilo-launcher machine-app --desktop-id foot --wayland-socket "$socket" &
+launcher=$!
+unit="app-tilo-foot-$launcher.scope"
+stop_terminal() {
+  systemctl --user stop "$unit" 2>/dev/null || kill "$launcher" 2>/dev/null || true
+  wait "$launcher" || true
+}
+trap stop_terminal EXIT
+
 slice="/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/app.slice"
-app_cgroups=
-for _ in $(seq 1 30); do
-  app_cgroups=$(ls -d "$slice"/app-tilo-*.scope 2>/dev/null || true)
-  [ -n "$app_cgroups" ] && break
-  sleep 2
+procs="$slice/$unit/cgroup.procs"
+terminal=
+for _ in {1..100}; do
+  kill -0 "$launcher" 2>/dev/null || break
+  if [[ -r $procs ]] && terminal=$(pgrep -P "$launcher" -x foot); then
+    break
+  fi
+  sleep 0.1
 done
-if [ -n "$app_cgroups" ]; then
-  ok "the launcher started host apps in their own scopes: $(for c in $app_cgroups; do printf '%s ' "${c##*/}"; done)"
+if [[ -n $terminal ]] && grep -Fxq "$terminal" "$procs" \
+   && [[ $(uid_of "$terminal") == "$uid" && $(domain_of "$terminal") == "$user_domain" ]]; then
+  ok "Foot runs as $user_domain in $unit"
 else
-  bad 'no app-tilo-*.scope: launched apps got no cgroup of their own'
+  bad "the launcher did not start Foot in $unit as uid $uid in $user_domain"
 fi
-for cgroup in $app_cgroups; do
+for cgroup in "$slice"/app-tilo-*.scope; do
   [ -r "$cgroup/cgroup.procs" ] || continue
   while read -r pid; do
     domain=$(domain_of "$pid")

@@ -576,6 +576,7 @@ GUEST_TESTS=(
   "os/tests/installed-admin-actions.sh installed-admin-actions.sh"
   "os/tests/booted_app_host.sh booted-app-host.sh"
   "os/tests/native_atspi_smoke.sh native-atspi-smoke.sh"
+  "os/tests/session-context-check.sh session-context-check.sh"
   "os/tests/projection-boot-check.sh projection-boot-check.sh"
   "os/tests/live-update-check.sh live-update-check.sh"
   "os/tests/remote-use-boot-check.sh remote-use-boot-check.sh"

@@ -427,7 +427,7 @@ at 'the desktop chrome'
 # as the user, in its logind scope and app scopes, with no home access denied
 # in its first minute.
 at "the session's context"
-"$vm" ssh /usr/libexec/tilo/session-context-check.sh
+"$vm" test session-context-check.sh
 # The device admin drives the session through the action model over their own
 # ssh login: no test control socket, no synthetic input.
 at "the device admin's actions"
