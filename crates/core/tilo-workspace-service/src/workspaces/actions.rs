@@ -3017,7 +3017,7 @@ impl Workspaces {
             return Err(refused);
         }
         let scope = TreePath::workspace(call.workspace)
-            .joined(&fs_protocol::file_action::tree_node())
+            .joined(&collab_types::receipt::tree_node())
             .item(node);
         let changed = self
             .set_scoped_role(

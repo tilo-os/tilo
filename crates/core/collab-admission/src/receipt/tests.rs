@@ -118,7 +118,7 @@ fn decide(person: &str, claims: &[ChangeClaim]) -> Result<Receipt, ReceiptRefusa
     let allows = |_: Option<&tilo_member_types::Acting>, node: &TreePath, kind: ActionKind| {
         party.decide(node, kind, &Context::at(0)).answer == Answer::Allow
     };
-    check_claims(claims, &document(), None, None, Some(&Page), &allows)
+    check_claims(claims, &document(), None, None, None, Some(&Page), &allows)
 }
 
 tilo_test_env::scenario! {
@@ -210,6 +210,7 @@ tilo_test_env::scenario! {
                     &document(),
                     Some(changes),
                     None,
+                    None,
                     Some(&Page),
                     &allows
                 ),
@@ -218,11 +219,11 @@ tilo_test_env::scenario! {
         }
         let twice = [claims[0].clone(), claims[0].clone()];
         assert_eq!(
-            check_claims(&twice, &document(), None, None, Some(&Page), &allows),
+            check_claims(&twice, &document(), None, None, None, Some(&Page), &allows),
             Err(ReceiptRefusal::Unclaimed)
         );
         assert_eq!(
-            check_claims(&claims, &document(), Some(&[[1; 32]]), None, None, &allows),
+            check_claims(&claims, &document(), Some(&[[1; 32]]), None, None, None, &allows),
             Ok(Receipt::Hold),
             "without the app's surface the change is held, never trusted"
         );
@@ -236,6 +237,7 @@ tilo_test_env::scenario! {
                 &document(),
                 Some(&[[1; 32]]),
                 Some(&written),
+                None,
                 Some(&Page),
                 &allows
             ),
@@ -304,6 +306,7 @@ tilo_test_env::scenario! {
                 &claims,
                 &document(),
                 Some(&hashes),
+                None,
                 None,
                 Some(&Page),
                 &allows,
@@ -497,7 +500,15 @@ fn calendar_read(
         wrote.map(|wrote| wrote(&units)).unwrap_or_default()
     };
     let written: Option<WrittenUnits<'_>> = wrote.is_some().then_some(&units as WrittenUnits<'_>);
-    check_claims(claims, &document(), None, written, Some(&Calendar), &allows)
+    check_claims(
+        claims,
+        &document(),
+        None,
+        written,
+        None,
+        Some(&Calendar),
+        &allows,
+    )
 }
 
 tilo_test_env::scenario! {
@@ -698,6 +709,7 @@ fn posts(
     check_claims(
         &[claim(1, action, vec![Vec::new()])],
         &posted(document),
+        None,
         None,
         None,
         Some(&Messages),

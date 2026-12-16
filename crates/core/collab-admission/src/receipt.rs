@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 
 use collab_types::claim::{ChangeClaim, ClaimedAction, FrameworkChange, Invoker};
 use collab_types::receipt::{
-    Allows, Receipt, ReceiptRefusal, SurfaceFor, Surfaces, WrittenDocument, WrittenUnits, by_kind,
-    check_claimed_changes, check_claims, check_claims_by_kind, check_continuations,
-    check_store_kinds, label, moderated_nodes, unread_claims, written_node,
+    Allows, Receipt, ReceiptRefusal, SurfaceFor, Surfaces, WrittenDocument, WrittenNodes,
+    WrittenUnits, by_kind, check_claimed_changes, check_claims, check_claims_by_kind,
+    check_continuations, check_store_kinds, label, moderated_nodes, unread_claims, written_node,
 };
 use collab_types::{DocumentMutation, OpKind, SignedOp};
 use tilo_action_policy::TreePath;
@@ -381,6 +381,9 @@ fn decide_cleartext_changes(
     let (kinds, unplaced) =
         collab_types::claim::store_record_kinds_placed(document.document, written_records, changes);
     let written = held.and_then(|held| collab_types::units::units_by_change(held, changes));
+    // The nodes each change writes in a record of the workspace's files tree, as this receiver
+    // holds it: a change of the tree is decided by what it writes, not by the file it names.
+    let tree = collab_types::receipt::tree_writes(document.document, holding, changes);
     let mut claims = cleartext_claims(changes, written.as_ref(), (imported, signer))?;
     collab_types::claim::name_record_kinds(&mut claims, &kinds);
     // A change whose earlier changes are not here yet waits, never refused.
@@ -423,7 +426,21 @@ fn decide_cleartext_changes(
             },
         };
         let read: Option<WrittenUnits<'_>> = written.is_some().then_some(&read as WrittenUnits<'_>);
-        check_claims(&claims, document, None, read, Some(&*surface), allows)?;
+        let nodes = |hash: &[u8; 32]| {
+            tree.as_ref()
+                .and_then(|tree| tree.get(hash).cloned())
+                .unwrap_or_default()
+        };
+        let nodes: Option<WrittenNodes<'_>> = tree.is_some().then_some(&nodes as WrittenNodes<'_>);
+        check_claims(
+            &claims,
+            document,
+            None,
+            read,
+            nodes,
+            Some(&*surface),
+            allows,
+        )?;
     }
     if check_undo_marks(changes, holding, document, allows)? == Receipt::Hold {
         return Ok(Receipt::Hold);
@@ -590,6 +607,12 @@ fn decide_as_document_edit(
         Some(verb) => record.clone().action(verb),
         None => record.clone(),
     };
+    // What each change writes in a record of the workspace's files tree, as this receiver holds
+    // it: a change of the tree is decided at the nodes it writes, never at the file it names.
+    // A write this receiver cannot read names its file, and is decided as the claim says.
+    let tree = changes.and_then(|changes| {
+        collab_types::receipt::tree_writes(document.document, holding, changes)
+    });
     let mut invokers: Vec<(Option<Acting>, TreePath)> = Vec::new();
     match changes {
         Some(changes) => {
@@ -623,7 +646,20 @@ fn decide_as_document_edit(
                 {
                     invokers.push((invoker.clone(), node));
                 }
-                invokers.push((invoker, at_verb(&record, verb.as_deref())));
+                match tree.as_ref().and_then(|tree| tree.get(&change.hash().0)) {
+                    Some(write) => {
+                        // The change of the tree is decided at the nodes it writes: one the tree
+                        // holds at its own item, and the tree for a node it makes. Refused, it is
+                        // refused at the tree's record, naming no node, so denying one tells a
+                        // member no more than a node the tree does not hold would.
+                        for node in write.decided_at(document.workspace) {
+                            if !allows(invoker.as_ref(), &node, ActionKind::Undoable) {
+                                return Err(collab_types::receipt::tree_refusal(document));
+                            }
+                        }
+                    }
+                    None => invokers.push((invoker, at_verb(&record, verb.as_deref()))),
+                }
             }
         }
         // A write this receiver cannot read is decided by its signed claims ([`sealed_invoker`]).

@@ -1155,7 +1155,7 @@ fn a_file_action_takes_its_verb_on_the_file_trees_record() {
         fs_protocol::file_action::FILE_ACTION_TYPE,
         fs_protocol::file_action::verbs::WRITE,
     );
-    let tree = fs_protocol::file_action::tree_node();
+    let tree = collab_types::receipt::tree_node();
     let resource = tree.segments().last().and_then(|segment| segment.id());
     let [
         tilo_peer_state::Taken::Verb {

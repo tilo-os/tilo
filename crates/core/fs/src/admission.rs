@@ -665,7 +665,7 @@ pub(crate) mod tests {
                 "no-agent-writes",
                 tilo_action_policy::Grantee::agent("claude", OWNER),
                 tilo_action_policy::TreePath::workspace("w")
-                    .joined(&fs_protocol::file_action::tree_node()),
+                    .joined(&collab_types::receipt::tree_node()),
                 tilo_action_types::KindSet::UNDOABLE,
                 Answer::Deny,
                 tilo_action_policy::Grantee::person(OWNER),

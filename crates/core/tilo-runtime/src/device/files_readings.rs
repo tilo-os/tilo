@@ -610,7 +610,7 @@ mod tests {
         policy.grants.push(Grant::new(
             "share:one",
             tilo_action_policy::Grantee::person(ME),
-            fs_protocol::file_action::node_scope(&policy.workspace, node),
+            collab_types::receipt::node_scope(&policy.workspace, node),
             KindSet::READ,
             Answer::Allow,
             tilo_action_policy::Grantee::person(OWNER),

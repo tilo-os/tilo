@@ -171,8 +171,9 @@ pub use readers::{
 };
 pub use receipt::{
     Allows, ChangeAuthor, Receipt, ReceiptRefusal, ReceiptSurface, SurfaceSource, Surfaces,
-    WrittenDocument, check_appearances, check_claims, check_claims_by_kind, check_continuations,
-    claim_node, written_node,
+    TreeWrite, WrittenDocument, WrittenNodes, check_appearances, check_claims,
+    check_claims_by_kind, check_continuations, claim_node, is_tree_record, node_scope, tree_node,
+    tree_node_in, tree_refusal, tree_writes, written_node,
 };
 pub use record_id::{
     person_document_context, person_document_for_workspace, person_document_id,

@@ -111,7 +111,7 @@ impl<'t> TreeIndex<'t> {
     /// The chain the trashed entry `id`, deleted from `within`, is decided with.
     fn trashed_chain(&self, id: &str, within: &[String]) -> Vec<TreePath> {
         (std::iter::once(id).chain(within.iter().map(String::as_str)))
-            .map(|id| fs_protocol::file_action::node_scope(&self.workspace, id))
+            .map(|id| collab_types::receipt::node_scope(&self.workspace, id))
             .collect()
     }
 
@@ -130,7 +130,7 @@ impl<'t> TreeIndex<'t> {
     fn chain_in(&self, ids_at: &HashMap<&str, &str>, path: &str) -> Vec<TreePath> {
         (folders_of(path).into_iter())
             .filter_map(|at| ids_at.get(at))
-            .map(|id| fs_protocol::file_action::node_scope(&self.workspace, id))
+            .map(|id| collab_types::receipt::node_scope(&self.workspace, id))
             .collect()
     }
 
@@ -1231,7 +1231,7 @@ mod tests {
         policy.grants.push(tilo_action_policy::Grant::new(
             "share:notes",
             Grantee::person(PERSON),
-            fs_protocol::file_action::node_scope(&id, "record:notes"),
+            collab_types::receipt::node_scope(&id, "record:notes"),
             tilo_action_types::KindSet::READ,
             Answer::Allow,
             Grantee::person("owner"),
@@ -1302,7 +1302,7 @@ mod tests {
             let mut grant = tilo_action_policy::Grant::new(
                 grant_id,
                 Grantee::person(PERSON),
-                fs_protocol::file_action::node_scope(&id, node),
+                collab_types::receipt::node_scope(&id, node),
                 tilo_action_types::KindSet::READ,
                 answer,
                 Grantee::person("owner"),
@@ -1358,7 +1358,7 @@ mod tests {
     /// [`PERSON`] let into the item `node` of `workspace` as `role`, as the share action does it:
     /// a member whose role is over that item alone.
     fn share_with_role(workspace: &mut Workspace, node: &str, role: Role) {
-        let scope = fs_protocol::file_action::node_scope(&workspace.policy.workspace, node);
+        let scope = collab_types::receipt::node_scope(&workspace.policy.workspace, node);
         let entry = tilo_action_policy::ScopedRole {
             scope,
             role,
@@ -1419,7 +1419,7 @@ mod tests {
         workspace.policy.grants.push(tilo_action_policy::Grant::new(
             "deny:private-writes",
             Grantee::person(PERSON),
-            fs_protocol::file_action::node_scope(&workspace.policy.workspace, "record:private"),
+            collab_types::receipt::node_scope(&workspace.policy.workspace, "record:private"),
             tilo_action_types::KindSet::UNDOABLE,
             Answer::Deny,
             Grantee::person("owner"),
@@ -1661,7 +1661,7 @@ mod tests {
             kept.policy.grants.push(tilo_action_policy::Grant::new(
                 "deny:private",
                 Grantee::person(PERSON),
-                fs_protocol::file_action::node_scope(&kept.id, &private),
+                collab_types::receipt::node_scope(&kept.id, &private),
                 tilo_action_types::KindSet::ALL,
                 Answer::Deny,
                 Grantee::person("owner"),
@@ -2064,7 +2064,7 @@ mod tests {
                 "files-read-only",
                 Grantee::person(MEMBER),
                 tilo_action_policy::TreePath::workspace(workspace)
-                    .joined(&fs_protocol::file_action::tree_node()),
+                    .joined(&collab_types::receipt::tree_node()),
                 tilo_action_types::KindSet::UNDOABLE,
                 Answer::Deny,
                 Grantee::person(PERSON),

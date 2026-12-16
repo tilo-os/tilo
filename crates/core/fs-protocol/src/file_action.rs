@@ -359,27 +359,6 @@ pub fn change_context(
     }
 }
 
-/// The workspace's tree as a node below the workspace: `files › files.tree › <tree document>`,
-/// every chunk decided as the document it splits, as a receiver of a change of it names it.
-#[must_use]
-pub fn tree_node() -> tilo_actions::policy::TreePath {
-    tilo_actions::policy::TreePath::root()
-        .app(crate::tree::FILES_APP)
-        .kind(crate::tree::TREE_KIND)
-        .resource(collab_types::receipt::published_resource(
-            &crate::tree::document_id(),
-        ))
-}
-
-/// The scope a share of the tree's node `node` is given at in `workspace`: the tree's own node,
-/// per item, so a person let into one file reads it and nothing beside it.
-#[must_use]
-pub fn node_scope(workspace: &str, node: &str) -> tilo_actions::policy::TreePath {
-    tilo_actions::policy::TreePath::workspace(workspace)
-        .joined(&tree_node())
-        .item(node)
-}
-
 /// The tree node `scope` is a share of, when it is one of a workspace's tree's nodes.
 #[must_use]
 pub fn node_of_scope(scope: &tilo_actions::policy::TreePath) -> Option<&str> {
@@ -388,7 +367,7 @@ pub fn node_of_scope(scope: &tilo_actions::policy::TreePath) -> Option<&str> {
     if workspace.level() != Some(Level::Workspace) {
         return None;
     }
-    let tree = tree_node();
+    let tree = collab_types::receipt::tree_node();
     let named = tree.segments();
     if rest.len() != named.len().saturating_add(1) {
         return None;
@@ -410,7 +389,7 @@ pub fn node_of_scope(scope: &tilo_actions::policy::TreePath) -> Option<&str> {
 /// writing one where the tree is kept and every receiver of either answer at one node.
 #[must_use]
 pub fn verb_node(node: Option<&str>, verb: &str) -> tilo_actions::policy::TreePath {
-    let tree = tree_node();
+    let tree = collab_types::receipt::tree_node();
     match node {
         Some(node) => tree.item(node),
         None => tree,
