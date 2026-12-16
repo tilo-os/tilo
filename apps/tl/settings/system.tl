@@ -161,6 +161,7 @@ view devices_pane() {
     state renaming: Text = ""
     state name_draft: Text = ""
     state ticket: Text = ""
+    state show_code: Bool = false
     let sign_in = if ticket.trim() == "" {
         set(ticket, "")
     } else {
@@ -214,19 +215,28 @@ view devices_pane() {
                 secondary: true,
             )
             ui.Button("Add a device", icon: .monitor_smartphone, role: .primary) {
-                on press: add_device()
+                on press: set(show_code, false).then(add_device())
             }
         }
-        if device.invite.ticket != "" {
-            ui.Section("The new device's code") {
-                ui.Text(
-                    "On the new device, sign in with this one-time code. Keep it private.",
-                    secondary: true,
-                )
-                ui.Button("Copy code", icon: .copy) {
-                    on press: copy_device_ticket(device.invite.ticket)
+        read_pane(of: device.invite, what: "The device code") {
+            if device.invite.ticket != "" {
+                ui.Section("One-time code") {
+                    ui.Text(
+                        "Paste this code on your new device to sign in. Anyone with the code can join as you.",
+                        secondary: true,
+                    )
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.Button("Copy code", icon: .copy) {
+                            on press: copy_device_ticket(device.invite.ticket)
+                        }
+                        ui.Button(if show_code { "Hide code" } else { "Show code" }) {
+                            on press: set(show_code, not show_code)
+                        }
+                    }
+                    if show_code {
+                        ui.Property("Code", device.invite.ticket)
+                    }
                 }
-                ui.Property("Code", device.invite.ticket, copyable: true)
             }
         }
         let agents = listed.access.filter(

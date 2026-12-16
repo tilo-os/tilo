@@ -136,18 +136,10 @@ fn invite() -> ResourceRef {
 }
 
 fn pane() -> Pane {
-    pane_with_ticket("")
+    pane_with(&serde_json::json!({ "colour": null }))
 }
 
-/// The pane on a device whose invite reading carries `ticket`: the code a new computer joins
-/// with, as the daemon printed it (empty until one is asked for).
-fn pane_with_ticket(ticket: &str) -> Pane {
-    pane_with(ticket, &serde_json::json!({ "colour": null }))
-}
-
-/// The pane on a device whose invite reading carries `ticket`, the person's identity settings
-/// reading `identity`.
-fn pane_with(ticket: &str, identity_reading: &serde_json::Value) -> Pane {
+fn pane_with(identity_reading: &serde_json::Value) -> Pane {
     let compiled = crate::common::compile_settings_package();
     let host = Host::new(
         Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
@@ -168,7 +160,7 @@ fn pane_with(ticket: &str, identity_reading: &serde_json::Value) -> Pane {
     host.runtime()
         .set_reading(
             &invite(),
-            &serde_json::json!({ "workspace": "w1", "ticket": ticket }).to_string(),
+            &serde_json::json!({ "workspace": "w1", "ticket": "", "link": "" }).to_string(),
         )
         .expect("the invite reading is set");
     let view = devices_pane(&host);
@@ -499,30 +491,36 @@ fn stopping_an_agent_asks_the_server_by_its_grant_and_session() {
     );
 }
 
-/// Adding a device asks the device's daemon for the one-use code a new computer joins with: the
-/// daemon prints it, and the invite reading carries it here.
+/// Approval lands after the press. The open pane must offer the new code without
+/// showing it to anyone watching the screen until the person chooses to reveal it.
 #[test]
-fn adding_a_device_asks_for_the_code_a_new_computer_joins_with() {
-    let pane = pane();
+fn a_device_code_arrives_in_the_open_pane_and_stays_private_until_revealed() {
+    let mut pane = pane();
     let seen = watching(&pane);
     let add = labelled(pane.view.tree(), "ui.Button", "Add a device");
     pane.view
         .press_answering(&pane.host, &me(), &add)
         .expect("the code is asked for");
     asked(&seen, "so.tilo.device", "issue-device-ticket");
-}
-
-/// The code the daemon printed stands in the page, with the control that copies it, so a person
-/// hands it to the computer they are adding.
-#[test]
-fn the_new_devices_code_shows_with_the_control_that_copies_it() {
-    let pane = pane_with_ticket("tilo1abcdef");
-    let shown = texts(&pane.view);
-    assert!(
-        shown.iter().any(|line| line.contains("tilo1abcdef")),
-        "the code stands where the person reads it: {shown:?}"
-    );
+    pane.host
+        .runtime()
+        .set_reading(
+            &invite(),
+            &serde_json::json!({"workspace":"w1", "ticket":"tilo1abcdef", "link":""}).to_string(),
+        )
+        .expect("the approved code arrives");
+    pane.view.poll_patches().expect("the same pane updates");
     labelled(pane.view.tree(), "ui.Button", "Copy code");
+    let visible = |view: &ViewInstance| texts(view).iter().any(|line| line.contains("tilo1abcdef"));
+    assert!(!visible(&pane.view));
+    for (label, shown) in [("Show code", true), ("Hide code", false)] {
+        let button = labelled(pane.view.tree(), "ui.Button", label);
+        pane.view
+            .press_answering(&pane.host, &me(), &button)
+            .expect("toggle code");
+        pane.view.poll_patches().expect("the pane updates");
+        assert_eq!(visible(&pane.view), shown);
+    }
 }
 
 /// A signed-out device accepts a code from another device without exposing the person's agents.
@@ -566,7 +564,6 @@ fn a_signed_out_device_uses_the_code_once() {
 #[test]
 fn devices_offers_the_backup_and_turns_its_reminder_back_on() {
     let pane = pane_with(
-        "",
         &serde_json::json!({ "colour": null, "backup_reminders": false, "backed_up": false }),
     );
     let seen = watching(&pane);
@@ -608,7 +605,6 @@ fn devices_offers_the_backup_and_turns_its_reminder_back_on() {
     assert_eq!(*value, Value::Bool(true));
 
     let backed_up = pane_with(
-        "",
         &serde_json::json!({ "colour": null, "backup_reminders": true, "backed_up": true }),
     );
     let shown = texts(&backed_up.view);
