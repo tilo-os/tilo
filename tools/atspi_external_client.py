@@ -86,6 +86,7 @@ SHELL_TREE_NODE_LIMIT = 1024
 # AT-SPI connection without reading another process's /proc entry.
 SHELL_BUS_NAME = "org.freedesktop.impl.portal.desktop.tilo"
 OPEN_APP_ACTION = "Open an app"
+APP_QUERY = "Search apps, windows, actions and files"
 # AT-SPI role numbers (AtspiRole) the check tells apart.
 ROLE_PAGE_TAB = 37
 ROLE_PAGE_TAB_LIST = 38
@@ -475,33 +476,23 @@ def open_in_session(address: str, app_name: str) -> tuple[str, int]:
     shell = shell_client(address)
     before_buses = set(bus_pids(address))
     before_pids = set(all_pids())
-    _, opener = wait_for_shell_node(shell, OPEN_APP_ACTION)
-    result = shell.call(opener, "org.a11y.atspi.Action.DoAction", "0")
-    if "true" not in result:
-        raise CheckError(f"AT-SPI {OPEN_APP_ACTION!r} was rejected: {result.strip()}")
-    # The palette's query is an ordinary editable text field for AT.
+    field = open_search_field(shell)
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
-    while True:
-        tree = shell_tree(shell)
-        fields = [
-            path for path in tree
-            if "org.a11y.atspi.EditableText" in shell.interfaces(path)
-            and "Command palette" not in tree[path]
-        ]
-        if any(shell.set_text(path, app_name) for path in fields):
-            break
-        if time.monotonic() >= deadline:
-            raise CheckError("the app palette exposed no editable query over AT-SPI")
+    while time.monotonic() < deadline:
+        # The palette can replace its initial field after accepting a write.
+        # Retry only a missing query, never the launch or another window's input.
+        if field_text(shell, field) != app_name:
+            shell.set_text(field, app_name)
         time.sleep(POLL_SECONDS * 4)
-    # The palette names an app's launch row by the app's name.
-    row_name = app_name
-    tree, _ = wait_for_shell_node(shell, row_name)
-    rows = [
-        path for path in AtspiClient.named(tree, row_name)
-        if "'click'" in shell.call(path, "org.a11y.atspi.Action.GetActions", check=False)
-    ]
-    if not rows:
-        raise CheckError(f"no {row_name!r} row accepted its activation; session log: {app_log(app_name)}")
+        tree = shell_tree(shell)
+        rows = shell.clickable(tree, app_name)
+        if rows:
+            break
+        fields = shell.named(tree, APP_QUERY)
+        if fields:
+            field = fields[0]
+    else:
+        raise CheckError(f"the app palette offered no launch row for {app_name!r}")
     # The windows the session exports before the launch, with the palette
     # open: the app's window is the one that joins them.
     before_windows = session_windows(shell)
@@ -514,7 +505,7 @@ def open_in_session(address: str, app_name: str) -> tuple[str, int]:
         return opened_window(
             address, shell, before_buses, before_pids, before_windows, app_name
         )
-    raise CheckError(f"no {row_name!r} row accepted its activation; session log: {app_log(app_name)}")
+    raise CheckError(f"no {app_name!r} row accepted its activation; session log: {app_log(app_name)}")
 
 
 def all_pids() -> list[int]:
@@ -1496,16 +1487,8 @@ def open_search_field(shell: AtspiClient) -> str:
     result = shell.call(opener, "org.a11y.atspi.Action.DoAction", "0")
     if "true" not in result:
         raise CheckError(f"AT-SPI {OPEN_APP_ACTION!r} was rejected: {result.strip()}")
-    deadline = time.monotonic() + START_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
-        tree = shell_tree(shell)
-        for path in tree:
-            if "Command palette" in tree[path]:
-                continue
-            if "org.a11y.atspi.EditableText" in shell.interfaces(path):
-                return path
-        time.sleep(POLL_SECONDS * 4)
-    raise CheckError("the app palette exposed no editable query over AT-SPI")
+    _, field = wait_for_shell_node(shell, APP_QUERY, editable=True)
+    return field
 
 
 def field_text(shell: AtspiClient, path: str) -> str:
