@@ -1782,6 +1782,18 @@ mod store {
         ends_agree(&store, "the root's removal");
     }
 
+    fn write_issue_body(store: &mut Store, id: &str, stamp: &Stamp) {
+        use automerge::transaction::Transactable as _;
+        let ((), written) = store
+            .edit_content(ISSUE, id, stamp, |tx, root| {
+                let text = tx.put_object(root, "body", automerge::ObjType::Text)?;
+                tx.splice_text(&text, 0, 0, "Hello")?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(written.is_some(), "the body is written");
+    }
+
     /// The newest version of each resource under a document, most recent first, a page of
     /// them: what changed last stands first, a removed one too, and a resource elsewhere is not
     /// among them.
@@ -1822,19 +1834,8 @@ mod store {
         store.remove(ISSUE, "board/c", &at("remove", 6)).unwrap();
         // What is written in a resource's content is a version of it too, in a document of its
         // own: the second's body is written after all that, and a body elsewhere after that.
-        let body = |store: &mut Store, id: &str, stamp: &Stamp| {
-            use automerge::transaction::Transactable as _;
-            let ((), written) = store
-                .edit_content(ISSUE, id, stamp, |tx, root| {
-                    let text = tx.put_object(root, "body", automerge::ObjType::Text)?;
-                    tx.splice_text(&text, 0, 0, "Hello")?;
-                    Ok(())
-                })
-                .unwrap();
-            assert!(written.is_some(), "the body is written");
-        };
-        body(&mut store, "board/b", &at("b's body", 7));
-        body(&mut store, "elsewhere/d", &at("d's body", 8));
+        write_issue_body(&mut store, "board/b", &at("b's body", 7));
+        write_issue_body(&mut store, "elsewhere/d", &at("d's body", 8));
         let newest = |store: &Store, limit| match read(
             store,
             &Command::Newest {
@@ -1886,8 +1887,20 @@ mod store {
             "a page, saying there are more"
         );
         // A body written after the page was read stands first in the next.
-        body(&mut store, "board/a", &at("a's body", 9));
+        write_issue_body(&mut store, "board/a", &at("a's body", 9));
         assert_eq!(newest(&store, 1), (owned(&[("board/a", "a's body")]), true));
+        // The same version should mark a parent in the overview and in its
+        // own window, even when the change was the addition of a child.
+        store
+            .put(
+                ISSUE,
+                "board/reply",
+                resource("board/a", "reply", "Follow up", "open"),
+                &at("reply", 10),
+            )
+            .unwrap();
+        let (rows, _) = newest(&store, 10);
+        assert!(rows.contains(&("board/a".to_owned(), "reply".to_owned())));
     }
 
     /// A call that made many resources stamps each with its argument: the page of the newest

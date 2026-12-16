@@ -2441,7 +2441,7 @@ pub trait Store {
     ///
     /// As [`Store::versions`].
     fn newest(&self, at: &ResourceRef) -> Result<Option<Version>, StoreError> {
-        Ok(self.versions(at)?.pop())
+        self.version_end(at, true)
     }
 
     /// The newest version of each resource of the document `doc` (it and its items), of at most

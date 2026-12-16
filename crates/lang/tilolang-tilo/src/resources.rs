@@ -1939,8 +1939,6 @@ impl ResourceStore {
         doc: &DocId,
         page: usize,
     ) -> Result<(Vec<(String, Version)>, bool), StoreError> {
-        // The store reads which resources changed last from what each document holds; only the
-        // page of them is read whole, as their versions read here.
         let Reply::Newest { versions, more } = self.command(Command::Newest {
             within: doc.clone(),
             limit: page,
@@ -1953,21 +1951,30 @@ impl ResourceStore {
             let Some(entry) = self.entry_of_kind(&kind) else {
                 continue;
             };
-            let last = if id == *doc {
-                // The document's root holds a version for every item ever made in it, and
-                // each of those is a resource of the page itself: its own newest is the
-                // store's.
-                self.versions_of(&id, vec![version], Some(&entry)).pop()
-            } else {
-                // An item's history is short, and holds what was made from it, as a comment
-                // made from a task is a change of the task.
+            if id != *doc {
                 let Some(at) = ResourceRef::parse_id(&id, entry.id.clone()) else {
                     continue;
                 };
-                Store::versions(self, &at)?.pop()
-            };
-            if let Some(last) = last {
+                self.check_program_read(&at)?;
+            }
+            if let Some(last) = self.versions_of(&id, vec![version], Some(&entry)).pop() {
                 newest.push((id, last));
+            }
+        }
+        // A creation from an item (for example a comment on a task) counts as a
+        // change to it. Resolve those links for the whole page in one store read.
+        // Items created from the root already appear as rows in their own right.
+        let items: Vec<_> = newest.iter_mut().filter(|(id, _)| id != doc).collect();
+        if !items.is_empty() {
+            let ids = items.iter().map(|(id, _)| id.clone()).collect();
+            if let Reply::MadeFrom(links) = self.command(Command::MadeFrom { ids })? {
+                for ((_, last), made) in items.into_iter().zip(links) {
+                    if let Some(change) = self.latest_creation(made)?
+                        && change.at >= last.at
+                    {
+                        *last = change;
+                    }
+                }
             }
         }
         // Most recent first: versions of one second in the order their changes were made.
@@ -5194,26 +5201,33 @@ impl ResourceStore {
         if !last {
             return Ok(end);
         }
-        let made = self
-            .made_from(at)?
-            .into_iter()
-            .max_by(|a, b| a.at.cmp(&b.at));
+        let made = self.latest_creation(self.creations(at)?)?;
         Ok(match (end, made) {
             (Some(end), Some(made)) if made.at >= end.at => Some(made),
             (end, made) => end.or(made),
         })
     }
 
-    /// The versions that made what was made from `at`, as changes of `at` of none of its
-    /// fields, each the version of what it made.
-    fn made_from(&self, at: &ResourceRef) -> Result<Vec<Version>, StoreError> {
+    /// Items created from this resource, in creation order.
+    fn creations(&self, at: &ResourceRef) -> Result<Vec<(String, String)>, StoreError> {
         let Reply::MadeFrom(mut made) = self.command(Command::MadeFrom {
             ids: vec![id_of(at)],
         })?
         else {
             return Ok(Vec::new());
         };
-        let made = made.pop().unwrap_or_default();
+        Ok(made.pop().unwrap_or_default())
+    }
+
+    fn latest_creation(&self, made: Vec<(String, String)>) -> Result<Option<Version>, StoreError> {
+        Ok(self
+            .creation_versions(made)?
+            .into_iter()
+            .max_by(|a, b| a.at.cmp(&b.at)))
+    }
+
+    // A linked creation counts as a change of the source with no field edits.
+    fn creation_versions(&self, made: Vec<(String, String)>) -> Result<Vec<Version>, StoreError> {
         let mut out = Vec::with_capacity(made.len());
         for (kind, id) in made {
             let Some(entry) = self.entry_of_kind(&kind) else {
@@ -7974,7 +7988,7 @@ impl ResourceStore {
         // changed that task, for whoever made or read it, though none of its fields.
         // Each stands after the resource's own versions of its time or before it, which keep the
         // order the store reads them in.
-        for made in self.made_from(at)? {
+        for made in self.creation_versions(self.creations(at)?)? {
             let place = versions
                 .iter()
                 .rposition(|version| version.at <= made.at)

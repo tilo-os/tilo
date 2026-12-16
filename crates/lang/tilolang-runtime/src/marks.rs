@@ -513,9 +513,19 @@ impl Core {
         let Some(at) = ResourceRef::parse_id(window, String::new()) else {
             return Ok(());
         };
-        // The newest version of a page of the document's resources: a window of a workspace of
-        // any size reads no more of it than the page, and says when it holds more.
-        let (within, more) = match self.store.borrow().newest_page(&at.doc, WINDOW_PAGE) {
+        // A window on one item only counts changes to that item. It can be
+        // older than every entry on the first page of the document.
+        let store = self.store.borrow();
+        let activity = if at.item.is_some() {
+            store.newest(&at).map(|latest| {
+                let row = latest.map(|version| (window.to_owned(), version));
+                (row.into_iter().collect(), false)
+            })
+        } else {
+            store.newest_page(&at.doc, WINDOW_PAGE)
+        };
+        drop(store);
+        let (within, more) = match activity {
             Ok(page) => page,
             // A window named for no document (one a host opened by a name of its own) shows
             // no resource anyone changed.

@@ -2993,6 +2993,16 @@ impl Store {
             .touches
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.version_end_unlocked(&mut touches, kind, id, last)
+    }
+
+    fn version_end_unlocked(
+        &self,
+        touches: &mut HashMap<String, collab_types::history::Touches>,
+        kind: &str,
+        id: &str,
+        last: bool,
+    ) -> Option<collab_types::history::Version> {
         let (held, readers) = self.placed(kind, id)?;
         let mut ends: Vec<collab_types::history::Version> = Vec::new();
         let content = content_id(&readers, kind, id);
@@ -3026,7 +3036,6 @@ impl Store {
                 ));
             }
         }
-        drop(touches);
         // As [`Self::versions`] orders them: by when their writer wrote them, a document's own
         // in its order, so the same one ends it.
         // The first is its making, whatever its content's document numbers that change.
@@ -3247,7 +3256,7 @@ impl Store {
         };
         // The newest of each resource, most recent first, a page of them: the documents' orders
         // merged, each read only as far as the page goes.
-        let mut found: Vec<(String, String, String)> = Vec::new();
+        let mut found = Vec::new();
         {
             let mut walks: Vec<_> = docs
                 .iter()
@@ -3322,18 +3331,16 @@ impl Store {
                     }
                 };
                 if seen.insert(id.to_owned()) {
-                    found.push((kind, id.to_owned(), (*doc_id).to_owned()));
+                    found.push((kind, id.to_owned()));
                 }
             }
         }
         drop(contents);
         drop(recent);
-        for (kind, id, doc_id) in found {
-            let last = touches
-                .get(&doc_id)
-                .and_then(|held| held.versions_of(&id))
-                .and_then(|versions| versions.last().cloned());
-            if let Some(last) = last {
+        // A page and a single row must agree, including when a child was added or
+        // removed after the parent's last direct edit. Only resolve the selected rows.
+        for (kind, id) in found {
+            if let Some(last) = self.version_end_unlocked(&mut touches, &kind, &id, true) {
                 newest.push((kind, id, last));
             }
         }
