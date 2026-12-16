@@ -35,6 +35,8 @@ mod common;
 mod admission;
 #[path = "agent_control.rs"]
 mod agent_control;
+#[path = "agent_settings.rs"]
+mod agent_settings;
 #[path = "chat_2x2.rs"]
 mod chat_2x2;
 #[path = "closed_tasks.rs"]
