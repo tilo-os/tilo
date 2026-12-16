@@ -1284,6 +1284,10 @@ d-defhqkyd-filter-archived_by = Archiviert von
 
 d-56ckjfuj = Bücher archivieren
     .did = Archiv aktualisiert
+    .w-archived-books = { $count } Bücher archiviert
+    .w-restored-books = { $count } Bücher wiederhergestellt
+    .w-archived = „{ $title }“ archiviert
+    .w-restored = „{ $title }“ wiederhergestellt
 
 d-56ckjfuj-books = Bücher
 

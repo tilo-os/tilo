@@ -232,6 +232,8 @@ fn shelf_swipes_favorite_archive_and_restore_the_same_book() {
     session.settle();
     session.press_anywhere("Show list");
     session.settle();
+    session.window.harness().present_in_window_bar();
+    session.settle();
     let books = session.books();
     let Value::Ref(book) = &books[0] else {
         panic!("expected a book")
@@ -247,15 +249,18 @@ fn shelf_swipes_favorite_archive_and_restore_the_same_book() {
         };
         actors.len()
     };
-    let swipe = |session: &mut Session, direction: f64| {
+    let row = |session: &mut Session| {
         let inspection = session.window.harness().inspection();
-        let [x, y, w, h] = inspection
+        inspection
             .root
             .nodes()
             .into_iter()
             .find(|node| node.widget == "SwipeRow")
             .expect("swipeable book")
-            .rect;
+            .rect
+    };
+    let swipe = |session: &mut Session, direction: f64| {
+        let [x, y, w, h] = row(session);
         let y = y + h / 2.0;
         session.window.harness().swipe_at(
             (x + w * (0.5 - direction * 0.35), y),
@@ -267,11 +272,46 @@ fn shelf_swipes_favorite_archive_and_restore_the_same_book() {
     assert_eq!(count(&session, "favorites"), 1);
     swipe(&mut session, -1.);
     assert_eq!(count(&session, "archived_by"), 1);
+    let bar = session.window.harness();
+    let notice = bar
+        .window_bar_notice(320.)
+        .expect("archive feedback at phone width");
+    assert!(notice.text.contains("The Tide Glass"), "{notice:?}");
+    assert_eq!(notice.buttons[0].name, "Undo");
+    bar.click_window_notice_action(320., 0)
+        .expect("undo archive");
+    session.settle();
+    assert_eq!(count(&session, "archived_by"), 0);
+    assert_eq!(count(&session, "favorites"), 1);
+    assert!(session.window.harness().window_bar_notice(320.).is_none());
+    swipe(&mut session, -1.);
     session.press_anywhere("Open my archive");
     session.settle();
     swipe(&mut session, -1.);
     assert_eq!(count(&session, "archived_by"), 0);
     assert_eq!(count(&session, "favorites"), 1);
+    let restored = session
+        .window
+        .harness()
+        .window_bar_notice(320.)
+        .expect("restored feedback");
+    assert!(restored.text.contains("Restored"));
+    session.window.chord(&["ctrl"], "z");
+    session.settle();
+    assert_eq!(count(&session, "archived_by"), 1);
+    // A normal tap after the undo must still open the book.
+    let [x, y, w, h] = row(&mut session);
+    session.window.harness().tap_at(x + w / 2., y + h / 2.);
+    session.settle();
+    let opened = session.window.harness().inspection();
+    assert!(
+        opened
+            .root
+            .nodes()
+            .into_iter()
+            .any(|node| node.widget == "Reading"),
+        "tapping the row opens the reader"
+    );
 }
 
 // The library's scenario is the shelf the shots open on: the book is the one the app's walk

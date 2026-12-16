@@ -246,9 +246,22 @@ action archive_books(books: List<Book>, archive: Bool) (
     icon: .archive,
     did: "updated the archive",
 ) {
-    for b in books {
-        if archive != archived(b, invoker) {
-            if archive { b.archived_by.add(invoker) } else { b.archived_by.remove(invoker) }
+    let changed = books.filter(b -> archive != archived(b, invoker))
+    for b in changed {
+        if archive { b.archived_by.add(invoker) } else { b.archived_by.remove(invoker) }
+    }
+    let count = changed.len()
+    if count > 1 {
+        if archive {
+            notice("Archived {count} books", undo: true)
+        } else {
+            notice("Restored {count} books", undo: true)
+        }
+    } else if let b = changed.first() {
+        if archive {
+            notice("Archived “{b.title}”", undo: true)
+        } else {
+            notice("Restored “{b.title}”", undo: true)
         }
     }
 }
@@ -482,7 +495,7 @@ action import_books(
         let b = open_book(lib, file)
         // Explicitly adding an archived EPUB returns the same copy to this
         // reader's shelf. A folder scan leaves each reader's archive alone.
-        if archived(b, invoker) { archive_books([b], false) }
+        if archived(b, invoker) { b.archived_by.remove(invoker) }
         if let g = group { set_membership(b, g, true) }
         if open_single and files.len() == 1 {
             return .some(b)
@@ -2475,7 +2488,8 @@ view library(lib: Library) {
                             }
                         }
                     } else if listed {
-                        ui.VirtualList(name: "Books", fill) {
+                        ui.VirtualList(name: "Books", open_on_press: true, fill) {
+                            on activate(b: Book): open(b)
                             for b in books {
                                 ui.ListItem(item: b, actions: []) {
                                     shelf_row(b)
@@ -3049,6 +3063,19 @@ fn reading_excerpt(b: Book, chapter: Int, block: Int, character: Int) -> Text {
     let next = (lines.at(block + 1) ?? "").trim()
     let heading = b.chapters.at(chapter)?.title ?? ""
     passage_preview(if (here == "" or line.trim() == heading) and next != "" { next } else { here })
+}
+
+// Measurements can arrive after a second scrub or swipe. Keep the last
+// confirmed excerpt until the reader answers the exact request on screen.
+fn location_result(
+    previous: List<Int>,
+    position: List<Int>,
+    target: Int,
+    requested: Int,
+) -> List<Int> {
+    if position.at(4) == .some(requested) and position.at(5) == .some(target) {
+        position
+    } else { previous }
 }
 
 // Keep both sides of a swipe at their last inspected passage.
@@ -3792,13 +3819,15 @@ view book_page(b: Book) {
                             .then(set(reveal, []))
                         on previewed(position: List<Int>): set(
                                 inspected,
-                                if position.at(5) == .some(chapter) { position } else { inspected },
+                                if seeking and same and not current {
+                                    location_result(inspected, position, target, requested)
+                                } else { inspected },
                             )
                             .then(
                                 set(
                                     other,
-                                    if position.at(5) == .some(target) and not same {
-                                        position
+                                    if seeking and not same {
+                                        location_result(other, position, target, requested)
                                     } else { other },
                                 ),
                             )
@@ -4702,7 +4731,7 @@ view bookshelf(lib: Library) {
         if books.is_empty() {
             ui.EmptyState("No books here", icon: .book_open)
         } else {
-            ui.VirtualList(in_column: true) {
+            ui.VirtualList(in_column: true, open_on_press: true) {
                 on activate(b: Book): open(b)
                 for b in books {
                     ui.ListItem(item: b) {

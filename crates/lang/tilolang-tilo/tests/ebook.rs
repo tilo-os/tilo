@@ -1122,6 +1122,14 @@ action open_window(resource: host.Resource) {
                 window.poll_patches().unwrap();
                 assert_eq!(shows_destination(&window), visible);
             }
+            // Once the right excerpt is showing, neither an earlier page nor
+            // another chapter arriving out of order can displace it.
+            for (page, chapter) in [(7, 0), (8, 1)] {
+                let late = Value::List([0, 0, 0, 600, page, chapter].map(Value::Int).into());
+                window.fire_with(&reading, "previewed", Some(&late)).unwrap();
+                window.poll_patches().unwrap();
+                assert!(shows_destination(&window));
+            }
             assert_eq!(books.progress(&book, "page"), serde_json::json!(0));
             window.fire(&dialog, "act_secondary").unwrap();
             window.poll_patches().unwrap();
