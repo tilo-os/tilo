@@ -132,9 +132,7 @@ impl HoverToolbar {
         };
         let layers = match stands {
             // Over the row's top edge, half above it: a one-line message keeps its text clear.
-            Stands::Straddling => Layers::layers()
-                .push_part(row)
-                .push_straddling(Box::new(face), At::TopTrailing),
+            Stands::Straddling => Layers::layers().push_part(row).with_toolbar(Box::new(face)),
             // Inside the row's trailing edge, vertically centred, never overflowing neighbours.
             Stands::Trailing => Layers::layers()
                 .push_part(row)

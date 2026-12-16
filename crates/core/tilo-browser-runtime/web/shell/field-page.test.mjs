@@ -960,3 +960,33 @@ test('a phone gives each workspace view the full width and preserves the other d
   })()`);
   assert.deepEqual(result, {opened:true, switched:true, kept:true});
 });
+
+test('a formatting request acts once on the selected draft text', async t => {
+  const tab = await fixture(t);
+  const result = await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const surface = document.createElement('div');
+    document.body.append(surface);
+    const render = command => {
+      const next = document.createElement('div');
+      const input = document.createElement('textarea');
+      input.dataset.k = 'draft';
+      input.dataset.richFormat = command;
+      input.defaultValue = 'Café noir';
+      next.append(input);
+      morphChildren(surface, next, document.activeElement, true);
+      return surface.firstChild;
+    };
+    const field = render('');
+    const edits = [];
+    field.oninput = () => edits.push(field.value);
+    field.setSelectionRange(0, 4);
+    render('bold:1');
+    render('bold:1');
+    await Promise.resolve();
+    render('bold:2');
+    await Promise.resolve();
+    return edits;
+  })()`);
+  assert.deepEqual(result, ['**Café** noir', 'Café noir']);
+});

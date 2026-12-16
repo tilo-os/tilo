@@ -196,7 +196,7 @@ html, body {
   background: var(--tilo-ground);
 }
 
-/* ── Composer (16px radius, quiet focus ring, 32px circular inverted Send/Stop button) ── */
+/* ── Composer (16px radius, quiet focus ring, 32px circular primary Send button) ── */
 .w-docked-foot .w-row:has(> textarea.w-input),
 .w-docked-foot .w-col:has(> textarea.w-input) {
   background: var(--tilo-field-bg, var(--tilo-raised));
@@ -229,7 +229,6 @@ html, body {
   border-color: transparent;
   box-shadow: none;
 }
-.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only,
 .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.primary {
   width: 32px;
   height: 32px;
@@ -240,7 +239,6 @@ html, body {
   color: var(--tilo-ground);
   border-color: transparent;
 }
-.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only:hover:not(:disabled),
 .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.primary:hover:not(:disabled) {
   opacity: 0.88;
 }
@@ -614,6 +612,18 @@ html, body {
 .w-btn.large { height: 38px; padding: 0 16px; font-size: 14px; }
 .w-btn.icon-only { width: 32px; padding: 0; }
 .w-btn.icon-only.small { width: 26px; }
+.w-btn.icon-only.large { width: 38px; }
+.w-btn.tile { position: relative; border-radius: 25%; }
+.w-btn.tile :is(.w-badge, .w-dot) { position: absolute; inset-inline-end: -3px; top: -3px; }
+.w-btn.tile .w-badge { min-width: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; }
+.w-btn.tile:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
+.w-btn.tile:active:not(:disabled) { background: rgb(0 0 0 / 14%); }
+.w-btn.tile .tile-mark { width: 75%; height: 75%; flex: none; }
+.w-btn.tile .tile-mark + .tilo-glyph { display: none; }
+@media (forced-colors: active), (prefers-contrast: more) {
+  .w-btn.tile .tile-mark { display: none; }
+  .w-btn.tile .tile-mark + .tilo-glyph { display: block; }
+}
 .w-btn:disabled { opacity: 0.45; cursor: default; }
 
 .w-kbd {
@@ -1917,7 +1927,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   .w-layer:has(+ .w-layer > .w-magnify:hover) > .w-magnify,
   .w-layer:has(> .w-magnify:hover) + .w-layer > .w-magnify { --lift: calc(var(--grow) * .35); }
 }
-@media (forced-colors: active) {
+@media (forced-colors: active), (prefers-contrast: more) {
   .w-magnify.tiled::before { background: Canvas; border: 1px solid ButtonText; }
 }
 

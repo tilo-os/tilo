@@ -10,6 +10,7 @@ use super::units::{Axis, Direction};
 pub struct LayersLayout {
     direction: Direction,
     straddling: Vec<usize>,
+    toolbar: bool,
 }
 
 impl Layout for LayersLayout {
@@ -18,6 +19,12 @@ impl Layout for LayersLayout {
     }
 
     fn container(&self, _resolved: &Resolved, lead: f32) -> Style {
+        // A floating toolbar has one in-flow child. Measure it at the actual
+        // column width, so wrapping contributes to the row's natural height.
+        // An intrinsic grid pass can instead return the unwrapped height.
+        if self.toolbar {
+            return lead_container(wrapper_style(), lead, self.leading());
+        }
         lead_container(
             Style {
                 display: taffy::Display::Grid,
@@ -61,6 +68,22 @@ impl Layout for LayersLayout {
         if part.at.is_none() && part.fit.height.fill.is_some() {
             style.size.height = percent(1.0_f32);
         }
+        if self.straddling.contains(&_index) {
+            style.size.height = length(0.0_f32);
+            style.min_size.height = length(0.0_f32);
+            style.justify_content = Some(taffy::JustifyContent::Center);
+            if self.toolbar {
+                style.position = taffy::Position::Absolute;
+                style.inset.top = length(0.0_f32);
+                match self.direction {
+                    Direction::Ltr => style.inset.right = length(0.0_f32),
+                    Direction::Rtl => style.inset.left = length(0.0_f32),
+                }
+            }
+        }
+        if self.toolbar {
+            return style;
+        }
         let cell = taffy::Line {
             start: line(1),
             end: taffy::GridPlacement::Auto,
@@ -81,11 +104,6 @@ impl Layout for LayersLayout {
             style.margin.left = taffy::LengthPercentageAuto::length(x);
             style.margin.top = taffy::LengthPercentageAuto::length(y);
         }
-        if self.straddling.contains(&_index) {
-            style.size.height = length(0.0_f32);
-            style.min_size.height = length(0.0_f32);
-            style.justify_content = Some(taffy::JustifyContent::Center);
-        }
         style
     }
 }
@@ -99,6 +117,7 @@ impl Arranged<LayersLayout> {
         Self::with_layout(LayersLayout {
             direction: Direction::Ltr,
             straddling: Vec::new(),
+            toolbar: false,
         })
     }
 
@@ -114,6 +133,13 @@ impl Arranged<LayersLayout> {
         part.at = Some(at);
         self.parts.push(part);
         self
+    }
+
+    /// A transcript row sets the height. The hover controls float over its top edge.
+    #[must_use]
+    pub(crate) fn with_toolbar(mut self, child: tilo_ui_base::widget::Element) -> Self {
+        self.layout.toolbar = true;
+        self.push_straddling(child, super::units::At::TopTrailing)
     }
 
     /// Add a child at `at`, centred on that edge of the cell rather than inside it: half over

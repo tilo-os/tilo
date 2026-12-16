@@ -266,15 +266,14 @@ d-5rkfnkg4 = Seitenleiste
     .w-show-this-reference = Diese Übersicht anzeigen
     .w-esc = Esc
     .w-close-this-list = Diese Liste schließen
-    .w-new = Neu
     .w-voice = Sprache
     .w-moderation = Moderation
 
 d-ymtess4x = Kanal
     .w-welcome-to = Willkommen in #{ $name }
     .w-this-is-the-start-of = Das ist der Anfang von #{ $name }.
-    .w-about = Über { $name }
-    .w-members = Mitglieder
+    .w-about = Über { $value }
+    .w-members = Mitglieder ({ $reader_count })
     .w-rename-channel = Kanal umbenennen
     .w-set-the-topic = Thema setzen
     .w-restore-channel = Kanal zurückholen
@@ -292,12 +291,13 @@ d-ymtess4x = Kanal
     .w-save = Speichern
     .w-reply = Antworten
     .w-edit = Bearbeiten
-    .w-threads = { $len } Threads
+    .w-threads = Threads
     .w-1-reply = 1 Antwort
     .w-replies = { $len } Antworten
     .w-threads-2 = Threads ({ $len })
     .w-pins = Angeheftet
     .w-pins-2 = Angeheftet ({ $pinned_count })
+    .w-format = Format
     .w-bold = Fett
     .w-italic = Kursiv
     .w-inline-code = Inline-Code
@@ -320,8 +320,8 @@ d-27cntb22 = Mitglieder des Kanals
     .w-add = Hinzufügen
 
 d-jbezqvlc = Direkt
-    .w-about = Über { $name }
-    .w-message = Nachricht an { $name }
+    .w-about = Über { $value }
+    .w-message = Nachricht an { $value }
     .w-message-2 = Nachricht an { $name }
     .w-attach = Anhängen
     .w-send = Senden
@@ -332,6 +332,7 @@ d-jbezqvlc = Direkt
     .w-save = Speichern
     .w-reply = Antworten
     .w-edit = Bearbeiten
+    .w-format = Format
     .w-bold = Fett
     .w-italic = Kursiv
     .w-inline-code = Inline-Code
@@ -347,7 +348,7 @@ d-oqg63mfd = Kategorieübersicht
 d-hrbsxhor = Fähigkeitszeile
 
 d-enkgjyn7 = Thread
-    .w-about = Über { $name }
+    .w-about = Über { $value }
     .w-message = Nachricht an { $name }
     .w-attach = Anhängen
     .w-send = Senden
@@ -361,6 +362,7 @@ d-enkgjyn7 = Thread
     .w-this-thread-is-archived-a-reply = Dieser Thread ist archiviert. Eine Antwort öffnet ihn wieder.
     .w-reopen-thread = Thread wieder öffnen
     .w-archive-thread = Thread archivieren
+    .w-format = Format
     .w-bold = Fett
     .w-italic = Kursiv
     .w-inline-code = Inline-Code
@@ -716,7 +718,7 @@ d-yqispavu-attachments = Anhänge
 
 d-4cfw6ty2 = Nachricht
     .doc = Eine Nachricht.
-    .w-is-not-in-this-workspace = { $name } ist nicht in diesem Arbeitsbereich
+    .w-is-not-in-this-workspace = { $value } ist nicht in diesem Arbeitsbereich
 
 d-4cfw6ty2-who = Wer
 
@@ -1118,7 +1120,7 @@ d-tvcqqdxd = Meldungen
 d-yg35odmx = Kanalmeldungen
 
 d-zmfzcl37 = Meldungszeile
-    .w-in = { $name } in { $place }
+    .w-in = { $value } in { $place }
     .w-reported = Gemeldet: { $reason }
     .w-overturned = Aufgehoben: { $overturned }
     .w-decided = Entschieden: { $decision }
@@ -1319,7 +1321,7 @@ d-z5deq3xd-who = Wer
 d-z5deq3xd-on = An
 
 d-v4cscgro = Über die Person
-    .w-about = Über { $name }
+    .w-about = Über { $value }
 
 d-c2oflalz = Karte der Person
     .w-message = Nachricht
@@ -1337,7 +1339,7 @@ d-pmvu5k6b = Beitrittswunsch
 d-hyqdp5sy = Dem Anruf beitreten
     .doc = Bittet ein Fenster von Chat, dem Anruf im Sprachkanal `channel` beizutreten, nach der Kennung, die die Präsenz nennt: was die Liste der Shell, ein Skript oder die Befehlspalette ausführt, um dieses Gerät in den Anruf einer Person zu bringen. Die Antwort ist der Kanal, sodass das Fenster, das für den Wunsch aufgeht, ihn zeigt, und das Zeigen den Anruf übernimmt. Der Wunsch wartet auf den Unterhaltungen (`Conversations.join_ask`), weil nur ein Fenster einen Anrufschritt geht.
     .w-say-which-call-to-join = Sag, welchem Anruf du beitreten willst
-    .w-the-workspace-has-no-voice-channel = Der Arbeitsbereich hat keinen Sprachkanal { $channel }
+    .w-the-workspace-has-no-voice-channel = Der Arbeitsbereich hat keinen Sprachkanal { $trim }
 
 d-hyqdp5sy-channel = Kanal
 
@@ -1617,3 +1619,6 @@ d-al76i7if = Anhänge
     .w-the-host-didn-t-keep-it-2 = Der Host behält { $name } nicht: Sie ist mehr, als dieser Host behält ({ $mib }).
     .w-the-host-s-person-can-raise = Die Person des Hosts kann sie in den Einstellungen des Servers erhöhen.
     .w-the-workspace-s-owners-can-raise = Die Eigentümer des Arbeitsbereichs können sie in den Einstellungen unter Inhaltsgrenzen erhöhen.
+
+d-335opgad = Befehl löschen
+    .doc = Der Befehl wurde im Gespräch ausgeführt. Der Entwurf ist wieder leer.

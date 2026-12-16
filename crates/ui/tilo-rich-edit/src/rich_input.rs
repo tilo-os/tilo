@@ -32,6 +32,8 @@ pub struct RichInputProps {
     pub value: Bound<RichText>,
     /// What to type, shown while it is empty.
     pub placeholder: Option<String>,
+    /// Inline formatting command and sequence, e.g. "bold:3".
+    pub format: Option<String>,
     /// Whether it can be typed into now.
     pub enabled: bool,
     /// The people of the conversation it writes into, newest first, offered first in its `@`
@@ -52,6 +54,7 @@ impl Default for RichInputProps {
         Self {
             value: Bound::default(),
             placeholder: None,
+            format: None,
             enabled: true,
             speakers: Vec::new(),
             people: Vec::new(),
@@ -67,6 +70,7 @@ pub struct RichInput {
     line: RichTextLine,
     value: Bound<RichText>,
     shown: RichText,
+    asked_format: Option<String>,
     /// How each reference written here reads, by the `mention` mark's value.
     views: Rc<RefCell<HashMap<String, InlineView>>>,
     picked: Picked,
@@ -179,6 +183,7 @@ impl RichInput {
             line,
             value,
             shown: RichText::default(),
+            asked_format: None,
             views: Rc::new(RefCell::new(HashMap::new())),
             picked: Rc::new(RefCell::new(Vec::new())),
             key: key.to_owned(),
@@ -338,13 +343,13 @@ fn line_of(rich: &RichText) -> (String, Vec<MarkSpan>) {
         }
         let base = text.len();
         for mark in &block.marks {
-            let (Attr::Text(reference), "mention") = (&mark.value, mark.name.as_str()) else {
-                continue;
-            };
             let start = base + crate::rich_doc::byte_of_char(&block.text, mark.start);
             let end = base + crate::rich_doc::byte_of_char(&block.text, mark.end);
             if start < end
-                && let Some(mark) = Mark::of_reference(reference)
+                && let Some(mark) = crate::rich_doc::editor_mark(
+                    &mark.name,
+                    &crate::rich_doc::mark_value(&mark.value),
+                )
             {
                 marks.push(MarkSpan::new(start..end, mark));
             }
@@ -375,7 +380,19 @@ fn rich_of(text: &str, marks: &[MarkSpan], views: &HashMap<String, InlineView>) 
             ..Block::default()
         };
         for span in marks {
+            if span.range.start >= end || span.range.end <= at || at == end || span.range.is_empty()
+            {
+                continue;
+            }
             let Some(reference) = span.mark.reference() else {
+                if let Some((name, value)) = crate::rich_doc::stored_mark(&span.mark) {
+                    block.marks.push(tilo_ui_graph::rich::Mark {
+                        start: chars(span.range.start),
+                        end: chars(span.range.end),
+                        name: name.to_owned(),
+                        value: crate::rich_doc::mark_attr(&value),
+                    });
+                }
                 continue;
             };
             if span.range.start < at || span.range.end > end || span.range.is_empty() {
@@ -426,6 +443,7 @@ impl Described for RichInput {
         let RichInputProps {
             value,
             placeholder,
+            format,
             enabled,
             speakers,
             people,
@@ -438,6 +456,7 @@ impl Described for RichInput {
             value.name.clone()
         };
         let mut input = Self::new(key, value, &placeholder, &name);
+        input.asked_format = format;
         input.people.given(speakers, people);
         input.seen = input.value.state.revision();
         input.line.inner_mut().set_disabled(!enabled);
@@ -452,6 +471,7 @@ impl Described for RichInput {
         let RichInputProps {
             value,
             placeholder,
+            format,
             enabled,
             speakers,
             people,
@@ -473,6 +493,20 @@ impl Described for RichInput {
         self.line.inner_mut().set_placeholder(&placeholder);
         self.line.inner_mut().set_disabled(!enabled);
         self.submit_with(submit);
+        if self.asked_format != format {
+            self.asked_format = format;
+            if enabled && let Some(command) = self.asked_format.as_deref() {
+                match command.split(':').next() {
+                    Some("bold") => self.line.toggle_mark(Mark::Bold),
+                    Some("italic") => self.line.toggle_mark(Mark::Italic),
+                    Some("code") => self.line.toggle_mark(Mark::Code),
+                    Some("fence") => self.line.surround("```\n", "\n```"),
+                    Some("quote") => self.line.surround("> ", ""),
+                    _ => return true,
+                }
+                self.settle();
+            }
+        }
         true
     }
 }

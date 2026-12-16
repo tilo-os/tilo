@@ -140,6 +140,30 @@ export function formatFriendlyError(action, raw) {
   return text.length > 180 ? `${text.slice(0, 177)}…` : text;
 }
 
+// The browser's plain textarea accepts Markdown. Apply a toolbar request once
+// to the live selection, then use the same input path as a keyboard edit.
+function formatDraft(field, command) {
+  if (!command || field.disabled || field.readOnly) return;
+  const delimiters = new Map([
+    ['bold', ['**', '**']], ['italic', ['*', '*']], ['code', ['`', '`']],
+    ['fence', ['```\n', '\n```']], ['quote', ['> ', '']],
+  ]).get(command.split(':')[0]);
+  if (!delimiters) return;
+  const [left, right] = delimiters;
+  const {selectionStart: start, selectionEnd: end, value} = field;
+  const selected = value.slice(start, end);
+  const remove = start >= left.length && value.startsWith(left, start - left.length)
+      && value.startsWith(right, end);
+  if (remove) field.setRangeText(selected, start - left.length, end + right.length);
+  else field.setRangeText(left + selected + right, start, end);
+  const shift = remove ? -left.length : left.length;
+  field.focus({preventScroll: true});
+  field.setSelectionRange(start + shift, end + shift);
+  queueMicrotask(() => {
+    if (field.isConnected) field.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+}
+
 /**
  * Lightweight, zero-dependency DOM morpher for `applyWebBody`.
  * Reuses live DOM nodes (preserving focus, caret, `<select>` popups, scroll, and CSS transitions)
@@ -212,6 +236,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const isFocusedInput = activeEl === existing && (
     existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA' || existing.tagName === 'SELECT'
   );
+  const previousFormat = existing.dataset?.richFormat;
   const nextNames = new Set(next.getAttributeNames());
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open') continue;
@@ -243,6 +268,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
       if (existing.value !== nextVal) existing.value = nextVal;
     }
+    if (previousFormat !== existing.dataset?.richFormat) formatDraft(existing, existing.dataset?.richFormat);
     return;
   }
   if (existing.tagName === 'SELECT') {

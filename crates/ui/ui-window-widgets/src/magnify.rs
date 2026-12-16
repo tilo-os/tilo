@@ -82,13 +82,17 @@ pub(crate) fn tile_hue(identity: &str) -> tilo_ui_base::tokens::colors::Presence
 pub(crate) fn tile_stops(
     hue: tilo_ui_base::tokens::colors::PresenceHue,
     dark: bool,
+    identity: &str,
 ) -> [vello::peniko::Color; 3] {
     use std::sync::OnceLock;
     use tilo_ui_base::tokens::colors::PresencePalette;
+    static VIVID: OnceLock<[PresencePalette; 3]> = OnceLock::new();
     static LIGHT: OnceLock<[PresencePalette; 3]> = OnceLock::new();
     static DARK: OnceLock<[PresencePalette; 3]> = OnceLock::new();
     let ramps = if dark {
         DARK.get_or_init(|| [0.56, 0.46, 0.36].map(|l| PresencePalette::new(l, 0.16)))
+    } else if tilo_ui_base::icons::tile::illustrated(identity) {
+        VIVID.get_or_init(|| [0.77, 0.61, 0.49].map(|l| PresencePalette::new(l, 0.17)))
     } else {
         LIGHT.get_or_init(|| [0.92, 0.82, 0.72].map(|l| PresencePalette::new(l, 0.16)))
     };
@@ -370,20 +374,14 @@ impl Widget for Magnify {
             // Leave the full hit box in place. The optical inset separates
             // the app surface from its badge, and leaves room for contact light.
             let side = self.rect.width().min(self.rect.height());
-            let inset = (side * 0.055).min(3.0);
-            let mut face = self.rect.inset(-inset);
-            // Reserve the baseline for the running mark, even when inactive.
-            let clearance = (side * 0.10).min(6.0);
-            face.y1 -= clearance;
-            // Centre the glyph on the optical face. The running mark lives outside
-            // this transform, on the dock floor, and the full tile remains a target.
-            ink *= vello::kurbo::Affine::translate((0.0, -clearance * 0.5));
-            face.x0 += clearance * 0.5;
-            face.x1 -= clearance * 0.5;
-            let radius = face.width().min(face.height()) * 0.255;
-            let body = face.to_rounded_rect(radius);
+            let offset = (side * 0.05).min(3.0);
+            let lift = vello::kurbo::Vec2::new(0., -offset);
+            ink *= vello::kurbo::Affine::translate(lift);
+            let body = tilo_ui_base::icons::tile::surface(self.rect + lift);
+            let face = body.rect();
+            let radius = body.radii().top_left;
             let elevation = &theme.tokens.elevation;
-            if theme.colors_are_forced() {
+            if theme.colors_are_forced() || colors.palette.high_contrast {
                 scene.fill(vello::peniko::Fill::NonZero, transform, ground, None, &body);
                 scene.stroke(
                     &vello::kurbo::Stroke::new(1.0),
@@ -400,7 +398,7 @@ impl Widget for Magnify {
                 tilo_ui_base::surface::shadow(scene, transform, face, radius, &shade);
                 // A continuous highlight across the upper shoulder, with
                 // deeper colour at the foot. Preserve the theme's ink contrast.
-                let [top, middle, bottom] = tile_stops(hue, colors.palette.dark);
+                let [top, middle, bottom] = tile_stops(hue, colors.palette.dark, identity);
                 let gradient = vello::peniko::Gradient::new_linear(
                     (face.x0, face.y0),
                     (face.x0 + face.width() * 0.28, face.y1),

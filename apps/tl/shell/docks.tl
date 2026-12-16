@@ -63,16 +63,18 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
     let side = edge == .left or edge == .right
     let scale = extra?.scale ?? s.dock_scale
     ui.Drawing(
-        [
-            ui.Shape.line(
-                x1: if side { 0.22 } else { 0.5 },
-                y1: if side { 0.5 } else { 0.0 },
-                x2: if side { 0.78 } else { 0.5 },
-                y2: if side { 0.5 } else { 0.55 },
-                stroke: .track,
-                weight: .regular,
+        [0.14, 0.3, 0.46]
+            .map(
+                position -> ui.Shape.ellipse(
+                    cx: if side { position + 0.2 } else { 0.5 },
+                    cy: if side {
+                        0.5
+                    } else if edge == .top { 1.0 - position } else { position },
+                    rx: if side { 0.036 } else { 0.09 },
+                    ry: if side { 0.09 } else { 0.036 },
+                    fill: .some(.muted),
+                ),
             ),
-        ],
         meaning: .picture,
         label: .some("Resize dock"),
         width: .some(if side { 40.0 } else { 16.0 }),
@@ -415,7 +417,7 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
                 name,
                 icon: item.icon,
                 icon_only: true,
-                role: if focused and look != .tiles { .primary } else { .plain },
+                role: if look == .tiles { .tile } else if focused { .primary } else { .plain },
                 toggled: focused and look != .tiles,
                 description: title,
                 size: if look == .compact or s.dock_size == .small {
@@ -434,7 +436,22 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
         }
         if is_running {
             row(at: .bottom, distribute: .center) {
-                ui.Badge(dot: true, tone: if focused { .info } else { .neutral })
+                // Keep the running mark below the artwork even at the smallest dock size.
+                let taskbar = s.preset == .windows and look == .tiles
+                ui.Drawing(
+                    [
+                        ui.Shape.ellipse(
+                            cx: 0.5,
+                            cy: 0.58,
+                            rx: 0.5,
+                            ry: if taskbar { 0.23 } else { 0.35 },
+                            fill: .some(if focused { .accent } else { .muted }),
+                        ),
+                    ],
+                    meaning: .decoration,
+                    width: .some(if taskbar { if focused { 16.0 } else { 9.0 } } else { 4.2 }),
+                    height: .some(6.0),
+                )
             }
         }
     }

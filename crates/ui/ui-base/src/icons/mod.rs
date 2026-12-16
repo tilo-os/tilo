@@ -5,6 +5,7 @@
 mod app_glyph;
 mod app_image;
 mod service_mark;
+pub mod tile;
 mod tilo_mark;
 
 pub use tilo_mark::paint_tilo_mark;

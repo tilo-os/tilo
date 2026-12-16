@@ -48,7 +48,10 @@ impl Jump {
 
     #[must_use]
     pub const fn icon(self) -> Icon {
-        Icon::ArrowDown
+        match self {
+            Self::Unread => Icon::ArrowUp,
+            Self::Present => Icon::ArrowDown,
+        }
     }
 
     /// The width the pill needs to show this way back whole: the face's padding, its icon and the

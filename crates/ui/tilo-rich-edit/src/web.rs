@@ -476,6 +476,9 @@ impl WebRender for RichInput {
             "<textarea class=\"w-input w-rich-input\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\" data-submit=\"1\"",
         );
         ctx.write_key_attr(out);
+        if let Some(command) = props.format {
+            let _ = write!(out, " data-rich-format=\"{}\"", escape(&command));
+        }
         let _ = write!(
             out,
             " placeholder=\"{}\"{dis}>{}</textarea>",

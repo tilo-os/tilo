@@ -629,7 +629,8 @@ impl<'a> Walk<'a> {
         let button_role_str = |role: tilo_ui_controls::widget::ButtonRole| match role {
             tilo_ui_controls::widget::ButtonRole::Primary => Some("primary"),
             tilo_ui_controls::widget::ButtonRole::Secondary => Some("secondary"),
-            tilo_ui_controls::widget::ButtonRole::Plain => Some("plain"),
+            tilo_ui_controls::widget::ButtonRole::Plain
+            | tilo_ui_controls::widget::ButtonRole::Tile => Some("plain"),
             tilo_ui_controls::widget::ButtonRole::Destructive => Some("destructive"),
             tilo_ui_controls::widget::ButtonRole::Bar => Some("bar"),
             tilo_ui_controls::widget::ButtonRole::Key => None,

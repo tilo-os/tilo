@@ -5221,6 +5221,7 @@
                   "secondary",
                   "destructive",
                   "plain",
+                  "tile",
                   "key",
                   "bar"
                 ]
@@ -5637,6 +5638,7 @@
                   "secondary",
                   "destructive",
                   "plain",
+                  "tile",
                   "key",
                   "bar"
                 ]
@@ -7535,6 +7537,13 @@
         {
           "name": "placeholder",
           "doc": "What to type, shown while it is empty.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
+          "name": "format",
+          "doc": "Inline formatting command and sequence, e.g. \"bold:3\".",
           "type": {
             "option": "text"
           }

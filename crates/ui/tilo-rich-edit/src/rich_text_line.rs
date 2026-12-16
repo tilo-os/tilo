@@ -832,6 +832,28 @@ impl RichTextLine {
         if !self.inner.apply_pending_autocorrection() {
             return false;
         }
+        self.update_after_edit();
+        true
+    }
+
+    /// Surround the selection without replacing the rich text inside it.
+    pub(crate) fn surround(&mut self, before: &str, after: &str) {
+        let at = self.cursor_pos();
+        let (start, end) = self.selection_range().unwrap_or((at, at));
+        for (pos, text) in [(end, after), (start, before)] {
+            if !text.is_empty() {
+                self.set_cursor_pos(pos);
+                self.inner.insert_at_cursor(text);
+                self.update_after_edit();
+            }
+        }
+        self.inner
+            .set_selection(start + before.len(), end + before.len());
+        self.prev_cursor = self.inner.cursor_pos();
+    }
+
+    fn update_after_edit(&mut self) {
+        self.paint_dirty = true;
         let new_text = self.inner.value().to_string();
         if new_text != self.prev_text {
             self.reconcile_marks_after_edit(&new_text);
@@ -839,7 +861,6 @@ impl RichTextLine {
             self.refresh_attributes();
         }
         self.prev_cursor = self.inner.cursor_pos();
-        true
     }
 
     /// Text typed next at byte `at` does not continue `marks`, though a

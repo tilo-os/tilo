@@ -39,6 +39,7 @@ fn button_role_class(role: Option<ButtonRole>, icon_only: bool) -> &'static str 
         Some(ButtonRole::Primary) => "primary",
         Some(ButtonRole::Destructive) => "destructive",
         Some(ButtonRole::Plain | ButtonRole::Bar) => "plain",
+        Some(ButtonRole::Tile) => "plain tile",
         None if icon_only => "plain",
         Some(ButtonRole::Secondary | ButtonRole::Key) | None => "secondary",
     }
@@ -140,6 +141,9 @@ impl WebRender for Button {
         if !props.faces.is_empty() {
             render_faces(&props.faces, out);
         } else if let Some(icon) = props.icon {
+            if props.role == Some(ButtonRole::Tile) && props.icon_only {
+                tilo_ui_base::icons::tile::write_svg(out, icon);
+            }
             out.push_str(&ctx.icon_svg(icon));
         }
         if !props.icon_only && props.faces.is_empty() && !props.label.is_empty() {

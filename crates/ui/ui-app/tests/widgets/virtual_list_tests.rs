@@ -71,6 +71,12 @@ fn the_way_back_is_a_control_a_reader_or_an_agent_can_find_and_take() {
         bounds.x1 - bounds.x0 > 80.0,
         "its words are whole at 320 px: {bounds:?}"
     );
+    let (_, last) = named(&reading.a11y_nodes(), AkRole::ListItem, "Item 299");
+    let last = last.bounds().expect("the latest message is visible");
+    assert!(
+        last.y1 <= bounds.y0,
+        "the unread control {bounds:?} covers the last message {last:?}"
+    );
     reading.relayout();
     assert_eq!(
         reading.a11y_node_named(&words),

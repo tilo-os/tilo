@@ -1260,7 +1260,9 @@ action prepare_thread_draft(all: Conversations, t: Thread) {
 
 /// Whether a send names nothing to say: the draft's words when it sends one, else the body given.
 fn empty_writing(draft: Option<Draft>, body: RichText) -> Bool {
-    if let writing = draft { writing.body.is_empty() } else { body.is_empty() }
+    if let writing = draft {
+        writing.body.is_empty() and writing.files.is_empty()
+    } else { body.is_empty() }
 }
 
 /// Posts a message in a channel, a thread or a direct conversation as the invoker, answering
@@ -2714,18 +2716,10 @@ view sidebar(all: Conversations) {
         .then(open(all, view: supervision))
     ui.NavShell(content_kind: .page, sidebar_title: "Channels") {
         sidebar_actions: {
-            ui.MenuButton("New", icon: .plus, icon_only: true) {
-                ui.MenuItem("New text channel", icon: .hash) {
-                    on choose: new_channel(all)
-                }
-                ui.MenuItem("New voice channel", icon: .volume_2) {
-                    on choose: new_voice_channel(all)
-                }
-                ui.MenuItem("New category", icon: .folder_plus) {
-                    on choose: new_category(all)
-                }
+            ui.Button("New category", icon: .folder_plus, icon_only: true) {
+                on press: new_category(all)
             }
-            ui.Button("New text channel", icon: .hash, icon_only: true, key: "Ctrl+Shift+N") {
+            ui.Button("New channel", icon: .hash, icon_only: true, key: "Ctrl+Shift+N") {
                 on press: new_channel(all)
             }
             ui.Button("New voice channel", icon: .volume_2, icon_only: true, key: "Ctrl+Shift+V") {
@@ -3114,14 +3108,6 @@ view sidebar(all: Conversations) {
                         message: "Channels are where your workspace talks, each one a topic.",
                         inline: true,
                     )
-                    row(gap: .related, wrap: true) {
-                        ui.Button("New text channel", icon: .hash, role: .primary) {
-                            on press: new_channel(all)
-                        }
-                        ui.Button("New voice channel", icon: .volume_2) {
-                            on press: new_voice_channel(all)
-                        }
-                    }
                     spacer()
                 }
             } else {
@@ -3253,11 +3239,11 @@ view channel(c: TextChannel) {
                     }
                 }
                 stack(fill, gap: .none) {
-                    if c.topic != "" {
+                    if c.topic != "" and not c.messages.is_empty() {
                         row(gap: .related, align: .center, padding: .related) {
                             text(c.topic, role: .caption, secondary: true, fill: 1.0, truncate)
                         }
-                        ui.Rule()
+                        divider()
                     }
                     if c.messages.is_empty() {
                         ui.EmptyState(
@@ -3993,44 +3979,79 @@ view composer(
     }
     // While a turn works here, the button that would send stops it instead, until the person
     // types something to say.
-    state typed: RichText = RichText("")
+    state asked: Int = 0
+    state format_ask: Option<Text> = .none
     let stop: Option<Action> = if let t = working_turn(said) {
         .some(host.cancel(t.record))
     } else { .none }
-    row(gap: .tight, align: .center, wrap: true) {
-        ui.Button("Bold", icon: .bold, icon_only: true, role: .plain, size: .small) {
-            on press: set(typed, RichText("{typed.text}**bold**"))
+    stack(gap: .tight) {
+        row(gap: .tight, align: .center, wrap: true) {
+            if space.compact {
+                ui.MenuButton("Format", icon: .bold, role: .plain) {
+                    ui.MenuItem("Bold", icon: .bold) {
+                        on choose: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
+                    }
+                    ui.MenuItem("Italic", icon: .italic) {
+                        on choose: set(asked, asked + 1).then(set(format_ask, "italic:{asked + 1}"))
+                    }
+                    ui.MenuItem("Inline code", icon: .code) {
+                        on choose: set(asked, asked + 1).then(set(format_ask, "code:{asked + 1}"))
+                    }
+                    ui.MenuItem("Code block", icon: .file_code) {
+                        on choose: set(asked, asked + 1).then(set(format_ask, "fence:{asked + 1}"))
+                    }
+                    ui.MenuItem("Quote", icon: .quote) {
+                        on choose: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
+                    }
+                }
+            } else {
+                ui.Button("Bold", icon: .bold, icon_only: true, role: .plain, size: .small) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
+                }
+                ui.Button("Italic", icon: .italic, icon_only: true, role: .plain, size: .small) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "italic:{asked + 1}"))
+                }
+                ui.Button("Inline code", icon: .code, icon_only: true, role: .plain, size: .small) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "code:{asked + 1}"))
+                }
+                ui.Button(
+                    "Code block",
+                    icon: .file_code,
+                    icon_only: true,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "fence:{asked + 1}"))
+                }
+                ui.Button("Quote", icon: .quote, icon_only: true, role: .plain, size: .small) {
+                    on press: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
+                }
+            }
+            spacer()
+            share_menu(to)
         }
-        ui.Button("Italic", icon: .italic, icon_only: true, role: .plain, size: .small) {
-            on press: set(typed, RichText("{typed.text}*italic*"))
-        }
-        ui.Button("Inline code", icon: .code, icon_only: true, role: .plain, size: .small) {
-            on press: set(typed, RichText("{typed.text}`code`"))
-        }
-        ui.Button("Code block", icon: .file_code, icon_only: true, role: .plain, size: .small) {
-            on press: set(typed, RichText("{typed.text}\n```\n\n```"))
-        }
-        ui.Button("Quote", icon: .quote, icon_only: true, role: .plain, size: .small) {
-            on press: set(typed, RichText("{typed.text}\n> "))
-        }
-        ui.Button("Attach", icon: .paperclip, icon_only: true, role: .plain, size: .small) {
-            on press: file.choose(attach(draft))
-        }
-        spacer()
-        share_menu(to)
+        std.composer_draft(
+            draft,
+            placeholder,
+            if draft.files.is_empty()
+                and (agent or has_agent_turn(said))
+                and reads_as_call(draft.body.text) {
+                run_line(to, draft.body.text).then(clear_line(draft))
+            } else {
+                send(to, draft: .some(draft), reply_to: replying).then(set(replying, .none))
+            },
+            speakers: speakers(said),
+            attach: .some(file.choose(attach(draft))),
+            stop: stop,
+            ready: not draft.files.is_empty(),
+            format: format_ask,
+        )
     }
-    std.composer(
-        typed,
-        placeholder,
-        if (agent or has_agent_turn(said)) and reads_as_call(typed.text) {
-            run_line(to, typed.text)
-        } else {
-            send(to, body: typed, reply_to: replying, attachments: draft.files)
-                .then(set(replying, .none))
-        },
-        speakers: speakers(said),
-        stop: stop,
-    )
+}
+
+/// A command was run from the conversation, leaving the draft ready for another.
+action clear_line(d: Draft) (icon: .x, label: "Clear command") {
+    d.body = RichText("")
 }
 
 /// Whether `text` reads as a tilolang call the person runs rather than says: one line, a dotted
@@ -4204,7 +4225,10 @@ view message(
         persona(m)
     }
     if m.pinned {
-        ui.Text("Pinned", role: .caption, secondary: true)
+        row(gap: .tight, align: .center) {
+            ui.Icon(.pin, secondary: true)
+            ui.Text("Pinned", role: .caption, secondary: true)
+        }
     }
     reasoning(m)
     if let e = editing {

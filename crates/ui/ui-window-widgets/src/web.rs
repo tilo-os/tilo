@@ -148,7 +148,7 @@ impl WebRender for Magnify {
         if let Some(identity) = &props.tile {
             let hue = crate::magnify::tile_hue(identity);
             let stops = |dark| {
-                crate::magnify::tile_stops(hue, dark).map(|color| {
+                crate::magnify::tile_stops(hue, dark, identity).map(|color| {
                     let c = color.to_rgba8();
                     format!("#{:02x}{:02x}{:02x}", c.r, c.g, c.b)
                 })

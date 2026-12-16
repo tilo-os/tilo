@@ -324,10 +324,9 @@ pub const REFERENCE_MARK: &str = tilo_reference::embed::MARK;
 /// `Mark::Embed`): what the paragraph is, rather than how its text is drawn.
 pub const EMBED_MARK: &str = tilo_doc::schema::MARK_PROJECTION;
 
-#[must_use]
-pub fn view_of(block: &tilo_ui_graph::rich::Block, id: String) -> BlockView {
+pub(crate) fn mark_value(value: &tilo_ui_graph::rich::Attr) -> MarkValue {
     use tilo_ui_graph::rich::Attr;
-    let mark_value = |value: &Attr| match value {
+    match value {
         Attr::Bool(flag) => MarkValue::Bool(*flag),
         Attr::Int(number) => MarkValue::Int(*number),
         #[expect(
@@ -336,7 +335,12 @@ pub fn view_of(block: &tilo_ui_graph::rich::Block, id: String) -> BlockView {
         )]
         Attr::Float(number) => MarkValue::Int(*number as i64),
         Attr::Text(text) => MarkValue::Str(text.clone()),
-    };
+    }
+}
+
+#[must_use]
+pub fn view_of(block: &tilo_ui_graph::rich::Block, id: String) -> BlockView {
+    use tilo_ui_graph::rich::Attr;
     BlockView {
         id,
         kind: block.kind.clone(),
@@ -379,7 +383,7 @@ fn kept_mark_name(name: &str) -> &'static str {
 }
 
 /// The stored name and value the editor mark `mark` is written as: [`editor_mark`]'s inverse.
-fn stored_mark(mark: &Mark) -> Option<(&'static str, MarkValue)> {
+pub(crate) fn stored_mark(mark: &Mark) -> Option<(&'static str, MarkValue)> {
     Some(match mark {
         Mark::Bold => ("strong", MarkValue::Bool(true)),
         Mark::Italic => ("em", MarkValue::Bool(true)),
@@ -525,16 +529,20 @@ pub fn view_of_content(content: &BlockContent) -> BlockView {
     }
 }
 
+pub(crate) fn mark_attr(value: &MarkValue) -> tilo_ui_graph::rich::Attr {
+    use tilo_ui_graph::rich::Attr;
+    match value {
+        MarkValue::Bool(flag) => Attr::Bool(*flag),
+        MarkValue::Int(number) => Attr::Int(*number),
+        MarkValue::Str(text) => Attr::Text(text.clone()),
+    }
+}
+
 /// The paragraph a component is given for `view`: [`view_of`]'s inverse, its marks and
 /// attributes in the one form a window reads.
 #[must_use]
 pub fn block_of_view(view: &BlockView) -> tilo_ui_graph::rich::Block {
     use tilo_ui_graph::rich::Attr;
-    let value = |value: &MarkValue| match value {
-        MarkValue::Bool(flag) => Attr::Bool(*flag),
-        MarkValue::Int(number) => Attr::Int(*number),
-        MarkValue::Str(text) => Attr::Text(text.clone()),
-    };
     tilo_ui_graph::rich::Block {
         kind: view.kind.clone(),
         text: view.text.clone(),
@@ -545,7 +553,7 @@ pub fn block_of_view(view: &BlockView) -> tilo_ui_graph::rich::Block {
                 start: mark.start,
                 end: mark.end,
                 name: mark.name.clone(),
-                value: value(&mark.value),
+                value: mark_attr(&mark.value),
             })
             .collect(),
         attrs: view

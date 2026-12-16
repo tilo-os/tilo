@@ -973,6 +973,7 @@ use tilo_ui_base::page_css::lifts_under_label;
 /// | `Secondary` | every other action | a raised control with a derived edge and primary ink |
 /// | `Destructive` | deletes, removes or revokes something | the secondary face in a wash of the danger hue, lettered in danger ink; filled solid only inside the confirmation step |
 /// | `Plain` | inline text actions, toolbar glyphs, close buttons | nothing at rest, a lift of its ground under the pointer; a labelled one's ink sits on its layout edge and its lift and hit area reach outward |
+/// | `Tile` | app glyph on a colored tile | translucent pointer feedback leaves the artwork visible |
 /// | `Key` | a keypad or keyboard key (a calculator digit, an on-screen key, a one-letter toggle) | a faint lift of its ground at rest, its label in `Title` |
 /// | `Bar` | a control of the shell's top bar or a window's bar | the bar control ([`crate::widget::BarControlFace`]): nothing at rest, half a lift under the pointer, a whole lift while pressed or on, its icon in primary ink on the bar's ground |
 ///
@@ -984,6 +985,7 @@ pub enum ButtonRole {
     Secondary,
     Destructive,
     Plain,
+    Tile,
     Key,
     Bar,
 }
@@ -999,6 +1001,7 @@ tilo_ui_base::choice!(ButtonRole, "ButtonRole", {
     Secondary => "secondary",
     Destructive => "destructive",
     Plain => "plain",
+    Tile => "tile",
     Key => "key",
     Bar => "bar",
 });
@@ -1051,7 +1054,7 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             colors.text_primary,
             ON_FILL_MIN_CONTRAST,
         );
-        return if matches!(role, ButtonRole::Plain | ButtonRole::Bar) {
+        return if matches!(role, ButtonRole::Plain | ButtonRole::Bar | ButtonRole::Tile) {
             // A face with no fill states its own dim ink at the non-text floor, rather than
             // taking the same group veil a filled face does: a chrome glyph dimmed under a veil
             // can fall below the floor against a light ground, while a bare one keeps its place.
@@ -1183,7 +1186,17 @@ pub fn face_colors(theme: &Theme, role: ButtonRole, interact: Interaction) -> Fa
             };
             (fill, None, ink)
         }
-        ButtonRole::Plain => {
+        ButtonRole::Tile if !theme.colors_are_forced() && !colors.palette.high_contrast => {
+            let wash = if interact.pressed {
+                Color::from_rgba8(0, 0, 0, 36)
+            } else if interact.hovered {
+                Color::from_rgba8(255, 255, 255, 32)
+            } else {
+                Color::TRANSPARENT
+            };
+            (wash, None, colors.text_primary)
+        }
+        ButtonRole::Tile | ButtonRole::Plain => {
             // Hover and press are neutral lifts of the ground: never the
             // accent, which is for what is selected. At rest a plain button
             // paints nothing: it stands on the ground its container handed it
@@ -1591,6 +1604,13 @@ impl FaceContent<'_> {
                 return;
             }
             if let Some(icon) = self.icon {
+                if role == ButtonRole::Tile
+                    && !ctx.theme.colors_are_forced()
+                    && !ctx.theme.tokens.colors.palette.high_contrast
+                    && tilo_ui_base::icons::tile::paint(ctx.scene, ctx.transform, rect, icon)
+                {
+                    return;
+                }
                 let ix = rect.center().x - icon_px / 2.0;
                 let iy = rect.center().y - icon_px / 2.0;
                 self.draw_icon(
@@ -1730,6 +1750,7 @@ fn hint_ink(
         | ButtonRole::Destructive
         | ButtonRole::Plain
         | ButtonRole::Key
+        | ButtonRole::Tile
         | ButtonRole::Bar => {
             let ground = if fill.components[3] > 0.0 {
                 fill
@@ -1828,7 +1849,11 @@ impl FacePaint<'_> {
         let ((fill, edge, ink), _) = self.colors(theme);
         let radius = f64::from(theme.tokens.radii.control);
         let face_rect = self.face_rect();
-        let shape = RoundedRect::from_rect(face_rect, radius);
+        let shape = if self.role == ButtonRole::Tile {
+            tilo_ui_base::icons::tile::surface(face_rect)
+        } else {
+            RoundedRect::from_rect(face_rect, radius)
+        };
         let mut container = Scene::new();
         let painted = self.painted_container(&mut container, ctx.transform, theme);
         // Disabled is the rest face under one group alpha (HIG §9.5), the same signal every

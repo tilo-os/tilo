@@ -995,7 +995,7 @@ view composer(
     stop: Option<Action> = .none,
 ) {
     let halt: Option<Action> = if draft.is_empty() { stop } else { .none }
-    row(gap: .none) {
+    row(gap: .related, align: .center) {
         rich_input(bind: draft, placeholder: placeholder, speakers: speakers, fill) {
             on submit: send.then(set(draft, RichText("")))
         }
@@ -1004,7 +1004,12 @@ view composer(
                 on press: h
             }
         } else {
-            ui.Button("Send", icon: .send, icon_only: true) {
+            ui.Button(
+                "Send",
+                icon: .send,
+                icon_only: true,
+                role: if not draft.is_empty() { .primary } else { .plain },
+            ) {
                 on press: send.then(set(draft, RichText("")))
             }
         }
@@ -1031,16 +1036,24 @@ template view composer_draft<D>(
     speakers: List<Actor> = [],
     attach: Option<Action> = .none,
     stop: Option<Action> = .none,
+    ready: Bool = false,
+    format: Option<Text> = .none,
 ) {
-    let writing = not draft.body.is_empty()
+    let writing = ready or not draft.body.is_empty()
     let halt: Option<Action> = if writing { .none } else { stop }
-    row(gap: .none) {
+    row(gap: .related, align: .center) {
         if let a = attach {
-            ui.Button("Attach", icon: .paperclip, icon_only: true) {
+            ui.Button("Attach", icon: .paperclip, icon_only: true, role: .plain) {
                 on press: a
             }
         }
-        rich_input(bind: draft.body, placeholder: placeholder, speakers: speakers, fill) {
+        rich_input(
+            bind: draft.body,
+            format: format,
+            placeholder: placeholder,
+            speakers: speakers,
+            fill,
+        ) {
             on submit: send
         }
         if let h = halt {
@@ -1048,7 +1061,12 @@ template view composer_draft<D>(
                 on press: h
             }
         } else {
-            ui.Button("Send", icon: .send, icon_only: true) {
+            ui.Button(
+                "Send",
+                icon: .send,
+                icon_only: true,
+                role: if writing { .primary } else { .plain },
+            ) {
                 on press: send
             }
         }

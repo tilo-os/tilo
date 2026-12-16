@@ -3177,11 +3177,17 @@ template view trash_offer(t: Thread) {
 
 /// The bar a conversation is answered from: what is typed, and the press that sends it.
 template view reply_bar(t: Thread, draft: State<Text>) {
-    row {
+    let writing = draft.trim() != ""
+    row(gap: .related, align: .center) {
         ui.TextInput(bind: draft, placeholder: "Reply to {t.subject}", fill) {
             on submit: answer(t, draft).then(set(draft, ""))
         }
-        ui.Button("Reply", icon: .send, icon_only: true) {
+        ui.Button(
+            "Reply",
+            icon: .send,
+            icon_only: true,
+            role: if writing { .primary } else { .plain },
+        ) {
             on press: answer(t, draft).then(set(draft, ""))
         }
     }

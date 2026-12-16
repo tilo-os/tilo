@@ -140,6 +140,7 @@ tilo_test_env::scenario! {
                 person(&MemberId::person("u_bo"), "Bo"),
                 person(&MemberId::agent("planner", "u_bo"), "Planner"),
             ],
+            format: None,
             submit: Event::None,
         };
         assert!(input.set_props(given), "the people change in place");
@@ -215,6 +216,31 @@ tilo_test_env::scenario! {
         type_text(&mut input, "blue");
         let note = last_value(&edits).unwrap();
         assert_eq!(note.blocks[0].text, "Café · the blue sea");
+    }
+
+    phase formatting_a_selection_survives_a_new_field_and_a_repeated_render;
+    {
+        let edits = tilo_ui_base::Intents::default();
+        let mut input = field(&edits);
+        Widget::set_focus(&mut input, true);
+        type_text(&mut input, "Café noir");
+        input.line.inner_mut().set_selection("Café".len(), 0);
+        let value = input.value.clone();
+        let props = || RichInputProps {
+            value: value.clone(),
+            placeholder: Some("Message".into()),
+            format: Some("bold:1".into()),
+            ..RichInputProps::default()
+        };
+        assert!(input.set_props(props()));
+        let draft = last_value(&edits).unwrap();
+        let mark = &draft.blocks[0].marks[0];
+        assert_eq!((mark.start, mark.end, mark.name.as_str()), (0, 4, "strong"));
+        assert!(input.set_props(props()));
+        assert!(edits.take().is_empty());
+        let restored = RichInput::from_props("draft", props());
+        assert_eq!(restored.rich(), draft);
+        assert_eq!(restored.line.value(), "Café noir");
     }
 
     phase assistive_edits_reach_the_binding_before_the_next_event;

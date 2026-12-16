@@ -982,11 +982,21 @@ impl VirtualRows {
 
     fn update_edges(&mut self) -> bool {
         let width = (self.rect.width() - self.lead - self.trailing_inset()).max(0.0);
-        let Some(edges) = self.edges.as_mut() else {
-            return self.viewport.set_edges(self.content_gutter, 0.0);
+        let (lead, trail) = self
+            .edges
+            .as_mut()
+            .map_or((self.content_gutter, 0.0), |edges| edges.edges(width));
+        // An unread jump can remain visible even at the end. Leave the last
+        // message a clear line above it, without shortening the scroll viewport.
+        let foot = if self.follow_end
+            && self.rect.height() > self.pill_height * 2.0
+            && self.jump() == Some(crate::widget::jump::Jump::Unread)
+        {
+            self.pill_height + self.gutter.max(self.bleed)
+        } else {
+            0.0
         };
-        let (lead, trail) = edges.edges(width);
-        self.viewport.set_edges(lead, trail)
+        self.viewport.set_edges(lead, trail.max(foot))
     }
 
     /// Everything the list draws: its box, and the bleed a row's lift hangs past either side of
