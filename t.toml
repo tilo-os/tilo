@@ -8101,16 +8101,36 @@ outputs = ["/target/os/x86_64/tools/**"]
 timeout_secs = 7200
 default = false
 
+# As for chromium-engine, isolate Cargo's workspace manifest reads from
+# the C++ build. Compile the static library with the OS builder for each ISA.
 [[check]]
-name = "os-chromium-x86_64"
+name = "os-chromium-blocker-{arch}"
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/compile.sh --chromium /target/os/x86_64/chromium"
-needs = ["os-assets-chromium-x86_64"]
-image = { check = "os-builder-x86_64", path = "/target/os/x86_64/builder/builder-base/oci" }
-requires = ["arch=x86_64"]
-outputs = ["/target/os/x86_64/chromium/**"]
+image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
+run = """set -euo pipefail
+cargo build --locked -p tilo-chromium-blocker --profile thin-app
+install -Dm644 "${CARGO_TARGET_DIR:-$PWD/target}/thin-app/libtilo_chromium_blocker.a" /target/os/{arch}/blocker/libtilo_chromium_blocker.a
+"""
+requires = ["arch={arch}"]
+outputs = ["/target/os/{arch}/blocker/**"]
+timeout_secs = 1800
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "os-chromium-{arch}"
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+run = "bash os/image/compile.sh --chromium /target/os/{arch}/chromium"
+needs = ["os-assets-chromium-{arch}", "os-chromium-blocker-{arch}"]
+env = { TILO_CHROMIUM_BLOCKER = "/target/os/{arch}/blocker/libtilo_chromium_blocker.a" }
+image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
+requires = ["arch={arch}"]
+outputs = ["/target/os/{arch}/chromium/**"]
 timeout_secs = 10800
 default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-compile-x86_64"
@@ -8490,17 +8510,6 @@ requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/os/aarch64/tools/**"]
 timeout_secs = 7200
-default = false
-
-[[check]]
-name = "os-chromium-aarch64"
-egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
-run = "bash os/image/compile.sh --chromium /target/os/aarch64/chromium"
-needs = ["os-assets-chromium-aarch64"]
-image = { check = "os-builder-aarch64", path = "/target/os/aarch64/builder/builder-base/oci" }
-requires = ["arch=arm64"]
-outputs = ["/target/os/aarch64/chromium/**"]
-timeout_secs = 10800
 default = false
 
 [[check]]
