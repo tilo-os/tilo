@@ -22,6 +22,9 @@ pub struct IconProps {
     #[component(required, positional)]
     #[builders(no_builder)]
     pub icon: Icon,
+    /// For a file, show its kind from the name. The supplied glyph is the fallback.
+    #[builders(no_builder, no_set)]
+    pub file_name: Option<String>,
     /// How large it is: `regular` unless said, `small` beside a caption, `large` beside a title.
     #[builders(setter = "sized", into, clear)]
     pub size: Option<IconSize>,
@@ -43,6 +46,7 @@ impl Default for IconProps {
     fn default() -> Self {
         Self {
             icon: Icon::Info,
+            file_name: None,
             size: None,
             secondary: false,
             accent: false,
@@ -52,12 +56,26 @@ impl Default for IconProps {
     }
 }
 
+impl IconProps {
+    pub(crate) fn glyph(&self) -> Icon {
+        self.file_name.as_deref().map_or(
+            self.icon,
+            |name| match tilo_ui_base::icons::icon_for_path(std::path::Path::new(name), false) {
+                Icon::File => self.icon,
+                other => other,
+            },
+        )
+    }
+}
+
 impl Described for IconWidget {
     type Props = IconProps;
 
     fn from_props(_key: &str, props: IconProps) -> Self {
+        let icon = props.glyph();
         let IconProps {
-            icon,
+            icon: _,
+            file_name: _,
             size,
             secondary,
             accent,
@@ -84,7 +102,7 @@ impl Described for IconWidget {
             (None, false, true) => super::Tint::Dim,
             (None, false, false) => super::Tint::Primary,
         };
-        self.set_glyph(props.icon, props.size.unwrap_or_default(), tint);
+        self.set_glyph(props.glyph(), props.size.unwrap_or_default(), tint);
         self.set_description(props.description.filter(|it| !it.trim().is_empty()));
         true
     }

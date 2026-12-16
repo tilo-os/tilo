@@ -3500,8 +3500,20 @@ template view task_body(t: Task) {
             }
             section("Subtasks") {
                 // The walk over the tasks under this one is made only where there is one.
-                if not tasks.items.filter(x -> x.parent == t).is_empty() {
+                let direct = tasks.items.filter(x -> x.parent == t)
+                if not direct.is_empty() {
                     let kids = tasks.items.descendants(t, .parent)
+                    if let total = direct.counted() {
+                        let completed = direct.count(x -> closed(x.status))
+                        row(gap: .related, align: .center) {
+                            ui.ProgressBar(
+                                value: completed.to_float() / total.to_float(),
+                                accessible_name: "Subtasks",
+                                fill,
+                            )
+                            text("{completed}/{total}", role: .caption, secondary: true)
+                        }
+                    }
                     std.outline(
                         "Subtasks",
                         kids,

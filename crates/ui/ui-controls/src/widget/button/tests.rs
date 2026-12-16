@@ -1123,3 +1123,61 @@ fn an_enabled_icon_only_glyph_reads_on_its_face() {
         );
     }
 }
+
+#[test]
+fn pointer_feedback_reverses_from_the_drawn_frame_and_repaints_its_landing() {
+    use crate::testing::dispatch;
+    use tilo_process_services::time::{now, testing::with_monotonic_time};
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+    let mut theme = Theme::light();
+    let mut button = Button::new("copy", "Copy")
+        .role(ButtonRole::Plain)
+        .on_click(|| {});
+    button.apply_layout_external(Rect::new(0., 0., 90., 36.));
+    let mut text = TextRenderer::new();
+    let mut paint = |button: &mut Button, theme: &Theme| {
+        button.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+            &mut Scene::new(),
+            Affine::IDENTITY,
+            &mut text,
+            theme,
+            tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+        ));
+        button.mark_drawn();
+        button.shown_fill
+    };
+    let start = now();
+    let duration = theme.motion().fast();
+    let rest = paint(&mut button, &theme);
+    with_monotonic_time(start, || {
+        dispatch(&mut button, &cursor_moved(24., 17.));
+        assert_eq!(paint(&mut button, &theme), rest);
+        assert!(button.needs_animation_frame());
+    });
+    with_monotonic_time(start + duration / 2, || {
+        let halfway = paint(&mut button, &theme);
+        assert_ne!(rest, halfway);
+        dispatch(&mut button, &cursor_moved(180., 17.));
+        assert_eq!(paint(&mut button, &theme), halfway);
+    });
+    with_monotonic_time(start + duration * 2, || {
+        assert!(
+            button.needs_redraw(),
+            "the cached halfway face must be replaced"
+        );
+        assert_eq!(paint(&mut button, &theme), rest);
+        assert!(!button.needs_animation_frame() && !button.needs_redraw());
+        dispatch(&mut button, &cursor_moved(24., 17.));
+        dispatch(&mut button, &mouse_press());
+        let held = paint(&mut button, &theme);
+        assert_ne!(held, rest);
+        assert!(!button.needs_animation_frame());
+        dispatch(&mut button, &mouse_release());
+        assert_eq!(paint(&mut button, &theme), held);
+        assert!(button.needs_animation_frame());
+        theme.reduce_motion = true;
+        dispatch(&mut button, &WindowEvent::Focused(false));
+        assert_eq!(paint(&mut button, &theme), rest);
+        assert!(!button.needs_animation_frame());
+    });
+}

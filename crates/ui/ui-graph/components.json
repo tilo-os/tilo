@@ -1553,6 +1553,13 @@
           "positional": true
         },
         {
+          "name": "file_name",
+          "doc": "For a file, show its kind from the name. The supplied glyph is the fallback.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "size",
           "doc": "How large it is: `regular` unless said, `small` beside a caption, `large` beside a title.",
           "type": {
@@ -1936,6 +1943,11 @@
           "type": {
             "option": "icon"
           }
+        },
+        {
+          "name": "file_icon",
+          "doc": "Use the file kind of the title when no explicit icon is given.",
+          "type": "bool"
         },
         {
           "name": "swatch",

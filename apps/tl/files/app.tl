@@ -3178,6 +3178,7 @@ view selection_preview(f: Files) {
                     } else {
                         ui.Icon(
                             if e.folder { .folder } else { .file },
+                            file_name: if not e.folder { e.name },
                             size: .large,
                             secondary: true,
                         )
@@ -3283,7 +3284,12 @@ view files(f: Files) {
                 places(f, s)
             }
             actions: {
-                ui.Button("New folder", icon: .folder_plus, role: .primary) {
+                ui.Button(
+                    "New folder",
+                    icon: .folder_plus,
+                    icon_only: space.compact,
+                    role: if space.compact { .plain } else { .primary },
+                ) {
                     on press: set(naming, "new").then(set(name, ""))
                 }
                 ui.MenuButton("New file", icon: .file_plus, icon_only: true) {
@@ -3299,7 +3305,7 @@ view files(f: Files) {
                     ui.MenuItem("Plain text (.txt)", icon: .file_text) {
                         on choose: new_starter_file(f, "text")
                     }
-                    ui.MenuItem("CSV spreadsheet (.csv)", icon: .file) {
+                    ui.MenuItem("CSV spreadsheet (.csv)", icon: .table) {
                         on choose: new_starter_file(f, "csv")
                     }
                     ui.MenuItem("JSON file (.json)", icon: .code) {
@@ -3320,7 +3326,7 @@ view files(f: Files) {
                 view_options(f, s, naming, name)
             }
             content: {
-                stack {
+                stack(gap: .tight) {
                     path_bar(f, s, typing, typed)
                     if s.notice != "" {
                         ui.Banner(
@@ -4480,11 +4486,8 @@ view entry_card(s: Session, e: Entry) {
             }
         } else {
             ui.Icon(
-                if e.folder {
-                    .folder
-                } else if is_picture(e.name) {
-                    .file_image
-                } else if is_text(e.name) { .file_text } else { .file },
+                if e.folder { .folder } else { .file },
+                file_name: if not e.folder { e.name },
                 size: .large,
                 secondary: not e.folder,
             )
@@ -4527,7 +4530,8 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
             if c.chosen.contains(item.key) {
                 ui.ListRow(
                     title: item.name,
-                    icon: if item.folder { .folder } else { .file },
+                    icon: if item.folder { .folder },
+                    file_icon: not item.folder,
                     secondary: if item.folder { "Folder" } else { std.size(item.size, false) },
                     mark: .check,
                 ) {
@@ -4538,7 +4542,8 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
             } else {
                 ui.ListRow(
                     title: item.name,
-                    icon: if item.folder { .folder } else { .file },
+                    icon: if item.folder { .folder },
+                    file_icon: not item.folder,
                     secondary: if item.folder { "Folder" } else { std.size(item.size, false) },
                 ) {
                     on activate: if item.folder {
@@ -4569,13 +4574,11 @@ view cloud_panel(f: Files, s: Session, c: Cloud) {
 view entry_row(f: Files, s: Session, e: Entry, smaller: Bool) {
     ui.ListRow(
         title: e.name,
-        icon: if e.folder {
-            .folder
-        } else if is_picture(e.name) {
-            .file_image
-        } else if is_text(e.name) { .file_text } else { .file },
+        icon: if e.folder { .folder },
+        file_icon: not e.folder,
         picture: if smaller { "" } else { picture_url(s, e) },
-        meta: e.modified,
+        meta: if not space.compact and not s.columns { e.modified },
+        wrap_title: space.compact or s.columns,
         value: if e.folder { "" } else { std.size(e.size, false) },
         dense: smaller,
     ) {
@@ -4641,7 +4644,8 @@ view recent_files(f: Files, s: Session) {
                         secondary: if r.gone {
                             "Gone: it was moved, renamed or deleted since you opened it."
                         } else { r.path },
-                        icon: if r.gone { .triangle_alert } else { .clock },
+                        icon: if r.gone { .triangle_alert },
+                        file_icon: not r.gone,
                         meta: r.opened,
                     ) {
                         on activate: if r.gone { check_recent(f) } else { open_entry(f, r.path) }
@@ -4682,30 +4686,31 @@ view selection_bar(
                 let total_bytes = selected_entries.map(e -> e.size).sum()
                 text(std.size(total_bytes, false), role: .caption, secondary: true)
             }
+            spacer()
             if not space.compact {
-                ui.Button("Copy", icon: .copy, size: .small, role: .plain) {
+                ui.Button("Copy", icon: .copy, role: .plain) {
                     on press: copy(f)
                 }
-                ui.Button("Cut", icon: .scissors, size: .small, role: .plain) {
+                ui.Button("Cut", icon: .scissors, icon_only: true, role: .plain) {
                     on press: cut(f)
                 }
-                ui.Button("Compress", icon: .file_archive, size: .small, role: .plain) {
+                ui.Button("Compress", icon: .file_archive, icon_only: true, role: .plain) {
                     on press: compress_selection(f, true)
                 }
             }
             if s.chosen.len() == 1 {
                 if let single = selected_entries.first() {
-                    ui.Button("Rename", icon: .pencil, size: .small, role: .plain) {
+                    ui.Button("Rename", icon: .pencil, icon_only: space.compact, role: .plain) {
                         on press: set(naming, single.path).then(set(name, single.name))
                     }
                 }
             }
             if not space.compact {
-                ui.Button("Move to Trash", icon: .trash_2, size: .small, role: .plain) {
+                ui.Button("Move to Trash", icon: .trash_2, icon_only: true, role: .plain) {
                     on press: trash_entries(f, acted_on(f))
                 }
             }
-            ui.Button("Clear", icon: .x, size: .small, role: .plain) {
+            ui.Button("Clear", icon: .x, icon_only: true, role: .plain) {
                 on press: clear_selection(f)
             }
         }
@@ -4776,7 +4781,8 @@ view entry_columns(
                             if pe.path == s.here {
                                 ui.ListRow(
                                     title: pe.name,
-                                    icon: if pe.folder { .folder } else { .file },
+                                    icon: if pe.folder { .folder },
+                                    file_icon: not pe.folder,
                                     mark: .chevron_right,
                                     dense: true,
                                 ) {
@@ -4787,7 +4793,8 @@ view entry_columns(
                             } else {
                                 ui.ListRow(
                                     title: pe.name,
-                                    icon: if pe.folder { .folder } else { .file },
+                                    icon: if pe.folder { .folder },
+                                    file_icon: not pe.folder,
                                     dense: true,
                                 ) {
                                     on activate: if pe.folder {
@@ -4827,7 +4834,8 @@ view entry_columns(
                                 ui.ListItem(value: ce.path) {
                                     ui.ListRow(
                                         title: ce.name,
-                                        icon: if ce.folder { .folder } else { .file },
+                                        icon: if ce.folder { .folder },
+                                        file_icon: not ce.folder,
                                         value: if ce.folder {
                                             ""
                                         } else { std.size(ce.size, false) },
@@ -4848,11 +4856,12 @@ view entry_columns(
                             text(kind_of(e), role: .caption, secondary: true)
                             text(std.size(e.size, false), role: .caption, secondary: true)
                         }
-                        if let picture = s.preview {
-                            ui.Image(src: picture.url, alt: e.name, fit: .contain)
-                        }
-                        if s.words != "" {
-                            text(s.words, role: .caption)
+                        if s.previewed == e.path {
+                            if let picture = s.preview {
+                                ui.Image(src: picture.url, alt: e.name, fit: .contain)
+                            } else if s.words != "" {
+                                ui.Text(s.words, lines: 8)
+                            }
                         }
                         ui.Button("Open", icon: .external_link, role: .primary, size: .small) {
                             on press: open_entry(f, e.path)
@@ -4957,16 +4966,20 @@ view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List
         stack(gap: .group) {
             ui.Swapped(shown: e.path) {
                 stack(gap: .sibling) {
-                    text(e.name, role: .title)
+                    row(gap: .related, align: .center) {
+                        ui.Icon(
+                            if e.folder { .folder } else { .file },
+                            file_name: if not e.folder { e.name },
+                            size: .large,
+                            accent: true,
+                        )
+                        ui.Text(e.name, role: .title, fill, lines: 2)
+                    }
                     if s.previewed == e.path {
                         if let picture = s.preview {
                             ui.Image(src: picture.url, alt: e.name, fit: .contain, aspect: 3 / 2)
                         } else if s.words != "" {
-                            ui.Card {
-                                body: {
-                                    ui.Text(s.words, lines: 8)
-                                }
-                            }
+                            ui.Text(s.words, lines: 8)
                         }
                     }
                 }

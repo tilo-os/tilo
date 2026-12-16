@@ -1854,8 +1854,8 @@ template view note_page(
         stack(gap: .related) {
             ui.TextInput(bind: n.title, title: true, placeholder: "Untitled")
             note_details(n)
-            if not n.tags.is_empty() or not nb.tags.is_empty() {
-                row(gap: .tight, align: .center, wrap: true) {
+            row(gap: .related, align: .center, wrap: true) {
+                if not n.tags.is_empty() or not nb.tags.is_empty() {
                     for t in n.tags {
                         // A tag deleted from the notebook is carried by no note any more.
                         if nb.tags.any(x -> x.name == t) {
@@ -1876,8 +1876,19 @@ template view note_page(
                         }
                     }
                 }
+                ui.Reactions(reactions: n.reactions) {
+                    on toggle(e): react(n, e)
+                }
+                if n.reacted != "" {
+                    text(
+                        "Reacted in the native Notes: {n.reacted}",
+                        role: .caption,
+                        secondary: true,
+                    )
+                }
             }
             if inline_tools {
+                divider()
                 note_tools(n, format_ask, asked)
             }
         }
@@ -1918,15 +1929,6 @@ template view note_page(
         }
         for f in refused_pictures(n) {
             ui.StatusLine(f, status: .warning)
-        }
-        // Who reacted to the note, a pill per emoji: a press is the person's own reaction
-        // with it, and the add button opens the picker. The reactions it had in the native
-        // Notes app stand under them, naming how many reacted with each and no one here.
-        ui.Reactions(reactions: n.reactions) {
-            on toggle(e): react(n, e)
-        }
-        if n.reacted != "" {
-            text("Reacted in the native Notes: {n.reacted}", role: .caption, secondary: true)
         }
         if not sub_notes.is_empty() {
             section("Sub-notes ({sub_notes.len()})") {
@@ -2070,7 +2072,7 @@ view note_details(n: Note) {
             }
             if tasks_total > 0 {
                 row(gap: .tight, align: .center) {
-                    ui.Icon(.circle_check, size: .small, secondary: true)
+                    ui.ProgressRing(tasks_done.to_float() / tasks_total.to_float(), size: .small)
                     text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
                 }
             }

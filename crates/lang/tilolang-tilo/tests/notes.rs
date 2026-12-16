@@ -601,33 +601,24 @@ fn a_note_body_edit_says_what_changed_in_the_body() {
         "the words the edit wrote stand under it: {words:?}"
     );
 }
-/// The tags the notebook's sidebar shows, each with the count beside it: its chips, each
-/// followed by the number of notes carrying it.
+/// Sidebar tag rows and their displayed counts. Unused tags leave the count blank.
 fn shown_tags(ada: &Replica) -> Vec<(String, String)> {
-    fn walk(
-        node: &tilolang_runtime::UiNode,
-        holding: &mut Option<String>,
-        out: &mut Vec<(String, String)>,
-    ) {
-        if node.kind == "ui.Chip" && node.props.get("icon") == Some(&Value::text("tag")) {
-            if let Some(Value::Text(label)) = node.props.get("label") {
-                *holding = Some(label.clone());
-            }
-        } else if node.kind == "ui.Text"
-            && let Some(label) = holding.take()
-            && let Some(Value::Text(value)) = node.props.get("value")
-        {
-            out.push((label, value.clone()));
-        }
-        for child in &node.children {
-            walk(child, holding, out);
-        }
-    }
     let mut view = ada.view(NOTES_APP);
     view.poll_patches().unwrap();
-    let mut out = Vec::new();
-    walk(view.tree(), &mut None, &mut out);
-    out
+    crate::fixtures::nodes(view.tree())
+        .into_iter()
+        .filter(|node| {
+            node.kind == "ui.ListRow" && node.props.get("icon") == Some(&Value::text("tag"))
+        })
+        .map(|node| {
+            let (Some(Value::Text(title)), Some(Value::Text(count))) =
+                (node.props.get("title"), node.props.get("meta"))
+            else {
+                panic!("a tag row needs a title and count")
+            };
+            (title.clone(), count.clone())
+        })
+        .collect()
 }
 
 /// The count the sidebar shows beside the tag `name`.
@@ -755,7 +746,7 @@ fn a_new_tag_is_listed_before_a_note_carries_it_and_made_once() {
     ada.commit();
     assert_eq!(
         shown_tags(&ada),
-        [("reading".to_owned(), "0".to_owned())],
+        [("reading".to_owned(), String::new())],
         "the sidebar lists the new tag, on no note yet"
     );
     let again = call(

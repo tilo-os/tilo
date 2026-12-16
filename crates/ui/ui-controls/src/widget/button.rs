@@ -6,6 +6,7 @@ use tilo_ui_base::component::Person;
 use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::paint::PaintCtx;
+use tilo_ui_base::part_paint::{Easing, Part, PartMotion, States, Transition};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::colors::{ON_FILL_MIN_CONTRAST, VISIBLE_STEP_MIN_CONTRAST};
 use tilo_ui_base::widget::ActionEmitter;
@@ -148,6 +149,10 @@ pub struct Button {
     /// that keeps the layout (dark to light, a new emphasis) repaints it.
     last_theme: Option<ThemeKey>,
     motion: tilo_ui_base::part_paint::PartMotion,
+    /// The fill actually shown, so reversing mid-fade starts on that frame.
+    shown_fill: vello::peniko::Color,
+    /// Also keeps the last, settled repaint pending until it reaches the cache.
+    fade_from: Option<vello::peniko::Color>,
     painted_hit: Option<vello::kurbo::BezPath>,
 }
 
@@ -256,6 +261,8 @@ impl Button {
             motion: tilo_ui_base::part_paint::PartMotion::new(
                 tilo_ui_base::part_paint::States::REST,
             ),
+            shown_fill: vello::peniko::Color::TRANSPARENT,
+            fade_from: None,
             painted_hit: None,
         }
     }
@@ -1785,10 +1792,10 @@ struct FacePaint<'a> {
     content: FaceContent<'a>,
     metrics: &'a FaceMetrics,
     moment: tilo_ui_base::part_paint::Moment,
+    palette: Option<FaceColors>,
 }
 
 fn container_states(interact: Interaction, on: bool) -> tilo_ui_base::part_paint::States {
-    use tilo_ui_base::part_paint::States;
     States::REST
         .with(States::HOVERED, interact.hovered)
         .with(States::PRESSED, interact.pressed)
@@ -1798,8 +1805,10 @@ fn container_states(interact: Interaction, on: bool) -> tilo_ui_base::part_paint
 }
 
 impl FacePaint<'_> {
-    fn colors(&self, theme: &Theme) -> (FaceColors, Interaction) {
-        state_face_colors(theme, self.role, self.confirms, self.on, self.interact)
+    fn colors(&self, theme: &Theme) -> FaceColors {
+        self.palette.unwrap_or_else(|| {
+            state_face_colors(theme, self.role, self.confirms, self.on, self.interact).0
+        })
     }
 
     fn face_rect(&self) -> Rect {
@@ -1817,7 +1826,7 @@ impl FacePaint<'_> {
         theme: &Theme,
     ) -> Option<tilo_ui_base::part_paint::Painted> {
         let set = theme.painter(tilo_ui_base::tokens::SurfaceRole::Control);
-        let ((fill, edge, ink), _) = self.colors(theme);
+        let (fill, edge, ink) = self.colors(theme);
         tilo_ui_base::part_paint::paint_part(
             scene,
             transform,
@@ -1846,7 +1855,7 @@ impl FacePaint<'_> {
     fn paint(&self, ctx: &mut PaintCtx<'_>) -> Option<vello::kurbo::BezPath> {
         let theme = ctx.theme;
         let disabled = self.interact.disabled;
-        let ((fill, edge, ink), _) = self.colors(theme);
+        let (fill, edge, ink) = self.colors(theme);
         let radius = f64::from(theme.tokens.radii.control);
         let face_rect = self.face_rect();
         let shape = if self.role == ButtonRole::Tile {
@@ -2165,6 +2174,7 @@ impl<'a> ButtonFace<'a> {
 
     fn painter<'b>(&'b self, metrics: &'b FaceMetrics, label: &'b str) -> FacePaint<'b> {
         FacePaint {
+            palette: None,
             rect: self.rect,
             role: self.role,
             field: false,
@@ -2265,6 +2275,7 @@ impl Button {
         // fill: a filled choice reads as the suggested one, and the keyboard has not suggested it.
         let engaged = interact.hovered && !interact.disabled;
         FacePaint {
+            palette: None,
             rect: self.rect,
             role: if self.primary_on_hover && engaged {
                 ButtonRole::Primary
@@ -2501,7 +2512,8 @@ impl Widget for Button {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.resize.is_moving(tilo_ui_base::motion::frame_now())
+        self.fade_from.is_some()
+            || self.resize.is_moving(tilo_ui_base::motion::frame_now())
             || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
                 self.for_each_child(visit)
             })
@@ -2700,7 +2712,8 @@ impl Widget for Button {
             self.last_state = current_state;
         }
         let key = theme_key(theme);
-        if self.last_theme != Some(key) {
+        let same_theme = self.last_theme == Some(key);
+        if !same_theme {
             self.dirty = true;
             self.last_theme = Some(key);
         }
@@ -2713,19 +2726,50 @@ impl Widget for Button {
             disabled: !self.effectively_enabled(),
         });
         let on = self.is_toggled();
-        let now = tilo_process_services::time::now();
-        let set = theme.painter(tilo_ui_base::tokens::SurfaceRole::Control);
-        self.motion.go(
-            container_states(interact, on),
-            (Some(set), tilo_ui_base::part_paint::Part::ButtonContainer),
-            tilo_ui_base::part_paint::Transition::None,
-            theme.reduce_motion,
-            now,
-        );
+        let now = tilo_ui_base::motion::frame_now();
+        let states = container_states(interact, on);
+        let previous = self.motion.target();
+        let moving = self.fade_from.is_some();
+        if !same_theme || theme.motion().reduced() || theme.colors_are_forced() {
+            self.motion = PartMotion::new(states);
+        } else if previous != states {
+            // Press, focus, disabled and selection feedback must be immediate.
+            // Only ease the surface coming under the pointer or being released.
+            let fade = !interact.pressed
+                && !interact.disabled
+                && !self.primary_on_hover
+                && self.transport.is_none()
+                && !theme.tokens.colors.palette.high_contrast
+                && previous
+                    .with(States::HOVERED, interact.hovered)
+                    .with(States::PRESSED, false)
+                    == states;
+            let inherit = if fade {
+                Transition::Eased {
+                    duration: theme.motion().fast().as_secs_f32(),
+                    easing: Easing::EaseOut,
+                }
+            } else {
+                Transition::None
+            };
+            let set = theme.painter(tilo_ui_base::tokens::SurfaceRole::Control);
+            self.motion.go(
+                states,
+                (Some(set), Part::ButtonContainer),
+                inherit,
+                false,
+                now,
+            );
+        }
         let moment = self.motion.at(now);
+        if moment.settled {
+            self.fade_from = None;
+        } else if previous != states {
+            self.fade_from = Some(self.shown_fill);
+        }
         // The disabled group alpha is painted into the face, so appending
         // it applies none: a second layer would dim a disabled face twice.
-        if !self.dirty && moment.settled && !self.face.is_empty() {
+        if !self.dirty && !moving && moment.settled && !self.face.is_empty() {
             self.face.append(out_scene, out_transform, self.rect);
             tilo_ui_base::widget::draw_over(
                 self,
@@ -2807,14 +2851,23 @@ impl Widget for Button {
             label_w + metrics.hint_gap + hint_w <= spare + 1.5
         });
         let mut cached = std::mem::take(&mut self.face);
-        let hit = self
-            .face_paint(&metrics, &label, hint, moment)
-            .paint(&mut PaintCtx::new(
-                cached.repaint(self.rect),
-                Affine::IDENTITY,
-                text_renderer,
-                theme,
-            ));
+        let mut face = self.face_paint(&metrics, &label, hint, moment);
+        let (target, edge, ink) = face.colors(theme);
+        let shown = self.fade_from.map_or(target, |from| {
+            if moment.progress <= 0.0 {
+                from
+            } else {
+                from.lerp_rect(target, moment.progress.min(1.0))
+            }
+        });
+        face.palette = Some((shown, edge, ink));
+        let hit = face.paint(&mut PaintCtx::new(
+            cached.repaint(self.rect),
+            Affine::IDENTITY,
+            text_renderer,
+            theme,
+        ));
+        self.shown_fill = shown;
         self.face = cached;
         if let (Some(count), Some(rect)) = (&self.count, self.count_rect()) {
             count.paint(
@@ -2841,7 +2894,7 @@ impl Widget for Button {
 
     fn needs_redraw(&self) -> bool {
         self.dirty
-            || self.motion.moving(tilo_process_services::time::now())
+            || self.fade_from.is_some()
             || self.resize.is_moving(tilo_ui_base::motion::frame_now())
             || self.i18n_revision != tilo_ui_base::i18n::I18nManager::revision()
             || (
@@ -2909,6 +2962,10 @@ impl Widget for Button {
                 // that *left* a button as handled starved the file list of
                 // the press position that followed it.
                 self.is_hovered = hover;
+            }
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.is_hovered = false;
+                self.press.cancel();
             }
             WindowEvent::MouseInput {
                 state: element_state,

@@ -70,6 +70,8 @@ pub struct ListRowProps {
     pub tone: Tone,
     /// A glyph in the leading column: what kind of item it is.
     pub icon: Option<Icon>,
+    /// Use the file kind of the title when no explicit icon is given.
+    pub file_icon: bool,
     /// A hex colour in the leading column, spoken by name. Takes the place of
     /// the icon when the colour is valid.
     #[component(data)]
@@ -130,6 +132,14 @@ pub struct ListRowProps {
 }
 
 impl ListRowProps {
+    pub(crate) fn glyph(&self) -> Option<Icon> {
+        self.icon.or_else(|| {
+            self.file_icon.then(|| {
+                tilo_ui_base::icons::icon_for_path(std::path::Path::new(&self.title), false)
+            })
+        })
+    }
+
     /// The props again, for a list that builds the row anew each time it scrolls into view:
     /// `None` for a row with a trailing control or a part under its text, which is built once.
     #[must_use]
@@ -157,6 +167,7 @@ impl ListRowProps {
             mark_label: self.mark_label.clone(),
             tone: self.tone,
             icon: self.icon,
+            file_icon: self.file_icon,
             swatch: self.swatch.clone(),
             picture: self.picture.clone(),
             aspect: self.aspect,
@@ -258,7 +269,7 @@ fn props_kind(props: &ListRowProps) -> Kind {
         .is_some()
     {
         Kind::Swatch
-    } else if props.icon.is_some() {
+    } else if props.icon.is_some() || props.file_icon {
         Kind::Icon
     } else {
         Kind::None
@@ -272,6 +283,7 @@ impl ListRow {
         reason = "the props of a row are taken into the row in one place, in their own order"
     )]
     fn apply(&mut self, props: ListRowProps) {
+        let icon = props.glyph();
         let ListRowProps {
             key: _,
             title,
@@ -291,7 +303,8 @@ impl ListRow {
             mark,
             mark_label,
             tone,
-            icon,
+            icon: _,
+            file_icon: _,
             swatch,
             picture,
             aspect,

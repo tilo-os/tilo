@@ -234,6 +234,7 @@ pub fn icon_for_path(path: &std::path::Path, is_dir: bool) -> Icon {
             "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "tif" | "tiff"
             | "avif" | "heic",
         ) => Icon::Image,
+        Some("csv" | "tsv" | "xlsx" | "xls" | "ods") => Icon::Table,
         Some("mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "wma") => {
             Icon::Music
         }
@@ -244,9 +245,10 @@ pub fn icon_for_path(path: &std::path::Path, is_dir: bool) -> Icon {
             "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "rar" | "lz" | "lzma",
         ) => Icon::Archive,
         Some(
-            "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "h" | "cpp" | "hpp" | "cc" | "go"
-            | "java" | "kt" | "rb" | "php" | "swift" | "sh" | "bash" | "fish" | "zsh" | "lua"
-            | "toml" | "json" | "yaml" | "yml" | "xml" | "html" | "htm" | "css" | "scss" | "sql",
+            "tl" | "ftl" | "rs" | "py" | "js" | "ts" | "tsx" | "jsx" | "c" | "h" | "cpp" | "hpp"
+            | "cc" | "go" | "java" | "kt" | "rb" | "php" | "swift" | "sh" | "bash" | "fish" | "zsh"
+            | "lua" | "toml" | "json" | "yaml" | "yml" | "xml" | "html" | "htm" | "css" | "scss"
+            | "sql",
         ) => Icon::FileCode,
         Some(
             "txt" | "md" | "markdown" | "rst" | "doc" | "docx" | "odt" | "rtf" | "pdf" | "tex",

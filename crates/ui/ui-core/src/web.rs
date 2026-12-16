@@ -373,7 +373,7 @@ impl WebRender for ListRow {
             out.push_str("<div class=\"w-row-lead\">");
             ctx.render_part("leading", out);
             out.push_str("</div>");
-        } else if let Some(icon) = props.icon {
+        } else if let Some(icon) = props.glyph() {
             out.push_str("<span class=\"w-row-icon\">");
             out.push_str(&ctx.icon_svg(icon));
             out.push_str("</span>");
@@ -969,7 +969,7 @@ impl WebRender for IconWidget {
             let _ = write!(out, " role=\"img\" aria-label=\"{}\"", escape(desc));
         }
         out.push('>');
-        out.push_str(&ctx.icon_svg(props.icon));
+        out.push_str(&ctx.icon_svg(props.glyph()));
         out.push_str("</span>");
     }
 }

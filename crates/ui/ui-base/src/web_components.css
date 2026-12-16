@@ -582,6 +582,8 @@ html, body {
   border-color: var(--tilo-face-edge, var(--tilo-border));
   color: var(--tilo-text);
 }
+.w-btn:active:not(:disabled) { transition-duration: 0s; }
+@media (prefers-reduced-motion: reduce) { .w-btn { transition: none; } }
 .w-btn.secondary:hover:not(:disabled) { background: var(--tilo-secondary-hover, var(--tilo-hover)); }
 .w-btn.primary {
   background: var(--tilo-accent);
@@ -613,6 +615,7 @@ html, body {
 .w-btn.icon-only { width: 32px; padding: 0; }
 .w-btn.icon-only.small { width: 26px; }
 .w-btn.icon-only.large { width: 38px; }
+.w-btn:is(.plain,.secondary):active:not(:disabled) { background: var(--tilo-pressed, var(--tilo-selected)); }
 .w-btn.tile { position: relative; border-radius: 25%; }
 .w-btn.tile :is(.w-badge, .w-dot) { position: absolute; inset-inline-end: -3px; top: -3px; }
 .w-btn.tile .w-badge { min-width: 15px; padding: 0 3px; font-size: 10px; line-height: 15px; }
