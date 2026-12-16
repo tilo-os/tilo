@@ -549,5 +549,6 @@ fn adding_a_device_delivers_the_approved_code_to_settings() {
         offers(s, "Copy code")
     });
     assert!(offers(session, "Show code"));
-    assert!(session.read("session:invite").unwrap()["ticket"] == "");
+    let unscoped = session.read("session:invite").unwrap();
+    assert!(unscoped["ticket"].as_str().is_some_and(str::is_empty));
 }
