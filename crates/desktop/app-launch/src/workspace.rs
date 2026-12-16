@@ -20,6 +20,8 @@ use tilo_capabilities::Effect;
 use tilo_capabilities::LaunchGrants;
 use tilo_capabilities::Scope;
 
+pub use launcher::capabilities::Folder;
+
 /// One workspace, as a launch into it needs it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Workspace {
@@ -135,6 +137,14 @@ impl Workspace {
         self.grants.sandbox.iter().any(|cap| {
             cap.names_app(app) && matches!(cap.scope, Scope::NetHost(_) | Scope::NetCalls)
         })
+    }
+
+    /// The folders a launch of `app` binds, and whether it may write each, as of `now`: the
+    /// filesystem half of the sandbox [`Self::write_grants`] has the launcher build, which the
+    /// session follows while the app runs ([`crate::workspace`]).
+    #[must_use]
+    pub fn granted_folders(&self, app: &str, now: Option<u64>) -> Vec<Folder> {
+        launcher::capabilities::granted_folders(app, &self.grants_for_launch(app).sandbox, now)
     }
 
     /// Write the grants where `tilo-launcher --capabilities` reads them, and

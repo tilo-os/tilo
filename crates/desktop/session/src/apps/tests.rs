@@ -1022,3 +1022,222 @@ fn a_decision_made_ahead_wakes_no_pass_and_the_open_takes_it() {
         "the open took the decision without a pass either"
     );
 }
+
+/// Install [`READER`] in `home`'s own app store, as the device's daemon installs a package: the
+/// store the environment names holds one entry, whose payload the launcher would start.
+fn install_reader(home: &mut tilo_test_env::TestHome, app: &str) {
+    use std::fmt::Write as _;
+    let store = home.data().join("tilo-apps");
+    let payload = store.join("payload").join(app);
+    std::fs::create_dir_all(payload.join("bin")).expect("the package's directory");
+    let manifest = payload.join("manifest.toml");
+    std::fs::write(
+        &manifest,
+        format!(
+            "[package]\n\
+             id = \"{app}\"\n\
+             version = \"1.0.0\"\n\
+             kind = \"app\"\n\
+             name = \"Reader\"\n\
+             \n\
+             [publisher]\n\
+             identity = \"ed25519:{key}\"\n\
+             signature = \"\"\n\
+             \n\
+             [sandbox]\n\
+             namespaces = [\"user\"]\n\
+             seccomp = \"tilo-default\"\n\
+             landlock = \"strict\"\n\
+             \n\
+             [sandbox.net]\n\
+             mode = \"off\"\n\
+             \n\
+             [entrypoint]\n\
+             bin = \"bin/app\"\n\
+             type = \"gui\"\n",
+            key = "11".repeat(32),
+        ),
+    )
+    .expect("the package's manifest");
+    let mut registry = String::new();
+    writeln!(
+        registry,
+        "[[entry]]\nid = \"{app}\"\nversion = \"1.0.0\"\n\
+         payload_root = \"{payload}\"\nmanifest_path = \"{manifest}\"\n",
+        payload = payload.display(),
+        manifest = manifest.display(),
+    )
+    .expect("a registry row is written into a string");
+    std::fs::write(store.join("registry.toml"), registry).expect("the app registry");
+    let none = home.data().join("no-system-apps");
+    let none_payloads = home.data().join("no-system-payloads");
+    std::fs::create_dir_all(&none).expect("an empty system store");
+    std::fs::create_dir_all(&none_payloads).expect("an empty system payload store");
+    home.env()
+        .set("TILO_APPS_DATA_DIR", &store)
+        .set("TILO_APPS_SYSTEM_DIR", &none)
+        .set("TILO_APPS_SYSTEM_PAYLOAD_DIR", &none_payloads);
+}
+
+/// The workspace `workspace` grants `app` `folders`, as the person granted them: one grant per
+/// folder, through the app, and nothing else.
+fn grant_folders(
+    desktop: &ShellDesktop,
+    workspace: &str,
+    app: &str,
+    folders: &[(&Path, tilo_capabilities::Access)],
+) {
+    use tilo_action_policy::Grantee;
+    use tilo_capabilities::{CapOverride, Scope};
+    let sandbox: Vec<CapOverride> = folders
+        .iter()
+        .map(|(path, access)| {
+            CapOverride::grant(
+                Grantee::person("ada"),
+                Scope::FsPath(path.display().to_string()),
+                *access,
+            )
+            .through(app)
+        })
+        .collect();
+    desktop.with_policy(|policy| {
+        let handle = policy.handle();
+        let mut shared = handle.shared.borrow_mut();
+        let held = shared
+            .tree
+            .workspaces
+            .iter_mut()
+            .find(|held| held.id().to_string() == workspace)
+            .expect("the shell holds the workspace");
+        held.sandbox = sandbox;
+    });
+}
+
+/// A folder the workspace stops granting an app is gone from the app that runs: a sandbox cannot
+/// lose a bind it was started with, so the app closes and starts again from the grants the
+/// workspace holds now, and the person is told which folder it was.
+#[test]
+fn a_folder_the_workspace_stops_granting_takes_the_running_app_with_it() {
+    const APP: &str = "so.tilo.reader";
+    let mut home = tilo_test_env::TestHome::new().expect("a home");
+    install_reader(&mut home, APP);
+    let granted = home.home().join("granted");
+    let kept = home.home().join("kept");
+    for folder in [&granted, &kept] {
+        std::fs::create_dir_all(folder).expect("the person's folder");
+    }
+    // The launcher this session starts packages through: what it runs is no part of what this
+    // proves, so it waits while the test reads what it was handed.
+    let launcher =
+        tilo_test_env::stand_in(home.home().join("tilo-launcher"), "hold\n").expect("a launcher");
+    let apps = Apps::with_launcher(
+        SessionEnvironment::from_process(),
+        None,
+        Some(launcher.path().to_owned()),
+    );
+    let workspace_id = tilo_desktop_model::WorkspaceId::from_u128(1);
+    let workspace = workspace_id.to_string();
+    let desktop = crate::platform::surfaces::desktop(workspace_id, 7);
+    desktop.with_policy(|policy| policy.set_viewport_width(1200.0));
+    apps.attach(desktop.clone());
+    grant_folders(
+        &desktop,
+        &workspace,
+        APP,
+        &[
+            (&granted, tilo_capabilities::Access::Write),
+            (&kept, tilo_capabilities::Access::Read),
+        ],
+    );
+    // The folders the launch that starts now is bound with, where the launcher reads them: what
+    // planning writes and the launcher mounts.
+    let caps = apps
+        .workspace_named(&workspace)
+        .directory
+        .join(format!("launch-{APP}.json"));
+    let bound = |caps: &Path| {
+        launcher::capabilities::granted_folders(
+            APP,
+            &launcher::capabilities::load_capability_file(caps).sandbox,
+            None,
+        )
+    };
+
+    let started = apps
+        .start_at(
+            &Launch::Package {
+                app: APP.to_owned(),
+                open: None,
+            },
+            &apps.workspace_named(&workspace),
+            Some(7),
+        )
+        .expect("the app starts");
+    assert!(started, "the app's window is on its way");
+    let held = bound(&caps);
+    assert!(
+        held.iter()
+            .any(|folder| folder.path == granted && folder.writable),
+        "the app may write the folder the workspace grants it: {held:?}"
+    );
+    assert!(
+        held.iter()
+            .any(|folder| folder.path == kept && !folder.writable),
+        "the app may read the other: {held:?}"
+    );
+
+    // The workspace takes the folder back: its grants stop naming it.
+    grant_folders(
+        &desktop,
+        &workspace,
+        APP,
+        &[(&kept, tilo_capabilities::Access::Read)],
+    );
+    apps.follow();
+    // The app ended because the workspace took the folder. Its end reaches the session as any
+    // launch's does, and the launcher's own end of it may not have been read yet: the test reports
+    // it, as it reports any end.
+    let held_a_launch = apps
+        .state
+        .borrow()
+        .launched
+        .values()
+        .any(|launch| launch.app == APP);
+    if held_a_launch {
+        let id = *apps
+            .state
+            .borrow()
+            .launched
+            .iter()
+            .find(|(_, launch)| launch.app == APP)
+            .map(|(id, _)| id)
+            .expect("the launch is recorded");
+        apps.state.borrow().spawner.report(Event {
+            id,
+            app: APP.to_owned(),
+            title: "Reader".to_owned(),
+            end: End::exited(0),
+            killed: false,
+            asked_to_end: true,
+            said: OutputTail::default(),
+        });
+        apps.follow();
+    }
+    let restarted = bound(&caps);
+    assert!(
+        !restarted.iter().any(|folder| folder.path == granted),
+        "the app starts again bound with no grant on the folder the workspace took: {restarted:?}"
+    );
+    assert!(
+        restarted.iter().any(|folder| folder.path == kept),
+        "and still reads the folder it keeps: {restarted:?}"
+    );
+    assert!(
+        apps.state
+            .borrow()
+            .launched
+            .values()
+            .any(|launch| launch.app == APP),
+        "the app is running again"
+    );
+}

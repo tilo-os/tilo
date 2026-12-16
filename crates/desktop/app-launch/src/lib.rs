@@ -62,7 +62,7 @@ pub use plan::{Kind, PlanContext, PlanError, Planned};
 #[cfg(target_os = "linux")]
 pub use spawner::{Adopted, Handed, KeptDirs};
 pub use spawner::{Cause, End, Event, Spawner, Started, Teardown};
-pub use workspace::Workspace;
+pub use workspace::{Folder, Workspace};
 
 /// Name the surface the package `planned` runs ships, before its process
 /// starts: the person-record kinds it declares are what the identity service

@@ -89,22 +89,11 @@ impl CapabilityPlan {
                 continue;
             }
             match &cap.scope {
-                Scope::FsPath(raw) => {
-                    let resource = ResourceRef::FsPath(raw.clone());
-                    let writable = allows(app_id, &resource, Access::Write, caps, now);
-                    let readable = writable || allows(app_id, &resource, Access::Read, caps, now);
-                    if !readable {
-                        continue;
+                Scope::FsPath(_) => {
+                    if let Some((path, writable)) = folder_of(app_id, cap, caps, now) {
+                        let slot = fs.entry(path).or_insert(false);
+                        *slot |= writable;
                     }
-                    if !is_bindable_path(raw) {
-                        tracing::warn!(
-                            path = %raw,
-                            "ignoring filesystem capability: not an absolute path below the root"
-                        );
-                        continue;
-                    }
-                    let slot = fs.entry(raw.clone()).or_insert(false);
-                    *slot |= writable;
                 }
                 Scope::Device(device) => {
                     // `Read` is the floor of the verb ladder, so a grant phrased in any verb answers
@@ -177,6 +166,65 @@ impl CapabilityPlan {
         plan.devices = devices;
         plan
     }
+}
+
+/// One folder a launch's sandbox binds, and whether it may be written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    pub path: PathBuf,
+    /// The app may write it, not only read it.
+    pub writable: bool,
+}
+
+/// What `cap` grants `app` of one folder, as of `now`: the path it binds and whether it may be
+/// written. `None` when the caps neither grant nor allow it any more.
+fn folder_of(
+    app: &str,
+    cap: &CapOverride,
+    caps: &[CapOverride],
+    now: Option<u64>,
+) -> Option<(String, bool)> {
+    let Scope::FsPath(raw) = &cap.scope else {
+        return None;
+    };
+    let resource = ResourceRef::FsPath(raw.clone());
+    let writable = allows(app, &resource, Access::Write, caps, now);
+    let readable = writable || allows(app, &resource, Access::Read, caps, now);
+    if !readable {
+        return None;
+    }
+    if !is_bindable_path(raw) {
+        tracing::warn!(
+            path = %raw,
+            "ignoring filesystem capability: not an absolute path below the root"
+        );
+        return None;
+    }
+    Some((raw.clone(), writable))
+}
+
+/// The folders `caps` bind for `app`, as of `now`, and whether each may be written: the
+/// filesystem half of a launch's sandbox, which is what follows a live grant.
+#[must_use]
+pub fn granted_folders(app: &str, caps: &[CapOverride], now: Option<u64>) -> Vec<Folder> {
+    let mut folders: BTreeMap<String, bool> = BTreeMap::new();
+    for cap in caps {
+        // Only grants nominate a resource, and only this app's.
+        if cap.effect != Effect::Grant || !cap.names_app(app) {
+            continue;
+        }
+        if let Some((path, writable)) = folder_of(app, cap, caps, now) {
+            let slot = folders.entry(path).or_insert(false);
+            *slot |= writable;
+        }
+    }
+    folders
+        .into_iter()
+        .map(|(path, writable)| Folder {
+            path: PathBuf::from(path),
+            writable,
+        })
+        .collect()
 }
 
 /// The variable naming a file-backed secret store, as `tilo_secrets` reads it
