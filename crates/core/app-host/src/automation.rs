@@ -683,6 +683,10 @@ pub fn fired_context(trigger: &TriggerSpec) -> ActionContext {
     context
 }
 
+/// The input a shortcut declares to be handed what fired it: the trigger's kind, and who made
+/// the change and what they did where the event names them.
+pub const CONTEXT_INPUT: &str = "context";
+
 /// The `context` input a shortcut declaring one is handed: what fired it.
 #[must_use]
 pub fn context_input(
@@ -692,10 +696,10 @@ pub fn context_input(
     shortcut
         .inputs
         .iter()
-        .any(|input| input.name == crate::triggers::CONTEXT_INPUT && input.ty == ParamType::Object)
+        .any(|input| input.name == CONTEXT_INPUT && input.ty == ParamType::Object)
         .then(|| {
             (
-                crate::triggers::CONTEXT_INPUT.to_owned(),
+                CONTEXT_INPUT.to_owned(),
                 serde_json::to_value(context).unwrap_or(Value::Null),
             )
         })

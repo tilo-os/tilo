@@ -79,9 +79,7 @@ pub const WORKSPACE_INPUT: &str = "workspace";
 /// content address of its picture.
 pub const EMOJI_INPUT: &str = "emoji";
 
-/// The input a shortcut declares to be handed what fired it: the trigger's kind, and who made
-/// the change and what they did where the event names them.
-pub const CONTEXT_INPUT: &str = "context";
+pub use crate::automation::CONTEXT_INPUT;
 
 /// Where a firing's run starts: the device's action broker, which checks again that the
 /// shortcut still exists and that its saver may still run it.
