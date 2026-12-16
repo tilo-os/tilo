@@ -6747,7 +6747,7 @@ name = "os-dev-image-{arch}"
 # it) and builds on the Rust toolchain image by digest.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/os-image.sh dev {arch} /target/os/{arch}/image /target/publish/os-dev/{arch} /target/os/{arch}/compiled-dev"
-needs = ["image-rpms-{arch}", "rpm-snapshot-{arch}", "os-image-{arch}", "os-dev-packages-{arch}", "os-compile-dev-{arch}", "env-runtime-dev-{arch}", "model-catalog-dev-{arch}", "signing-tools"]
+needs = ["policy/dev-image-contract", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-image-{arch}", "os-dev-packages-{arch}", "os-compile-dev-{arch}", "env-runtime-dev-{arch}", "model-catalog-dev-{arch}", "signing-tools"]
 env = { TILO_DEV_PACKAGES = "/target/publish/os-dev-packages/{arch}" }
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
@@ -7414,7 +7414,7 @@ on = ["idle:240m", "stable"]
 # it) and builds on the Rust toolchain image by digest.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/os-image.sh dev {arch} /target/os/{arch}/image /target/publish/os-dev/{arch} /target/os/{arch}/compiled-dev"
-needs = ["image-rpms-{arch}", "rpm-snapshot-{arch}", "os-image-{arch}", "os-dev-packages-{arch}", "os-compile-dev-{arch}", "env-runtime-dev-{arch}", "signing-tools"]
+needs = ["policy/dev-image-contract", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-image-{arch}", "os-dev-packages-{arch}", "os-compile-dev-{arch}", "env-runtime-dev-{arch}", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_DEV_LOOP = "1", TILO_DEV_PACKAGES = "/target/publish/os-dev-packages/{arch}" }
 requires = ["arch={arch}", "disk-100g"]
@@ -7903,7 +7903,7 @@ name = "os-board-base-aarch64"
 # it) and builds on the Rust toolchain image by digest.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/os-image.sh dev aarch64 /target/os/aarch64/image /target/publish/os-board-base/aarch64 /target/os/aarch64/compiled-dev"
-needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-image-aarch64", "os-board-packages-aarch64", "os-compile-dev-aarch64", "env-runtime-dev-aarch64", "model-catalog-dev-aarch64", "signing-tools"]
+needs = ["policy/dev-image-contract", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-image-aarch64", "os-board-packages-aarch64", "os-compile-dev-aarch64", "env-runtime-dev-aarch64", "model-catalog-dev-aarch64", "signing-tools"]
 env = { TILO_DEV_PACKAGES = "/target/publish/os-board-packages/aarch64" }
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=aarch64", "disk-100g"]

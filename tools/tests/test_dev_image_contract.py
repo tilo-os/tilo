@@ -96,7 +96,13 @@ class DevImageContractTests(unittest.TestCase):
         self.assertIn("registry.tilo.so/tilo/tilo", "\n".join(self.findings(root)))
         # An image build checks its own files and leaves this one scan to the policy suite: the
         # build is keyed by what it reads, and this rule reads every script in the repository.
-        self.assertEqual([str(f) for f in check.audit(root, names=False)], [])
+        self.assertEqual(check.audit_image(root), [])
+
+    def test_image_checks_need_no_ci_graph_but_policy_requires_it(self):
+        root = self.fixture()
+        (root / "t.toml").unlink()
+        self.assertEqual(check.audit_image(root), [])
+        self.assertIn("t.toml: cannot be read", "\n".join(self.findings(root)))
 
     def test_dev_server_image_stays_a_development_image(self):
         with self.subTest(phase='it adds to the server image instead of copying it'):

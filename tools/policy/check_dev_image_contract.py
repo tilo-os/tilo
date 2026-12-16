@@ -500,28 +500,29 @@ def check_production_containerfiles(repo: Path) -> list[Finding]:
     return findings
 
 
-def audit(repo: Path = REPO, names: bool = True) -> list[Finding]:
-    findings = [*check_dev_containerfile(repo), *check_dev_server_containerfile(repo),
-                *check_dev_server_never_released(repo),
-                *check_builder_packages(repo), *check_production_policy(repo),
-                *check_production_containerfiles(repo)]
-    # Which scripts build the dev image reads every shell script there is, so it is the one rule
-    # an image build leaves out: t keys a build by what it reads, and every script would be an
-    # input of every dev image.
-    if names:
-        findings += check_dev_image_names(repo)
-    return findings
+def audit_image(repo: Path) -> list[Finding]:
+    """Rules on the contents and recipes of the images themselves."""
+    return [*check_dev_containerfile(repo), *check_dev_server_containerfile(repo),
+            *check_builder_packages(repo), *check_production_policy(repo),
+            *check_production_containerfiles(repo)]
+
+
+def audit(repo: Path = REPO) -> list[Finding]:
+    # The full policy is a prerequisite of each dev image. Read the release graph
+    # and scripts here so unrelated CI edits need only this check to run again.
+    return [*audit_image(repo), *check_dev_server_never_released(repo),
+            *check_dev_image_names(repo)]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", type=Path, default=REPO)
     parser.add_argument("--build", action="store_true",
-                        help="the rules an image build checks before it starts, leaving out which "
-                             "scripts build the dev image (that one reads every script in the "
-                             "repository; the policy suite runs the whole contract on every change)")
+                        help="check the image recipes and contents only. The full policy also "
+                             "checks the release graph and image names in scripts.")
     args = parser.parse_args(argv)
-    findings = audit(args.repo.resolve(), names=not args.build)
+    repo = args.repo.resolve()
+    findings = audit_image(repo) if args.build else audit(repo)
     if findings:
         print(f"dev image contract failed ({len(findings)} problem(s)):\n", file=sys.stderr)
         for finding in findings:
@@ -529,7 +530,7 @@ def main(argv: list[str] | None = None) -> int:
             print(finding.headline(), flush=True)
             print(finding.detail() + "\n", file=sys.stderr)
         return 1
-    print(f"Dev image contract OK ({len(production_containerfiles(args.repo.resolve()))} production "
+    print(f"Dev image contract OK ({len(production_containerfiles(repo))} production "
           "Containerfiles carry nothing dev-only)", file=sys.stderr)
     return 0
 
