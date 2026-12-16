@@ -105,8 +105,15 @@ pub struct ReadingProps {
     /// Inspect a destination without navigating. A zero-based page (spread in two-up)
     /// or a percentage from 0 to 100 in continuous mode. Omit to end the preview.
     pub preview_at: Option<i64>,
+    /// Inspect another section in the same viewport. Supply its ordinal and
+    /// preview_value together. Neither changes the visible text or the bookmark.
+    pub preview_section: Option<i64>,
+    /// Text of the other section to measure while preview_at is set.
+    pub preview_value: Option<tilo_ui_graph::rich::RichText>,
     /// The measured passage as in `showing`, then the requested destination and
-    /// section (0 when omitted). Sent again if reflow changes the destination.
+    /// section (0 when omitted). For another section a seventh entry gives
+    /// its page count, or the largest scroll percentage (0 or 100) in continuous
+    /// mode. Sent again if reflow changes the destination.
     #[component(event(value = Vec<i64>))]
     pub previewed: Event,
     /// The block to show, counted from 0: the page it stands on is the page shown. Asking for
@@ -195,7 +202,8 @@ pub struct Reading {
     reported_end: Option<bool>,
     preview_at: Option<i64>,
     previewed: Event,
-    reported_preview: Option<[i64; 6]>,
+    preview: Option<Box<SectionPreview>>,
+    reported_preview: Option<[i64; 7]>,
     selected: Event,
     showing: Event,
     rect: Rect,
@@ -244,6 +252,14 @@ fn sample_text(heading: Option<String>, text: String) -> tilo_ui_graph::rich::Ri
         blocks,
         ..Default::default()
     }
+}
+
+/// Only the destination under inspection is kept. Moving the slider reuses
+/// the layout until the section, typography or viewport changes.
+struct SectionPreview {
+    section: i64,
+    value: tilo_ui_graph::rich::RichText,
+    laid: std::cell::OnceCell<Laid>,
 }
 
 /// A chapter laid out for the current text and typography.
@@ -394,6 +410,10 @@ impl Reading {
         let Some(laid) = &self.laid else {
             return 1;
         };
+        self.pages_in(laid)
+    }
+
+    fn pages_in(&self, laid: &Laid) -> usize {
         let pages = laid.layout.page_count();
         if self.mode == ReadingMode::TwoUp {
             pages.div_ceil(2).max(1)
@@ -431,6 +451,9 @@ impl Reading {
         // A resize moves the lines under a drag. Its source character
         // offsets stay valid until set_props receives different text.
         self.laid = Some(self.typeset(self.text.as_ref(), w, h, text));
+        if let Some(preview) = &mut self.preview {
+            preview.laid.take();
+        }
         for sheet in &mut self.adjacent {
             sheet.laid.take();
         }
@@ -527,7 +550,7 @@ impl Reading {
 
     /// Resolve navigation only against the final column. A layout probe may
     /// be wider or taller, and can never change a person's reading position.
-    fn present_page(&mut self) {
+    fn present_page(&mut self, text: &mut TextRenderer) {
         if self.laid.is_none() {
             return;
         }
@@ -545,7 +568,7 @@ impl Reading {
         }
         self.note_page_start();
         if reflow || self.reported_preview.is_none() {
-            self.report_preview();
+            self.report_preview(text);
         }
         // The text anchor can stay fixed while resizing reveals or hides the end.
         // Measure the settled viewport independently of passage notifications.
@@ -618,11 +641,10 @@ impl Reading {
     }
 
     fn location_of(&self, page: usize) -> Option<(usize, usize)> {
-        self.location_at(page, self.place)
+        self.location_at(self.laid.as_ref()?, page, self.place)
     }
 
-    fn location_at(&self, page: usize, place: f64) -> Option<(usize, usize)> {
-        let laid = self.laid.as_ref()?;
+    fn location_at(&self, laid: &Laid, page: usize, place: f64) -> Option<(usize, usize)> {
         let start =
             laid.layout.pages.get(page).copied().unwrap_or(0.0) + self.offset_at(laid, place);
         let b = laid.layout.blocks.iter().find(|b| b.bottom > start)?;
@@ -646,15 +668,23 @@ impl Reading {
         [block, character, offset, length].map(|n| i64::try_from(n).unwrap_or(i64::MAX))
     }
 
-    // Resolve only the requested window in the existing layout. A preview never
-    // touches the live anchor, emits a turn or starts a transition.
-    fn report_preview(&mut self) {
+    // A preview never touches the live anchor, emits a turn or starts a transition.
+    fn report_preview(&mut self, text: &mut TextRenderer) {
         let (Some(target), Some(laid)) = (self.preview_at, &self.laid) else {
             return;
         };
         if self.previewed.is_none() {
             return;
         }
+        let (laid, section) = if let Some(other) = &self.preview {
+            let layout = other
+                .laid
+                .get_or_init(|| self.typeset(Some(&other.value), laid.width, laid.height, text));
+            (layout, other.section)
+        } else {
+            (laid, self.section.unwrap_or_default())
+        };
+        let count = self.pages_in(laid);
         let (page, place) = if self.mode == ReadingMode::Continuous {
             (
                 0,
@@ -663,25 +693,28 @@ impl Reading {
         } else {
             let page = usize::try_from(target.max(0))
                 .unwrap_or(usize::MAX)
-                .min(self.bound());
+                .min(count.saturating_sub(1));
             (self.spread_start(page), 0.0)
         };
-        let Some((block, character)) = self.location_at(page, place) else {
-            return;
-        };
+        let (block, character) = self.location_at(laid, page, place).unwrap_or_default();
         let [block, character, offset, length] = Self::passage_position(laid, block, character);
-        let result = [
-            block,
-            character,
-            offset,
-            length,
-            target,
-            self.section.unwrap_or_default(),
-        ];
+        let extent = if self.mode == ReadingMode::Continuous {
+            if self.scroll_extent(laid) > 0.0 {
+                100
+            } else {
+                0
+            }
+        } else {
+            i64::try_from(count).unwrap_or(i64::MAX)
+        };
+        let result = [block, character, offset, length, target, section, extent];
         if self.reported_preview != Some(result) {
             self.reported_preview = Some(result);
-            self.previewed
-                .fire(Some(Value::List(result.map(Value::Int).into())));
+            // Preserve the six fields of a live-section inspection.
+            let fields = if self.preview.is_some() { 7 } else { 6 };
+            self.previewed.fire(Some(Value::List(
+                result[..fields].iter().copied().map(Value::Int).collect(),
+            )));
         }
     }
 
@@ -1303,6 +1336,7 @@ impl Described for Reading {
             reported_end: None,
             preview_at: None,
             previewed: Event::None,
+            preview: None,
             reported_preview: None,
             selected: Event::None,
             showing: Event::None,
@@ -1377,6 +1411,8 @@ impl Described for Reading {
             page,
             place,
             preview_at,
+            preview_section,
+            preview_value,
             previewed,
             reveal,
             reveal_character,
@@ -1424,8 +1460,7 @@ impl Described for Reading {
         // never walk the chapter, and a style change can keep the same
         // number of marks while changing the layout.
         let text_changed = self.text != value;
-        let typeset = text_changed
-            || style != self.style
+        let typography_changed = style != self.style
             || face.as_deref().is_some_and(|face| face != self.face)
             || mode
                 .as_deref()
@@ -1433,6 +1468,21 @@ impl Described for Reading {
             || language
                 .as_deref()
                 .is_some_and(|l| !l.is_empty() && l != self.language);
+        let typeset = text_changed || typography_changed;
+        // A confirmed preview already has the destination's line breaks.
+        // Transfer them only for the same source and typography. lay_out
+        // still checks the final viewport dimensions before drawing.
+        let prepared = self
+            .preview
+            .as_mut()
+            .filter(|preview| {
+                !typography_changed
+                    && preview_at.is_none()
+                    && section != self.section
+                    && section == Some(preview.section)
+                    && value.as_ref() == Some(&preview.value)
+            })
+            .and_then(|preview| preview.laid.take());
         if typeset
             || paper
                 .as_deref()
@@ -1493,7 +1543,25 @@ impl Described for Reading {
             self.reported_end = None;
         }
         self.at_end = at_end;
-        if self.preview_at != preview_at
+        let other = preview_section
+            .zip(preview_value)
+            .filter(|_| preview_at.is_some());
+        let preview_changed = match (&self.preview, &other) {
+            (Some(old), Some((section, value))) => old.section != *section || old.value != *value,
+            (None, None) => false,
+            _ => true,
+        };
+        if preview_changed {
+            self.preview = other.map(|(section, value)| {
+                Box::new(SectionPreview {
+                    section,
+                    value,
+                    laid: std::cell::OnceCell::new(),
+                })
+            });
+        }
+        if preview_changed
+            || self.preview_at != preview_at
             || self.previewed.is_none()
             || self.section != section
             || text_changed
@@ -1564,8 +1632,9 @@ impl Described for Reading {
             self.dirty = true;
         }
         // Hand the outgoing layout to the turn above before invalidating it.
-        if typeset {
-            self.laid = None;
+        if typeset || prepared.is_some() {
+            self.reflow |= prepared.is_some();
+            self.laid = prepared;
         }
         if changed.is_some() || text_changed {
             self.reported = None;
@@ -1679,7 +1748,7 @@ impl Widget for Reading {
             text,
         );
         if !self.sample {
-            self.present_page();
+            self.present_page(text);
         }
         self.paint(scene, transform, text, theme);
     }
@@ -2287,6 +2356,84 @@ mod tests {
                 .find(|e| e.event == "showing")
                 .unwrap();
             assert_eq!(shown.value, Some(Value::List(resized)));
+        }
+    }
+
+    #[test]
+    fn previewing_another_chapter_matches_the_passage_opened_after_resizing() {
+        for (mode, target) in [("paged", 2), ("two_up", 2), ("continuous", 70)] {
+            let (mut book, queue) = reader("Still reading here.", None);
+            let live = book.text.clone();
+            let destination = reader(
+                &"The ferry crossed the bay before the morning mist lifted. ".repeat(20),
+                None,
+            )
+            .0
+            .text;
+            let props = |inspect: Option<i64>, go: bool| ReadingProps {
+                value: if go {
+                    destination.clone()
+                } else {
+                    live.clone()
+                },
+                mode: Some(mode.to_owned()),
+                section: Some(if go { 3 } else { 1 }),
+                preview_at: inspect,
+                preview_section: inspect.map(|_| 3),
+                preview_value: inspect.and(destination.clone()),
+                page: (go && mode != "continuous").then_some(target),
+                place: (go && mode == "continuous").then_some(0.7),
+                previewed: Event::View(Intent::new(&queue, "r", "previewed")),
+                showing: Event::View(Intent::new(&queue, "r", "showing")),
+                turned: Event::View(Intent::new(&queue, "r", "turned")),
+                moved: Event::View(Intent::new(&queue, "r", "moved")),
+                pages: Event::View(Intent::new(&queue, "r", "pages")),
+                ..ReadingProps::default()
+            };
+            let preview = |expected| {
+                let events = queue.take();
+                assert_eq!(events.len(), 1, "{mode}");
+                assert_eq!(events[0].event, "previewed");
+                let Some(Value::List(view)) = &events[0].value else {
+                    panic!("no passage")
+                };
+                assert_eq!(&view[4..6], &[Value::Int(expected), Value::Int(3)]);
+                assert!(matches!(view[6], Value::Int(n) if n > target));
+                (view[..4].to_vec(), view[6].clone())
+            };
+            book.set_props(props(None, false));
+            lay_out(&mut book, 320.0, 160.0).unwrap();
+            let _ = queue.take();
+            book.set_props(props(Some(0), false));
+            lay_out(&mut book, 320.0, 160.0).unwrap();
+            let first = preview(0);
+            book.set_props(props(Some(target), false));
+            lay_out(&mut book, 320.0, 160.0).unwrap();
+            assert_ne!(first.0, preview(target).0);
+            lay_out(&mut book, 320.0, 240.0).unwrap();
+            let (position, count) = preview(target);
+            assert_eq!(
+                book.accessibility().unwrap().name.as_deref(),
+                Some("Still reading here.")
+            );
+            book.set_props(props(None, false));
+            lay_out(&mut book, 320.0, 240.0).unwrap();
+            assert!(queue.take().is_empty());
+            // Reopen after cancelling, then accept the preview on screen.
+            book.set_props(props(Some(target), false));
+            lay_out(&mut book, 320.0, 240.0).unwrap();
+            assert_eq!(preview(target).0, position);
+            book.set_props(props(None, true));
+            lay_out(&mut book, 320.0, 240.0).unwrap();
+            let shown = queue
+                .take()
+                .into_iter()
+                .find(|e| e.event == "showing")
+                .unwrap();
+            assert_eq!(shown.value, Some(Value::List(position)));
+            if mode != "continuous" {
+                assert_eq!(count, Value::Int(i64::try_from(book.page_count()).unwrap()));
+            }
         }
     }
 

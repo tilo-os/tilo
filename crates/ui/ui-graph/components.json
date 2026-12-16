@@ -7357,6 +7357,20 @@
           }
         },
         {
+          "name": "preview_section",
+          "doc": "Inspect another section in the same viewport. Supply its ordinal and preview_value together. Neither changes the visible text or the bookmark.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
+          "name": "preview_value",
+          "doc": "Text of the other section to measure while preview_at is set.",
+          "type": {
+            "option": "rich_text"
+          }
+        },
+        {
           "name": "reveal",
           "doc": "The block to show, counted from 0: the page it stands on is the page shown. Asking for the same block again after another moved the page shows it again, so a link to a passage lands on it every time.",
           "type": {
@@ -7409,7 +7423,7 @@
       "events": [
         {
           "name": "previewed",
-          "doc": "The measured passage as in `showing`, then the requested destination and section (0 when omitted). Sent again if reflow changes the destination.",
+          "doc": "The measured passage as in `showing`, then the requested destination and section (0 when omitted). For another section a seventh entry gives its page count, or the largest scroll percentage (0 or 100) in continuous mode. Sent again if reflow changes the destination.",
           "value": {
             "list": "int"
           }
