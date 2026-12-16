@@ -600,6 +600,16 @@ impl Toolbar {
         index < self.visible_count && !self.hidden.get(index).copied().unwrap_or(false)
     }
 
+    // In a compact window the toolbar and the window menu can stand side by side.
+    // Use the same continuation glyph for painting and the inspection tree.
+    fn overflow_icon(&self) -> tilo_ui_base::icons::Icon {
+        use tilo_ui_base::icons::Icon;
+        match self.orientation {
+            Orientation::Horizontal => Icon::ChevronsRight,
+            Orientation::Vertical => Icon::ChevronDown,
+        }
+    }
+
     pub fn has_overflow(&self) -> bool {
         self.items
             .iter()
@@ -1925,7 +1935,7 @@ impl Widget for Toolbar {
                 Target::Overflow,
                 "More commands",
                 None,
-                Some(tilo_ui_base::icons::Icon::MoreHorizontal),
+                Some(self.overflow_icon()),
                 false,
                 true,
             );
@@ -2244,7 +2254,7 @@ impl Widget for Toolbar {
                     }
                     Target::Overflow => (
                         "More commands".to_owned(),
-                        Some(tilo_ui_base::icons::Icon::MoreHorizontal),
+                        Some(self.overflow_icon()),
                         "toolbar.overflow".to_owned(),
                         Some(self.menu.is_open()),
                         None,

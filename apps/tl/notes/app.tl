@@ -1427,6 +1427,7 @@ view notebook(nb: Notebook) {
         nb,
         nb.notes,
         opened: open_note,
+        shows_collection: filter_mode != "" or nb.tags.any(t -> t.name == shown_tag),
         parent: n -> n.parent,
         depth: n -> .some(depth_of(n)),
         branch: n -> holds_any(nb, n),
@@ -1440,8 +1441,11 @@ view notebook(nb: Notebook) {
         drop_files: files -> import_dropped(nb, files),
         finds: words -> search_notebook(nb, words),
     ) {
-        // A file dropped anywhere on the notebook comes in as a note or as the pages of an
-        // archive it holds.
+        tools: {
+            if let n = open_note {
+                note_tools(n, format_ask, asked)
+            }
+        }
         // What the tree cannot hold: the open note's headings under it, the notebook's tags,
         // and the page beside it.
         below: {
@@ -1505,7 +1509,7 @@ view notebook(nb: Notebook) {
         }
         doc: {
             if let n = open_note {
-                note_page(n, heading_lines, heading_levels, reveal, format_ask, asked, true)
+                note_page(n, heading_lines, heading_levels, reveal, format_ask, asked)
             } else if filter_mode == "pinned" or filter_mode == "archived" {
                 filtered_notes(nb, filter_mode)
             } else if let t = nb.tags.find(x -> x.name == shown_tag) {
@@ -1732,14 +1736,13 @@ view note_editor(n: Note) {
         }
         content: {
             std.document_page {
-                note_page(n, heading_lines, heading_levels, reveal, format_ask, asked, false)
+                note_page(n, heading_lines, heading_levels, reveal, format_ask, asked)
             }
         }
     }
 }
 
-/// The standalone note keeps formatting in its window row as the page scrolls.
-/// Inside the notebook the tree already uses that row for navigation.
+/// Keep formatting in the window row as the note scrolls in either presentation.
 template view note_tools(n: Note, format_ask: State<Option<Text>>, asked: State<Int>) {
     ui.Toolbar {
         ui.ToolbarButton("Bold", icon: .bold, key: "Ctrl+B", priority: 20) {
@@ -1818,7 +1821,6 @@ template view note_page(
     reveal: State<Option<Text>>,
     format_ask: State<Option<Text>>,
     asked: State<Int>,
-    inline_tools: Bool,
 ) {
     let nb = root Notebook
     state linking: Bool = false
@@ -1886,10 +1888,6 @@ template view note_page(
                         secondary: true,
                     )
                 }
-            }
-            if inline_tools {
-                divider()
-                note_tools(n, format_ask, asked)
             }
         }
         // What `[[` offers: the notebook's notes that hold what is typed in it, asked of the

@@ -270,6 +270,31 @@ fn a_task_ticked_on_the_page_is_done_in_the_next_render() {
 }
 
 #[test]
+fn the_notebook_can_switch_from_a_document_to_its_pinned_collection() {
+    let files = files_json(&app_files());
+    let answer = open(&files, "apps/tl/notes", r#"{"scenario":"a week of notes"}"#);
+    assert_eq!(answer["ok"], true, "{}", answer["message"]);
+    let page = handle(&answer);
+    let body = answer["body"].as_str().expect("open notebook");
+    let pinned = body
+        .split_once(">Pinned<")
+        .expect("pinned shelf")
+        .0
+        .rsplit('<')
+        .find(|tag| tag.contains("data-ev="))
+        .expect("selectable shelf");
+    let updated = fire(page, pinned);
+    let shown = updated["body"].as_str().expect("collection");
+    let list = shown
+        .split_once("Pinned notes")
+        .expect("pinned collection")
+        .1;
+    assert!(list.contains("Q3 plan") && list.contains("Lentil soup"));
+    assert!(!list.contains("Groceries"));
+    tilolang_web::app_close(page);
+}
+
+#[test]
 fn a_pages_copy_link_names_the_resource_again_under_the_workspaces_page() {
     const SITE: &str = "https://tilo.so/";
     const ORIGIN: &str = "https://ada.tilo.cloud";

@@ -3253,12 +3253,20 @@ fn status_word(s: Status) -> Text {
     } else if s == .in_review { "In review" } else if s == .done { "Done" } else { "Cancelled" }
 }
 
-/// What a row says under its title: where the task stands, and on a card its labels too.
+/// Clearing the day leaves a preferred time for rescheduling. Only dated tasks show it.
+fn scheduled_clock(t: Task) -> Option<Text> {
+    if t.due != .none { if let at = t.at { .some(at.clock()) } }
+}
+
+/// Keep the time visible even in a group whose heading already names the day.
 fn row_facts(t: Task, project: Option<Project>, card: Bool) -> Option<Text> {
     let labels = if card { t.labels.sort_by(l -> l).join(" · ") } else { "" }
-    if let place = placed(t, project) {
-        .some(if labels == "" { place } else { "{place} · {labels}" })
-    } else if labels != "" { .some(labels) }
+    let details = if let place = placed(t, project) {
+        if labels == "" { place } else { "{place} · {labels}" }
+    } else { labels }
+    if let clock = scheduled_clock(t) {
+        .some(if details == "" { clock } else { "{clock} · {details}" })
+    } else if details != "" { .some(details) }
 }
 
 /// One task as a row, leaving out what the window and the row over it already say: the project
@@ -3301,7 +3309,7 @@ view task_summary(t: Task) {
         t.title,
         checkbox: t.done,
         check: check(t),
-        secondary: placed(t, .none),
+        secondary: row_facts(t, .none, false),
         meta: t.due,
         mark: t.priority,
         avatar: t.assignee,
@@ -3406,7 +3414,13 @@ template view task_body(t: Task) {
         std.body() {
             std.suggestions(t)
             stack(gap: .related) {
-                facts(t)
+                facts(t) {
+                    if let clock = scheduled_clock(t) {
+                        ui.Button(clock, icon: .clock, size: .small) {
+                            on press: set_time(t)
+                        }
+                    }
+                }
                 row(gap: .related, wrap: true, align: .center) {
                     ui.MenuButton(
                         t.project?.name ?? "Inbox",

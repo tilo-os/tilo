@@ -620,6 +620,8 @@ template view tree<R, T>(
     place_after: (T, T) -> Action,
     add: (T) -> View,
     path: (T) -> Text,
+    tools: View,
+    shows_collection: Bool = false,
     below: View,
     above: List<Filter<T>> = [],
     head: (Option<T>) -> View,
@@ -640,6 +642,9 @@ template view tree<R, T>(
         sidebar_title: meta(of).title,
         title: if let x = opened { path(x) },
     ) {
+        leading: {
+            tools
+        }
         // The window's search narrows the tree to what it finds, and where the app answers the
         // search itself (finds the words in the open document, say), does that too.
         on search(t: Text): set(found, t).then(finds(t))
@@ -720,6 +725,11 @@ template view tree<R, T>(
                     page {
                         doc
                     }
+                }
+            } else if shows_collection {
+                // A filtered collection owns its scroll viewport.
+                page {
+                    doc
                 }
             } else if items.is_empty() {
                 // A body with nothing open yet says what to do: the first one starts here, and

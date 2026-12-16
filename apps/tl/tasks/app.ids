@@ -349,6 +349,7 @@ scenario "today" = cz3k7iyh
 scenario "what got done this week" = sfwspefi
 scenario "while you were away" = c4eq6z3p
 schedule@Task = jqhwyztw
+scheduled_clock = zjjc34ry
 session_began@Task = 6k5mm32z
 session_began@Task~present = pgzbwzsm
 session_ended@Task = lvgvolrt
