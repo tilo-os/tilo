@@ -15,6 +15,9 @@ pub struct ScrollProps {
     pub follow_end: bool,
     /// Scroll sideways instead: a row wider than its column, such as a board's lists.
     pub across: bool,
+    /// One row or column of controls, such as a dock. Keep its scroll indicator compact,
+    /// follow keyboard focus and let an ordinary wheel travel along the strip.
+    pub strip: bool,
     /// Scroll both ways, for a 2D surface wider and taller than its column (a board of strips);
     /// takes precedence over `across`.
     pub both: bool,
@@ -59,6 +62,7 @@ impl Described for Scrollable {
         let ScrollProps {
             follow_end,
             across,
+            strip,
             both,
             shows_bar,
             fill_height,
@@ -78,7 +82,8 @@ impl Described for Scrollable {
             Self::new_vertical()
         };
         // Sideways, the edge that shows the view cuts it while more stands past: the fade says so.
-        if across {
+        scroll.strip = strip && !both;
+        if across || scroll.strip {
             scroll = scroll.with_edge_fade();
         }
         if follow_end {
@@ -104,7 +109,7 @@ impl Described for Scrollable {
         if let Some(label) = label {
             scroll = scroll.with_label(label);
         }
-        if reveals_focus {
+        if reveals_focus || scroll.strip {
             scroll = scroll.with_focus_reveal();
         }
         if let Some(keep) = keep {
@@ -121,7 +126,9 @@ impl Described for Scrollable {
         // How tall the scroller stands is part of how the view is built, not something one already
         // standing changes: a view that changes it is built again.
         let content_sized = !props.fill_height;
-        if content_sized != (self.max_height == Some(f32::INFINITY)) || props.centre != self.centre
+        if (props.strip && !props.both) != self.strip
+            || content_sized != (self.max_height == Some(f32::INFINITY))
+            || props.centre != self.centre
         {
             return false;
         }
@@ -138,7 +145,7 @@ impl Described for Scrollable {
             self.bar_dirty = true;
         }
         self.label = props.label;
-        self.reveal_focus = props.reveals_focus;
+        self.reveal_focus = props.reveals_focus || self.strip;
         if let Some(keep) = &props.keep {
             self.keep_in_view_asked(keep.clone(), props.asks);
         }

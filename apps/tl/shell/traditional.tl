@@ -44,7 +44,7 @@ action restore_window(s: Shell, key: Text) (label: "Restore window") {
     session.activate(place: the_place(key))
 }
 
-view minimized_windows(a: Layout) {
+view minimized_windows(a: Layout, scale: Float) {
     for p in minimized_here(a) {
         // Restore targets grow with the dock. A fixed small button beside a
         // magnifying app can move out from under the pointer on approach.
@@ -52,7 +52,7 @@ view minimized_windows(a: Layout) {
         let held = shell.minimized.find(m -> m.place == p.key and m.resource == p.resource)
         ui.Magnify(
             destination: held?.id() ?? "",
-            scale: shell.dock_scale,
+            scale: scale,
             zoom: if shell.dock_zoom { shell.dock_zoom_amount } else { 0.0 },
             axis: if side { .vertical } else { .horizontal },
         ) {
@@ -748,10 +748,10 @@ view traditional_bar() {
                     }
                     network_status()
                     battery_status(space.compact)
-                    bell()
+                    bell(false)
                     person_menu()
                 } else if part.kind == .clock {
-                    clock_or_news(space.compact, bar_is_narrow(space.width))
+                    clock_or_news(space.compact, bar_is_narrow(space.width), false)
                 } else if room == .roomy {
                     bar_part(part, false, false, true, false)
                 }

@@ -335,6 +335,11 @@ view part_row(s: Shell, part: BarPart) {
 view dock_settings(s: Shell) {
     stack(gap: .section) {
         form {
+            if s.dock_fit == .floating {
+                ui.Toggle(shown: s.dock_auto_fit, label: "Fit icons to the screen") {
+                    on check(on): fit_dock_icons(s, on)
+                }
+            }
             ui.Toggle(shown: s.dock_running, label: "Running apps") {
                 on check(on): set_dock_running(s, on)
             }

@@ -109,6 +109,8 @@ pub struct Magnify {
     /// Where the item rests: the pointer's distance is measured to this, not to the grown item,
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
+    scroll: vello::kurbo::Vec2,
+    clip: Option<Rect>,
     /// The pointer left the window since it was last seen: nothing magnifies until it is back.
     away: bool,
     motion: EffectiveMotion,
@@ -133,6 +135,8 @@ impl Magnify {
             painted_compression: 0.0,
             applied: 0.0,
             rest: Rect::ZERO,
+            scroll: vello::kurbo::Vec2::ZERO,
+            clip: None,
             away: false,
             motion: EffectiveMotion::default(),
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
@@ -153,6 +157,11 @@ impl Magnify {
         let Some(pointer) = last_pointer() else {
             return 0.0;
         };
+        // A tile behind the end of a clipped run cannot be hovered through
+        // an adjacent control. A tile just outside may still rise as a neighbour.
+        if self.clip.is_some_and(|clip| !clip.contains(pointer)) {
+            return 0.0;
+        }
         let rest = if self.rest.width() > 0.0 && self.rest.height() > 0.0 {
             self.rest
         } else {
@@ -330,6 +339,12 @@ impl Widget for Magnify {
             target.place(taffy, rect.center());
         }
         let (growing, edge) = RUN.get();
+        let scroll = tilo_ui_base::widget::layout::scroll_translation();
+        self.clip = tilo_ui_base::widget::layout_clip();
+        if !self.rest.is_zero_area() {
+            self.rest = self.rest + (scroll - self.scroll);
+        }
+        self.scroll = scroll;
         if rect != self.rect || edge != self.edge {
             self.edge = edge;
             self.rect = rect;

@@ -994,7 +994,7 @@ test('a formatting request acts once on the selected draft text', async t => {
 test('dock hover follows distance on both axes without moving its layout or swallowing the press', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
-    '<div class="w-scroll"><div class="w-drag-run">' +
+    '<div class="w-scroll strip' + (vertical ? '' : ' across') + '"><div class="w-drag-run">' +
     Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
       '" style="--grow:0.6"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
       '">' + i + '</button></div><div class="w-row" data-at="' + (vertical ? 'leading' : 'bottom') +
@@ -1102,6 +1102,19 @@ test('dock hover follows distance on both axes without moving its layout or swal
   })()`), 'App 0');
   await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   assert.equal(await tab.evaluate("document.querySelector('.w-dock-label') === null"), true);
+  assert.deepEqual(await tab.evaluate(`(() => {
+    const lane = document.querySelector('.w-scroll.strip.across');
+    lane.style.width = '96px';
+    lane.removeAttribute('data-wave-room');
+    const wheel = options => lane.querySelector('button').dispatchEvent(
+      new WheelEvent('wheel', {bubbles:true, cancelable:true, deltaY:40, ...options}));
+    const zoom = wheel({ctrlKey:true});
+    const start = lane.scrollLeft;
+    const moved = wheel({});
+    const at = lane.scrollLeft;
+    lane.scrollLeft = lane.scrollWidth;
+    return [zoom, start, moved, at, wheel({})];
+  })()`), [true, 0, false, 40, true], 'only consume a wheel that moves the dock');
   await tab.evaluate('pane.dispose()');
 });
 

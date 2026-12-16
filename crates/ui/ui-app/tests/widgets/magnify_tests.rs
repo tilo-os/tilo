@@ -557,3 +557,56 @@ fn a_rows_parts_follow_each_others_widths() {
     check(320);
     check(60);
 }
+
+#[test]
+fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
+    let lane = Scrollable::from_props(
+        "strip",
+        ScrollProps {
+            across: true,
+            strip: true,
+            content: Some(Box::new(scaled_dock(0.5, 20, Some(1.0)).no_wrap())),
+            ..Default::default()
+        },
+    );
+    let chrome = ChromeBody::from_props(
+        "dock",
+        ChromeProps {
+            name: Some("Dock".to_owned()),
+            shape: Some(ChromeShape::Rounded),
+            edge: Some(ChromeEdge::Bottom),
+            material: None,
+            over: None,
+            reserve: true,
+            body: Some(Box::new(lane)),
+        },
+    );
+    let mut driver = Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(chrome),
+        (300, 120),
+        Theme::dark(),
+    );
+    driver.relayout();
+    let home = driver.targets()["t2"];
+    let point = home.center();
+    driver.hover_at(point.x, point.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert!(driver.targets()["t2"].height() > home.height());
+    driver.scroll(0.0, -2.0);
+    driver.scroll(0.0, -2.0);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let offset = driver
+        .with_widget_mut(|lane: &mut Scrollable| lane.offset_x())
+        .unwrap();
+    assert!(
+        offset > Metrics::BASE.wheel_line * 3.0,
+        "both notches accumulate: {offset}"
+    );
+    assert!(
+        driver.targets().iter().any(|(name, rect)| name != "t2"
+            && rect.contains(point)
+            && rect.height() > home.height()),
+        "the tile now under the pointer grows"
+    );
+}

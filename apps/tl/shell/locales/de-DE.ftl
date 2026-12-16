@@ -57,6 +57,8 @@ d-wx25jsef = Größe des Docks
 
 d-hx5alotd = Dock-Einträge
 
+d-7rgac4g7 = Automatische Größenanpassung des Docks
+
 d-ffa2ohzm = Laufende im Dock
     .doc = Das Dock zeigt die laufenden Apps auch, wenn niemand sie angeheftet hat.
 
@@ -98,6 +100,8 @@ d-cejnvssb-filter-dock_finish = Ausführung des Docks
 d-cejnvssb-filter-dock_showing = Zeigen des Docks
 
 d-cejnvssb-filter-dock_size = Größe des Docks
+
+d-cejnvssb-filter-dock_auto_fit = Automatische Größenanpassung des Docks
 
 d-cejnvssb-filter-dock_running = Laufende im Dock
 
@@ -386,6 +390,10 @@ d-23faedwo = Das Dock zeigen
     .doc = Zeigt oder verbirgt das Dock: das eine Bedienelement, das es ein- und ausschaltet, sodass eine Person sieht, ob es an ist, wo sie drückt.
 
 d-23faedwo-on = Gezeigt
+
+d-cxmhajuu = Symbole an den Bildschirm anpassen
+
+d-cxmhajuu-on = Ein
 
 d-exyxrzml = Laufende Apps
     .doc = Ob das Dock die laufenden Apps zeigt, die niemand angeheftet hat.
@@ -766,6 +774,7 @@ d-6phinc3w = Teilzeile
     .w-hidden = Verborgen
 
 d-e25dashr = Dockeinstellungen
+    .w-fit-icons-to-the-screen = Symbole an den Bildschirm anpassen
     .w-running-apps = Laufende Apps
     .w-launcher-entry = Launcher-Eintrag
     .w-magnify-the-item-under-the-pointer = Den Eintrag unter dem Zeiger vergrößern
@@ -3180,6 +3189,7 @@ d-b6r7cfr6 = Weitere Optionen
 d-p5kvyqun = Dock bearbeiten
     .w-show-the-dock = Dock zeigen
     .w-icon-size = Symbolgröße
+    .w-maximum-icon-size = Maximale Symbolgröße
     .w-dock-fit = Dock-Form
     .w-dock-material = Dock-Material
     .w-add-shortcut = Verknüpfung hinzufügen

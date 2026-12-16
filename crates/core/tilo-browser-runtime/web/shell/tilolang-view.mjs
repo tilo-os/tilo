@@ -2597,6 +2597,19 @@ export function mountTilolangApp({
     }
   });
 
+  // An ordinary wheel can traverse a single row of controls. Keep native
+  // horizontal gestures, zoom, and scrolling the surrounding page at a stop.
+  surface.addEventListener('wheel', ev => {
+    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.deltaX || !ev.deltaY) return;
+    const strip = ev.target.closest?.('.w-scroll');
+    if (!strip?.matches('.strip.across') || strip.scrollWidth <= strip.clientWidth) return;
+    const before = strip.scrollLeft;
+    const step = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? strip.clientWidth : 1;
+    const direction = strip.matches(':dir(rtl)') ? -1 : 1;
+    strip.scrollLeft += direction * ev.deltaY * step;
+    if (strip.scrollLeft !== before) ev.preventDefault();
+  }, {passive: false});
+
   // Map wheel zoom
   surface.addEventListener('wheel', ev => {
     const mapEl = ev.target?.closest?.('.w-map.world');

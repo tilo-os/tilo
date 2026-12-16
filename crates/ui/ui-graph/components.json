@@ -3569,6 +3569,11 @@
           "type": "bool"
         },
         {
+          "name": "strip",
+          "doc": "One row or column of controls, such as a dock. Keep its scroll indicator compact, follow keyboard focus and let an ordinary wheel travel along the strip.",
+          "type": "bool"
+        },
+        {
           "name": "both",
           "doc": "Scroll both ways, for a 2D surface wider and taller than its column (a board of strips); takes precedence over `across`.",
           "type": "bool"

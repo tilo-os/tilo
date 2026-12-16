@@ -166,6 +166,7 @@ type Shell {
     dock_size: Size = .large
     dock_items: Collection<DockItem>
     dock_scale: Float = 1.25
+    dock_auto_fit: Bool = true
     dock_look: DockLook = .tiles
     docks: Collection<ExtraDock>
     minimized: Collection<MinimizedWindow>
@@ -330,6 +331,7 @@ action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use th
     s.preset = layout
     s.based_on = layout
     s.tuned = false
+    s.dock_auto_fit = true
     s.dock_scale = if layout == .macos {
         1.45
     } else if layout == .windows {
@@ -538,6 +540,11 @@ action dock_cards(s: Shell, corner: CardCorner) (
     group: "Cards",
 ) {
     s.cards_corner = corner
+}
+
+action fit_dock_icons(s: Shell, on: Bool) (label: "Fit icons to the screen", group: "Dock") {
+    s.dock_auto_fit = on
+    s.tuned = true
 }
 
 action set_dock_fit(s: Shell, fit: Fit) (label: "Dock: {fit}", group: "Dock") {

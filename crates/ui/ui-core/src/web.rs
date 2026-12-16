@@ -296,6 +296,9 @@ impl WebRender for Page {
 impl WebRender for Scrollable {
     fn render_web(props: ScrollProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let mut cls = String::from("w-scroll");
+        if props.strip && !props.both {
+            cls.push_str(" strip");
+        }
         if props.across {
             cls.push_str(" across");
         }

@@ -35,6 +35,11 @@ template view shell_around(
     content: View,
 ) {
     let s = shell
+    // Measure at the screen. A floating dock hugs its icons, so measuring
+    // inside it would shrink the next frame to fit the previous one.
+    let dock_span = if s.dock_edge == .left or s.dock_edge == .right {
+        space.height * space.rem - device.room.y
+    } else { space.width * space.rem }
     let dock_width = if space.compact { space.width * space.rem } else { 0.0 }
     // A dock that stays in sight takes its own room at the foot, so the windows stop at its top
     // edge rather than running under it. One that hides itself (auto-hide, or reached for at the
@@ -71,7 +76,7 @@ template view shell_around(
                         align: .center,
                         padding: if s.dock_fit == .floating { .related } else { .none },
                     ) {
-                        dock_ground(s, .top, dock_width)
+                        dock_ground(s, .top, dock_width, dock_span)
                     }
                 }
                 if let d = s.docks.find(d -> d.edge == .top) {
@@ -85,7 +90,7 @@ template view shell_around(
                         if let d = s.docks.find(d -> d.edge == .left) {
                             extra_dock(s, d)
                         } else if side_takes_room and s.dock_edge == .left {
-                            side_dock(s, .left, dock_width)
+                            side_dock(s, .left, dock_width, dock_span)
                         }
                         band {
                             content
@@ -93,7 +98,7 @@ template view shell_around(
                         if let d = s.docks.find(d -> d.edge == .right) {
                             extra_dock(s, d)
                         } else if side_takes_room and s.dock_edge == .right {
-                            side_dock(s, .right, dock_width)
+                            side_dock(s, .right, dock_width, dock_span)
                         }
                     }
                 } else {
@@ -116,7 +121,7 @@ template view shell_around(
                     distribute: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .bottom, dock_width)
+                    dock_ground(s, .bottom, dock_width, dock_span)
                 }
             }
         }
@@ -140,7 +145,7 @@ template view shell_around(
                     distribute: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .bottom, dock_width)
+                    dock_ground(s, .bottom, dock_width, dock_span)
                 }
             } else if s.dock_edge == .top {
                 row(
@@ -150,7 +155,7 @@ template view shell_around(
                     distribute: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .top, dock_width)
+                    dock_ground(s, .top, dock_width, dock_span)
                 }
             } else if s.dock_edge == .left {
                 // A dock at a leading or trailing edge hugs its own width: the layer
@@ -161,7 +166,7 @@ template view shell_around(
                     align: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .left, 0.0)
+                    dock_ground(s, .left, 0.0, dock_span)
                 }
             } else {
                 stack(
@@ -169,7 +174,7 @@ template view shell_around(
                     align: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .right, 0.0)
+                    dock_ground(s, .right, 0.0, dock_span)
                 }
             }
         }
@@ -348,7 +353,7 @@ template view band(content: View) {
 /// A dock up a side edge, in the column it takes beside the band: its body keeps the band it
 /// rests in, so a magnified item grows over the page rather than moving it, and a floating dock
 /// stands the theme's gap in from the screen's edge.
-view side_dock(s: Shell, edge: Edge, compact_width: Float) {
+view side_dock(s: Shell, edge: Edge, compact_width: Float, span: Float) {
     // Its own width, under the same rule as the dock on the foot's height: a row fills its
     // parent's width by default, so beside the band it would take half the display and leave
     // the page half its room. `fill: 0` keeps it at the dock's own band, and a full dock takes
@@ -365,7 +370,7 @@ view side_dock(s: Shell, edge: Edge, compact_width: Float) {
         // bar: the bar's band stands under it in the same layer, so the pair is centred as one.
         layers(fill) {
             stack(at: .center) {
-                dock_ground(s, edge, compact_width)
+                dock_ground(s, edge, compact_width, span)
                 stack(height: device.room.y * 1dp) {
                 }
             }
@@ -536,7 +541,7 @@ fn style_of(v: Viewing) -> Text {
 /// The dock's ground on `edge`: the theme's material for the style the person picked, edge to
 /// edge along a top or a foot and inset with rounded corners on a floating dock, which `edge`
 /// as `ui.Chrome` names it. What stands on it is the dock's own run (`dock`).
-view dock_ground(s: Shell, edge: Edge, compact_width: Float) {
+view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float) {
     if edge == .top or edge == .bottom {
         ui.Chrome(
             name: "Dock",
@@ -546,7 +551,7 @@ view dock_ground(s: Shell, edge: Edge, compact_width: Float) {
             reserve: true,
             fill: if s.dock_fit == .full { 1 } else { 0 },
         ) {
-            dock(s, compact_width)
+            dock(s, compact_width, span)
         }
     } else {
         ui.Chrome(
@@ -556,7 +561,7 @@ view dock_ground(s: Shell, edge: Edge, compact_width: Float) {
             material: if s.dock_finish == .translucent { .glass } else { .calm },
             reserve: true,
         ) {
-            dock(s, compact_width)
+            dock(s, compact_width, span)
         }
     }
 }

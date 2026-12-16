@@ -12,22 +12,22 @@
 /// edge: edge to edge and square on the `full` fit, a rounded body inset from the edges on the
 /// floating one, over what is under it. A dock on the top or bottom edge runs along that edge;
 /// one on the leading or trailing edge stands up it.
-view dock(s: Shell, compact_width: Float) {
+view dock(s: Shell, compact_width: Float, span: Float) {
     if dock_shows(s) {
         if s.editing != "" {
             if s.dock_edge == .left or s.dock_edge == .right {
                 stack(align: .center) {
                     editor_handle(s, "dock", s.id(), "Dock")
-                    dock_run(s, compact_width)
+                    dock_run(s, compact_width, span)
                 }
             } else {
                 row(align: .center) {
                     editor_handle(s, "dock", s.id(), "Dock")
-                    dock_run(s, compact_width)
+                    dock_run(s, compact_width, span)
                 }
             }
         } else {
-            dock_run(s, compact_width)
+            dock_run(s, compact_width, span)
         }
     }
 }
@@ -48,6 +48,7 @@ action resize_dock(s: Shell, element: Text, origin: Float, x: Float, y: Float) (
     label: "Resize dock",
 ) {
     if element == "dock" {
+        s.dock_auto_fit = false
         s.dock_scale = grip_size(origin, s.dock_edge, x, y)
         s.tuned = true
     } else if let d = s.docks.find(d -> d.id() == element) {
@@ -56,16 +57,21 @@ action resize_dock(s: Shell, element: Text, origin: Float, x: Float, y: Float) (
 }
 
 /// Only the release writes to the document. The drag preview belongs to this run.
-view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none) {
+view dock_grip(
+    s: Shell,
+    preview: State<Float>,
+    extra: Option<ExtraDock> = .none,
+    fitted: Float = 0.0,
+) {
     state origin: Float = 0.0
     let element = if let d = extra { d.id() } else { "dock" }
     let edge = extra?.edge ?? s.dock_edge
     let side = edge == .left or edge == .right
-    let scale = extra?.scale ?? s.dock_scale
+    let scale = if fitted > 0.0 { fitted } else { extra?.scale ?? s.dock_scale }
     // A narrow divider opens into two rails while resizing. Keep its
     // target independent of both the icon scale and the hover wave.
     let active = preview > 0.0
-    let extent = if space.compact or s.dock_size == .large { 48.0 } else { 36.0 }
+    let extent = if s.dock_size == .large { (40.0 * scale).max(36.0).min(48.0) } else { 36.0 }
     let thickness = if active { 2.0 } else { 1.5 }
     let length = if active { 0.8 } else { 0.62 }
     let split = if active { 0.14 } else { 0.0 }
@@ -99,6 +105,23 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
     }
 }
 
+/// Use the screen's offer, independent of the animated width of the lane.
+/// Reserve the grip and the neighbours that rise on hover. Once a control
+/// would fall below its regular size, the run scrolls instead.
+fn fitted_scale(s: Shell, room: Float, count: Int, running: Int) -> Float {
+    if not s.dock_auto_fit or s.dock_fit != .floating or count == 0 {
+        s.dock_scale
+    } else {
+        let large = s.dock_size == .large and s.dock_look != .compact
+        let face = if large { 40.0 } else if s.dock_size == .regular { 32.0 } else { 26.0 }
+        let gap = if s.dock_look == .tiles { 4.0 } else { 12.0 }
+        let wave = if s.dock_zoom { 2.25 * s.dock_zoom_amount } else { 0.0 }
+        let free = room - 60.0 - gap * count.to_float() - (12.0 - gap) * running.to_float()
+        let fit = free / ((count.to_float() + wave) * face)
+        s.dock_scale.min(fit.max(if large { 0.85 } else { 1.0 }))
+    }
+}
+
 /// The dock's items in a run the person rearranges by dragging one onto another place.
 /// Letting go runs `place_item`, the one action the gesture commits; a press on an item opens
 /// what it stands for. A floating dock is one compact group centred on its edge; a dock that
@@ -112,11 +135,16 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
 /// app the person never pinned names no document, so a drop could carry nothing of it — it is
 /// drawn, and pressed, and not dragged. They stand the run's own gap apart, so a badge on a
 /// tile's corner never reaches the next.
-view dock_run(s: Shell, compact_width: Float) {
+view dock_run(s: Shell, compact_width: Float, span: Float) {
     state preview: Float = 0.0
     let access = s.dock_edge == .left or s.dock_edge == .right
     let across = s.dock_fit == .full
     let running = if s.dock_running { unfiled_running(s) } else { [] }
+    let loose = running.len()
+        + if shown_style() == "so.tilo.shell:desktop" { s.minimized.len() } else { 0 }
+    let count = s.dock_items.count(i -> i.pinned or s.dock_running) + loose
+    let fitted = fitted_scale(s, span, count, loose)
+    let preferred = if preview > 0.0 { preview } else { fitted }
     // The items keep the dock's floor as one grows: a magnified tile makes the run taller, and a
     // run centred in it would lift every other tile off the floor and push a badge past the
     // body's edge. They sit on the edge the dock stands on, so a tile grows into the page, as
@@ -126,8 +154,8 @@ view dock_run(s: Shell, compact_width: Float) {
         // the dock. Keep the saved scale for the next wider display.
         let fitting = compact_width > 0.0 and s.editing == ""
         let limit = ((compact_width - 272.0) / 48.0).max(1.0)
-        let shown = if fitting { s.dock_scale.min(limit) } else { preview }
-        scroll(axis: .vertical) {
+        let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
+        ui.Scroll(strip: true) {
             stack(gap: .sibling, align: if s.dock_edge == .left { .start } else { .end }) {
                 ui.DragRun(
                     gap: if s.dock_look == .tiles { .tight } else { .sibling },
@@ -157,21 +185,28 @@ view dock_run(s: Shell, compact_width: Float) {
                     to_end: s.dock_edge == .right,
                 )
                 if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
-                    minimized_windows(layout)
+                    minimized_windows(layout, shown)
                 }
                 if not fitting {
-                    dock_grip(s, preview)
+                    dock_grip(s, preview, fitted: fitted)
                 }
             }
         }
     } else if across {
         // Keep the tray clear even at the largest scale. A long run takes
         // the whole scrolling lane, including the unused leading space.
-        let tiles = s.dock_items.len() + running.len() + s.minimized.len()
+        let tiles = count
+        let shown = if preview > 0.0 {
+            preview
+        } else if compact_width > 0.0 and s.editing == "" {
+            s.dock_scale.min(
+                ((compact_width - 144.0) / tiles.max(1).to_float() - 4.0).max(48.0) / 48.0,
+            )
+        } else { s.dock_scale }
         let centered = s.preset == .windows
             and space.width_class == .wide
             and space.width > 28.0 + tiles.to_float() * 4.0 * s.dock_scale
-        row(fill, gap: .sibling, align: .center) {
+        row(fill, gap: if space.compact { .none } else { .sibling }, align: .center) {
             if centered {
                 spacer()
             } else if not space.compact {
@@ -179,18 +214,25 @@ view dock_run(s: Shell, compact_width: Float) {
                 }
             }
             let extent = if space.compact {
-                1dp * (16.0 + 48.0 * s.dock_scale.max(1.0))
+                1dp * (16.0 + 48.0 * shown.max(1.0))
             } else if s.dock_size == .large {
-                1dp * (16.0 + 40.0 * s.dock_scale)
+                1dp * (16.0 + 40.0 * shown)
             } else {
-                1dp * (16.0 + 32.0 * s.dock_scale).max(48.0 * s.dock_scale + 2.0)
+                1dp * (16.0 + 32.0 * shown).max(48.0 * shown + 2.0)
             }
-            scroll(axis: .horizontal, fill: if centered { 0 } else { 1 }, height: extent) {
+            ui.Scroll(
+                strip: true,
+                across: true,
+                fill: if centered { 0 } else { 1 },
+                height: extent,
+            ) {
                 row(gap: .sibling, align: .center, height: extent) {
                     ui.DragRun(
                         axis: .horizontal,
                         align: .center,
-                        gap: if s.dock_look == .tiles { .tight } else { .sibling },
+                        gap: if compact_width > 0.0 {
+                            .none
+                        } else if s.dock_look == .tiles { .tight } else { .sibling },
                     ) {
                         on drop(moved: DockItem, at: Int): place_item(s, moved, at)
                         for item in s.dock_items {
@@ -201,7 +243,7 @@ view dock_run(s: Shell, compact_width: Float) {
                                     } else if item.key == "launcher" {
                                         device.show_surface(device.overlays, surface: "launcher")
                                     } else { open_item(s, item.key) }
-                                    dock_tile(s, item, preview: preview)
+                                    dock_tile(s, item, preview: shown)
                                 }
                             }
                         }
@@ -209,26 +251,30 @@ view dock_run(s: Shell, compact_width: Float) {
                     dock_running_tiles(
                         s,
                         running,
-                        preview: preview,
+                        preview: shown,
                         vertical: false,
                         to_end: s.dock_edge != .top,
                     )
                     if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
-                        minimized_windows(layout)
+                        minimized_windows(layout, shown)
                     }
                     if s.editing != "" {
                         dock_grip(s, preview)
                     }
                 }
             }
-            row(gap: .tight, align: .center, distribute: .end, fill: if centered { 1 } else { 0 }) {
+            row(
+                gap: if space.compact { .related } else { .tight },
+                align: .center,
+                distribute: .end,
+                fill: if centered { 1 } else { 0 },
+            ) {
                 if not space.compact {
                     ui.Button("Edit desktop", icon: .settings, icon_only: true, role: .plain) {
                         on press: edit_desktop(s, "dock")
                     }
                 }
-                clock_or_news(space.compact, bar_is_narrow(space.width))
-                bell()
+                clock_or_news(space.compact, bar_is_narrow(space.width), true)
                 person_menu()
             }
         }
@@ -236,11 +282,10 @@ view dock_run(s: Shell, compact_width: Float) {
         // A phone still gives every icon its full touch target. Spend spare
         // width on the preferred size before letting a long dock scroll.
         let fitting = compact_width > 0.0 and s.editing == ""
-        let count = s.dock_items.count(i -> i.pinned or s.dock_running) + running.len()
         let room = compact_width - 36.0
         let limit = ((room / count.max(1).to_float() - 6.0) / 48.0).max(1.0)
-        let shown = if fitting { s.dock_scale.min(limit) } else { preview }
-        scroll(axis: .horizontal) {
+        let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
+        ui.Scroll(strip: true, across: true) {
             row(gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
                 ui.DragRun(
                     gap: if s.dock_look == .tiles { .tight } else { .sibling },
@@ -270,10 +315,10 @@ view dock_run(s: Shell, compact_width: Float) {
                     to_end: s.dock_edge != .top,
                 )
                 if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
-                    minimized_windows(layout)
+                    minimized_windows(layout, shown)
                 }
                 if not fitting {
-                    dock_grip(s, preview)
+                    dock_grip(s, preview, fitted: fitted)
                 }
             }
         }
@@ -512,7 +557,7 @@ view extra_run(s: Shell, d: ExtraDock) {
             on press: edit_desktop(s, d.id())
         }
     } else {
-        scroll(axis: if side { .vertical } else { .horizontal }) {
+        ui.Scroll(strip: true, across: not side) {
             ui.DragRun(
                 gap: if d.look == .tiles { .tight } else { .sibling },
                 axis: if side { .vertical } else { .horizontal },

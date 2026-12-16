@@ -173,6 +173,7 @@ pub struct Scrollable {
     /// half of a scroll is [`Self::scroll_dirty`], this is the layout half.
     scroll_unplaced: bool,
     show_scrollbar: bool,
+    strip: bool,
     /// Lets `MouseInput::Pressed` hit-test the thumb/track without a prior
     /// hover edge.
     last_cursor: Point,
@@ -386,6 +387,7 @@ impl Scrollable {
             scroll_unplaced: false,
             height_limit_dirty: false,
             show_scrollbar: true,
+            strip: false,
             last_cursor: Point::ZERO,
             cursor_initialized: false,
             vbar: Scrollbar::vertical(),
@@ -1123,6 +1125,17 @@ impl Scrollable {
             return;
         };
         let now = tilo_ui_base::motion::frame_now();
+        let source = tilo_ui_base::motion::recent_input(now)
+            .unwrap_or(tilo_ui_base::tokens::MotionSource::Action);
+        self.move_along_axis(target, source, now);
+    }
+
+    fn move_along_axis(
+        &mut self,
+        target: f32,
+        source: tilo_ui_base::tokens::MotionSource,
+        now: Instant,
+    ) {
         let (tx, ty) = match self.axis {
             ScrollAxis::Vertical => (self.offset_x, target),
             ScrollAxis::Horizontal | ScrollAxis::Both => (target, self.offset_y),
@@ -1133,8 +1146,6 @@ impl Scrollable {
         );
         let drawn = vello::kurbo::Vec2::new(f64::from(self.offset_x), f64::from(self.offset_y));
         let target = vello::kurbo::Vec2::new(f64::from(tx), f64::from(ty));
-        let source = tilo_ui_base::motion::recent_input(now)
-            .unwrap_or(tilo_ui_base::tokens::MotionSource::Action);
         self.glide.stop();
         if self
             .scroll_to
@@ -1259,7 +1270,7 @@ impl Scrollable {
         let clip = self.content_viewport_rect();
         let origin = self.content_origin();
         if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {
-            tilo_ui_base::widget::with_layout_clip(clip, || {
+            tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
                 child.apply_layout(taffy, node, origin);
             });
         }
@@ -1377,7 +1388,7 @@ impl Scrollable {
         let clip = self.content_viewport_rect();
         let origin = self.content_origin();
         if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {
-            tilo_ui_base::widget::with_layout_clip(clip, || {
+            tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
                 child.apply_layout(taffy, node, origin);
             });
         }
@@ -1788,17 +1799,21 @@ impl Widget for Scrollable {
         };
         let metrics = &theme.tokens.metrics;
         self.bar_thickness = f64::from(metrics.scroll_thumb);
-        self.bar_margin =
-            f64::from((metrics.scrollbar_gutter - metrics.scroll_thumb).max(0.0) / 2.0);
-        // A scroll view keeps `metrics.scrollbar_gutter` free on its trailing
-        // edge (and its bottom edge for a horizontal bar) while its content
-        // overflows, so its bar never covers content; content that fits
-        // keeps the full width. `style_laid_out` follows the overflow.
-        let gutter = if self.show_scrollbar {
-            metrics.scrollbar_gutter
-        } else {
+        // A single strip already has padding around its controls. Keep the
+        // entire draggable track but omit the two margins around it. A
+        // persistent bar or contrast override always gets its full gutter.
+        let compact = self.strip
+            && self.overlay
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast;
+        let gutter = if !self.show_scrollbar {
             0.0
+        } else if compact {
+            metrics.scroll_thumb
+        } else {
+            metrics.scrollbar_gutter
         };
+        self.bar_margin = f64::from((gutter - metrics.scroll_thumb).max(0.0) / 2.0);
         self.content_gutter = gutter;
         let pad_right =
             taffy::LengthPercentage::length(if self.reserve_vertical && self.axis_has_vertical() {
@@ -1999,7 +2014,7 @@ impl Widget for Scrollable {
         let origin = self.content_origin();
         if let Some(c) = &mut self.child {
             if let Some(child_node) = self.child_node {
-                tilo_ui_base::widget::with_layout_clip(clip, || {
+                tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
                     c.apply_layout(taffy, child_node, origin);
                 });
                 let cl = taffy.layout(child_node).copied().unwrap_or_default();
@@ -2047,7 +2062,7 @@ impl Widget for Scrollable {
         {
             // A restored offset or a resize may need clamping. Publish
             // geometry at the final offset in this same layout pass.
-            tilo_ui_base::widget::with_layout_clip(clip, || {
+            tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
                 c.apply_layout(taffy, child_node, origin);
             });
         }
@@ -2098,7 +2113,7 @@ impl Widget for Scrollable {
                     let clip = self.content_viewport_rect();
                     let origin = self.content_origin();
                     if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {
-                        tilo_ui_base::widget::with_layout_clip(clip, || {
+                        tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
                             child.apply_layout(taffy, node, origin);
                         });
                     }

@@ -200,13 +200,13 @@ view bar(shared: Option<LayoutStrip>) {
                     on press: session.overview()
                 }
             }
-            clock_or_news(true, true)
+            clock_or_news(true, true, false)
             spacer
             if not frames_style() {
                 network_status()
                 battery_status(true)
             }
-            bell()
+            bell(false)
             person_menu()
         }
     } else {
@@ -383,7 +383,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
     if part.kind == .spacer {
         spacer
     } else if part.kind == .clock {
-        clock_or_news(compact, narrow)
+        clock_or_news(compact, narrow, false)
     } else if part.kind == .menu {
         row(gap: if wide { .related } else { .tight }, align: .center) {
             ui.MenuButton(
@@ -469,7 +469,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
         // The canvas's bar: the notices and the person, whose menu holds the style and the
         // workspaces the canvas does not keep on its bar.
         row(gap: .related, align: .center) {
-            bell()
+            bell(false)
             person_menu()
         }
     } else if part.kind == .status {
@@ -550,7 +550,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
             }
             network_status()
             battery_status(compact)
-            bell()
+            bell(false)
             // The person's own face opens their own card: their name, status and colour, their
             // devices, pairing a new one and Settings. A question put to them shows as its dot
             // here, and their card is where it is asked properly; a person the session has not
@@ -1093,7 +1093,7 @@ view battery_status(compact: Bool) {
 /// The count is the button's own (`count:`): it stands on the bell's top trailing corner and
 /// wholly inside the button's face, so the bar's own edge never cuts it and it covers neither
 /// the bell nor the control beside it.
-view bell() {
+view bell(with_time: Bool) {
     let quiet = (device.notifications.quiet ?? "") != ""
     let name = if quiet { "Notifications silenced" } else { "Notifications" }
     let waiting = unread()
@@ -1106,11 +1106,12 @@ view bell() {
         name
     } else if waiting == 1 { "{name}, 1 unread" } else { "{name}, {waiting} unread" }
     ui.Button(
-        label,
+        if with_time { device.time.clock } else { label },
+        description: if with_time { label },
         icon: if quiet { .bell_off } else { .bell },
-        icon_only: true,
-        role: .bar,
-        size: if shell.bar_size == .small {
+        icon_only: not with_time,
+        role: if with_time { .plain } else { .bar },
+        size: if with_time or shell.bar_size == .small {
             .small
         } else if shell.bar_size == .large { .large } else { .regular },
         count: waiting + asked,

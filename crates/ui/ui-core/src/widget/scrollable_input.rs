@@ -127,6 +127,26 @@ impl Scrollable {
         false
     }
 
+    fn advance_strip(&mut self, delta: f32, source: tilo_ui_base::tokens::MotionSource) -> bool {
+        let from = self.scroll_to.target().map_or_else(
+            || self.offset_along_axis(),
+            |at| {
+                f32_of_f64(if self.axis_has_horizontal() {
+                    at.x
+                } else {
+                    at.y
+                })
+            },
+        );
+        let to = self.clamp_along_axis(from + delta);
+        if (to - from).abs() <= f32::EPSILON {
+            return false;
+        }
+        self.kinetic.reset();
+        self.move_along_axis(to, source, tilo_ui_base::motion::frame_now());
+        true
+    }
+
     /// Page/Home/End/Arrow navigation while focused. Returns `true` when
     /// the key moved the view; a non-nav key falls through to the child.
     pub(super) fn on_navigation_key(&mut self, key: &Key) -> bool {
@@ -150,6 +170,12 @@ impl Scrollable {
             Key::Named(NamedKey::ArrowLeft) if self.axis_has_horizontal() => (-LINE_STEP, 0.0),
             _ => return false,
         };
+        if self.strip && !self.snaps() {
+            return self.advance_strip(
+                if has_v { dy } else { dx },
+                tilo_ui_base::tokens::MotionSource::Keyboard,
+            );
+        }
         self.scroll_by(dx, dy);
         if self.snaps() {
             self.settle_step(dx, dy, tilo_ui_base::tokens::MotionSource::Keyboard);
@@ -174,6 +200,17 @@ impl Scrollable {
         // offset it presents draws the view there.
         if self.bound.is_some() {
             return self.on_bound_wheel(delta, phase, shift, scale_factor);
+        }
+        // A notched wheel advances a strip along its one axis. Accumulate
+        // from the pending destination so successive ticks never get lost.
+        // Trackpad pixels and touch keep the direct pan and kinetic path.
+        if self.strip
+            && !self.snaps()
+            && let MouseScrollDelta::LineDelta(x, y) = *delta
+        {
+            let across = self.axis_has_horizontal();
+            let ticks = if across && x != 0.0 { x } else { y };
+            return self.advance_strip(-ticks * line, tilo_ui_base::tokens::MotionSource::Pointer);
         }
         self.scroll_to.take_over(tilo_ui_base::motion::frame_now());
         let pixel = matches!(delta, MouseScrollDelta::PixelDelta(_));

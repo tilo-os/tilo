@@ -1366,8 +1366,19 @@ view following_face(who: device.Person, label: Text, words: Bool) {
 /// nothing a person aims at does, beside the clock rather than over it: the faces and every
 /// control keep their places, and the time stays in view while the bar says who came. A compact
 /// bar has room for one, and the news takes the time's place there.
-view clock_or_news(compact: Bool, narrow: Bool) {
+view clock_or_news(compact: Bool, narrow: Bool, notifications: Bool) {
     let board = device.people
+    // On a narrow taskbar the clock opens notifications. A live notice
+    // takes the clock's place but always leaves the bell accessible.
+    let combined = notifications
+        and compact
+        and board.following == ""
+        and board.stopped == ""
+        and board.arrived_seen == ""
+        and board.arrived.is_empty()
+        and board.waved == ""
+        and board.waved_to == ""
+        and device.time.clock != ""
     if board.following != "" or board.stopped != "" {
         follow_chip(compact)
     } else if board.arrived_seen != "" or not board.arrived.is_empty() {
@@ -1399,8 +1410,11 @@ view clock_or_news(compact: Bool, narrow: Bool) {
                 waved_notice()
             }
         }
-    } else {
+    } else if not combined {
         clock(compact)
+    }
+    if notifications {
+        bell(combined)
     }
 }
 

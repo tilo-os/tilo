@@ -1691,3 +1691,44 @@ fn a_hugging_scroll_that_fits_shows_no_bar_over_its_rows() {
     );
     assert!(!scroll.vertical_overflows(), "rows that fit do not scroll");
 }
+
+#[test]
+fn a_control_strip_respects_touch_keyboard_and_the_end_of_the_run() {
+    use tilo_ui_base::component::Described;
+    use winit::keyboard::Key;
+    let mut lane = Scrollable::from_props(
+        "shortcuts",
+        ScrollProps {
+            across: true,
+            strip: true,
+            ..ScrollProps::default()
+        },
+    );
+    lane.set_viewport_size(240., 60.);
+    lane.set_content_size(840., 60.);
+    lane.motion = Theme::light().with_reduce_motion(true).motion();
+    let wheel = |lane: &mut Scrollable, ticks| {
+        lane.on_wheel(
+            &MouseScrollDelta::LineDelta(0., ticks),
+            TouchPhase::Moved,
+            false,
+            1.0,
+        )
+    };
+    assert!(
+        !wheel(&mut lane, 1.),
+        "leave a wheel at the start to the parent"
+    );
+    assert!(lane.pan(40., 0.));
+    assert!((lane.offset_x() - 40.).abs() < 0.1);
+    assert!(wheel(&mut lane, -1.));
+    assert!(
+        lane.offset_x() > 40. && !lane.moving(),
+        "reduced motion lands immediately"
+    );
+    assert!(lane.on_navigation_key(&Key::Named(NamedKey::End)));
+    assert!((lane.offset_x() - 600.).abs() < 0.1);
+    assert!(!wheel(&mut lane, -1.));
+    assert!(lane.on_navigation_key(&Key::Named(NamedKey::Home)));
+    assert!(lane.offset_x().abs() < 0.1);
+}

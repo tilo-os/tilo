@@ -221,8 +221,35 @@ pub fn filling(mut style: taffy::Style, weight: f32) -> taffy::Style {
 }
 
 thread_local! {
+    static SCROLL_TRANSLATION: std::cell::Cell<vello::kurbo::Vec2> =
+        const { std::cell::Cell::new(vello::kurbo::Vec2::ZERO) };
     static LAYOUT_CLIP: std::cell::Cell<Option<vello::kurbo::Rect>> =
         const { std::cell::Cell::new(None) };
+}
+
+/// The displacement from scrolling alone during placement. A child
+/// anchored to its resting layout follows a pan, even while its neighbours
+/// change size. Nested viewports contribute their translations once each.
+#[must_use]
+pub fn scroll_translation() -> vello::kurbo::Vec2 {
+    SCROLL_TRANSLATION.get()
+}
+
+/// Place scrolling content at its drawn origin inside the viewport.
+pub fn with_scrolled_content<T>(
+    clip: vello::kurbo::Rect,
+    origin: vello::kurbo::Point,
+    place: impl FnOnce() -> T,
+) -> T {
+    struct Restore(vello::kurbo::Vec2);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCROLL_TRANSLATION.set(self.0);
+        }
+    }
+    let restore = Restore(scroll_translation());
+    SCROLL_TRANSLATION.set(restore.0 + (origin - clip.origin()));
+    with_layout_clip(clip, place)
 }
 
 /// The window area content is seen through while it is being placed: the

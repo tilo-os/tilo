@@ -216,13 +216,16 @@ view edit_dock(s: Shell) {
     ui.Toggle(shown: s.dock_shown, label: "Show the dock") {
         on check(on): show_dock(s, on)
     }
-    ui.Text("Icon size", role: .label)
+    let size_label = if s.dock_auto_fit and s.dock_fit == .floating {
+        std.say("Maximum icon size")
+    } else { std.say("Icon size") }
+    ui.Text(size_label, role: .label)
     ui.Slider(
         bind: s.dock_scale,
         min: 0.8,
         max: 2.0,
         step: 0.1,
-        label: "Icon size",
+        label: size_label,
         shows_value: true,
     )
     ui.ToggleGroup(caption: "Dock fit", fill: true) {
