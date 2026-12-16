@@ -76,6 +76,23 @@ update `tools/ci/packages/installer-cycle.txt` for installer tools or
 The cycle runs offline and never installs host packages. Keep the full
 installation checks below for encryption, restart and partition preservation.
 
+## Check the offline runtime before a release build
+
+Run `os/dev/resolve-env-runtime.sh --exists` from the repository root before
+starting the release image jobs. This checks the registry once for both
+architectures. The tag depends on the runtime definition and the app package
+format. Exit 1 means the requested tag is missing or invalid. Check the
+`release-env-runtime` run and its signing jobs. Exit 3 means the registry
+lookup failed, so retry when it is reachable. A successful lookup only
+confirms availability. The image build still verifies the signature.
+
+For each of `aarch64` and `x86_64`, t compiles the OS programs and packages
+the apps. The release payload includes the signed runtime so a shell can
+start offline. The image builder combines that payload with the base system,
+packages and kernel for that architecture. A development VM can use a
+locally built runtime, so a passing development install can coexist with
+a missing release runtime.
+
 ## Select the OS before tagging the installer
 
 The live installer and the OS it puts on disk have separate release identities.
