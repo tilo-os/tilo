@@ -1352,6 +1352,7 @@ d-ukun4zmh = Auf der Fläche gefragt
     .doc = Die Person hat auf der Fläche gefragt: der Hinweis, den die leere Fläche bis dahin sagt, ist gesagt (`Shell.canvas_asked`) und bleibt von nun an fort.
 
 d-dgtjjxex = Menü der Person
+    .w-notifications = Benachrichtigungen
     .w-style-and-workspaces = { $me }: Stil und Arbeitsbereiche
     .w-settings-for = Einstellungen für { $style_title }
     .w-new-workspace = Neuer Arbeitsbereich

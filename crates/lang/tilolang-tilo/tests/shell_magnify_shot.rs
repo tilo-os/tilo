@@ -540,3 +540,35 @@ fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
     settle(&mut shell);
     assert_eq!(width(&shell.harness.render_rgba()), before);
 }
+
+#[test]
+fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
+    let mut shell = StagedWindow::staged(
+        "the windows preset",
+        (320, 568),
+        tilo_ui_base::Theme::light().with_reduce_motion(true),
+    );
+    shell
+        .harness
+        .set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    shell.harness.relayout();
+    settle(&mut shell);
+    let taskbar = |name: &str| {
+        shell
+            .accessible()
+            .into_iter()
+            .find_map(|node| {
+                let bounds = node.bounds?;
+                (node.name.as_deref() == Some(name) && bounds.y0 > 480.0).then_some(bounds)
+            })
+            .unwrap_or_else(|| panic!("missing {name} on the taskbar: {:?}", shell.said()))
+    };
+    let files = taskbar("Files");
+    let clock = taskbar("4:28 PM");
+    assert!(
+        files.x1 - files.x0 >= 48.0 && files.x1 <= clock.x0 && clock.x1 <= 320.0,
+        "{files:?} {clock:?}"
+    );
+    shell.press("4:28 PM");
+    assert!(shell.shows("Notifications"), "{:?}", shell.said());
+}

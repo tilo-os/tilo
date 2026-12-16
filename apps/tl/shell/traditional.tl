@@ -760,9 +760,9 @@ view traditional_bar() {
                     network_status()
                     battery_status(space.compact)
                     bell(false)
-                    person_menu()
+                    person_menu(false)
                 } else if part.kind == .clock {
-                    clock_or_news(space.compact, bar_is_narrow(space.width), false)
+                    clock_or_news(space.compact, bar_is_narrow(space.width), false, false)
                 } else if room == .roomy {
                     bar_part(part, false, false, true, false)
                 }

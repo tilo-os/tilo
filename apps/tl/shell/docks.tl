@@ -284,8 +284,13 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         on press: edit_desktop(s, "dock")
                     }
                 }
-                clock_or_news(space.compact, bar_is_narrow(space.width), true)
-                person_menu()
+                clock_or_news(
+                    space.compact,
+                    bar_is_narrow(space.width),
+                    true,
+                    tight_tray: compact_width > 0.0
+                        and compact_width < 144.0 + 48.0 * tiles.to_float(),
+                )
             }
         }
     } else {

@@ -200,14 +200,14 @@ view bar(shared: Option<LayoutStrip>) {
                     on press: session.overview()
                 }
             }
-            clock_or_news(true, true, false)
+            clock_or_news(true, true, false, false)
             spacer
             if not frames_style() {
                 network_status()
                 battery_status(true)
             }
             bell(false)
-            person_menu()
+            person_menu(false)
         }
     } else {
         ui.DragRun(
@@ -383,7 +383,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
     if part.kind == .spacer {
         spacer
     } else if part.kind == .clock {
-        clock_or_news(compact, narrow, false)
+        clock_or_news(compact, narrow, false, false)
     } else if part.kind == .menu {
         row(gap: if wide { .related } else { .tight }, align: .center) {
             ui.MenuButton(
@@ -470,7 +470,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
         // workspaces the canvas does not keep on its bar.
         row(gap: .related, align: .center) {
             bell(false)
-            person_menu()
+            person_menu(false)
         }
     } else if part.kind == .status {
         // Sharing adds a way to stop beside the clock. Keep the compact bar's
@@ -805,17 +805,22 @@ action rename_strip(key: Text, name: Text) {
 /// chosen style's settings, and the workspaces to switch between, folded under one row. Where
 /// the bar keeps no style switch and no workspace menu of its own (the canvas), this is where a
 /// person finds them; Settings has the same.
-view person_menu() {
+view person_menu(tray: Bool) {
     let me = invoker.name() ?? "You"
     let face = invoker
     ui.MenuButton(
-        "{me}: style and workspaces",
-        faces: [face],
-        role: .bar,
-        size: if shell.bar_size == .small {
+        if tray { device.time.clock } else { "{me}: style and workspaces" },
+        faces: if not tray { [face] } else { [] },
+        role: if tray { .plain } else { .bar },
+        size: if tray or shell.bar_size == .small {
             .small
         } else if shell.bar_size == .large { .large } else { .regular },
     ) {
+        if tray {
+            ui.MenuItem("Notifications", icon: .bell) {
+                on choose: device.show_surface(device.overlays, surface: "centre")
+            }
+        }
         workspace_view_menu()
         ui.MenuItem("Settings for {style_title()}", icon: .settings) {
             on choose: open_style_settings(shell)

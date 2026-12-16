@@ -1366,7 +1366,7 @@ view following_face(who: device.Person, label: Text, words: Bool) {
 /// nothing a person aims at does, beside the clock rather than over it: the faces and every
 /// control keep their places, and the time stays in view while the bar says who came. A compact
 /// bar has room for one, and the news takes the time's place there.
-view clock_or_news(compact: Bool, narrow: Bool, notifications: Bool) {
+view clock_or_news(compact: Bool, narrow: Bool, notifications: Bool, tight_tray: Bool) {
     let board = device.people
     // On a narrow taskbar the clock opens notifications. A live notice
     // takes the clock's place but always leaves the bell accessible.
@@ -1413,8 +1413,17 @@ view clock_or_news(compact: Bool, narrow: Bool, notifications: Bool) {
     } else if not combined {
         clock(compact)
     }
-    if notifications {
-        bell(combined)
+    // A quiet, narrow taskbar has room for one clock menu. As soon as
+    // a question or notice arrives its direct button takes priority.
+    if combined
+        and tight_tray
+        and unread() == 0
+        and asked_count() == 0
+        and (device.notifications.quiet ?? "") == "" {
+        person_menu(tray: true)
+    } else if notifications {
+        bell(combined and not tight_tray)
+        person_menu(false)
     }
 }
 
