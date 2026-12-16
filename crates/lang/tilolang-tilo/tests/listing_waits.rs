@@ -125,6 +125,16 @@ fn a_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
     let root = host
         .root_resource(APP, &board.id)
         .expect("the board is made");
+    // First show the empty collection. The next press should be able
+    // to append without waiting on a second query for its last item.
+    let empty = host.open_main(APP).expect("an empty board");
+    assert!(
+        shown(empty.tree())
+            .iter()
+            .any(|text| text == "Nothing here yet")
+    );
+    drop(empty);
+    held.holding.set(true);
     let made = host
         .runtime()
         .apply_origin(
@@ -142,6 +152,7 @@ fn a_listing_the_store_has_not_answered_waits_rather_than_reading_empty() {
         .flatten()
         .next()
         .expect("the insert names the item it made");
+    held.holding.set(false);
     host.runtime()
         .apply_origin(
             "test",

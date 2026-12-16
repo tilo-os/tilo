@@ -4020,6 +4020,25 @@ impl ResourceStore {
             return Err(StoreError::Invalid(format!("{field} is not a collection")));
         };
         let kind = self.kind_of_type(item_ty)?;
+        // A view may already have read this collection before the action
+        // appends an item. A second, descending query can still be
+        // pending even though the store has answered the exact listing.
+        if !self.inner.listings.borrow().is_empty() && !self.shares_holder(&at.ty, field) {
+            let filters = self.held_in(at, field, Vec::new());
+            let key = listing_key(&kind, &holder, field, &filters, &Order::default());
+            if let Some((_, pages)) = self.inner.listings.borrow().get(&key)
+                && pages.done.get()
+                && !self.places_written(&kind, &holder)
+            {
+                let ids = pages.ids.borrow();
+                let Some(last) = ids.last() else {
+                    return Ok(None);
+                };
+                if let Some(Some(item)) = self.inner.cache.borrow().get(&pages.id_of(last)) {
+                    return Ok(item.order.clone());
+                }
+            }
+        }
         let local = self.inner.local.borrow();
         // What was written here and not sent stands in for what the store holds of it: the
         // store's last is the first of its items, newest first, that none of them overrides. A
@@ -5559,7 +5578,7 @@ impl ResourceStore {
         order: Order,
     ) -> (Rc<Listing>, Rc<Pages>) {
         let filters = self.held_in(at, field, filters);
-        let key = format!("{kind}#{}#{field}#{filters:?}#{order:?}", id_of(at));
+        let key = listing_key(kind, &id_of(at), field, &filters, &order);
         if let Some((listing, pages)) = self.inner.listings.borrow().get(&key) {
             return (Rc::clone(listing), Rc::clone(pages));
         }
@@ -6296,6 +6315,12 @@ impl Pages {
         };
         let read = self.ids.borrow().len();
         let len = match counted {
+            // A confirmed empty count also answers the last position.
+            // A pending or failed count never establishes this.
+            Some(0) if read == 0 => {
+                self.done.set(true);
+                0
+            }
             // The count is the length only where the first place it counts answers.
             Some(count) if read >= count || self.page()? => count,
             Some(_) => return Ok(read),
@@ -8100,6 +8125,10 @@ fn conjuncts(filter: Filter, all: &mut Vec<Filter>) {
         }
         other => all.push(other),
     }
+}
+
+fn listing_key(kind: &str, holder: &str, field: &str, filters: &[Filter], order: &Order) -> String {
+    format!("{kind}#{holder}#{field}#{filters:?}#{order:?}")
 }
 
 fn listing_of(key: &str, kind: &str) -> bool {
