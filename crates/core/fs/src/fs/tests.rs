@@ -2838,95 +2838,129 @@ async fn nothing_goes_into_a_folder_a_deny_keeps_from_writing() {
 }
 
 /// The workspace folder is one person's: the mount is shown as owned by their account
-/// (`--native-owner`), and every file action it takes is theirs. A process of another account on
-/// the same machine (a second person signed in beside them, a service's own user) is not that
-/// person, so what it asks of the folder is refused, and nothing it asked for is written. The
-/// kernel names the asking process on every request; the mount must decide by it.
-#[tokio::test]
-async fn another_account_on_the_machine_changes_nothing_in_the_persons_folder() {
+/// (`--native-owner`), and only that account's processes ask anything of it. A process of
+/// another account on the same machine (a second person signed in beside them, a service's own
+/// user), or one the mount cannot name at all, is not that person.
+mod one_account {
+    use super::*;
     use crate::namespace::ROOT_INO;
     use crate::store::ContentStore;
+
     const PERSON: [u8; 32] = [0x0A; 32];
     const PERSON_ACCOUNT: u32 = 1000;
     const OTHER_ACCOUNT: u32 = 1001;
-    const OTHER_PROCESS: u32 = 4711;
 
-    // A process table with one process of the other account: started in that account's own
-    // login session, with no terminal and no app scope.
-    let procs = tempfile::tempdir().unwrap();
-    let process = procs.path().join(OTHER_PROCESS.to_string());
-    std::fs::create_dir_all(&process).unwrap();
-    std::fs::write(
-        process.join("stat"),
-        format!(
-            "{OTHER_PROCESS} (cat) S 1 {OTHER_PROCESS} {OTHER_PROCESS} 0 -1 4194304 0 0 0 0 0 0 0 0 \
-             20 0 1 0 77 0 0"
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        process.join("status"),
-        format!(
-            "Name:\tcat\nTgid:\t{OTHER_PROCESS}\nPid:\t{OTHER_PROCESS}\n\
-             Uid:\t{OTHER_ACCOUNT}\t{OTHER_ACCOUNT}\t{OTHER_ACCOUNT}\t{OTHER_ACCOUNT}\n\
-             Gid:\t{OTHER_ACCOUNT}\t{OTHER_ACCOUNT}\t{OTHER_ACCOUNT}\t{OTHER_ACCOUNT}\n"
-        ),
-    )
-    .unwrap();
-    std::fs::write(
-        process.join("cgroup"),
-        format!("0::/user.slice/user-{OTHER_ACCOUNT}.slice/session-3.scope\n"),
-    )
-    .unwrap();
+    /// A process table with the processes `(pid, account)`, each started in its account's own
+    /// login session, with no terminal and no app scope.
+    fn processes(running: &[(u32, u32)]) -> tempfile::TempDir {
+        let procs = tempfile::tempdir().unwrap();
+        for &(pid, account) in running {
+            let process = procs.path().join(pid.to_string());
+            std::fs::create_dir_all(&process).unwrap();
+            std::fs::write(
+                process.join("stat"),
+                format!("{pid} (cat) S 1 {pid} {pid} 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 77 0 0"),
+            )
+            .unwrap();
+            std::fs::write(
+                process.join("status"),
+                format!(
+                    "Name:\tcat\nTgid:\t{pid}\nPid:\t{pid}\n\
+                     Uid:\t{account}\t{account}\t{account}\t{account}\n\
+                     Gid:\t{account}\t{account}\t{account}\t{account}\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                process.join("cgroup"),
+                format!("0::/user.slice/user-{account}.slice/session-3.scope\n"),
+            )
+            .unwrap();
+        }
+        procs
+    }
 
-    let policy = || {
-        let mut policy = tilo_action_policy::WorkspacePolicy::new("w", hex::encode(PERSON));
-        policy
-            .members
-            .insert(hex::encode(PERSON), tilo_action_policy::Role::Editor.into());
-        policy
-    };
-    let namespace = host();
-    let fs = QuickFS::over(
-        Arc::clone(&namespace),
-        Arc::new(Hydrator::new(Arc::new(ContentStore::memory()))),
-    )
-    .with_actor(fs_protocol::FileActor {
-        person: collab_types::Ed25519PublicKey(PERSON),
-        device: collab_types::Ed25519PublicKey([0x0B; 32]),
-    })
-    .with_owner(Some((PERSON_ACCOUNT, PERSON_ACCOUNT)))
-    .with_writers(Arc::new(crate::writer::WriterResolver::new(
-        procs.path().to_path_buf(),
-        Vec::new(),
-    )))
-    .with_admission(Arc::new(
-        crate::admission::FileAdmission::new(
-            &hex::encode(PERSON),
-            Box::new(move || Some(policy())),
-            crate::admission::tests::invoked_by(),
+    /// The person's folder as their device mounts it: presented as owned by their account, an
+    /// editor's writes admitted, and each request's process named from `procs`.
+    fn folder(procs: &tempfile::TempDir) -> (Arc<Mutex<Namespace>>, QuickFS) {
+        let policy = || {
+            let mut policy = tilo_action_policy::WorkspacePolicy::new("w", hex::encode(PERSON));
+            policy
+                .members
+                .insert(hex::encode(PERSON), tilo_action_policy::Role::Editor.into());
+            policy
+        };
+        let namespace = host();
+        let fs = QuickFS::over(
+            Arc::clone(&namespace),
+            Arc::new(Hydrator::new(Arc::new(ContentStore::memory()))),
         )
-        .expect("a person's key")
-        .waiting_at_most(Duration::from_millis(200)),
-    ));
+        .with_actor(fs_protocol::FileActor {
+            person: collab_types::Ed25519PublicKey(PERSON),
+            device: collab_types::Ed25519PublicKey([0x0B; 32]),
+        })
+        .with_owner(Some((PERSON_ACCOUNT, PERSON_ACCOUNT)))
+        .with_writers(Arc::new(crate::writer::WriterResolver::new(
+            procs.path().to_path_buf(),
+            Vec::new(),
+        )))
+        .with_admission(Arc::new(
+            crate::admission::FileAdmission::new(
+                &hex::encode(PERSON),
+                Box::new(move || Some(policy())),
+                crate::admission::tests::invoked_by(),
+            )
+            .expect("a person's key")
+            .waiting_at_most(Duration::from_millis(200)),
+        ));
+        (namespace, fs)
+    }
 
-    let made = fs.create_request(
-        OTHER_PROCESS,
-        ROOT_INO,
-        b"planted.txt",
-        0o644,
-        libc::O_WRONLY,
-    );
-    assert!(
-        made.is_err(),
-        "a process of account {OTHER_ACCOUNT} made a file in the folder of the person whose \
-         account is {PERSON_ACCOUNT}: {made:?}"
-    );
-    assert!(
-        namespace
-            .lock_recover()
-            .lookup(ROOT_INO, b"planted.txt")
-            .is_none(),
-        "nothing another account asked for is in the person's folder"
-    );
+    fn create(fs: &QuickFS, pid: u32, name: &[u8]) -> Result<(FileAttr, u64), i32> {
+        fs.create_request(pid, ROOT_INO, name, 0o644, libc::O_WRONLY)
+    }
+
+    /// The person's own process writes; a process of another account changes nothing.
+    #[tokio::test]
+    async fn another_account_on_the_machine_changes_nothing_in_the_persons_folder() {
+        let procs = processes(&[(4710, PERSON_ACCOUNT), (4711, OTHER_ACCOUNT)]);
+        let (namespace, fs) = folder(&procs);
+        assert!(create(&fs, 4710, b"mine.txt").is_ok(), "the person writes");
+
+        let made = create(&fs, 4711, b"planted.txt");
+        assert!(
+            made.is_err(),
+            "a process of account {OTHER_ACCOUNT} made a file in the folder of the person whose \
+             account is {PERSON_ACCOUNT}: {made:?}"
+        );
+        assert!(
+            namespace
+                .lock_recover()
+                .lookup(ROOT_INO, b"planted.txt")
+                .is_none(),
+            "nothing another account asked for is in the person's folder"
+        );
+    }
+
+    /// A process the mount cannot name (it ended before its request was read, or its process
+    /// table entry cannot be read) is nobody the mount knows: its write is refused, never taken
+    /// as the person's.
+    #[tokio::test]
+    async fn a_process_that_is_gone_writes_nothing_as_the_person() {
+        let procs = processes(&[]);
+        let (namespace, fs) = folder(&procs);
+
+        let made = create(&fs, 4712, b"unnamed.txt");
+        assert!(
+            made.is_err(),
+            "a process with no entry in the process table wrote as the person: {made:?}"
+        );
+        assert!(
+            namespace
+                .lock_recover()
+                .lookup(ROOT_INO, b"unnamed.txt")
+                .is_none(),
+            "nothing an unnamed process asked for is in the person's folder"
+        );
+    }
 }
