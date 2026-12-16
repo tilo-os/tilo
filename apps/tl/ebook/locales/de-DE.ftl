@@ -603,6 +603,8 @@ d-yseykhty = Bibliothek
     .w-by-title = Nach Titel
     .w-hide-finished = Beendete ausblenden
     .w-sort-and-display = Sortieren und anzeigen
+    .w-list = Liste
+    .w-small-covers = Kleine Buchcover
     .w-large-covers = Große Buchcover
     .w-my-archive = Mein Archiv
     .w-your-archive-is-empty = Dein Archiv ist leer
@@ -904,6 +906,18 @@ d-qazz5dbn = Regalreihenfolge setzen
     .w-a-shelf-is-sorted-by-title = Ein Regal wird nach Titel, Autor oder Hinzufügen sortiert
 
 d-qazz5dbn-order = Reihenfolge
+
+d-i7tvedeq = Regalansicht ändern
+    .doc = Wechsle zwischen Liste und Buchcovern. Deine bevorzugte Covergröße bleibt erhalten.
+    .did = Regalansicht geändert
+
+d-i7tvedeq-listed = Als Liste anzeigen
+
+d-ccddijcd = Covergröße wählen
+    .doc = Wenn du eine Covergröße wählst, werden die Buchcover wieder angezeigt.
+    .did = Covergröße geändert
+
+d-ccddijcd-large = Große Buchcover
 
 d-7c3mgmnh = Beendete ausblenden setzen
     .doc = Lässt die Bücher, die eine Person beendet hat, aus dem Regal, oder zeigt sie wieder.
@@ -1287,6 +1301,10 @@ d-cg5x3s3y = Persönliches Farbschema
 d-gdeouqhr = Persönliche Sortierung
 
 d-7pb2g7h5 = Gelesene Bücher für mich ausblenden
+
+d-auattukw = Persönliche Listenansicht
+
+d-saqlxg4y = Große Buchcover für mich
 
 d-adilpm6n = Leseeinstellungen zurücksetzen
     .did = Leseeinstellungen zurückgesetzt

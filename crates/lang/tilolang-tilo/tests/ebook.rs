@@ -1805,10 +1805,26 @@ action open_window(resource: host.Resource) {
             assert_eq!(books.opened_books().len(), 2, "both editions remain on the shelf");
             let cover_size = |window: &ViewInstance| of_kind(window.tree(), "ui.MediaGrid")[0].props["size"].clone();
             let compact = cover_size(&window);
+            let shelf = || books.window("library", vec![Value::resource(&books.lib)]);
+            let mut mirror = shelf();
             press(&mut window, "Show list");
+            mirror.poll_patches().unwrap();
+            assert_eq!(of_kind(mirror.tree(), "ui.ListRow").len(), 2);
+            drop(window);
+            let mut window = shelf();
+            assert_eq!(of_kind(window.tree(), "ui.ListRow").len(), 2, "reopen in list view");
             act(&mut window, "ui.MenuItem", "Large covers", "choose");
             let enlarged = cover_size(&window);
             assert_ne!(compact, enlarged);
+            mirror.poll_patches().unwrap();
+            assert_eq!(cover_size(&mirror), enlarged, "choosing a size also leaves list view");
+            act(&mut mirror, "ui.MenuItem", "List", "choose");
+            window.poll_patches().unwrap();
+            press(&mut window, "Show covers");
+            assert_eq!(cover_size(&shelf()), enlarged, "list view keeps the preferred size");
+            act(&mut window, "ui.MenuItem", "Small covers", "choose");
+            assert_eq!(cover_size(&shelf()), compact);
+            act(&mut window, "ui.MenuItem", "Large covers", "choose");
             books.call("show_passage", books.args("show_passage", &[
                 ("b", Value::resource(&first)), ("chapter", Value::Int(1)),
                 ("block", Value::Int(1)), ("character", Value::Int(0)),
@@ -1867,6 +1883,7 @@ action open_window(resource: host.Resource) {
                 vec![Value::resource(&books.lib)]).unwrap();
             peer.set_lazy_rows(false).unwrap();
             assert_eq!(of_kind(peer.tree(), "ui.MediaCard").len(), 2, "another reader keeps both editions");
+            assert_eq!(cover_size(&peer), compact, "cover size belongs to the reader");
             assert_eq!(starred(&peer), 0, "another reader sees their own favorites");
             select(&mut window, "all");
             let empty = of_kind(window.tree(), "ui.EmptyState")[0].key.clone();

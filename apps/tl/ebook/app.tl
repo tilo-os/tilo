@@ -216,6 +216,8 @@ type Library {
     reader_scheme: Map<Text>
     reader_sort_by: Map<Text>
     reader_hide_finished: Map<Bool>
+    reader_listed: Map<Bool>
+    reader_large_covers: Map<Bool>
 }
 
 /// A shared collection keeps its identity when its title changes.
@@ -985,6 +987,25 @@ action set_reading_mode_index(lib: Library, index: Int) (did: "changed the readi
 action set_shelf_sort(lib: Library, order: Text) (did: "sorted the shelf") {
     require order == "title" or order == "author" or order == "added" or order == "recent" "A shelf is sorted by title, author, recent or added"
     lib.reader_sort_by.put(invoker.id(), order)
+}
+
+/// Switch between a list and covers while keeping your preferred cover size.
+action set_shelf_listed(lib: Library, listed: Bool) (
+    label: "Change shelf layout",
+    icon: .list,
+    did: "changed the shelf layout",
+) {
+    lib.reader_listed.put(invoker.id(), listed)
+}
+
+/// Choosing a cover size also brings the covers back into view.
+action set_cover_size(lib: Library, large: Bool) (
+    label: "Choose cover size",
+    icon: .layout_grid,
+    did: "changed the cover size",
+) {
+    lib.reader_large_covers.put(invoker.id(), large)
+    set_shelf_listed(lib, false)
 }
 
 /// Leaves the books a person finished off the shelf, or shows them again.
@@ -2071,8 +2092,6 @@ template view manage_books(
 
 view library(lib: Library) {
     state showing: Int = 0
-    state listed: Bool = false
-    state large_covers: Bool = false
     state picked: List<Text> = []
     state initial: List<Text> = []
     state scope: Text = ""
@@ -2087,6 +2106,9 @@ view library(lib: Library) {
     state draft: Text = ""
     on show(b: Book): open(b)
     on show(g: BookCollection): set(scope, g.id).then(set(showing, 0))
+    let browsing = showing != 1 and showing != 2
+    let listed = browsing and (lib.reader_listed.get(invoker.id()) ?? false)
+    let large_covers = lib.reader_large_covers.get(invoker.id()) ?? false
     let group = lib.collections.find(g -> g.id == scope)
     // A collection can disappear while another member is looking at it.
     let active_scope = if group != .none
@@ -2107,7 +2129,6 @@ view library(lib: Library) {
         "My archive"
     } else if active_scope == "finished" { "Finished" } else { "All books" }
     let choosing = showing == 3 and group != .none
-    let browsing = showing != 1 and showing != 2
     let books: List<Book> = if not browsing {
         []
     } else if choosing { lib.books.sort_by(.title) } else { shelf(lib, invoker, active_scope) }
@@ -2234,15 +2255,25 @@ view library(lib: Library) {
                             on choose: set_shelf_sort(lib, "added")
                         }
                         ui.MenuSeparator()
+                        ui.MenuItem("List", icon: .list, checked: listed) {
+                            on choose: set_shelf_listed(lib, true)
+                        }
+                        ui.MenuItem(
+                            "Small covers",
+                            icon: .layout_grid,
+                            checked: not large_covers and not listed,
+                        ) {
+                            on choose: set_cover_size(lib, false)
+                        }
                         ui.MenuItem(
                             "Large covers",
                             icon: .layout_grid,
                             checked: large_covers and not listed,
                         ) {
-                            on choose: set(large_covers, listed or not large_covers)
-                                .then(set(listed, false))
+                            on choose: set_cover_size(lib, true)
                         }
                         if active_scope == "" {
+                            ui.MenuSeparator()
                             ui.MenuItem("Hide finished", checked: my_hide_finished(lib, invoker)) {
                                 on choose: set_hide_finished(
                                     lib,
@@ -2260,7 +2291,7 @@ view library(lib: Library) {
                     icon_only: true,
                     role: .plain,
                 ) {
-                    on press: set(listed, not listed)
+                    on press: set_shelf_listed(lib, not listed)
                 }
             }
             if on_shelf {
