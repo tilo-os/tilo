@@ -386,7 +386,13 @@ pub(super) async fn run_mount(
     };
 
     let mut config = Config::default();
-    config.mount_options = vec![MountOption::FSName("quickfs".to_string())];
+    // The kernel checks access by what the mount presents: the folder's root is its person's
+    // alone to enter, so another account is refused the way in before anything the kernel
+    // keeps of the folder is shown to it.
+    config.mount_options = vec![
+        MountOption::FSName("quickfs".to_string()),
+        MountOption::DefaultPermissions,
+    ];
     // Several workers, each with its own /dev/fuse descriptor, so one slow request does not stall
     // every other process using the mount.
     config.n_threads = Some(fuse_worker_threads());

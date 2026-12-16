@@ -12,6 +12,9 @@ use crate::node::{FileAttr, FileType};
 
 use super::{Asker, QuickFS, TTL, child_path};
 
+/// The inode the kernel knows a mount's root by.
+const KERNEL_ROOT: u64 = 1;
+
 impl QuickFS {
     /// `attr` as every answer about a file must give it: sized as a read serves it (a
     /// write stage's length) and a directory's visible link count. `lookup`, `getattr` and
@@ -42,6 +45,12 @@ impl QuickFS {
         let (uid, gid) = self.owner.unwrap_or_else(|| (req.uid(), req.gid()));
         attr.uid = uid;
         attr.gid = gid;
+        // The folder is its owner's alone to enter. The files service mounts it so the kernel
+        // checks access by this, so another account is refused the way in at the kernel, and
+        // never shown what the kernel keeps of the names and attributes inside.
+        if attr.ino.0 == KERNEL_ROOT {
+            attr.perm &= 0o700;
+        }
         attr
     }
     /// How long the kernel may keep attributes answered for `ttl`. The kernel keeps one
