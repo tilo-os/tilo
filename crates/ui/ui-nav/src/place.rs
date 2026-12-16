@@ -368,7 +368,10 @@ fn place_header(
         .filter(|index| Some(*index) != main_action && Some(*index) != tabs)
         .map(|index| compact.get(index).copied().unwrap_or(0.0))
         .collect();
-    let line_avail = (g.line_trail(column, m) - lead).max(0.0);
+    // Back, sidebar and window controls occupy the first row only. Give
+    // the view switch the same leading edge as the content below it.
+    let line_lead = (g.column(column).x0 + m.row.gutter).min(lead);
+    let line_avail = (g.line_trail(column, m) - line_lead).max(0.0);
     // A leading toolbar can fold every command, but its overflow button must
     // still have a full hit target beside Back and the primary action.
     let toolbar = index_of(Part::Leading(column))
@@ -1004,7 +1007,7 @@ fn place_header(
         // The room the primary's words take at the line's trailing end, which the switch leaves.
         let main = main_action.filter(|_| primary_line);
         let main_w = if main.is_some() { primary_words } else { 0.0 };
-        let line_end = g.line_trail(column, m).max(lead);
+        let line_end = g.line_trail(column, m).max(line_lead);
         if let Some(main) = main {
             let (_, _, h) = items[main];
             let h = h.min(line);
@@ -1029,9 +1032,9 @@ fn place_header(
                 let (_, h) = measure(ctx, part, Some(room))?;
                 let h = h.min(line);
                 Rect::new(
-                    lead,
+                    line_lead,
                     y0 + (line - h) / 2.0,
-                    lead + room,
+                    line_lead + room,
                     y0 + (line + h) / 2.0,
                 )
             };

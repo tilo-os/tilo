@@ -2819,7 +2819,9 @@ view home(t: Tasks) {
     let title = chosen_title(t, chosen)
     // What waits here, read from the index: the same cost at three tasks or three thousand.
     let open = found.count(x -> not closed(x.status))
-    let all_done = open == 0 and not found.is_empty()
+    // Done is a log. A list of completed tasks is its normal reading,
+    // and needs the whole scroll area even when the other places are empty.
+    let all_done = not done_place and open == 0 and not found.is_empty()
     // The places whose badge counts what waits.
     let counted = counted_places()
     let header_count = if label == "" {
@@ -3151,7 +3153,7 @@ view task_item(
         // The row leaves out the project the window is of, and the day its group is headed by.
         // It opens no page of its own: the task's page is the window's content column, beside
         // the list the row stands in, so the list never continues under it.
-        task_row(t, project, group != .none, t.parent, false)
+        task_row_body(t, project, group != .none, t.parent, false, group_done)
         menu: {
             ui.MenuItem("Open as page", icon: .arrow_up_right) {
                 on choose: open(t, view: task_page)
@@ -3286,10 +3288,23 @@ fn placed(t: Task, project: Option<Project>) -> Option<Text> {
 /// A list row says where the task stands in its work, and a card, whose column says that, how far
 /// its steps are and its labels.
 view task_row(t: Task, project: Option<Project>, day: Bool, under: Option<Task>, card: Bool) {
+    task_row_body(t, project, day, under, card, false)
+}
+
+view task_row_body(
+    t: Task,
+    project: Option<Project>,
+    day: Bool,
+    under: Option<Task>,
+    card: Bool,
+    history: Bool,
+) {
     let due: Option<Date> = if day { .none } else { own_due(t, under) }
     let standing = if card {
         subtask_count(t) ?? ""
-    } else if t.status == .backlog { "" } else { status_word(t.status) }
+    } else if t.status == .backlog or history and t.status == .done {
+        ""
+    } else { status_word(t.status) }
     row(
         t.title,
         checkbox: t.done,

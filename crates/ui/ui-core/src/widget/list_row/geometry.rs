@@ -179,14 +179,17 @@ impl ListRowFace<'_> {
                     .map_or(0.0, |(_, height)| height),
             );
         if let Some(height) = self.row_height {
-            // The tree's own row token fits one name; a row carrying a line beside its name
-            // takes the compact row's two-line height, as tall as a list row's line.
-            let floor = if self.outline && self.extra_lines() > 0 {
-                f64::from(crate::widget::TREE_ROW_DOUBLE_HEIGHT)
+            // An outline can carry more than two lines, or use larger type.
+            // Keep space around the text when it outgrows the compact row.
+            let (floor, padded) = if self.outline && self.extra_lines() > 0 {
+                (
+                    f64::from(crate::widget::TREE_ROW_DOUBLE_HEIGHT),
+                    held + 2.0 * f64::from(theme.tokens.spacing.rhythm.tight),
+                )
             } else {
-                height
+                (height, held)
             };
-            return held.max(floor).max(self.min_target).ceil();
+            return padded.max(floor).max(self.min_target).ceil();
         }
         // A dense row is as tall as its own line and inset, never the list's row height.
         let min = if self.dense {
@@ -556,7 +559,7 @@ impl ListRowFace<'_> {
         if self.subtitle.is_some() {
             top += RowMetrics::line(text, &m.subtitle);
         }
-        if self.secondary.is_some() {
+        if self.has_secondary_line() {
             top += secondary_line * f64::from(self.secondary_lines);
         }
         let cy = top + secondary_line / 2.0;

@@ -49,6 +49,28 @@ fn given_rows(count: usize) -> DescribedRows {
     )
 }
 
+#[test]
+fn unread_completions_keep_the_day_they_happened() {
+    let rows = DescribedRows::given(vec![
+        ListItemProps {
+            key: "finished".to_owned(),
+            group: Some("Monday".to_owned()),
+            group_done: true,
+            done: true,
+            change: Some(ChangeMarkProps::default()),
+            ..ListItemProps::default()
+        },
+        ListItemProps {
+            key: "rescheduled".to_owned(),
+            group: Some("Friday".to_owned()),
+            change: Some(ChangeMarkProps::default()),
+            ..ListItemProps::default()
+        },
+    ]);
+    assert_eq!(rows.group_at(0), Some(RowGroup::heading("Monday")));
+    assert_eq!(rows.group_at(1), None);
+}
+
 /// The props of a list of `rows` that is a column's whole body.
 fn column_of(rows: DescribedRows) -> VirtualListProps {
     VirtualListProps {

@@ -1247,6 +1247,7 @@ pub struct ListRow {
     carries_out: Option<String>,
     status: Option<RowStatus>,
     change: Option<Changed>,
+    pub(super) completion_history: bool,
     struck: bool,
     quiet: bool,
     faint: bool,
@@ -1380,6 +1381,7 @@ impl ListRow {
             description: None,
             status: None,
             change: None,
+            completion_history: false,
             struck: false,
             quiet: false,
             faint: false,
@@ -2598,7 +2600,9 @@ impl ListRow {
             });
         }
         face = face.struck(
-            self.struck || matches!(&self.leading, Some(Leading::Checkbox { checked: true, .. })),
+            self.struck
+                || (!self.completion_history
+                    && matches!(&self.leading, Some(Leading::Checkbox { checked: true, .. }))),
         );
         face = face.quiet(self.quiet).faint(self.faint);
         if let Some(change) = &self.change {

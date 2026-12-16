@@ -627,6 +627,12 @@ fn a_checked_rows_title_is_struck_through_and_muted() {
         face_strikes(&row),
         "a checked row's title is struck through and drawn in the weaker ink"
     );
+    row.completion_history = true;
+    assert!(
+        !face_strikes(&row),
+        "completed work stays readable in its history"
+    );
+    row.completion_history = false;
     press_leading_checkbox(&mut row);
     assert!(!face_strikes(&row), "a reopened row's title is plain again");
     assert!(

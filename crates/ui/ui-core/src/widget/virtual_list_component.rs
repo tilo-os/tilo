@@ -855,7 +855,9 @@ impl ListModel for DescribedRows {
     fn group_at(&self, index: usize) -> Option<super::RowGroup> {
         let key = self.key_at(index)?;
         self.with_facts(&key, |item| {
-            if item.change || item.removed {
+            // An unread edit can leave an active row in place, outside its new group.
+            // In a history the edit itself is the event the date describes.
+            if item.removed || (item.change && !item.group_done) {
                 return None;
             }
             if item.tail {
@@ -1367,6 +1369,7 @@ pub fn bare_row(
             change,
             removed,
             done,
+            group_done,
             menu,
             keys,
             shortcut,
@@ -1374,6 +1377,8 @@ pub fn bare_row(
             progress,
             ..
         } = item;
+        // Completion is the subject of a history, so keep its titles legible.
+        let strike = removed || (done && !group_done);
         let breadcrumb =
             parent_title.filter(|_| !tree.is_some_and(|marks| marks.is_nested(&key.to_owned())));
         let shortcuts = declared_shortcuts(&menu, &attached.menu, (&keys, &shortcut));
@@ -1415,13 +1420,14 @@ pub fn bare_row(
                 // // The row's own figure stands unless the tree's count takes that column.
                 let value_free = props.value.is_none();
                 let mut row = ListRow::from_props(key, *props);
+                row.completion_history = group_done;
                 if let Some(badges) = &badges {
                     row = row.badge_column(Rc::clone(badges));
                 }
                 if let Some(person) = presence {
                     row = row.presence(&person);
                 }
-                if removed || done {
+                if strike {
                     row = row.struck();
                 }
                 if removed && rows.leads_with_a_control() {
@@ -1444,8 +1450,10 @@ pub fn bare_row(
                 Box::new(row) as Element
             }
             ItemRow::View(mut view) => {
-                if done {
+                if strike {
                     strike_row(view.as_mut());
+                } else if group_done {
+                    visit_title_row(view.as_mut(), |row| row.completion_history = true);
                 }
                 let view = with_mark(
                     view,
@@ -1524,14 +1532,20 @@ fn nesting_parent(
 /// Strike the title of the first list row in an item's view: an item done with reads as done
 /// whether its view is a bare row or a row with more under it (its reactions, its replies).
 pub fn strike_row(view: &mut dyn Widget) -> bool {
+    visit_title_row(view, ListRow::set_struck)
+}
+
+fn visit_title_row(view: &mut dyn Widget, visit: fn(&mut ListRow)) -> bool {
     if let Some(row) = view
         .as_any_mut()
         .and_then(|any| any.downcast_mut::<ListRow>())
     {
-        row.set_struck();
+        visit(row);
         return true;
     }
-    view.children_mut().into_iter().any(strike_row)
+    view.children_mut()
+        .into_iter()
+        .any(|child| visit_title_row(child, visit))
 }
 
 fn with_mark(row: Element, mark: Option<tilo_ui_controls::widget::Chip>, align: Align) -> Element {

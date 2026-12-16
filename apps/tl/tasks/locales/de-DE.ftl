@@ -1454,6 +1454,7 @@ d-hc5ndp4x = Aufgabenkarte
     .w-move-to = Verschieben nach { $label }
 
 d-w63ba6ad = Aufgabenzeile
+d-baznzvvc = Inhalt der Aufgabenzeile
 
 d-rj4l44km = Aufgabenzusammenfassung
 

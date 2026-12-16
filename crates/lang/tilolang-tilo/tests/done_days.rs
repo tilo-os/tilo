@@ -74,6 +74,10 @@ tilo_test_env::scenario! {
         ada.host.set_clock(|| "2026-10-29T10:00:00Z".to_owned());
         let mut view = ada.view(APP);
         go_to(&mut view, "Done");
+        assert!(
+            view.tree().of_kind("ui.EmptyState").is_empty(),
+            "a populated history uses the main list instead of showing an empty state"
+        );
         assert_eq!(
             home_list_titles(&ada, &mut view),
             ["Buy oat milk", "Book a haircut", "Pay the electricity bill"],
