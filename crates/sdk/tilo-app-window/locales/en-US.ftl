@@ -161,6 +161,7 @@ tilolang-selected = { $count ->
 }
 tilolang-clear-selection = Clear selection
 tilolang-sort = Sort
+tilolang-dismiss-notice = Dismiss notice
 tilolang-undo = Undo
 # Typed while the window was busy with a press that opened no field, and no field had the keyboard.
 tilolang-typing-unplaced = Nothing took what you typed: “{ $typed }”

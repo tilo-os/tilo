@@ -130,6 +130,7 @@ tilolang-selected = { $count ->
 }
 tilolang-clear-selection = Auswahl aufheben
 tilolang-sort = Sortieren
+tilolang-dismiss-notice = Hinweis schließen
 tilolang-undo = Rückgängig
 tilolang-typing-unplaced = Keine Eingabe hat übernommen, was du getippt hast: „{ $typed }“
 tilolang-stop = Anhalten

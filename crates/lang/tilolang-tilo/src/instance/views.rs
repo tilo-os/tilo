@@ -1106,7 +1106,7 @@ impl Instance {
                     // A view closed its window: the window goes as the person closing it does.
                     ViewEvent::CloseWindow => self.out.push(ToUi::CloseWindow),
                     ViewEvent::Seen { count } => {
-                        self.seen_offer = true;
+                        self.undo_offer = Some(super::UndoOffer::Seen);
                         self.out.push(ToUi::Notice {
                             words: Words::Phrase {
                                 id: "tilolang-marked-seen".to_owned(),

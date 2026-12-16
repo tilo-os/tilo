@@ -83,6 +83,14 @@ pub enum Mode {
     Capture,
 }
 
+/// What the one Undo button in the window bar currently refers to.
+enum UndoOffer {
+    Seen,
+    // The local invocation at the time of the notice. If it changes, the
+    // window's ordinary Undo would now take back a different edit.
+    Change(Option<String>),
+}
+
 /// What the person asked of their history at the window: the document's undo or redo
 /// (`ToApp::Undo`, `ToApp::Redo`), or an undo a view applied (`undo(v)`, `undo(run)`), as the
 /// one who runs the instance carries it out on the document through its history verb `undo`.
@@ -572,9 +580,7 @@ pub struct Instance {
     /// The undos and redos the person asked for, in order, not yet taken, each with the call
     /// they signed for it.
     history: VecDeque<(HistoryAsk, Option<WindowCall>)>,
-    /// The window's notice offers to take back the marks the person just moved seen, not the
-    /// document's last change: it is about what the window said last.
-    seen_offer: bool,
+    undo_offer: Option<UndoOffer>,
     /// The actions the person chose at the window, and the calls they signed for them.
     asked: Asked,
     /// Whether a press of the app's own action on one of its own roots is the host's to run
@@ -790,7 +796,7 @@ impl Instance {
             connections: None,
             origins: Rc::default(),
             history: VecDeque::new(),
-            seen_offer: false,
+            undo_offer: None,
             asked: Asked::default(),
             own_records_elsewhere: false,
             own_record_calls: Vec::new(),
@@ -1452,6 +1458,9 @@ impl Instance {
     /// the host says it ran ([`Self::asked_ran`]).
     pub fn take_history(&mut self) -> Option<HistoryAsk> {
         let (asked, call) = self.history.pop_front()?;
+        if !matches!(asked, HistoryAsk::NameVersion { .. }) {
+            self.dismiss_change_offer();
+        }
         self.lend(call);
         Some(asked)
     }
@@ -1721,6 +1730,9 @@ impl Instance {
     /// Send the window `message` with this frame's batch: what the host knows of the actions it
     /// publishes for the window's person, which the instance does not build itself.
     pub fn say(&mut self, message: ToUi) {
+        if let ToUi::Notice { undo, .. } = &message {
+            self.undo_offer = undo.then(|| UndoOffer::Change(self.store.last_written()));
+        }
         self.out.push(message);
     }
 
@@ -2349,11 +2361,16 @@ impl Instance {
 
     // ----- the API ------------------------------------------------------------------------
 
+    fn dismiss_change_offer(&mut self) {
+        if matches!(self.undo_offer, Some(UndoOffer::Change(_))) {
+            self.notice(Words::Plain(String::new()), ui::NoticeKind::Info);
+        }
+    }
+
     fn notice(&mut self, words: Words, kind: ui::NoticeKind) {
         // The window shows one notice at a time: what the one before offered to take back is
         // gone with it.
-        self.seen_offer = false;
-        self.out.push(ToUi::Notice {
+        self.say(ToUi::Notice {
             words,
             kind,
             undo: false,
@@ -2723,10 +2740,13 @@ impl Instance {
             // The notice in front takes back what it reported: the marks the person just moved
             // seen, where it was that notice, else the document's last change.
             ToApp::Undo => {
-                let taken = std::mem::take(&mut self.seen_offer)
+                let taken = matches!(self.undo_offer, Some(UndoOffer::Seen))
                     && self
                         .host()
                         .is_some_and(|host| host.runtime().undo_seen(&self.me_actor()));
+                if matches!(self.undo_offer, Some(UndoOffer::Seen)) {
+                    self.notice(Words::Plain(String::new()), ui::NoticeKind::Info);
+                }
                 if !taken {
                     self.history
                         .push_back((HistoryAsk::Undo, self.asked.window.clone()));
@@ -2896,6 +2916,9 @@ impl Instance {
             let _phase = tilo_resource::profiling::Phase::start("instance.event.after_action");
             self.after_action(ran);
         }
+        // Bind an action's notice to its own write, even if another press
+        // is processed before this frame is sent.
+        self.take_said();
         self.follow_opens();
         self.retry_act = None;
     }
@@ -3998,8 +4021,7 @@ impl Instance {
                     None => Words::Plain(label),
                 };
                 // A destructive action is undone rather than confirmed.
-                self.seen_offer = false;
-                self.out.push(ToUi::Notice {
+                self.say(ToUi::Notice {
                     words,
                     kind: ui::NoticeKind::Info,
                     undo: true,
@@ -4438,7 +4460,7 @@ impl Instance {
             return;
         };
         for said in host.runtime().take_said() {
-            self.out.push(ToUi::Notice {
+            self.say(ToUi::Notice {
                 words: Words::Plain(said.text),
                 kind: match said.kind {
                     crate::runtime::notice::Kind::Info => ui::NoticeKind::Info,
@@ -4454,6 +4476,11 @@ impl Instance {
     /// Send what waits as this frame's batch.
     pub fn flush(&mut self) {
         self.take_said();
+        if let Some(UndoOffer::Change(written)) = &self.undo_offer
+            && *written != self.store.last_written()
+        {
+            self.dismiss_change_offer();
+        }
         if self.out.is_empty() {
             return;
         }

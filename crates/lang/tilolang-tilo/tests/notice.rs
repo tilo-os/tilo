@@ -192,3 +192,20 @@ fn what_an_action_says_in_passing_is_the_windows_notice_with_its_kind_and_undo()
         "a failure is said as one"
     );
 }
+
+#[test]
+fn the_next_edit_withdraws_an_old_undo_offer() {
+    let (mut instance, mut window) = window();
+    let item = thing(&instance);
+    call(&instance, "cleared", vec![Value::resource(&item)]);
+    instance.flush();
+    assert!(said(&mut window).iter().any(|(_, _, undo)| *undo));
+    instance.flush();
+    assert!(said(&mut window).is_empty(), "a redraw keeps the offer");
+    let _next = thing(&instance);
+    instance.flush();
+    assert_eq!(
+        said(&mut window),
+        [(String::new(), NoticeKind::Info, false)]
+    );
+}

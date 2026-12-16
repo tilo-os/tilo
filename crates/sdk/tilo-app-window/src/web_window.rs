@@ -44,7 +44,7 @@ pub struct WebWindow {
     dirty_lists: BTreeSet<(Level, String)>,
     active_form: Option<Form>,
     active_ask: Option<Ask>,
-    notices: Vec<ActiveNotice>,
+    notice: Option<ActiveNotice>,
     open_menus: BTreeSet<String>,
     viewport: (u32, u32),
     theme: Theme,
@@ -64,7 +64,7 @@ impl WebWindow {
             dirty_lists: BTreeSet::new(),
             active_form: None,
             active_ask: None,
-            notices: Vec::new(),
+            notice: None,
             open_menus: BTreeSet::new(),
             viewport,
             theme,
@@ -101,17 +101,13 @@ impl WebWindow {
     }
 
     pub fn clear_notices(&mut self) {
-        self.notices.clear();
+        self.notice = None;
     }
 
-    /// Dismiss one active notice by index, or clear all notices when `index` is `None`.
+    /// The window has one notice slot, at index zero.
     pub fn dismiss_notice(&mut self, index: Option<usize>) {
-        match index {
-            Some(idx) if idx < self.notices.len() => {
-                self.notices.remove(idx);
-            }
-            None => self.notices.clear(),
-            _ => {}
+        if index.is_none_or(|i| i == 0) {
+            self.clear_notices();
         }
     }
 
@@ -304,17 +300,13 @@ impl WebWindow {
                         break;
                     }
                 }
-                let message = msg.to_owned();
-                if !self.notices.iter().any(|n| n.message == message) {
-                    self.notices.push(ActiveNotice {
-                        message,
-                        kind,
-                        undo,
-                    });
-                    if self.notices.len() > 3 {
-                        self.notices.remove(0);
-                    }
-                }
+                // The latest message owns the window's one action. Empty
+                // words withdraw it, including any previous Undo button.
+                self.notice = (!msg.is_empty()).then(|| ActiveNotice {
+                    message: msg.to_owned(),
+                    kind,
+                    undo,
+                });
             }
             _ => {}
         }
@@ -394,32 +386,33 @@ impl WebWindow {
         if let Some(ask) = self.active_ask.as_ref() {
             render_ask_overlay(ask, &mut out);
         }
-        if !self.notices.is_empty() {
+        if let Some(notice) = &self.notice {
             out.push_str("<div class=\"w-notices\" aria-live=\"polite\">");
-            for (i, notice) in self.notices.iter().enumerate() {
-                let kind_cls = match notice.kind {
-                    NoticeKind::Error => " kind-error",
-                    NoticeKind::Warning => " kind-warning",
-                    NoticeKind::Success => " kind-success",
-                    NoticeKind::Info => " kind-info",
-                };
+            let kind_cls = match notice.kind {
+                NoticeKind::Error => " kind-error",
+                NoticeKind::Warning => " kind-warning",
+                NoticeKind::Success => " kind-success",
+                NoticeKind::Info => " kind-info",
+            };
+            let _ = write!(
+                out,
+                "<div class=\"w-notice{kind_cls}\" role=\"status\"><span class=\"w-notice-msg\">{}</span><div class=\"w-notice-actions\">",
+                escape(&notice.message)
+            );
+            if notice.undo {
                 let _ = write!(
                     out,
-                    "<div class=\"w-notice{kind_cls}\" role=\"status\"><span class=\"w-notice-msg\">{}</span><div class=\"w-notice-actions\">",
-                    escape(&notice.message)
-                );
-                if notice.undo {
-                    out.push_str(
-                        "<button type=\"button\" class=\"w-btn plain small w-notice-undo\" data-a=\"undo\">Undo</button>",
-                    );
-                }
-                let _ = write!(
-                    out,
-                    "<button type=\"button\" class=\"w-notice-dismiss\" aria-label=\"Dismiss\" \
-                     data-dismiss-notice=\"{i}\" data-a=\"dismiss_notice\" data-val=\"{i}\">{}</button></div></div>",
-                    tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::X)
+                    "<button type=\"button\" class=\"w-btn plain small w-notice-undo\" data-a=\"undo\">{}</button>",
+                    escape(&crate::i18n::t("tilolang-undo"))
                 );
             }
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"w-notice-dismiss\" aria-label=\"{}\" \
+                 data-dismiss-notice=\"0\" data-a=\"dismiss_notice\" data-val=\"0\">{}</button></div></div>",
+                escape(&crate::i18n::t("tilolang-dismiss-notice")),
+                tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::X)
+            );
             out.push_str("</div>");
         }
         out.push_str("</div>");
@@ -2139,6 +2132,26 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_current_notice_can_offer_undo() {
+        let mut window = WebWindow::new((320, 568), Theme::dark());
+        let notice = |text: &str, undo| ToUi::Notice {
+            words: Words::Plain(text.to_owned()),
+            kind: NoticeKind::Info,
+            undo,
+        };
+        window.apply(notice("Archived", true));
+        assert!(window.render().contains("w-notice-undo"));
+        window.apply(notice("Archived", false));
+        assert!(!window.render().contains("w-notice-undo"));
+        window.apply(notice("Restored", true));
+        let html = window.render();
+        assert!(!html.contains("Archived"));
+        assert!(html.contains("Restored"));
+        window.apply(notice("", false));
+        assert!(!window.render().contains("w-notices"));
+    }
 
     #[test]
     fn tree_in_place_reports_the_current_typed_selection_without_opening_a_second_page() {
