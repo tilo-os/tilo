@@ -286,18 +286,15 @@ operate it. Companion to `docs/security/design-rationale.md`.
   tools/ci/publish/server-binaries.sh) and the images only package the result,
   so no image build compiles Rust: a change costs that crate's compile and a
   layering run.
-- **Persistent GitHub input cache.** Every GitHub-hosted tarball, source
-  snapshot, catalogue, and license consumed by the OS image is declared once
-  in `os/external-assets/github-assets.tsv` with an immutable URL and SHA-256.
-  `os/dev/cache-github-assets.sh` performs resumable downloads and refuses a
-  checksum mismatch. Workflows run it through the `cache-github-assets`
-  action; a build given the verified files only verifies them
-  (`TILO_ASSET_OFFLINE=1`).
-  CI and local scripts expose the cache as a separate named build context;
-  Containerfiles consume it through read-only mounts. Archives therefore never
-  enter layer history or the Rust workspace context, and builds never fetch
-  from GitHub. Bump the manifest entry to update an input; that reruns
-  `os-assets`.
+- **Pinned external inputs.** The OS uses `os/external-assets/github-assets.tsv`
+  for shared inputs and `os/external-assets/board-assets.tsv` for Raspberry Pi
+  boot files and Orange Pi Wi-Fi firmware. Each entry pins a URL and SHA-256.
+  `os/dev/cache-github-assets.sh` resumes downloads and rejects mismatches.
+  Pass `--boards` to populate the separate `cache/boards/` directory.
+  With `TILO_ASSET_OFFLINE=1` the same script verifies the staged files and
+  fails if one is missing. The `os-assets-boards` check supplies board disks
+  and the FAT32 boot test. Updating a firmware pin leaves the shared manifest
+  unchanged, so desktop asset checks can reuse their cached results.
 - **Staged, verified promotion.** A boot-tested build is first uploaded under a
   non-channel candidate tag. CI signs its digest, attaches signed SPDX and SLSA
   provenance attestations, and verifies all three against the public key. Only

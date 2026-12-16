@@ -4,7 +4,7 @@
 # prepare-hardware-profile.py checks.
 #
 # Fedora's linux-firmware does not carry these files. The bytes are Armbian's
-# published copies, pinned by SHA-256 in os/external-assets/github-assets.tsv
+# published copies, pinned by SHA-256 in os/external-assets/board-assets.tsv
 # and fetched through the shared asset cache. os/hardware/firmware is a local
 # build input and stays out of the repository.
 #
@@ -17,16 +17,16 @@ repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 profile=orangepi-3b-v2-1
 board=xunlong,orangepi-3b-v2.1
 out="$repo/os/hardware/firmware/$profile"
-cache="${TILO_GITHUB_ASSET_CACHE:-$repo/os/external-assets/cache}"
+cache="${TILO_GITHUB_ASSET_CACHE:-$repo/os/external-assets/cache}/boards"
 
-# Generic installed name -> asset name in github-assets.tsv.
+# Generic installed name -> asset name in board-assets.tsv.
 declare -A assets=(
   [brcmfmac43456-sdio.bin]=brcmfmac43456-sdio-30d86fc.bin
   [brcmfmac43456-sdio.clm_blob]=brcmfmac43456-sdio-30d86fc.clm_blob
   [brcmfmac43456-sdio.txt]=brcmfmac43456-sdio-67ccb55.txt
 )
 
-TILO_GITHUB_ASSET_CACHE="$cache" "$repo/os/dev/cache-github-assets.sh" "${assets[@]}"
+"$repo/os/dev/cache-github-assets.sh" --boards "${assets[@]}"
 
 mkdir -p "$out"
 for name in "${!assets[@]}"; do

@@ -7755,18 +7755,13 @@ outputs = ["/target/publish/os-release/lenovo-83ed/receipt.json"]
 on = ["dispatch"]
 secrets = ["REGISTRY_TOKEN"]
 
-# Fetch only the Pi firmware and U-Boot for the SD test, without the desktop assets.
+# Board disks use their own firmware pins. They need no desktop asset cache.
 [[check]]
-name = "os-assets-raspberry-pi"
+name = "os-assets-boards"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
-run = '''
-set -euo pipefail
-mapfile -t assets < <(awk -F '\t' '$2 ~ /^(rpi-|uboot-images-armv8-)/ {print $2}' os/external-assets/github-assets.tsv)
-test "${#assets[@]}" -gt 0
-bash os/dev/cache-github-assets.sh "${assets[@]}"
-'''
+run = "bash os/dev/cache-github-assets.sh --boards"
 requires = ["arch=any"]
-outputs = ["os/external-assets/cache/rpi-*", "os/external-assets/cache/uboot-images-armv8-*.rpm"]
+outputs = ["os/external-assets/cache/boards/**"]
 default = false
 
 # Exercise SD staging and readback before paying for the OS compile. This
@@ -7774,7 +7769,7 @@ default = false
 [[check]]
 name = "os-raspberry-pi-boot"
 run = "bash os/tests/raspberry_pi_boot.sh /target/installer-cycle-tools/linux.efi"
-needs = ["os-assets-raspberry-pi", "installer-cycle-tools-aarch64"]
+needs = ["os-assets-boards", "installer-cycle-tools-aarch64"]
 image = { check = "image-os-vm-aarch64", path = "/target/publish/os-vm/aarch64/image.oci.tar" }
 env = { TILO_ASSET_OFFLINE = "1" }
 requires = ["arch=aarch64"]
@@ -7818,7 +7813,7 @@ name = "os-board-{board}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-image.sh board {board} /target/publish/os-board-base/aarch64 /target/publish/os-board/{board}"
 # Every board seals its own filesystem with the same ARM64 bootc.
-needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets", "signing-tools", "bootc-reseal-aarch64"]
+needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets-boards", "signing-tools", "bootc-reseal-aarch64"]
 env = { TILO_BOOTC_RESEAL = "/target/bootc-reseal/aarch64/bootc" }
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]

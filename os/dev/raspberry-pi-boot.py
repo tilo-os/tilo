@@ -34,8 +34,8 @@ def firmware(board):
 
 
 def prepare(board, stage):
-    cache = Path(os.environ.get("TILO_GITHUB_ASSET_CACHE") or ASSETS / "cache")
-    subprocess.run([DEV / "cache-github-assets.sh", RPM,
+    cache = Path(os.environ.get("TILO_GITHUB_ASSET_CACHE") or ASSETS / "cache") / "boards"
+    subprocess.run([DEV / "cache-github-assets.sh", "--boards", RPM,
                     *(PREFIX + name for name in firmware(board))], check=True)
     for name in firmware(board):
         shutil.copyfile(cache / (PREFIX + name), stage / name)
@@ -54,7 +54,7 @@ def prepare(board, stage):
 
 def verified_files(board, stage):
     pins = {}
-    for line in (ASSETS / "github-assets.tsv").read_text().splitlines():
+    for line in (ASSETS / "board-assets.tsv").read_text().splitlines():
         if line and not line.startswith("#"):
             digest, asset, _ = line.split("\t")
             pins[asset] = digest

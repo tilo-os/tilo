@@ -969,7 +969,7 @@ class OrangePiWifiFirmwareTest(unittest.TestCase):
                                  / f"hardware/profiles/{self.PROFILE}.json").read_text(encoding="utf-8"))
         fetch = (Path(__file__).resolve().parents[1] / "dev/fetch-orangepi-wifi-firmware.sh").read_text(
             encoding="utf-8")
-        assets = (Path(__file__).resolve().parents[1] / "external-assets/github-assets.tsv").read_text(
+        assets = (Path(__file__).resolve().parents[1] / "external-assets/board-assets.tsv").read_text(
             encoding="utf-8")
         self.assertIn(f"board={self.BOARD}", fetch)
         for name in definition["firmware"]:

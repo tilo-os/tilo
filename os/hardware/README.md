@@ -301,7 +301,7 @@ has no video driver, so the monitor stays dark until Linux drives it.
 Fedora's `linux-firmware` does not ship the AP6256 files `brcmfmac` loads.
 `os/dev/fetch-orangepi-wifi-firmware.sh` stages Armbian's published
 `brcmfmac43456-sdio.{bin,clm_blob,txt}`, pinned by SHA-256 in
-`os/external-assets/github-assets.tsv`, into
+`os/external-assets/board-assets.tsv`, into
 `os/hardware/firmware/orangepi-3b-v2-1/` with their manifest; the aarch64 dev
 job runs it before building the board image. The SDIO node has no
 `brcm,board-type`, so the driver first asks for names carrying the machine's

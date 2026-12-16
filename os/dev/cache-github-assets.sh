@@ -4,7 +4,7 @@
 # virtio-win RPM because its Fedora repository publishes that package unsigned.
 # Keeping downloads outside BuildKit makes interrupted transfers resumable.
 #
-# In t, the os-assets check runs this once per manifest and its outputs fill
+# In t, os-assets and os-assets-boards run this per manifest. Their outputs fill
 # the cache of every check that needs it. Such a check sets
 # TILO_ASSET_OFFLINE=1: the requested assets are only verified, a missing one
 # fails instead of being downloaded, and the cache may be read-only.
@@ -14,6 +14,12 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd -- "$script_dir/../.." && pwd)"
 manifest="$repo/os/external-assets/github-assets.tsv"
 cache_dir="${TILO_GITHUB_ASSET_CACHE:-$repo/os/external-assets/cache}"
+# Each manifest owns a directory. Pruning a desktop cache must leave board files alone.
+if [[ ${1:-} == --boards ]]; then
+  shift
+  manifest="$repo/os/external-assets/board-assets.tsv"
+  cache_dir="$cache_dir/boards"
+fi
 offline="${TILO_ASSET_OFFLINE:-}"
 [ -n "$offline" ] || mkdir -p "$cache_dir"
 # Every checkout has its own cache_dir (it is a build context inside the
@@ -59,8 +65,8 @@ while IFS=$'\t' read -r expected name url; do
   target="$cache_dir/$name"
   if [ -n "$offline" ]; then
     verify "$expected" "$target" || {
-      printf '%s is not in %s with its pinned checksum (in t, the check needs os-assets)\n' \
-        "$name" "$cache_dir" >&2
+      printf '%s is not in %s with the checksum pinned in %s\n' \
+        "$name" "$cache_dir" "$manifest" >&2
       exit 1
     }
     continue
