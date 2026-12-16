@@ -77,10 +77,9 @@ pub struct WorkspaceAdmission<'a> {
     /// The workspace's administrators, by root, as the governance held
     /// names them ([`Writer::keeps_history`]).
     pub administrators: &'a [[u8; 32]],
-    /// The devices whose place on the signed member list, or among the
-    /// workspace's holders, anchors a first governance this replica takes in
-    /// with nothing held before it: its own device and the device it was
-    /// joined through ([`first_member_list`]).
+    /// The devices whose signed operations on the workspace's founding anchor
+    /// a first governance this replica takes in with nothing held before it:
+    /// the device it was joined through ([`first_member_list`]).
     pub anchors: &'a [[u8; 32]],
     /// The instant the batch is judged at, in nanoseconds since the Unix
     /// epoch: grant expiry, and the certificate a saved shortcut's proof
@@ -420,12 +419,10 @@ pub fn admit_workspace_changes(
 
 /// The workspace's governance as this replica first takes it in, with nothing
 /// held to judge it against: whoever sends it, every membership operation it
-/// holds proves its author, it names this workspace and an owner, and the
-/// membership those operations replay to lists one of `input.anchors` (this
-/// replica's own device, or the device it joined through) as a device of a
-/// person holding a role, or among the workspace's holders by its signed
-/// address. A document founded anywhere else names none of them, so it
-/// changes nothing here.
+/// holds proves its author, it names this workspace and an owner, and one of
+/// `input.anchors` (the device this replica joined through) signed its
+/// founding or an operation written on top of it. A document founded anywhere
+/// else holds none, so it changes nothing here.
 fn first_member_list(
     input: &WorkspaceAdmission<'_>,
     changes: &[Vec<u8>],
@@ -451,36 +448,31 @@ fn first_member_list(
     if policy.owner().is_none() {
         return Err(WorkspaceRefusal::RulesMissing.into());
     }
-    // Each anchor's own row, and only the certificate it holds: the rows are
-    // read once, whole, as the replica takes them in.
-    let listed = |device: &[u8; 32]| {
-        let Some(automerge::ScalarValue::Bytes(bytes)) =
-            super::membership::winner(&candidate, "peer_identities_v1", &hex::encode(device))
-        else {
-            return false;
-        };
-        tilo_failure::ignored!(
-            "a device row that does not decode lists no device",
-            crate::state::DeviceRow::certificate_of(&bytes).ok()
-        )
-        .is_some_and(|cert| {
-            cert.device_public_key == *device
-                && policy
-                    .active_role(&hex::encode(cert.user_public_key))
-                    .is_some()
-        })
+    // An anchor's device row or signed address anyone can copy into a history of their own. An
+    // operation it signed on top of this history's founding, or that founding itself, only it
+    // signs, and only on the history it holds.
+    let founder = super::governance_of(Some(&candidate)).owner;
+    let ops = crate::members::ops(&candidate);
+    let signed_on_founding = |device: &[u8; 32]| {
+        let mut next: Vec<_> = ops
+            .values()
+            .filter(|op| op.author.device_public_key == *device)
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(op) = next.pop() {
+            if op.parents.is_empty() && founder.as_deref() == Some(op.person().as_str()) {
+                return true;
+            }
+            next.extend(
+                op.parents
+                    .iter()
+                    .filter(|id| seen.insert(**id))
+                    .filter_map(|id| ops.get(id)),
+            );
+        }
+        false
     };
-    let holders = crate::state::keeping_devices_of(&candidate);
-    let held_by = |device: &[u8; 32]| {
-        holders
-            .iter()
-            .any(|hint| hint.host.device_public_key == *device)
-    };
-    if !input
-        .anchors
-        .iter()
-        .any(|device| listed(device) || held_by(device))
-    {
+    if !input.anchors.iter().any(signed_on_founding) {
         return Err(WorkspaceRefusal::WriteForbidden.into());
     }
     Ok(AdmittedWorkspace {

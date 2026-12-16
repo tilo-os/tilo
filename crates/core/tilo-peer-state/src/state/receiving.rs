@@ -802,11 +802,9 @@ impl StatePeer {
         let owner = self.core.owner;
         let administrators = self.administrator_roots();
         let from = hex::encode(source);
-        let anchors: Vec<[u8; 32]> = self
-            .own_device
-            .into_iter()
-            .chain([self.core.origin])
-            .collect();
+        // A first copy is anchored only on what the device this replica joined through signed:
+        // its own device's row anyone can write into a history of their own.
+        let anchors = [self.core.origin];
         // The one workspace admission the shell's workspace tree runs too.
         let workspace::AdmittedWorkspace {
             mut candidate,

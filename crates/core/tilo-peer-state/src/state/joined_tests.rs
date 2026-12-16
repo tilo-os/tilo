@@ -132,7 +132,13 @@ tilo_test_env::scenario! {
             now,
         )
         .unwrap();
-        crate::fixture::found(&mut owner_copy, (&owner_key, &owner), &roster, Vec::new(), now);
+        crate::fixture::found(
+            &mut owner_copy,
+            (&owner_key, &owner),
+            std::slice::from_ref(&owner),
+            Vec::new(),
+            now,
+        );
         owner_copy
             .governance_mut()
             .declare_member(
@@ -141,6 +147,26 @@ tilo_test_env::scenario! {
                 false,
                 None,
                 &owner_key,
+                now,
+            )
+            .unwrap();
+        // The member's device signs its own row on the governance it was let into: what the
+        // device a newcomer joins through signed there is what anchors the workspace on it.
+        let own_row = crate::own_admission::further_device_row(
+            WORKSPACE,
+            &[postcard::to_stdvec(&owner_copy.workspace_message()).unwrap()],
+            &member,
+            &SigningKey::from_bytes(&[14; 32]),
+            now,
+        )
+        .unwrap();
+        owner_copy
+            .receive_from(
+                TransportOrigin::RetainedServerDelta(member.device_public_key),
+                NeighbourMsg::SyncResp {
+                    changes: own_row,
+                    workspace: WORKSPACE.into(),
+                },
                 now,
             )
             .unwrap();

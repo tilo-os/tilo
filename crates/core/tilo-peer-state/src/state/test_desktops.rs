@@ -18,7 +18,28 @@ pub(crate) fn desktops() -> (StatePeer, SigningKey, StatePeer, SigningKey) {
     let left_cert = primary_cert(&root, &left_key, "left");
     let right_cert = primary_cert(&root, &right_key, "right");
     let roster = vec![left_cert.clone(), right_cert.clone()];
-    let seed = seed_workspace(WORKSPACE, (&left_cert, &left_key), &roster).unwrap();
+    let mut seed = seed_workspace(
+        WORKSPACE,
+        (&left_cert, &left_key),
+        std::slice::from_ref(&left_cert),
+    )
+    .unwrap();
+    // The second desktop signs its own row on the founding, as a further device of its person
+    // does: what it signed there is what anchors the workspace on it.
+    let founding = NeighbourMsg::SyncResp {
+        changes: seed.clone(),
+        workspace: WORKSPACE.into(),
+    };
+    seed.extend(
+        crate::own_admission::further_device_row(
+            WORKSPACE,
+            &[postcard::to_stdvec(&founding).unwrap()],
+            &right_cert,
+            &right_key,
+            at(),
+        )
+        .unwrap(),
+    );
     let mut left = StatePeer::new(
         WORKSPACE,
         left_cert,

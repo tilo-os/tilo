@@ -204,43 +204,42 @@ fn take_ownership(doc: &mut AutoCommit, root: [u8; 32]) {
 tilo_test_env::scenario! {
     fn a_batch_is_admitted_only_under_the_workspaces_authority;
 
-    phase a_first_member_list_is_taken_in_where_it_lists_this_device;
-    // With nothing held, whoever sends the workspace's governance, it is taken
-    // in only where it lists this replica's own device (or the device it
-    // joined through) under a person holding a role: no sender becomes the
-    // workspace's host by answering first.
+    phase a_first_member_list_is_taken_in_where_the_device_it_joined_through_signed_on_it;
+    // With nothing held, whoever sends the workspace's governance, it is taken in only where
+    // the device this replica joined through signed its founding or an operation written on top
+    // of it. A row listing a device anyone can write: no sender becomes the workspace's host by
+    // answering first, nor by listing a device the replica trusts.
     {
         let mut listed = hosted();
         let (_, editor) = editor_device();
         list_device(&mut listed, &editor);
-        let snapshot = all_changes(&listed);
         let stranger = key(0xB0);
-        let admitted = admit_anchored(
-            None,
-            member(&stranger, newcomer_root()),
-            &[0; 32],
-            &[editor.device_public_key],
-            &snapshot,
-        )
-        .expect("the governance lists the replica's own device");
+        let through = |anchor: &DeviceCert, doc: &AutoCommit| {
+            admit_anchored(
+                None,
+                member(&stranger, newcomer_root()),
+                &[0; 32],
+                &[anchor.device_public_key],
+                &all_changes(doc),
+            )
+        };
+        let admitted = through(&owner_device().1, &listed)
+            .expect("the owner's device signed the member list's root");
         assert_eq!(
             super::super::governance_of(Some(&admitted.candidate)).owner,
             Some(person_id(owner_root()))
         );
         let (_, newcomer) = rooted(0x69);
-        assert_eq!(
-            admit_anchored(
-                None,
-                member(&key(0xA0), owner_root()),
-                &owner_root(),
-                &[newcomer.device_public_key],
-                &snapshot,
-            )
-            .unwrap_err(),
-            WorkspaceRefusal::WriteForbidden,
-            "a governance that lists no anchor of the replica changes nothing here, \
-             whoever sends it"
-        );
+        for (anchor, what) in [(&editor, "listed"), (&newcomer, "named nowhere")] {
+            assert_eq!(
+                through(anchor, &listed).unwrap_err(),
+                WorkspaceRefusal::WriteForbidden,
+                "a device {what}, which signed nothing on the workspace, anchors nothing"
+            );
+        }
+        sign(&mut listed, &editor_device(), Vec::new());
+        listed.commit();
+        through(&editor, &listed).expect("the editor's device signed on the owner's founding");
     }
 
     phase a_base_keeps_the_workspace_s_authority_and_an_editor_writes_on_it;

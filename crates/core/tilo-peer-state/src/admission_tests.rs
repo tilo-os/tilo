@@ -113,9 +113,10 @@ tilo_test_env::scenario! {
             .into_iter()
             .map(|c| c.raw_bytes().to_vec())
             .collect();
-        let mut peer = StatePeer::new(
+        // The replica joined through the owner's device, which signed the founding.
+        let mut peer = StatePeer::joined(
             workspace_id,
-            cert.clone(),
+            owner.1.clone(),
             vec![cert.clone(), other],
             RevocationList::new(),
             now,

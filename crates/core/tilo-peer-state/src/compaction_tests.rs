@@ -314,6 +314,139 @@ tilo_test_env::scenario! {
         assert!(taken.is_empty(), "a newcomer takes its owner from {taken:?}");
     }
 
+    phase a_first_copy_is_anchored_only_on_what_the_device_it_joined_through_signed;
+    // A stranger founds a workspace of their own under this workspace's id, signed whole by
+    // their own device, admits the newcomer's person and lists the newcomer's device: its
+    // certificate is no secret. Whoever hands that over, plain or compacted into a base the
+    // stranger signs, the newcomer refuses it: nothing in it was signed by the device it
+    // joined through. The workspace's own history, carried by that device, it takes in, plain
+    // or compacted, whether it joined through the owner's device or a member's.
+    {
+        let (owner_key, owner) = owner();
+        let newcomer_key = SigningKey::from_bytes(&[72; 32]);
+        let newcomer_device =
+            primary_cert(&SigningKey::from_bytes(&[71; 32]), &newcomer_key, "newcomer");
+        let joined_through = |admitter: &DeviceCert| {
+            let mut copy =
+                StatePeer::joined(WORKSPACE, admitter.clone(), vec![], RevocationList::new(), at())
+                    .unwrap();
+            copy.write_as_device(newcomer_device.device_public_key);
+            copy.set_surfaces(Surfaces::from_source(Arc::new(Source(true))));
+            copy
+        };
+
+        let stranger_key = SigningKey::from_bytes(&[62; 32]);
+        let stranger = primary_cert(&SigningKey::from_bytes(&[61; 32]), &stranger_key, "stranger");
+        let mut theirs = StatePeer::new(
+            WORKSPACE,
+            stranger.clone(),
+            vec![stranger.clone()],
+            RevocationList::new(),
+            at(),
+        )
+        .unwrap();
+        crate::fixture::found(
+            &mut theirs,
+            (&stranger_key, &stranger),
+            std::slice::from_ref(&stranger),
+            Vec::new(),
+            at(),
+        );
+        assert!(
+            theirs
+                .governance_mut()
+                .declare_member(
+                    newcomer_device.user_public_key,
+                    crate::join::Role::Editor,
+                    false,
+                    None,
+                    &stranger_key,
+                    at(),
+                )
+                .unwrap()
+        );
+        // The newcomer's device row, written and signed by the stranger's device.
+        let mut forged = document_of(&theirs);
+        forged.set_actor(automerge::ActorId::from(stranger.device_public_key.to_vec()));
+        let identities = match forged.get(ROOT, "peer_identities_v1").unwrap() {
+            Some((automerge::Value::Object(_), identities)) => identities,
+            _ => panic!("the founding's device rows"),
+        };
+        let row = crate::state::DeviceRow {
+            device_cert: newcomer_device.clone(),
+            revocations: vec![],
+            admission: None,
+            admissions: vec![],
+            delegate: None,
+            workspace_delegations: Vec::new(),
+            removed: false,
+            entry: None,
+        };
+        forged
+            .put(
+                &identities,
+                hex::encode(newcomer_device.device_public_key),
+                automerge::ScalarValue::Bytes(row.encode().unwrap()),
+            )
+            .unwrap();
+        let op = crate::members::SignedMembershipOp::signed_writing(
+            &stranger,
+            &stranger_key,
+            (crate::members::heads(&crate::members::ops(&forged)), 2),
+            crate::members::MembershipOpCommand::Governance {
+                rows: vec![crate::workspace::GovernanceRow::Identities],
+            },
+            Some(crate::members::op::pending_writes(&forged).unwrap()),
+        )
+        .unwrap();
+        crate::members::put_op(&mut forged, &op).unwrap();
+        forged.commit();
+        assert_eq!(compaction::verified_start(&forged, WORKSPACE), Ok(()));
+        let compacted = compaction::compact(
+            &forged,
+            automerge::ActorId::from(stranger.device_public_key.to_vec()),
+            (&stranger, &stranger_key),
+            WORKSPACE,
+            3,
+        )
+        .unwrap();
+        assert_eq!(compaction::verified_start(&compacted, WORKSPACE), Ok(()));
+        let forgeries = [("their own founding", sent(&forged)), ("their own base", sent(&compacted))];
+
+        let (mut peer, _, guest) = workspace_with(Role::Editor);
+        let plain = peer.workspace_message();
+        assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+        let compacted = peer.workspace_message();
+        assert!(
+            compaction::compacted_by(&document_of(&peer), WORKSPACE, &owner.user_public_key)
+                .is_ok()
+        );
+        for (history, message) in [("plain", plain), ("compacted", compacted)] {
+            for admitter in [&owner, &guest] {
+                let mut copy = joined_through(admitter);
+                handed(&mut copy, admitter.device_public_key, message.clone()).unwrap_or_else(
+                    |refusal| panic!("the {history} history, through its holder: {refusal}"),
+                );
+                assert_eq!(copy.owner(), owner.user_public_key, "{history}");
+            }
+        }
+        let taken: Vec<_> = forgeries
+            .into_iter()
+            .flat_map(|(forged, message)| {
+                [stranger.device_public_key, owner.device_public_key]
+                    .map(|from| (forged, from, message.clone()))
+            })
+            .filter_map(|(forged, from, message)| {
+                let mut copy = joined_through(&owner);
+                handed(&mut copy, from, message)
+                    .is_ok()
+                    .then(|| (forged, hex::encode(&from[..4]), hex::encode(copy.owner())))
+            })
+            .collect();
+        assert!(taken.is_empty(), "a newcomer takes a stranger's workspace: {taken:?}");
+
+    }
+
     phase a_newcomer_replays_from_an_administrators_compaction_without_what_was_withdrawn;
     // The owner saves a grant set and withdraws it, and makes the member an
     // administrator; the administrator's device compacts the workspace. A

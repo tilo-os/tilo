@@ -7259,7 +7259,7 @@ mod tests {
 
         let mut member_peer = StatePeer::from_join(
             WORKSPACE,
-            member_entry.1,
+            host_entry.1.clone(),
             roster.iter().map(|(_, cert)| cert.clone()).collect(),
             &[],
             tilo_clock::wall(),
