@@ -598,7 +598,7 @@ installer-preview-hide-details = Hide details
 
 installer-preview-storage-heading = Space for Tilo
 
-installer-preview-storage-intro = Keep your current system and install Tilo alongside it.
+installer-preview-storage-intro = Your current system and files stay on this disk. Choose how much space to give Tilo.
 
 installer-preview-desktop-heading = Add Tilo as a desktop
 
@@ -818,7 +818,6 @@ installer-preview-finished = The preview is complete. You can try another path.
 installer-preview-storage-checking = Checking this computer’s storage…
 
 installer-preview-storage-capacity = { $capacity } disk
-installer-storage-of-disk = of { $capacity }
 
 installer-preview-storage-size-label = Installation size
 installer-review-allocation = { $size } GiB for Tilo.
@@ -828,11 +827,7 @@ installer-review-not-ready = Finish your setup choices before reviewing installa
 installer-review-storage-pending = Storage is not ready. Edit Space for Tilo and check capacity again.
 installer-review-storage-shortfall = Tilo needs { $needed }; { $available } is available. Edit Space for Tilo to review capacity.
 
-installer-preview-storage-size-range = Choose from { $min } to { $max } GiB.
-
-installer-preview-storage-existing = Your current system
-
-installer-preview-storage-tilo = Tilo
+installer-preview-storage-existing = { $size } in existing partitions
 
 installer-preview-storage-temporary = Temporary installer space
 

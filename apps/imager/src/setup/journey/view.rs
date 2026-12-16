@@ -57,12 +57,20 @@ impl InstallerPreview {
                 title.with_horizontal_padding(0.0, theme.tokens.spacing.rhythm.get(Rhythm::Group));
         }
         let mut header = layout::related();
-        if j.page == Page::Migrate
-            && self.room_for_illustration()
-            && theme.text_scale <= 1.25
-            && (self.sign_in.arrival.is_none() || self.sign_in.signed_in)
-        {
-            header = header.push(Box::new(illustration::WorkspaceArt::default()));
+        let direct_storage = key == "storage";
+        if self.room_for_illustration() && theme.text_scale <= 1.25 {
+            let foreground = if direct_storage && self.storage.bounds.is_some() {
+                Some(illustration::Foreground::Disk)
+            } else if j.page == Page::Migrate
+                && (self.sign_in.arrival.is_none() || self.sign_in.signed_in)
+            {
+                Some(illustration::Foreground::Phone)
+            } else {
+                None
+            };
+            if let Some(device) = foreground {
+                header = header.push(Box::new(illustration::WorkspaceArt::new(device)));
+            }
         }
         header = header.push(Box::new(title));
         if !intro.is_empty() {
@@ -73,7 +81,7 @@ impl InstallerPreview {
             header = header.push(Box::new(intro));
         }
         let mut body = layout::stack()
-            .with_rhythm(if j.page == Page::Migrate {
+            .with_rhythm(if j.page == Page::Migrate || direct_storage {
                 Rhythm::Section
             } else {
                 Rhythm::Sibling
@@ -139,7 +147,7 @@ impl InstallerPreview {
             Page::Storage => {
                 let destination = j.destination.unwrap_or(Destination::Computer);
                 if destination == Destination::Computer {
-                    body = body.push(Box::new(self.storage_content(theme)));
+                    body = body.push(Box::new(self.storage_content()));
                 } else if destination == Destination::Another {
                     body = body.push(Box::new(self.disk_choice()));
                 }

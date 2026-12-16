@@ -1,14 +1,29 @@
-//! The same landscape across a computer and phone. The devices share a
-//! horizon, with a separate crop on each display.
+//! Setup illustrations share a laptop and landscape. The foreground shows
+//! the other device for identity setup or the local disk for installation.
 use super::*;
 use tilo_ui_base::paint::with_alpha_scaled;
 use tilo_ui_base::widget::TaffyTreeExt;
 use vello::kurbo::{BezPath, Circle, RoundedRect, Stroke};
 use vello::peniko::Fill;
 
-#[derive(Default)]
+#[derive(Clone, Copy)]
+pub(super) enum Foreground {
+    Phone,
+    Disk,
+}
+
 pub(super) struct WorkspaceArt {
     rect: Rect,
+    foreground: Foreground,
+}
+
+impl WorkspaceArt {
+    pub(super) fn new(foreground: Foreground) -> Self {
+        Self {
+            rect: Rect::ZERO,
+            foreground,
+        }
+    }
 }
 
 impl Widget for WorkspaceArt {
@@ -65,12 +80,12 @@ impl Widget for WorkspaceArt {
             scene.fill(Fill::NonZero, at, blue, None, &Circle::new((x, y), r));
         }
         let laptop = RoundedRect::new(-83., -44., 59., 40., 8.);
-        let phone = RoundedRect::new(41., -21., 88., 54., 9.);
-        for device in [laptop, phone] {
+        let outline = |scene: &mut Scene, device: RoundedRect| {
             scene.fill(Fill::NonZero, at, paper, None, &device);
             scene.fill(Fill::NonZero, at, tint(0.12), None, &device);
             scene.stroke(&Stroke::new(2.), at, ink, None, &device);
-        }
+        };
+        outline(scene, laptop);
         scene.fill(
             Fill::NonZero,
             at,
@@ -85,7 +100,7 @@ impl Widget for WorkspaceArt {
             None,
             &Circle::new((-44., -18.), 11.),
         );
-        for (left, right, bottom) in [(-79., 37., 36.), (45., 84., 50.)] {
+        let landscape = |scene: &mut Scene, left: f64, right: f64, bottom: f64| {
             let mut ridge = BezPath::new();
             ridge.move_to((left, bottom - 5.));
             ridge.line_to((left, 17.));
@@ -115,13 +130,33 @@ impl Widget for WorkspaceArt {
             wave.quad_to((left, bottom), (left, bottom - 5.));
             wave.close_path();
             scene.fill(Fill::NonZero, at, blue, None, &wave);
+        };
+        match self.foreground {
+            Foreground::Phone => {
+                landscape(scene, -79., 37., 36.);
+                outline(scene, RoundedRect::new(41., -21., 88., 54., 9.));
+                landscape(scene, 45., 84., 50.);
+                scene.fill(
+                    Fill::NonZero,
+                    at,
+                    ink,
+                    None,
+                    &RoundedRect::new(58., -17., 71., -14., 1.5),
+                );
+            }
+            Foreground::Disk => {
+                landscape(scene, -79., 55., 36.);
+                outline(scene, RoundedRect::new(12., 2., 100., 54., 9.));
+                outline(scene, RoundedRect::new(12., 30., 100., 54., 9.));
+                scene.fill(Fill::NonZero, at, blue, None, &Circle::new((85., 42.), 4.));
+                scene.fill(
+                    Fill::NonZero,
+                    at,
+                    ink,
+                    None,
+                    &RoundedRect::new(23., 40., 54., 44., 2.),
+                );
+            }
         }
-        scene.fill(
-            Fill::NonZero,
-            at,
-            ink,
-            None,
-            &RoundedRect::new(58., -17., 71., -14., 1.5),
-        );
     }
 }

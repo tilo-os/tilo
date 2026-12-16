@@ -469,8 +469,8 @@ impl InstallerPreview {
         self.rect.height() >= self.profile_breakpoint * 1.2
     }
 
-    fn storage_content(&self, theme: &Theme) -> ui::widget::Column {
-        let mut content = layout::stack();
+    fn storage_content(&self) -> ui::widget::Column {
+        let mut content = layout::stack().with_rhythm(Rhythm::Group);
         if !self.direct_route_enabled() {
             return content;
         }
@@ -496,65 +496,76 @@ impl InstallerPreview {
             }
 
             if let Some((min, max)) = self.storage.bounds {
-                // The dial shows the share of the whole disk. The slider below
-                // spans only the range the installer can safely allocate.
-                let capacity = plan.basis.disk.size_bytes;
-                if capacity > 0 && self.room_for_illustration() && theme.text_scale <= 1.25 {
-                    use ui::widget::{ProgressRing, ProgressRingSize, RingReading};
-                    let caption = t_args(
-                        "installer-storage-of-disk",
-                        &[("capacity", sized(capacity, Units::Binary).into())],
-                    );
-                    let ring = ProgressRing::from_state(&self.storage.size, move |value| {
-                        let bytes = (value.round() as u64) << 30;
-                        RingReading::new(
-                            bytes as f64 / capacity as f64,
-                            sized(bytes, Units::Binary),
-                        )
-                        .caption(caption.clone())
-                    })
-                    .size(ProgressRingSize::Large);
-                    content = content.push(Box::new(
+                let label = t("installer-preview-storage-size-label");
+                let input = NumberInput::from_state(&self.storage.size)
+                    .with_id("installer.storage.size")
+                    .with_range(min as f64, max as f64)
+                    .with_precision(0)
+                    .with_step(1.0)
+                    .with_suffix("GiB")
+                    .compact()
+                    .control_size(ui::widget::ControlSize::Large)
+                    .with_accessible_name(label.clone());
+                let mut picker = layout::related()
+                    .push(Box::new(
+                        Text::new(&label)
+                            .with_role(TextRole::Subheading)
+                            .with_align(tilo_ui_base::ParagraphAlign::Center),
+                    ))
+                    .push(Box::new(
                         Row::new()
                             .with_justify(taffy::JustifyContent::Center)
-                            .push(Box::new(ring)),
+                            .push(Box::new(input)),
                     ));
-                }
-                content = content.push(Box::new(
-                    Field::new(
-                        t("installer-preview-storage-size-label"),
-                        NumberInput::from_state(&self.storage.size)
-                            .with_id("installer.storage.size")
-                            .with_range(min as f64, max as f64)
-                            .with_precision(0)
-                            .with_step(1.0)
-                            .with_suffix("GiB")
-                            .with_accessible_name(t("installer-preview-storage-size-label")),
-                    )
-                    .with_label_placement(Some(LabelPlacement::Above)),
-                ));
                 if min < max {
-                    content = content.push(Box::new(
-                        ui::widget::Slider::from_state(&self.storage.size)
-                            .with_id("installer.storage.slider")
-                            .with_resolved_accessible_name(t(
-                                "installer-preview-storage-size-label",
-                            ))
-                            .range(min as f64, max as f64)
-                            .step(1.0)
-                            .value_text(|gib| sized((gib as u64) << 30, Units::Binary))
-                            .reads_out_while_held()
-                            .commits_on_release(),
-                    ));
+                    let endpoint = |gib: u64| {
+                        Text::new(&sized(gib << 30, Units::Binary)).with_role(TextRole::Caption)
+                    };
+                    picker = picker
+                        .push(Box::new(
+                            ui::widget::Slider::from_state(&self.storage.size)
+                                .with_id("installer.storage.slider")
+                                .with_resolved_accessible_name(label)
+                                .range(min as f64, max as f64)
+                                .step(1.0)
+                                .value_text(|gib| sized((gib as u64) << 30, Units::Binary))
+                                .reads_out_while_held()
+                                .commits_on_release(),
+                        ))
+                        .push(Box::new(
+                            Row::new()
+                                .push(Box::new(endpoint(min)))
+                                .push(Box::new(Spacer::new()))
+                                .push(Box::new(endpoint(max))),
+                        ));
                 }
-                content = content.push(Box::new(
-                    Text::new(&t_args(
-                        "installer-preview-storage-size-range",
-                        &[("min", min.into()), ("max", max.into())],
-                    ))
-                    .with_role(TextRole::Caption),
+                content = content.push(Box::new(picker));
+            }
+
+            let disk = &plan.basis.disk;
+            let mut summary = ListRow::new(
+                "installer.storage.capacity",
+                t_args(
+                    "installer-preview-storage-capacity",
+                    &[("capacity", sized(disk.size_bytes, Units::Binary).into())],
+                ),
+            )
+            .icon(Icon::HardDrive)
+            .secondary_lines(3);
+            // A resize already has a before/after explanation above. Otherwise
+            // report allocated partitions, not the free space inside them.
+            if plan.shrink.is_none() {
+                let existing: u64 = disk
+                    .partitions
+                    .iter()
+                    .map(|p| (p.last_lba - p.first_lba + 1) * disk.sector_bytes)
+                    .sum();
+                summary = summary.secondary(t_args(
+                    "installer-preview-storage-existing",
+                    &[("size", sized(existing, Units::Binary).into())],
                 ));
             }
+            content = content.push(Box::new(summary));
             content = content.push(Box::new(
                 self.button(
                     "installer.storage.details",
@@ -569,55 +580,17 @@ impl InstallerPreview {
             ));
             if self.storage.details {
                 content = content.push(Box::new(
-                    Text::new(&t_args(
-                        "installer-preview-storage-capacity",
-                        &[(
-                            "capacity",
-                            sized(plan.basis.disk.size_bytes, Units::Binary).into(),
-                        )],
+                    ListRow::new(
+                        "installer.storage.temporary",
+                        t("installer-preview-storage-temporary"),
+                    )
+                    .secondary(sized(
+                        (plan.staging_esp.extent().lbas() + plan.staging_root.extent().lbas())
+                            * plan.basis.disk.sector_bytes,
+                        Units::Binary,
                     ))
-                    .with_id("installer.storage.capacity"),
+                    .icon(Icon::Download),
                 ));
-                let existing_bytes = plan.shrink.as_ref().map_or_else(
-                    || {
-                        plan.basis
-                            .disk
-                            .partitions
-                            .iter()
-                            .map(|p| (p.last_lba - p.first_lba + 1) * plan.basis.disk.sector_bytes)
-                            .sum()
-                    },
-                    |shrink| shrink.to_bytes,
-                );
-                content = content
-                    .push(Box::new(
-                        ListRow::new(
-                            "installer.storage.existing",
-                            t("installer-preview-storage-existing"),
-                        )
-                        .secondary(sized(existing_bytes, Units::Binary))
-                        .icon(Icon::Monitor),
-                    ))
-                    .push(Box::new(
-                        ListRow::new(
-                            "installer.storage.tilo",
-                            t("installer-preview-storage-tilo"),
-                        )
-                        .secondary(sized(self.storage.selected() << 30, Units::Binary))
-                        .icon(Icon::MonitorSmartphone),
-                    ))
-                    .push(Box::new(
-                        ListRow::new(
-                            "installer.storage.temporary",
-                            t("installer-preview-storage-temporary"),
-                        )
-                        .secondary(sized(
-                            (plan.staging_esp.extent().lbas() + plan.staging_root.extent().lbas())
-                                * plan.basis.disk.sector_bytes,
-                            Units::Binary,
-                        ))
-                        .icon(Icon::Download),
-                    ));
                 if plan.shrink.is_some() {
                     content =
                         content.push(Box::new(Text::new(&t("installer-preview-storage-shrink"))));
