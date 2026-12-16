@@ -60,7 +60,7 @@ identity_dir='$HOME/.config/tilo/identity'
 
 step='created the overlay disks'
 cause=''
-at() { step="$*"; }
+at() { step="$*"; note "[+${SECONDS}s] $step"; }
 die() { cause="$*"; printf 'joined device: %s\n' "$*" >&2; exit 1; }
 note() { printf 'joined device: %s\n' "$*" >&2; }
 
@@ -228,6 +228,7 @@ vm_b test native-atspi-smoke.sh established \
 vm_b shot joined-desktop >/dev/null 2>&1 \
   && cp -f "$run_b/joined-desktop.png" "$out/" 2>/dev/null || true
 
+at "verifying the joined identity on B"
 # The identity chain check the release check runs on an installed session, in
 # the person's own session so their secret store answers.
 vm_b ssh 'DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus /usr/bin/tilo-session --verify-collaboration-identity' \
@@ -251,6 +252,7 @@ identity_manifest="cd $identity_dir && find . -mindepth 1 ! -path ./registry.jso
   && find . -type f ! -path ./registry.json -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum"
 vm_b ssh "$identity_manifest" > "$out/identity-before-notes.txt" \
   || die "could not record the identity directory"
+at "opening Notes on B"
 vm_b test installed-atspi-apps.sh 'open Notes' > "$out/notes-open.txt" 2>&1 || {
   cat "$out/notes-open.txt" >&2
   # A desktop that died under the launch leaves no app to find on the bus;
@@ -271,12 +273,14 @@ diff -u "$out/identity-before-notes.txt" "$out/identity-after-notes.txt" >&2 \
   || die "opening Notes wrote the identity directory"
 # A note written on the joined device is durable, and Notes says so: the
 # keyboard types it, and the save state reads "Saved", never "Not saved".
+at "creating a note on B"
 joined_sentence='Written on the joined device.'
 vm_b test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/joined-notes' \
   > "$out/notes-type.txt" 2>&1 || {
   cat "$out/notes-type.txt" >&2
   die "Notes on the joined device opened no note to type into"
 }
+at "typing and checking the save on B"
 vm_b type "$joined_sentence"
 vm_b test installed-atspi-apps.sh "typed '$joined_sentence' --state /tmp/joined-notes --status Saved" \
   > "$out/notes-saved.txt" 2>&1 || {
