@@ -18,7 +18,7 @@
 #   4. An authored app (Notes) opens, and its launch leaves the identity
 #      directory byte-for-byte as it was: the public record gains no secret it
 #      does not have, and nothing else there is written.
-#   5. A note typed there is saved, and Notes says "Saved".
+#   5. B sees a note made on A. A note typed on B is saved, and Notes says "Saved".
 #
 # Usage: os/dev/test-joined-device-startup.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
 #
@@ -181,6 +181,10 @@ vm_a keys ret
 vm_a test native-atspi-smoke.sh oobe-finished
 note "A founded the person at its first use"
 
+at "creating a note on A"
+shared_note="Continuity-$(cat /proc/sys/kernel/random/uuid)"
+vm_a test installed-admin-actions.sh "$shared_note" || die "A could not create the shared note"
+
 # A command over SSH has only the device endpoint. Issue the ticket from
 # the signed-in person's Settings and pass it straight to B, outside the
 # saved logs and command lines.
@@ -196,8 +200,9 @@ at "B joining the person"
 joined="$(printf '%s\n' "$ticket" | TILO_SSH_BOUND=300 vm_b ssh 'tilo login - --label "Joined laptop"')" \
   || die "B did not join the person's devices"
 printf '%s\n' "$joined" > "$out/join.txt"
-grep -q 'Logged in' <<<"$joined" || die "B joined without saying it logged in: ${joined: -1200}"
-grep -q 'Entered' <<<"$joined" || die "B logged in but entered no workspace: ${joined: -1200}"
+# The SSH process can register this computer, but only the desktop holds
+# the person's workspace. Check the workspace there after greeter sign-in.
+grep -Fq 'Device added. Sign in' <<<"$joined" || die "B did not direct the person to sign in"
 note "B joined the person with A's ticket"
 no_root_identity \
   || die "joining left a root identity on the device"
@@ -255,6 +260,9 @@ vm_b test installed-atspi-apps.sh 'open Notes' > "$out/notes-open.txt" 2>&1 || {
   [ -z "$session_end" ] || die "the desktop session ended while Notes opened: $session_end"
   die "Notes did not open on the joined device"
 }
+at "finding A's note on B"
+vm_b test installed-admin-actions.sh --find-note "$shared_note" \
+  || die "B did not see the note from A's workspace"
 vm_b ssh "$identity_manifest" > "$out/identity-after-notes.txt" \
   || die "could not record the identity directory"
 diff -u "$out/identity-before-notes.txt" "$out/identity-after-notes.txt" >&2 \

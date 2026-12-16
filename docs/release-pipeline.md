@@ -416,7 +416,10 @@ alone.
 ## Dev VM disks
 
 For first use and joining a second device, run
-`t test os-acceptance-lean-aarch64 --input tracks=devices`. Use
+`t test os-acceptance-lean-aarch64 --input tracks=devices`. The first
+desktop creates a note and issues a code in Settings. The second computer
+redeems the code before sign-in. Its desktop must find the first computer's
+note and save a new one. Use
 `tracks=desktop` for the installed session, or omit the input to run both.
 For a change to the desktop CLI, `--input tracks=admin` runs just the
 sign-in, first use and device admin actions. Run it alone. The desktop

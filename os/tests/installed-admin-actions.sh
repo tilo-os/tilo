@@ -47,6 +47,25 @@ else
     || fail "the compositor serves $test_socket; this check must not depend on it"
 fi
 
+# An already open Notes on a second device must offer the same resource.
+find_note() {
+  local title=$1 found=""
+  for _ in $(seq 1 30); do
+    found=$(tilo --json action list "$title") || fail "tilo action list failed"
+    python3 -c 'import json,sys
+hits = json.load(sys.stdin)["hits"]
+sys.exit(not any(sys.argv[1] in hit["label"] for hit in hits))' "$title" <<<"$found" && break
+    found=""
+    sleep 1
+  done
+  [[ -n $found ]] || fail "nothing is offered on the note \"$title\" after 30 s"
+}
+
+if [[ ${1:-} == --find-note ]]; then
+  find_note "${2:?missing note title}"
+  exit 0
+fi
+
 # Each Notes window, by the resource its actions act on.
 notes_windows() {
   tilo-control windows --json \
@@ -116,21 +135,12 @@ done
 
 # Write through Notes' own action: its answer is typed data, and the note it
 # made is then offered under its title, never read from a screenshot.
-title="Admin check $(date +%s)"
+title="${1:-Admin check $(date +%s)}"
 made=$(tilo do notes#new-note "title=$title" --json) \
   || fail "making a note through notes#new-note failed"
 python3 -c 'import json,sys
 answer = json.loads(sys.argv[1])
 assert answer["status"] == "ok", answer' "$made" \
   || fail "notes#new-note did not answer as typed data: $made"
-found=""
-for _ in $(seq 1 30); do
-  found=$(tilo --json action list "$title") || fail "tilo action list failed"
-  python3 -c 'import json,sys
-hits = json.load(sys.stdin)["hits"]
-sys.exit(not any(sys.argv[1] in hit["label"] for hit in hits))' "$title" <<<"$found" && break
-  found=""
-  sleep 1
-done
-[[ -n $found ]] || fail "nothing is offered on the note \"$title\" 30 s after it was made"
+find_note "$title"
 echo "admin actions: a note made through new-note is offered under its title"
