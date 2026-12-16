@@ -207,7 +207,7 @@ tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 # The workspaces' live session: a sealed `moq-lite` session per workspace,
 # carried over a link on the device daemon's socket into the relay the daemon
 # serves or on to another device's (`link`).
-tilo-live = { path = "../../core/tilo-live", features = ["live_session", "relay", "iroh"] }
+tilo-live = { path = "../../core/tilo-live", features = ["app_call", "live_session", "relay", "iroh"] }
 # The endpoint every device dials: presence names a publisher and where it is reached with it, on
 # every host.
 

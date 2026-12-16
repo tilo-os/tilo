@@ -2365,7 +2365,18 @@ pub enum RemoteActionMessage {
         correlation: u64,
         request: native_media::Request,
     },
-    /// Answer to [`Self::CallMediaRequest`], same correlation.
+    /// [`Self::CallMediaRequest`] of one instance of the asking process, by the number the
+    /// device handed the instance over with: one process runs its person's windows and pages,
+    /// and each one's call is its own. The device answers it only for an instance it handed that
+    /// process, and a device that knows no such message refuses it rather than reading it as the
+    /// process's own call.
+    InstanceCallMediaRequest {
+        correlation: u64,
+        instance: u64,
+        request: native_media::Request,
+    },
+    /// Answer to [`Self::CallMediaRequest`] and [`Self::InstanceCallMediaRequest`], same
+    /// correlation.
     CallMediaResult {
         correlation: u64,
         result: Result<native_media::Snapshot, ActionCallError>,
@@ -2563,6 +2574,7 @@ impl RemoteActionMessage {
             | Self::AudioOutputRequest { .. }
             | Self::StoreRequest { .. }
             | Self::CallMediaRequest { .. }
+            | Self::InstanceCallMediaRequest { .. }
             | Self::PresenceSaid { .. }
             | Self::PresenceHeard { .. }
             | Self::ShellOpenRequest { .. }
@@ -2640,6 +2652,7 @@ impl RemoteActionMessage {
                 | Self::AudioOutputRequest { .. }
                 | Self::StoreRequest { .. }
                 | Self::CallMediaRequest { .. }
+                | Self::InstanceCallMediaRequest { .. }
                 | Self::PresenceSaid { .. }
         )
     }

@@ -742,7 +742,14 @@ impl AppWire {
             deafened: call.deafened,
         });
         sync.in_call(presence.clone());
-        self.calls.follow(sync, presence.as_ref());
+        let workspace = own.as_ref().map(|call| call.workspace.as_str());
+        self.calls.follow(
+            sync,
+            presence
+                .as_ref()
+                .zip(workspace)
+                .map(|(call, workspace)| (workspace, call)),
+        );
         name
     }
 

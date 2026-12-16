@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use media::realtime::InputFormat;
 use media::realtime::capture::{CaptureConfig, VideoCapture};
 use tilo_actions::remote::native_media::{
-    BridgedPerson, Input, Issue, Picture, PictureLayer, PictureSource, Roster, Shown, State,
+    Input, Issue, Picture, PictureLayer, PictureSource, Roster, Shown, State,
 };
 use tilo_capabilities::DeviceCap;
 use tilo_desktop_model::WorkspaceId;
@@ -63,8 +63,9 @@ const PICTURES_BUDGET: usize = 1024 * 1024;
 pub(crate) struct Calls {
     /// The calls here, as the people in them say.
     live: Mutex<Vec<LiveCall>>,
-    /// Who is in each channel, as the members say: what a voice channel shows.
-    rosters: Mutex<Vec<Roster>>,
+    /// Who is in each workspace's channels, as that workspace's members say: what its voice
+    /// channels show.
+    rosters: Mutex<BTreeMap<String, Vec<Roster>>>,
     /// What the rosters last said, to wake the apps watching them only when they moved.
     said: Mutex<String>,
     /// Woken whenever a workspace's calls may have changed.
@@ -83,7 +84,7 @@ pub(crate) struct Calls {
     pictures: Mutex<BTreeMap<(String, String), Carried>>,
     /// Who is in each channel, as a device of it: the person each device in a call is, and the
     /// revision of that map.
-    people: Mutex<BTreeMap<String, People>>,
+    people: Mutex<BTreeMap<(String, String), People>>,
     /// The revision of the next map of people a channel gets.
     people_revision: AtomicU64,
     /// The next voice object each workspace publishes. One counter for the session, so a stream
@@ -97,7 +98,7 @@ impl Calls {
     pub(crate) fn new() -> Arc<Self> {
         Arc::new(Self {
             live: Mutex::new(Vec::new()),
-            rosters: Mutex::new(Vec::new()),
+            rosters: Mutex::new(BTreeMap::new()),
             said: Mutex::new(String::new()),
             changed: Arc::new(tokio::sync::Notify::new()),
             arrived: Arc::new(tokio::sync::Notify::new()),
@@ -112,44 +113,64 @@ impl Calls {
 
     /// Take in the calls everyone here says they are in, and the channel this device joined (if
     /// any), so a voice channel shows a join or a leave on this pass.
-    pub(crate) fn follow(&self, sync: &sync::Client, own: Option<&sync::InCall>) {
+    pub(crate) fn follow(&self, sync: &sync::Client, own: Option<(&str, &sync::InCall)>) {
         let live = sync.calls();
         // This device's own call: nobody here hears it from this session, so it is said from what
         // the session itself published.
         let person = sync.own().user;
         let device = *sync.publisher().as_bytes();
-        // What the calls of the workspaces this device is in allow, and whose each member device
-        // is: whom a channel list leaves out.
-        let mut rules = BTreeMap::new();
+        let own_in = |workspace: &str| {
+            own.filter(|(named, _)| *named == workspace)
+                .map(|(_, call)| tilo_live::calls::Own {
+                    device,
+                    person: person.as_deref(),
+                    call,
+                })
+        };
+        // A workspace's channels are its own: a channel id says nothing outside its workspace.
+        let mut workspaces: BTreeSet<String> =
+            live.iter().map(|call| call.workspace.clone()).collect();
+        workspaces.extend(own.map(|(named, _)| named.to_owned()));
+        // What each workspace's calls allow, and whose each member device is: whom a channel
+        // list leaves out. A rule is the workspace's, so a channel id shared with another
+        // workspace follows that workspace's rule alone.
+        let mut rules: BTreeMap<String, BTreeMap<String, collab_types::calls::CallRule>> =
+            BTreeMap::new();
         let mut persons = BTreeMap::new();
         if let Some(view) = sync.view() {
-            for workspace in live_sessions_of(sync).keys() {
+            for workspace in &workspaces {
                 let (its_rules, its_persons) = view.call_gate(workspace);
-                rules.extend(its_rules);
+                rules.insert(workspace.clone(), its_rules);
                 persons.extend(its_persons);
             }
         }
-        let channels = tilo_live::calls::channels(
-            &live,
-            own.map(|call| tilo_live::calls::Own {
-                device,
-                person: person.as_deref(),
-                call,
-            }),
-            &persons,
-            &rules,
-        );
-        let rosters: Vec<Roster> = channels.iter().map(roster_of).collect();
+        let mut rosters: BTreeMap<String, Vec<Roster>> = BTreeMap::new();
         // The other devices of each channel: this one's pictures are never heard back here.
-        let devices: BTreeMap<String, BTreeMap<[u8; 32], String>> = channels
-            .iter()
-            .map(|channel| {
-                let mut persons = channel.persons();
-                persons.remove(&device);
-                (channel.channel.clone(), persons)
-            })
-            .filter(|(_, persons)| !persons.is_empty())
-            .collect();
+        let mut devices: BTreeMap<(String, String), BTreeMap<[u8; 32], String>> = BTreeMap::new();
+        for workspace in workspaces {
+            let calls: Vec<LiveCall> = live
+                .iter()
+                .filter(|call| call.workspace == workspace)
+                .cloned()
+                .collect();
+            let allowed = rules.get(&workspace).cloned().unwrap_or_default();
+            let channels =
+                tilo_live::calls::channels(&calls, own_in(&workspace), &persons, &allowed);
+            for channel in &channels {
+                let mut its = channel.persons();
+                its.remove(&device);
+                if !its.is_empty() {
+                    devices.insert((workspace.clone(), channel.channel.clone()), its);
+                }
+            }
+            rosters.insert(
+                workspace,
+                channels
+                    .iter()
+                    .map(tilo_live::calls::Channel::roster)
+                    .collect(),
+            );
+        }
         let said = format!("{rosters:?}");
         let moved = {
             let mut last = self.said.lock_recover();
@@ -164,17 +185,17 @@ impl Calls {
         // people.
         {
             let mut held = self.people.lock_recover();
-            held.retain(|channel, _| devices.contains_key(channel));
-            for (channel, by_device) in devices {
+            held.retain(|key, _| devices.contains_key(key));
+            for (key, by_device) in devices {
                 if held
-                    .get(&channel)
+                    .get(&key)
                     .is_some_and(|people| people.by_device == by_device)
                 {
                     continue;
                 }
                 let revision = self.people_revision.fetch_add(1, Ordering::Relaxed);
                 held.insert(
-                    channel,
+                    key,
                     People {
                         by_device,
                         revision,
@@ -236,8 +257,10 @@ impl Calls {
                 .people
                 .lock_recover()
                 .iter()
-                .filter(|(_, people)| people.by_device.contains_key(&heard.sender))
-                .map(|(channel, _)| channel.clone())
+                .filter(|((at, _), people)| {
+                    at == workspace && people.by_device.contains_key(&heard.sender)
+                })
+                .map(|((_, channel), _)| channel.clone())
                 .collect();
             let mut pictures = self.pictures.lock_recover();
             for channel in channels {
@@ -295,28 +318,37 @@ impl Calls {
             .unwrap_or_default()
     }
 
-    /// Who is in each channel, sorted by channel.
-    pub(crate) fn rosters(&self) -> Vec<Roster> {
-        self.rosters.lock_recover().clone()
+    /// Who is in each of `workspace`'s channels, sorted by channel: no other workspace's calls.
+    pub(crate) fn rosters(&self, workspace: &str) -> Vec<Roster> {
+        self.rosters
+            .lock_recover()
+            .get(workspace)
+            .cloned()
+            .unwrap_or_default()
     }
 
-    /// Whether `speaker`, a bridged person, is a member of `channel`'s call the
+    /// Whether `speaker`, a bridged person, is a member of `workspace`'s `channel` call the
     /// call lets speak: the only bridged voice a call plays.
-    fn bridged_may_speak(&self, channel: &str, speaker: &[u8; 32]) -> bool {
+    fn bridged_may_speak(&self, workspace: &str, channel: &str, speaker: &[u8; 32]) -> bool {
         let id = hex(speaker);
-        self.rosters.lock_recover().iter().any(|roster| {
-            roster.channel_id == channel
-                && roster.bridged.iter().any(|person| person.person == id)
-                && !roster.muted.contains(&id)
-        })
+        self.rosters
+            .lock_recover()
+            .get(workspace)
+            .is_some_and(|rosters| {
+                rosters.iter().any(|roster| {
+                    roster.channel_id == channel
+                        && roster.bridged.iter().any(|person| person.person == id)
+                        && !roster.muted.contains(&id)
+                })
+            })
     }
 
     /// The devices the workspace says are in `channel` 's call, this one among them: whose objects
     /// the call plays and draws.
-    fn callers(&self, channel: &str) -> Vec<[u8; 32]> {
+    fn callers(&self, workspace: &str, channel: &str) -> Vec<[u8; 32]> {
         let live = self.live.lock_recover();
         live.iter()
-            .filter(|call| call.channel == channel)
+            .filter(|call| call.workspace == workspace && call.channel == channel)
             .flat_map(|call| &call.people)
             .filter_map(|caller| {
                 tilo_failure::ignored!(
@@ -335,10 +367,10 @@ impl Calls {
     /// The person each device in `channel` 's call is, as the callers said: what the pictures a
     /// device sends are named by, and whose tile a device feeds. A device whose caller names no
     /// person is left out, its pictures unnamed.
-    fn persons(&self, channel: &str) -> BTreeMap<[u8; 32], String> {
+    fn persons(&self, workspace: &str, channel: &str) -> BTreeMap<[u8; 32], String> {
         self.people
             .lock_recover()
-            .get(channel)
+            .get(&(workspace.to_owned(), channel.to_owned()))
             .map(|people| people.by_device.clone())
             .unwrap_or_default()
     }
@@ -346,10 +378,10 @@ impl Calls {
     /// How many times the devices of `channel`'s call, or the people they
     /// are, changed: a call tells the devices it finds here what it shows,
     /// and nothing while this stays as it was.
-    fn persons_revision(&self, channel: &str) -> u64 {
+    fn persons_revision(&self, workspace: &str, channel: &str) -> u64 {
         self.people
             .lock_recover()
-            .get(channel)
+            .get(&(workspace.to_owned(), channel.to_owned()))
             .map(|people| people.revision)
             .unwrap_or_default()
     }
@@ -361,30 +393,6 @@ impl Calls {
 struct People {
     by_device: BTreeMap<[u8; 32], String>,
     revision: u64,
-}
-
-/// The roster a voice channel shows of `channel`'s call: who is in it, and what each of them shows.
-fn roster_of(channel: &tilo_live::calls::Channel) -> Roster {
-    Roster {
-        channel_id: channel.channel.clone(),
-        people: channel.people(),
-        cameras: channel.cameras(),
-        screens: channel.screens(),
-        muted: channel.muted(),
-        deafened: channel.deafened(),
-        bridges: channel.bridges(),
-        bridged: channel
-            .bridged()
-            .into_iter()
-            .map(|person| BridgedPerson {
-                person: person.person,
-                service: person.service,
-                account: person.account,
-                name: person.name,
-                avatar: person.avatar,
-            })
-            .collect(),
-    }
 }
 
 /// The workspace live sessions this session is in now: a call's voice and pictures run on the one its
@@ -569,8 +577,8 @@ impl MediaFactory for Factory {
         Box::pin(async move { open(&sources, consents, target).await })
     }
 
-    fn rosters(&self, _target: CallTarget) -> Rosters {
-        let rosters = self.sources.calls.rosters();
+    fn rosters(&self, target: CallTarget) -> Rosters {
+        let rosters = self.sources.calls.rosters(&target.workspace);
         Box::pin(async move { rosters })
     }
 
@@ -1176,7 +1184,7 @@ impl Shared {
     /// sent them.
     fn pictures(&self, after: u64) -> (Vec<Picture>, u64) {
         let (taken, cursor) = self.video.take(after, PICTURES_BUDGET);
-        let persons = self.presence.persons(&self.call);
+        let persons = self.presence.persons(&self.workspace, &self.call);
         let mut pictures = Vec::with_capacity(taken.len());
         for picture in taken {
             let person = if picture.from == self.own {
@@ -1225,13 +1233,7 @@ impl Shared {
     /// Tell the call's playout how loud to play each device: each device this call's channel
     /// says is a person's plays at that person's volume, and everyone else as they arrive.
     fn apply_volumes(&self) {
-        let people = self
-            .presence
-            .people
-            .lock_recover()
-            .get(&self.call)
-            .map(|people| people.by_device.clone())
-            .unwrap_or_default();
+        let people = self.presence.persons(&self.workspace, &self.call);
         let volumes = self.volumes.lock_recover();
         let mut wanted = BTreeMap::new();
         for (device, person) in people {
@@ -1308,8 +1310,8 @@ impl Shared {
         };
         let mut speaking: Vec<[u8; 32]> = Vec::new();
         if !heard.is_empty() {
-            let callers: BTreeSet<[u8; 32]> =
-                self.presence.callers(&self.call).into_iter().collect();
+            let callers = self.presence.callers(&self.workspace, &self.call);
+            let callers: BTreeSet<[u8; 32]> = callers.into_iter().collect();
             let mut side = self.side.lock_recover();
             for heard in heard {
                 let sender = heard.sender;
@@ -1323,7 +1325,11 @@ impl Shared {
                 // call: the frame names whose it is, and only a bridged person
                 // the call lets speak is played.
                 let speaker = object.speaker.unwrap_or(sender);
-                if speaker != sender && !self.presence.bridged_may_speak(&self.call, &speaker) {
+                if speaker != sender
+                    && !self
+                        .presence
+                        .bridged_may_speak(&self.workspace, &self.call, &speaker)
+                {
                     continue;
                 }
                 // A stream that starts over — the device left the call and

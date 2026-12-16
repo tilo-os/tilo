@@ -155,9 +155,11 @@ pub const ACCOUNT_SIGN_INS: &str = "account-sign-ins";
 /// its signed manifest declares it: the manifest is the ceiling, never the app's request.
 pub const FILES_OPEN: &str = "files.open";
 
-/// The capability to carry an outside service's call into a workspace call: a bridge program
-/// asks the device for a call lane, and only an app whose signed manifest declares this one is
-/// given it. The workspace's grants still decide who may be in the call.
+/// The capability to take part in the workspace's calls through the device's call service: an
+/// app whose views join, mute, send a camera or screen and draw a call asks for this one, and a
+/// bridge program carrying an outside service's people into a call asks for it too. Only an app
+/// whose signed manifest declares it is given a call lane, and the workspace's grants still
+/// decide who may be in the call.
 pub const CALLS: &str = "calls";
 
 /// The capability to open shells the device's shell runtime runs: an app asks its device for one

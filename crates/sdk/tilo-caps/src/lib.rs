@@ -114,6 +114,7 @@ macro_rules! capabilities {
 }
 
 capabilities! {
+    Calls = "calls": "Join this workspace's calls and read who is in them.",
     Clipboard = "clipboard": "Read and write the clipboard.",
     FilesOpen = "files.open": "Open files the user picks, by contents.",
     FilesSave = "files.save": "Save contents to a place the user picks.",
@@ -213,7 +214,8 @@ impl Capability {
             // information service, which a sandboxed app reaches through its
             // launcher (`tilo-system-stats`); on macOS the platform's own
             // interfaces.
-            Self::Clipboard
+            Self::Calls
+            | Self::Clipboard
             | Self::Gpu
             | Self::FilesOpen
             | Self::OpenUri

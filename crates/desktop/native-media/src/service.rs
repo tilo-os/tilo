@@ -390,7 +390,7 @@ impl NativeMediaService {
             }
             if matches!(command, Command::SetMuted { muted: true }) {
                 let Some(entry) = calls.entries.get_mut(&key) else {
-                    return Ok(idle());
+                    return Ok(Snapshot::idle());
                 };
                 Shared::stop_capture(entry);
                 return Ok(Shared::snapshot(entry));
@@ -400,7 +400,7 @@ impl NativeMediaService {
             // as unmuting while deafened hears the call again.
             if let Command::SetDeafened { deafened } = command {
                 let Some(entry) = calls.entries.get_mut(&key) else {
-                    return Ok(idle());
+                    return Ok(Snapshot::idle());
                 };
                 if deafened {
                     if !entry.snapshot.deafened {
@@ -440,7 +440,10 @@ impl NativeMediaService {
                     .calls
                     .lock()
                     .map_err(|_| "native media unavailable")?;
-                let mut snapshot = calls.entries.get(&key).map_or_else(idle, Shared::snapshot);
+                let mut snapshot = calls
+                    .entries
+                    .get(&key)
+                    .map_or_else(Snapshot::idle, Shared::snapshot);
                 drop(calls);
                 // A call handed here waits for its app's record to join it, while that is in no
                 // call.
@@ -563,7 +566,7 @@ impl NativeMediaService {
             .checked_add(1)
             .ok_or("native media generation exhausted")?;
         let generation = calls.next;
-        let mut snapshot = idle();
+        let mut snapshot = Snapshot::idle();
         snapshot.state = State::Joining;
         snapshot.deafened = restore.as_ref().is_some_and(|call| call.deafened);
         let factory = self
@@ -648,7 +651,7 @@ impl NativeMediaService {
             .lock()
             .map_err(|_| "native media unavailable")?;
         let Some(entry) = calls.entries.get_mut(key) else {
-            return Ok(idle());
+            return Ok(Snapshot::idle());
         };
         let Some(options) = entry.backend.clone() else {
             return Ok(Shared::snapshot(entry));
@@ -685,7 +688,7 @@ impl NativeMediaService {
             .lock()
             .map_err(|_| "native media unavailable")?;
         let Some(entry) = calls.entries.get_mut(key) else {
-            return Ok(idle());
+            return Ok(Snapshot::idle());
         };
         let Some(backend) = entry.backend.clone() else {
             return Ok(Shared::snapshot(entry));
@@ -717,7 +720,7 @@ impl NativeMediaService {
             .lock()
             .map_err(|_| "native media unavailable")?;
         let Some(entry) = calls.entries.get(key) else {
-            return Ok(idle());
+            return Ok(Snapshot::idle());
         };
         if let Some(backend) = &entry.backend {
             backend.lock_recover().show(pictures);
@@ -738,7 +741,7 @@ impl NativeMediaService {
             .lock()
             .map_err(|_| "native media unavailable")?;
         let Some(entry) = calls.entries.get(key) else {
-            return Ok(idle());
+            return Ok(Snapshot::idle());
         };
         if let Some(backend) = &entry.backend {
             backend.lock_recover().set_volume(member, percent);
@@ -840,7 +843,7 @@ impl NativeMediaService {
                         issue: None,
                         pictures,
                         pictures_cursor: cursor,
-                        ..idle()
+                        ..Snapshot::idle()
                     });
                 }
                 if matches!(state, State::Idle | State::Ended | State::Unavailable)
@@ -850,7 +853,7 @@ impl NativeMediaService {
                         state,
                         issue: None,
                         pictures_cursor: after,
-                        ..idle()
+                        ..Snapshot::idle()
                     });
                 }
                 let woken = async {
@@ -1249,14 +1252,6 @@ fn revision_of(snapshot: &Snapshot) -> u64 {
     .unwrap_or_default()
     .hash(&mut hasher);
     hasher.finish().max(1)
-}
-
-fn idle() -> Snapshot {
-    Snapshot {
-        state: State::Idle,
-        issue: None,
-        ..Snapshot::unavailable()
-    }
 }
 
 fn ended() -> Snapshot {

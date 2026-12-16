@@ -59,8 +59,11 @@ pub(crate) struct Frames {
     /// process plays it.
     audio: Option<Arc<super::audio_output::AudioLane>>,
     /// The call lane an app's connection carries: the device's call service as that app process
-    /// takes part in its workspace's calls.
-    media: Option<tilo_app_host::collab_app_broker::CallMediaConnection>,
+    /// takes part in its workspace's calls, and which call each of its instances reaches.
+    media: Option<(
+        tilo_app_host::collab_app_broker::CallMediaConnection,
+        super::call_media::ReachOf,
+    )>,
     /// The presence lane an app's connection carries: the device's live presence as that app's
     /// views say where their person is, and hear where everyone else is.
     app_presence: Option<super::app_presence::Setup>,
@@ -657,11 +660,24 @@ impl tilo_action_line_serve::CallLanes for Lanes<'_> {
                 taken => return taken,
             }
         }
-        if let Some(media) = self.media {
-            match tilo_action_line_serve::CallLanes::take(media, message) {
+        match (self.media, message) {
+            (Some(media), _) => match tilo_action_line_serve::CallLanes::take(media, message) {
                 tilo_action_line_serve::Take::NotCall => {}
                 taken => return taken,
+            },
+            // A connection with no call, an app's that declares no `calls` among them, is
+            // answered as a device that serves none, whatever else its line may do.
+            (
+                None,
+                RemoteActionMessage::CallMediaRequest { correlation, .. }
+                | RemoteActionMessage::InstanceCallMediaRequest { correlation, .. },
+            ) => {
+                return tilo_action_line_serve::Take::Answer(super::call_media::answer_line(
+                    *correlation,
+                    Err(tilo_actions::remote::native_media::NO_CALL_MEDIA_LANE.to_owned()),
+                ));
             }
+            (None, _) => {}
         }
         if let Some(shells) = &self.shells {
             match tilo_action_line_serve::CallLanes::take(shells, message) {
@@ -713,7 +729,7 @@ impl Drop for Frames {
         }
         if let Some(media) = &self.media {
             // Nor is the device still in a call it joined, or capturing for it.
-            media.disconnect();
+            media.0.disconnect();
         }
     }
 }

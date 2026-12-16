@@ -15,6 +15,18 @@ use serde::{Deserialize, Serialize};
 /// [`Command::Pictures`] answer always at least one whole picture of the
 /// largest layer ([`MAX_PICTURE_BYTES`] in base64).
 pub const MAX_WIRE_BYTES: usize = 1024 * 1024;
+/// What a connection that carries no call media lane answers every call media request with: a
+/// page that is not the call view, a device that serves no calls, and an app whose signed
+/// manifest declares no `calls`.
+pub const NO_CALL_MEDIA_LANE: &str = "this connection carries no call media lane";
+/// What a page that carries no call answers a step with: a Join whose view has no page any more
+/// (the page closed), or any other step for a page that has not joined a call. The view shows
+/// no call, and the person is told nothing that would not be true.
+pub const PAGE_CARRIES_NO_CALL: &str = "this page carries no call";
+/// What a device answers a page's step with when the browser that shows it did not answer in
+/// time: the step may still be carried out there, so a view reads it as unknown, never as the
+/// call having ended.
+pub const BROWSER_UNANSWERED: &str = "the browser did not answer the call";
 pub const MAX_INPUTS: usize = 128;
 /// The largest picture one [`Picture`] carries: one encoded tilo-video/1
 /// object.
@@ -281,6 +293,19 @@ pub fn lost(request: &Request) -> std::time::Duration {
         Command::Watch { .. } => WATCH_LOST,
         Command::Pictures { .. } => PICTURES_LOST,
         _ => REPLY_LOST,
+    }
+}
+
+/// How long a device holds one of a page's requests before it gives up on the browser's answer:
+/// the hold the page may keep it for, with the transport's slack for a watch or a picture
+/// collection, and the reply time for a step. A step's own bound is shorter on purpose: it frees
+/// the page sooner, and its late answer is still taken.
+#[must_use]
+pub fn page_deadline(request: &Request) -> std::time::Duration {
+    match request.command {
+        Command::Watch { .. } => WATCH_LOST,
+        Command::Pictures { .. } => PICTURES_LOST,
+        _ => REPLY_TIMEOUT,
     }
 }
 
@@ -670,6 +695,17 @@ impl Request {
 }
 
 impl Snapshot {
+    /// No call here and nothing to say about one: what a step that asks about a call the page
+    /// does not carry is answered with. The microphone is off as in [`Self::unavailable`]: no
+    /// call here is listening to it.
+    #[must_use]
+    pub const fn idle() -> Self {
+        let mut snapshot = Self::unavailable();
+        snapshot.state = State::Idle;
+        snapshot.issue = None;
+        snapshot
+    }
+
     #[must_use]
     pub const fn unavailable() -> Self {
         Self {

@@ -48,11 +48,11 @@ impl Shared {
         // The app changed what it shows, or the people of the call moved — a device joined or left:
         // the devices the app's layers go to are told again, and those that left are no longer
         // read.
-        let people = self.presence.persons_revision(&self.call);
+        let people = self.presence.persons_revision(&self.workspace, &self.call);
         if self.shows_at.swap(people, Ordering::Relaxed) != people
             || self.shows_dirty.swap(false, Ordering::Release)
         {
-            self.send_showing(&self.presence.persons(&self.call));
+            self.send_showing(&self.presence.persons(&self.workspace, &self.call));
         }
         let Some(live_session) = self.presence.live_session(&self.workspace) else {
             return;

@@ -1560,13 +1560,15 @@ fn a_held_connection_runs_at_the_app_host() {
     const BRIDGE: &str = "so.tilo.bridge";
     let (_temp, root) = canonical_temp();
     let mut store = Store::new(&root);
+    // A bridge built against runtime interface 75, the oldest this device serves, which takes
+    // part in the workspace's calls.
     store.install(
         BRIDGE,
         &manifest(
             BRIDGE,
             "cli",
             "connection = true\n\n[sandbox.services]\nnative = \"required@75\"\n\
-             collab = \"required@1\"\n",
+             collab = \"required@1\"\n\n[capabilities]\nrequired = [\"calls\"]\n",
         ),
         &[("probe", b"binary")],
     );
@@ -1589,6 +1591,10 @@ fn a_held_connection_runs_at_the_app_host() {
     assert!(
         apps.runs(WORKSPACE, BRIDGE),
         "it runs, recognised by its pidfd"
+    );
+    assert!(
+        apps.declares(BRIDGE, tilo_app_package::manifest::CALLS),
+        "its call lane is the one its signed manifest declares"
     );
     let pid = *apps.launched.0.lock().unwrap().keys().next().unwrap();
     assert_eq!(

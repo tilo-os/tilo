@@ -255,3 +255,61 @@ fn an_apps_persona_types_as_the_apps_and_never_as_its_person() {
             .is_some_and(|(from, _, frame)| frame.payload == Payload::Left && from.is_bot())
     });
 }
+
+const NO_CALLS_TEST: &str =
+    "device::app_presence::tests::an_app_that_declares_no_calls_has_no_call";
+
+/// An app whose signed manifest declares no `calls` has no call: every call command it sends is
+/// answered as on a device that serves none, so it reads nobody in any call and controls none.
+#[test]
+fn an_app_that_declares_no_calls_has_no_call() {
+    use tilo_actions::remote::ActionCallError;
+    use tilo_actions::remote::native_media::{Command, NO_CALL_MEDIA_LANE, Request};
+    let Some((daemon, workspace, _heard)) = device(NO_CALLS_TEST) else {
+        return;
+    };
+    let connection = LineClient::of_stream(
+        daemon
+            .app_connection_for_test(APP, &workspace)
+            .expect("the daemon hands the app its connection"),
+    )
+    .expect("the app's connection reads");
+    for command in [
+        Command::Status,
+        Command::Watch { revision: 0 },
+        Command::Join {
+            channel_id: "c_voice".to_owned(),
+        },
+    ] {
+        let mut request = Request::new(command);
+        if matches!(request.command, Command::Join { .. }) {
+            request.intent = 1;
+        }
+        let answered = connection.call_media(request);
+        assert!(
+            matches!(
+                answered,
+                Err(ActionCallError::Unavailable { ref reason }) if reason == NO_CALL_MEDIA_LANE
+            ),
+            "an app with no calls is answered as a device with no calls: {answered:?}"
+        );
+    }
+}
+
+const UNNAMED_TEST: &str =
+    "device::app_presence::tests::a_program_that_names_no_instance_reaches_this_devices_call";
+
+/// A program the device starts apart from its tilolang processes, such as a bridge's held
+/// connection built against the oldest runtime interface this device serves, sends its call
+/// commands naming no instance, as every app did before instances named their calls: they reach
+/// this device's own call, and an instance it was never handed reaches none.
+#[test]
+fn a_program_that_names_no_instance_reaches_this_devices_call() {
+    use tilo_app_host::collab_app_broker::CallReach;
+    let Some((daemon, _workspace, _heard)) = device(UNNAMED_TEST) else {
+        return;
+    };
+    let pid = std::process::id();
+    assert_eq!(daemon.call_reach(pid, None), CallReach::Window);
+    assert_eq!(daemon.call_reach(pid, Some(7)), CallReach::Nothing);
+}

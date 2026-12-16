@@ -16,6 +16,7 @@ use tilo_live::speaker::Speaker;
 
 use crate::sync::Event;
 use collab_types::Ed25519PublicKey;
+use collab_types::PeerPresencePayload;
 use collab_types::presence::{Availability, Payload, Presence};
 use iroh::EndpointId;
 use key_group::{
@@ -215,19 +216,24 @@ fn step(session: &mut Session) {
     }
 }
 
-/// One thing `from` said in the workspace.
-fn said(from: u8, msg: neighbour_wire::NeighbourMsg) -> Event {
+/// One thing `from` said in `workspace`.
+fn said(workspace: WorkspaceId, from: u8, msg: neighbour_wire::NeighbourMsg) -> Event {
     Event::Msg {
-        ws: workspace_id(),
+        ws: workspace,
         peer: public(from),
         msg: Box::new(msg),
     }
 }
 
-/// A device's identity: the person it is a device of, and its name here.
-fn hello(from: u8, label: &str) -> Event {
+/// A device's identity in `workspace`: the person it is a device of, and its name there.
+fn hello(workspace: WorkspaceId, from: u8, label: &str) -> Event {
+    hello_as(workspace, from, from, label)
+}
+
+/// The identity of the device `from` in `workspace` as a device of the person `of`.
+fn hello_as(workspace: WorkspaceId, from: u8, of: u8, label: &str) -> Event {
     let device_key = public(from);
-    let root = person_signing(from);
+    let root = person_signing(of);
     let mut cert = tilo_user_identity::DeviceCert {
         user_public_key: root.verifying_key().to_bytes(),
         device_public_key: *device_key.as_bytes(),
@@ -243,6 +249,7 @@ fn hello(from: u8, label: &str) -> Event {
     };
     tilo_user_identity::sign_device_cert(&mut cert, &root).expect("a certified device");
     said(
+        workspace,
         from,
         neighbour_wire::NeighbourMsg::IdentityHello {
             protocol: neighbour_wire::PEER_PROTOCOL_VERSION,
@@ -252,11 +259,11 @@ fn hello(from: u8, label: &str) -> Event {
     )
 }
 
-/// One presence `from` said of themselves on the workspace's live session.
-fn presence(client: &Client, from: u8, payload: collab_types::PeerPresencePayload) {
+/// One presence `from` said of themselves in `workspace`.
+fn presence(client: &Client, workspace: &str, from: u8, payload: PeerPresencePayload) {
     let payload = match payload {
-        collab_types::PeerPresencePayload::Arrived => Payload::Arrived,
-        collab_types::PeerPresencePayload::Availability {
+        PeerPresencePayload::Arrived => Payload::Arrived,
+        PeerPresencePayload::Availability {
             state,
             call,
             camera,
@@ -267,19 +274,20 @@ fn presence(client: &Client, from: u8, payload: collab_types::PeerPresencePayloa
             camera,
             screen,
         },
-        collab_types::PeerPresencePayload::Person { name } => Payload::Person { name },
+        PeerPresencePayload::Person { name } => Payload::Person { name },
         other => panic!("the tests say no {other:?} as a desktop"),
     };
-    let frame = Presence::desktop(WORKSPACE, payload);
-    client.heard_presence(WORKSPACE, public(from), &frame);
+    let frame = Presence::desktop(workspace, payload);
+    client.heard_presence(workspace, public(from), &frame);
 }
 
-/// How available `from` says they are, and the call they say they are in.
-fn availability(client: &Client, from: u8, call: Option<String>) {
+/// How available `from` says they are in `workspace`, and the call they say they are in.
+fn availability(client: &Client, workspace: &str, from: u8, call: Option<String>) {
     presence(
         client,
+        workspace,
         from,
-        collab_types::PeerPresencePayload::Availability {
+        PeerPresencePayload::Availability {
             state: Availability::default().id().to_owned(),
             call,
             camera: false,
@@ -292,8 +300,9 @@ fn availability(client: &Client, from: u8, call: Option<String>) {
 fn availability_showing(client: &Client, from: u8, call: String, camera: bool, screen: bool) {
     presence(
         client,
+        WORKSPACE,
         from,
-        collab_types::PeerPresencePayload::Availability {
+        PeerPresencePayload::Availability {
             state: Availability::default().id().to_owned(),
             call: Some(call),
             camera,
@@ -515,9 +524,9 @@ async fn one_call(laptop: &Client, session: &Client) -> Pair {
     session.follow_desktop(&layout_tree());
     // Each session hears the other say it is in the channel's call.
     for (here, there) in [(laptop, 0x22_u8), (session, 0x11_u8)] {
-        here.hear(hello(there, "the other device"));
-        presence(here, there, collab_types::PeerPresencePayload::Arrived);
-        availability(here, there, Some(call_presence()));
+        here.hear(hello(workspace_id(), there, "the other device"));
+        presence(here, WORKSPACE, there, PeerPresencePayload::Arrived);
+        availability(here, WORKSPACE, there, Some(call_presence()));
     }
     let (keys, kept) = keys(0x11, 0x11, &[0x11, 0x22]);
     founded(&keys).await;
@@ -637,7 +646,7 @@ async fn two_devices_in_one_call_hear_each_other_until_a_mute_a_deafen_or_a_leav
         ..
     } = one_call(&laptop, &session).await;
     assert_eq!(
-        left.calls.callers(CHANNEL),
+        left.calls.callers(WORKSPACE, CHANNEL),
         vec![*public(0x22).as_bytes()],
         "the other device in the channel is in the call"
     );
@@ -708,12 +717,17 @@ async fn two_peoples_devices_in_one_call_hear_each_other() {
     } = one_call(&ana, &ben).await;
     // Each side names the other device by the person it is, and by no other.
     assert_eq!(
-        left.calls.persons(CHANNEL).get(public(0x22).as_bytes()),
+        left.calls
+            .persons(WORKSPACE, CHANNEL)
+            .get(public(0x22).as_bytes()),
         Some(&person(0x22)),
         "Ana's side names Ben's device as Ben"
     );
     assert_eq!(
-        right.calls.persons(CHANNEL).get(public(0x11).as_bytes()),
+        right
+            .calls
+            .persons(WORKSPACE, CHANNEL)
+            .get(public(0x11).as_bytes()),
         Some(&person(0x11)),
         "Ben's side names Ana's device as Ana"
     );
@@ -806,9 +820,9 @@ async fn a_device_shows_anothers_camera_at_the_one_layer_it_shows() {
     ana.follow_desktop(&layout_tree());
     ben.follow_desktop(&layout_tree());
     for (here, there) in [(&ana, 0x22_u8), (&ben, 0x11_u8)] {
-        here.hear(hello(there, "the other device"));
-        presence(here, there, collab_types::PeerPresencePayload::Arrived);
-        availability(here, there, Some(call_presence()));
+        here.hear(hello(workspace_id(), there, "the other device"));
+        presence(here, WORKSPACE, there, PeerPresencePayload::Arrived);
+        availability(here, WORKSPACE, there, Some(call_presence()));
     }
     let (keys, _kept) = keys(0x11, 0x11, &[0x11, 0x22]);
     founded(&keys).await;
@@ -826,7 +840,9 @@ async fn a_device_shows_anothers_camera_at_the_one_layer_it_shows() {
         Some(live_session(&relay, devices[1], &devices, &workspace)),
     );
     assert_eq!(
-        left.calls.persons(CHANNEL).get(public(0x22).as_bytes()),
+        left.calls
+            .persons(WORKSPACE, CHANNEL)
+            .get(public(0x22).as_bytes()),
         Some(&person(0x22)),
         "presence names the person Ben's device is"
     );
@@ -936,8 +952,8 @@ async fn a_shared_screen_reaches_the_other_device_and_a_lock_silences_it() {
     ana.follow_desktop(&layout_tree());
     ben.follow_desktop(&layout_tree());
     for (here, there) in [(&ana, 0x22_u8), (&ben, 0x11_u8)] {
-        here.hear(hello(there, "the other device"));
-        presence(here, there, collab_types::PeerPresencePayload::Arrived);
+        here.hear(hello(workspace_id(), there, "the other device"));
+        presence(here, WORKSPACE, there, PeerPresencePayload::Arrived);
         availability_showing(here, there, call_presence(), false, true);
     }
     let (keys, _kept) = keys(0x11, 0x11, &[0x11, 0x22]);
@@ -1077,9 +1093,9 @@ async fn a_call_joins_while_the_workspace_keys_are_still_on_their_way() {
     let session = device(&person, 0x11, "Session");
     laptop.follow_desktop(&layout_tree());
     session.follow_desktop(&layout_tree());
-    laptop.hear(hello(0x11, "the other device"));
-    presence(&laptop, 0x11, collab_types::PeerPresencePayload::Arrived);
-    availability(&laptop, 0x11, Some(call_presence()));
+    laptop.hear(hello(workspace_id(), 0x11, "the other device"));
+    presence(&laptop, WORKSPACE, 0x11, PeerPresencePayload::Arrived);
+    availability(&laptop, WORKSPACE, 0x11, Some(call_presence()));
     let (keys, _kept) = keys(0x22, 0x11, &[0x11, 0x22]);
     let left = carrier(&laptop, &keys, None);
     let mut here = left
@@ -1166,16 +1182,17 @@ async fn a_session_that_cannot_carry_a_call_ends_it_and_says_why() {
     // so: the presence is the whole of it.
     let peer = Client::untethered(public(0xb0), OwnPresence::default());
     peer.follow_desktop(&layout_tree());
-    peer.hear(hello(0xf0, "Framework 16"));
+    peer.hear(hello(workspace_id(), 0xf0, "Framework 16"));
     presence(
         &peer,
+        WORKSPACE,
         0xf0,
-        collab_types::PeerPresencePayload::Person {
+        PeerPresencePayload::Person {
             name: "Quinten".to_owned(),
         },
     );
-    presence(&peer, 0xf0, collab_types::PeerPresencePayload::Arrived);
-    availability(&peer, 0xf0, Some(call_presence()));
+    presence(&peer, WORKSPACE, 0xf0, PeerPresencePayload::Arrived);
+    availability(&peer, WORKSPACE, 0xf0, Some(call_presence()));
     let calls = peer.calls();
     let heard = calls
         .iter()
@@ -1195,6 +1212,340 @@ async fn a_session_that_cannot_carry_a_call_ends_it_and_says_why() {
     tokio::task::block_in_place(|| drop(session));
 }
 
+const WORKSPACE_B: &str = "3e4d8f2c-3d4e-4f5a-8b9c-0d1e2f3a4b5c";
+const CHANNEL_B: &str = "c_other";
+/// An app's views see the calls of the workspace they run in and no other: a call in one
+/// workspace is no call in another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[allow(
+    clippy::significant_drop_tightening,
+    reason = "the session lives until the calls have been read, and ends in a blocking context"
+)]
+async fn an_app_reads_only_the_calls_in_its_workspace() {
+    use tilo_app_host::collab_app_broker::{CallMediaServices as _, MediaRequestContext};
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("collab.sock");
+    let sync = std::rc::Rc::new(Client::untethered(
+        public(0xf0),
+        OwnPresence {
+            user: Some(person(0xf0)),
+            ..OwnPresence::default()
+        },
+    ));
+    let daemon = TestDaemon::start();
+    let mut session = session(&daemon, &sync, &socket);
+    let b = WorkspaceId::parse(WORKSPACE_B).expect("a workspace id");
+    let workspaces = vec![
+        Workspace::new(workspace_id(), "Session"),
+        Workspace::new(b, "Session B"),
+    ];
+    session.handle().replace_tree(Layout {
+        workspaces,
+        active: workspace_id(),
+        ..Layout::default()
+    });
+    step(&mut session);
+    sync.hear(hello(b, 0xbb, "Framework 16"));
+    presence(&sync, WORKSPACE_B, 0xbb, PeerPresencePayload::Arrived);
+    let word = |channel: &str, name: &str| {
+        Some(
+            ui::CallPresence {
+                channel: channel.to_owned(),
+                name: name.to_owned(),
+                bridge: None,
+            }
+            .encode(),
+        )
+    };
+    availability(&sync, WORKSPACE_B, 0xbb, word(CHANNEL_B, "Standup B"));
+    step(&mut session);
+    let media = session
+        .media_service()
+        .expect("the session hands its apps a media service");
+    let context = |peer, workspace: &str| {
+        MediaRequestContext::daemon_line(
+            peer,
+            APP.to_owned(),
+            workspace.to_owned(),
+            Arc::new(|| Ok(())),
+        )
+    };
+    // A's first ask starts its rosters; the answer that counts is the one read after B's call
+    // is known here too, which is what the second ask reads.
+    media
+        .command(context(7, WORKSPACE), Request::new(Command::Status))
+        .await
+        .expect("an app reads its workspace's calls");
+    let first = media
+        .command(context(8, WORKSPACE_B), Request::new(Command::Status))
+        .await
+        .expect("an app reads its workspace's calls");
+    let theirs = media
+        .command(
+            context(8, WORKSPACE_B),
+            Request::new(Command::Watch {
+                revision: first.revision,
+            }),
+        )
+        .await
+        .expect("an app reads its workspace's calls");
+    assert!(
+        theirs
+            .rosters
+            .iter()
+            .any(|roster| roster.channel_id == CHANNEL_B && roster.people == [person(0xbb)]),
+        "the other workspace's call arrives where it belongs: {theirs:?}"
+    );
+    let status = media
+        .command(context(7, WORKSPACE), Request::new(Command::Status))
+        .await
+        .expect("an app reads its workspace's calls");
+    assert!(
+        status.rosters.is_empty(),
+        "no other workspace's call reaches it: {status:?}"
+    );
+    tokio::task::block_in_place(|| drop(session));
+}
+/// A workspace's call rules are its own: a rule in one workspace naming a channel id another
+/// workspace also uses changes nothing of that workspace's call.
+#[test]
+fn a_workspaces_call_rules_do_not_reach_anothers_channel_of_the_same_name() {
+    use collab_types::calls::{CallRule, Directions};
+    let mine = Client::untethered(
+        public(0xf0),
+        OwnPresence {
+            user: Some(person(0xf0)),
+            ..OwnPresence::default()
+        },
+    );
+    let b = WorkspaceId::parse(WORKSPACE_B).expect("a workspace id");
+    mine.follow_desktop(&Layout {
+        workspaces: vec![
+            Workspace::new(workspace_id(), "Session"),
+            Workspace::new(b, "Session B"),
+        ],
+        active: workspace_id(),
+        ..Layout::default()
+    });
+    // Workspace B denies Ada in the channel A also uses.
+    let denied = CallRule {
+        denied: [(person(0xbb), Directions::BOTH)].into(),
+        ..CallRule::default()
+    };
+    ruled(
+        &mine,
+        WORKSPACE_B,
+        [(CHANNEL.to_owned(), denied)].into(),
+        &[0xbb],
+    );
+    // Ada is in A's channel, and Cy in B's channel of the same id.
+    for (workspace, seed, label) in [
+        (WORKSPACE, 0xbb, "Framework 16"),
+        (WORKSPACE_B, 0xcc, "ThinkPad"),
+    ] {
+        mine.hear(hello(
+            WorkspaceId::parse(workspace).expect("a workspace id"),
+            seed,
+            label,
+        ));
+        presence(&mine, workspace, seed, PeerPresencePayload::Arrived);
+        availability(&mine, workspace, seed, Some(call_presence()));
+    }
+    let calls = Calls::new();
+    calls.follow(&mine, None);
+    let a = calls.rosters(WORKSPACE);
+    assert_eq!(
+        a.iter()
+            .find(|roster| roster.channel_id == CHANNEL)
+            .map(|roster| &roster.people),
+        Some(&vec![person(0xbb)]),
+        "B's rule names no one in A's call"
+    );
+    let b = calls.rosters(WORKSPACE_B);
+    assert_eq!(
+        b.iter()
+            .find(|roster| roster.channel_id == CHANNEL)
+            .map(|roster| &roster.people),
+        Some(&vec![person(0xcc)]),
+        "B's own rule leaves Cy in its call"
+    );
+    assert_eq!(
+        calls.callers(WORKSPACE, CHANNEL),
+        vec![*public(0xbb).as_bytes()],
+        "B's caller of a channel with the same id is not in A's call"
+    );
+}
+
+/// Hand `client` the view of `workspace` whose calls follow `rules`, naming the person each device
+/// of `devices` is.
+fn ruled(
+    client: &Client,
+    workspace: &str,
+    rules: BTreeMap<String, collab_types::calls::CallRule>,
+    devices: &[u8],
+) {
+    use crate::engine::ServiceAnswer;
+    use crate::workspace_view::{ShellAsks, WorkspaceView};
+    use runtime_collab::wire::shell::{CallGateReading, Part, part};
+
+    struct NoAsks;
+    impl ShellAsks for NoAsks {
+        fn account(
+            &self,
+            _: &str,
+            _: &str,
+            _: serde_json::Map<String, serde_json::Value>,
+        ) -> ServiceAnswer {
+            Box::pin(async { Ok(serde_json::Value::Null) })
+        }
+        fn invoke(
+            &self,
+            _: Option<String>,
+            _: tilo_actions::remote::InvokeRequest,
+        ) -> ServiceAnswer {
+            Box::pin(async { Ok(serde_json::Value::Null) })
+        }
+    }
+    let view = WorkspaceView::new([0xf0; 32], *public(0xf0).as_bytes(), Arc::new(NoAsks));
+    let gate = CallGateReading {
+        rules,
+        persons: devices
+            .iter()
+            .map(|seed| (*public(*seed).as_bytes(), person(*seed)))
+            .collect(),
+    };
+    assert!(
+        view.apply(
+            &part(workspace, Part::CallGate),
+            Some(&serde_json::to_string(&gate).expect("the gate reads as JSON")),
+        )
+        .expect("the part applies"),
+        "the reading changes what the view says"
+    );
+    client.attach_view(Some(Arc::new(view)));
+}
+
+/// A call's rule holds who its channel shows: someone it lets do nothing is not in it, someone
+/// it lets not speak shows with their microphone off, and someone it lets not hear shows
+/// hearing nothing, whatever their own devices say.
+#[test]
+fn a_call_rule_holds_who_a_channel_shows() {
+    use collab_types::calls::{CallRule, Directions};
+    let mine = Client::untethered(
+        public(0xf0),
+        OwnPresence {
+            user: Some(person(0xf0)),
+            ..OwnPresence::default()
+        },
+    );
+    mine.follow_desktop(&layout_tree());
+    let rule = CallRule {
+        denied: [
+            (person(0xbb), Directions::BOTH),
+            (
+                person(0xcc),
+                Directions {
+                    publish: true,
+                    subscribe: false,
+                },
+            ),
+            (
+                person(0xdd),
+                Directions {
+                    publish: false,
+                    subscribe: true,
+                },
+            ),
+        ]
+        .into(),
+        ..CallRule::default()
+    };
+    ruled(
+        &mine,
+        WORKSPACE,
+        [(CHANNEL.to_owned(), rule)].into(),
+        &[0xbb, 0xcc, 0xdd],
+    );
+    for (seed, label) in [(0xbb, "Framework 16"), (0xcc, "ThinkPad"), (0xdd, "Pixel")] {
+        mine.hear(hello(workspace_id(), seed, label));
+        presence(&mine, WORKSPACE, seed, PeerPresencePayload::Arrived);
+        availability(&mine, WORKSPACE, seed, Some(call_presence()));
+    }
+    let calls = Calls::new();
+    calls.follow(&mine, None);
+    let roster = calls
+        .rosters(WORKSPACE)
+        .into_iter()
+        .find(|roster| roster.channel_id == CHANNEL)
+        .expect("the channel's call");
+    let mut shown = vec![person(0xcc), person(0xdd)];
+    shown.sort();
+    assert_eq!(roster.people, shown, "a person denied both is not in it");
+    assert_eq!(roster.muted, [person(0xcc)], "denied speaking shows muted");
+    assert_eq!(
+        roster.deafened,
+        [person(0xdd)],
+        "denied hearing shows deafened"
+    );
+}
+
+/// A person in a call on two devices shows with their microphone off only when it is off on
+/// both, and hearing nothing only when both hear nothing: what each device says of itself on
+/// presence, and nothing set beside it.
+#[test]
+fn a_person_on_two_devices_is_muted_and_deafened_only_where_both_are() {
+    let mine = Client::untethered(public(0xf0), OwnPresence::default());
+    mine.follow_desktop(&layout_tree());
+    for (seed, label) in [(0xaa, "Framework 16"), (0xab, "Pixel")] {
+        mine.hear(hello_as(workspace_id(), seed, 0xaa, label));
+        presence(&mine, WORKSPACE, seed, PeerPresencePayload::Arrived);
+    }
+    let says = |seed: u8, muted: bool, deafened: bool| {
+        let word = sync::InCall {
+            call: ui::CallPresence {
+                channel: CHANNEL.to_owned(),
+                name: "Standup".to_owned(),
+                bridge: None,
+            },
+            camera: false,
+            screen: false,
+            muted,
+            deafened,
+        };
+        availability_showing(&mine, seed, word.encode(), false, false);
+    };
+    let roster = || {
+        let calls = Calls::new();
+        calls.follow(&mine, None);
+        calls
+            .rosters(WORKSPACE)
+            .into_iter()
+            .find(|roster| roster.channel_id == CHANNEL)
+            .expect("the channel's call")
+    };
+    says(0xaa, true, false);
+    says(0xab, false, false);
+    let heard = roster();
+    assert_eq!(heard.people, [person(0xaa)], "one person, on two devices");
+    assert!(heard.muted.is_empty(), "heard on one device: {heard:?}");
+    says(0xab, true, false);
+    assert_eq!(roster().muted, [person(0xaa)], "muted on both");
+    says(0xaa, false, true);
+    let heard = roster();
+    assert!(
+        heard.deafened.is_empty(),
+        "hearing on one device: {heard:?}"
+    );
+    assert_eq!(
+        heard.muted,
+        [person(0xaa)],
+        "a deafened device is muted too"
+    );
+    says(0xab, false, true);
+    assert_eq!(roster().deafened, [person(0xaa)], "deafened on both");
+}
+
 /// A channel's roster says who in it has a camera or a screen on, as the presence of their devices
 /// says: theirs and this device's own alike.
 #[test]
@@ -1209,16 +1560,16 @@ fn a_channels_roster_says_who_has_a_camera_or_screen_on() {
     mine.follow_desktop(&layout_tree());
     // Two people in the channel, sending nothing: in it, with neither on.
     for (seed, label) in [(0xaa, "Framework 16"), (0xbb, "ThinkPad")] {
-        mine.hear(hello(seed, label));
-        presence(&mine, seed, collab_types::PeerPresencePayload::Arrived);
-        availability(&mine, seed, Some(call_presence()));
+        mine.hear(hello(workspace_id(), seed, label));
+        presence(&mine, WORKSPACE, seed, PeerPresencePayload::Arrived);
+        availability(&mine, WORKSPACE, seed, Some(call_presence()));
     }
 
     let calls = Calls::new();
     calls.follow(&mine, None);
     let roster = |calls: &Calls| {
         calls
-            .rosters()
+            .rosters(WORKSPACE)
             .into_iter()
             .find(|roster| roster.channel_id == CHANNEL)
             .expect("the channel the peers are in")
@@ -1249,7 +1600,7 @@ fn a_channels_roster_says_who_has_a_camera_or_screen_on() {
         muted: false,
         deafened: false,
     };
-    calls.follow(&mine, Some(&in_call));
+    calls.follow(&mine, Some((WORKSPACE, &in_call)));
     let heard = roster(&calls);
     assert_eq!(heard.people, [person(0xf0), person(0xbb), person(0xaa)]);
     assert_eq!(heard.cameras, [person(0xf0), person(0xaa)]);
@@ -1266,12 +1617,11 @@ fn a_channels_roster_says_who_has_a_camera_or_screen_on() {
         deafened: true,
         ..in_call
     };
-    calls.follow(&mine, Some(&deafened));
+    calls.follow(&mine, Some((WORKSPACE, &deafened)));
     let heard = roster(&calls);
     assert_eq!(heard.muted, [person(0xf0), person(0xbb)]);
     assert_eq!(heard.deafened, [person(0xf0)]);
 }
-
 // ---------------------------------------------------------------------------
 // The pictures a call makes of what its devices show.
 // ---------------------------------------------------------------------------
@@ -1518,5 +1868,75 @@ fn a_call_is_named_as_its_app_publishes_the_channel_on_the_devices_dispatch() {
     assert_eq!(
         channel_name(&published, (HERE, "so.tilo.chat"), "absent"),
         None
+    );
+}
+
+/// A bridged voice plays only while the call has them and their microphone is not off there: the
+/// muted list is the workspace's roster, derived from presence as every other row's is.
+#[test]
+fn a_muted_bridged_speaker_is_not_played() {
+    let mine = Client::untethered(public(0xf0), OwnPresence::default());
+    mine.follow_desktop(&layout_tree());
+    let bridge = public(0xcc);
+    // A bridge says the people it carries on the workspace's host's presence: their runs are
+    // keyed by their stand-in publisher, and that is who their voice names.
+    mine.set_workspace_host(WORKSPACE, Some(*bridge.as_bytes()));
+    mine.hear(hello(workspace_id(), 0xcc, "Bridge"));
+    presence(&mine, WORKSPACE, 0xcc, PeerPresencePayload::Arrived);
+    let session = "bridge-session";
+    let publisher = collab_types::presence::stand_in(*bridge.as_bytes(), session);
+    let named = hex::encode(publisher);
+    let say = |payload| {
+        mine.heard_presence(
+            WORKSPACE,
+            bridge,
+            &Presence::desktop(WORKSPACE, payload).spoken_for(session, named.clone()),
+        );
+    };
+    say(PeerPresencePayload::Arrived);
+    say(PeerPresencePayload::Bridged(
+        collab_types::presence::Bridged {
+            service: "discord".to_owned(),
+            account: "7001".to_owned(),
+            name: "Dana".to_owned(),
+            avatar: None,
+            linked: None,
+        },
+    ));
+    let word = |muted: bool| PeerPresencePayload::Availability {
+        state: "available".to_owned(),
+        call: Some(
+            sync::InCall {
+                call: ui::CallPresence {
+                    channel: CHANNEL.to_owned(),
+                    name: "Lounge".to_owned(),
+                    bridge: None,
+                },
+                camera: false,
+                screen: false,
+                muted,
+                deafened: false,
+            }
+            .encode(),
+        ),
+        camera: false,
+        screen: false,
+    };
+    say(word(false));
+    let calls = Calls::new();
+    calls.follow(&mine, None);
+    assert!(
+        calls.bridged_may_speak(WORKSPACE, CHANNEL, &publisher),
+        "unmuted, played"
+    );
+    assert!(
+        !calls.bridged_may_speak(WORKSPACE_B, CHANNEL, &publisher),
+        "another workspace's channel of the same id plays nobody of this one"
+    );
+    say(word(true));
+    calls.follow(&mine, None);
+    assert!(
+        !calls.bridged_may_speak(WORKSPACE, CHANNEL, &publisher),
+        "muted, not played"
     );
 }

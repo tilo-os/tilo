@@ -10,6 +10,21 @@ use std::sync::Arc;
 
 use tilo_actions::remote::native_media::{Request as CallRequest, Snapshot as CallSnapshot};
 
+/// What one call command on an app's connection reaches, as the device that handed the asking
+/// instance over decides it, never the app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallReach {
+    /// The instance is a page's view: its call is the browser's that shows the page the device
+    /// opened for this instance, by the number it handed it over with.
+    Page(u64),
+    /// The instance draws a window here, or the connection is an app's own that runs no
+    /// instance: its call is this device's.
+    Window,
+    /// The instance shows nothing, or the connection names one the device did not hand it: no
+    /// call at all.
+    Nothing,
+}
+
 /// Immutable route plus a live connection/process/admission check. There is no
 /// public constructor: only this broker's admitted channel can produce one.
 #[derive(Clone)]
@@ -18,9 +33,8 @@ pub struct MediaRequestContext {
     pub(super) app_id: String,
     pub(super) workspace_id: String,
     pub(super) document_id: String,
-    /// The caller the device opened this view for, when it opened one for a caller: a page's
-    /// view is opened for its person, and the browser that shows the page carries its call.
-    pub(super) opened_for: Option<tilo_actions::remote::Caller>,
+    /// What the command's call is: a page's, this device's own, or none.
+    pub(super) reach: CallReach,
     pub(super) revalidate: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
 }
 
@@ -40,7 +54,7 @@ impl MediaRequestContext {
             app_id,
             workspace_id,
             document_id,
-            opened_for: None,
+            reach: CallReach::Window,
             revalidate: Arc::new(|| Ok(())),
         }
     }
@@ -62,7 +76,7 @@ impl MediaRequestContext {
             app_id,
             workspace_id,
             document_id: String::new(),
-            opened_for: None,
+            reach: CallReach::Window,
             revalidate: current,
         }
     }
@@ -79,9 +93,9 @@ impl MediaRequestContext {
     pub fn document_id(&self) -> &str {
         &self.document_id
     }
-    /// The caller the device opened this view for, when it opened one for a caller.
-    pub const fn opened_for(&self) -> Option<&tilo_actions::remote::Caller> {
-        self.opened_for.as_ref()
+    /// What the command's call is.
+    pub const fn call_reach(&self) -> &CallReach {
+        &self.reach
     }
     /// Re-checks that the admitted connection, process and route are still live.
     pub fn revalidate(&self) -> Result<(), String> {
@@ -172,6 +186,15 @@ impl CallMediaConnection {
     #[must_use]
     pub fn command(&self, request: CallRequest) -> CallMediaFuture {
         self.service.command(self.context.clone(), request)
+    }
+
+    /// [`Self::command`] for the call `reach` names, as the device resolved the instance that
+    /// asked it.
+    #[must_use]
+    pub fn command_reaching(&self, reach: CallReach, request: CallRequest) -> CallMediaFuture {
+        let mut context = self.context.clone();
+        context.reach = reach;
+        self.service.command(context, request)
     }
 
     /// The app's process ended: nothing it joined stays, and nothing it captures runs.

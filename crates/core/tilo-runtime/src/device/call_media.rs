@@ -9,10 +9,11 @@
 //! its workspace and its grants by the caller's context, checked again before each.
 //!
 //! A command is answered on the same connection once the call service has it: a watch and a
-//! picture collection are held there (up to [`WATCH_DEADLINE`] and [`PICTURES_DEADLINE`]), and
-//! must never hold the app's other frames, so each runs apart from the line's reader. A
-//! connection that ends fences what it asked, so a crashed view joins nothing and captures
-//! nothing.
+//! picture collection are held there — by the page that shows the view, within its own limits,
+//! or by this device up to [`WATCH_DEADLINE`] and [`PICTURES_DEADLINE`] — and must never hold
+//! the app's other frames, so each runs apart from the line's reader. Which call a command
+//! reaches is the device's to say, by the instance that asked it ([`ReachOf`]). A connection
+//! that ends fences what it asked, so a crashed view joins nothing and captures nothing.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -22,7 +23,7 @@ use tilo_action_line::frame_line;
 use tilo_action_line_serve::{CallLanes, Take};
 use tilo_actions::remote::native_media::{self, Request, Snapshot, WATCH_DEADLINE};
 use tilo_actions::remote::{ActionCallError, RemoteActionMessage};
-use tilo_app_host::collab_app_broker::CallMediaConnection;
+use tilo_app_host::collab_app_broker::{CallMediaConnection, CallReach};
 
 use super::services::Daemon;
 use super::workspaces::block_on_owned;
@@ -30,6 +31,10 @@ use crate::seats::AppAt;
 
 /// Where the lane writes what it answers the app later: the connection's own writer.
 pub(crate) type Out = Arc<dyn Fn(String) + Send + Sync>;
+
+/// Which call a command of the connection's process reaches, by the instance it names (none for
+/// a connection that runs no instance), as the device that handed the instances over says.
+pub(crate) type ReachOf = Arc<dyn Fn(Option<u64>) -> CallReach + Send + Sync>;
 
 /// How many commands of one app's call run at once. An app holds one watch and one picture
 /// collection outstanding; anything past this is refused rather than held.
@@ -39,6 +44,7 @@ const MAX_INFLIGHT: usize = 16;
 /// and the answers written back once the device's call service has them.
 pub(crate) struct CallMediaLane {
     connection: CallMediaConnection,
+    reach_of: ReachOf,
     out: Out,
     inflight: Arc<AtomicUsize>,
 }
@@ -55,9 +61,10 @@ impl Drop for InFlight {
 
 impl CallMediaLane {
     #[must_use]
-    pub(crate) fn new(connection: CallMediaConnection, out: Out) -> Self {
+    pub(crate) fn new((connection, reach_of): (CallMediaConnection, ReachOf), out: Out) -> Self {
         Self {
             connection,
+            reach_of,
             out,
             inflight: Arc::new(AtomicUsize::new(0)),
         }
@@ -69,8 +76,26 @@ impl CallMediaLane {
         self.connection.disconnect();
     }
 
+    /// One command of the call `reach` names, as the call service answers it. A page's command is
+    /// the page's own to give up: its per-request limit is the only one, so the view always hears
+    /// the page's account. Every other command is this device's, and `held` bounds it.
+    pub(crate) async fn answer(
+        connection: CallMediaConnection,
+        reach: CallReach,
+        request: Request,
+    ) -> Result<Snapshot, String> {
+        if matches!(reach, CallReach::Page(_)) {
+            return connection.command_reaching(reach, request).await;
+        }
+        let held = held(&request);
+        match tokio::time::timeout(held, connection.command_reaching(reach, request)).await {
+            Ok(result) => result,
+            Err(_) => Err("the call service did not answer in time".to_owned()),
+        }
+    }
+
     /// One command of the app's call, answered on the connection once the call service has it.
-    fn take_command(&self, correlation: u64, request: Request) -> Take {
+    fn take_command(&self, correlation: u64, instance: Option<u64>, request: Request) -> Take {
         if !request.dispatch_valid() {
             return Take::Answer(frame_line(RemoteActionMessage::CallMediaResult {
                 correlation,
@@ -89,19 +114,14 @@ impl CallMediaLane {
             }));
         }
         let connection = self.connection.clone();
+        let reach = (self.reach_of)(instance);
         let out = Arc::clone(&self.out);
         let inflight = Arc::clone(&self.inflight);
         let started = std::thread::Builder::new()
             .name("tilo-call-media".into())
             .spawn(move || {
                 let _in_flight = InFlight(inflight);
-                let held = held(&request);
-                let result = block_on_owned(async move {
-                    match tokio::time::timeout(held, connection.command(request)).await {
-                        Ok(result) => result,
-                        Err(_) => Err("the call service did not answer in time".to_owned()),
-                    }
-                });
+                let result = block_on_owned(Self::answer(connection, reach, request));
                 out(answer_line(correlation, result));
             });
         if started.is_err() {
@@ -129,7 +149,12 @@ impl CallLanes for CallMediaLane {
             RemoteActionMessage::CallMediaRequest {
                 correlation,
                 request,
-            } => self.take_command(*correlation, request.clone()),
+            } => self.take_command(*correlation, None, request.clone()),
+            RemoteActionMessage::InstanceCallMediaRequest {
+                correlation,
+                instance,
+                request,
+            } => self.take_command(*correlation, Some(*instance), request.clone()),
             _ => Take::NotCall,
         }
     }
@@ -147,7 +172,7 @@ fn held(request: &Request) -> Duration {
 
 /// The line one command's answer is written as. An answer past the frame bound is answered with
 /// the refusal that says so rather than a line the app cannot read.
-fn answer_line(correlation: u64, result: Result<Snapshot, String>) -> String {
+pub(crate) fn answer_line(correlation: u64, result: Result<Snapshot, String>) -> String {
     let message = RemoteActionMessage::CallMediaResult {
         correlation,
         result: result.map_err(|reason| ActionCallError::Unavailable { reason }),
@@ -165,12 +190,16 @@ fn answer_line(correlation: u64, result: Result<Snapshot, String>) -> String {
 }
 
 /// The device's call service as the app connection `daemon` serves for `at` reaches it, bound
-/// to that app process: `None` for a daemon that serves no calls, which answers the app's
-/// commands with the refusal that says so.
+/// to that app process, and which call each of its instances reaches: `None` for a daemon that
+/// serves no calls, and for an app whose signed manifest declares no `calls`, whose commands are
+/// both refused as on a device with no calls.
 pub(crate) fn connection_for(
     daemon: &Arc<Daemon>,
     at: &AppAt,
-) -> Option<tilo_app_host::collab_app_broker::CallMediaConnection> {
+) -> Option<(CallMediaConnection, ReachOf)> {
+    if !daemon.app_declares(&at.app, tilo_app_package::manifest::CALLS) {
+        return None;
+    }
     let broker = daemon.app_action_broker()?;
     let held = Arc::downgrade(daemon);
     let (app, workspace, pid) = (at.app.clone(), at.workspace.clone(), at.pid);
@@ -181,12 +210,25 @@ pub(crate) fn connection_for(
         daemon
             .app_of(pid)
             .filter(|(named, in_workspace)| *named == app && *in_workspace == workspace)
-            .map(|_| ())
-            .ok_or_else(|| "the app's process ended".to_string())
+            .ok_or_else(|| "the app's process ended".to_string())?;
+        // An update that takes `calls` out of the app's manifest takes its lane with it, on a
+        // connection already open too.
+        if daemon.app_declares(&app, tilo_app_package::manifest::CALLS) {
+            Ok(())
+        } else {
+            Err(native_media::NO_CALL_MEDIA_LANE.to_owned())
+        }
     });
-    broker
+    let resolving = Arc::downgrade(daemon);
+    let reach_of: ReachOf = Arc::new(move |instance| {
+        resolving.upgrade().map_or(CallReach::Nothing, |daemon| {
+            daemon.call_reach(pid, instance)
+        })
+    });
+    let connection = broker
         .state()
-        .call_media(u64::from(pid), &at.app, &at.workspace, current)
+        .call_media(u64::from(pid), &at.app, &at.workspace, current)?;
+    Some((connection, reach_of))
 }
 
 #[cfg(test)]
@@ -349,7 +391,8 @@ mod tests {
                 let _ = writeln!(writer, "{line}");
             }
         });
-        let lane = Arc::new(CallMediaLane::new(connection, out));
+        let reach_of: ReachOf = Arc::new(|_| CallReach::Window);
+        let lane = Arc::new(CallMediaLane::new((connection, reach_of), out));
         let serving_lane = Arc::clone(&lane);
         let reader = std::io::BufReader::new(far.try_clone().expect("the serving end"));
         let serving = std::thread::spawn(move || {
@@ -496,12 +539,20 @@ mod tests {
         // A watch whose answer waits on a second command having been asked and answered.
         let (release, held) = tokio::sync::oneshot::channel();
         fake.holds.lock().expect("the fake holds").push_back(held);
-        let watch = client.call_media_ask(Request {
-            version: 1,
-            intent: 0,
-            command: Command::Watch { revision: 1 },
-        });
+        let (taken, watching) = std::sync::mpsc::channel();
+        *fake.taken.lock().expect("the fake signal") = Some(taken);
+        let watch = client.call_media_ask(
+            1,
+            Request {
+                version: 1,
+                intent: 0,
+                command: Command::Watch { revision: 1 },
+            },
+        );
         assert!(watch.is_ok(), "the watch is taken");
+        watching
+            .recv()
+            .expect("the watch reaches the call service and is held there");
 
         let status = command(&client, 0, Command::Status).expect("the status is read meanwhile");
         assert_eq!(status.state, native_media::State::Live);

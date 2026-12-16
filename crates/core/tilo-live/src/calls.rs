@@ -163,6 +163,33 @@ impl Channel {
         people
     }
 
+    /// The roster an app's call view shows of this call: who is in it and what each shows, every
+    /// list derived from the callers here when it is built and never kept beside them.
+    #[cfg(feature = "app_call")]
+    #[must_use]
+    pub fn roster(&self) -> tilo_actions::remote::native_media::Roster {
+        tilo_actions::remote::native_media::Roster {
+            channel_id: self.channel.clone(),
+            people: self.people(),
+            cameras: self.cameras(),
+            screens: self.screens(),
+            muted: self.muted(),
+            deafened: self.deafened(),
+            bridges: self.bridges(),
+            bridged: self
+                .bridged()
+                .into_iter()
+                .map(|person| tilo_actions::remote::native_media::BridgedPerson {
+                    person: person.person,
+                    service: person.service,
+                    account: person.account,
+                    name: person.name,
+                    avatar: person.avatar,
+                })
+                .collect(),
+        }
+    }
+
     /// The person each device in the call is, for the devices whose person is known: whose
     /// pictures a device's frames are. A bridge, and a person it carries with no device of
     /// their own here, sends no pictures and is nobody's.

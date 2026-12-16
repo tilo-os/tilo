@@ -24,7 +24,7 @@ use tilolang_tilo::runtime::platform::call_place;
 use tilolang_tilo::runtime::value::ResourceRef;
 use tilolang_tilo::runtime::{Actor, Bridged, CallInput, CallMember, CallStep};
 use ui_core::native_media::{
-    Command, Issue, PICTURES_LOST, PictureLayer, PictureSource, REPLY_LOST, Request, Shown,
+    self, Command, Issue, PICTURES_LOST, PictureLayer, PictureSource, REPLY_LOST, Request, Shown,
     Snapshot, State, WATCH_LOST,
 };
 
@@ -46,6 +46,9 @@ pub struct Calls {
     snapshot: Option<Snapshot>,
     /// The call's place this device joined, while it is in one.
     joined: Option<String>,
+    /// The request that joined the call, while its answer is still to come: a step that arrives
+    /// meanwhile waits for it rather than ending a call the browser is joining.
+    joining: Option<u64>,
     /// What waits to be sent, each with the id this instance asked it under.
     queued: Vec<(u64, Request)>,
     /// The correlation the line gave each request it took, by the id this instance asked it
@@ -85,6 +88,7 @@ impl Calls {
             watch_after: None,
             snapshot: None,
             joined: None,
+            joining: None,
             queued: Vec::new(),
             sent: BTreeMap::new(),
             refused: None,
@@ -181,6 +185,23 @@ impl Calls {
         !self.sent.is_empty()
     }
 
+    /// Take up the call `snapshot` says goes on here though this view did not join it: the one
+    /// of its rosters this view's person is in. Whether the view now shows a call it is in.
+    fn adopt(&mut self, snapshot: &Snapshot) -> bool {
+        if !matches!(
+            snapshot.state,
+            State::Joining | State::Live | State::Reconnecting
+        ) {
+            return false;
+        }
+        self.joined = snapshot
+            .rosters
+            .iter()
+            .find(|roster| roster.people.contains(&self.me))
+            .map(|roster| roster.channel_id.clone());
+        self.joined.is_some()
+    }
+
     /// Whether this device is in the call held on `place`.
     fn in_call(&self, place: &str) -> bool {
         self.joined.as_deref() == Some(place)
@@ -200,7 +221,12 @@ impl Calls {
     ) -> bool {
         let mut took = false;
         for (correlation, result) in answers {
-            let result = result.map_err(|error| error.to_string());
+            // A service that serves no calls says so in its reason, which the view reads to tell
+            // "not available here" from a step that failed.
+            let result = result.map_err(|error| match error {
+                ActionCallError::Unavailable { reason } => reason,
+                other => other.to_string(),
+            });
             took |= self.answer(correlation, result);
         }
         took
@@ -232,6 +258,9 @@ impl Calls {
         } else if self.pending.remove(request_id).is_none() {
             return false;
         }
+        if self.joining == Some(*request_id) {
+            self.joining = None;
+        }
         let mut changed = false;
         match result {
             Ok(snapshot) => {
@@ -249,6 +278,10 @@ impl Calls {
                     // The call this device was in is over: its controls show it so.
                     changed |= self.joined.is_some();
                     self.joined = None;
+                } else if self.joined.is_none() && self.pending.is_empty() {
+                    // A call this view did not join and still goes on, such as the one a page
+                    // kept across its reconnect: the view takes it up, so its controls reach it.
+                    changed |= self.adopt(&snapshot);
                 }
                 self.snapshot = Some(snapshot);
             }
@@ -258,9 +291,33 @@ impl Calls {
                     // Not before a while: a service that refuses a watch refuses the next one too.
                     self.watch_after =
                         tilo_process_services::time::now().checked_add(Duration::from_secs(5));
+                } else if why == native_media::BROWSER_UNANSWERED {
+                    // The browser did not answer in time, which says nothing of the call: it may
+                    // have carried the step out, and its watch says what it did. The view keeps
+                    // showing the call meanwhile, rather than saying there is none.
+                    changed = true;
                 } else {
-                    self.refused = Some("The call could not do that just now.".to_owned());
-                    if self.pending.is_empty() {
+                    // A device that serves no call, and a page that carries none, leave the view
+                    // with no call at all; the first says why, the second has nothing true to say.
+                    let unavailable = why == native_media::NO_CALL_MEDIA_LANE;
+                    let no_call = why == native_media::PAGE_CARRIES_NO_CALL;
+                    let while_joining = self.joining.is_some();
+                    if unavailable {
+                        self.snapshot = Some(Snapshot::unavailable());
+                    } else if no_call {
+                        self.snapshot = Some(Snapshot::idle());
+                    }
+                    if (unavailable && !while_joining) || no_call {
+                        self.joined = None;
+                    }
+                    // A step refused beside the join does not overwrite the join's reason: the
+                    // person pressed one control and reads one line for it.
+                    if unavailable {
+                        self.refused = Some(said(Issue::Unavailable).to_owned());
+                    } else if !no_call {
+                        self.refused = Some("The call could not do that just now.".to_owned());
+                    }
+                    if self.pending.is_empty() && !while_joining {
                         self.joined = None;
                     }
                     changed = true;
@@ -353,8 +410,12 @@ impl Calls {
         for (request_id, request) in self.queued.drain(..) {
             let watch = self.watch.is_some_and(|(id, _)| id == request_id);
             let pictures = self.pictures.is_some_and(|(id, _)| id == request_id);
+            let joins = matches!(request.command, Command::Join { .. });
             match ask(request) {
                 Some(correlation) => {
+                    if joins {
+                        self.joining = Some(request_id);
+                    }
                     self.sent.insert(request_id, correlation);
                 }
                 None => {
@@ -691,6 +752,200 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "in a test this is the assertion")]
 
     use super::*;
+
+    /// A join no page answers leaves the view with no call and says nothing: the page it was
+    /// for is gone, and there is no one left to read a line about it.
+    #[test]
+    fn a_join_no_page_answers_says_nothing() {
+        use tilo_actions::remote::native_media::PAGE_CARRIES_NO_CALL;
+        let mut calls = Calls::new(ME);
+        let mut line = Line::default();
+        let join = joined(&mut calls, &mut line);
+        calls.answers([(
+            join,
+            Err(ActionCallError::Unavailable {
+                reason: PAGE_CARRIES_NO_CALL.to_owned(),
+            }),
+        )]);
+        assert!(
+            calls.refused.is_none(),
+            "a join with no page to answer it says nothing: {:?}",
+            calls.refused
+        );
+        assert!(calls.joined.is_none(), "the view shows no call");
+    }
+
+    /// A step refused while the page shows no call says nothing: the view is told there is no
+    /// call and keeps no false refusal to paint.
+    #[test]
+    fn a_step_while_the_page_shows_no_call_says_nothing() {
+        use tilo_actions::remote::native_media::PAGE_CARRIES_NO_CALL;
+        let mut calls = Calls::new(ME);
+        let mut line = Line::default();
+        let target = ResourceRef::root("voice:standup", "call");
+        let join = joined(&mut calls, &mut line);
+        answer(
+            &mut calls,
+            join,
+            snapshot(State::Live, channel_call(false, false)),
+        );
+        calls.step(&target, CallStep::Mute(true));
+        let _ = line.say(&mut calls);
+        let mute =
+            line.correlation_of(|request| matches!(request.command, Command::SetMuted { .. }));
+        calls.answers([(
+            mute,
+            Err(ActionCallError::Unavailable {
+                reason: PAGE_CARRIES_NO_CALL.to_owned(),
+            }),
+        )]);
+        assert!(
+            calls.refused.is_none(),
+            "a step with no call behind it says nothing: {:?}",
+            calls.refused
+        );
+        assert!(calls.joined.is_none(), "the view shows no call");
+    }
+
+    /// A step the browser did not answer in time says nothing of the call: it may have been
+    /// carried out there, so the view keeps showing the call and the person in it.
+    #[test]
+    fn a_step_with_no_answer_keeps_the_call_shown() {
+        use tilo_actions::remote::native_media::BROWSER_UNANSWERED;
+        let mut calls = Calls::new(ME);
+        let mut line = Line::default();
+        let target = ResourceRef::root("voice:standup", "call");
+        let join = joined(&mut calls, &mut line);
+        answer(
+            &mut calls,
+            join,
+            snapshot(State::Live, channel_call(false, false)),
+        );
+        calls.step(&target, CallStep::Mute(false));
+        let _ = line.say(&mut calls);
+        let unmute = line.correlation_of(|request| {
+            matches!(request.command, Command::SetMuted { muted: false })
+        });
+        calls.answers([(
+            unmute,
+            Err(ActionCallError::Unavailable {
+                reason: BROWSER_UNANSWERED.to_owned(),
+            }),
+        )]);
+        assert!(
+            calls.refused.is_none(),
+            "an unanswered step says nothing: {:?}",
+            calls.refused
+        );
+        assert!(calls.joined(), "the view keeps showing the call");
+        assert_eq!(
+            calls.snapshot.as_ref().map(|snapshot| snapshot.state),
+            Some(State::Live),
+            "the call is still what it was"
+        );
+    }
+
+    /// Chat's "start a video call" asks the call and the camera in one frame. When both are
+    /// refused, the person still reads why the call did not start: a later refusal does not
+    /// erase the first one.
+    #[test]
+    fn a_refused_step_beside_a_refused_join_keeps_the_joins_reason() {
+        use tilo_actions::remote::native_media::{NO_CALL_MEDIA_LANE, PAGE_CARRIES_NO_CALL};
+        let mut calls = Calls::new(ME);
+        let mut line = Line::default();
+        let target = ResourceRef::root("voice:standup", "call");
+        calls.step(&target, CallStep::Join);
+        calls.step(&target, CallStep::Camera(true));
+        let _ = line.say(&mut calls);
+        let join = line.correlation_of(|request| matches!(request.command, Command::Join { .. }));
+        let camera =
+            line.correlation_of(|request| matches!(request.command, Command::SetCamera { .. }));
+        calls.answers([
+            (
+                join,
+                Err(ActionCallError::Unavailable {
+                    reason: NO_CALL_MEDIA_LANE.to_owned(),
+                }),
+            ),
+            (
+                camera,
+                Err(ActionCallError::Unavailable {
+                    reason: PAGE_CARRIES_NO_CALL.to_owned(),
+                }),
+            ),
+        ]);
+        assert_eq!(
+            calls.refused.as_deref(),
+            Some("Calls aren't available on this device right now."),
+            "the join's reason stands"
+        );
+        assert!(calls.joined.is_none(), "the view shows no call");
+    }
+
+    /// A call this view did not join, which still goes on where its steps go (the one a page's
+    /// browser kept across a reconnect), is taken up: the view shows its person in it, and its
+    /// controls reach it. A call that is not going on, or one its person is not in, is not.
+    #[test]
+    fn a_live_call_the_view_did_not_join_is_taken_up() {
+        let mut calls = Calls::new(ME);
+        let mut line = Line::default();
+        let target = ResourceRef::root("voice:standup", "call");
+        let _ = line.say(&mut calls);
+        let watch = line.correlation_of(|request| matches!(request.command, Command::Watch { .. }));
+        let mut mine = channel_call(false, false);
+        answer(&mut calls, watch, snapshot(State::Idle, mine.clone()));
+        assert!(
+            !calls.joined(),
+            "a call that is not going on is not taken up"
+        );
+        let _ = line.say(&mut calls);
+        let watch = line.correlation_of(|request| matches!(request.command, Command::Watch { .. }));
+        answer(&mut calls, watch, snapshot(State::Live, mine.clone()));
+        assert!(!calls.joined(), "nor one its person is not in");
+        mine.people.push(ME.to_owned());
+        let _ = line.say(&mut calls);
+        let watch = line.correlation_of(|request| matches!(request.command, Command::Watch { .. }));
+        answer(&mut calls, watch, snapshot(State::Live, mine));
+        assert!(calls.joined(), "the live call its person is in is taken up");
+        assert!(
+            calls.members()[PLACE].iter().any(|member| member.mine),
+            "the view shows its person in it"
+        );
+        calls.step(&target, CallStep::Mute(true));
+        let sent = line.say(&mut calls);
+        assert!(
+            sent.iter()
+                .any(|request| request.command == Command::SetMuted { muted: true }),
+            "its controls reach it: {sent:?}"
+        );
+    }
+
+    /// A view opened while others are in a call shows all of them from the device's first
+    /// answer, as muted and deafened as they are, before its person joins.
+    #[test]
+    fn a_view_opened_mid_call_shows_everyone_muted_and_deafened_as_they_are() {
+        let mut calls = Calls::new(ME);
+        let mut line = Line::default();
+        let _ = line.say(&mut calls);
+        let watch = line.correlation_of(|request| matches!(request.command, Command::Watch { .. }));
+        let mut roster = channel_call(false, false);
+        roster.people.push(BO.to_owned());
+        roster.muted = vec![ADA.to_owned(), BO.to_owned()];
+        roster.deafened = vec![BO.to_owned()];
+        answer(&mut calls, watch, snapshot(State::Idle, roster));
+        let shown: Vec<(bool, bool)> = calls.members()[PLACE]
+            .iter()
+            .map(|member| (member.muted, member.deafened))
+            .collect();
+        assert_eq!(
+            shown,
+            [(true, false), (true, true)],
+            "everyone in it, as they are"
+        );
+    }
+
+    const BO: &str = "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef";
+
     use ui_core::native_media::{Picture, Roster};
 
     const ME: &str = "abababababababababababababababababababababababababababababababab";
@@ -1035,6 +1290,67 @@ mod tests {
             assert_eq!(
                 calls.refused.as_deref(),
                 Some("The call could not do that just now.")
+            );
+        }
+
+        phase a_process_handed_no_line_says_calls_are_unavailable;
+        {
+            let mut calls = Calls::new(ME);
+            let target = ResourceRef::root("voice:standup", "call");
+            calls.step(&target, CallStep::Join);
+            calls.say(|_| None);
+            assert!(!calls.joined(), "a join with no line to ask on joins nothing");
+            assert_eq!(
+                calls.refused.as_deref(),
+                Some("Calls aren't available on this device right now.")
+            );
+        }
+
+        phase a_connection_with_no_call_lane_says_calls_are_unavailable;
+        {
+            let mut calls = Calls::new(ME);
+            let mut line = Line::default();
+            let id = joined(&mut calls, &mut line);
+            calls.answers([(
+                id,
+                Err(ActionCallError::Unavailable {
+                    reason: tilo_actions::remote::native_media::NO_CALL_MEDIA_LANE.to_owned(),
+                }),
+            )]);
+            assert!(!calls.joined(), "a connection with no call lane joins nothing");
+            assert_eq!(
+                calls.refused.as_deref(),
+                Some("Calls aren't available on this device right now."),
+                "calls are not available here, not a step that failed"
+            );
+            assert_eq!(
+                calls.snapshot.as_ref().map(|snapshot| snapshot.state),
+                Some(State::Unavailable),
+                "the view is told the call is unavailable, not left as it was"
+            );
+        }
+
+        phase a_step_pressed_while_the_join_is_answered_waits_for_it;
+        {
+            let mut calls = Calls::new(ME);
+            let mut line = Line::default();
+            let id = joined(&mut calls, &mut line);
+            let target = ResourceRef::root("voice:standup", "call");
+            calls.step(&target, CallStep::Camera(true));
+            let requests = sent(&mut calls, &mut line);
+            assert_eq!(requests.len(), 1, "the camera waits on the line");
+            let camera = line.correlation_of(|request| {
+                matches!(request.command, Command::SetCamera { on: true })
+            });
+            answer(&mut calls, id, snapshot(State::Live, channel_call(true, false)));
+            assert!(
+                calls.joined(),
+                "the join the browser answered keeps the call"
+            );
+            answer(&mut calls, camera, snapshot(State::Live, channel_call(true, false)));
+            assert!(
+                calls.refused.is_none(),
+                "the camera is carried once the join settled"
             );
         }
 

@@ -357,17 +357,18 @@ pub fn device_key(purpose: &str) -> Result<[u8; 32], String> {
     Ok(bytes)
 }
 
-/// Ask one command of the call this app's views take part in, without waiting for its answer.
+/// Ask one command of the call the view of `instance`, the instance this process was handed,
+/// takes part in, without waiting for its answer.
 /// The correlation it answers is what [`call_media_answers`] hands the answer back by, so a held
 /// watch or picture collection never stops the frames this process runs.
 ///
 /// # Errors
 /// The process has no line, or it closed.
-pub fn call_media_ask(request: CallMediaRequest) -> Result<u64, String> {
+pub fn call_media_ask(instance: u64, request: CallMediaRequest) -> Result<u64, String> {
     line()
         .get()
         .ok_or_else(|| NO_LINE.to_owned())?
-        .call_media_ask(request)
+        .call_media_ask(instance, request)
         .map_err(|error| error.own_words())
 }
 

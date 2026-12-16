@@ -321,7 +321,6 @@ impl JoinedChannel {
         let state = Arc::downgrade(&self.state);
         let admitted = self.verified_identity.clone();
         let checked_route = route.clone();
-        let opened_for = local.opened_for.clone();
         let revalidate = Arc::new(move || {
             if !local.current() {
                 return Err("local media process ended".into());
@@ -338,7 +337,8 @@ impl JoinedChannel {
             app_id: route.app_id,
             workspace_id: route.cluster_id,
             document_id: route.document_id,
-            opened_for,
+            // A channel's connection carries no call: an app's calls go over its own line.
+            reach: crate::collab_app_broker::CallReach::Nothing,
             revalidate,
         })
     }

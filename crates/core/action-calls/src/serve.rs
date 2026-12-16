@@ -90,7 +90,7 @@ fn shown_answered<H: ActionProvider>(
 /// A call media lane is its own host's, never a provider's: one asked here says it carries none.
 fn no_call_media_lane() -> ActionCallError {
     ActionCallError::Unavailable {
-        reason: "this connection carries no call media lane".into(),
+        reason: tilo_actions::remote::native_media::NO_CALL_MEDIA_LANE.into(),
     }
 }
 
@@ -266,7 +266,8 @@ fn unprovided(message: &RemoteActionMessage) -> Option<RemoteActionMessage> {
                 result: Err(no_audio_output_lane()),
             }
         }
-        RemoteActionMessage::CallMediaRequest { correlation, .. } => {
+        RemoteActionMessage::CallMediaRequest { correlation, .. }
+        | RemoteActionMessage::InstanceCallMediaRequest { correlation, .. } => {
             RemoteActionMessage::CallMediaResult {
                 correlation,
                 result: Err(no_call_media_lane()),

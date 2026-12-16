@@ -79,6 +79,7 @@ use tilolang_tilo::platform_apps::Roots;
 use used::{Used, used_apps};
 
 use crate::call::Calls;
+use crate::daemon_line::call_media_ask;
 use crate::invocations::Invocations;
 use crate::shell_page::ShellPage;
 /// The package whose `Playback` an app's session keeps: the one a window's playback outputs come
@@ -3949,7 +3950,7 @@ impl Hosted {
         }
         if self.instance.reads_calls() || self.calls.joined() || self.calls.awaiting() {
             self.calls
-                .say(|request| crate::daemon_line::call_media_ask(request).ok());
+                .say(|request| call_media_ask(self.spec.instance, request).ok());
         }
         changed |= self.take_page_prompts();
         // The invocations the views read, read again while they run, and the lines the person

@@ -21,13 +21,15 @@
 //! workspace holds from its search, and who is here from its presence. A row's action runs as
 //! any caller's invocation does, admitted where every other one is.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use tilo_actions::remote::native_media::{Request, Snapshot};
+use tilo_actions::remote::native_media::{
+    BROWSER_UNANSWERED, Command, PAGE_CARRIES_NO_CALL, Request, Roster, Snapshot, State, WATCH_HOLD,
+};
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, Caller, CatalogueQuery, Here, InvocationReceipt, InvokeArgument,
     InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget, SIGNED_ARGUMENT, SignFacts,
@@ -142,8 +144,12 @@ pub trait PagePresence: Send + Sync {
     /// Everyone `workspace`'s live presence says is here now.
     fn present(&self, workspace: &str) -> Vec<Present>;
 
-    /// Woken when what [`Self::present`] answers may have changed.
+    /// Woken when what [`Self::present`] or [`Self::calls`] answers may have changed.
     fn moved(&self) -> Arc<tokio::sync::Notify>;
+
+    /// Who is in each of `workspace`'s calls now, as their presence says it and the calls'
+    /// rules let them be shown.
+    fn calls(&self, workspace: &str) -> Vec<Roster>;
 }
 
 /// The pages a device serves, each by its number.
@@ -169,6 +175,9 @@ struct Inner {
     calls: Mutex<CallRoutes>,
     /// Woken when a view queues a call step, so a page's stream tells the browser at once.
     calls_woken: Arc<tokio::sync::Notify>,
+    /// Woken when a page's view joins a call: a watch this device holds for a page in no call
+    /// is the browser's to answer from then on.
+    call_began: tokio::sync::Notify,
     next: AtomicU64,
 }
 
@@ -202,6 +211,37 @@ struct CallRoute {
     /// When the view last said which call pictures it shows: the tiles it draws just changed, so
     /// the page follows its window closely for a while instead of every couple of seconds.
     tiles_at: Option<tilo_clock::time::Instant>,
+    /// The instance whose view the page shows: only a command of that instance reaches it.
+    instance: u64,
+    /// The process that runs the instance, once one of its commands came: what a crashed view
+    /// is known by.
+    pid: Option<u64>,
+    /// Whether the browser carries a call for the page, as its last answer said.
+    carrying: bool,
+    /// The joins and leaves the browser has not answered, even ones the page stopped waiting
+    /// for, and the question of what it carries the page asks it first: until each is answered,
+    /// the browser may be in a call, so the view's steps go to it.
+    unanswered: BTreeSet<u64>,
+}
+
+/// A request of a page's browser the page stops waiting for when this is dropped.
+struct GiveUp<'a>(&'a Inner, u64);
+
+impl Drop for GiveUp<'_> {
+    fn drop(&mut self) {
+        self.0.call_timed_out(self.1);
+    }
+}
+
+/// What a page does with one command of its view's call.
+pub enum CallAsked {
+    /// The browser has it, under this request id: what to wait on for its answer.
+    Asked(u64, tilo_actions::remote::Pending<Result<Snapshot, String>>),
+    /// The page carries no call, so the command is answered here and the browser is not asked.
+    Answered(Box<Result<Snapshot, String>>),
+    /// The page carries no call and the view asks who is in the calls: answered from the
+    /// workspace's presence ([`Pages::no_call`]), at once, or held while `revision` is current.
+    NoCall { revision: Option<u64> },
 }
 
 enum Held {
@@ -386,17 +426,35 @@ impl Pages {
         }
     }
 
-    /// Ask the browser that shows the page of `app` in `workspace` for `person` to carry
-    /// `request`: what to wait on for its answer, or none when no page shows that view. A view
-    /// laid out where the browser is not, whose page shows a call, has the browser carry it.
-    pub fn ask_call(
+    /// What the page the daemon opened for `instance` does with `request`, a command of the
+    /// process `pid`: none when no page shows that instance.
+    pub fn ask_call(&self, instance: u64, pid: u64, request: Request) -> Option<CallAsked> {
+        self.0.ask_call(instance, pid, request)
+    }
+
+    /// Who is in the calls of the workspace of the page that shows `instance`, while that page
+    /// carries none: at once, or once it differs from `revision` or after [`WATCH_HOLD`]. Once
+    /// the page joins a call meanwhile, its browser answers instead, as a command of the process
+    /// `pid` that runs the instance.
+    pub async fn no_call(
         &self,
-        workspace: &str,
-        app: &str,
-        person: &str,
-        request: Request,
-    ) -> Option<tilo_actions::remote::Pending<Result<Snapshot, String>>> {
-        self.0.ask_call(workspace, app, person, request)
+        (instance, pid): (u64, u64),
+        revision: Option<u64>,
+    ) -> Result<Snapshot, String> {
+        self.0.no_call((instance, pid), revision).await
+    }
+
+    /// The process `pid` ended, or its connection did: the call of any page whose view it ran is
+    /// muted, so a browser's call does not go on sending behind a view that is gone.
+    pub(crate) fn disconnected(&self, pid: u64) {
+        self.0.disconnected(pid);
+    }
+
+    /// The browser of the page `request_id` was asked of did not answer it in time: the page
+    /// stops waiting for it, so the steps after a Join are not held by an answer that may never
+    /// come. No other step of the page is touched, and an answer that does come is still taken.
+    pub(crate) fn call_timed_out(&self, request_id: u64) {
+        self.0.call_timed_out(request_id);
     }
 
     /// Ask the browser that shows the desktop of `workspace` for `person` (their id) to sign
@@ -558,6 +616,7 @@ impl Inner {
             &app_id,
             address.show.clone(),
         )?;
+        let instance = window.instance;
         let page = self.hold(Held::App {
             window: Box::new(window),
             workspace,
@@ -565,7 +624,7 @@ impl Inner {
             wells,
             side: None,
         });
-        self.route_call(page, workspace_id, &app_id, caller);
+        self.route_call(page, workspace_id, &app_id, caller, instance);
         if let Some(held) = held {
             // A line whose page closed meanwhile has gone: nothing waits on this.
             let _ = held.send(());
@@ -607,6 +666,7 @@ impl Inner {
             }
         };
         let (workspace_id, caller) = (home.workspace_id, home.caller.clone());
+        let instance = opened.window.instance;
         let side = std::mem::take(&mut home.side);
         let workspace = std::mem::take(&mut home.workspace);
         *held = Held::App {
@@ -616,7 +676,13 @@ impl Inner {
             wells: opened.wells,
             side: Some(side),
         };
-        self.route_call(page, workspace_id, tilo_app_host::shell::SHELL_APP, &caller);
+        self.route_call(
+            page,
+            workspace_id,
+            tilo_app_host::shell::SHELL_APP,
+            &caller,
+            instance,
+        );
         if let Some(held) = opened.held {
             // A line whose page closed meanwhile has gone: nothing waits on this.
             let _ = held.send(());
@@ -848,21 +914,39 @@ impl Inner {
 
     /// Point the call steps of `page` at the browser that shows it: a view's call is the
     /// browser's, since its microphone, camera and screen are there.
-    fn route_call(&self, page: u64, workspace: WorkspaceId, app: &str, caller: &Caller) {
+    fn route_call(
+        &self,
+        page: u64,
+        workspace: WorkspaceId,
+        app: &str,
+        caller: &Caller,
+        instance: Option<u64>,
+    ) {
         let acting = caller.acting();
         let person = acting
             .person_id()
             .or_else(|| acting.acted_for_person())
             .map_or_else(|| acting.by.to_string(), ToOwned::to_owned);
-        self.calls.lock_recover().routes.insert(
+        let mut calls = self.calls.lock_recover();
+        // The browser is asked at once what it carries: one that kept its call across a page it
+        // reconnected is in it still, and the view is let reach that call.
+        let probe = calls.next;
+        calls.next = calls.next.saturating_add(1);
+        calls.routes.insert(
             page,
             CallRoute {
                 workspace,
                 app: app.to_owned(),
                 person,
-                steps: Vec::new(),
+                steps: vec![(probe, Request::new(Command::Status))],
                 signs: Vec::new(),
                 tiles_at: None,
+                instance: instance.unwrap_or(u64::MAX),
+                pid: None,
+                carrying: false,
+                // Until the browser says what it carries, it may be in a call: what the view
+                // asks meanwhile, a leave included, goes to the browser.
+                unanswered: BTreeSet::from([probe]),
             },
         );
     }
@@ -877,39 +961,47 @@ impl Inner {
             .unwrap_or_default()
     }
 
-    /// Ask the browser that shows the page of `app` in `workspace` for `person` to carry
-    /// `request`: what to wait on for its answer, or `None` when no page shows that view.
-    fn ask_call(
-        &self,
-        workspace: &str,
-        app: &str,
-        person: &str,
-        request: Request,
-    ) -> Option<tilo_actions::remote::Pending<Result<Snapshot, String>>> {
+    /// What the page shown for `instance` does with `request`, a command of the process `pid`:
+    /// the browser carries it while the page carries a call or one of its joins or leaves is
+    /// unanswered, and a Join always; otherwise it is answered here, as a view in no call reads it.
+    fn ask_call(&self, instance: u64, pid: u64, request: Request) -> Option<CallAsked> {
         let mut calls = self.calls.lock_recover();
-        let asked = WorkspaceId::parse(workspace);
         let page = calls
             .routes
             .iter()
-            .filter(|(_, route)| {
-                Some(route.workspace) == asked && route.app == app && route.person == person
-            })
+            .filter(|(_, route)| route.instance == instance)
             .map(|(page, _)| *page)
             .max()?;
+        let route = calls.routes.get_mut(&page)?;
+        route.pid = Some(pid);
+        let moves = matches!(request.command, Command::Join { .. } | Command::Leave);
+        let joins = matches!(request.command, Command::Join { .. });
+        if !(joins || route.carrying || !route.unanswered.is_empty()) {
+            // The browser is not in a call for this page, nor about to be: no live peer opens
+            // for a view that only looks, and its controls are told there is no call.
+            return Some(match request.command {
+                Command::Show { .. } | Command::Leave => {
+                    CallAsked::Answered(Box::new(Ok(Snapshot::idle())))
+                }
+                Command::Watch { revision } => CallAsked::NoCall {
+                    revision: Some(revision),
+                },
+                Command::Status => CallAsked::NoCall { revision: None },
+                _ => CallAsked::Answered(Box::new(Err(PAGE_CARRIES_NO_CALL.to_owned()))),
+            });
+        }
         let request_id = calls.next;
         calls.next = calls.next.saturating_add(1);
+        let route = calls.routes.get_mut(&page)?;
         // The tiles a view shows are the things that appear and go as a call moves: the page
         // follows closely while they settle, so a camera that comes on shows at once.
-        let tiles = matches!(
-            request.command,
-            tilo_actions::remote::native_media::Command::Show { .. }
-        );
-        if let Some(route) = calls.routes.get_mut(&page) {
-            if tiles {
-                route.tiles_at = Some(tilo_clock::time::now());
-            }
-            route.steps.push((request_id, request));
+        if matches!(request.command, Command::Show { .. }) {
+            route.tiles_at = Some(tilo_clock::time::now());
         }
+        if moves {
+            route.unanswered.insert(request_id);
+        }
+        route.steps.push((request_id, request));
         let (done, wait) = tilo_actions::remote::pending();
         calls.waiting.insert((page, request_id), done);
         drop(calls);
@@ -917,21 +1009,186 @@ impl Inner {
         // drain and the next wait must not go unheard.
         self.calls_woken.notify_waiters();
         self.calls_woken.notify_one();
-        Some(wait)
+        if joins {
+            self.call_began.notify_waiters();
+        }
+        Some(CallAsked::Asked(request_id, wait))
     }
 
-    /// What the browser answered to the step `request_id` of `page`.
-    fn answer_call(&self, page: u64, request_id: u64, answer: CallAnswer) {
-        let done = self
-            .calls
-            .lock_recover()
+    /// The calls of the workspace of the page shown for `instance` while it carries none, as
+    /// the workspace's presence says them: `Err` with the call to ask its browser instead once
+    /// it carries one, and none once no page shows it.
+    fn no_call_now(&self, instance: u64) -> Option<Result<Snapshot, ()>> {
+        let calls = self.calls.lock_recover();
+        let route = calls
+            .routes
+            .iter()
+            .filter(|(_, route)| route.instance == instance)
+            .max_by_key(|(page, _)| **page)
+            .map(|(_, route)| route)?;
+        if route.carrying || !route.unanswered.is_empty() {
+            return Some(Err(()));
+        }
+        let workspace = route.workspace.to_string();
+        drop(calls);
+        let mut snapshot = Snapshot::idle();
+        snapshot.rosters = self
+            .presence
+            .get()
+            .map(|presence| presence.calls(&workspace))
+            .unwrap_or_default();
+        // The revision a watch names is what the rosters say: the browser's own revisions start
+        // again once it carries the call.
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{:?}", snapshot.rosters), &mut hasher);
+        snapshot.revision = std::hash::Hasher::finish(&hasher).max(1);
+        Some(Ok(snapshot))
+    }
+
+    async fn no_call(
+        &self,
+        (instance, pid): (u64, u64),
+        revision: Option<u64>,
+    ) -> Result<Snapshot, String> {
+        let hold = tokio::time::sleep(WATCH_HOLD);
+        tokio::pin!(hold);
+        let moved = self.presence.get().map(|presence| presence.moved());
+        loop {
+            let began = self.call_began.notified();
+            let heard = moved.as_ref().map(|moved| moved.notified());
+            tokio::pin!(began, heard);
+            began.as_mut().enable();
+            if let Some(heard) = heard.as_mut().as_pin_mut() {
+                heard.enable();
+            }
+            let snapshot = match self.no_call_now(instance) {
+                None => return Err(PAGE_CARRIES_NO_CALL.to_owned()),
+                Some(Ok(snapshot)) => snapshot,
+                // The page joined a call while the view watched: what it is in is the browser's
+                // to say, from its own revisions.
+                Some(Err(())) => return self.ask_browser(instance, pid).await,
+            };
+            if revision.is_none_or(|seen| seen != snapshot.revision) {
+                return Ok(snapshot);
+            }
+            let woken = async {
+                match heard.as_mut().as_pin_mut() {
+                    Some(heard) => tokio::select! {
+                        () = began => {}
+                        () = heard => {}
+                    },
+                    None => began.await,
+                }
+            };
+            tokio::select! {
+                () = woken => {}
+                () = hold.as_mut() => return Ok(snapshot),
+            }
+        }
+    }
+
+    /// The call the browser of the page shown for `instance` carries now, by a watch it answers
+    /// at once, asked as a command of the process `pid` that runs the instance.
+    async fn ask_browser(&self, instance: u64, pid: u64) -> Result<Snapshot, String> {
+        let Some(CallAsked::Asked(request_id, answered)) =
+            self.ask_call(instance, pid, Request::new(Command::Watch { revision: 0 }))
+        else {
+            return Err(PAGE_CARRIES_NO_CALL.to_owned());
+        };
+        // The page stops waiting for the answer once this returns or is dropped, answered or
+        // not: giving up a request the browser already answered does nothing.
+        let _given_up = GiveUp(self, request_id);
+        match tokio::time::timeout(tilo_actions::remote::native_media::REPLY_TIMEOUT, answered)
+            .await
+        {
+            Ok(Some(answer)) => answer,
+            Ok(None) => Err(PAGE_CARRIES_NO_CALL.to_owned()),
+            Err(_) => Err(BROWSER_UNANSWERED.to_owned()),
+        }
+    }
+
+    fn disconnected(&self, pid: u64) {
+        let mut calls = self.calls.lock_recover();
+        let pages: Vec<u64> = calls
+            .routes
+            .iter()
+            .filter(|(_, route)| {
+                route.pid == Some(pid) && (route.carrying || !route.unanswered.is_empty())
+            })
+            .map(|(page, _)| *page)
+            .collect();
+        // Nothing the browser captures goes on: its microphone, its camera and its shared
+        // screen are each turned off.
+        let quiet = [
+            Command::SetMuted { muted: true },
+            Command::SetCamera { on: false },
+            Command::SetScreen { on: false },
+        ];
+        for page in &pages {
+            for command in &quiet {
+                let request_id = calls.next;
+                calls.next = calls.next.saturating_add(1);
+                if let Some(route) = calls.routes.get_mut(page) {
+                    route
+                        .steps
+                        .push((request_id, Request::new(command.clone())));
+                }
+            }
+        }
+        drop(calls);
+        if !pages.is_empty() {
+            self.calls_woken.notify_waiters();
+            self.calls_woken.notify_one();
+        }
+    }
+
+    /// The browser of the page `request_id` was asked of did not answer it in time: the page
+    /// stops waiting for it. A join or leave stays unanswered, so its answer, if it comes, still
+    /// says what the page carries.
+    pub(crate) fn call_timed_out(&self, request_id: u64) {
+        let mut calls = self.calls.lock_recover();
+        // A request id is minted once across every page: it names the page it was queued on.
+        let key = calls
             .waiting
-            .remove(&(page, request_id));
+            .keys()
+            .find(|(_, id)| *id == request_id)
+            .copied();
+        let done = key.and_then(|key| calls.waiting.remove(&key));
+        drop(calls);
         if let Some(done) = done {
-            done.complete(match answer {
-                CallAnswer::Answered(snapshot) => Ok(*snapshot),
-                CallAnswer::Refused(why) => Err(why),
-            });
+            done.complete(Err(BROWSER_UNANSWERED.to_owned()));
+        }
+    }
+
+    /// What the browser answered to the step `request_id` of `page`: taken even when the page
+    /// stopped waiting for it. The browser answers in the order it carries the page's steps out,
+    /// each with the call as that step left it, so the latest answer says whether the page
+    /// carries a call.
+    fn answer_call(&self, page: u64, request_id: u64, answer: CallAnswer) {
+        let mut calls = self.calls.lock_recover();
+        let done = calls.waiting.remove(&(page, request_id));
+        let answered = match answer {
+            CallAnswer::Answered(snapshot) => Ok(*snapshot),
+            CallAnswer::Refused(why) => Err(why),
+        };
+        if let Some(route) = calls.routes.get_mut(&page) {
+            route.unanswered.remove(&request_id);
+            match &answered {
+                Ok(snapshot) => {
+                    route.carrying = !matches!(
+                        snapshot.state,
+                        State::Idle | State::Ended | State::Unavailable
+                    );
+                }
+                // A browser that says it carries no call is in none; any other refusal says
+                // nothing of the call, so the page keeps asking the browser.
+                Err(why) if why == PAGE_CARRIES_NO_CALL => route.carrying = false,
+                Err(_) => {}
+            }
+        }
+        drop(calls);
+        if let Some(done) = done {
+            done.complete(answered);
         }
     }
 
@@ -3123,6 +3380,10 @@ border-radius:8px;background:var(--tilo-ground);color:var(--tilo-text);font:inhe
 .tilo-entry-card label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500;}";
 
 #[cfg(test)]
+#[path = "pages_call_tests.rs"]
+mod call_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -3451,6 +3712,10 @@ mod tests {
 
         fn moved(&self) -> Arc<tokio::sync::Notify> {
             Arc::new(tokio::sync::Notify::new())
+        }
+
+        fn calls(&self, _workspace: &str) -> Vec<tilo_actions::remote::native_media::Roster> {
+            Vec::new()
         }
     }
 

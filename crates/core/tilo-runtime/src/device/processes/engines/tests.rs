@@ -126,7 +126,14 @@ fn run_app(processes: &Processes, app: &str) -> (HostKey, u64, Descriptor) {
         key.clone(),
         Host {
             socket: Arc::new(ours),
-            instances: HashMap::from([(1, app.to_owned())]),
+            pid: 0,
+            instances: HashMap::from([(
+                1,
+                (
+                    app.to_owned(),
+                    tilo_app_host::collab_app_broker::CallReach::Nothing,
+                ),
+            )]),
             generation,
             builds: HashMap::new(),
             idle_since: None,

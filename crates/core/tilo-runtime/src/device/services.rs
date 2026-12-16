@@ -2523,6 +2523,23 @@ impl Daemon {
         Ok((joined, caller))
     }
 
+    /// Which call a command of process `pid` reaches, by the instance it names: as the daemon
+    /// handed that instance over, and this device's own call for a process that runs none and
+    /// names none.
+    pub(crate) fn call_reach(
+        &self,
+        pid: u32,
+        instance: Option<u64>,
+    ) -> tilo_app_host::collab_app_broker::CallReach {
+        use tilo_app_host::collab_app_broker::CallReach;
+        let handed = self.apps().processes().ok();
+        match handed.and_then(|processes| processes.call_reach(pid, instance)) {
+            Some(reach) => reach,
+            None if instance.is_none() => CallReach::Window,
+            None => CallReach::Nothing,
+        }
+    }
+
     /// The app and workspace the daemon started process `pid` as, while it is that process.
     pub(crate) fn app_of(&self, pid: u32) -> Option<(String, String)> {
         self.apps.attested(pid)
@@ -5069,15 +5086,17 @@ fn seat_services(
     forwarded: tilo_app_host::seat::Forwarders,
 ) {
     services.audio_output = Some(forwarded.audio_output);
-    // A page's view's call is the browser's that shows it; the seat carries every other.
-    services.call_media = Some(match parts.key_sessions {
-        Some(sessions) => Arc::new(super::page_media::PageMedia {
-            pages: sessions.pages_served().clone(),
-            seat: forwarded.call_media,
-        })
-            as Arc<dyn tilo_app_host::collab_app_broker::CallMediaServices>,
-        None => forwarded.call_media,
-    });
+    // A page's view's call is the browser's that shows it, a window's the seat's, and a run
+    // that shows nothing reaches none. A device that serves no pages still decides each
+    // command's reach here, with no page for any instance to reach.
+    services.call_media = Some(Arc::new(super::page_media::PageMedia {
+        pages: parts
+            .key_sessions
+            .map_or_else(crate::key_sessions::Pages::default, |sessions| {
+                sessions.pages_served().clone()
+            }),
+        seat: forwarded.call_media,
+    }));
     services.continuations = Some(forwarded.continuations);
     services.workspace_nodes = Some(forwarded.workspace_nodes);
     // The device's keyboard shortcuts, the person's account credentials and Files'

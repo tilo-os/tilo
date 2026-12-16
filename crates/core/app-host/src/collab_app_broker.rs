@@ -134,7 +134,7 @@ use tilo_invocation_journal::{InvocationJournal, InvocationKey, InvocationOwner}
 pub use action_provider::delivering::LaunchOrigin;
 pub use media::{
     AudioOutputConnection, AudioOutputFuture, AudioOutputServices, CallMediaConnection,
-    CallMediaFuture, CallMediaServices, MediaRequestContext,
+    CallMediaFuture, CallMediaServices, CallReach, MediaRequestContext,
 };
 #[cfg(test)]
 pub(crate) use published_invocation::OriginalLookup;

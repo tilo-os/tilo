@@ -44,7 +44,7 @@ mod backups;
 mod boot_unlock;
 #[cfg(test)]
 mod boot_unlock_tests;
-mod call_media;
+pub(crate) mod call_media;
 mod carry;
 #[cfg(test)]
 mod catalogue_language_tests;
@@ -135,7 +135,7 @@ mod own_device;
 mod own_records;
 pub mod package_runs;
 pub mod packages;
-mod page_media;
+pub(crate) mod page_media;
 #[cfg(test)]
 mod page_ticket_tests;
 mod paths;

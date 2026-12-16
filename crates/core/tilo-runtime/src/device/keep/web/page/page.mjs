@@ -305,6 +305,30 @@ const SHELL = 'so.tilo.shell';
  * their desktop here, their own devices carry out; the page authors none of it. */
 const OWN_RECORD_ACTIONS = new Set(['own-record.read']);
 
+/**
+ * What a page that opened no call answers `step` (`{request_id, command}`) with by itself: every
+ * step but a join, so its live peer opens only when the person joins. Null for a join.
+ */
+export function answeredInNoCall(step) {
+  if (step?.command?.command?.op === 'join') return null;
+  return {request_id: step?.request_id, answer: {refused: 'this page carries no call'}};
+}
+
+/**
+ * Quiet `call`, the browser's call (`web/voice.mjs`), if there is one: its microphone off, its
+ * camera and shared screen stopped. Each is asked on its own, so one that fails stops none of
+ * the others. Settles once each has been carried out or has failed.
+ */
+export function quietCall(call) {
+  if (!call) return Promise.resolve();
+  return Promise.all([
+    () => call.setMuted(true),
+    () => call.setVideo('camera', false),
+    () => call.setVideo('screen', false),
+  ].map(quieted => Promise.resolve().then(quieted)
+    .catch(error => console.warn('calls: the page could not quiet its call', error))));
+}
+
 /** The id of the person's own workspace, from their root key (32 bytes): the BLAKE3 of the root
  * under the workspace's domain, its first 16 bytes as a version 4 uuid. */
 export function ownWorkspace(root) {
@@ -779,6 +803,11 @@ function start() {
     return callsStarted;
   };
   const carryCall = step => {
+    const unopened = callsStarted ? null : answeredInNoCall(step);
+    if (unopened) {
+      answerCall(unopened);
+      return;
+    }
     callQueue = callQueue
       .then(() => pageCalls())
       .then(driver => {
@@ -2020,6 +2049,9 @@ function start() {
       link.close();
       link = null;
       signer = null;
+      // The session that carried the view's steps ended: until a view on the page opened again
+      // takes the call up, nothing this browser captures goes out.
+      quietCall(callPeer?.voice?.call);
       unanswered = 0;
       sent.length = 0;
       redone.length = 0;

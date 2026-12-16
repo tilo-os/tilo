@@ -1158,3 +1158,49 @@ tilo_test_env::scenario! {
         assert!(bo.app_words().is_empty(), "nobody types once she stopped");
     }
 }
+
+/// What a device says of its call (the channel, its microphone and hearing, its leave) is the
+/// board's own and never an app's word: an app is handed none of it, so an app the device lets
+/// take no part in calls learns nothing of one, not even who left.
+#[test]
+fn a_call_word_is_handed_to_no_app() {
+    let mut board = board();
+    board.hear([1; 32], &said(Payload::Arrived), 0.0);
+    board.certify([1; 32], "aa".repeat(32), "Framework");
+    let in_call = |muted: bool| Payload::Availability {
+        state: "available".into(),
+        call: Some(
+            Call {
+                call: CallPresence {
+                    channel: "c_voice".into(),
+                    name: "voice".into(),
+                    bridge: None,
+                },
+                camera: false,
+                screen: false,
+                muted,
+                deafened: muted,
+            }
+            .encode(),
+        ),
+        camera: false,
+        screen: false,
+    };
+    board.hear([1; 32], &said(in_call(false)), 1.0);
+    board.hear([1; 32], &said(in_call(true)), 2.0);
+    assert_eq!(board.calls().len(), 1, "the board hears the call");
+    assert!(board.app_words().is_empty(), "no app is handed it");
+    board.hear(
+        [1; 32],
+        &said(Payload::Availability {
+            state: "available".into(),
+            call: None,
+            camera: false,
+            screen: false,
+        }),
+        3.0,
+    );
+    board.hear([1; 32], &said(Payload::Left), 4.0);
+    assert!(board.calls().is_empty(), "the call is left");
+    assert!(board.app_words().is_empty(), "nor is its leave");
+}

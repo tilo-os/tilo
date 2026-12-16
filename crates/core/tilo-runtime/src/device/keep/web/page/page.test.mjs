@@ -4,8 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  ack2, blake3, browserNotices, describePageProblem, hello, ownShellRecord, ownWorkspace, parseExact,
-  serverNonce, signedAct, signedOwnRecord,
+  ack2, answeredInNoCall, blake3, browserNotices, describePageProblem, hello, ownShellRecord,
+  ownWorkspace, parseExact, quietCall, serverNonce, signedAct, signedOwnRecord,
 } from './page.mjs';
 
 const golden = JSON.parse(readFileSync(new URL('./handshake.json', import.meta.url), 'utf8'));
@@ -259,4 +259,32 @@ test('every page refusal and connection failure yields a specific explanation, a
     const info = describePageProblem('server_refusal', {refusal, address, link});
     assert.ok(info.heading.length > 0 && info.body.length > 0 && info.actions.length > 0, refusal);
   }
+});
+
+test('a page in no call answers every step but a join itself, so no live peer opens for it', () => {
+  for (const op of ['watch', 'status', 'set_muted', 'show', 'leave']) {
+    assert.deepEqual(
+      answeredInNoCall({request_id: 3, command: {command: {op}}}),
+      {request_id: 3, answer: {refused: 'this page carries no call'}},
+      op,
+    );
+  }
+  assert.equal(answeredInNoCall({request_id: 4, command: {command: {op: 'join', channel_id: 'standup'}}}), null);
+});
+
+test('a call the page keeps past its session is muted and shows nothing, each asked on its own', async () => {
+  const asked = [];
+  const call = {
+    setMuted: muted => { asked.push(['muted', muted]); throw new Error('no microphone'); },
+    setVideo: (source, on) => { asked.push([source, on]); return Promise.resolve(); },
+  };
+  const warned = console.warn;
+  console.warn = () => {};
+  try {
+    await quietCall(call);
+    await quietCall(null);
+  } finally {
+    console.warn = warned;
+  }
+  assert.deepEqual(asked, [['muted', true], ['camera', false], ['screen', false]]);
 });

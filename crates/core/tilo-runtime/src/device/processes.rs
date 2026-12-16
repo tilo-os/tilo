@@ -59,9 +59,10 @@ use runtime_portal::device_processes::{FromDevice, HandedFds, HandedInstance, To
 use runtime_portal::device_processes::{MediaChange, Running};
 use runtime_portal::process_link::{
     AppBuild, Descriptor, FromProcess, InstanceFds, InstanceRequest, MediaCommand, MediaView,
-    OpenRequest, Packet as _, TaskFds, TaskRequest, ToProcess,
+    OpenRequest, Packet as _, Shows, TaskFds, TaskRequest, ToProcess,
 };
 use tilo_actions::remote::launch_attestation::OpenLine;
+use tilo_app_host::collab_app_broker::CallReach;
 use tilo_lock::MutexRecover as _;
 
 use super::package_runs::{Verified, installed_apps, runs_in_process, verified_installed};
@@ -258,8 +259,10 @@ pub(crate) type Ends = tokio::sync::oneshot::Sender<Result<(), String>>;
 struct Host {
     /// The daemon's end of its socket.
     socket: Arc<Descriptor>,
-    /// The windows whose instances it runs, each with its app.
-    instances: HashMap<u64, String>,
+    /// The process this host runs in, as the daemon started it: whose line asks for its calls.
+    pid: u32,
+    /// The windows whose instances it runs, each with its app and which call it reaches.
+    instances: HashMap<u64, (String, CallReach)>,
     /// Which start of the process this is, so the end of an earlier one never retires a later one.
     generation: u64,
     /// The build of each app it runs, the one it was handed last.
@@ -349,6 +352,8 @@ pub struct Instance {
     /// devices hold: its collaboration connection is the page's line, and it runs on its
     /// process's memory alone (`InstanceRequest::carried`).
     pub carried: bool,
+    /// The instance is a page's view: its call is the browser's that shows the page.
+    pub page: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -382,6 +387,7 @@ impl Instance {
             apart: false,
             session: Some(session),
             carried: false,
+            page: false,
         }
     }
 }
@@ -1382,7 +1388,14 @@ impl Processes {
             workspace_content: sealed.workspace_content,
         };
         let sealed_us = began.elapsed().as_micros();
-        let started = self.send(&key, &request, &fds, build, instance.session)?;
+        // A window's call is this device's, a page's view's the browser's that shows the page,
+        // and a run that shows nothing reaches none.
+        let reach = match (request.shows, instance.page) {
+            (Shows::Nothing, _) => CallReach::Nothing,
+            (Shows::View, true) => CallReach::Page(request.instance),
+            (Shows::View, false) => CallReach::Window,
+        };
+        let started = self.send(&key, (&request, reach), &fds, build, instance.session)?;
         // The workspace's content is read from its store, which waits: off this call, which may
         // come on the app runtime's own thread. The instance is told it once it is read.
         #[cfg(target_os = "linux")]
@@ -1515,13 +1528,13 @@ impl Processes {
                     let mut instances: Vec<u64> = process
                         .instances
                         .iter()
-                        .filter(|(_, runs)| **runs == app)
+                        .filter(|(_, (runs, _))| *runs == app)
                         .map(|(instance, _)| *instance)
                         .collect();
                     instances.sort_unstable();
                     // They run elsewhere from now on: this process no longer counts them, and
                     // the end it says of each once its window lets go is not theirs.
-                    process.instances.retain(|_, runs| *runs != app);
+                    process.instances.retain(|_, (runs, _)| *runs != app);
                     if process.instances.is_empty() {
                         process.idle_since = Some(Instant::now());
                     }
@@ -1692,8 +1705,8 @@ impl Processes {
         }
     }
 
-    /// Send the instance to the process `key`, starting it first when none runs. Whether it started
-    /// the process.
+    /// Send the instance to the process `key`, starting it first when none runs, and note which
+    /// call it reaches. Whether it started the process.
     #[expect(
         clippy::significant_drop_tightening,
         reason = "a process is chosen, started and handed the instance in one hold, so it never ends in between"
@@ -1701,7 +1714,7 @@ impl Processes {
     fn send(
         self: &Arc<Self>,
         key: &HostKey,
-        request: &InstanceRequest,
+        (request, reach): (&InstanceRequest, CallReach),
         fds: &InstanceFds,
         build: Build,
         session: Option<u64>,
@@ -1726,9 +1739,11 @@ impl Processes {
                     if let Some(session) = session {
                         process.sessions.insert(session);
                     }
+                    // Noted in the same hold that sends it, so a call the instance asks for at once
+                    // is resolved only after this.
                     process
                         .instances
-                        .insert(request.instance, request.app.clone());
+                        .insert(request.instance, (request.app.clone(), reach));
                     // Its other windows run the build handed last; a later one reaches them all.
                     process.builds.entry(request.app.clone()).or_insert(build);
                     // No process was started for it: this one takes it, and how soon it runs is
@@ -1754,12 +1769,28 @@ impl Processes {
         send_instance(&process.socket, request, fds)?;
         process
             .instances
-            .insert(request.instance, request.app.clone());
+            .insert(request.instance, (request.app.clone(), reach));
         process.builds.insert(request.app.clone(), build);
         process.sessions.extend(session);
         processes.insert(key.clone(), process);
         self.follow_reinstalls();
         Ok(true)
+    }
+
+    /// Which call a command on the line of process `pid` reaches, by the instance it names: the
+    /// one that instance was handed with, and none for an instance this process was not handed.
+    /// A command that names no instance reaches no call: this process runs its person's windows
+    /// and pages and other callers' runs side by side, and its runtime names the instance of
+    /// every command it sends. `None` for a pid that is no process of these, which runs no
+    /// instance.
+    pub(crate) fn call_reach(&self, pid: u32, instance: Option<u64>) -> Option<CallReach> {
+        let processes = self.running();
+        let process = processes.values().find(|process| process.pid == pid)?;
+        let reach = instance
+            .and_then(|instance| process.instances.get(&instance))
+            .map_or(CallReach::Nothing, |(_, reach)| reach.clone());
+        drop(processes);
+        Some(reach)
     }
 
     /// Start a host of its own for the agent task `request`, handed `fds`: a tilolang process
@@ -2037,6 +2068,7 @@ impl Processes {
         }
         Ok(Host {
             socket,
+            pid,
             instances: HashMap::new(),
             generation,
             builds: HashMap::new(),
@@ -2215,6 +2247,7 @@ impl Processes {
         );
         Ok(Host {
             socket,
+            pid,
             instances: HashMap::new(),
             generation,
             builds: HashMap::new(),
@@ -2369,8 +2402,11 @@ impl Processes {
             else {
                 return;
             };
-            if let Some(app) = process.instances.remove(&instance)
-                && !process.instances.values().any(|running| *running == app)
+            if let Some((app, _)) = process.instances.remove(&instance)
+                && !process
+                    .instances
+                    .values()
+                    .any(|(running, _)| *running == app)
             {
                 process.builds.remove(&app);
             }
@@ -3061,6 +3097,11 @@ impl super::jobs::JobProcesses for Processes {
 mod tests {
     use super::*;
     use std::os::fd::OwnedFd;
+
+    /// An instance entry of a window of the notes app.
+    fn window() -> (String, CallReach) {
+        (NOTES.to_owned(), CallReach::Window)
+    }
 
     const NOTES: &str = "so.tilo.notes";
 
@@ -3862,6 +3903,7 @@ mod tests {
                 apart,
                 session: None,
                 carried: false,
+                page: true,
             };
             (page, vec![patch_peer, collaboration_peer, identity_peer])
         }
@@ -3944,6 +3986,78 @@ mod tests {
             }
         }
 
+        /// The pid of the process that runs `instance`.
+        fn pid_of(device: &Device, instance: u64) -> u32 {
+            device
+                .processes
+                .running()
+                .values()
+                .find(|process| process.instances.contains_key(&instance))
+                .map(|process| process.pid)
+                .expect("a process runs the instance")
+        }
+
+        /// A command on a process's line reaches the call the instance it names was handed for:
+        /// a page's view the browser that shows the page, a window this device's own call, and
+        /// an instance the process was not handed none. A line that names no instance reaches no
+        /// call, and another process's line names none of these.
+        #[test]
+        fn an_instance_reaches_the_call_it_was_handed_for() {
+            let device = Device::new();
+            let (mut window, _window) = page_of(9, "ada", false);
+            window.page = false;
+            device.processes.hand_over_now(window).unwrap();
+            let pid = pid_of(&device, 9);
+            let reach = |instance| device.processes.call_reach(pid, instance);
+            assert_eq!(
+                reach(None),
+                Some(CallReach::Nothing),
+                "a process that shows only windows reaches no call naming none"
+            );
+            let (page, _page) = page_of(7, "ada", false);
+            device.processes.hand_over_now(page).unwrap();
+            assert_eq!(pid_of(&device, 7), pid, "the page runs in the same process");
+            assert_eq!(reach(Some(7)), Some(CallReach::Page(7)));
+            assert_eq!(reach(Some(9)), Some(CallReach::Window));
+            assert_eq!(reach(Some(42)), Some(CallReach::Nothing));
+            assert_eq!(reach(None), Some(CallReach::Nothing));
+            assert_eq!(
+                device.processes.call_reach(pid.wrapping_add(1), Some(7)),
+                None,
+                "another process's line names no instance of this one"
+            );
+        }
+
+        /// A page's process that closes with its last instance frees what that instance reached
+        /// at once: a pid the system hands a later process names none of it.
+        #[test]
+        fn a_process_that_closes_on_its_own_frees_what_its_line_held() {
+            let device = Device::new();
+            let (page, _page) = page_of(3, "b0", true);
+            device.processes.hand_over_now(page).unwrap();
+            let (key, generation, pid) = device
+                .processes
+                .running()
+                .iter()
+                .find(|(key, _)| key.session.is_some())
+                .map(|(key, process)| (key.clone(), process.generation, process.pid))
+                .expect("the page runs");
+            assert_eq!(
+                device.processes.call_reach(pid, Some(3)),
+                Some(CallReach::Page(3))
+            );
+            device.processes.ended(&key, generation, 3);
+            assert!(
+                !device.processes.running().contains_key(&key),
+                "the page's process is let go with its last window"
+            );
+            assert_eq!(
+                device.processes.call_reach(pid, Some(3)),
+                None,
+                "the ended process's line reaches nothing"
+            );
+        }
+
         /// A daemon no desktop session asks starts a process the same way: a call that shows nothing
         /// runs in the process of its workspace and app.
         #[test]
@@ -3974,6 +4088,7 @@ mod tests {
                     apart: false,
                     session: None,
                     carried: false,
+                    page: false,
                 })
                 .unwrap();
             assert!(started, "the daemon starts the process itself");
@@ -4388,7 +4503,8 @@ mod tests {
         ] {
             let process = Host {
                 socket: Arc::new(socket),
-                instances: HashMap::from([(7, NOTES.to_owned()), (8, NOTES.to_owned())]),
+                pid: 0,
+                instances: HashMap::from([(7, window()), (8, window())]),
                 generation: 1,
                 builds,
                 idle_since: None,
@@ -4501,7 +4617,8 @@ mod tests {
             key(WORKSPACE, NOTES),
             Host {
                 socket: Arc::new(ours),
-                instances: HashMap::from([9, 7, 8].map(|instance| (instance, NOTES.to_owned()))),
+                pid: 0,
+                instances: HashMap::from([9, 7, 8].map(|instance| (instance, window()))),
                 generation: 1,
                 builds: HashMap::from([(NOTES.to_owned(), Build { module: 1 })]),
                 idle_since: None,
@@ -4562,7 +4679,7 @@ mod tests {
 
         // Instance 7 is handed back to this process before the end of its old run there is said.
         if let Some(process) = processes.running().get_mut(&key(WORKSPACE, NOTES)) {
-            process.instances.insert(7, NOTES.to_owned());
+            process.instances.insert(7, window());
             process.builds.insert(NOTES.to_owned(), Build { module: 2 });
         }
         processes.ended(&key(WORKSPACE, NOTES), 1, 7);
@@ -4606,7 +4723,8 @@ mod tests {
                 key(workspace, NOTES),
                 Host {
                     socket: Arc::new(socket),
-                    instances: HashMap::from([(7, NOTES.to_owned())]),
+                    pid: 0,
+                    instances: HashMap::from([(7, window())]),
                     generation: 1,
                     builds: HashMap::new(),
                     idle_since: None,
@@ -4656,7 +4774,8 @@ mod tests {
                 key(workspace, NOTES),
                 Host {
                     socket: Arc::new(socket),
-                    instances: HashMap::from([(7, NOTES.to_owned())]),
+                    pid: 0,
+                    instances: HashMap::from([(7, window())]),
                     generation: 1,
                     builds: HashMap::new(),
                     idle_since: None,

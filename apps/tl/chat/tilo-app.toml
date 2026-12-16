@@ -3,3 +3,7 @@
 # Chat names the app each step of an agent's turn acted in.
 [resources]
 kinds = ["so.tilo.device.apps"]
+
+# Its voice channels' calls, through the device's call service.
+[capabilities]
+required = ["calls"]

@@ -1324,9 +1324,10 @@ impl LineClient {
 
 /// The call an app takes part in itself ([`tilo_actions::remote::native_media`]): joining one of its
 /// workspace's calls, muting, the camera and screen it sends, the pictures its view draws, and
-/// the status it shows. The device's call service binds every command to the connection's app,
-/// its workspace and its grants; a connection that carries no call lane, or one whose app the
-/// workspace grants no call, is refused with the reason.
+/// the status it shows. The device hands the lane only to an app whose signed manifest declares
+/// `calls`, and binds every command to the connection's app, its workspace and the instance that
+/// asks; an app that declares no calls, and a connection that is no app's, carry no lane, and
+/// their requests are refused exactly as on a device that serves no calls.
 impl LineClient {
     /// One command of the app's own call, waited for as long as the device may hold it.
     ///
@@ -1353,16 +1354,18 @@ impl LineClient {
         }
     }
 
-    /// Send one command of the app's own call without waiting for its answer: the correlation
-    /// this answers is what [`Self::call_media_answers`] hands its answer back by.
+    /// Send one command of the call of `instance`, an instance the device handed this process,
+    /// without waiting for its answer: the correlation this answers is what
+    /// [`Self::call_media_answers`] hands its answer back by.
     ///
     /// # Errors
     /// The connection ended.
-    pub fn call_media_ask(&self, request: CallMediaRequest) -> Answered<u64> {
+    pub fn call_media_ask(&self, instance: u64, request: CallMediaRequest) -> Answered<u64> {
         let correlation = self.correlation();
         let line = frame_line_in(
-            RemoteActionMessage::CallMediaRequest {
+            RemoteActionMessage::InstanceCallMediaRequest {
                 correlation,
+                instance,
                 request,
             },
             None,

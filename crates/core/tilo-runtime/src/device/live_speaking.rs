@@ -230,6 +230,34 @@ impl Speaking {
             .collect()
     }
 
+    /// Who is in each of `workspace`'s calls now, as its speaker's board heard them and this
+    /// device said of itself, held to what `gate` says the calls allow: what a page's call view
+    /// shows before its browser carries a call.
+    pub(crate) fn calls(
+        &self,
+        workspace: &str,
+        (rules, persons): &super::live_call::CallGate,
+    ) -> Vec<tilo_actions::remote::native_media::Roster> {
+        let speaker = self
+            .speakers
+            .lock_recover()
+            .get(workspace)
+            .and_then(Weak::upgrade);
+        let Some(speaker) = speaker else {
+            return Vec::new();
+        };
+        let (call, person) = (speaker.call(), speaker.word().and_then(|own| own.user));
+        let own = call.as_ref().map(|call| tilo_live::calls::Own {
+            device: speaker.session().device(),
+            person: person.as_deref(),
+            call,
+        });
+        tilo_live::calls::channels(&speaker.calls(), own, persons, rules)
+            .iter()
+            .map(tilo_live::calls::Channel::roster)
+            .collect()
+    }
+
     /// Watch `workspace`: `sink` hears every word another member says there until the watch is
     /// dropped. `id` names the connection, so a word it says itself is not handed back.
     pub(crate) fn watch_app(
@@ -750,6 +778,12 @@ impl crate::key_sessions::PagePresence for LivePresence {
         self.0
             .upgrade()
             .map_or_else(Arc::default, |live| live.speaking.moved())
+    }
+    fn calls(&self, workspace: &str) -> Vec<tilo_actions::remote::native_media::Roster> {
+        let Some((live, id)) = self.0.upgrade().zip(WorkspaceId::parse(workspace)) else {
+            return Vec::new();
+        };
+        live.speaking.calls(workspace, &live.call_gate(id))
     }
 }
 

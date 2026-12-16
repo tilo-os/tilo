@@ -509,3 +509,24 @@ tilo_test_env::scenario! {
         assert!(!roster.valid(), "a bridged person is shown by a name");
     }
 }
+
+/// A call row goes to an app as an app built for runtime interface 72 reads it: who has their
+/// microphone off and who hears nothing are in the row itself, written and read in the one form
+/// that interface has, and a row such an app was sent reads back the same.
+#[test]
+fn a_call_row_carries_mute_and_deafen_as_runtime_72_reads_them() {
+    let row = format!(
+        r#"{{"channel_id":"voice","people":["{one}","{two}"],"muted":["{one}","{two}"],"deafened":["{two}"]}}"#,
+        one = person(1),
+        two = person(2),
+    );
+    let read: Roster = serde_json::from_str(&row).expect("the row reads");
+    assert_eq!(read.muted, [person(1), person(2)]);
+    assert_eq!(read.deafened, [person(2)]);
+    assert!(read.valid());
+    assert_eq!(
+        serde_json::to_string(&read).expect("the row writes"),
+        row,
+        "written as it was read"
+    );
+}
