@@ -3000,4 +3000,64 @@ mod one_account {
             "nothing an unnamed process asked for is in the person's folder"
         );
     }
+
+    /// A process of the person whose process table is slow to read (git's index-pack writing a
+    /// pack while another of its threads faults in a page it maps from this folder) writes as
+    /// the person once it is read, however long that takes; and another process's write is not
+    /// held up behind it meanwhile.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_process_slow_to_read_still_writes_as_the_person() {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        use tilo_test_env::SpawnUnderEnvLock as _;
+        let procs = processes(&[(4710, PERSON_ACCOUNT), (4713, PERSON_ACCOUNT)]);
+        let cgroup = procs.path().join("4713").join("cgroup");
+        std::fs::remove_file(&cgroup).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&cgroup)
+            .status_locked()
+            .unwrap();
+        assert!(made.success());
+        let (namespace, fs) = folder(&procs);
+        let runtime = tokio::runtime::Handle::current();
+
+        std::thread::scope(|scope| {
+            let slow = scope.spawn(|| {
+                let _runtime = runtime.enter();
+                create(&fs, 4713, b"pack.tmp")
+            });
+            // The slow process is being read: its cgroup has a reader waiting for its text.
+            let mut answer = None;
+            tilo_test_env::wait_until("the slow process to be read", || {
+                answer = std::fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&cgroup)
+                    .ok();
+                answer.is_some()
+            });
+            assert!(
+                create(&fs, 4710, b"other.txt").is_ok(),
+                "another process's write waits for nobody else's process table"
+            );
+            let mut answer = answer.unwrap();
+            std::io::Write::write_all(
+                &mut answer,
+                format!("0::/user.slice/user-{PERSON_ACCOUNT}.slice/session-3.scope\n").as_bytes(),
+            )
+            .unwrap();
+            drop(answer);
+            let written = slow.join().unwrap();
+            assert!(
+                written.is_ok(),
+                "the person's write was refused because their process was slow to read: \
+                 {written:?}"
+            );
+        });
+        assert!(
+            namespace
+                .lock_recover()
+                .lookup(ROOT_INO, b"pack.tmp")
+                .is_some()
+        );
+    }
 }
