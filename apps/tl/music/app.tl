@@ -311,7 +311,8 @@ fn place_title(place: Text) -> Text {
 }
 
 view library(lib: Library) {
-    let roomy = space.height >= 44.0
+    // Reserve space for the song, actions and transport as the cover grows.
+    let cover_side = ((space.height - 44.0) * 12.0 + 208.0).min(space.width * 11.0).min(304.0)
     state place: Text = "home"
     let downloads = lib.tracks.filter(t -> t.offline != "")
     let liked = lib.tracks.filter(.liked)
@@ -424,7 +425,7 @@ view library(lib: Library) {
                     } else if place == "taste" {
                         taste_page(lib)
                     } else {
-                        home_page(lib, place, roomy)
+                        home_page(lib, place, cover_side)
                     }
                 }
             }
@@ -803,7 +804,7 @@ view record_cover(cover: Text, title: Text, playing: Bool, side: Float) {
 }
 
 /// Home keeps playback and the person's library available without a catalogue.
-view home_page(lib: Library, place: State<Text>, roomy: Bool) {
+view home_page(lib: Library, place: State<Text>, cover_side: Float) {
     let current = if let p = lib.playing { p.track } else { "" }
     let saved = lib.tracks.filter(t -> t.found_for == "" and t.id != current).take(6)
     let recs = recommendations(lib)
@@ -813,11 +814,11 @@ view home_page(lib: Library, place: State<Text>, roomy: Bool) {
                 // A first song can be the whole library. Give it the stage
                 // until there are shelves to browse under it.
                 let alone = saved.is_empty() and recs.is_empty() and lib.suggestions.is_empty()
-                let tall = alone and space.compact and roomy
+                let tall = alone and space.compact and cover_side >= 208.0
                 let side = if tall {
-                    208.0
+                    cover_side
                 } else if alone and space.width > 34.0 {
-                    240.0
+                    cover_side.clamp(208.0, 304.0)
                 } else if space.compact { 80.0 } else { 112.0 }
                 row(
                     gap: if space.compact and not tall { .sibling } else { .group },
@@ -841,7 +842,7 @@ view home_page(lib: Library, place: State<Text>, roomy: Bool) {
                             }
                         }
                         row(gap: .tight, wrap: true, align: .center) {
-                            ui.Button(place_title("now_playing"), icon: .disc_3, role: .primary) {
+                            ui.Button(place_title("now_playing"), icon: .disc_3, role: .plain) {
                                 on press: set(place, "now_playing")
                             }
                             ui.Button(
@@ -1127,28 +1128,29 @@ view now_playing_page(lib: Library) {
                 )
             } else {
                 let song = lib.tracks.find(t -> t.id == p.track)
-                row(gap: .group, align: .start, wrap: true) {
-                    record_cover(p.cover, p.title, p.state == .playing, side: 112.0)
-                    stack(gap: .related, fill) {
-                        text(p.title, role: .title)
-                        text(p.artist, role: .subheading, secondary: true)
+                let paired = space.width >= 50.0
+                row(gap: .section, align: .start) {
+                    stack(fill, gap: if space.compact { .related } else { .group }) {
+                        row(gap: .sibling, align: .center) {
+                            let side = if space.compact { 64.0 } else { 160.0 }
+                            record_cover(p.cover, p.title, p.state == .playing, side: side)
+                            stack(gap: .tight, fill) {
+                                text(p.title, role: .title)
+                                if p.artist != "" {
+                                    text(p.artist, role: .body, secondary: true)
+                                }
+                            }
+                        }
                         ui.Facts {
                             if let s = song {
                                 if s.album != "" {
                                     ui.Fact(s.album, icon: .disc_3)
-                                }
-                                if s.seconds > 0 {
-                                    ui.Fact(clock(s.seconds), icon: .clock)
                                 }
                                 if s.offline != "" {
                                     ui.Fact("Kept offline", icon: .download)
                                 }
                             }
                             ui.Fact(catalogue_label(lib.catalogue), icon: .radio)
-                            ui.Fact(
-                                "{lib.playback_rate}× · {eq_label(lib.eq_preset)}",
-                                icon: .sliders_horizontal,
-                            )
                         }
                         if let s = song {
                             row(gap: .related, align: .center, wrap: true) {
@@ -1159,25 +1161,38 @@ view now_playing_page(lib: Library) {
                                 ) {
                                     on press: like(s)
                                 }
-                                ui.Button("Keep offline", icon: .download) {
-                                    on press: keep_offline(s)
+                                if s.offline == "" {
+                                    ui.Button("Keep offline", icon: .download) {
+                                        on press: keep_offline(s)
+                                    }
                                 }
-                                ui.MenuButton("Add to mixtape", icon: .list_music) {
-                                    for m in lib.mixtapes {
-                                        ui.MenuItem(m.name) {
-                                            on choose: mixtape_add(m, s)
+                                if not lib.mixtapes.is_empty() {
+                                    ui.MenuButton("Add to mixtape", icon: .list_music) {
+                                        for m in lib.mixtapes {
+                                            ui.MenuItem(m.name) {
+                                                on choose: mixtape_add(m, s)
+                                            }
                                         }
                                     }
                                 }
-                                ui.Button("Refresh lyrics", icon: .quote) {
-                                    on press: lyrics_of(lib, p)
+                                if s.lyrics != "" {
+                                    ui.Button("Refresh lyrics", icon: .quote, role: .plain) {
+                                        on press: lyrics_of(lib, p)
+                                    }
                                 }
                             }
                         }
+                        audio_controls_section(lib)
+                    }
+                    if paired {
+                        stack(fill) {
+                            lyrics_panel(lib, p)
+                        }
                     }
                 }
-                audio_controls_section(lib)
-                lyrics_panel(lib, p)
+                if not paired {
+                    lyrics_panel(lib, p)
+                }
             }
         } else {
             ui.EmptyState(
@@ -1192,44 +1207,48 @@ view now_playing_page(lib: Library) {
 /// Audio playback speed and equalizer preset controls.
 view audio_controls_section(lib: Library) {
     ui.Section("Audio controls") {
-        stack(gap: .related) {
-            row(gap: .tight, align: .center, wrap: true) {
+        row(gap: .group, align: .start, wrap: true) {
+            stack(gap: .tight, align: .start) {
                 text("Speed", role: .caption, secondary: true)
-                ui.Button("0.75×", size: .small, toggled: lib.playback_rate == 0.75) {
-                    on press: set_playback_rate(lib, 0.75)
-                }
-                ui.Button("1×", size: .small, toggled: lib.playback_rate == 1.0) {
-                    on press: set_playback_rate(lib, 1.0)
-                }
-                ui.Button("1.25×", size: .small, toggled: lib.playback_rate == 1.25) {
-                    on press: set_playback_rate(lib, 1.25)
-                }
-                ui.Button("1.5×", size: .small, toggled: lib.playback_rate == 1.5) {
-                    on press: set_playback_rate(lib, 1.5)
-                }
-                ui.Button("2×", size: .small, toggled: lib.playback_rate == 2.0) {
-                    on press: set_playback_rate(lib, 2.0)
+                ui.MenuButton("{lib.playback_rate}×", icon: .gauge) {
+                    ui.MenuItem("0.75×", checked: lib.playback_rate == 0.75) {
+                        on choose: set_playback_rate(lib, 0.75)
+                    }
+                    ui.MenuItem("1×", checked: lib.playback_rate == 1.0) {
+                        on choose: set_playback_rate(lib, 1.0)
+                    }
+                    ui.MenuItem("1.25×", checked: lib.playback_rate == 1.25) {
+                        on choose: set_playback_rate(lib, 1.25)
+                    }
+                    ui.MenuItem("1.5×", checked: lib.playback_rate == 1.5) {
+                        on choose: set_playback_rate(lib, 1.5)
+                    }
+                    ui.MenuItem("2×", checked: lib.playback_rate == 2.0) {
+                        on choose: set_playback_rate(lib, 2.0)
+                    }
                 }
             }
-            row(gap: .tight, align: .center, wrap: true) {
+            stack(gap: .tight, align: .start) {
                 text("Equalizer", role: .caption, secondary: true)
-                ui.Button("Flat", size: .small, toggled: lib.eq_preset == "flat") {
-                    on press: set_eq_preset(lib, "flat")
-                }
-                ui.Button("Bass boost", size: .small, toggled: lib.eq_preset == "bass_boost") {
-                    on press: set_eq_preset(lib, "bass_boost")
-                }
-                ui.Button("Vocal", size: .small, toggled: lib.eq_preset == "vocal") {
-                    on press: set_eq_preset(lib, "vocal")
-                }
-                ui.Button("Acoustic", size: .small, toggled: lib.eq_preset == "acoustic") {
-                    on press: set_eq_preset(lib, "acoustic")
-                }
-                ui.Button("Electronic", size: .small, toggled: lib.eq_preset == "electronic") {
-                    on press: set_eq_preset(lib, "electronic")
-                }
-                ui.Button("Late night", size: .small, toggled: lib.eq_preset == "late_night") {
-                    on press: set_eq_preset(lib, "late_night")
+                ui.MenuButton(eq_label(lib.eq_preset), icon: .sliders_horizontal) {
+                    ui.MenuItem("Flat", checked: lib.eq_preset == "flat") {
+                        on choose: set_eq_preset(lib, "flat")
+                    }
+                    ui.MenuItem("Bass boost", checked: lib.eq_preset == "bass_boost") {
+                        on choose: set_eq_preset(lib, "bass_boost")
+                    }
+                    ui.MenuItem("Vocal", checked: lib.eq_preset == "vocal") {
+                        on choose: set_eq_preset(lib, "vocal")
+                    }
+                    ui.MenuItem("Acoustic", checked: lib.eq_preset == "acoustic") {
+                        on choose: set_eq_preset(lib, "acoustic")
+                    }
+                    ui.MenuItem("Electronic", checked: lib.eq_preset == "electronic") {
+                        on choose: set_eq_preset(lib, "electronic")
+                    }
+                    ui.MenuItem("Late night", checked: lib.eq_preset == "late_night") {
+                        on choose: set_eq_preset(lib, "late_night")
+                    }
                 }
             }
         }
