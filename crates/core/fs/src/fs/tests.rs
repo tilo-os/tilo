@@ -3216,4 +3216,87 @@ mod one_account {
             "an app the workspace refuses nothing writes as its person does"
         );
     }
+
+    /// The account the device's app host runs apps as.
+    const APPS_ACCOUNT: u32 = 990;
+
+    /// Name the process `pid` of `procs` as a launch of the Tilo app `app` the device's app host
+    /// started, in the cgroup its launcher made for it under the host's own.
+    fn hosted_as(procs: &tempfile::TempDir, pid: u32, app: &str) {
+        std::fs::write(
+            procs.path().join(pid.to_string()).join("cgroup"),
+            format!(
+                "0::/system.slice/system-tilo\\x2dapp\\x2dhost.slice/tilo-app-host@3.service/\
+                 app-tilo-{app}-{pid}.scope\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    /// An app the device hosts, with no person's session, reads and writes the person's files as
+    /// its grant lets it, as an app the person launches does; one the workspace refuses finds
+    /// nothing, and a process of the apps' account no launch names (the host itself) reaches
+    /// nothing. The kernel lets the apps' account in by the folder's group.
+    #[tokio::test]
+    async fn an_app_the_device_hosts_reads_and_writes_as_its_grant_lets_it() {
+        const REFUSED: &str = "so.example.reader";
+        let procs = processes(&[
+            (4710, PERSON_ACCOUNT),
+            (4720, APPS_ACCOUNT),
+            (4721, APPS_ACCOUNT),
+            (4722, APPS_ACCOUNT),
+        ]);
+        hosted_as(&procs, 4720, "so.example.writer");
+        hosted_as(&procs, 4721, REFUSED);
+        let (_, fs) = folder_granting(&procs, vec![refusing(REFUSED)]);
+        let fs = fs.with_apps_account(Some((APPS_ACCOUNT, APPS_ACCOUNT)));
+        let (written, handle) = create(&fs, 4710, b"diary.txt").unwrap();
+        fs.release_request(written.ino.0, handle).unwrap();
+        let hosted = |pid| Asker::new(pid, APPS_ACCOUNT, APPS_ACCOUNT);
+
+        let (found, _) = fs
+            .lookup_request(hosted(4720), ROOT_INO, b"diary.txt")
+            .expect("the hosted app finds the person's file");
+        assert_eq!(
+            (found.gid, found.perm & 0o070),
+            (APPS_ACCOUNT, (found.perm & 0o700) >> 3),
+            "the kernel lets the apps' account in as the person's own"
+        );
+        assert_eq!(fs.opendir_request(hosted(4720), ROOT_INO), Ok(()));
+        assert!(
+            fs.open_request(hosted(4720), written.ino.0, libc::O_RDWR)
+                .is_ok(),
+            "the hosted app opens the person's file to write"
+        );
+        assert!(
+            create(&fs, 4720, b"made.txt").is_ok(),
+            "the hosted app writes as its person does"
+        );
+
+        assert_eq!(
+            fs.lookup_request(hosted(4721), ROOT_INO, b"diary.txt")
+                .map(|_| ()),
+            Err(ENOENT),
+            "the hosted app the workspace refuses found the person's file"
+        );
+        assert!(create(&fs, 4721, b"planted.txt").is_err());
+
+        assert_eq!(
+            fs.lookup_request(hosted(4722), ROOT_INO, b"diary.txt")
+                .map(|_| ()),
+            Err(libc::EACCES),
+            "a process of the apps' account no launch names found the person's file"
+        );
+        assert!(create(&fs, 4722, b"planted.txt").is_err());
+        assert_eq!(
+            fs.lookup_request(
+                Asker::new(4710, OTHER_ACCOUNT, OTHER_ACCOUNT),
+                ROOT_INO,
+                b"diary.txt"
+            )
+            .map(|_| ()),
+            Err(libc::EACCES),
+            "another account is still refused"
+        );
+    }
 }

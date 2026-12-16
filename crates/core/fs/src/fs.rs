@@ -692,6 +692,9 @@ pub struct QuickFS {
     passthrough: Option<Passthrough>,
     /// Who the files on the mount are presented as owned by (`None`: each caller).
     owner: Option<(u32, u32)>,
+    /// The account the device's app host runs apps as, and its group: the apps it hosts reach
+    /// the person's files through the mount by it ([`Self::with_apps_account`]).
+    apps: Option<(u32, u32)>,
     open_file_handles: Mutex<HashMap<u64, OpenFileHandleState>>,
     next_file_handle: AtomicU64,
     document_index_cursors: Mutex<HashMap<String, DocumentIndexCursor>>,
@@ -792,6 +795,7 @@ impl QuickFS {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             passthrough: None,
             owner: None,
+            apps: None,
             open_file_handles: Mutex::new(HashMap::new()),
             next_file_handle: AtomicU64::new(1),
             document_index_cursors: Mutex::new(HashMap::new()),
@@ -1772,6 +1776,15 @@ impl QuickFS {
     #[must_use]
     pub fn with_owner(mut self, owner: Option<(u32, u32)>) -> Self {
         self.owner = owner;
+        self
+    }
+
+    /// Answer the apps the device's app host runs as `apps` (its account and group) too: each
+    /// request of that account is named for the app its launch is, and decided by that app's
+    /// grant; a process of it no launch names reaches nothing.
+    #[must_use]
+    pub fn with_apps_account(mut self, apps: Option<(u32, u32)>) -> Self {
+        self.apps = apps;
         self
     }
 
