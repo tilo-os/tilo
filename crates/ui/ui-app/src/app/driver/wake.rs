@@ -37,8 +37,7 @@ impl Driver {
 
     /// What an action leaves for the frame after it, taken up as the live window's idle pass takes
     /// it up, without a frame of everything the view shows: the invocations it submitted are
-    /// dispatched, the jobs running are polled, the record's writes are offered its writer and the
-    /// owner models a worker woke are served. Frames run ([`Self::settle_owed`]) only while the
+    /// dispatched and the jobs running are polled. Frames run ([`Self::settle_owed`]) only while the
     /// app is owed a reply or one landed and woke it. An action that only changed the document
     /// costs that change: whoever reads the view next lays it out.
     pub fn settle_if_owed(&mut self) -> OwedSettle {
@@ -53,16 +52,12 @@ impl Driver {
         OwedSettle::Framed
     }
 
-    /// Take up what an action left for the frame after it, laying nothing out: the invocations it
-    /// submitted are dispatched to the document, the jobs running are polled, the record's writes
-    /// are offered its writer and the owner models a worker woke are served. A wake that came
-    /// meanwhile is taken by the frame's pump: whoever next lays the view out takes up what it
-    /// brought.
-    pub fn take_up_acted(&mut self) {
+    /// Dispatch queued invocations and poll running jobs. The enclosing idle or settle
+    /// pass decides when to draw the result.
+    pub(super) fn take_up_acted(&mut self) {
         #[cfg(feature = "model")]
         let _ = self.app.dispatch_control_invocations();
         let _ = self.app.poll_model_invocations();
-        self.tick_writes();
     }
 
     fn frame_schedule_demands_frame(&self) -> bool {

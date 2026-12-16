@@ -781,7 +781,7 @@ impl Driver {
     }
 
     /// Whether a frame is owed: the app asked for one, its background work woke it, a deadline it
-    /// set is due, or a worker woke one of its components' owner models for an idle pass to serve.
+    /// set is due.
     #[must_use]
     pub fn frame_owed(&self) -> bool {
         let now = tilo_process_services::time::now();
@@ -831,9 +831,8 @@ impl Driver {
         }
     }
 
-    /// Run a frame only when one is owed ([`Self::frame_owed`]), as a display's frame clock does,
-    /// then serve the owner models a worker woke for this tree's components: an idle pass, as a
-    /// live window's is. Whether a frame ran.
+    /// Run a frame only when one is owed ([`Self::frame_owed`]), as a display's frame clock does.
+    /// Returns whether a frame ran.
     ///
     /// # Errors
     /// As [`Self::relayout_at`].
@@ -850,13 +849,8 @@ impl Driver {
             return Ok(false);
         }
         self.run_frame();
-        self.service_idle_owner_models();
         Ok(true)
     }
-
-    /// Serve one batch of the owner models a worker woke, as a live host's idle pass does: a
-    /// refusal keeps the rest queued and the next pass retries.
-    fn service_idle_owner_models(&self) {}
 
     /// A wake reached the host: run the frame that takes up what landed. The wake is the app's own,
     /// as a window's host turns the event a wake sends it into the app's pending sync.
@@ -891,17 +885,9 @@ impl Driver {
         }
     }
 
-    /// Offer the hosted component's store what the app changed and run the frame that shows it.
-    /// Whether anything was written: false when no component is hosted.
+    /// Run a frame. The driver no longer hosts a store, so it reports no writes.
     pub fn persist_tick(&mut self) -> bool {
-        let hosted = self.tick_writes();
         self.run_frame();
-        hosted
-    }
-
-    /// Offer the hosted component's store what the app changed, laying nothing out: the write the
-    /// next frame shows. Whether a component is hosted.
-    fn tick_writes(&self) -> bool {
         false
     }
 
@@ -971,7 +957,7 @@ impl Driver {
 
     /// What an idle window does between frames: the frame the last input asked for is run, with
     /// the model refreshed whole ([`Self::relayout`]); what the widgets queued and the jobs in
-    /// flight are taken up and the record's writes offered to its writer
+    /// flight are taken up
     /// ([`Self::take_up_acted`]); and the frame after shows all of it. With `rebuild`, that frame
     /// builds the views again around the model the first one took up: a caller writes what an
     /// app's views are built from (a document behind the tree), and only a composition built after
@@ -1029,12 +1015,11 @@ impl Driver {
     pub fn settle_for_capture(&mut self, bound: tilo_process_services::time::Duration) -> bool {
         let mut frames = crate::headless::capture_frames(bound);
         loop {
-            if self.frame_owed() {
-                self.run_frame();
-            }
-            self.service_idle_owner_models();
-            self.tick_writes();
-            if self.frame_owed() {
+            // Allow one follow-up frame if the first scheduled more work.
+            for _ in 0..2 {
+                if !self.frame_owed() {
+                    break;
+                }
                 self.run_frame();
             }
             if self.capture_is_ready() {

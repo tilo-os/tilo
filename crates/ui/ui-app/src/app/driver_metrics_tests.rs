@@ -484,11 +484,6 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
         why: "hands the app out; the caller runs the frame that shows what it changed.",
     },
     QuietEntry {
-        file: "app/driver/session.rs",
-        entry: "attach_owner_wake_queue",
-        why: "attaches the queue a later service reads; nothing a frame reads changes.",
-    },
-    QuietEntry {
         file: "app/driver/metrics.rs",
         entry: "begin_profiling",
         why: "starts timing later frames; nothing a frame reads changes.",
@@ -564,11 +559,6 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
         why: "paints the composition's pictures into the page's records; nothing a frame reads.",
     },
     QuietEntry {
-        file: "app/driver/uicore.rs",
-        entry: "pending_history_control_token",
-        why: "reads a History token; changes nothing a frame reads.",
-    },
-    QuietEntry {
         file: "app/driver/jobs.rs",
         entry: "retain_invocation_results",
         why: "starts keeping later outcomes; nothing a frame reads changes.",
@@ -609,11 +599,6 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
         why: "hands a call to the window's broker, which the app runs in the frames the caller asks for.",
     },
     QuietEntry {
-        file: "app/driver/capture.rs",
-        entry: "start_bound_job_within",
-        why: "as start_bound_job_for: the call it delivers runs in the frames the caller asks for.",
-    },
-    QuietEntry {
         file: "app/driver/workspace_side.rs",
         entry: "stop_serving_provider",
         why: "unregisters a provider answer; nothing a frame reads.",
@@ -632,11 +617,6 @@ const QUIET_ENTRY_POINTS: &[QuietEntry] = &[
         file: "app/driver.rs",
         entry: "take_component_close_reports",
         why: "drains the close reports; nothing a frame reads.",
-    },
-    QuietEntry {
-        file: "app/driver.rs",
-        entry: "take_process_intent",
-        why: "takes the app's one process intent; nothing a frame reads.",
     },
     QuietEntry {
         file: "app/driver/metrics.rs",
@@ -905,10 +885,10 @@ fn methods(lines: &[&str], file: &str, impls: &mut usize) -> Vec<Method> {
                 end += 1;
             }
             let signature = lines[index..=end].join(" ");
-            if lines[end].trim_end().ends_with('{') {
+            if !lines[end].trim_end().ends_with(';') {
                 let mut body = String::new();
                 let mut at = end + 1;
-                let mut inner = brace_depth(lines[end]).max(1);
+                let mut inner = brace_depth(lines[end]);
                 while at < lines.len() && inner > 0 {
                     inner += brace_depth(lines[at]);
                     if inner > 0 {
@@ -933,6 +913,7 @@ fn methods(lines: &[&str], file: &str, impls: &mut usize) -> Vec<Method> {
         index += 1;
         assert!(depth >= 0, "the scan lost the brace depth in {file}");
     }
+    assert_eq!(depth, 0, "the scan lost the end of an impl in {file}");
     methods
 }
 
@@ -985,10 +966,10 @@ fn driver_sources() -> Vec<(String, String)> {
 }
 
 /// Whether `line` closes what stands open in a method's signature: the body's opening brace, or
-/// the `;` of a bodyless item.
+/// an empty body or the `;` of a bodyless item.
 fn code_ends(line: &str) -> bool {
     let code = line.trim_end();
-    code.ends_with('{') || code.ends_with(';')
+    code.ends_with('{') || code.ends_with(';') || code.ends_with("{}")
 }
 
 fn brace_depth(line: &str) -> i64 {
