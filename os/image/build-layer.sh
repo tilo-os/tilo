@@ -428,6 +428,12 @@ cmd_image() {
     printf '{"secret_key_hex":"%s"}\n' "$dev_owner_secret" > "$scratch/publisher.json"
     layer_args+=(--secret "id=publisher_identity,src=$scratch/publisher.json")
   elif [[ $name == payload ]]; then
+    # Both release payloads consume the same Cosign-verified index. Podman
+    # selects its native child by platform when it pulls the pinned digest.
+    ENV_RUNTIME_REF=$(cat "${TILO_OS_ROOT:-/target/os}/release-runtime/runtime-ref")
+    [[ $ENV_RUNTIME_REF =~ ^registry\.tilo\.so/tilo/env-runtime@sha256:[0-9a-f]{64}$ ]] \
+      || die "os-release-runtime returned an invalid digest pin"
+    export ENV_RUNTIME_REF
     layer_args+=(--build-arg TILO_REQUIRE_ENV_RUNTIME=1)
   fi
   for target in $(layer_field "$name" targets); do

@@ -5400,7 +5400,7 @@ run = "bash tools/ci/publish/env-runtime.sh seal /target/publish/env-runtime/tre
 needs = ["rpm-snapshot-x86_64", "rpm-snapshot-aarch64", "image-env-runtime-tree-x86_64", "image-env-runtime-tree-aarch64", "env-runtime-packer"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/env-runtime/sealed/**"]
-on = ["dispatch"]
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 secrets = ["TAPP_PUBLISHER_IDENTITY"]
 
 [[check]]
@@ -5424,7 +5424,7 @@ needs = ["image-env-runtime", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 env = { COSIGN_KEY_REF = "awskms:///arn:aws:kms:us-east-1:125650147312:alias/tilo-release-signing", AWS_SIGNING_ROLE_ARN = "arn:aws:iam::125650147312:role/TiloTReleaseSigner", TILO_SIGNING_AUDIENCE = "sts.amazonaws.com", TILO_SIGN_TLOG = "1" }
 outputs = ["/target/publish/env-runtime/image/payload.json", "/target/publish/env-runtime/image/signature", "/target/publish/env-runtime/image/bundle.json"]
-on = ["dispatch"]
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 id_token = ["sts.amazonaws.com"]
 
 [[check]]
@@ -5435,7 +5435,10 @@ run = "bash tools/ci/publish/env-runtime.sh release /target/publish/env-runtime/
 needs = ["image-env-runtime", "sign-env-runtime", "signing-tools"]
 image = "registry.tilo.so/tilo/skopeo@sha256:7e735527d9d64c7456fc82d7f954c380b4a5dd1a8173115ce2ed7b3442ef36e0"
 outputs = ["/target/publish/env-runtime/image/receipt.json"]
-on = ["schedule:41 */4 * * *", "dispatch"]
+# The release signer and publisher accept release tags only. A schedule
+# would always run on main. Retry on the tag via os-release-runtime, whose
+# optional need applies on that tag even when the run is a dispatch.
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 id_token = ["registry.tilo.so"]
 
 # ---- The frozen RPM package set
@@ -8377,11 +8380,26 @@ timeout_secs = 7200
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# Resolve once for both native payloads. A missing runtime may be published
+# between runs, so always query the registry. The output is a digest pin.
+[[check]]
+name = "os-release-runtime"
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443", "tuf-repo-cdn.sigstore.dev:443", "rekor.sigstore.dev:443"] }
+run = "bash tools/ci/publish/env-runtime.sh resolve /target/os/release-runtime"
+needs = ["signing-tools"]
+optional_needs = ["release-env-runtime"]
+on = ["tag:v[0-9]*.[0-9]*.[0-9]*", "dispatch"]
+image = "registry.tilo.so/tilo/ci-fast@sha256:c7be92bd00fa759dc586916e7bccbb93179fe7b358c6a05a12bc31d8ea48ab6f"
+requires = ["arch=x86_64"]
+outputs = ["/target/os/release-runtime/runtime-ref"]
+cache = false
+default = false
+
 [[check]]
 name = "os-payload-release-{arch}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/release-payload"
-needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
+needs = ["os-release-runtime", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch={arch}", "disk-100g"]

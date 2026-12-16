@@ -80,13 +80,24 @@ installation checks below for encryption, restart and partition preservation.
 
 ## Check the offline runtime before a release build
 
-Run `os/dev/resolve-env-runtime.sh --exists` from the repository root before
-starting the release image jobs. This checks the registry once for both
-architectures. The tag depends on the runtime definition and the app package
-format. Exit 1 means the requested tag is missing or invalid. Check the
-`release-env-runtime` run and its signing jobs. Exit 3 means the registry
-lookup failed, so retry when it is reachable. A successful lookup only
-confirms availability. The image build still verifies the signature.
+Run `t test os-release-runtime` before requesting the full image builds.
+It resolves the runtime for this checkout, verifies the Cosign signature on
+the index and checks for both Linux architectures. Both release payloads
+consume the resulting digest. A working tree can check a published runtime
+without signing or publishing anything.
+
+If the tag is missing, check `release-env-runtime` on the release tag that
+carries this runtime definition and package format. Check the two RPM
+snapshots, then `seal-env-runtime` and `sign-env-runtime`. The release signer
+requires a release tag. After correcting a transient failure, a publisher
+can retry the component on that same tag with
+`t dispatch os-release-runtime --repo tilo --ref tag:vX.Y.Z --publish`,
+substituting the actual release version. A tag runs the workflow from its
+own commit, so it must already contain this check.
+
+For a local availability check, `os/dev/resolve-env-runtime.sh --exists`
+returns 1 for a missing tag and 3 for a registry lookup failure. It skips
+signature and platform checks.
 
 For each of `aarch64` and `x86_64`, t compiles the OS programs and packages
 the apps. The release payload includes the signed runtime so a shell can

@@ -26,6 +26,7 @@
 #                                           (os-dev-image-ARCH); nothing publishes it (builder)
 #   env-runtime.sh image SEALED OUT         the published image of both tapps, one per platform,
 #                                           joined into one index (buildah image)
+#   env-runtime.sh resolve OUT             verify the release index for both OS payloads (ci-fast)
 #   env-runtime.sh release OUT              publish OUT signed as set-<fingerprint>, unless that
 #                                           tag already exists (skopeo image)
 set -euo pipefail
@@ -186,6 +187,15 @@ case ${1:-} in
     python3 tools/ci/publish/oci-index.py "$out" "$out/amd64/image.oci.tar" "$out/arm64/image.oci.tar"
     rm -rf "$out/amd64" "$out/arm64"
     ;;
+  resolve)
+    out=${2:?usage: env-runtime.sh resolve OUT}
+    use_cosign
+    mkdir -p "$out"
+    rm -f "$out/runtime-ref"
+    ref=$(bash os/dev/resolve-env-runtime.sh --release)
+    printf '%s\n' "$ref" > "$out/runtime-ref"
+    printf 'offline runtime %s\n' "$ref"
+    ;;
   release)
     out=${2:?usage: env-runtime.sh release OUT}
     tag=$(bash os/dev/resolve-env-runtime.sh --tag)
@@ -198,5 +208,5 @@ case ${1:-} in
     esac
     bash tools/ci/publish/oci-publish.sh release "$repository" "$out" "$tag" 'sha-{commit}'
     ;;
-  *) die 'usage: env-runtime.sh tree|packer|preview|seal|image|release ...' ;;
+  *) die 'usage: env-runtime.sh tree|packer|preview|seal|image|resolve|release ...' ;;
 esac

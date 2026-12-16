@@ -247,13 +247,16 @@ link-time optimization. The app packer reads the app portion of the compiled
 tree, so relinking a system program can leave the app package cache intact.
 
 Terminal needs an environment even on the first boot offline. For each CPU
-architecture, `release-env-runtime` builds a filesystem from that architecture’s
+architecture, a `vX.Y.Z` release tag builds a filesystem from that architecture’s
 frozen RPMs. Before signing either package, the publisher checks both build
 records against their respective verified RPM digests. The two digests can
 differ. The publisher bundles the signed packages into a multi-platform image.
-The release payload verifies and installs the matching package. If the runtime
-is missing, publish the component for the current inputs before rebuilding the
-payload. `image-env-runtime-preview` exercises packaging with disposable keys.
+On the tag, `release-env-runtime` publishes the index before
+`os-release-runtime` resolves it. Branch builds only look up the existing
+index. One check verifies the signature and both platforms, then passes
+the same digest to the two native payload builds. Each installs its own
+package. [Check the offline runtime](imager-release-operations.md#check-the-offline-runtime-before-a-release-build)
+before requesting a full build. `image-env-runtime-preview` exercises packaging with disposable keys.
 
 The greeter inside the initial RAM filesystem has its own dependency set
 and uses full link-time optimization to keep it small. On t,
