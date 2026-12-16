@@ -1,4 +1,5 @@
-//! The exact signed package this host launches: the launcher refuses any other.
+//! The exact signed package this host launches, its publisher one the workspace it runs in still
+//! trusts: the launcher refuses any other package.
 use super::Apps;
 use app_catalogue::apps::InstalledApp;
 
@@ -9,7 +10,15 @@ pub(super) struct OriginalLaunch {
 }
 
 impl Apps {
-    pub(super) fn original_launch(&self, app: &InstalledApp) -> Result<OriginalLaunch, String> {
+    /// `app`'s signed package, as it may launch in `workspace`.
+    ///
+    /// # Errors
+    /// The installation changed, or `workspace` refuses its publisher or is not loaded yet.
+    pub(super) fn original_launch(
+        &self,
+        app: &InstalledApp,
+        workspace: &str,
+    ) -> Result<OriginalLaunch, String> {
         let refuse = |why| {
             format!(
                 "refusing to launch {}: original signed package: {why}",
@@ -36,6 +45,18 @@ impl Apps {
             &installed.package_id_hex,
         )
         .map_err(|error| refuse(error.to_string()))?;
+        if let Some(key) = self
+            .refused_publishers(workspace)?
+            .find(&record.root.publisher_identity)
+        {
+            return Err(crate::i18n::t_args(
+                "apps-publisher-revoked",
+                &[
+                    ("app", app.display_name.as_str().into()),
+                    ("reason", key.reason.as_str().into()),
+                ],
+            ));
+        }
         if std::fs::read(&app.manifest_path).map_err(|error| refuse(error.to_string()))?
             != record.manifest_bytes
         {

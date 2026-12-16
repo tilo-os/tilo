@@ -288,8 +288,8 @@ impl LaunchGrantsSource for Granted {
         workspace == WORKSPACE && self.records
     }
 
-    fn package_trust(&self, _: &str) -> crate::device::package_runs::PackageTrust {
-        crate::device::package_runs::PackageTrust::default()
+    fn refused_publishers(&self, _: &str) -> Result<tilo_app_package::RevocationList, String> {
+        Ok(tilo_app_package::RevocationList::default())
     }
 }
 
@@ -546,14 +546,14 @@ tilo_test_env::scenario! {
         let installed = store.install(VIEWER, &source, &[("probe", b"binary")]);
         let apps = apps(&store, &root, Vec::new());
         let app = apps.launchable(VIEWER).unwrap();
-        apps.original_launch(&app).unwrap();
+        apps.original_launch(&app, WORKSPACE).unwrap();
         std::fs::write(
             &installed.manifest_path,
             source.replace("viewer.document", "viewer.all"),
         )
         .unwrap();
         let error = apps
-            .original_launch(&app)
+            .original_launch(&app, WORKSPACE)
             .err()
             .expect("changed declarations must be refused");
         assert!(
@@ -570,7 +570,7 @@ tilo_test_env::scenario! {
         )
         .unwrap();
         let error = apps
-            .original_launch(&app)
+            .original_launch(&app, WORKSPACE)
             .err()
             .expect("unsigned launch must be refused");
         assert!(error.contains("original signed package"), "{error}");
@@ -588,7 +588,7 @@ tilo_test_env::scenario! {
         );
         let apps = apps(&store, &root, Vec::new());
         let original = apps
-            .original_launch(&apps.launchable(VIEWER).unwrap())
+            .original_launch(&apps.launchable(VIEWER).unwrap(), WORKSPACE)
             .unwrap();
         assert_eq!(original.package_hash, installed.package_id_hex);
         let mut environment = tilo_test_env::ScopedEnv::new();
@@ -926,7 +926,7 @@ tilo_test_env::scenario! {
         .unwrap();
         let apps = apps(&store, &root, vec![launcher.path().to_owned()]);
         let app = apps.launchable(VIEWER).unwrap();
-        let original = apps.original_launch(&app).unwrap();
+        let original = apps.original_launch(&app, WORKSPACE).unwrap();
         let manifest = launcher::manifest::read_manifest(&app.manifest_path).unwrap();
         let (window_end, _host_end) = runtime_portal::process_link::pair().unwrap();
         // The device signs each press of the person at the window, for this app in this
@@ -3177,6 +3177,35 @@ fn a_connector_that_ends_soon_after_it_comes_up_backs_off_then_stops_with_its_re
 /// The action catalogue's revision stands still across a failing app's attempts: nothing of the
 /// app comes up, so no surface or directory root of it is ever published or withdrawn.
 #[cfg(target_os = "linux")]
+/// The daemon reads whom a workspace refuses from the copy it holds: its own workspace's is read,
+/// and one whose copy has not arrived is "not loaded yet", in words, never an empty list that
+/// would let every publisher launch.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_workspace_whose_copy_has_not_arrived_refuses_rather_than_trusting_everyone() {
+    use crate::RuntimeServices as _;
+    const TEST: &str =
+        "apps::tests::a_workspace_whose_copy_has_not_arrived_refuses_rather_than_trusting_everyone";
+    let Some(root) = crate::device::services::tests::isolated_root(TEST) else {
+        return;
+    };
+    let daemon = crate::device::services::Daemon::start_reporting(&root, &mut |_| {})
+        .expect("the daemon starts");
+    let workspace = daemon
+        .workspace()
+        .expect("the daemon serves the person's workspace");
+    let own = daemon.apps().refused_publishers(&workspace);
+    assert!(own.is_ok(), "the copy it holds is read: {own:?}");
+    let arriving = daemon
+        .apps()
+        .refused_publishers("0b7c7a52-6f7e-4a55-9a51-1c2f4b3f7e10")
+        .unwrap_err();
+    assert!(
+        arriving.contains("hasn't loaded your workspace yet"),
+        "a copy not held here is refused in words: {arriving}"
+    );
+}
+
 #[test]
 fn a_failing_apps_attempts_move_no_catalogue_revision() {
     use crate::RuntimeServices as _;

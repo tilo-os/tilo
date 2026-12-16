@@ -22,37 +22,25 @@ pub struct Verified {
     pub payload_root: std::path::PathBuf,
 }
 
-/// What a workspace trusts for packages: the attestors it accepts and the publisher keys it
-/// refuses.
-pub type PackageTrust = (
-    Vec<tilo_peer_state::TrustAttestor>,
-    Vec<tilo_peer_state::RevokedPublisher>,
-);
-
-/// What `workspace` trusts for packages, as `copies` hold it now, without waiting on its lock:
-/// nothing where this device holds no copy of it.
-pub(crate) fn package_trust_now(
+/// The publisher keys `workspace` refuses, as `copies` hold it now, without waiting on its lock:
+/// what an app read or run in it is verified against.
+///
+/// # Errors
+/// This device holds no copy of `workspace` yet, so whom it refuses is not known: the refusal, in
+/// words, never an empty list.
+pub(crate) fn held_revocations(
     copies: &tilo_workspace_service::workspaces::Workspaces,
     workspace: &str,
-) -> PackageTrust {
+) -> Result<tilo_app_package::RevocationList, String> {
     tilo_desktop_model::WorkspaceId::parse(workspace)
         .and_then(|id| copies.copy_now(id))
-        .map(|copy| {
-            (
-                copy.peer.governance().trusted_attestors(),
-                copy.peer.governance().revoked_publishers(),
-            )
-        })
-        .unwrap_or_default()
+        .map(|copy| revocations(&copy.peer.governance().revoked_publishers()))
+        .ok_or_else(not_loaded)
 }
 
-/// The publisher keys `workspace` refuses, as `copies` hold it now: what an app read or run in
-/// it is verified against.
-pub(crate) fn revoked_now(
-    copies: &tilo_workspace_service::workspaces::Workspaces,
-    workspace: &str,
-) -> tilo_app_package::RevocationList {
-    revocations(&package_trust_now(copies, workspace).1)
+/// Why nothing is judged in a workspace whose copy this device has not loaded yet.
+pub(crate) fn not_loaded() -> String {
+    crate::i18n::t("packages-workspace-not-loaded")
 }
 
 /// The publisher keys `revoked` names, as a launch's verification takes them.
@@ -110,10 +98,10 @@ pub struct TaskPackage {
 /// The package's modules are the device's compiled ones: the daemon compiled them with it
 /// ([`super::packages`]) and the task's host reads them from the store it is granted read-only
 /// ([`tilo_wasm_aot`]), as an app's own window does. A module the daemon did not compile runs on
-/// the interpreter there.
+/// the interpreter there. An app whose publisher `revoked` names is left out.
 #[cfg(target_os = "linux")]
 #[must_use]
-pub fn task_packages() -> Vec<TaskPackage> {
+pub fn task_packages(revoked: &tilo_app_package::RevocationList) -> Vec<TaskPackage> {
     let apps = match app_catalogue::apps::read_from_env() {
         Ok(apps) => apps,
         Err(error) => {
@@ -121,10 +109,9 @@ pub fn task_packages() -> Vec<TaskPackage> {
             return Vec::new();
         }
     };
-    let revoked = desktop_revocations();
     apps.iter()
         .filter(|app| runs_in_process(&app.app_id))
-        .filter_map(|app| match verified_package(&app.app_id, &revoked) {
+        .filter_map(|app| match verified_package(&app.app_id, revoked) {
             Ok(verified) => Some(TaskPackage {
                 app: app.app_id.to_string(),
                 module: verified.module,
@@ -216,22 +203,6 @@ pub fn origin_of(app: &str) -> Result<Option<String>, String> {
             more.len()
         )),
     }
-}
-
-/// The publisher keys the desktop's workspace refuses, as its trust reading answers them: what a
-/// task's programs, which run the apps' code in the caller, are verified against.
-#[cfg(target_os = "linux")]
-fn desktop_revocations() -> tilo_app_package::RevocationList {
-    revocations(
-        &tilo_control::packages::trust()
-            .1
-            .into_iter()
-            .map(|key| tilo_peer_state::RevokedPublisher {
-                pubkey_hex: key.pubkey_hex,
-                reason: key.reason,
-            })
-            .collect::<Vec<_>>(),
-    )
 }
 
 /// `app`, installed here, verified as `tilo-launcher` verifies a launch, its publisher not in

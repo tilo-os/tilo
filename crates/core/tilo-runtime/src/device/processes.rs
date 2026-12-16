@@ -514,7 +514,7 @@ pub struct Processes {
     provided: OnceLock<tilo_workspace_service::workspaces::providers::Providers>,
     /// What each workspace trusts for packages, as this device holds it, once the daemon keeps
     /// its workspaces here ([`Self::read_trust_from`]): the publishers an instance's app is
-    /// refused by. None refused before then.
+    /// refused by. Nothing runs before then.
     /// Kept weakly: the workspaces this device serves supply it, and the processes it starts
     /// for them never keep them alive.
     trust: OnceLock<std::sync::Weak<dyn crate::apps::LaunchGrantsSource>>,
@@ -830,12 +830,16 @@ impl Processes {
     }
 
     /// The publisher keys `workspace` refuses, as this device holds it now.
-    fn revoked(&self, workspace: &str) -> tilo_app_package::RevocationList {
+    ///
+    /// # Errors
+    /// The daemon keeps no workspaces here yet, or holds no copy of `workspace`: nothing of it is
+    /// judged, so nothing of it runs.
+    fn revoked(&self, workspace: &str) -> Result<tilo_app_package::RevocationList, String> {
         self.trust
             .get()
             .and_then(std::sync::Weak::upgrade)
-            .map(|trust| super::package_runs::revocations(&trust.package_trust(workspace).1))
-            .unwrap_or_default()
+            .ok_or_else(super::package_runs::not_loaded)?
+            .refused_publishers(workspace)
     }
 
     /// Read each workspace's content from `content` from now on: what each window's process
@@ -1294,7 +1298,7 @@ impl Processes {
         let refused =
             |what: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, what);
         let began = std::time::Instant::now();
-        let revoked = self.revoked(&instance.workspace);
+        let revoked = self.revoked(&instance.workspace).map_err(refused)?;
         let trusted_us = began.elapsed().as_micros();
         let verified =
             (self.verifies)(&instance.workspace, &instance.app, &revoked).map_err(refused)?;
@@ -1453,7 +1457,13 @@ impl Processes {
                 return module;
             }
         };
-        let revoked = self.revoked(&key.workspace);
+        let revoked = match self.revoked(&key.workspace) {
+            Ok(revoked) => revoked,
+            Err(error) => {
+                tracing::warn!(%error, "the person's views get no other app");
+                return module;
+            }
+        };
         for app in apps
             .iter()
             .filter(|app| app.app_id != PERSON_VIEWS_APP && runs_in_process(&app.app_id))
@@ -1597,7 +1607,7 @@ impl Processes {
     ) -> std::io::Result<Later> {
         let refused =
             |what: String| std::io::Error::new(std::io::ErrorKind::PermissionDenied, what);
-        let revoked = self.revoked(&key.workspace);
+        let revoked = self.revoked(&key.workspace).map_err(refused)?;
         let verified = (self.verifies)(&key.workspace, app, &revoked).map_err(refused)?;
         let runs_in = HostKey {
             workspace: key.workspace.clone(),
@@ -1805,8 +1815,10 @@ impl Processes {
         workspace: &str,
         view: crate::apps::OpenedView,
     ) -> std::io::Result<tilo_socket::Stream> {
-        let revoked = self.revoked(workspace);
-        let verified = (self.verifies)(workspace, app, &revoked).map_err(std::io::Error::other)?;
+        let verified = self
+            .revoked(workspace)
+            .and_then(|revoked| (self.verifies)(workspace, app, &revoked))
+            .map_err(std::io::Error::other)?;
         (self.opened)(app);
         let key = HostKey {
             workspace: workspace.to_owned(),
@@ -1951,7 +1963,14 @@ impl Processes {
             }
         }
         let storage = self.storage(key);
-        let revoked = self.revoked(&key.workspace);
+        // An engine host runs no app, as a spare runs none: no workspace's refusals apply to it,
+        // and every job's app is checked as it is handed over.
+        let revoked = if key.alone == Some(Alone::Engines) {
+            tilo_app_package::RevocationList::default()
+        } else {
+            self.revoked(&key.workspace)
+                .map_err(|why| std::io::Error::new(std::io::ErrorKind::PermissionDenied, why))?
+        };
         #[cfg(target_os = "linux")]
         let started_host = self.app_host.get().map(PathBuf::as_path);
         #[cfg(not(target_os = "linux"))]
@@ -3063,11 +3082,42 @@ mod tests {
     }
 
     fn processes(data_home: PathBuf) -> Arc<Processes> {
-        Processes::with(
+        let processes = Processes::with(
             data_home,
             no_launcher(),
             Box::new(|_, _, _| Err("no package store here".to_owned())),
-        )
+        );
+        trusting(&processes);
+        processes
+    }
+
+    /// The workspaces a daemon keeps, as its processes read them once it opened them: every one
+    /// held, none of its publishers refused.
+    struct Trusting;
+
+    impl crate::apps::LaunchGrantsSource for Trusting {
+        fn launch_grants(&self, _: &str) -> tilo_capabilities::LaunchGrants {
+            tilo_capabilities::LaunchGrants::default()
+        }
+
+        fn serves(&self, _: &str) -> bool {
+            true
+        }
+
+        fn app_keeps_its_records(&self, _: &str, _: &str) -> bool {
+            true
+        }
+
+        fn refused_publishers(&self, _: &str) -> Result<tilo_app_package::RevocationList, String> {
+            Ok(tilo_app_package::RevocationList::default())
+        }
+    }
+
+    /// Hand `processes` [`Trusting`], kept for the test's life: they read it weakly.
+    fn trusting(processes: &Processes) {
+        let source: Arc<dyn crate::apps::LaunchGrantsSource> = Arc::new(Trusting);
+        processes.read_trust_from(&source);
+        std::mem::forget(source);
     }
 
     #[test]
@@ -3407,6 +3457,7 @@ mod tests {
                         })
                     }),
                 );
+                trusting(&processes);
                 let records: Arc<crate::apps::Launched> = Arc::default();
                 let processes = processes.attesting(Arc::clone(&records));
                 let hosts = if hosting {
@@ -4316,6 +4367,7 @@ mod tests {
                 })
             }),
         );
+        trusting(&processes);
         let (ours, theirs) = runtime_portal::process_link::pair().unwrap();
         let (other_ours, other_theirs) = runtime_portal::process_link::pair().unwrap();
         let (build_ours, build_theirs) = runtime_portal::process_link::pair().unwrap();
@@ -4441,6 +4493,7 @@ mod tests {
                 })
             }),
         );
+        trusting(&processes);
         let (ours, theirs) = runtime_portal::process_link::pair().unwrap();
         processes.running().insert(
             key(WORKSPACE, NOTES),
@@ -4745,6 +4798,7 @@ mod tests {
             launcher,
             Box::new(|_, _, _| Err("no app is started here".to_owned())),
         );
+        trusting(&processes);
         let lines = counting_lines(&processes);
 
         let (_api, program) = std::os::unix::net::UnixStream::pair().expect("a program link");
@@ -4872,6 +4926,7 @@ mod tests {
                 Box::new(move |app: &str| opened.lock().unwrap().push(app.to_owned()))
             },
         );
+        trusting(&processes);
         let lines = counting_lines(&processes);
 
         let (patch, mut instance) =

@@ -6227,7 +6227,12 @@ impl Daemon {
             .processes()
             .inspect_err(|error| tracing::warn!(%error, "this daemon runs no task's programs"))
             .ok()?;
-        let catalogue = super::tasks::WorkspaceCatalogue::new(host, caller);
+        let apps = Arc::clone(&self.apps);
+        let catalogue = super::tasks::WorkspaceCatalogue::new(
+            host,
+            caller,
+            Box::new(move |workspace| apps.refused_publishers(workspace)),
+        );
         Some(Arc::new(super::tasks::TaskHosts::new(
             Arc::new(processes),
             Some(person),
@@ -10634,21 +10639,25 @@ async fn answer_a_record(
     now: i64,
 ) {
     use tilo_workspace_service::tl_records::Package;
-    let package = packages
-        .entry((workspace.clone(), app.clone()))
-        .or_insert_with(|| {
-            match super::package_runs::runs_in_process(&app).then(|| {
-                super::package_runs::verified_installed(
-                    &workspace,
-                    &app,
-                    &super::package_runs::revoked_now(copies, &workspace),
-                )
-            }) {
-                Some(Ok(verified)) => Package::Installed(verified.module),
-                _ => Package::BuiltIn,
-            }
-        })
-        .clone();
+    let package = match packages.entry((workspace.clone(), app.clone())) {
+        std::collections::btree_map::Entry::Occupied(known) => known.get().clone(),
+        std::collections::btree_map::Entry::Vacant(unknown) => {
+            let verified = if super::package_runs::runs_in_process(&app) {
+                // A pass before the workspace's copy is held judges nothing: the next one does.
+                let Ok(revoked) = super::package_runs::held_revocations(copies, &workspace) else {
+                    return;
+                };
+                super::package_runs::verified_installed(&workspace, &app, &revoked).ok()
+            } else {
+                None
+            };
+            unknown
+                .insert(verified.map_or(Package::BuiltIn, |verified| {
+                    Package::Installed(verified.module)
+                }))
+                .clone()
+        }
+    };
     let readable = !matches!(package, Package::BuiltIn)
         || copies
             .tilolang()

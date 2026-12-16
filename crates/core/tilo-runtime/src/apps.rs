@@ -265,10 +265,16 @@ pub(crate) trait LaunchGrantsSource: Send + Sync {
     /// would be refused, on every frame.
     fn app_keeps_its_records(&self, workspace: &str, app: &str) -> bool;
 
-    /// What `workspace` trusts for packages, as this device holds it now: the attestors it
-    /// accepts and the publisher keys it refuses. Read from the device's own copy, so a launch
-    /// never waits on an action listing, which answers only once every workspace's providers do.
-    fn package_trust(&self, workspace: &str) -> crate::device::package_runs::PackageTrust;
+    /// The publisher keys `workspace` refuses, as this device holds it now. Read from the
+    /// device's own copy, so a launch never waits on an action listing, which answers only once
+    /// every workspace's providers do.
+    ///
+    /// # Errors
+    /// This device holds no copy of `workspace` yet: the refusal, in words.
+    fn refused_publishers(
+        &self,
+        workspace: &str,
+    ) -> Result<tilo_app_package::RevocationList, String>;
 }
 
 impl Apps {
@@ -507,17 +513,20 @@ impl Apps {
         self.instances.read_trust_from(source);
     }
 
-    /// What `workspace` trusts for packages ([`LaunchGrantsSource::package_trust`]): nothing
-    /// refused and no attestor before the workspace service is open.
-    pub(crate) fn package_trust(
+    /// The publisher keys `workspace` refuses ([`LaunchGrantsSource::refused_publishers`]).
+    ///
+    /// # Errors
+    /// The workspace service is not open yet, or holds no copy of `workspace`: the refusal, in
+    /// words.
+    pub(crate) fn refused_publishers(
         &self,
         workspace: &str,
-    ) -> crate::device::package_runs::PackageTrust {
+    ) -> Result<tilo_app_package::RevocationList, String> {
         self.grants
             .get()
             .and_then(std::sync::Weak::upgrade)
-            .map(|source| source.package_trust(workspace))
-            .unwrap_or_default()
+            .ok_or_else(crate::device::package_runs::not_loaded)?
+            .refused_publishers(workspace)
     }
 
     /// Hand every app instance started from now on what the providers in `providers` publish,
@@ -1033,17 +1042,13 @@ impl Apps {
         #[cfg(unix)]
         use std::os::fd::AsFd as _;
         if !self.launches_into(workspace) {
-            return Err(format!(
-                "workspace {workspace} is not served by this runtime"
-            ));
+            return Err(self.not_launched_into(workspace));
         }
         // The app's own records are what its connector keeps in step, and the workspace grants
         // them to it alone. One that runs no version of the app, or one whose members took the
         // grant back, refuses every change the connector makes: it starts nothing there.
         let Some(source) = self.grants.get().and_then(std::sync::Weak::upgrade) else {
-            return Err(format!(
-                "workspace {workspace} is not served by this runtime"
-            ));
+            return Err(self.not_launched_into(workspace));
         };
         if !source.app_keeps_its_records(workspace, app_id) {
             return Err(format!(
@@ -1079,7 +1084,7 @@ impl Apps {
         #[cfg(target_os = "linux")]
         {
             let sockets = self.sockets.clone();
-            let original = self.original_launch(&app)?;
+            let original = self.original_launch(&app, workspace)?;
             let (mut launch, heard) = linux::connector(
                 self,
                 &app,
@@ -1260,6 +1265,21 @@ impl Apps {
             .is_some_and(|source| source.serves(workspace))
     }
 
+    /// Why no app starts in `workspace`, which [`Self::launches_into`] refused: while the
+    /// workspace service is still opening, the person waits and tries again; after that, this
+    /// computer does not hold it for them.
+    pub(crate) fn not_launched_into(&self, workspace: &str) -> String {
+        if self
+            .grants
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .is_none()
+        {
+            return crate::device::package_runs::not_loaded();
+        }
+        format!("workspace {workspace} is not served by this runtime")
+    }
+
     /// The profile this runtime reads its apps and services in.
     #[cfg(unix)]
     pub(crate) fn root(&self) -> &Path {
@@ -1408,10 +1428,10 @@ impl Apps {
         let unstarted = attested::Unstarted::of(self.lines(), &acts_for);
         // The record the app is asked to open, as a window of the session asks for one.
         let open_uri = open.map(open_uri).transpose()?;
+        #[cfg(target_os = "linux")]
+        let original = self.original_launch(&app, workspace)?;
         self.run_with_signed_surface(&app);
         let sockets = self.sockets.clone();
-        #[cfg(target_os = "linux")]
-        let original = self.original_launch(&app)?;
         #[cfg(target_os = "linux")]
         let mut launch = linux::launch(
             self,
@@ -1846,22 +1866,23 @@ impl tilo_workspace_search::records::RecordReader for Apps {
         let installed = self
             .installed_one(app)
             .ok_or_else(|| Unread::Refused(format!("{app} is not installed here")))?;
+        // The exact signed package, its publisher judged by the workspace the record is in, as
+        // every launch is: the launcher verifies the hash it is handed before it runs anything.
+        let original = self
+            .original_launch(&installed, workspace)
+            .map_err(Unread::Refused)?;
         let mut child = Command::new(launcher)
             .args(
                 launcher::command::RunArgs {
                     manifest: installed.manifest_path.clone(),
                     payload_root: installed.payload_root.clone(),
                     app_id: Some(installed.app_id.as_str().to_owned()),
+                    expected_package_hash: Some(original.package_hash),
                     no_services: true,
                     rest: vec![INDEX_FLAG.to_owned()],
                     ..launcher::command::RunArgs::default()
                 }
                 .to_argv(),
-            )
-            // What the workspace trusts, as a launch is handed it ([`linux::trust_reading`]).
-            .env(
-                tilo_control::packages::WORKSPACE_TRUST_ENV,
-                linux::trust_reading(self.package_trust(workspace)),
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

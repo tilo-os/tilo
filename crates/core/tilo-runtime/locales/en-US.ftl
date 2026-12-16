@@ -344,3 +344,10 @@ files-not-served = This computer doesn't serve this workspace's files.
 
 # A caller other than the person's own plain client on this computer asks what only the shell runtime asks.
 shell-runtime-asks-refused = only the person's own programs on this computer ask for Terminal's environments and shells, or for the person's devices
+
+# Why an app was not opened or run: this device serves the workspace, but the copy of it that
+# says whose apps it trusts has not loaded yet. What the person can do about it.
+packages-workspace-not-loaded = This computer hasn't loaded your workspace yet. Wait a moment, then try again.
+# Why an app was not opened or run: the workspace revoked trust in the key its publisher signs
+# with. $app is the app's name, $reason what the workspace gave as the reason.
+apps-publisher-revoked = { $app } can't open: this workspace revoked trust in its publisher ({ $reason }).

@@ -33,7 +33,7 @@ pub(super) fn launch(
         .catalog
         .as_ref()
         .ok_or("refusing to launch: no app store is available")?;
-    let revoked = crate::device::package_runs::revocations(&apps.package_trust(workspace).1);
+    let revoked = apps.refused_publishers(workspace)?;
     verify_installed(catalog, app, &revoked)?;
     let manifest = launcher::manifest::read_manifest(&app.manifest_path)
         .map_err(|error| format!("refusing to launch {}: {error}", app.app_id))?;

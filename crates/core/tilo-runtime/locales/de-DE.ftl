@@ -343,3 +343,10 @@ files-not-served = Dieser Computer stellt die Dateien dieses Arbeitsbereichs nic
 
 # A caller other than the person's own plain client on this computer asks what only the shell runtime asks.
 shell-runtime-asks-refused = nur die eigenen Programme der Person auf diesem Computer fragen nach den Umgebungen und Shells von Terminal oder nach den Geräten der Person
+
+# Warum eine App nicht geöffnet oder ausgeführt wurde: dieser Computer dient dem Arbeitsbereich,
+# aber die Kopie, die sagt, wessen Apps er vertraut, ist noch nicht geladen. Was die Person tun kann.
+packages-workspace-not-loaded = Dieser Computer hat deinen Arbeitsbereich noch nicht geladen. Warte einen Moment und versuch es dann erneut.
+# Warum eine App nicht geöffnet oder ausgeführt wurde: der Arbeitsbereich hat dem Schlüssel ihres
+# Herausgebers das Vertrauen entzogen. $app ist der Name der App, $reason der genannte Grund.
+apps-publisher-revoked = { $app } kann nicht geöffnet werden: Dieser Arbeitsbereich hat ihrem Herausgeber das Vertrauen entzogen ({ $reason }).

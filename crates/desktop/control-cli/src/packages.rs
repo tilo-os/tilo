@@ -33,14 +33,12 @@ pub struct Registry {
 }
 
 /// What names a workspace's trust list (its JSON, `{attestors, revoked}`) for [`trust`] to read
-/// instead of asking a desktop: what the daemon hands each launch it starts, read from the
-/// workspace the launch runs in, and what a test or a development build sets.
+/// instead of asking a desktop: what a test or a development build sets for the `app` command
+/// line. No launch reads it: the daemon judges a launch's publisher by its own copy.
 pub const WORKSPACE_TRUST_ENV: &str = "TILO_WORKSPACE_TRUST";
 
 /// The workspace's trust list: the attestors it accepts and the publisher keys it refuses. Empty
-/// when no desktop answers, which trusts nothing beyond a package's own signature. A process the
-/// daemon started reads the list it was handed ([`WORKSPACE_TRUST_ENV`]): the daemon never waits
-/// on its own action listing to start what it launches.
+/// when no desktop answers, which trusts nothing beyond a package's own signature.
 #[must_use]
 pub fn trust() -> (Vec<TrustAttestor>, Vec<RevokedPublisher>) {
     let Some(value) = reading(WORKSPACE_TRUST_ENV, ("trust", "list")) else {

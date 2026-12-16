@@ -763,3 +763,199 @@ tilo_test_env::scenario! {
         child.wait().unwrap();
     }
 }
+
+/// A workspace this device holds that refuses the publisher every app of [`Store::install`] is
+/// signed by: the same grants as [`Granted`], and its revocation list as the held copy says.
+struct Refusing;
+
+impl LaunchGrantsSource for Refusing {
+    fn launch_grants(&self, _workspace: &str) -> tilo_capabilities::LaunchGrants {
+        tilo_capabilities::LaunchGrants {
+            sandbox: Vec::new(),
+        }
+    }
+
+    fn serves(&self, workspace: &str) -> bool {
+        workspace == WORKSPACE
+    }
+
+    fn app_keeps_its_records(&self, workspace: &str, _: &str) -> bool {
+        workspace == WORKSPACE
+    }
+
+    fn refused_publishers(&self, _: &str) -> Result<tilo_app_package::RevocationList, String> {
+        Ok(tilo_app_package::RevocationList {
+            revoked: vec![tilo_app_package::RevokedKey {
+                pubkey_hex: hex_key(&SigningKey::from_bytes(&[7_u8; 32])),
+                reason: "a probe".into(),
+            }],
+        })
+    }
+}
+
+/// A workspace this device's person is a member of, whose copy has not arrived here yet: whom it
+/// refuses is not known.
+struct Arriving;
+
+impl LaunchGrantsSource for Arriving {
+    fn launch_grants(&self, _workspace: &str) -> tilo_capabilities::LaunchGrants {
+        tilo_capabilities::LaunchGrants {
+            sandbox: Vec::new(),
+        }
+    }
+
+    fn serves(&self, workspace: &str) -> bool {
+        workspace == WORKSPACE
+    }
+
+    fn app_keeps_its_records(&self, workspace: &str, _: &str) -> bool {
+        workspace == WORKSPACE
+    }
+
+    fn refused_publishers(&self, _: &str) -> Result<tilo_app_package::RevocationList, String> {
+        Err(crate::device::package_runs::not_loaded())
+    }
+}
+
+// The daemon decides a launch against the publishers the workspace it holds refuses: a revoked
+// publisher's app is refused before any process of it exists, whether the daemon starts it or
+// orders it of the seat's shell, and no launcher is asked to judge it. While the workspace is
+// still opening, a launch is refused in words a person reads, never judged by an empty list.
+tilo_test_env::scenario! {
+    fn a_launch_is_judged_by_the_workspace_this_device_holds;
+
+    phase a_revoked_publishers_app_is_refused_before_it_starts;
+    {
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        store.install(VIEWER, &manifest(VIEWER, "gui", ""), &[("probe", b"binary")]);
+        let display = root.join("wayland-0");
+        std::fs::write(&display, b"").unwrap();
+        let mut environment = tilo_test_env::ScopedEnv::new();
+        environment.set("WAYLAND_DISPLAY", &display);
+        let started = root.join("started");
+        let stand_in = tilo_test_env::stand_in(
+            root.join("tilo-launcher"),
+            &format!("touch {}\nsleep 30\n", started.display()),
+        )
+        .unwrap();
+        for seat in [false, true] {
+            let apps = installed(&store, &root, vec![stand_in.path().to_owned()]);
+            granting(&apps, Arc::new(Refusing));
+            apps.sign_launches_with(super::attested::test_signer());
+            let apps = Arc::new(if seat { apps.ordering_of_the_seat() } else { apps });
+            let decided = apps.launch_asked(&LaunchAsk::package(VIEWER, WORKSPACE));
+            let pids: Vec<u32> = apps.launched.0.lock().unwrap().keys().copied().collect();
+            for pid in &pids {
+                let _ = std::process::Command::new("kill")
+                    .arg(pid.to_string())
+                    .status_locked();
+            }
+            let orders = apps.orders.waiting_now();
+            assert!(
+                decided.as_ref().is_err_and(|error| error.contains("revoked")),
+                "the daemon decided a launch of a revoked publisher's app (seat: {seat}): \
+                 {decided:?}, orders {orders:?}, processes {pids:?}"
+            );
+            assert_eq!(orders, 0, "a refused launch is ordered of no one");
+            assert!(pids.is_empty(), "a refused launch starts no process");
+        }
+        assert!(!started.exists(), "no launcher was asked to judge it");
+    }
+
+    phase a_trusted_publishers_app_is_ordered;
+    {
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        store.install(VIEWER, &manifest(VIEWER, "gui", ""), &[("probe", b"binary")]);
+        let apps = Arc::new(
+            apps(&store, &root, vec![root.join("missing/tilo-launcher")]).ordering_of_the_seat(),
+        );
+        let decided = apps.launch_asked(&LaunchAsk::package(VIEWER, WORKSPACE));
+        assert!(decided.is_ok(), "a trusted publisher's app launches: {decided:?}");
+        assert_eq!(apps.orders.waiting_now(), 1, "its launch is ordered of the seat");
+    }
+
+    phase a_revoked_publishers_record_reader_and_connection_start_nothing;
+    {
+        use tilo_workspace_search::records::{RecordReader as _, Unread};
+        const BRIDGE: &str = "so.tilo.bridge";
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        store.install(
+            BRIDGE,
+            &manifest(BRIDGE, "gui", "connection = true\n"),
+            &[("probe", b"binary")],
+        );
+        let started = root.join("started");
+        let stand_in = tilo_test_env::stand_in(
+            root.join("tilo-launcher"),
+            &format!("touch {}\n", started.display()),
+        )
+        .unwrap();
+        let apps = installed(&store, &root, vec![stand_in.path().to_owned()]);
+        granting(&apps, Arc::new(Refusing));
+        apps.sign_launches_with(super::attested::test_signer());
+        let read = apps.entries(WORKSPACE, BRIDGE, b"{}");
+        assert!(
+            matches!(&read, Err(Unread::Refused(why)) if why.contains("revoked")),
+            "search reads no record through a revoked publisher's program: {read:?}"
+        );
+        let connected = connection_started(&apps, WORKSPACE, BRIDGE);
+        assert!(
+            connected
+                .as_ref()
+                .is_err_and(|refusal| refusal.reason.contains("revoked")),
+            "a revoked publisher's connection is refused: {connected:?}"
+        );
+        assert!(!started.exists(), "no launcher was started for it");
+    }
+
+    phase a_members_workspace_whose_copy_has_not_arrived_launches_nothing;
+    {
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        store.install(VIEWER, &manifest(VIEWER, "gui", ""), &[("probe", b"binary")]);
+        let started = root.join("started");
+        let stand_in = tilo_test_env::stand_in(
+            root.join("tilo-launcher"),
+            &format!("touch {}\n", started.display()),
+        )
+        .unwrap();
+        for seat in [false, true] {
+            let apps = installed(&store, &root, vec![stand_in.path().to_owned()]);
+            granting(&apps, Arc::new(Arriving));
+            apps.sign_launches_with(super::attested::test_signer());
+            let apps = if seat { apps.ordering_of_the_seat() } else { apps };
+            let refused = apps
+                .launch_asked(&LaunchAsk::package(VIEWER, WORKSPACE))
+                .unwrap_err();
+            assert!(
+                refused.contains("hasn't loaded your workspace yet"),
+                "a launch is refused in words until the copy arrives (seat: {seat}): {refused}"
+            );
+            assert_eq!(apps.orders.waiting_now(), 0, "nothing is ordered");
+        }
+        assert!(!started.exists(), "no launcher was started");
+    }
+
+    phase a_launch_while_the_workspace_opens_is_refused_in_words;
+    {
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        store.install(VIEWER, &manifest(VIEWER, "gui", ""), &[("probe", b"binary")]);
+        let apps = Arc::new(installed(
+            &store,
+            &root,
+            vec![root.join("missing/tilo-launcher")],
+        ));
+        let refused = apps
+            .launch_asked(&LaunchAsk::package(VIEWER, WORKSPACE))
+            .unwrap_err();
+        assert!(
+            refused.contains("hasn't loaded your workspace yet"),
+            "a launch before the workspace's copy is loaded is refused in a person's words: \
+             {refused}"
+        );
+    }
+}

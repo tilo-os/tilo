@@ -45,7 +45,7 @@ impl Apps {
         holder: &str,
     ) -> Result<SignedLaunch, String> {
         let refuse = |why: String| format!("refusing to start {}'s connection: {why}", app.app_id);
-        let original = self.original_launch(app)?;
+        let original = self.original_launch(app, workspace)?;
         let package: [u8; 32] = hex::decode(&original.package_hash)
             .ok()
             .and_then(|bytes| bytes.try_into().ok())

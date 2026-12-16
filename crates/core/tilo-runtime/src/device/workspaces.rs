@@ -1201,8 +1201,11 @@ impl crate::apps::LaunchGrantsSource for ServiceWorkspaces {
             })
     }
 
-    fn package_trust(&self, workspace: &str) -> super::package_runs::PackageTrust {
-        super::package_runs::package_trust_now(self.copies(), workspace)
+    fn refused_publishers(
+        &self,
+        workspace: &str,
+    ) -> Result<tilo_app_package::RevocationList, String> {
+        super::package_runs::held_revocations(self.copies(), workspace)
     }
 }
 

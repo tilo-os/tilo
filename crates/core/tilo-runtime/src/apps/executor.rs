@@ -72,6 +72,12 @@ impl SeatOrders {
         self.ordered.notify_one();
     }
 
+    /// How many orders wait, without waiting for one.
+    #[cfg(test)]
+    pub(crate) fn waiting_now(&self) -> usize {
+        self.waiting.lock_recover().len()
+    }
+
     /// The orders waiting, once there is one.
     pub(crate) async fn take(self: Arc<Self>) -> Vec<LaunchOrder> {
         loop {
@@ -395,10 +401,7 @@ impl super::Apps {
         let (kind, package) = match &ask.kind {
             LaunchKind::Package => {
                 if !self.launches_into(&ask.workspace) {
-                    return Err(format!(
-                        "workspace {} is not served by this runtime",
-                        ask.workspace
-                    ));
+                    return Err(self.not_launched_into(&ask.workspace));
                 }
                 let app = if ask.windowless {
                     self.installed_app(&ask.app)?
@@ -420,10 +423,7 @@ impl super::Apps {
             // workspace served here, and never with a window.
             LaunchKind::Hosted => {
                 if !self.launches_into(&ask.workspace) {
-                    return Err(format!(
-                        "workspace {} is not served by this runtime",
-                        ask.workspace
-                    ));
+                    return Err(self.not_launched_into(&ask.workspace));
                 }
                 let app = self.installed_app(&ask.app)?;
                 if !ask.windowless || !crate::device::package_runs::runs_in_process(&ask.app) {
@@ -571,7 +571,7 @@ impl super::Apps {
             Some(package) => package.clone(),
             None => self.launchable(&ask.app)?,
         };
-        let original = self.original_launch(&app)?;
+        let original = self.original_launch(&app, &ask.workspace)?;
         self.run_with_signed_surface(&app);
         Ok(runtime_collab::wire::shell::PackageCommand {
             manifest: app.manifest_path,
@@ -619,16 +619,13 @@ impl super::Apps {
         if window.is_some()
             && let Some((app, workspace)) = self.tickets.decided_ahead(ticket)
         {
+            // Its publisher is judged again too: a revocation since the decision starts nothing.
             let refused = if self.launches_into(&workspace) {
-                match self.installed_package(&app) {
-                    Ok(Some(_)) => None,
-                    Ok(None) => Some(format!("{app} is not installed")),
-                    Err(error) => Some(error),
-                }
+                self.installed_app(&app)
+                    .and_then(|package| self.original_launch(&package, &workspace))
+                    .err()
             } else {
-                Some(format!(
-                    "workspace {workspace} is not served by this runtime"
-                ))
+                Some(self.not_launched_into(&workspace))
             };
             if let Some(why) = refused {
                 self.tickets.forget(ticket);
@@ -808,10 +805,7 @@ fn host_may_launch(apps: &super::Apps, ask: &LaunchAsk, entry: &HostEntry) -> Re
         return Err(format!("{} is no program's path", path.display()));
     }
     if !ask.workspace.is_empty() && !apps.launches_into(&ask.workspace) {
-        return Err(format!(
-            "workspace {} is not served by this runtime",
-            ask.workspace
-        ));
+        return Err(apps.not_launched_into(&ask.workspace));
     }
     Ok(())
 }
@@ -947,7 +941,9 @@ impl tilo_app_host::shell::ShellLauncher for DeviceLauncher {
         // A new daemon may not yet have opened Browser. Require the same
         // signed surface the store will use to decide changes to its pages.
         let package = apps.launchable(BROWSER).map_err(|_| NOT_INSTALLED)?;
-        let original = apps.original_launch(&package).map_err(|_| NOT_INSTALLED)?;
+        let original = apps
+            .original_launch(&package, &workspace)
+            .map_err(|_| NOT_INSTALLED)?;
         let surface = package_store::integrity::signed_surface(&original.installed)
             .ok_or("Browser's surface could not be verified")?;
         if apps.installed_surface(BROWSER).as_deref() != Some(surface.as_slice()) {

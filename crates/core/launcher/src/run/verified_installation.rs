@@ -1,5 +1,7 @@
-//! The installation a launch runs, verified on every launch: its files, its signed
-//! record and its publisher, not revoked.
+//! The installation a launch runs, verified on every launch: its files and its signed record.
+//! Whether the workspace still trusts its publisher is the daemon's decision, made before it
+//! hands a launch the exact package hash this checks: this process runs as the person, so
+//! nothing it reads could stand for the workspace.
 
 use std::path::Path;
 
@@ -11,11 +13,14 @@ pub(crate) fn verified_launch_installation(
     payload_root: &Path,
     expected: &str,
 ) -> Result<ManifestView, LaunchError> {
-    // Read on every launch, as a launch does: a publisher the workspace
-    // revoked after install must not keep launching from the shell.
-    let revoked = workspace_revocations();
-    verified_launch_publisher_against(installed, manifest_path, payload_root, expected, &revoked)
-        .map(|(manifest, _)| manifest)
+    verified_launch_publisher_against(
+        installed,
+        manifest_path,
+        payload_root,
+        expected,
+        &tilo_app_package::RevocationList::default(),
+    )
+    .map(|(manifest, _)| manifest)
 }
 
 pub(crate) fn verified_launch_publisher_against(
@@ -91,20 +96,4 @@ pub(crate) fn verified_launch_publisher_against(
         )));
     }
     Ok((manifest, record.root.publisher_identity))
-}
-
-/// The publisher keys the workspace refuses, as its trust reading answers
-/// them: none when no desktop session answers, which refuses nothing beyond
-/// the package's own signature.
-fn workspace_revocations() -> tilo_app_package::RevocationList {
-    tilo_app_package::RevocationList {
-        revoked: tilo_control::packages::trust()
-            .1
-            .into_iter()
-            .map(|key| tilo_app_package::RevokedKey {
-                pubkey_hex: key.pubkey_hex,
-                reason: key.reason,
-            })
-            .collect(),
-    }
 }

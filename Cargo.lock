@@ -7354,7 +7354,6 @@ dependencies = [
  "tilo-clipboard",
  "tilo-clock",
  "tilo-collab-types",
- "tilo-control",
  "tilo-desktop-entry",
  "tilo-files",
  "tilo-identity-client",

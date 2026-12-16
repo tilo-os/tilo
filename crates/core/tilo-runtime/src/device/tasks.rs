@@ -125,12 +125,22 @@ pub struct WorkspaceCatalogue<H> {
     host: H,
     /// Who asks: the key the connection was admitted by, as the host authenticated it.
     caller: tilo_actions::remote::Caller,
+    /// The publisher keys a workspace refuses, as this device holds it: an installed app they
+    /// signed is left out.
+    revoked: Box<Revoked>,
 }
+
+/// The publisher keys a workspace refuses, or why that is not known yet.
+pub type Revoked = dyn Fn(&str) -> Result<tilo_app_package::RevocationList, String> + Send + Sync;
 
 impl<H> WorkspaceCatalogue<H> {
     #[must_use]
-    pub const fn new(host: H, caller: tilo_actions::remote::Caller) -> Self {
-        Self { host, caller }
+    pub fn new(host: H, caller: tilo_actions::remote::Caller, revoked: Box<Revoked>) -> Self {
+        Self {
+            host,
+            caller,
+            revoked,
+        }
     }
 }
 
@@ -142,6 +152,13 @@ where
     /// program compiles against the app's own declarations, so an app whose surface this build
     /// does not ship is left out rather than named by a guess.
     fn catalogue(&self, workspace: &str) -> Catalogue {
+        let revoked = match (self.revoked)(workspace) {
+            Ok(revoked) => revoked,
+            Err(error) => {
+                tracing::warn!(%workspace, %error, "a task reads no app: whom the workspace trusts is not known");
+                return Catalogue::default();
+            }
+        };
         let query = tilo_actions::remote::CatalogueQuery {
             provider: Some(tilo_actions::remote::workspace_provider(workspace)),
             resource_name: Some(tilo_actions::remote::APPLICATION_RESOURCE_KIND.to_owned()),
@@ -168,7 +185,7 @@ where
         // the workspace lists by the surface the fleet's build of it publishes.
         let mut apps = Vec::new();
         let mut named = BTreeSet::new();
-        for package in super::package_runs::task_packages() {
+        for package in super::package_runs::task_packages(&revoked) {
             if named.insert(package.app) {
                 apps.push(App::Module(package.module));
             }
@@ -242,5 +259,64 @@ where
             return None;
         };
         page.rows.into_iter().find_map(|row| row.surface)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_actions::InvocationId;
+    use tilo_actions::remote::{
+        ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, InvocationReceipt,
+        InvocationState, InvokeRequest, Pending,
+    };
+
+    /// A workspace that counts what it is asked and answers no app.
+    struct Asked(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl ActionProvider for Asked {
+        fn query(
+            &self,
+            _: &Caller,
+            _: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Pending::ready(Ok(CataloguePage::default()))
+        }
+
+        fn invoke(
+            &self,
+            _: &Caller,
+            _: InvokeRequest,
+        ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+            Pending::ready(Err(ActionCallError::UnknownAction))
+        }
+
+        fn observe(&self, _: &Caller, _: &InvocationId) -> Option<InvocationState> {
+            None
+        }
+
+        fn cancel(&self, _: &Caller, _: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
+    // A task names no app of a workspace whose copy this device has not loaded: whom it refuses
+    // is not known, so none of its installed apps is judged by an empty list.
+    #[test]
+    fn a_task_in_a_workspace_not_loaded_names_no_app() {
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let catalogue = WorkspaceCatalogue::new(
+            Asked(Arc::clone(&asked)),
+            Caller::local_system(),
+            Box::new(|_| Err(super::super::package_runs::not_loaded())),
+        );
+        let read = catalogue.catalogue("0b7c7a52-6f7e-4a55-9a51-1c2f4b3f7e10");
+        assert!(read.apps.is_empty(), "no app is named");
+        assert_eq!(
+            asked.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "the workspace is not even asked"
+        );
     }
 }

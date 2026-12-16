@@ -125,8 +125,10 @@ impl HostConnections for Apps {
         if !crate::device::package_runs::runs_in_process(app) {
             return None;
         }
-        let revoked = crate::device::package_runs::revocations(&self.package_trust(workspace).1);
-        match crate::device::package_runs::verified_installed(workspace, app, &revoked) {
+        let verified = self.refused_publishers(workspace).and_then(|revoked| {
+            crate::device::package_runs::verified_installed(workspace, app, &revoked)
+        });
+        match verified {
             Ok(verified) => Some(tilo_workspace_service::tl_records::Package::Installed(
                 verified.module,
             )),
