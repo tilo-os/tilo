@@ -150,6 +150,10 @@ impl App {
         if !crate::window_toolbar::is_hosted() || !self.floating.window_bar.presents {
             return false;
         }
+        self.offers_search(opening)
+    }
+
+    pub(super) fn offers_search(&mut self, opening: SearchOpening) -> bool {
         match opening {
             SearchOpening::Find => self.window_search_offer() != SearchOffer::Nothing,
             SearchOpening::Replace => self.window_search_offer() == SearchOffer::Document,

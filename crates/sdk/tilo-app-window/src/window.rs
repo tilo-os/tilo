@@ -5716,9 +5716,21 @@ fn widget_rects(window: &dyn Widget) -> HashMap<String, ui::vello::kurbo::Rect> 
 const SEARCH: &str = "search";
 
 impl AppWindow {
-    fn searches(&self) -> bool {
-        self.composed()
-            .is_some_and(|shell| shell.events.contains_key(SEARCH))
+    /// The frame can keep the shelf's key while showing a document's
+    /// content and actions. Dispatch to the level that declared the event.
+    fn search_target(&self) -> Option<(Level, &str)> {
+        let shell = self.composed()?;
+        if shell.events.contains_key(SEARCH) {
+            return Some(match shell.key.strip_prefix(DETAIL) {
+                Some(key) => (Level::Detail, key),
+                None => (Level::Root, &shell.key),
+            });
+        }
+        let detail = crate::shell::shell_of(&self.detail.as_ref()?.tree)?;
+        detail
+            .events
+            .contains_key(SEARCH)
+            .then_some((Level::Detail, detail.key.as_str()))
     }
 
     /// How many rows the window's list shows now: the rows of the first list its views show, a
@@ -5739,19 +5751,16 @@ impl AppWindow {
     /// Whether the window's search narrows what the frame lists: the frame says where it goes. A
     /// document in the window is found in as well, so the one search does both.
     fn offers_search(&self) -> bool {
-        self.searches()
+        self.search_target().is_some()
     }
 
     /// Type `text` into the window's search: the frame narrows what it lists, as a place chosen in
     /// the sidebar narrows it. Closing the search widens it again.
     fn narrow_to(&mut self, text: &str) {
-        let Some(shell) = self.composed() else {
+        let Some((level, key)) = self.search_target() else {
             return;
         };
-        if !shell.events.contains_key(SEARCH) {
-            return;
-        }
-        let (level, key) = level_of(&shell.key);
+        let key = key.to_owned();
         if text.is_empty() {
             self.search_total = None;
         } else if self.search_total.is_none() {

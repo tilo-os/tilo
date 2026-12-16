@@ -214,8 +214,8 @@ impl PartRow {
             self.held = false;
             return;
         }
-        let controls = controls.filter(|_| self.window_controls);
         let held = controls.is_some();
+        let controls = controls.filter(|_| self.window_controls);
         let controls = controls.unwrap_or_default();
         if self.held != held || self.controls != controls {
             self.held = held;
@@ -542,6 +542,10 @@ impl PartRow {
         }
     }
 
+    fn search_visible(&self) -> bool {
+        self.shown.is_some() || (self.held && self.search.anchor().area() > 0.0)
+    }
+
     /// The input evidence of the window's search, beside the app's own: what the field
     /// holds and where the control stands, while the row shows.
     pub fn with_search_evidence(
@@ -549,7 +553,7 @@ impl PartRow {
         snapshot: Option<serde_json::Value>,
     ) -> Option<serde_json::Value> {
         let mut snapshot = snapshot?;
-        if self.shown.is_some()
+        if self.search_visible()
             && let Some(fields) = snapshot.as_object_mut()
         {
             let anchor = self.search.anchor();
@@ -577,9 +581,9 @@ impl PartRow {
     pub fn needs_frame(&self) -> bool {
         let now = tilo_ui_base::motion::frame_now();
         let lifting = self.control_lifts.iter().any(|lift| lift.is_moving(now));
-        (self.shown.is_some()
-            && (self.row.needs_animation_frame() || self.search.needs_animation_frame() || lifting))
-            || (self.held && lifting)
+        (self.shown.is_some() && self.row.needs_animation_frame())
+            || ((self.shown.is_some() || self.held)
+                && (lifting || self.search.needs_animation_frame()))
             || self.row.strip_moving()
     }
 
@@ -693,31 +697,12 @@ impl PartRow {
         event: &WindowEvent,
         input: &RowInput<'_>,
     ) -> (bool, bool) {
-        if self.shown.is_none() && (self.held || self.held_new_tab.area() > 0.0) {
-            if let WindowEvent::CursorMoved { position, .. } = event {
-                self.pointer = Point::new(position.x / input.scale, position.y / input.scale);
-            }
-            if let Some(routed) = self.route_held_new_tab(event) {
-                if routed.0 || routed.1 {
-                    self.repaint = true;
-                }
-                return routed;
-            }
-            if self.row.strip_band().is_some() && self.route_parts(event, Rect::ZERO) {
-                self.deliver_row_events(host);
-                self.repaint = true;
-                return (true, true);
-            }
-            let routed = self.route_window_controls(event).unwrap_or((false, false));
-            if routed.0 || routed.1 {
-                self.repaint = true;
-            }
-            return routed;
-        }
-        let (Some((_, rect)), Some(node)) = (self.shown.as_ref(), self.node) else {
+        let Some(node) = self.node else {
             return (false, false);
         };
-        let rect = *rect;
+        if self.shown.is_none() && !self.held && self.held_new_tab.area() <= 0.0 {
+            return (false, false);
+        }
         if let WindowEvent::CursorMoved { position, .. } = event {
             self.pointer = Point::new(position.x / input.scale, position.y / input.scale);
         }
@@ -756,6 +741,21 @@ impl PartRow {
         if searched {
             return (true, redraw);
         }
+        // A merged header has the same search field as a separate toolbar.
+        // Route it first so an expanded field owns the controls it covers.
+        if self.shown.is_none() {
+            if let Some(routed) = self.route_held_new_tab(event) {
+                if routed.0 || routed.1 {
+                    self.repaint = true;
+                }
+                return routed;
+            }
+            if self.row.strip_band().is_some() && self.route_parts(event, Rect::ZERO) {
+                self.deliver_row_events(host);
+                self.repaint = true;
+                return (true, true);
+            }
+        }
         // The window's own controls and the bar's empty ground: a press on a control runs
         // it, one on the ground moves the window (a double press maximizes it), and the
         // app's parts never see either.
@@ -765,6 +765,10 @@ impl PartRow {
             }
             return (took, redraw);
         }
+        let Some((_, rect)) = &self.shown else {
+            return (false, redraw);
+        };
+        let rect = *rect;
         let mut ctx = tilo_ui_base::widget::EventCtx {
             scale_factor: input.scale,
             modifiers: input.modifiers,
@@ -938,7 +942,7 @@ impl PartRow {
         if self.shown.is_some() || self.row.strip_band().is_some() {
             nodes.extend(self.row.accessibility());
         }
-        if self.shown.is_some() {
+        if self.search_visible() {
             nodes.extend(self.search.accessibility());
         } else if !self.held && self.held_new_tab.area() <= 0.0 {
             return nodes;
@@ -1017,10 +1021,7 @@ impl PartRow {
             self.repaint = true;
             return true;
         }
-        if self.shown.is_none() && self.row.strip_band().is_none() {
-            return false;
-        }
-        if target.starts_with("window-search-") {
+        if self.search_visible() && target.starts_with("window-search-") {
             let root = automerge::ROOT;
             let handled = self.search.perform_semantic_action(
                 target,
@@ -1034,6 +1035,9 @@ impl PartRow {
                 self.repaint = true;
             }
             return handled;
+        }
+        if self.shown.is_none() && self.row.strip_band().is_none() {
+            return false;
         }
         if !matches!(action, tilo_ui_base::a11y::Action::Activate) || !self.row.perform(target) {
             return false;

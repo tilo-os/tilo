@@ -113,7 +113,7 @@ impl PartRowHost for App {
     }
 
     fn takes_search(&mut self, opening: SearchOpening) -> bool {
-        self.window_bar_takes(opening)
+        self.offers_search(opening)
     }
 
     fn history_control(&self) -> Option<HistoryControl> {
@@ -442,8 +442,17 @@ impl PartBar {
                 ..Default::default()
             };
             let search = self.row.search_mut();
-            if furniture.search.area() > 0.0 {
-                search.place_trailing(furniture.search, furniture.row.x0, furniture.row.x0);
+            let mut anchor = furniture.search;
+            // Small windows leave the search button to the app. A keyboard
+            // search still needs room, even while the reading controls fade.
+            if anchor.area() <= 0.0 && search.is_open() {
+                let side = crate::widget::window_controls::CONTROL_PX;
+                let right = furniture.controls.content_limit(furniture.row);
+                let top = furniture.row.center().y - side / 2.0;
+                anchor = vello::kurbo::Rect::new(right - side, top, right, top + side);
+            }
+            if anchor.area() > 0.0 {
+                search.place_trailing(anchor, furniture.row.x0, furniture.row.x0);
             } else {
                 search.place(vello::kurbo::Rect::ZERO, 0.0);
             }
@@ -460,6 +469,13 @@ impl PartBar {
                 search,
                 state,
             );
+            search.draw_overlay(&mut tilo_ui_base::draw::DrawCtx::new(
+                scene,
+                transform,
+                &mut app.text_renderer,
+                &app.theme,
+                app.presence_ctx.draw_env(),
+            ));
         }
     }
 

@@ -131,7 +131,7 @@ fn the_window_shows_the_apps_parts_in_a_row_above_its_frame() {
     );
     let frame = Widget::get_rect(driver.root::<CallApp>());
     assert!(
-        (frame.y0 - TOOLBAR_ROW_HEIGHT).abs() < f64::EPSILON,
+        driver.frame_extent(driver.viewport()) == (TOOLBAR_ROW_HEIGHT, frame.height()),
         "the app's frame starts under the row: {frame:?}"
     );
     let mute = part(&driver, MUTE).expect("the microphone stands in the row");
@@ -220,7 +220,7 @@ fn a_window_that_draws_its_frame_has_one_bar_with_the_windows_controls() {
     assert!(driver.hosts_window_controls());
     let frame = Widget::get_rect(driver.root::<CallApp>());
     assert!(
-        (frame.y0 - TOOLBAR_ROW_HEIGHT).abs() < f64::EPSILON,
+        driver.frame_extent(driver.viewport()) == (TOOLBAR_ROW_HEIGHT, frame.height()),
         "the window has one bar: the app starts under it, not under two: {frame:?}"
     );
     for (target, name) in [
