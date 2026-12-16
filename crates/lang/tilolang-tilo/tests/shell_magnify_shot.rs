@@ -311,6 +311,21 @@ fn the_docks_items_keep_its_floor_while_one_magnifies() {
                 "{scenario}: {rect:?} keeps the floor at {floor}: {grown:?}"
             );
         }
+        // Switching away via the keyboard leaves the last pointer position over the dock.
+        shell
+            .harness
+            .send(&ui::winit::event::WindowEvent::Focused(false));
+        settle(&mut shell);
+        assert_eq!(tiles(&shell.harness.targets(), foot), at_rest, "{scenario}");
+        shell
+            .harness
+            .send(&ui::winit::event::WindowEvent::Focused(true));
+        shell.harness.hover_at(centre.x + 1.0, centre.y);
+        settle(&mut shell);
+        assert!(grew_in_place(
+            &tiles(&shell.harness.targets(), foot),
+            centre
+        ));
     }
 }
 

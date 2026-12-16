@@ -439,7 +439,8 @@ impl Widget for Magnify {
     ) {
         match event {
             winit::event::WindowEvent::CursorMoved { .. } => self.away = false,
-            winit::event::WindowEvent::CursorLeft { .. } => {
+            winit::event::WindowEvent::CursorLeft { .. }
+            | winit::event::WindowEvent::Focused(false) => {
                 self.away = true;
                 self.dirty = true;
             }
