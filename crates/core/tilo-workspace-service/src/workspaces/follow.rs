@@ -517,9 +517,7 @@ impl HostedWorkspace {
         if self
             .peer()
             .publication()
-            .sealed_history(app, document)
-            .iter()
-            .any(|write| write.signature == compaction.signature)
+            .has_sealed_write(app, document, compaction)
         {
             return Ok(true);
         }
@@ -1871,9 +1869,7 @@ fn holds_write(
     !peer.holds_waiting(app_id, document_id)
         && peer
             .publication()
-            .sealed_history(app_id, document_id)
-            .iter()
-            .any(|write| write.signature == envelope.signature)
+            .has_sealed_write(app_id, document_id, envelope)
 }
 
 /// The write `retained` holds, decoded; `None` for one that is not a write to
