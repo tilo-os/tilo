@@ -508,6 +508,134 @@ async fn a_file_its_saver_cannot_see_is_no_change_of_a_folder_shortcut() {
     host.shutdown().await;
 }
 
+/// A share follows the file it was given on: once a shared file is renamed and another file,
+/// one its saver cannot see, takes its old name, that other file is no change of the saver's
+/// shortcut, and its name is never told to them.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_taking_a_shared_files_old_name_is_no_change_of_its_savers_shortcut() {
+    use tilo_workspace_service::workspaces::fixtures::admit_device;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let host = test_host(dir.path(), &key, &owner).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Home").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    let puts = workspaces.puts();
+    let (_, theirs) = admit_device(workspaces, &workspace, &owner, 7).await;
+    let saver = hex::encode(theirs.user_public_key);
+    tree_folder(&puts, id, "Inbox").await;
+    tree_folder(&puts, id, "Private").await;
+    puts.change(id, None, &mut |tree| {
+        let inbox = tree
+            .resolve_path_ino("Inbox")
+            .ok_or_else(|| "the folder is not in the tree".to_owned())?;
+        tree.create_dir(inbox, "mine", tilo_clock::unix_now_ms())
+            .ok_or_else(|| "the folder was not made".to_owned())?;
+        let private = tree
+            .resolve_path_ino("Private")
+            .ok_or_else(|| "the folder is not in the tree".to_owned())?;
+        // Another size than the shared file's, so taking its name is a change wherever it shows.
+        tree.create_file(
+            private,
+            "salaries.pdf",
+            None,
+            4096,
+            tilo_clock::unix_now_ms(),
+        )
+        .map(|_| Value::Null)
+        .ok_or_else(|| "the file was not made".to_owned())
+    })
+    .await
+    .expect("the folders are in the tree");
+    tree_file(&puts, id, "Inbox", "report.pdf").await;
+    let mine = tree_node(&puts, id, "Inbox/mine").await;
+    let report = tree_node(&puts, id, "Inbox/report.pdf").await;
+    shared_alone(workspaces, &workspace, &owner, &saver, &[&mine, &report]).await;
+    let armed = [armed_on_folder(
+        workspaces,
+        &workspace,
+        (&saver, theirs.device_public_key),
+        "Inbox",
+    )
+    .await];
+    let mut watch = folders::FolderWatch::default();
+    watch
+        .watch(workspaces, folders::watched_folders(&armed))
+        .await;
+
+    // The shared file is renamed, and the file the saver cannot see takes its old name.
+    puts.change(id, None, &mut |tree| {
+        let inbox = tree
+            .resolve_path_ino("Inbox")
+            .ok_or_else(|| "the folder is not in the tree".to_owned())?;
+        let private = tree
+            .resolve_path_ino("Private")
+            .ok_or_else(|| "the folder is not in the tree".to_owned())?;
+        let now = tilo_clock::unix_now_ms();
+        (tree.rename(inbox, "report.pdf", inbox, "report-2026.pdf", now)
+            && tree.rename(private, "salaries.pdf", inbox, "report.pdf", now))
+        .then_some(Value::Null)
+        .ok_or_else(|| "the files were not moved".to_owned())
+    })
+    .await
+    .expect("the files moved");
+    tree_file(&puts, id, "Inbox/mine", "scan.pdf").await;
+    let (seen, _) = changed_until(&mut watch, workspaces, "mine/scan.pdf").await;
+    assert!(
+        !seen
+            .iter()
+            .any(|(file, change)| file == "report.pdf" && *change != "removed"),
+        "the file that took the shared file's old name is not the saver's to be told of: {seen:?}"
+    );
+    assert!(
+        seen.contains(&("report-2026.pdf".to_owned(), "created")),
+        "the shared file is still the saver's where it went: {seen:?}"
+    );
+    host.shutdown().await;
+}
+
+/// Let `saver` read nothing of `workspace`'s files but the tree's `nodes`, each shared with them
+/// by `owner`.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+async fn shared_alone(
+    workspaces: &tilo_workspace_service::workspaces::Workspaces,
+    workspace: &str,
+    owner: &tilo_user_identity::DeviceCert,
+    saver: &str,
+    nodes: &[&str],
+) {
+    use tilo_action_policy::{Answer, Grant, Grantee};
+
+    let owner_person = Grantee::person(hex::encode(owner.user_public_key));
+    let [records, ..] = tilo_workspace_service::files::access::nodes(workspace);
+    let mut commands = vec![Grant::new(
+        "no-files",
+        Grantee::person(saver.to_owned()),
+        records,
+        tilo_action_types::KindSet::READ,
+        Answer::Deny,
+        owner_person.clone(),
+    )];
+    for node in nodes {
+        commands.push(Grant::new(
+            format!("share:{node}"),
+            Grantee::person(saver.to_owned()),
+            fs_protocol::file_action::node_scope(workspace, node),
+            tilo_action_types::KindSet::READ,
+            Answer::Allow,
+            owner_person.clone(),
+        ));
+    }
+    for grant in commands {
+        workspaces
+            .commit_own_membership(workspace, WorkspaceMembershipCommand::Grant { grant }, None)
+            .await
+            .unwrap();
+    }
+}
+
 /// The shortcut `tidy` that `saver` saved from the device `starter` in `workspace`, armed on the
 /// folder `folder` of its tree, which the capability `inbox` shares with them.
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
