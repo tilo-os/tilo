@@ -1848,6 +1848,10 @@ async fn mount_owned_by(
     let fs = QuickFS::over(namespace, hydrator).with_owner(owner);
     let mut config = Config::default();
     config.mount_options = vec![MountOption::FSName("quickfs_owner".to_string())];
+    // As the files service mounts it: the kernel checks access by what the mount presents.
+    if owner.is_some() {
+        config.mount_options.push(MountOption::DefaultPermissions);
+    }
     if allow_other {
         config.acl = fuser::SessionACL::All;
     }
@@ -1911,27 +1915,17 @@ async fn the_workspace_answers_only_the_account_it_is_presented_as() {
         if uid == 0 && std::path::Path::new("/usr/bin/setpriv").is_file() {
             let person = 65534;
             let (dir, session, store) = mount_owned_by(Some((person, person)), true).await;
-            let stat_as = |id: u32| {
+            let config = dir.path().join(".config");
+            let stat_as = |id: u32, path: &std::path::Path| {
                 std::process::Command::new("/usr/bin/setpriv")
                     .args(["--reuid", &id.to_string(), "--regid", &id.to_string()])
                     .args(["--clear-groups", "stat", "-c", "%u:%g"])
-                    .arg(dir.path())
-                    .arg(dir.path().join(".config"))
+                    .arg(path)
                     .output_locked()
                     .expect("setpriv runs")
             };
-            let out = stat_as(person);
-            assert!(
-                out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-            assert_eq!(
-                String::from_utf8_lossy(&out.stdout),
-                format!("{person}:{person}\n{person}:{person}\n")
-            );
-            for id in [65533, 0] {
-                let out = stat_as(id);
+            let refused = |id: u32| {
+                let out = stat_as(id, &config);
                 assert!(!out.status.success(), "account {id} is answered");
                 assert!(out.stdout.is_empty(), "account {id} is shown the files");
                 assert!(
@@ -1939,7 +1933,27 @@ async fn the_workspace_answers_only_the_account_it_is_presented_as() {
                     "{}",
                     String::from_utf8_lossy(&out.stderr)
                 );
+            };
+            // Before anyone looked, the mount itself refuses another account, and root.
+            refused(65533);
+            refused(0);
+            // The person sees their folder, which leaves its names and attributes with the
+            // kernel for a while.
+            for path in [dir.path(), config.as_path()] {
+                let out = stat_as(person, path);
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&out.stdout),
+                    format!("{person}:{person}\n")
+                );
             }
+            // Another account still learns nothing of what is in it: the kernel refuses it the
+            // way in, so what it keeps is never shown.
+            refused(65533);
             shutdown_fuse_fixture(session, dir.path(), store).await;
         } else {
             let (dir, session, store) = mount_owned_by(Some((4242, 4343)), false).await;

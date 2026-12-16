@@ -3001,6 +3001,30 @@ mod one_account {
         );
     }
 
+    /// The mount's root is presented as the person's alone (no one else's to enter), so the
+    /// kernel, checking access by what the mount presents, lets no other account in to see what
+    /// it keeps of the folder's names and attributes.
+    #[tokio::test]
+    async fn the_folder_is_presented_as_the_persons_alone_to_enter() {
+        let procs = processes(&[(4710, PERSON_ACCOUNT)]);
+        let (_, fs) = folder(&procs);
+        create(&fs, 4710, b"diary.txt").unwrap();
+        let person = Asker::new(4710, PERSON_ACCOUNT, PERSON_ACCOUNT);
+        let root = fs.presented_to(person, fs.attr_for_request(ROOT_INO, None).unwrap());
+        assert_eq!((root.uid, root.gid), (PERSON_ACCOUNT, PERSON_ACCOUNT));
+        assert_eq!(
+            root.perm & 0o077,
+            0,
+            "the folder is open to other accounts: {:o}",
+            root.perm
+        );
+        assert_eq!(
+            root.perm & 0o700,
+            0o700,
+            "the person cannot use their own folder"
+        );
+    }
+
     /// A process of the person whose process table is slow to read (git's index-pack writing a
     /// pack while another of its threads faults in a page it maps from this folder) writes as
     /// the person once it is read, however long that takes; and another process's write is not
