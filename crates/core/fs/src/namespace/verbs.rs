@@ -10,10 +10,15 @@
 //! leading `/`, no `.` and no `..`. The tree holds files and folders and nothing that points
 //! elsewhere, so no part of a path leads out of the workspace. A verb is checked whole before
 //! it changes anything; whoever calls one that is refused keeps none of what it wrote.
+//!
+//! A verb carried out for a caller who may not read some of the tree reads those items as
+//! missing ([`Namespace::hiding`]): it answers as it would were they not there, and a copy
+//! leaves them out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
+use std::ops::{Deref, DerefMut};
 
-use crate::node::FileType;
+use crate::node::{FileAttr, FileType};
 
 use super::{Namespace, ROOT_ID, ROOT_INO, ResourceWrite, hash_from_hex, join, plain};
 
@@ -123,14 +128,88 @@ fn within(inner: &str, outer: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// The tree with some of its nodes read as missing by the verbs, until it is dropped
+/// ([`Namespace::hiding`]).
+pub struct Hiding<'a>(&'a mut Namespace);
+
+impl Deref for Hiding<'_> {
+    type Target = Namespace;
+
+    fn deref(&self) -> &Namespace {
+        self.0
+    }
+}
+
+impl DerefMut for Hiding<'_> {
+    fn deref_mut(&mut self) -> &mut Namespace {
+        self.0
+    }
+}
+
+impl Drop for Hiding<'_> {
+    fn drop(&mut self) {
+        self.0.hidden.clear();
+    }
+}
+
 impl Namespace {
+    /// The tree with `nodes` read as missing by the verbs and the reads by a path
+    /// ([`Self::list_folder`], [`Self::file_at`]) until the guard is dropped: a verb answers as
+    /// it would were they not there, a copy leaves them and all they hold out, and the trash
+    /// holds none of them. What is in the way of a verb's destination is still in the way. The
+    /// mount reads the tree as it is meanwhile.
+    pub fn hiding(&mut self, nodes: HashSet<String>) -> Hiding<'_> {
+        self.hidden = nodes;
+        Hiding(self)
+    }
+
+    /// Each node below `id` (none for a file), by itself and then each folder above it up to
+    /// `id`, nearest first, `id` itself left out.
+    #[must_use]
+    pub fn chains_below(&self, id: &str) -> Vec<Vec<String>> {
+        let mut chains = Vec::new();
+        let mut open: Vec<Vec<String>> = vec![Vec::new()];
+        while let Some(above) = open.pop() {
+            let parent = above.first().map_or(id, String::as_str);
+            for child in self.tree.children(parent) {
+                let mut chain = Vec::with_capacity(above.len().saturating_add(1));
+                chain.push(child.to_string());
+                chain.extend(above.iter().cloned());
+                open.push(chain.clone());
+                chains.push(chain);
+            }
+        }
+        chains
+    }
+
+    /// The entry `name` of the folder `parent`, unless it is one the verbs read as missing.
+    fn seen(&mut self, parent: u64, name: &str) -> Option<FileAttr> {
+        let attr = self.lookup(parent, name)?;
+        (!self.is_hidden(attr.ino.into())).then_some(attr)
+    }
+
+    /// Whether the node `ino` is one the verbs read as missing.
+    fn is_hidden(&self, ino: u64) -> bool {
+        !self.hidden.is_empty()
+            && self
+                .id_for_ino(ino)
+                .is_some_and(|id| self.hidden.contains(id))
+    }
+
+    /// The entries of the trash, but for those the verbs read as missing.
+    fn trashed_seen(&self) -> Vec<String> {
+        let mut trashed = self.directly_trashed();
+        trashed.retain(|id| !self.hidden.contains(id));
+        trashed
+    }
+
     /// The folder at `path` when all of it is there, `None` when a folder on the way is not.
     fn folder_if_there(&mut self, path: &str) -> Result<Option<u64>, String> {
         let mut at = ROOT_INO;
         let mut walked = String::new();
         for name in names(path)? {
             walked = join(&walked, name);
-            at = match self.lookup(at, name) {
+            at = match self.seen(at, name) {
                 Some(attr) if attr.kind == FileType::Directory => attr.ino.into(),
                 Some(_) => return Err(format!("{walked:?} is a file, not a folder")),
                 None => return Ok(None),
@@ -190,7 +269,7 @@ impl Namespace {
             let holder = join(&base, &folders.join("/"));
             let parent = self.folder_at(&holder)?;
             let path = join(&holder, name);
-            let attr = self.lookup(parent, name).ok_or_else(|| no_entry(&path))?;
+            let attr = self.seen(parent, name).ok_or_else(|| no_entry(&path))?;
             let ino: u64 = attr.ino.into();
             if !seen.insert(ino) {
                 return Err(format!("{path:?} is named twice"));
@@ -248,12 +327,12 @@ impl Namespace {
 
     /// The files and folders of the folder `ino`, each with its name's bytes.
     fn held_by(&mut self, ino: u64) -> Vec<(u64, Vec<u8>)> {
-        self.readdir(ino)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(child, _, name)| (child, name.as_bytes().to_vec()))
-            .filter(|(_, name)| name != b"." && name != b"..")
-            .collect()
+        let held = self.readdir(ino).unwrap_or_default().into_iter();
+        held.filter(|(child, _, name)| {
+            name.as_bytes() != b"." && name.as_bytes() != b".." && !self.is_hidden(*child)
+        })
+        .map(|(child, _, name)| (child, name.as_bytes().to_vec()))
+        .collect()
     }
 
     /// Count into `count` the nodes a copy of `ino` (at `path`) makes, refusing what a copy
@@ -506,7 +585,7 @@ impl Namespace {
         if entries.is_empty() {
             return Err("no entry is named".to_owned());
         }
-        let trashed = self.directly_trashed();
+        let trashed = self.trashed_seen();
         let mut ids: Vec<String> = Vec::new();
         let mut places = BTreeSet::new();
         for entry in entries {
@@ -579,7 +658,7 @@ impl Namespace {
     /// # Errors
     /// No entry named, one the trash does not hold, or a name several in the trash have.
     pub fn purge_entries(&mut self, entries: &[String], all: bool) -> Result<Changed, String> {
-        let trashed = self.directly_trashed();
+        let trashed = self.trashed_seen();
         let mut ids = if all { trashed.clone() } else { Vec::new() };
         if !all && entries.is_empty() {
             return Err("no entry is named".to_owned());
@@ -1021,5 +1100,59 @@ mod tests {
         assert!(!is_folder(&tree, "a/x") && !is_folder(&tree, "x"));
         assert_eq!(content_at(&tree, "a/one.txt"), hash_from_hex(&hash(5)));
         assert_eq!(content_at(&tree, "b/one.txt"), hash_from_hex(&hash(6)));
+    }
+
+    #[test]
+    fn a_hidden_node_is_missing_to_the_verbs_until_the_guard_goes() {
+        let mut tree = Namespace::new("server").unwrap();
+        put(&mut tree, "Trip/private", "secret.md", &hash(1), 1, 1);
+        put(&mut tree, "Trip", "open.md", &hash(2), 1, 1);
+        tree.trash_entries("Trip", &listed(&["open.md"])).unwrap();
+        put(&mut tree, "Trip", "open.md", &hash(2), 1, 1);
+        let private = tree.entry_at("Trip/private").unwrap().id;
+        let trashed = tree.directly_trashed();
+        let trip = tree.entry_at("Trip").unwrap().id;
+        assert_eq!(
+            tree.chains_below(&trip).len(),
+            3,
+            "Trip holds private, its file and open.md"
+        );
+
+        let mut hidden = tree.hiding([private].into_iter().chain(trashed).collect());
+        assert_eq!(
+            hidden
+                .move_entries("Trip/private", &listed(&["secret.md"]), "Trip", false, 2)
+                .err(),
+            Some("the workspace has no folder \"Trip/private\"".to_owned())
+        );
+        assert_eq!(
+            hidden.rename_entry("Trip", "private", "shown", 2).err(),
+            Some("the workspace has no \"Trip/private\"".to_owned())
+        );
+        assert!(hidden.file_at("Trip/private/secret.md").is_err());
+        assert_eq!(
+            hidden.restore_entries(&listed(&["open.md"])).err(),
+            Some("the trash holds no \"open.md\"".to_owned())
+        );
+        let listed_trip: Vec<String> = (hidden.list_folder("Trip", 0, MOST_LISTED).unwrap())
+            .entries
+            .into_iter()
+            .map(|row| row.name)
+            .collect();
+        assert_eq!(listed_trip, ["open.md"]);
+        hidden
+            .copy_entries("", &listed(&["Trip"]), "Copy", 2)
+            .unwrap();
+        drop(hidden);
+        assert!(is_folder(&tree, "Copy/Trip"));
+        assert!(content_at(&tree, "Copy/Trip/open.md").is_some());
+        assert!(
+            tree.entry_at("Copy/Trip/private").is_none(),
+            "the copy leaves it out"
+        );
+
+        // The guard gone, the tree reads whole again.
+        assert!(tree.file_at("Trip/private/secret.md").is_ok());
+        tree.rename_entry("Trip", "private", "shown", 3).unwrap();
     }
 }

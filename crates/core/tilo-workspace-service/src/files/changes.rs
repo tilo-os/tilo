@@ -24,7 +24,7 @@ use tilo_fs::namespace::{Changed, Namespace, Written};
 use tilo_server_protocol::WorkspaceId;
 
 use super::{OpenedFiles, Putting, put_scope};
-use tilo_broker_core::services::FilesPutCall;
+use tilo_broker_core::services::{FilesConfirm, FilesPutCall};
 
 /// One verb's change of the tree, answered with what the verb answers.
 pub(super) type TreeChange<'a> = Box<dyn FnMut(&mut Namespace) -> Result<Value, String> + 'a>;
@@ -34,7 +34,7 @@ pub(super) type TreeChange<'a> = Box<dyn FnMut(&mut Namespace) -> Result<Value, 
 const MOST_TEXT_BYTES: usize = 256 * 1024;
 
 /// Packs entries of a folder into an archive written beside them.
-const COMPRESS: &str = "compress";
+pub(super) const COMPRESS: &str = "compress";
 /// Unpacks an archive of the tree into a new folder.
 pub(super) const EXTRACT: &str = "extract";
 
@@ -445,8 +445,10 @@ impl OpenedFiles {
     /// Carry out Files' `verb` on `workspace`'s folder as `arguments` say, as one change of its
     /// tree made in `call`'s context, and answer what changed and the call it was.
     ///
-    /// `confirm` is asked once what the change needs is ready and before the tree is touched:
-    /// whether the workspace still lets the caller change its files.
+    /// `confirm` is asked once what the change needs is ready and before the tree is touched,
+    /// with the items it writes and reads: whether the workspace still lets the caller change
+    /// them, and which of them it reads as missing for the caller. An archive's entries, or the
+    /// archive unpacked, are asked about the same way before they are read.
     ///
     /// # Errors
     /// A call naming a device (whose own disk only that device changes), a path that is none of
@@ -459,7 +461,7 @@ impl OpenedFiles {
         verb: &str,
         arguments: &Map<String, Value>,
         call: Option<FilesPutCall<'_>>,
-        confirm: &dyn Fn() -> bool,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<Value, String> {
         if arguments.contains_key("device") {
             return Err(
@@ -480,7 +482,7 @@ impl OpenedFiles {
             WRITE_FILE | COMPRESS => {
                 let writing = if verb == COMPRESS {
                     Writing {
-                        putting: self.compressed(workspace, arguments)?,
+                        putting: self.compressed(workspace, arguments, confirm)?,
                         replace: false,
                     }
                 } else {
@@ -503,7 +505,7 @@ impl OpenedFiles {
                     Ok(written(verb, &done, size, invocation))
                 })
             }
-            EXTRACT => self.extract_change(workspace, arguments, now, invocation)?,
+            EXTRACT => self.extract_change(workspace, arguments, (now, invocation), confirm)?,
             UNDO => Box::new(|tree| {
                 let held = |hash: &str| {
                     self.read(workspace, hash).is_some()
@@ -533,14 +535,18 @@ impl OpenedFiles {
                 Ok(answer(verb, &changed, invocation))
             }),
         };
-        if !confirm() {
-            return Err("the workspace no longer lets this caller change its files".to_owned());
-        }
+        // Decided with the tree as the change finds it, the items it writes and reads read from
+        // it; what the caller may not read the verb reads as missing.
+        let mut confirmed = |tree: &mut Namespace| {
+            let items = super::written::by_verb(tree, verb, arguments);
+            let mut tree = items.confirmed(tree, confirm)?;
+            change(&mut tree)
+        };
         tilo_rt::app()
             .block_on(
                 self.workspaces
                     .puts()
-                    .change(workspace, acting, &mut *change),
+                    .change(workspace, acting, &mut confirmed),
             )
             .map_err(|error| error.to_string())?
     }

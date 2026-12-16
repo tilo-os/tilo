@@ -26,6 +26,7 @@ use super::opened::{reads::opened_chunk, tree_route};
 use super::{CONTENT_WAIT, FilesWatch, WorkspaceSource};
 use crate::content::{CrdtRoute, RouteContent};
 use crate::workspaces::Workspaces;
+use tilo_broker_core::services::{FilesConfirm, FilesItems};
 
 /// Why a read of a workspace's content did not answer its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,6 +374,21 @@ impl Paths {
         bytes: &[u8],
         replace: bool,
     ) -> Result<(), String> {
+        self.write_admitted(workspace, (path, bytes), replace, &|_| Ok(Vec::new()))
+    }
+
+    /// [`Self::write`], once `admits` lets the file be written where it goes: asked with the
+    /// tree as the change finds it, with the item the file is or goes to ([`FilesConfirm`]).
+    ///
+    /// # Errors
+    /// As [`Self::write`], or what `admits` refuses it with.
+    pub fn write_admitted(
+        &self,
+        workspace: &str,
+        (path, bytes): (&str, &[u8]),
+        replace: bool,
+        admits: &FilesConfirm<'_>,
+    ) -> Result<(), String> {
         let id = workspace_id(workspace)?;
         let path = path_of(path)?;
         if path.is_empty() {
@@ -385,6 +401,10 @@ impl Paths {
         let content = self.content()?;
         content.offer(&CrdtRoute::app(FILES_APP, workspace), &hash, bytes)?;
         self.change(id, |tree| {
+            admits(FilesItems {
+                writes: Some(&[super::opened::written::at_path(tree, &path)]),
+                reads: &[],
+            })?;
             tree.write_file(
                 &folder,
                 &name,

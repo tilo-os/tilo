@@ -329,3 +329,10 @@ agent-key-revoked = This agent's access was revoked: its person took its key bac
 # person's own, and what they do next: nothing ran, and they confirm it themselves in Tilo on a
 # device of theirs. The words say nothing of whether this computer keeps their root.
 device-root-action-needs-your-press = Nothing changed: this needs your own confirmation, in Tilo on one of your devices. A program can't confirm it for you.
+
+files-put-kept-out = A rule keeps you from putting files into this folder.
+files-change-kept-out = A rule keeps you from changing files in this folder.
+files-change-any-kept-out = You can't take this back: a rule keeps you from changing some of the workspace's files.
+files-keep-kept-out = A rule keeps you from saving files to “{ $folder }”.
+files-workspace-gone = This device no longer keeps the workspace's files.
+files-change-taken-back = You can no longer change this workspace's files.

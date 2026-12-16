@@ -869,19 +869,48 @@ impl Inner {
                 held.workspaces.record_content_service(),
                 tilo_rt::part().handle().clone(),
             );
+            // The file is the person's own write: a rule keeping them from writing the folder
+            // it lands in refuses it there, as it refuses anything else they write into it.
+            let caller = Caller::local_person(hex::encode(held.workspaces.copies().device_person()))
+                .in_workspace(&workspace);
+            let kept_out = std::cell::Cell::new(false);
+            let admits = |items: tilo_broker_core::services::FilesItems<'_>| {
+                let kept = tilo_server_protocol::WorkspaceId::parse(&workspace)
+                    .and_then(|id| held.workspaces.workspace(id))
+                    .ok_or_else(|| crate::i18n::t("files-workspace-gone"))?;
+                let verbs = (
+                    tilo_clock::unix_now(),
+                    collab_types::files_call_verbs(fs_protocol::tree::WRITE_FILE),
+                );
+                if super::local_files::LocalFiles::may_write_items(
+                    &kept,
+                    &caller,
+                    verbs,
+                    items.writes,
+                ) {
+                    return Ok(Vec::new());
+                }
+                kept_out.set(true);
+                Err(crate::i18n::t_args(
+                    "files-keep-kept-out",
+                    &[("folder", folder.clone().into())],
+                ))
+            };
             let mut tried = 0_u32;
             loop {
                 let candidate = free_name(&name, tried);
-                match writing.write(
+                match writing.write_admitted(
                     &workspace,
-                    &format!("{folder}/{candidate}"),
-                    &bytes,
+                    (&format!("{folder}/{candidate}"), &bytes),
                     tried > 0,
+                    &admits,
                 ) {
                     Ok(()) => {
                         tracing::info!(%candidate, "a file arrived from one of the person's devices");
                         return Ok(());
                     }
+                    // Another name lands in the same folder: refused all the same.
+                    Err(reason) if kept_out.get() => return Err(ReadError::Failed(reason)),
                     Err(reason) if tried < 99 => {
                         tried = tried.saturating_add(1);
                         tracing::debug!(%reason, "a received file's name is taken");

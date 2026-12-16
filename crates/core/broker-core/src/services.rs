@@ -21,8 +21,8 @@ pub use agent_sessions::{
 };
 pub use own_device::{OwnDeviceActions, OwnDeviceOutcome};
 pub use resource_requests::{
-    Decided, DeviceSelf, FilesEntry, FilesPutCall, KEYLESS_AGENT, LandedInvocations,
-    ResourceAnswer, ResourceRequestContext, ResourceServices,
+    Decided, DeviceSelf, FilesConfirm, FilesEntry, FilesItems, FilesPutCall, KEYLESS_AGENT,
+    LandedInvocations, ResourceAnswer, ResourceRequestContext, ResourceServices,
 };
 pub use workspace_memberships::{WorkspaceMemberships, WorkspaceStatusFuture};
 pub use workspace_nodes::{WorkspaceNodeActions, WorkspaceNodeAsk, WorkspaceNodeOutcome};

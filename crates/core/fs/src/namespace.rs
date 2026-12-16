@@ -59,8 +59,8 @@ pub use kernel_changes::KernelChanges;
 pub use leases::{LeaseRequest, VersionFence, WriteLease};
 pub use posix::{DEFAULT_DIR_MODE, DEFAULT_FILE_MODE, PosixAttrs};
 pub use verbs::{
-    Changed, FileAt, FileToPut, MOST_COPIED, MOST_LISTED, Page, PlacedFile, Row, Touched, Trashed,
-    Written, in_workspace, no_entry, no_folder,
+    Changed, FileAt, FileToPut, Hiding, MOST_COPIED, MOST_LISTED, Page, PlacedFile, Row, Touched,
+    Trashed, Written, in_workspace, no_entry, no_folder,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -585,6 +585,9 @@ pub struct Namespace {
     /// The files the tree holds where its root reaches them, kept as it changes.
     files: files::TreeFiles,
     aliases_read: files::AliasesRead,
+    /// The nodes the verbs read as missing while one is carried out for a caller who may not
+    /// read them ([`Self::hiding`]); empty otherwise.
+    hidden: HashSet<String>,
 }
 
 /// Cheap fingerprint of a [`Namespace`]: its document heads. Equal tokens mean no node,
@@ -887,6 +890,7 @@ impl Namespace {
             meta_reads: MetaReads::default(),
             files: files::TreeFiles::default(),
             aliases_read: files::AliasesRead::default(),
+            hidden: HashSet::new(),
         };
         let root = NodeId::from(ROOT_ID);
         ns.ino_to_id.insert(ROOT_INO, NodeId::clone(&root));

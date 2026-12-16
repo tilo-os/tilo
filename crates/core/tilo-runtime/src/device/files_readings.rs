@@ -422,7 +422,7 @@ mod tests {
             _workspace: WorkspaceId,
             _arguments: &serde_json::Map<String, Value>,
             _call: Option<FilesPutCall<'_>>,
-            _confirm: &dyn Fn() -> bool,
+            _confirm: &tilo_app_host::services::FilesConfirm<'_>,
         ) -> Result<Value, String> {
             Err("a put is not this test's".to_owned())
         }
@@ -506,7 +506,7 @@ mod tests {
             _verb: &str,
             _arguments: &serde_json::Map<String, Value>,
             _call: Option<FilesPutCall<'_>>,
-            _confirm: &dyn Fn() -> bool,
+            _confirm: &tilo_app_host::services::FilesConfirm<'_>,
         ) -> Result<Value, String> {
             Err("a change is not this test's".to_owned())
         }

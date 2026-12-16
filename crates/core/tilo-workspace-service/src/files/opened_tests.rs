@@ -288,7 +288,7 @@ impl Put {
                         self.workspace,
                         arguments.as_object().unwrap(),
                         call,
-                        &|| true,
+                        &|_| Ok(Vec::new()),
                     )
                 })
                 .join()
@@ -318,7 +318,7 @@ impl Put {
                             context,
                             request: &request,
                         }),
-                        &|| true,
+                        &|_| Ok(Vec::new()),
                     )
                 })
                 .join()

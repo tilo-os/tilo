@@ -13,11 +13,13 @@ use tilo_archive::{Compression, Flow, Format, Kind, Packing};
 use tilo_fs::namespace::{FileToPut, MOST_LISTED, Namespace};
 use tilo_server_protocol::WorkspaceId;
 
-use super::changes::{EXTRACT, TreeChange, folder, listed, word};
+use super::changes::{COMPRESS, EXTRACT, TreeChange, folder, listed, word};
+use super::written::read_by_archive;
 use super::{OpenedFiles, Putting, put_scope};
+use tilo_broker_core::services::FilesConfirm;
 
 /// `folder/name`, or `name` in the workspace's own folder.
-fn joined(folder: &str, name: &str) -> String {
+pub(super) fn joined(folder: &str, name: &str) -> String {
     match folder.trim_matches('/') {
         "" => name.to_owned(),
         folder => format!("{folder}/{name}"),
@@ -77,11 +79,13 @@ impl OpenedFiles {
     }
 
     /// The archive `compress` writes: the `entries` of `folder`, each under its own name with
-    /// everything in it, packed as `name` says (`.zip`, or `.tar.zst`) and kept as content.
+    /// everything in it, packed as `name` says (`.zip`, or `.tar.zst`) and kept as content. What
+    /// `confirm` answers the caller may not read is packed as if it were not there.
     pub(super) fn compressed(
         &self,
         workspace: WorkspaceId,
         arguments: &Map<String, Value>,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<Putting, String> {
         let dir = folder(arguments, "folder")?;
         let name = word(arguments, "name")?;
@@ -98,9 +102,11 @@ impl OpenedFiles {
         let mut found = Vec::new();
         tilo_rt::app()
             .block_on(self.workspaces.puts().read(workspace, &mut |tree| {
+                let packed = read_by_archive(tree, COMPRESS, arguments);
+                let mut tree = packed.confirmed(tree, confirm)?;
                 for entry in &entries {
                     let path = joined(&dir, entry);
-                    held(tree, &path, split(&path).1, &mut found)?;
+                    held(&mut tree, &path, split(&path).1, &mut found)?;
                 }
                 Ok(Value::Null)
             }))
@@ -139,17 +145,21 @@ impl OpenedFiles {
 
     /// What `extract` puts into the tree: the new folder `to` names, each file of the archive
     /// `entry` of `folder` below it, kept as content, and each folder it holds. An archive with a
-    /// name that climbs out of its folder, or that names one path twice, refuses the whole.
+    /// name that climbs out of its folder, or that names one path twice, refuses the whole. An
+    /// archive `confirm` answers the caller may not read is one that is not there.
     pub(super) fn extracted(
         &self,
         workspace: WorkspaceId,
         arguments: &Map<String, Value>,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<(String, Vec<Putting>, Vec<String>), String> {
         let path = joined(&folder(arguments, "folder")?, &word(arguments, "entry")?);
         let into = word(arguments, "to")?.trim_matches('/').to_owned();
         let mut found = None;
         tilo_rt::app()
             .block_on(self.workspaces.puts().read(workspace, &mut |tree| {
+                let archive = read_by_archive(tree, EXTRACT, arguments);
+                let mut tree = archive.confirmed(tree, confirm)?;
                 found = Some(tree.file_at(&path)?.content);
                 Ok(Value::Null)
             }))
@@ -230,10 +240,10 @@ impl OpenedFiles {
         &self,
         workspace: WorkspaceId,
         arguments: &Map<String, Value>,
-        now: u64,
-        invocation: Option<tilo_actions::InvocationId>,
+        (now, invocation): (u64, Option<tilo_actions::InvocationId>),
+        confirm: &FilesConfirm<'_>,
     ) -> Result<TreeChange<'static>, String> {
-        let (into, puttings, folders) = self.extracted(workspace, arguments)?;
+        let (into, puttings, folders) = self.extracted(workspace, arguments, confirm)?;
         let sealing = self.sealing(workspace)?;
         let named = self.named_for_the_tree(workspace, sealing.as_ref(), puttings)?;
         self.same_keys(workspace, sealing.as_ref())?;

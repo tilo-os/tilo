@@ -38,9 +38,27 @@ impl QuickFS {
         if components.is_empty() {
             return Ok(());
         }
-        self.admit_as(None, None, fs_protocol::file_action::verbs::NEW_FOLDER)?;
+        let within = self.deepest_folder(&components);
+        self.admit_within(
+            None,
+            (None, Some(within)),
+            fs_protocol::file_action::verbs::NEW_FOLDER,
+        )?;
         let ino = self.ensure_dir_components(&components)?;
         self.set_posix(ino, PosixAttrs::default_for(true), true)
+    }
+
+    /// The deepest folder on `components` that is there: where the first of the rest is made,
+    /// and the folders a Deny on writing holds that off from.
+    fn deepest_folder(&self, components: &[Vec<u8>]) -> u64 {
+        let mut at = ROOT_INO;
+        for name in components {
+            match self.lookup_kind(at, name) {
+                Some((ino, FileType::Directory)) => at = ino,
+                _ => break,
+            }
+        }
+        at
     }
 
     /// Give `ino` the permission bits of `mode`, as `chmod` and a create's mode do.
@@ -142,9 +160,10 @@ impl QuickFS {
             Some((_, found)) => found.map(|(ino, _)| ino),
             None => self.ino_at(&components),
         };
-        self.admit_as(
+        let within = resolved.map_or_else(|| self.deepest_folder(parents), |(parent, _)| parent);
+        self.admit_within(
             None,
-            existing,
+            (existing, Some(within)),
             if existing.is_some() {
                 fs_protocol::file_action::verbs::WRITE
             } else {

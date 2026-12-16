@@ -577,28 +577,6 @@ impl Filesystem for QuickFS {
         flags: RenameFlags,
         reply: ReplyEmpty,
     ) {
-        let _answering = self.activity.begin();
-        let (Node::Tree(parent), Node::Tree(newparent)) =
-            (self.layout.node(parent.0), self.layout.node(newparent.0))
-        else {
-            reply.error(to_errno(EROFS));
-            return;
-        };
-        let (parent, newparent) = (INodeNo(parent), INodeNo(newparent));
-        let _writer = match self.admit_named(
-            req.pid(),
-            parent.0,
-            name.as_bytes(),
-            fs_protocol::file_action::verbs::MOVE,
-        ) {
-            Ok(writer) => writer,
-            Err(errno) => {
-                reply.error(to_errno(errno));
-                return;
-            }
-        };
-        let name = name.as_bytes();
-        let newname = newname.as_bytes();
         #[cfg(target_os = "linux")]
         let unsupported_flags = flags.difference(RenameFlags::RENAME_NOREPLACE);
         #[cfg(not(target_os = "linux"))]
@@ -608,26 +586,16 @@ impl Filesystem for QuickFS {
             return;
         }
         #[cfg(target_os = "linux")]
-        if flags.contains(RenameFlags::RENAME_NOREPLACE)
-            && self.ns().lookup(newparent.0, newname).is_some()
-        {
-            reply.error(to_errno(EEXIST));
-            return;
-        }
-        // Both ends: the source a writable name in the view, the destination a writable new name
-        // in a directory in the view.
-        if let Err(e) = self
-            .check_existing_name(parent.0, name)
-            .and_then(|()| self.check_new_name(newparent.0, newname))
-        {
-            reply.error(to_errno(e));
-            return;
-        }
-        match self.rename_named(parent.0, name, newparent.0, newname) {
-            Ok(()) => {
-                self.publish();
-                reply.ok();
-            }
+        let no_replace = flags.contains(RenameFlags::RENAME_NOREPLACE);
+        #[cfg(not(target_os = "linux"))]
+        let no_replace = false;
+        match self.rename_request(
+            req.pid(),
+            (parent.0, name.as_bytes()),
+            (newparent.0, newname.as_bytes()),
+            no_replace,
+        ) {
+            Ok(()) => reply.ok(),
             Err(error) => reply.error(to_errno(error)),
         }
     }
@@ -983,6 +951,46 @@ impl Filesystem for QuickFS {
 /// into the folder does (a measurement of the mount, say) goes through the same steps. Inodes are
 /// the kernel's, and `pid` is the process that asked.
 impl QuickFS {
+    /// `rename` of `name` in the folder `parent` to `newname` in the folder `newparent`, refused
+    /// where `newname` is taken there when `no_replace`.
+    ///
+    /// # Errors
+    /// The errno the request is answered with.
+    pub fn rename_request(
+        &self,
+        pid: u32,
+        (parent, name): (u64, &[u8]),
+        (newparent, newname): (u64, &[u8]),
+        no_replace: bool,
+    ) -> Result<(), i32> {
+        let _answering = self.activity.begin();
+        let (Node::Tree(parent), Node::Tree(newparent)) =
+            (self.layout.node(parent), self.layout.node(newparent))
+        else {
+            return Err(EROFS);
+        };
+        // The destination is decided as the source is: a Deny on writing the folder it goes
+        // into, or on what it takes the place of, holds the move off. Its note is let go first,
+        // so the source's is the one this request writes under.
+        drop(self.admit_named(
+            pid,
+            newparent,
+            newname,
+            fs_protocol::file_action::verbs::MOVE,
+        )?);
+        let _writer = self.admit_named(pid, parent, name, fs_protocol::file_action::verbs::MOVE)?;
+        if no_replace && self.ns().lookup(newparent, newname).is_some() {
+            return Err(EEXIST);
+        }
+        // Both ends: the source a writable name in the view, the destination a writable new name
+        // in a directory in the view.
+        self.check_existing_name(parent, name)
+            .and_then(|()| self.check_new_name(newparent, newname))?;
+        self.rename_named(parent, name, newparent, newname)?;
+        self.publish();
+        Ok(())
+    }
+
     /// `mkdir` of `name` in the folder `parent`, with the permission bits `mode` (the umask
     /// already applied): the new folder's attributes.
     ///

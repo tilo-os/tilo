@@ -622,6 +622,24 @@ pub struct FilesPutCall<'a> {
     pub request: &'a tilo_actions::remote::InvokeRequest,
 }
 
+/// The items of a workspace's tree a change writes and reads, each by its node in the tree and
+/// then each folder's above it, nearest first ([`FilesConfirm`]).
+#[derive(Clone, Copy, Debug)]
+pub struct FilesItems<'a> {
+    /// What it writes. `None` names no items: the change may write any of them, as taking back
+    /// an earlier change may.
+    pub writes: Option<&'a [Vec<String>]>,
+    /// What it reads: what it moves, renames, puts in the trash or brings back, copies or packs
+    /// (with all a folder holds), or unpacks.
+    pub reads: &'a [Vec<String>],
+}
+
+/// Asked of a change of a workspace's tree once it is ready and before the tree is touched:
+/// whether the caller may still make it, given the items it writes and reads ([`FilesItems`]).
+/// Answered with the nodes of what it reads that the caller may not read: the change reads
+/// those as missing. A refusal is in words the caller reads.
+pub type FilesConfirm<'a> = dyn Fn(FilesItems<'_>) -> Result<Vec<String>, String> + 'a;
+
 /// What an agent asking to put files under no key of its own is told: every device that takes
 /// the files checks who asked against the call's signature, so an agent's put is the call it
 /// signed with the key its person's root certified for it.

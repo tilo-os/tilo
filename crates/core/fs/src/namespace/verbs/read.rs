@@ -104,6 +104,7 @@ impl Namespace {
             .readdir(ino)
             .unwrap_or_default()
             .into_iter()
+            .filter(|(child, _, _)| !self.is_hidden(*child))
             .map(|(child, _, name)| (child, name.display_lossy()))
             .filter(|(_, name)| name != "." && name != "..")
             .collect();
@@ -204,7 +205,7 @@ impl Namespace {
         let holder = folders.join("/");
         let parent = self.folder_at(&holder)?;
         let at = join(&holder, name);
-        let attr = self.lookup(parent, name).ok_or_else(|| no_entry(&at))?;
+        let attr = self.seen(parent, name).ok_or_else(|| no_entry(&at))?;
         if attr.kind == FileType::Directory {
             return Err(format!("{at:?} is a folder: `list` answers what it holds"));
         }

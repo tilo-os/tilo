@@ -2692,3 +2692,77 @@ async fn a_folder_is_shown_and_written_as_the_person_its_workspace_knows_the_dev
         "the person at the device writes as the admitted person"
     );
 }
+
+/// A Deny on writing a folder holds off everything the mount would put into it, not only a
+/// file made there: a folder or a file the device captures by its path, and a rename whose
+/// destination is in the folder. What lies beside the folder is still written.
+#[tokio::test]
+async fn nothing_goes_into_a_folder_a_deny_keeps_from_writing() {
+    use crate::namespace::ROOT_INO;
+    use crate::store::ContentStore;
+    use std::path::Path;
+    const OWNER: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const EDITOR: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+    let fs = QuickFS::over(
+        host(),
+        Arc::new(Hydrator::new(Arc::new(ContentStore::memory()))),
+    );
+    fs.apply_local_dir(Path::new("kept")).unwrap();
+    fs.apply_local_file(Path::new("loose.txt"), b"loose", 1_000)
+        .unwrap();
+    let kept = {
+        let mut namespace = fs.ns();
+        let ino = namespace.resolve_path_ino("kept").unwrap();
+        namespace.id_for_ino(ino).unwrap().to_owned()
+    };
+    let mut policy = tilo_action_policy::WorkspacePolicy::new("w", OWNER);
+    policy
+        .members
+        .insert(EDITOR.to_owned(), tilo_action_policy::Role::Editor.into());
+    policy.grants.push(tilo_action_policy::Grant::new(
+        "no-writes-in-kept",
+        tilo_action_policy::Grantee::person(EDITOR),
+        fs_protocol::file_action::node_scope("w", &kept),
+        tilo_action_types::KindSet::UNDOABLE,
+        tilo_action_policy::Answer::Deny,
+        tilo_action_policy::Grantee::person(OWNER),
+    ));
+    let fs = fs.with_admission(Arc::new(
+        crate::admission::FileAdmission::new(
+            EDITOR,
+            Box::new(move || Some(policy.clone())),
+            crate::admission::tests::invoked_by(),
+        )
+        .expect("a person's key"),
+    ));
+    let pid = std::process::id();
+    let kept_ino = fs.ns().resolve_path_ino("kept").unwrap();
+
+    assert_eq!(fs.apply_local_dir(Path::new("kept/inner")), Err(EROFS));
+    assert_eq!(
+        fs.apply_local_file(Path::new("kept/new.txt"), b"new", 1_000),
+        Err(EROFS)
+    );
+    assert_eq!(
+        fs.rename_request(
+            pid,
+            (ROOT_INO, b"loose.txt"),
+            (kept_ino, b"loose.txt"),
+            false
+        ),
+        Err(EROFS)
+    );
+    for name in ["inner", "new.txt", "loose.txt"] {
+        assert!(
+            fs.ns().lookup(kept_ino, name).is_none(),
+            "{name} is not in the folder"
+        );
+    }
+
+    fs.apply_local_dir(Path::new("beside")).unwrap();
+    fs.apply_local_file(Path::new("beside/new.txt"), b"new", 1_000)
+        .unwrap();
+    let beside = fs.ns().resolve_path_ino("beside").unwrap();
+    fs.rename_request(pid, (ROOT_INO, b"loose.txt"), (beside, b"loose.txt"), false)
+        .expect("a rename beside the folder is written");
+}

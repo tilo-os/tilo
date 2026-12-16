@@ -8,11 +8,12 @@
 //! is about to be touched. An agent asks under a key its person's root certified for it, and one
 //! that names none is refused before anything is written.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use fs_protocol::tree::{self, FILES_APP};
 use serde_json::{Map, Value};
-use tilo_action_policy::{Answer, TreePath};
+use tilo_action_policy::{Answer, Context, Item, TreePath};
 use tilo_action_services::device_files as wire;
 use tilo_action_types::ActionKind;
 use tilo_actions::remote::admitted::top_level;
@@ -21,7 +22,7 @@ use tilo_actions::remote::{
 };
 use tilo_actions::{ActionAddress, ActionDescriptor, ActionOutput, InputSpec, OperationKind};
 use tilo_app_host::services::FilesTreePuts;
-use tilo_broker_core::services::{FilesPutCall, KEYLESS_AGENT};
+use tilo_broker_core::services::{FilesItems, FilesPutCall, KEYLESS_AGENT};
 use tilo_desktop_model::Workspace;
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_service::files::OpenedFiles;
@@ -30,6 +31,13 @@ use super::workspaces::ServiceWorkspaces;
 
 /// The longest id the host keeps, as the API bounds the one it reads.
 const MAX_INVOCATION_ID: usize = 96;
+
+/// What a put is told where a rule keeps the caller from writing a folder it goes into.
+const PUT_KEPT_OUT: &str = "files-put-kept-out";
+/// What a verb is told where a rule keeps the caller from writing an item it changes.
+const CHANGE_KEPT_OUT: &str = "files-change-kept-out";
+/// What a call that may change any item is told where a rule keeps the caller from changing one.
+const ANY_KEPT_OUT: &str = "files-change-any-kept-out";
 
 /// What decides a call on the workspace's folder.
 pub(crate) trait Folders: Send + Sync {
@@ -199,6 +207,92 @@ impl LocalFiles {
         })
     }
 
+    /// Whether `caller` may write `items` of `workspace` now as the tree's `file_verbs`: each
+    /// item by its node, then each folder's above it, nearest first, decided by the one rule on
+    /// an item ([`tilo_action_policy::item`]), so a Deny on writing a folder holds off what goes
+    /// into it. `None` names no items: refused while a Deny keeps the caller from writing any.
+    pub(super) fn may_write_items(
+        workspace: &Workspace,
+        caller: &Caller,
+        (now, file_verbs): (u64, &[&str]),
+        items: Option<&[Vec<String>]>,
+    ) -> bool {
+        let id = workspace.id().to_string();
+        let mut whole = vec![collab_types::document_node(
+            &id,
+            FILES_APP,
+            &tree::document_id(),
+        )];
+        whole.extend(file_verbs.iter().map(|verb| {
+            TreePath::workspace(&id).joined(&fs_protocol::file_action::verb_node(None, verb))
+        }));
+        let cx = Context::at_secs(now);
+        let actor = tilo_broker_core::BrokerActor::for_caller(caller);
+        actor.with_authority_in(workspace, |authority| match items {
+            Some(items) => items.iter().all(|chain| {
+                let chain: Vec<TreePath> = (chain.iter())
+                    .map(|item| fs_protocol::file_action::node_scope(&id, item))
+                    .collect();
+                let item = Item {
+                    whole: &whole,
+                    chain: &chain,
+                };
+                authority.decide_item(item, ActionKind::Undoable, &cx) == Answer::Allow
+            }),
+            None => !authority.ruled_nodes(&cx).any(|node| {
+                fs_protocol::file_action::node_of_scope(node).is_some()
+                    && authority.denied_on(std::slice::from_ref(node), ActionKind::Undoable, &cx)
+            }),
+        })
+    }
+
+    /// The nodes of `reads` of `workspace` that `caller` may not read now: of each chain (an item
+    /// by its node, then each folder's above it, nearest first), the outermost a rule keeps
+    /// them from reading and every node inside it. Decided by the one rule on an item
+    /// ([`tilo_action_policy::item`]) as a read of the tree is: with the tree's records and
+    /// listing it as the whole.
+    pub(super) fn unread_items(
+        workspace: &Workspace,
+        caller: &Caller,
+        now: u64,
+        reads: &[Vec<String>],
+    ) -> HashSet<String> {
+        let id = workspace.id().to_string();
+        let whole = [
+            collab_types::document_node(&id, FILES_APP, &tree::document_id()),
+            TreePath::workspace(&id).joined(&fs_protocol::file_action::verb_node(None, tree::LIST)),
+        ];
+        let cx = Context::at_secs(now);
+        let actor = tilo_broker_core::BrokerActor::for_caller(caller);
+        actor.with_authority_in(workspace, |authority| {
+            // A node's answer holds for every chain through it: the folders above it are the same.
+            let mut readable: HashMap<&str, bool> = HashMap::new();
+            let mut unread = HashSet::new();
+            for chain in reads {
+                let scopes: Vec<TreePath> = (chain.iter())
+                    .map(|item| fs_protocol::file_action::node_scope(&id, item))
+                    .collect();
+                for at in (0..chain.len()).rev() {
+                    let (Some(node), Some(above)) = (chain.get(at), scopes.get(at..)) else {
+                        break;
+                    };
+                    let allowed = *readable.entry(node).or_insert_with(|| {
+                        let item = Item {
+                            whole: &whole,
+                            chain: above,
+                        };
+                        authority.decide_item(item, ActionKind::Read, &cx) == Answer::Allow
+                    });
+                    if !allowed {
+                        unread.extend(chain.iter().take(at.saturating_add(1)).cloned());
+                        break;
+                    }
+                }
+            }
+            unread
+        })
+    }
+
     fn file_verbs_of(verb: &str) -> &'static [&'static str] {
         match collab_types::files_call_verbs(verb) {
             // Taking a call back may undo any of what the tree takes.
@@ -255,11 +349,44 @@ impl LocalFiles {
         Ok((id.to_owned(), workspace, parsed))
     }
 
-    fn confirm(&self, caller: &Caller, id: &str, file_verbs: &'static [&str]) -> bool {
-        let Some(workspace) = self.folders.workspace(id) else {
-            return false;
-        };
-        Self::may_change_tree(&workspace, caller, self.folders.now(), file_verbs)
+    /// Whether `caller` may still make the change of `id`'s tree as `file_verbs`, now that it is
+    /// ready, writing and reading `items` ([`tilo_broker_core::services::FilesConfirm`]): the
+    /// same decision as before it was made ready, and each item it writes decided with the
+    /// folders above it. Answered with what it reads that the caller may not read
+    /// ([`Self::unread_items`]): the change reads those as missing, so a write of one is not
+    /// decided here but answered by the change as for an item that is not there. `kept_out` is
+    /// what the caller is told where a rule keeps them from writing one of the items.
+    fn confirm(
+        &self,
+        caller: &Caller,
+        (id, file_verbs): (&str, &'static [&str]),
+        items: FilesItems<'_>,
+        kept_out: &str,
+    ) -> Result<Vec<String>, String> {
+        let workspace = self
+            .folders
+            .workspace(id)
+            .ok_or_else(|| crate::i18n::t("files-workspace-gone"))?;
+        let now = self.folders.now();
+        if !Self::may_change_tree(&workspace, caller, now, file_verbs) {
+            return Err(crate::i18n::t("files-change-taken-back"));
+        }
+        let unread = Self::unread_items(&workspace, caller, now, items.reads);
+        let writes: Option<Vec<Vec<String>>> = items.writes.map(|writes| {
+            (writes.iter())
+                .filter(|chain| !chain.iter().any(|node| unread.contains(node)))
+                .cloned()
+                .collect()
+        });
+        if !Self::may_write_items(&workspace, caller, (now, file_verbs), writes.as_deref()) {
+            tracing::warn!(
+                caller = ?caller.acting(),
+                "a change of a workspace's folder was refused: a rule keeps the caller from \
+                 writing what it changes"
+            );
+            return Err(crate::i18n::t(writes.map_or(ANY_KEPT_OUT, |_| kept_out)));
+        }
+        Ok(unread.into_iter().collect())
     }
 
     fn open(&self, caller: &Caller, request: &InvokeRequest) -> Result<Outcome, String> {
@@ -291,7 +418,10 @@ impl LocalFiles {
             .ok_or("The workspace's folder is not served on this computer.")?;
         let context = Self::caller_context(caller, request);
         let call = FilesPutCall { context, request };
-        let confirm = || self.confirm(caller, &id, &collab_types::FILES_OPEN_VERBS);
+        let confirm = |items: FilesItems<'_>| {
+            let verbs: (&str, &'static [&str]) = (&id, &collab_types::FILES_OPEN_VERBS);
+            self.confirm(caller, verbs, items, PUT_KEPT_OUT)
+        };
         puts.put(parsed, &arguments, Some(call), &confirm)
             .map(|value| Ok(Self::output(value)))
     }
@@ -316,7 +446,8 @@ impl LocalFiles {
         let arguments = Self::arguments(request);
         let context = Self::caller_context(caller, request);
         let call = FilesPutCall { context, request };
-        let confirm = || self.confirm(caller, &id, file_verbs);
+        let confirm =
+            |items: FilesItems<'_>| self.confirm(caller, (&id, file_verbs), items, CHANGE_KEPT_OUT);
         puts.change(parsed, verb, &arguments, Some(call), &confirm)
             .map(|value| Ok(Self::output(value)))
     }

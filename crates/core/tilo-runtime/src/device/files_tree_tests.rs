@@ -1430,3 +1430,499 @@ async fn a_denied_folder_renamed_or_moved_stays_kept_from_the_member() {
         "the rest of the workspace is still Bob's to write"
     );
 }
+
+/// What the workspace's folder answers `caller`'s `action` with `arguments`, as the dispatch
+/// calls it on this device: its value, or the refusal in the words the caller reads.
+async fn folder_call(
+    files: &super::local_files::LocalFiles,
+    caller: &Caller,
+    (action, arguments): (&str, serde_json::Value),
+) -> Result<serde_json::Value, String> {
+    use tilo_actions::remote::{ActionProvider as _, ReceiptStatus};
+    let (files, caller) = (files.clone(), caller.clone());
+    let request = tilo_action_services::device_files::request(
+        action,
+        arguments.as_object().cloned().unwrap_or_default(),
+        None,
+    );
+    tokio::task::spawn_blocking(move || {
+        let receipt = files
+            .invoke(&caller, request)
+            .wait_timeout(Duration::from_secs(30))
+            .ok()
+            .flatten()
+            .expect("the device answers the call");
+        match receipt {
+            Err(ActionCallError::Refused { reason }) => Err(reason),
+            Err(other) => Err(other.to_string()),
+            Ok(receipt) => match receipt.status {
+                ReceiptStatus::Completed { output } => Ok(output.value.unwrap_or_default()),
+                ReceiptStatus::Failed { error } => Err(error.message),
+                ReceiptStatus::Rejected { error } => Err(error.to_string()),
+                other => panic!("the call answered {other:?}"),
+            },
+        }
+    })
+    .await
+    .unwrap()
+}
+
+/// Bob, an editor of Ada's workspace, and his laptop, which keeps the workspace's tree and its
+/// content with no mount: what an agent of his calls the workspace folder's actions on.
+struct EditorLaptop {
+    ada: SigningKey,
+    server: crate::device::keep::server::KeptServer,
+    server_cert: DeviceCert,
+    workspace: String,
+    bob_hex: String,
+    own: Arc<ServiceWorkspaces>,
+    _entered: tilo_session_client::device::Device,
+    folders: Arc<dyn super::local_files::Folders>,
+    files: super::local_files::LocalFiles,
+    as_bob: Caller,
+}
+
+impl EditorLaptop {
+    /// Ada's server under `dir`, keeping `"Studio"` with Bob as an editor, and Bob's laptop
+    /// keeping it.
+    async fn start(dir: &Path) -> Self {
+        let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+        let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
+        let (server_key, server_cert) = enrol(&ada, "home-server", DeviceCapabilities::member());
+        let (bob_key, bob_cert) = enrol(&bob, "Bob's laptop", DeviceCapabilities::primary());
+        let server =
+            start_kept_server(dir.join("server"), &ada, server_key, server_cert.clone()).await;
+        let hosted = server
+            .workspaces()
+            .expect("the server has workspaces")
+            .clone();
+        let workspace = hosted.create("Studio").await.unwrap().workspace;
+        hosted
+            .add_member(
+                &workspace,
+                &server_cert,
+                tilo_workspace_service::workspaces::AddMemberRequest {
+                    request_id: fresh_id(),
+                    user_public_key: bob_cert.user_public_key,
+                    place: tilo_workspace_service::workspaces::MemberPlace::Role(Role::Editor),
+                    name: Some("Bob".into()),
+                },
+            )
+            .await
+            .expect("the owner adds Bob as an editor");
+        hosted
+            .enter(&workspace, (&bob_cert, &bob_key))
+            .await
+            .expect("Bob's laptop enters the workspace");
+        let login = login_to_as(&server, &workspace, "tilo", (&bob_cert, &server_cert));
+        let own = ServiceWorkspaces::open_for_test(
+            &dir.join("bob"),
+            &bob_key,
+            &bob_cert,
+            &tilo_api::daemon::enter::server_of(&login).await.unwrap(),
+        )
+        .await
+        .expect("Bob's laptop opens");
+        let entered = tilo_test_env::within(
+            "the login enters its workspace",
+            tilo_api::daemon::enter::connect(&bob_key, &login, Some(own.lent())),
+        )
+        .await
+        .expect("the login enters");
+        tilo_test_env::within("Bob's laptop keeps the workspace", own.hold(&entered)).await;
+        super::content::record_content_on(
+            &own,
+            Arc::new(tilo_workspace_service::content::fixtures::Shelf::default()),
+        );
+        let folders: Arc<dyn super::local_files::Folders> = own.clone();
+        let files = super::local_files::LocalFiles::new(Arc::clone(&folders));
+        let bob_hex = hex::encode(bob_cert.user_public_key);
+        let as_bob = Caller::local_person(bob_hex.clone()).in_workspace(&workspace);
+        Self {
+            ada,
+            server,
+            server_cert,
+            workspace,
+            bob_hex,
+            own,
+            _entered: entered,
+            folders,
+            files,
+            as_bob,
+        }
+    }
+
+    /// What the folder's `action` with `arguments` answers Bob.
+    async fn bob_calls(
+        &self,
+        call: (&str, serde_json::Value),
+    ) -> Result<serde_json::Value, String> {
+        folder_call(&self.files, &self.as_bob, call).await
+    }
+
+    /// The tree Bob's laptop keeps, written as itself rather than for a caller.
+    fn puts(
+        &self,
+    ) -> (
+        Arc<dyn tilo_app_host::services::FilesTreePuts>,
+        tilo_server_protocol::WorkspaceId,
+    ) {
+        let puts = self.folders.puts().expect("the laptop keeps the tree");
+        (
+            puts,
+            tilo_server_protocol::WorkspaceId::parse(&self.workspace).unwrap(),
+        )
+    }
+
+    /// Every path the tree holds below `folder`.
+    fn paths_below(&self, folder: &str) -> Vec<String> {
+        let (puts, id) = self.puts();
+        let mut paths: Vec<String> = (puts.entries(id, folder, true).unwrap().into_iter())
+            .map(|entry| entry.path)
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    /// The owner's Deny named `name` on Bob of `kinds` on the item at `path`, once Bob's laptop
+    /// holds it.
+    async fn deny(&self, name: &str, path: &str, kinds: tilo_action_types::KindSet) {
+        let (folder, entry) = path.rsplit_once('/').unwrap_or(("", path));
+        let (puts, id) = self.puts();
+        let node = (puts.entries(id, folder, false).unwrap().into_iter())
+            .find(|held| held.path == path)
+            .unwrap_or_else(|| panic!("{entry} is in the tree"))
+            .id;
+        let deny = tilo_action_policy::Grant::new(
+            name,
+            tilo_action_policy::Grantee::person(self.bob_hex.clone()),
+            fs_protocol::file_action::node_scope(&self.workspace, &node),
+            kinds,
+            tilo_action_policy::Answer::Deny,
+            tilo_action_policy::Grantee::person(hex::encode(self.ada.verifying_key().to_bytes())),
+        );
+        let mut told = self.own.copies().governance_changes();
+        let hosted = self.server.workspaces().expect("the server has workspaces");
+        hosted
+            .change(
+                &self.workspace,
+                (&self.server_cert, fresh_id()),
+                tilo_action_policy::Change::Grant(deny),
+            )
+            .await
+            .expect("the owner denies Bob the item");
+        tilo_test_env::within("Bob's laptop holds the Deny", async {
+            while !self.folders.workspace(&self.workspace).is_some_and(|held| {
+                (held.policy.grants.iter()).any(|grant| grant.id.as_str() == name)
+            }) {
+                told.recv().await.unwrap();
+            }
+        })
+        .await;
+    }
+}
+
+/// Files' `write-file` of `text` as `name` in `folder`.
+fn write_call(folder: &str, name: &str, text: &str) -> (&'static str, serde_json::Value) {
+    (
+        fs_protocol::tree::WRITE_FILE,
+        serde_json::json!({"folder": folder, "name": name, "text": text}),
+    )
+}
+
+/// An editor kept from writing one folder by a Deny on its item changes nothing in it through
+/// the workspace's folder actions, as an agent of theirs would call them: no file written or
+/// put into it, no folder made in it, nothing moved into it or renamed in it. They are told so
+/// in words, and beside the folder they still write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_a_deny_keeps_from_writing_takes_nothing_from_the_folder_actions() {
+    let state = tempfile::tempdir().unwrap();
+    let laptop = Box::pin(EditorLaptop::start(state.path())).await;
+    let write = write_call;
+    for (folder, name) in [("secret", "plan.md"), ("open", "notes.md")] {
+        laptop
+            .bob_calls(write(folder, name, "# kept"))
+            .await
+            .expect("Bob writes the file before the Deny");
+    }
+    // The owner keeps Bob from writing the one folder, as the workspace's own grant.
+    laptop
+        .deny(
+            "no-writes-in-secret",
+            "secret",
+            tilo_action_types::KindSet::UNDOABLE,
+        )
+        .await;
+
+    let kept = format!(
+        "tilo.content:{}",
+        tilo_content::hash_bytes("# kept".as_bytes())
+    );
+    for refused in [
+        write("secret", "more.md", "more"),
+        (
+            "new-folder",
+            serde_json::json!({"parent": "secret", "name": "inner"}),
+        ),
+        (
+            "move",
+            serde_json::json!({"from": "open", "entries": ["notes.md"], "to": "secret"}),
+        ),
+        (
+            "rename",
+            serde_json::json!({"folder": "secret", "entry": "plan.md", "name": "renamed.md"}),
+        ),
+        (
+            tilo_action_services::device_files::OPEN,
+            serde_json::json!({"content": kept, "name": "put.md", "dir": "secret"}),
+        ),
+    ] {
+        let action = refused.0;
+        let said = laptop
+            .bob_calls(refused)
+            .await
+            .expect_err("the Deny refuses it");
+        assert!(said.starts_with("A rule keeps you"), "{action}: {said}");
+    }
+    assert_eq!(
+        laptop.paths_below("secret"),
+        ["secret/plan.md"],
+        "nothing went into the folder"
+    );
+
+    laptop
+        .bob_calls(write("open", "more.md", "more"))
+        .await
+        .expect("beside the folder Bob still writes");
+}
+
+/// A folder a Deny keeps an editor from reading and writing is one that is not there to every
+/// verb that reads it: packing it, copying out of it or unpacking an archive in it is answered
+/// word for word as once it is gone, and nothing of it lands where they read. Packing or
+/// copying the folder above it leaves it out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_deny_keeps_from_an_editor_no_verb_copies_out() {
+    let state = tempfile::tempdir().unwrap();
+    let laptop = Box::pin(EditorLaptop::start(state.path())).await;
+    for (folder, name, text) in [
+        ("Trip/private", "secret.md", "# secret"),
+        ("Trip", "open.md", "# open"),
+    ] {
+        laptop
+            .bob_calls(write_call(folder, name, text))
+            .await
+            .expect("Bob writes the file before the Deny");
+    }
+    laptop
+        .bob_calls((
+            "compress",
+            serde_json::json!({"folder": "Trip/private", "entries": ["secret.md"], "name": "s.zip"}),
+        ))
+        .await
+        .expect("Bob packs the folder's file before the Deny");
+    laptop
+        .deny(
+            "nothing-of-private",
+            "Trip/private",
+            tilo_action_types::KindSet::ALL,
+        )
+        .await;
+
+    let reading = [
+        (
+            "compress",
+            serde_json::json!({"folder": "Trip", "entries": ["private"], "name": "p.zip"}),
+        ),
+        (
+            "compress",
+            serde_json::json!({"folder": "Trip/private", "entries": ["secret.md"], "name": "q.zip"}),
+        ),
+        (
+            "copy-into",
+            serde_json::json!({"from": "Trip/private", "entries": ["secret.md"], "to": "Trip"}),
+        ),
+        (
+            "copy-into",
+            serde_json::json!({"from": "Trip", "entries": ["private"], "to": "Elsewhere"}),
+        ),
+        (
+            "extract",
+            serde_json::json!({"folder": "Trip/private", "entry": "s.zip", "to": "Trip/out"}),
+        ),
+        (
+            "move",
+            serde_json::json!({"from": "Trip/private", "entries": ["secret.md"], "to": "Trip"}),
+        ),
+        (
+            "rename",
+            serde_json::json!({"folder": "Trip", "entry": "private", "name": "shown"}),
+        ),
+        (
+            "trash",
+            serde_json::json!({"folder": "Trip", "entries": ["private"]}),
+        ),
+    ];
+    let mut denied = Vec::new();
+    for call in reading.clone() {
+        let action = call.0;
+        let said = laptop
+            .bob_calls(call)
+            .await
+            .map(|value| format!("{action} went ahead: {value}"));
+        denied.push(said.expect_err("the denied folder is not there to read"));
+    }
+    let before = laptop.paths_below("");
+    for (path, kept) in [
+        ("Trip/private/secret.md", true),
+        ("Trip/p.zip", false),
+        ("Trip/private/q.zip", false),
+        ("Trip/secret.md", false),
+        ("Elsewhere", false),
+        ("Trip/out", false),
+        ("Trip/shown", false),
+    ] {
+        assert_eq!(
+            before.iter().any(|held| held == path),
+            kept,
+            "{path}: {before:?}"
+        );
+    }
+
+    // The folder above packed and copied whole: the denied folder is left out of both.
+    laptop
+        .bob_calls((
+            "compress",
+            serde_json::json!({"folder": "", "entries": ["Trip"], "name": "trip.zip"}),
+        ))
+        .await
+        .expect("Bob packs the folder he reads");
+    laptop
+        .bob_calls((
+            "extract",
+            serde_json::json!({"folder": "", "entry": "trip.zip", "to": "Unpacked"}),
+        ))
+        .await
+        .expect("Bob unpacks what he packed");
+    assert_eq!(
+        laptop.paths_below("Unpacked"),
+        ["Unpacked/Trip", "Unpacked/Trip/open.md"],
+        "the archive holds nothing of the denied folder"
+    );
+    laptop
+        .bob_calls((
+            "copy-into",
+            serde_json::json!({"from": "", "entries": ["Trip"], "to": "Copy"}),
+        ))
+        .await
+        .expect("Bob copies the folder he reads");
+    assert_eq!(
+        laptop.paths_below("Copy"),
+        ["Copy/Trip", "Copy/Trip/open.md"],
+        "the copy holds nothing of the denied folder"
+    );
+
+    // Once the folder is gone, each call is answered as it was while it was denied.
+    let (puts, id) = laptop.puts();
+    let as_itself = |_: tilo_broker_core::services::FilesItems<'_>| -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    };
+    puts.change(
+        id,
+        "trash",
+        serde_json::json!({"folder": "Trip", "entries": ["private"]})
+            .as_object()
+            .unwrap(),
+        None,
+        &as_itself,
+    )
+    .expect("the folder goes to the trash");
+    for (call, denied) in reading.into_iter().zip(denied) {
+        let action = call.0;
+        let missing = laptop
+            .bob_calls(call)
+            .await
+            .expect_err("the folder is not there");
+        assert_eq!(denied, missing, "{action}");
+    }
+}
+
+/// A Deny on reading a folder alone keeps an editor from taking anything out of it: a move, a
+/// rename or the trash of what it holds, and a way back out of the trash into it, are each
+/// answered as once the folder is gone, and nothing leaves it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_deny_on_reading_a_folder_keeps_what_it_holds_in_it() {
+    let state = tempfile::tempdir().unwrap();
+    let laptop = Box::pin(EditorLaptop::start(state.path())).await;
+    for (folder, name) in [("F", "x.md"), ("F", "old.md"), ("G", "g.md")] {
+        laptop
+            .bob_calls(write_call(folder, name, "# kept"))
+            .await
+            .expect("Bob writes the file before the Deny");
+    }
+    laptop
+        .bob_calls((
+            "trash",
+            serde_json::json!({"folder": "F", "entries": ["old.md"]}),
+        ))
+        .await
+        .expect("Bob puts a file of the folder in the trash before the Deny");
+    laptop
+        .deny("no-reading-f", "F", tilo_action_types::KindSet::READ)
+        .await;
+
+    let taking = [
+        (
+            "move",
+            serde_json::json!({"from": "F", "entries": ["x.md"], "to": "G"}),
+        ),
+        (
+            "rename",
+            serde_json::json!({"folder": "F", "entry": "x.md", "name": "y.md"}),
+        ),
+        (
+            "rename",
+            serde_json::json!({"folder": "", "entry": "F", "name": "Shown"}),
+        ),
+        (
+            "trash",
+            serde_json::json!({"folder": "F", "entries": ["x.md"]}),
+        ),
+        ("restore", serde_json::json!({"entries": ["old.md"]})),
+    ];
+    let mut denied = Vec::new();
+    for call in taking.clone() {
+        let action = call.0;
+        let said = laptop
+            .bob_calls(call)
+            .await
+            .map(|value| format!("{action} went ahead: {value}"));
+        denied.push(said.expect_err("the denied folder is not there"));
+    }
+    assert_eq!(
+        laptop.paths_below("F"),
+        ["F/x.md"],
+        "nothing left the folder"
+    );
+    assert_eq!(laptop.paths_below("G"), ["G/g.md"], "nothing reached G");
+
+    // Once the folder and what came out of it are gone, each is answered as it was.
+    let (puts, id) = laptop.puts();
+    let as_itself = |_: tilo_broker_core::services::FilesItems<'_>| -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    };
+    for (verb, arguments) in [
+        ("trash", serde_json::json!({"folder": "", "entries": ["F"]})),
+        ("purge", serde_json::json!({"entries": ["old.md"]})),
+    ] {
+        puts.change(id, verb, arguments.as_object().unwrap(), None, &as_itself)
+            .expect("the tree takes it");
+    }
+    for (call, denied) in taking.into_iter().zip(denied) {
+        let action = call.0;
+        let missing = laptop
+            .bob_calls(call)
+            .await
+            .expect_err("the folder is not there");
+        assert_eq!(denied, missing, "{action}");
+    }
+}

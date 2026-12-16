@@ -27,7 +27,7 @@ use tilo_server_protocol::WorkspaceId;
 
 use crate::content::{ContentScope, ContentShelf, RouteContent};
 use crate::workspaces::Workspaces;
-use tilo_broker_core::services::{FilesEntry, FilesPutCall};
+use tilo_broker_core::services::{FilesConfirm, FilesEntry, FilesItems, FilesPutCall};
 
 /// The most files one open puts into the tree: a bounded request and change,
 /// answered within the bound a workspace's actions answer in. A larger folder
@@ -233,8 +233,8 @@ impl OpenedFiles {
     /// Put what `arguments` name into `workspace`'s tree, as one change of it, answered with
     /// where the file is or how many went in.
     ///
-    /// `confirm` is asked once every file is named and before the tree is touched: whether the
-    /// workspace still lets the caller write its files.
+    /// `confirm` is asked once every file is named and before the tree is touched, with where
+    /// each goes: whether the workspace still lets the caller write there.
     ///
     /// The change is made in `call`'s context, keeping its request ([`Self::kept_call`]).
     ///
@@ -248,7 +248,7 @@ impl OpenedFiles {
         workspace: WorkspaceId,
         arguments: &Map<String, Value>,
         call: Option<FilesPutCall<'_>>,
-        confirm: &dyn Fn() -> bool,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<Value, String> {
         let acting = call
             .map(|call| self.kept_call(workspace, call))
@@ -259,9 +259,6 @@ impl OpenedFiles {
         let sealing = self.sealing(workspace)?;
         let files = self.named_for_the_tree(workspace, sealing.as_ref(), puttings)?;
         self.same_keys(workspace, sealing.as_ref())?;
-        if !confirm() {
-            return Err("the workspace no longer lets this caller write its files".to_owned());
-        }
         let mtime = tilo_clock::unix_now_ms();
         // Every file goes in as one change of the tree: one write per record
         // it touched, however many files went into it.
@@ -280,6 +277,17 @@ impl OpenedFiles {
                 self.workspaces
                     .puts()
                     .change(workspace, acting, &mut |tree| {
+                        // Decided with the tree as the change finds it: where each file goes is
+                        // the folder a rule on it is read from.
+                        let going: Vec<Vec<String>> = (to_put.iter())
+                            .map(|file| {
+                                written::at_path(tree, &archives::joined(file.to, file.name))
+                            })
+                            .collect();
+                        confirm(FilesItems {
+                            writes: Some(&going),
+                            reads: &[],
+                        })?;
                         let placed = tree.put_files(&to_put)?;
                         // A folder's answer names how many files it put, not each: the caller sent the
                         // list and knows where each file is.
@@ -622,6 +630,8 @@ mod archives;
 mod changes;
 #[path = "reads.rs"]
 pub(super) mod reads;
+#[path = "written.rs"]
+pub(super) mod written;
 
 #[cfg(test)]
 #[path = "opened_tests.rs"]

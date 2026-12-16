@@ -60,7 +60,7 @@ impl FilesTreePuts for Recorder {
         _workspace: WorkspaceId,
         _arguments: &Map<String, Value>,
         _call: Option<crate::services::FilesPutCall<'_>>,
-        _confirm: &dyn Fn() -> bool,
+        _confirm: &crate::services::FilesConfirm<'_>,
     ) -> Result<Value, String> {
         Err("no put reaches the folder here".to_owned())
     }
@@ -104,7 +104,7 @@ impl FilesTreePuts for Recorder {
         _verb: &str,
         _arguments: &Map<String, Value>,
         _call: Option<crate::services::FilesPutCall<'_>>,
-        _confirm: &dyn Fn() -> bool,
+        _confirm: &crate::services::FilesConfirm<'_>,
     ) -> Result<Value, String> {
         Err("no change reaches the folder here".to_owned())
     }

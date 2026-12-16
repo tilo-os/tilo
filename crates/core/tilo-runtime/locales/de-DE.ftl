@@ -328,3 +328,10 @@ agent-key-revoked = Der Zugriff dieses Agenten wurde widerrufen: seine Person ha
 # bestätigst es selbst in Tilo auf einem deiner Geräte. Die Worte verraten nicht, ob dieser
 # Computer deine Wurzel hält.
 device-root-action-needs-your-press = Nichts wurde ausgeführt: Das bestätigst nur du selbst in Tilo auf einem deiner Geräte. Ein Programm kann das nicht für dich tun.
+
+files-put-kept-out = Eine Regel hält dich davon ab, Dateien in diesen Ordner zu legen.
+files-change-kept-out = Eine Regel hält dich davon ab, Dateien in diesem Ordner zu ändern.
+files-change-any-kept-out = Das lässt sich nicht zurücknehmen: Eine Regel hält dich davon ab, einige Dateien des Arbeitsbereichs zu ändern.
+files-keep-kept-out = Eine Regel hält dich davon ab, Dateien in „{ $folder }“ zu speichern.
+files-workspace-gone = Dieses Gerät bewahrt die Dateien des Arbeitsbereichs nicht mehr auf.
+files-change-taken-back = Du kannst die Dateien dieses Arbeitsbereichs nicht mehr ändern.

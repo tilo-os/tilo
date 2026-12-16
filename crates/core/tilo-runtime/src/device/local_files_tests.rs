@@ -18,9 +18,9 @@ use tilo_actions::ActionOutput;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus,
 };
-use tilo_app_host::services::{FilesEntry, FilesPutCall, FilesTreePuts};
+use tilo_app_host::services::{FilesConfirm, FilesEntry, FilesPutCall, FilesTreePuts};
 use tilo_app_host::test_support::{Grantee, Grants as _, KindSet, Role};
-use tilo_broker_core::services::KEYLESS_AGENT;
+use tilo_broker_core::services::{FilesItems, KEYLESS_AGENT};
 use tilo_desktop_model::Workspace;
 use tilo_server_protocol::WorkspaceId;
 
@@ -53,11 +53,12 @@ impl FilesTreePuts for Recorder {
         workspace: WorkspaceId,
         arguments: &Map<String, Value>,
         call: Option<FilesPutCall<'_>>,
-        confirm: &dyn Fn() -> bool,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<Value, String> {
-        if !confirm() {
-            return Err("the caller may no longer write the workspace's files".to_owned());
-        }
+        confirm(FilesItems {
+            writes: Some(&[]),
+            reads: &[],
+        })?;
         self.puts.lock().unwrap().push((
             workspace.to_string(),
             arguments.clone(),
@@ -90,11 +91,12 @@ impl FilesTreePuts for Recorder {
         verb: &str,
         arguments: &Map<String, Value>,
         call: Option<FilesPutCall<'_>>,
-        confirm: &dyn Fn() -> bool,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<Value, String> {
-        if !confirm() {
-            return Err("the caller may no longer change the workspace's files".to_owned());
-        }
+        confirm(FilesItems {
+            writes: Some(&[]),
+            reads: &[],
+        })?;
         self.changes.lock().unwrap().push((
             verb.to_owned(),
             (

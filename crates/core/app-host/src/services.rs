@@ -393,9 +393,9 @@ pub trait FilesTreePuts: Send + Sync {
     /// Put what `arguments` name into `workspace`'s tree, answering where each file is or how
     /// many went in.
     ///
-    /// `confirm` is asked once every file is named and before the tree is touched: whether the
-    /// workspace still lets the caller write its files, as a grant taken back while the content
-    /// was read takes the change away.
+    /// `confirm` is asked once every file is named and before the tree is touched, with where
+    /// each goes ([`FilesConfirm`]): whether the workspace still lets the caller write there, as
+    /// a grant taken back while the content was read takes the change away.
     ///
     /// `call` is the call the put is made for, when a caller made one: the tree's change is made
     /// in its context and keeps the call as [`FilesPutCall`] says.
@@ -407,7 +407,7 @@ pub trait FilesTreePuts: Send + Sync {
         workspace: tilo_server_protocol::WorkspaceId,
         arguments: &serde_json::Map<String, serde_json::Value>,
         call: Option<FilesPutCall<'_>>,
-        confirm: &dyn Fn() -> bool,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<serde_json::Value, String>;
 
     /// What the folder at `folder` (`""` for the workspace's own) of `workspace`'s tree holds,
@@ -440,7 +440,8 @@ pub trait FilesTreePuts: Send + Sync {
     /// `move`, `copy-into`, `trash`, `restore`, `write-file`, or `undo` of one of them), as one
     /// change of the tree made in `call`'s context, answering what changed and the call it was.
     ///
-    /// `confirm` is asked before the tree is touched, as for [`Self::put`].
+    /// `confirm` is asked before the tree is touched with the items the change writes, as for
+    /// [`Self::put`].
     ///
     /// # Errors
     /// Why the tree did not take the change, in words a person reads.
@@ -450,7 +451,7 @@ pub trait FilesTreePuts: Send + Sync {
         verb: &str,
         arguments: &serde_json::Map<String, serde_json::Value>,
         call: Option<FilesPutCall<'_>>,
-        confirm: &dyn Fn() -> bool,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<serde_json::Value, String>;
 
     /// The message `turn` answers, as `workspace`'s own record of it holds it, when it carries
@@ -491,7 +492,7 @@ impl FilesTreePuts for tilo_workspace_service::files::OpenedFiles {
         workspace: tilo_server_protocol::WorkspaceId,
         arguments: &serde_json::Map<String, serde_json::Value>,
         call: Option<FilesPutCall<'_>>,
-        confirm: &dyn Fn() -> bool,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<serde_json::Value, String> {
         tilo_workspace_service::files::OpenedFiles::put(self, workspace, arguments, call, confirm)
     }
@@ -520,7 +521,7 @@ impl FilesTreePuts for tilo_workspace_service::files::OpenedFiles {
         verb: &str,
         arguments: &serde_json::Map<String, serde_json::Value>,
         call: Option<FilesPutCall<'_>>,
-        confirm: &dyn Fn() -> bool,
+        confirm: &FilesConfirm<'_>,
     ) -> Result<serde_json::Value, String> {
         tilo_workspace_service::files::OpenedFiles::change_folder(
             self, workspace, verb, arguments, call, confirm,
