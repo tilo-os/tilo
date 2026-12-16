@@ -35,14 +35,13 @@ kind = "host-program"
 # The person's data comes over later, through the migration app on Tilo.
 # The host downloads build it; the default build is the image writer alone.
 # tools/ci/package_features.py tests and lints with it.
-installation = ["dep:hardware-report"]
+installation = []
 # The destination side of the guided setup, on the live installer medium:
 # keyboard, network, disk, account and the install itself, consuming the
 # profile and staged handoff the host side produced. It does not need the
 # host side (`installation`). Linux only, like the live medium it runs on.
 destination = [
     "dep:url",
-    "dep:hardware-report",
     "dep:tilo-connectivity-service",
 ]
 # Host downloads opt into the narrowly elevated raw-media writer. A host
@@ -91,7 +90,8 @@ tilo-local-time = { version = "0.1.0", path = "../../crates/platform/local-time"
 # `tilo machine add` so the window and the command write the same document.
 install-plan = { path = "../../crates/os/install-plan" }
 # This computer's hardware, read the same way the live installer reads it.
-hardware-report = { path = "../../crates/os/hardware-report", optional = true }
+# Even the standalone writer selects boot media for the native processor.
+hardware-report = { path = "../../crates/os/hardware-report" }
 staging-handoff-model = { path = "../../crates/os/staging-handoff-model" }
 uuid.workspace = true
 base64.workspace = true

@@ -498,7 +498,7 @@ impl MediaDestination {
 
     fn select_from(&self, catalog: &str) -> Result<Vec<TiloRelease>, String> {
         match self {
-            Self::Host => releases_for_host(catalog, crate::host::architecture()),
+            Self::Host => releases_for_host(catalog, hardware_report::native_architecture()),
             #[cfg(feature = "installation")]
             Self::Target(architecture) => releases_for_arch(catalog, architecture),
         }
@@ -534,7 +534,16 @@ fn releases_for_arch(catalog_json: &str, architecture: &str) -> Result<Vec<TiloR
 }
 
 pub fn bundled_internal_releases() -> Result<Vec<InternalRelease>, String> {
-    bundled_internal_releases_for_arch(std::env::consts::ARCH)
+    internal_releases_for_host(hardware_report::native_architecture())
+}
+
+fn internal_releases_for_host(
+    host: Result<Option<&str>, String>,
+) -> Result<Vec<InternalRelease>, String> {
+    match host? {
+        Some(architecture) => bundled_internal_releases_for_arch(architecture),
+        None => Ok(Vec::new()),
+    }
 }
 
 pub fn bundled_internal_releases_for_arch(
@@ -971,14 +980,8 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
-            assert!(
-                bundled_internal_releases_for_arch(if std::env::consts::ARCH == "aarch64" {
-                    "x86_64"
-                } else {
-                    "aarch64"
-                })
-                .is_ok()
-            );
+            assert!(internal_releases_for_host(Ok(None)).unwrap().is_empty());
+            assert!(internal_releases_for_host(Err("native machine unavailable".into())).is_err());
         }
 
         phase hardware_profiles_are_explicit_data_driven_and_provenance_bound;
@@ -1289,6 +1292,36 @@ mod internal_catalog_tests {
                     .unwrap();
                 assert_eq!(release.release_id(), "imager-v1.2.3");
                 assert!(release.verify_manifest(&bytes).is_ok());
+            }
+        }
+
+        phase emulated_imager_uses_the_native_bundle_and_efi_loader;
+        {
+            use crate::setup::internal_bundle::tests::{bytes, fixture, manifest};
+
+            let x64 = manifest();
+            let mut arm = fixture();
+            arm["architecture"] = json!("aarch64");
+            arm["boot_binding"]["uki_architecture"] = json!("aarch64");
+            arm["boot_binding"]["efi_path"] = json!("/EFI/BOOT/BOOTAA64.EFI");
+            let arm = bytes(&arm);
+            let mut entry = internal(&arm);
+            entry["arch"] = json!("aarch64");
+            let catalog = json!({"schema":2,"tag":"imager-vtest","releases":[internal(&x64),entry]});
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("catalog.json");
+            std::fs::write(&path, catalog.to_string()).unwrap();
+            let mut env = tilo_test_env::ScopedEnv::new();
+            env.set("TILO_STAGING_TEST_CATALOG", &path);
+
+            for (native, expected, wrong, loader) in [
+                ("aarch64", &arm, &x64, "/EFI/BOOT/BOOTAA64.EFI"),
+                ("x86_64", &x64, &arm, "/EFI/BOOT/BOOTX64.EFI"),
+            ] {
+                let releases = internal_releases_for_host(Ok(Some(native))).unwrap();
+                let [release] = releases.as_slice() else { panic!("expected one native release") };
+                assert_eq!(release.verify_manifest(expected).unwrap().efi_path(), loader);
+                assert!(release.verify_manifest(wrong).is_err());
             }
         }
 

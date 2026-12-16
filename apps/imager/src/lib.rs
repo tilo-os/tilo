@@ -82,7 +82,6 @@ pub mod customize;
 pub mod customize_image;
 pub mod handoff;
 mod helpers;
-mod host;
 mod hosting;
 mod layout;
 pub mod model;

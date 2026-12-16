@@ -8,6 +8,12 @@ without a USB drive. The product journey it serves is in
 Design decisions:
 
 - Windows and Linux hosts are built together on one shared staging core.
+- On Windows, Imager reads the native machine type with `IsWow64Process2`.
+  An x64 Imager running on ARM64 selects the ARM64 bundle and plans
+  `\EFI\BOOT\BOOTAA64.EFI`. The elevated helper checks the native catalog
+  again before it accepts the manifest. If detection fails or the processor
+  is unknown, setup offers no internal bundle. A matching processor alone
+  cannot establish support for a particular laptop or its firmware.
 - Windows space comes from a **guided NTFS shrink** of the system volume, after
   explicit review. This replaces the "never resize" rule for the *host-side*
   Imager flow only. The live installer (`tilo-install`) still never resizes a

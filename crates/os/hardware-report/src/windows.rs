@@ -69,7 +69,10 @@ pub(super) fn probe() -> SupportReport {
             let text = String::from_utf8_lossy(&output.stdout);
             match super::windows_json::parse(&text) {
                 Ok(mut raw) => {
-                    raw.architecture = Some(std::env::consts::ARCH.to_string());
+                    raw.architecture = super::native_architecture()
+                        .ok()
+                        .flatten()
+                        .map(str::to_owned);
                     raw.into_report()
                 }
                 Err(_) => super::RawReport::default().into_report(),

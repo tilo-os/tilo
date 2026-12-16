@@ -538,13 +538,11 @@ pub(crate) fn compute_for_stage(
         }
     };
     let guid = || basis.sets_partition_guids().then(super::random_guid);
-    let loader_path = format!(
-        "\\EFI\\BOOT\\{}",
-        match std::env::consts::ARCH {
-            "aarch64" => "BOOTAA64.EFI",
-            _ => "BOOTX64.EFI",
-        }
-    );
+    let loader_path = hardware_report::native_architecture()
+        .map_err(PlanError::Unsupported)?
+        .and_then(crate::setup::internal_bundle::fallback_loader)
+        .ok_or_else(|| PlanError::Unsupported("No EFI loader for this processor".into()))?
+        .replace('/', "\\");
     Ok(Plan {
         basis: basis.clone(),
         shrink,

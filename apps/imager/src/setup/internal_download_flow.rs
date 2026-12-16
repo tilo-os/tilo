@@ -74,20 +74,15 @@ impl SelectionKey {
     }
 }
 
-fn offered_selection(
-    releases: Vec<InternalRelease>,
-    host_architecture: &str,
-) -> Result<SelectionKey, &'static str> {
-    let mut host = releases
-        .into_iter()
-        .filter(|release| release.architecture() == host_architecture);
-    let release = host
+fn only_release(releases: Vec<InternalRelease>) -> Result<InternalRelease, &'static str> {
+    let mut releases = releases.into_iter();
+    let release = releases
         .next()
         .ok_or("imager-setup-error-download-not-offered")?;
-    if host.next().is_some() {
+    if releases.next().is_some() {
         return Err("imager-setup-error-download-multiple");
     }
-    Ok(SelectionKey::from_release(&release))
+    Ok(release)
 }
 
 struct SelectionPreference {
@@ -165,10 +160,6 @@ impl InternalDownloadFlow {
             pending: None,
             staging: Some(staging),
             consumed: false,
-            #[cfg(test)]
-            catalogs: VecDeque::new(),
-            #[cfg(test)]
-            host_architecture: std::env::consts::ARCH.into(),
         };
         flow.refresh_catalog();
         Ok(flow)
@@ -242,34 +233,21 @@ impl InternalDownloadFlow {
         )
     }
 
-    fn host_architecture(&self) -> &str {
+    fn current_release(&mut self) -> Result<InternalRelease, &'static str> {
         #[cfg(test)]
-        {
-            &self.host_architecture
+        if let Some(mut catalog) = self.catalogs.pop_front() {
+            catalog.retain(|release| release.architecture() == self.host_architecture);
+            return only_release(catalog);
         }
-        #[cfg(not(test))]
-        {
-            std::env::consts::ARCH
-        }
-    }
-
-    fn current_catalog(&mut self) -> Result<Vec<InternalRelease>, &'static str> {
-        #[cfg(test)]
-        if let Some(catalog) = self.catalogs.pop_front() {
-            return Ok(catalog);
-        }
-        crate::release::bundled_internal_releases()
-            .map_err(|_| "imager-setup-error-download-catalog")
+        let releases = crate::release::bundled_internal_releases()
+            .map_err(|_| "imager-setup-error-download-catalog")?;
+        only_release(releases)
     }
 
     fn refresh_catalog(&mut self) {
-        let architecture = self.host_architecture().to_string();
-        match self
-            .current_catalog()
-            .and_then(|releases| offered_selection(releases, &architecture))
-        {
-            Ok(key) => {
-                self.offered = Some(key);
+        match self.current_release() {
+            Ok(release) => {
+                self.offered = Some(SelectionKey::from_release(&release));
                 self.catalog_error = None;
             }
             Err(error) => {
@@ -285,19 +263,7 @@ impl InternalDownloadFlow {
                 "imager-setup-error-download-unsupported",
             ));
         }
-        let architecture = self.host_architecture().to_string();
-        let mut releases = self
-            .current_catalog()?
-            .into_iter()
-            .filter(|release| release.architecture() == architecture);
-        let release = releases
-            .next()
-            .ok_or_else(|| crate::setup::strings::t("imager-setup-error-download-not-offered"))?;
-        if releases.next().is_some() {
-            return Err(crate::setup::strings::t(
-                "imager-setup-error-download-multiple",
-            ));
-        }
+        let release = self.current_release().map_err(crate::setup::strings::t)?;
         if !key.matches(&release) {
             return Err(crate::setup::strings::t(
                 "imager-setup-error-download-changed",
@@ -850,10 +816,10 @@ mod tests {
                 }
 
                 {
-                    assert!(offered_selection(Vec::new(), "x86_64").is_err());
-                    assert!(offered_selection(vec![release(), release()], "x86_64").is_err());
+                    assert!(only_release(Vec::new()).is_err());
+                    assert!(only_release(vec![release(), release()]).is_err());
 
-                    let key = offered_selection(vec![release()], "x86_64").unwrap();
+                    let key = SelectionKey::from_release(&only_release(vec![release()]).unwrap());
                     assert_eq!(key.release_id, "fixture-only");
                     assert_eq!(key.architecture, "x86_64");
                 }

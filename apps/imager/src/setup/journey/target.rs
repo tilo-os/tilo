@@ -86,7 +86,7 @@ impl Default for Target {
             variant: tilo_ui_base::LocalState::new(String::new()),
             board: tilo_ui_base::LocalState::new(String::new()),
             sku: tilo_ui_base::LocalState::new(String::new()),
-            architecture: host_architecture(),
+            architecture: host_architecture().to_owned(),
             report: None,
             picker: None,
             error: None,
@@ -100,7 +100,7 @@ impl Target {
         self.report
             .as_ref()
             .is_some_and(|report| !report.blocks_install())
-            || (self.report.is_none() && self.declared().is_some())
+            || (self.report.is_none() && !self.architecture.is_empty() && self.declared().is_some())
     }
 
     fn declared(&self) -> Option<SupportReport> {
@@ -649,12 +649,12 @@ impl Target {
     }
 }
 
-pub(super) fn host_architecture() -> String {
-    let architecture = std::env::consts::ARCH;
-    if crate::release::SUPPORTED_ARCHITECTURES.contains(&architecture) {
-        architecture.to_string()
-    } else {
-        crate::release::SUPPORTED_ARCHITECTURES[0].to_string()
+pub(super) fn host_architecture() -> &'static str {
+    // Another computer can still be prepared if the local probe fails.
+    // Leave the choice open until the user or the target report supplies it.
+    match hardware_report::native_architecture() {
+        Ok(Some(architecture)) => architecture,
+        Ok(None) | Err(_) => "",
     }
 }
 

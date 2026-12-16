@@ -190,7 +190,7 @@ tilo_test_env::scenario! {
         preview
             .apply(InstallerPreviewEffect::ContinuePreview)
             .unwrap();
-        let host = std::env::consts::ARCH;
+        let host = super::target::host_architecture();
         let other = if host == "aarch64" {
             "x86_64"
         } else {
@@ -360,7 +360,7 @@ tilo_test_env::scenario! {
             .apply(InstallerPreviewEffect::ContinuePreview)
             .unwrap();
         let bytes = report(
-            Some(std::env::consts::ARCH),
+            hardware_report::native_architecture().unwrap(),
             vec![component(
                 ComponentKind::Graphics,
                 "Test graphics",
@@ -512,7 +512,7 @@ tilo_test_env::scenario! {
         preview
             .apply(InstallerPreviewEffect::ContinuePreview)
             .unwrap();
-        let host = std::env::consts::ARCH;
+        let host = super::target::host_architecture();
         let other = if host == "aarch64" {
             "x86_64"
         } else {

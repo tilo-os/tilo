@@ -1,10 +1,12 @@
 //! Native host architecture for selecting bootable installation media.
 
-/// An emulated Imager must select media for the host, not for its own binary.
-/// Detection errors are propagated rather than falling back to the build target.
-
+/// Native boot architecture, including when the process runs under emulation.
+/// An unknown processor has no eligible installation media.
+///
+/// # Errors
+/// Returns the Windows detection error if the native machine cannot be queried.
 #[cfg(target_os = "windows")]
-pub(crate) fn architecture() -> Result<Option<&'static str>, String> {
+pub fn native_architecture() -> Result<Option<&'static str>, String> {
     use std::ffi::c_void;
 
     #[link(name = "kernel32")]
@@ -39,12 +41,13 @@ pub(crate) fn architecture() -> Result<Option<&'static str>, String> {
     Ok(windows_catalog_architecture(native_machine))
 }
 
+/// Native boot architecture supported by the installer, if known.
 #[cfg(not(target_os = "windows"))]
 #[allow(
     clippy::unnecessary_wraps,
     reason = "same interface as fallible Windows native-architecture detection"
 )]
-pub(crate) fn architecture() -> Result<Option<&'static str>, String> {
+pub fn native_architecture() -> Result<Option<&'static str>, String> {
     Ok(match std::env::consts::ARCH {
         "x86_64" => Some("x86_64"),
         "aarch64" => Some("aarch64"),
@@ -79,7 +82,7 @@ mod tests {
         }
 
         {
-            assert!(architecture().is_ok());
+            assert!(native_architecture().is_ok());
         }
     }
 }

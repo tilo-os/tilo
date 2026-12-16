@@ -1024,7 +1024,7 @@ impl InstallerPreview {
                     return Err("installer-preview-target-incomplete");
                 }
                 if self.journey.destination == Some(Destination::Another)
-                    && self.target.architecture() != std::env::consts::ARCH
+                    && self.target.architecture() != target::host_architecture()
                 {
                     match self.target.payload_available(self.journey.plan.delivery) {
                         Ok(true) => {}
