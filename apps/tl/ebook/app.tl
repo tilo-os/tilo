@@ -3051,6 +3051,22 @@ fn reading_excerpt(b: Book, chapter: Int, block: Int, character: Int) -> Text {
     passage_preview(if (here == "" or line.trim() == heading) and next != "" { next } else { here })
 }
 
+// A drag back to the open chapter reveals the very passage the slider left
+// there. Other chapters always open at their first words.
+fn location_sample(b: Book, index: Int, live: Int, passage: List<Int>) -> List<Text> {
+    if index < 0 or index >= b.chapters.len() {
+        []
+    } else {
+        let heading = b.chapters.at(index)?.title ?? ""
+        let words = if index != live {
+            reading_excerpt(b, index, 0, 0)
+        } else if let block = passage.at(0) {
+            reading_excerpt(b, index, block, passage.at(1) ?? 0)
+        } else { "" }
+        [heading, if words == heading { "" } else { words }]
+    }
+}
+
 template view type_sample(lib: Library, words: Text, language: Text, paper: Text, ink: Text) {
     ui.Reading(
         sample: if words == "" {
@@ -3479,10 +3495,12 @@ view book_page(b: Book) {
     let target = destination.clamp(0, total_chapters - 1)
     let same = target == chapter
     let scrolling = mode == "continuous"
-    let target_page = if same and not scrolling { draft_page.clamp(0, pages.max(1) - 1) } else { 0 }
+    let draft = draft_page.clamp(0, pages.max(1) - 1)
+    let target_page = if same and not scrolling { draft } else { 0 }
     let target_place = if same and scrolling { draft_place } else { 0.0 }
-    let current = same and if scrolling { target_place == place } else { target_page == page }
-    let requested = if scrolling { (target_place * 100.0 + 0.5).to_int() } else { target_page }
+    let unchanged = if scrolling { draft_place == place } else { draft == page }
+    let current = same and unchanged
+    let requested = if scrolling { (draft_place * 100.0 + 0.5).to_int() } else { draft }
     ui.NavShell(
         content_kind: .reading,
         title: b.title,
@@ -3683,6 +3701,7 @@ view book_page(b: Book) {
                         language: b.language,
                         mode: layout_mode,
                         section: chapter,
+                        section_count: total_chapters,
                         resume: resume_location(b, invoker),
                         flush: true,
                         margin: my_margin(lib, invoker),
@@ -3903,8 +3922,7 @@ view book_page(b: Book) {
     }
     if seeking {
         // A slider can move again before the previous measurement arrives.
-        let measured = same
-            and not current
+        let measured = not unchanged
             and inspected.at(4) == .some(requested)
             and inspected.at(5) == .some(chapter)
         let preview = if current {
@@ -3934,13 +3952,10 @@ view book_page(b: Book) {
                     .then(set(seeking, false))
             }
             stack(gap: .related) {
-                let heading = b.chapters.at(target)?.title ?? ""
-                let opening = target_page == 0 and target_place == 0.0
-                let excerpt = if current {
-                    reading_excerpt(b, chapter, block_here, character)
-                } else if measured {
-                    reading_excerpt(b, target, inspected.at(0) ?? 0, inspected.at(1) ?? 0)
-                } else if opening { reading_excerpt(b, target, 0, 0) } else { "" }
+                let passage = if unchanged {
+                    [block_here, character]
+                } else if measured { inspected } else if requested == 0 { [0, 0] } else { [] }
+                let sample = location_sample(b, target, chapter, passage)
                 if total_chapters > 1 {
                     row(align: .center, gap: .none) {
                         ui.Button(
@@ -3983,9 +3998,12 @@ view book_page(b: Book) {
                     }
                 }
                 ui.Reading(
-                    sample: if excerpt == heading { "" } else { excerpt },
-                    sample_heading: heading,
+                    sample: sample.at(1) ?? "",
+                    sample_heading: sample.at(0),
+                    sample_before: location_sample(b, target - 1, chapter, passage),
+                    sample_after: location_sample(b, target + 1, chapter, passage),
                     section: target,
+                    section_count: total_chapters,
                     paper: paper_of(lib, invoker),
                     ink: ink_of(lib, invoker),
                     margin: my_margin(lib, invoker),

@@ -1151,12 +1151,25 @@ action open_window(resource: host.Resource) {
             let dialog = open_location(&mut window);
             let sheet = of_kind(window.tree(), "ui.ModalDialog").into_iter()
                 .find(|node| node.key == dialog).unwrap();
-            let excerpt = of_kind(sheet, "ui.Reading")[0].key.clone();
+            let first = of_kind(sheet, "ui.Reading")[0];
+            let excerpt = first.key.clone();
+            let held = text_prop(first, "sample");
+            let Some(Value::List(ahead)) = first.props.get("sample_after") else {
+                panic!("missing adjacent chapter")
+            };
+            let ahead = ahead.clone();
+            assert_eq!(number_prop(first, "section_count"), Some(3));
             window.fire_with(&excerpt, "boundary", Some(&Value::Int(1))).unwrap();
             window.poll_patches().unwrap();
             let destination = of_kind(window.tree(), "ui.ModalDialog").into_iter()
                 .find(|node| node.key == dialog).unwrap();
-            assert!(text_prop(of_kind(destination, "ui.Reading")[0], "sample")
+            let second = of_kind(destination, "ui.Reading")[0];
+            assert_eq!(ahead, [Value::text("The Tide"), Value::text(text_prop(second, "sample"))],
+                "the passage revealed during the drag is the one that settles");
+            assert_eq!(second.props.get("sample_before"),
+                Some(&Value::List(vec![Value::text("The Glass"), Value::text(held)])),
+                "swiping back reveals the passage we left, not the chapter opening");
+            assert!(text_prop(second, "sample")
                 .starts_with("The tide came in under the fog"),
                 "recognise the destination by its opening words beyond the heading");
             assert_eq!(books.progress(&book, "chapter"), serde_json::json!(0));
