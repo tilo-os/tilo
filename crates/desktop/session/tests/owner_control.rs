@@ -142,6 +142,66 @@ fn session(root: &Path) -> Session {
     session
 }
 
+/// An SSH login has the runtime directory but no graphical environment. Drive
+/// the same window through the installed command's walk before and after lock.
+#[test]
+fn the_owners_cli_obeys_the_desktop_lock() {
+    use tilo_test_env::SpawnUnderEnvLock as _;
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = crate::common::private_home();
+    let dir = root.path().join(tilo_paths::login::SESSION_DIR);
+    std::fs::create_dir(&dir).unwrap();
+    let mut session = session(&dir);
+    let run = |session: &mut Session, args: &[&str]| {
+        let mut command =
+            std::process::Command::new(tilo_test_env::sibling_binary("tilo-cli", "tilo"));
+        command
+            .args(args)
+            .env_clear()
+            .env("HOME", root.path())
+            .env("XDG_RUNTIME_DIR", root.path())
+            .current_dir(root.path());
+        let child = std::thread::spawn(move || command.output_locked().unwrap());
+        crate::common::wait_for(session, format!("tilo {args:?}"), |_| {
+            child.is_finished().then_some(())
+        });
+        child.join().unwrap()
+    };
+    let listed = run(&mut session, &["action", "list", TITLE]);
+    assert!(
+        listed.status.success() && String::from_utf8_lossy(&listed.stdout).contains(TITLE),
+        "{listed:?}"
+    );
+
+    session.compositor().lock_now().unwrap();
+    assert!(reached(&mut session, |session| session
+        .compositor()
+        .locked()));
+    session.step(Duration::from_millis(1)).unwrap();
+    let close = ["do", "desktop:tab:20#close-tab"];
+    let denied = run(&mut session, &close);
+    assert!(!denied.status.success(), "{denied:?}");
+
+    session.compositor().unlock().unwrap();
+    assert!(reached(&mut session, |session| !session
+        .compositor()
+        .locked()));
+    session.step(Duration::from_millis(1)).unwrap();
+    let owner = dir.join("admin-control.sock");
+    let windows = json!({"op": "windows"});
+    assert_eq!(
+        ask(&mut session, &owner, &windows)["answer"]["windows"][0]["title"],
+        TITLE
+    );
+    let closed = run(&mut session, &close);
+    assert!(closed.status.success(), "{closed:?}");
+    assert_eq!(
+        ask(&mut session, &owner, &windows)["answer"]["windows"],
+        json!([])
+    );
+}
+
 /// The owner's socket serves the action model and the state it shows, and refuses every op only a
 /// development session's socket answers.
 #[test]

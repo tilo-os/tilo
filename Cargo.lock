@@ -16309,6 +16309,7 @@ dependencies = [
  "tilo-fs",
  "tilo-fs-protocol",
  "tilo-identity",
+ "tilo-machine",
  "tilo-mcp",
  "tilo-migrate",
  "tilo-net",

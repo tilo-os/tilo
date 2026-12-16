@@ -85,6 +85,30 @@ fn with_io(run: impl FnOnce(&mut Io<'_>) -> u8) -> ExitCode {
     exit(code)
 }
 
+/// Only unqualified calls of this login use the desktop. App connections,
+/// named keys, accounts and other workspaces keep their own admission.
+pub(crate) fn action_sockets(
+    reach: crate::api::Reach<'_>,
+    workspace: Option<&str>,
+    path: &str,
+) -> Vec<ControlSocket> {
+    if workspace.is_none()
+        && reach.key_file.is_none()
+        && !crate::hosted::on_account(path)
+        && !tilo_action_line::handed::was_handed()
+        && tilo_machine::named_daemon_native().is_none()
+        && tilo_device_identity::login::daemon::named_profile().is_none()
+    {
+        tilo_control::client::semantic_sockets(
+            std::env::var_os(tilo_control::TEST_CONTROL_ENV),
+            std::env::var_os("XDG_RUNTIME_DIR"),
+            None,
+        )
+    } else {
+        Vec::new()
+    }
+}
+
 /// Answer one `action` subcommand as `reach` calls Tilo's actions, in `workspace` or the one
 /// these calls serve.
 pub fn run_action(
@@ -95,6 +119,28 @@ pub fn run_action(
     match cmd {
         ActionCmd::List { path } => {
             let path = path.join(" ");
+            let sockets = action_sockets(reach, workspace, &path);
+            if !sockets.is_empty() && !path.is_empty() && !path.contains(['/', '#']) {
+                let actions = match front::matching_actions(&sockets, &path) {
+                    Ok(actions) => actions,
+                    Err(why) => return with_io(|io| front::say(Err(why), reach.json, io)),
+                };
+                let hits: Vec<_> = actions
+                    .into_iter()
+                    .map(|action| {
+                        let address = action.address;
+                        serde_json::json!({
+                            "path": format!("{}#{}", address.resource, address.action),
+                            "label": format!("{} · {}", action.resource_label, action.action_label),
+                        })
+                    })
+                    .collect();
+                return crate::hosted::show_hits(
+                    reach.json,
+                    &path,
+                    &serde_json::json!({"hits": hits}),
+                );
+            }
             crate::hosted::ls(
                 reach,
                 workspace,
@@ -103,6 +149,19 @@ pub fn run_action(
             )
         }
         ActionCmd::Run { action, args } => {
+            let sockets = action_sockets(reach, workspace, &action);
+            if let Some((resource, verb)) = action.split_once('#')
+                && resource.starts_with("desktop:")
+                && !sockets.is_empty()
+            {
+                let answered = crate::bind::arguments(
+                    &serde_json::Value::Null,
+                    &args,
+                    &mut std::io::stdin().lock(),
+                )
+                .and_then(|args| front::call_listed(&sockets, resource, verb, args));
+                return with_io(|io| front::say(answered, reach.json, io));
+            }
             match (workspace.is_none() && reach.key_file.is_none())
                 .then(|| section_here(&action, &args))
                 .flatten()

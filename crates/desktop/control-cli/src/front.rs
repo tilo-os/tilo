@@ -163,6 +163,48 @@ fn offered(desktop: &mut Desktop, filter: &str, spelling: &Spelling) -> Result<V
     Ok(rows)
 }
 
+/// The actions on the desktop that match all the given words. The address
+/// identifies the resource itself, including windows outside app directories.
+///
+/// # Errors
+/// The desktop is absent or refused the listing.
+pub fn matching_actions(
+    sockets: &[ControlSocket],
+    words: &str,
+) -> Result<Vec<ActionDescriptor>, String> {
+    let rows = offered(&mut connect(sockets)?, words, &Spelling::tilo())?;
+    Ok(rows.into_iter().map(|row| row.action).collect())
+}
+
+/// Invoke the one action the desktop advertises at this resource address.
+/// A control socket decides both the workspace and the caller.
+///
+/// # Errors
+/// The desktop is absent, the address is missing or ambiguous, or the action failed.
+pub fn call_listed(
+    sockets: &[ControlSocket],
+    resource: &str,
+    action: &str,
+    args: Map<String, Value>,
+) -> Result<Value, String> {
+    let spelling = Spelling::tilo();
+    let mut desktop = connect(sockets)?;
+    let mut rows = offered(&mut desktop, resource, &spelling)?
+        .into_iter()
+        .filter(|row| {
+            row.action.address.resource == resource && row.action.address.action == action
+        });
+    let row = rows
+        .next()
+        .ok_or_else(|| format!("This desktop offers no {resource}#{action}."))?;
+    if rows.next().is_some() {
+        return Err(format!(
+            "More than one provider offers {resource}#{action}."
+        ));
+    }
+    invoke(&mut desktop, target(&row), args, (action, &spelling))
+}
+
 /// One action the desktop offers, of the resource it is listed under.
 struct Offer {
     provider: String,

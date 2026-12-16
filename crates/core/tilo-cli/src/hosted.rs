@@ -83,6 +83,19 @@ async fn open(reach: Reach<'_>) -> Result<Calls> {
     Calls::open_with(reach, crate::mcp::reach_daemon).await
 }
 
+/// An implicit desktop action belongs to the workspace in front. The session
+/// admits the connection and decides the workspace on each frame. Once chosen,
+/// a refusal there must never turn into a call on the device's own endpoint.
+async fn open_action(reach: Reach<'_>, workspace: Option<&str>, path: &str) -> Result<Calls> {
+    if let Some(socket) = crate::desktop::action_sockets(reach, workspace, path).first() {
+        let line = tilo_action_line::LineClient::connect(socket.path())
+            .context("connecting to this desktop's actions")?;
+        // No caller-selected workspace: the session supplies its own.
+        return Ok(Calls::in_workspace(std::sync::Arc::new(line), ""));
+    }
+    open(reach).await
+}
+
 fn text<'a>(value: &'a Value, name: &str) -> &'a str {
     value.get(name).and_then(Value::as_str).unwrap_or_default()
 }
@@ -172,7 +185,7 @@ pub fn act(reach: Reach<'_>, workspace: Option<&str>, path: &str, args: &[String
         {
             return site_key(&args, out.as_deref()).await;
         }
-        let client = open(reach).await?;
+        let client = open_action(reach, workspace, path).await?;
         if path == "-" {
             let workspace = workspace_of(&client, workspace, path).await?;
             let calls: Value = serde_json::from_reader(std::io::stdin().lock()).context(
@@ -287,7 +300,7 @@ pub fn invocation(
     (wait_ms, cancel): (Option<u64>, bool),
 ) -> ExitCode {
     run(async {
-        let client = open(reach).await?;
+        let client = open_action(reach, workspace, "").await?;
         let workspace = required_workspace_of(&client, workspace).await?;
         if cancel {
             client
@@ -429,6 +442,23 @@ fn secret_fields(described: &Value) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn show_hits(json: bool, query: &str, found: &Value) -> ExitCode {
+    let hits = found
+        .get("hits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten();
+    let said: Vec<String> = hits
+        .map(|hit| format!("{}  {}", text(hit, "path"), text(hit, "label")))
+        .collect();
+    let said = if said.is_empty() {
+        format!("Nothing matches “{query}”.")
+    } else {
+        said.join("\n")
+    };
+    show(json, found, &said)
+}
+
 /// `tilo ls [path] -w <workspace>`: what the workspace holds, or what `path`
 /// holds (the account's with no workspace), as `tilo_ls` lists it: the host's own lines, so a
 /// person and an agent read the same text, and `cursor` reads on from where a page ended.
@@ -439,7 +469,7 @@ pub fn ls(
     cursor: Option<&str>,
 ) -> ExitCode {
     run(async {
-        let client = open(reach).await?;
+        let client = open_action(reach, workspace, path.unwrap_or_default()).await?;
         let workspace = workspace_of(&client, workspace, path.unwrap_or_default()).await?;
         let listed = match client.list(workspace.as_deref(), path, cursor).await {
             Ok(listed) => listed,
@@ -449,26 +479,7 @@ pub fn ls(
                 let arguments = json!({"query": query});
                 let found =
                     (client.typed(workspace.as_deref(), "tilo_find", arguments, None)).await?;
-                let text = |hit: &Value, name: &str| {
-                    hit.get(name)
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned()
-                };
-                let hits = found
-                    .get("hits")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten();
-                let said: Vec<String> = hits
-                    .map(|hit| format!("{}  {}", text(hit, "path"), text(hit, "label")))
-                    .collect();
-                let said = if said.is_empty() {
-                    format!("Nothing matches “{query}”.")
-                } else {
-                    said.join("\n")
-                };
-                return Ok(show(reach.json, &found, &said));
+                return Ok(show_hits(reach.json, query, &found));
             }
             Err(error) => return Err(error),
         };
@@ -489,7 +500,7 @@ pub fn read(
     cursor: Option<&str>,
 ) -> ExitCode {
     run(async {
-        let client = open(reach).await?;
+        let client = open_action(reach, workspace, path).await?;
         let workspace = workspace_of(&client, workspace, path).await?;
         let read = client
             .read(workspace.as_deref(), path.trim(), cursor)
@@ -508,7 +519,7 @@ pub fn invocations(
     cursor: Option<&str>,
 ) -> ExitCode {
     run(async {
-        let client = open(reach).await?;
+        let client = open_action(reach, workspace, "").await?;
         let workspace = required_workspace_of(&client, workspace).await?;
         let read = client
             .read(Some(&workspace), "tilo.invocations/workspace", None)
@@ -629,7 +640,7 @@ pub fn view(
     picture: Option<&std::path::Path>,
 ) -> ExitCode {
     run(async {
-        let client = open(reach).await?;
+        let client = open_action(reach, workspace, path).await?;
         let workspace = required_workspace_of(&client, workspace).await?;
         let view = client
             .view(&workspace, path.trim(), picture.is_some())
