@@ -46,9 +46,8 @@ pub mod command;
 #[cfg(target_os = "linux")]
 pub mod dbus_proxy;
 pub mod dev_env;
-/// The proxy an app's network goes through where a sandbox confines it: a Unix socket the
-/// sandboxed process reaches, which a Windows AppContainer needs none of.
-#[cfg(unix)]
+/// Shared network policy and proxies for local app connections and the web runtime.
+#[cfg(any(unix, windows))]
 pub mod egress_proxy;
 #[cfg(target_os = "linux")]
 mod fd;

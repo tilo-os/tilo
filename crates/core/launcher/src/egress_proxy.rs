@@ -1919,7 +1919,7 @@ fn admit_resolved(
             "egress DROPPED: the host resolves to an address off the public internet, which \
              this connection never reaches"
         );
-        return Err(io::Error::from_raw_os_error(libc::ENETUNREACH));
+        return Err(io::ErrorKind::NetworkUnreachable.into());
     }
     if policy.permits_device_local(key) || !is_device_local(addr.ip()) {
         return Ok(());
@@ -1932,7 +1932,7 @@ fn admit_resolved(
          it exactly. Device-local services are behind the same decision as the rest of \
          the network."
     );
-    Err(io::Error::from_raw_os_error(libc::ENETUNREACH))
+    Err(io::ErrorKind::NetworkUnreachable.into())
 }
 
 fn no_addresses() -> io::Error {
@@ -2633,8 +2633,8 @@ mod tests {
                 let suffix = EgressPolicy::from_grants([".localhost"]);
                 let err = connect(&suffix).expect_err("a suffix grant must not reach this device");
                 assert_eq!(
-                    err.raw_os_error(),
-                    Some(libc::ENETUNREACH),
+                    err.kind(),
+                    io::ErrorKind::NetworkUnreachable,
                     "and the failure must look like an absence of network, not a refusal: {err}"
                 );
 
@@ -2693,7 +2693,7 @@ mod tests {
                     .unwrap();
 
                 // The one slot: a tunnel that stays open.
-                let mut first = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+                let mut first = tilo_socket::connect(&socket).unwrap();
                 first
                     .set_read_timeout(Some(tilo_test_env::hang_bound()))
                     .unwrap();
@@ -2702,7 +2702,7 @@ mod tests {
 
                 // The kernel queues a second client, and the proxy leaves it there
                 // (`at_the_limit_the_accept_loop_waits_for_a_free_slot`).
-                let mut second = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+                let mut second = tilo_socket::connect(&socket).unwrap();
                 second.write_all(&[0x05, 0x01, 0x00]).unwrap();
 
                 drop(first);
@@ -2719,7 +2719,7 @@ mod tests {
                 let dir = tempfile::tempdir().unwrap();
                 let socket = dir.path().join("proxy.sock");
                 // A stand-in proxy that echoes, one thread per connection.
-                let echo = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+                let echo = tilo_socket::bind(&socket).unwrap();
                 std::thread::spawn(move || {
                     for stream in echo.incoming() {
                         let Ok(stream) = stream else { continue };
@@ -2763,7 +2763,7 @@ mod tests {
                 all.extend_from_slice(b"localhost");
                 all.extend_from_slice(&port.to_be_bytes());
                 all.extend_from_slice(b"PING");
-                let mut client = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+                let mut client = tilo_socket::connect(&socket).unwrap();
                 client
                     .set_read_timeout(Some(tilo_test_env::hang_bound()))
                     .unwrap();
@@ -2896,7 +2896,7 @@ mod tests {
     }
 
     /// SOCKS5 CONNECT to `localhost:port` through the proxy at `socket`; returns the reply code.
-    fn socks_connect_localhost(stream: &mut std::os::unix::net::UnixStream, port: u16) -> u8 {
+    fn socks_connect_localhost(stream: &mut tilo_socket::Stream, port: u16) -> u8 {
         stream.write_all(&[0x05, 0x01, 0x00]).unwrap();
         let mut greeting = [0u8; 2];
         stream.read_exact(&mut greeting).unwrap();
@@ -2912,11 +2912,10 @@ mod tests {
 
     mod calls {
         use super::*;
-        use std::os::unix::net::UnixStream;
         use std::time::Instant;
 
         fn control(path: &Path, app: &str, on: bool) {
-            let mut stream = UnixStream::connect(path).expect("control connects");
+            let mut stream = tilo_socket::connect(path).expect("control connects");
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
@@ -2928,8 +2927,8 @@ mod tests {
             assert_eq!(&reply, b"ok\n");
         }
 
-        fn associate(socket: &Path) -> (UnixStream, u8) {
-            let mut stream = UnixStream::connect(socket).expect("proxy connects");
+        fn associate(socket: &Path) -> (tilo_socket::Stream, u8) {
+            let mut stream = tilo_socket::connect(socket).expect("proxy connects");
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
