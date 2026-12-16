@@ -1434,3 +1434,43 @@ test('minimize follows its dock tile, cancels on restore and acknowledges reduce
   assert.equal(await tab.evaluate("document.querySelector('[data-flight-to]') === null"), true);
   await tab.evaluate('pane.dispose()');
 });
+
+test('file clicks preview, extend the selection and activate on the second click', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      window.actions = [];
+      return JSON.stringify({ok:true, handle:1, body:
+        '<div class="w-vlist" data-k="folder" data-select-value data-select-many>' +
+        ['notes','report','budget'].map((name,i) => '<div data-list-value="' + name + '"' +
+          (i ? '' : ' aria-current="true"') + '><div data-ev="activate" class="w-list-row" data-k="' +
+          name + '">' + name + '</div></div>').join('') + '</div>'});
+    }
+    export function web_act(handle, raw) {
+      const {event,key,value} = JSON.parse(raw);
+      window.actions.push([event,key,value ?? null]);
+      return JSON.stringify({ok:true});
+    }
+    export function web_close_app() {}
+  `);
+  assert.deepEqual(await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({
+        container: document.body, appDir: 'apps/tl/files', appId: 'so.tilo.files',
+        client: {onChanges() { return () => {}; }}, onReady,
+      });
+    });
+    const row = document.querySelector('[data-k="budget"]');
+    for (const opt of [{ctrlKey:true},{shiftKey:true},{},{detail:2}]) {
+      row.dispatchEvent(new MouseEvent('click', {bubbles:true, detail:1, ...opt}));
+    }
+    pane.dispose();
+    return actions;
+  })()`), [
+    ['selected_values', 'folder', ['notes', 'budget']],
+    ['selected_values', 'folder', ['notes', 'report', 'budget']],
+    ['select_value', 'folder', 'budget'],
+    ['activate', 'budget', null],
+  ]);
+});

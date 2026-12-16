@@ -2351,6 +2351,29 @@ export function mountTilolangApp({
       if (stopPropActive && evEl !== stopEl && evEl.contains(stopEl)) {
         return;
       }
+      // A file row selects on the first click. Enter and a second click
+      // still reach the row's own activation, as do nested action buttons.
+      if (ev.detail === 1 && evEl.matches('.w-list-row[data-ev="activate"]')) {
+        const row = evEl.closest('[data-list-value]');
+        const list = row?.parentElement;
+        if (list?.matches('.w-vlist[data-select-value]') && evEl.closest('.w-vlist') === list) {
+          const value = row.dataset.listValue;
+          const base = {kind: 'fire', key: list.dataset.k, level: list.dataset.lvl || 'root'};
+          if (list.hasAttribute('data-select-many') && (ev.metaKey || ev.ctrlKey || ev.shiftKey)) {
+            const rows = [...list.querySelectorAll(':scope > [data-list-value]')];
+            const anchor = rows.findIndex(el => el.hasAttribute('aria-current'));
+            const index = rows.indexOf(row);
+            const range = ev.shiftKey && anchor >= 0;
+            const selected = rows.filter((el, i) => range
+              ? i >= Math.min(index, anchor) && i <= Math.max(index, anchor)
+              : el.hasAttribute('aria-current') !== (el === row));
+            sendWebCmd({...base, event: 'selected_values', value: selected.map(el => el.dataset.listValue)});
+          } else {
+            sendWebCmd({...base, event: 'select_value', value});
+          }
+          return;
+        }
+      }
       const cmd = {
         kind: 'fire',
         level: evEl.dataset.lvl || 'root',

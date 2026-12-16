@@ -1087,12 +1087,12 @@ impl WebWindow {
             }
             "Property" | "Fact" => {
                 let label = node.props.get("label").and_then(wire_text).unwrap_or("");
-                let value = node.props.get("value").and_then(wire_text).unwrap_or("");
+                let value = crate::date::shown(node, "value").unwrap_or_default();
                 let _ = write!(
                     out,
                     "<div class=\"w-prop-row\"><dt>{}</dt><dd>{}</dd></div>",
                     escape(label),
-                    escape(value)
+                    escape(&value)
                 );
             }
             "BoardList" => {
@@ -1629,10 +1629,16 @@ impl WebHost for WebNodeHost<'_> {
     }
 
     fn render_rows(&mut self, part: &str, out: &mut String) {
-        fn render(host: &WebNodeHost<'_>, row: &Node, last: &mut Option<String>, out: &mut String) {
+        fn render(
+            host: &WebNodeHost<'_>,
+            row: &Node,
+            chosen: &BTreeSet<&str>,
+            last: &mut Option<String>,
+            out: &mut String,
+        ) {
             if row.kind == "fragment" {
                 for child in &row.children {
-                    render(host, child, last, out);
+                    render(host, child, chosen, last, out);
                 }
                 return;
             }
@@ -1648,17 +1654,39 @@ impl WebHost for WebNodeHost<'_> {
                     );
                 }
                 *last = heading;
+                if let Some(value) = row.props.get("value").and_then(wire_text)
+                    && (host.has_event("select_value") || chosen.contains(value))
+                {
+                    let _ = write!(out, r#"<div data-list-value="{}""#, escape(value));
+                    if chosen.contains(value) {
+                        out.push_str(r#" aria-current="true""#);
+                    }
+                    out.push('>');
+                    host.render_child(row, out);
+                    out.push_str("</div>");
+                    return;
+                }
             }
             host.render_child(row, out);
         }
+        // Index once per list. Selecting a folder must not scan the
+        // whole selection again for every visible file.
+        let chosen = match self.node.props.get("chosen_values") {
+            Some(WireVal::Opt(Some(values))) => Some(values.as_ref()),
+            value => value,
+        };
+        let chosen = match chosen {
+            Some(WireVal::List(values)) => values.iter().filter_map(wire_text).collect(),
+            _ => BTreeSet::new(),
+        };
         let mut last = None;
         if let Some(rows) = self.window.rows.get(&(self.level, self.node.key.clone())) {
             for row in rows {
-                render(self, row, &mut last, out);
+                render(self, row, &chosen, &mut last, out);
             }
         } else {
             for row in self.part_children(part) {
-                render(self, row, &mut last, out);
+                render(self, row, &chosen, &mut last, out);
             }
         }
     }
@@ -1798,6 +1826,12 @@ impl Source for WebNodeSource<'_> {
     fn prop(&mut self, name: &str) -> Option<Prop> {
         let ty = &self.desc.prop(name)?.ty;
         let val = self.node.props.get(name)?;
+        if (*ty == Type::Text || matches!(ty, Type::Option(inner) if **inner == Type::Text))
+            && !matches!(val, WireVal::Opt(None))
+            && self.node.props.contains_key(&format!("{name}:as"))
+        {
+            return crate::date::shown_brief(self.node, name, None).map(Prop::Text);
+        }
         convert_wire_value(val, ty)
     }
 

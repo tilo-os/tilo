@@ -1241,6 +1241,12 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-list-row.dense { padding: 5px 8px; }
 .w-list-row.interactive { cursor: pointer; }
 .w-list-row.interactive:hover { background: var(--tilo-hover); }
+.w-vlist > [data-list-value] { border-radius: var(--tilo-item-radius, 7px); }
+@media (prefers-reduced-motion: no-preference) {
+  .w-vlist > [data-list-value] { transition: background-color var(--tilo-fade, 110ms) ease; }
+}
+.w-vlist > [data-list-value][aria-current] { background-color: var(--tilo-selected); }
+.w-vlist > [data-list-value] .w-row-val { min-width: 6ch; text-align: end; }
 .w-list-row.selected { background: var(--tilo-selected); }
 .w-row-icon { display: inline-flex; color: var(--tilo-text-dim); flex-shrink: 0; }
 .w-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

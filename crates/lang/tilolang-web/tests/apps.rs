@@ -956,3 +956,50 @@ fn channel_creation_belongs_in_the_group_menu() {
     assert!(first.contains("w-nav-item") && first.contains(">design</span>"));
     assert!(tilolang_web::app_close(handle(&chat)));
 }
+
+#[test]
+fn files_marks_the_previewed_row_and_formats_its_modification_time() {
+    let files = files_json(&app_files());
+    let initial = open(
+        &files,
+        "apps/tl/files",
+        r#"{"scenario":"a folder with a selection","width":1280,"height":800}"#,
+    );
+    let page = handle(&initial);
+    let body = initial["body"].as_str().expect("Files");
+    assert!(
+        body.contains(r#"data-list-value="~/Field guide/Field notes.txt" aria-current="true""#)
+    );
+    let date = body
+        .split_once("w-row-meta tone-neutral\">")
+        .unwrap()
+        .1
+        .split('<')
+        .next()
+        .unwrap();
+    assert!(!date.is_empty() && !date.ends_with('Z'), "{date}");
+    let list = body
+        .split('<')
+        .find(|tag| tag.contains("data-select-many"))
+        .expect("folder list");
+    let key = list
+        .split_once("data-k=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let cmd = serde_json::json!({"kind":"fire","key":key,"event":"selected_values","value":["~/Field guide/North inlet.csv","~/Field guide/Print proof.pdf"]});
+    let answer: Json =
+        serde_json::from_str(&tilolang_web::web_act(page, &cmd.to_string())).unwrap();
+    let changed = answer["body"].as_str().expect("updated folder");
+    for file in ["North inlet.csv", "Print proof.pdf"] {
+        assert!(changed.contains(&format!(
+            r#"data-list-value="~/Field guide/{file}" aria-current="true""#
+        )));
+    }
+    assert!(
+        !changed.contains(r#"data-list-value="~/Field guide/Field notes.txt" aria-current="true""#)
+    );
+    assert!(tilolang_web::app_close(page));
+}

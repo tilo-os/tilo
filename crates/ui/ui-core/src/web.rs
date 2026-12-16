@@ -494,6 +494,12 @@ impl WebRender for DescribedList {
     fn render_web(props: VirtualListProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         out.push_str("<div class=\"w-vlist\" role=\"list\"");
         ctx.write_key_attr(out);
+        if ctx.has_event("select_value") {
+            out.push_str(" data-select-value");
+            if props.multi_select && ctx.has_event("selected_values") {
+                out.push_str(" data-select-many");
+            }
+        }
         if props.follow_end {
             out.push_str(r#" data-follow-end="true""#);
         }
