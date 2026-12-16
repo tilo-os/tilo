@@ -87,31 +87,21 @@ fn open(files: &str, root: &str, options: &str) -> Json {
     serde_json::from_str(&tilolang_web::open_app(files, root, options)).expect("JSON answer")
 }
 
-fn act(handle: u32, id: u32, target: Option<&str>, action: &str) -> Json {
-    serde_json::from_str(&tilolang_web::app_act(
-        handle,
-        id,
-        target.map(str::to_owned),
-        action,
-    ))
-    .expect("JSON answer")
-}
-
-/// The `data-p` and `data-t` of the first element whose `data-a` is `action` and whose tag, or
-/// what follows it, holds `near`.
-fn element(body: &str, action: &str, near: &str) -> Option<(u32, Option<String>)> {
-    let marker = format!("data-a=\"{action}\"");
-    body.split('<').find_map(|tag| {
-        let (tag, after) = tag.split_once('>')?;
-        if !tag.contains(&marker) || !(tag.contains(near) || after.contains(near)) {
-            return None;
-        }
-        let attr = |name: &str| {
-            let (_, from) = tag.split_once(&format!("{name}=\""))?;
-            from.split_once('"').map(|(value, _)| value.to_owned())
-        };
-        Some((attr("data-p")?.parse().ok()?, attr("data-t")))
-    })
+fn fire(handle: u32, tag: &str) -> Json {
+    let attr = |name: &str| {
+        tag.split_once(&format!("{name}=\""))
+            .expect("event attribute")
+            .1
+            .split('"')
+            .next()
+            .expect("event attribute")
+            .to_owned()
+    };
+    let cmd = serde_json::json!({"kind":"fire","key":attr("data-k"),"event":attr("data-ev")});
+    let res: Json = serde_json::from_str(&tilolang_web::web_act(handle, &cmd.to_string()))
+        .expect("event response");
+    assert_eq!(res.get("ok"), Some(&Json::Bool(true)), "{res}");
+    res
 }
 
 fn handle(answer: &Json) -> u32 {
@@ -213,19 +203,36 @@ fn a_song_playing_plays_the_tone_the_package_ships() {
 }
 
 #[test]
-fn a_task_ticked_on_the_page_is_done_in_the_next_patch() {
+fn a_task_ticked_on_the_page_is_done_in_the_next_render() {
+    fn haircut(body: &str) -> Option<&str> {
+        body.split("<input ")
+            .filter_map(|input| input.split_once('>'))
+            .map(|(attrs, _)| attrs)
+            .find(|attrs| attrs.contains(r#"aria-label="Book a haircut""#))
+    }
     let files = files_json(&app_files());
     let answer = open(&files, "apps/tl/tasks", r#"{"scenario": "a busy week"}"#);
     assert_eq!(answer["ok"], true, "{}", answer["message"]);
     let handle = handle(&answer);
     let body = answer["body"].as_str().expect("a body");
-    let (id, target) = element(body, "toggle", "Sort the paper mail")
-        .or_else(|| element(body, "toggle", ""))
-        .expect("a task to tick");
-    let acted = act(handle, id, target.as_deref(), "\"toggle\"");
-    assert_eq!(acted["ok"], true, "{}", acted["message"]);
-    let patches = acted["patches"].as_array().expect("patches");
-    assert!(!patches.is_empty(), "ticking a task changes the page");
+    let checkbox = haircut(body).expect("a task to tick");
+    assert!(checkbox.contains("w-row-check") && !checkbox.contains(" checked"));
+    assert_eq!(body.matches(r#"w-list-group-head">2026-06-30"#).count(), 1);
+    let overview = body
+        .split_once("w-nav-overview")
+        .expect("overview")
+        .1
+        .split_once("w-nav-pane-body")
+        .expect("header")
+        .0;
+    assert!(overview.contains("w-view-tabs") && overview.contains("w-overflow-menu"));
+    let acted = fire(handle, checkbox);
+    let changed = acted["body"].as_str().expect("updated body");
+    assert!(changed.contains("w-row-check") && changed != body);
+    assert!(
+        haircut(changed).is_none_or(|attrs| attrs.contains(" checked")),
+        "{changed}"
+    );
     tilolang_web::app_close(handle);
 }
 
@@ -288,14 +295,20 @@ fn the_shells_canvas_stands_its_places_where_the_layout_puts_them() {
     );
     assert_eq!(answer["ok"], true, "{}", answer["message"]);
     let body = answer["body"].as_str().expect("a body");
-    eprintln!("shell gaps: {}", answer["gaps"]);
-    // The canvas scrolls to its places, and each stands at its point on it rather than in a
-    // column under the bar.
-    assert!(
-        body.contains("data-w=\"Map\"") && body.contains("position:relative;overflow:auto;"),
-        "the canvas is a box that scrolls: {body}"
-    );
-    let placed = body.matches("position:absolute;left:").count();
+    let canvas = body
+        .split_once(r#"class="w-map canvas ground""#)
+        .expect("canvas")
+        .1;
+    let key = canvas
+        .split_once("data-k=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(body.matches("w-map canvas").count(), 1);
+    assert!(body.contains("Ship the offline editor, then sharing."));
+    let placed = body.matches("w-map-pin canvas-pin").count();
     assert!(
         placed >= 7,
         "six notes and a terminal each stand at their point on the canvas, {placed} do: {body}"
@@ -303,6 +316,35 @@ fn the_shells_canvas_stands_its_places_where_the_layout_puts_them() {
     // The terminal has no resource the shell can draw: its window's well names its place,
     // for the page's host to fill.
     assert!(body.contains("data-well=\"c-terminal\""), "{body}");
+    let source = body
+        .split_once("data-carries=\"")
+        .unwrap()
+        .1
+        .split('"')
+        .next()
+        .unwrap();
+    let cmd = serde_json::json!({"kind":"fire","key":key,"event":"drop","source":source,"value":[795,796]});
+    let moved: Json =
+        serde_json::from_str(&tilolang_web::web_act(handle(&answer), &cmd.to_string())).unwrap();
+    assert_eq!(moved["pressed"][0]["action"], "position");
+    assert_eq!(
+        moved["pressed"][0]["argument"],
+        serde_json::json!({"x":792,"y":792})
+    );
+    for (event, value) in [("seen", [0, 0, 1280, 800]), ("frame", [112, 94, 440, 300])] {
+        let cmd = serde_json::json!({"kind":"fire","key":key,"event":event,"value":value});
+        let result: serde_json::Value =
+            serde_json::from_str(&tilolang_web::web_act(handle(&answer), &cmd.to_string()))
+                .unwrap();
+        assert_eq!(result["ok"], true, "{}", result["message"]);
+        if event == "frame" {
+            let html = result["body"].as_str().unwrap();
+            assert!(
+                html.contains("Ask or find anything") && html.contains("c-terminal"),
+                "{html}"
+            );
+        }
+    }
     tilolang_web::app_close(handle(&answer));
 }
 
@@ -424,7 +466,7 @@ fn an_app_with_a_window_shows_its_content_on_the_page() {
     // What each window shows of itself, over the scenario it opens on.
     let apps = [
         ("apps/tl/calculator", "Calculator"),
-        ("apps/tl/files", "This folder is empty"),
+        ("apps/tl/files", "Field notes.txt"),
         ("apps/tl/feeds", "A quiet morning in the city"),
         ("apps/tl/photos", "Dawn"),
         ("apps/tl/canvas", "New artwork"),
@@ -535,51 +577,36 @@ fn settings_switches_panes_repeatedly() {
     let set_cat: Json =
         serde_json::from_str(&tilolang_web::app_set_catalogue_actions(h, "[]")).unwrap();
     assert_eq!(set_cat["ok"], true, "{set_cat}");
-    let mut current_html = answer["body"].as_str().expect("body").to_owned();
-    let patches_html = |v: &Json| -> String {
-        v["patches"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| {
-                p["replace"]["html"]
-                    .as_str()
-                    .or_else(|| p["insert"]["html"].as_str())
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+    let select = |res: &Json, label: &str| {
+        let body = res["body"].as_str().unwrap();
+        let button = body
+            .split_once(&format!(">{label}</span>"))
+            .unwrap()
+            .0
+            .rsplit_once("<button ")
+            .unwrap()
+            .1
+            .split('>')
+            .next()
+            .unwrap();
+        fire(h, button)
     };
-    current_html.push_str(&patches_html(&set_host));
-    current_html.push_str(&patches_html(&set_dev));
-    let (themes_id, themes_t) =
-        element(&current_html, "activate", "key:item:themes").expect("Themes nav item");
-    let (shell_id, shell_t) =
-        element(&current_html, "activate", "key:item:shell").expect("Shell nav item");
-    let (models_id, models_t) =
-        element(&current_html, "activate", "key:item:agent_models").expect("Agent models nav item");
-
-    let r1 = act(h, themes_id, themes_t.as_deref(), "\"activate\"");
-    assert_eq!(r1["ok"], true, "{r1}");
-    let s1 = r1.to_string();
+    let themes = select(&set_cat, "Themes");
+    let first = themes["body"].as_str().unwrap();
+    assert!(first.contains("Installed theme packages"), "{first}");
+    let shell = select(&themes, "Shell");
+    let second = shell["body"].as_str().unwrap();
     assert!(
-        s1.contains("Installed theme packages"),
-        "1st click (Themes) failed: {s1}"
+        !second.contains("Installed theme packages")
+            && second.contains("w-nav-content")
+            && second != first,
+        "{second}"
     );
-
-    let r2 = act(h, shell_id, shell_t.as_deref(), "\"activate\"");
-    assert_eq!(r2["ok"], true, "{r2}");
-    let s2 = r2.to_string();
+    let models = select(&shell, "Agent models");
+    let third = models["body"].as_str().unwrap();
     assert!(
-        s2.contains("h2") && !s2.contains("Installed theme packages"),
-        "2nd click (Shell) failed: {s2}"
-    );
-
-    let r3 = act(h, models_id, models_t.as_deref(), "\"activate\"");
-    assert_eq!(r3["ok"], true, "{r3}");
-    let s3 = r3.to_string();
-    assert!(
-        s3.contains("ChatGPT") || s3.contains("API key") || s3.contains("Providers"),
-        "3rd click (Agent models) failed: {s3}"
+        third.contains("ChatGPT") || third.contains("API key") || third.contains("Providers"),
+        "{third}"
     );
     assert!(tilolang_web::app_close(h));
 }

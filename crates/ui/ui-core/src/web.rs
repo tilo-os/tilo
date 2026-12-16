@@ -364,8 +364,9 @@ impl WebRender for ListRow {
             let is_checked = checked.state.get();
             let _ = write!(
                 out,
-                "<input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\" data-stop-prop=\"true\"{}>",
+                "<input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\" data-stop-prop=\"true\" aria-label=\"{}\"{}>",
                 escape(ctx.key()),
+                escape(&props.title),
                 if is_checked { " checked" } else { "" }
             );
         }
@@ -497,11 +498,7 @@ impl WebRender for DescribedList {
             let _ = write!(out, " aria-label=\"{}\"", escape(n));
         }
         out.push('>');
-        if ctx.has_part("rows") {
-            ctx.render_part("rows", out);
-        } else {
-            ctx.render_rows("rows", out);
-        }
+        ctx.render_rows("rows", out);
         out.push_str("</div>");
     }
 }
@@ -989,14 +986,15 @@ impl WebRender for IconWidget {
     }
 }
 
+fn web_image(src: &str) -> bool {
+    src.starts_with("http://") || src.starts_with("https://") || src.starts_with("data:image/")
+}
+
 impl WebRender for Image {
     fn render_web(props: ImageProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let alt = props.alt.as_deref().unwrap_or("");
         let src = props.src.as_str();
-        if src.starts_with("http://")
-            || src.starts_with("https://")
-            || src.starts_with("data:image/")
-        {
+        if web_image(src) {
             let _ = write!(
                 out,
                 "<img class=\"w-image\" src=\"{}\" alt=\"{}\"",
@@ -1453,17 +1451,28 @@ impl WebRender for DeclaredTransport {
 impl WebRender for MediaCard {
     fn render_web(props: MediaCardProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let sel = if props.selected { " selected" } else { "" };
-        let _ = write!(out, "<div class=\"w-media-card{sel}\"");
+        let _ = write!(out, r#"<button type="button" class="w-media-card{sel}""#);
         ctx.write_key_attr(out);
         if ctx.has_event("activate") {
             ctx.write_event_attrs("activate", out);
         }
         out.push('>');
+        out.push_str(r#"<span class="w-media-art">"#);
+        if let Some(picture) = props.picture.as_ref().filter(|p| web_image(&p.src)) {
+            let _ = write!(
+                out,
+                r#"<img src="{}" alt="" loading="lazy" decoding="async">"#,
+                escape(&picture.src)
+            );
+        } else if let Some(icon) = props.icon {
+            out.push_str(&ctx.icon_svg(icon));
+        }
+        out.push_str("</span>");
         if let Some(title) = props.title.as_deref().filter(|s| !s.is_empty()) {
-            let _ = write!(out, "<div class=\"w-row-title\">{}</div>", escape(title));
+            let _ = write!(out, "<span class=\"w-row-title\">{}</span>", escape(title));
         }
         if !props.meta.is_empty() {
-            out.push_str("<div class=\"w-row-sub\">");
+            out.push_str("<span class=\"w-row-sub\">");
             for (index, line) in props.meta.iter().enumerate() {
                 if index > 0 {
                     out.push_str(" · ");
@@ -1473,22 +1482,27 @@ impl WebRender for MediaCard {
                     status_mark(ctx, out, props.mark, props.mark_label.as_deref());
                 }
             }
-            out.push_str("</div>");
+            out.push_str("</span>");
         }
-        out.push_str("</div>");
+        out.push_str("</button>");
     }
 }
 
 impl WebRender for MediaGrid {
-    fn render_web(_props: MediaGridProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-media-grid\"");
+    fn render_web(props: MediaGridProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        use crate::widget::MediaSize;
+        let lines = match props.size.unwrap_or_default() {
+            MediaSize::Small => 8,
+            MediaSize::Regular => 11,
+            MediaSize::Large => 16,
+        };
+        let _ = write!(
+            out,
+            r#"<div class="w-media-grid" style="--card-width:{lines}lh""#
+        );
         ctx.write_key_attr(out);
         out.push('>');
-        if ctx.has_part("items") {
-            ctx.render_part("items", out);
-        } else {
-            ctx.render_default_children(out);
-        }
+        ctx.render_rows("items", out);
         out.push_str("</div>");
     }
 }
@@ -1566,9 +1580,18 @@ impl WebRender for CanvasPlace {
             let _ = write!(out, " aria-label=\"{}\"", escape(n));
         }
         out.push('>');
-        ctx.render_part("controls", out);
+        if ctx.has_part("controls") {
+            out.push_str(r#"<header class="w-place-controls""#);
+            if props.carries.is_some() {
+                let _ = write!(out, r#" data-carries="{}""#, escape(ctx.key()));
+            }
+            out.push('>');
+            ctx.render_part("controls", out);
+            out.push_str("</header>");
+        }
+        out.push_str(r#"<div class="w-place-body">"#);
         ctx.render_part("body", out);
-        out.push_str("</section>");
+        out.push_str("</div></section>");
     }
 }
 
@@ -1940,7 +1963,7 @@ impl WebRender for WindowWell {
     fn render_web(props: WindowWellProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let _ = write!(
             out,
-            "<div class=\"w-window-well\" data-place=\"{}\"",
+            "<div class=\"w-window-well\" data-place=\"{0}\" data-well=\"{0}\"",
             escape(&props.place)
         );
         ctx.write_key_attr(out);

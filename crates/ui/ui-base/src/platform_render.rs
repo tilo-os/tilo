@@ -78,6 +78,9 @@ pub trait WebHost {
     /// or the default part (`""`) into `out`.
     fn render_part(&mut self, part: &str, out: &mut String);
 
+    /// Visit component items in Source::components order so their own view parts can render.
+    fn visit_items(&self, part: &str, visit: &mut dyn FnMut(&mut WebRenderCtx<'_>));
+
     /// Whether the named part exists and has at least one child node.
     fn has_part(&self, part: &str) -> bool;
 
@@ -186,6 +189,11 @@ impl<'a> WebRenderCtx<'a> {
     /// Render the named part (`"body"`, `"sidebar"`, `"actions"`, ...).
     pub fn render_part(&mut self, part: &str, out: &mut String) {
         self.host.render_part(part, out);
+    }
+
+    /// Render nested parts of typed component items alongside their decoded properties.
+    pub fn visit_items(&self, part: &str, mut visit: impl FnMut(&mut WebRenderCtx<'_>)) {
+        self.host.visit_items(part, &mut visit);
     }
 
     /// Whether the named part has any children.

@@ -897,12 +897,12 @@ pub fn part_components<'a>(
 pub fn part_nodes<'a>(node: &'a UiNode, description: &Description, part: &str) -> Vec<&'a UiNode> {
     let unnamed = description.part(part).is_some_and(|s| s.default);
     let named = node.children.iter().filter(|child| {
-        child.kind == PART
+        matches!(child.kind.as_str(), PART | "slot")
             && matches!(child.props.get("name"), Some(Value::Text(name)) if name == part)
     });
     node.children
         .iter()
-        .filter(|child| unnamed && child.kind != PART)
+        .filter(|child| unnamed && !matches!(child.kind.as_str(), PART | "slot"))
         .chain(named.flat_map(|child| child.children.iter()))
         .collect()
 }

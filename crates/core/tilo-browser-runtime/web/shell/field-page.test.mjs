@@ -1093,3 +1093,75 @@ test('a stacked split fits its parent and honors pane minima and key sizes when 
   assert.ok(sizes.every(s => s.fits && s.balanced), JSON.stringify(sizes));
   assert.deepEqual(sizes.map(s => s.shortcut), [true, true, false]);
 });
+
+test('canvas gestures keep camera changes local and send logical coordinates through the shell', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    const body = '<div class="w-map canvas ground" data-k="room" tabindex="0" data-press data-seen data-frame data-drop data-resize>' +
+      '<div class="w-map-pins"><div class="w-map-pin canvas-pin" data-item="note" style="left:40px;top:30px;width:150px;height:110px">' +
+      '<section class="w-window-frame"><header class="w-window-bar" data-carries="frame">Note</header>' +
+      '<div class="w-window-body"><input></div></section><div class="w-pin-grip"></div></div></div></div>';
+    export function web_open_app() {
+      window.commands = [];
+      return JSON.stringify({ok:true, handle:1, body});
+    }
+    export function web_act(handle, raw) {
+      window.commands.push(JSON.parse(raw));
+      return JSON.stringify({ok:true, body});
+    }
+    export function web_close_app() {}
+  `);
+  const origin = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)} + 'body { width:640px; height:400px; }';
+    document.head.appendChild(style);
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+        appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady});
+    });
+    const {x,y} = document.querySelector('.w-map').getBoundingClientRect();
+    return {x,y};
+  })()`);
+  const mouse = (type,x,y,button='left') => tab.send('Input.dispatchMouseEvent', {
+    type, x:origin.x+x, y:origin.y+y, button, buttons:type==='mouseReleased'?0:button==='left'?1:4, clickCount:1,
+  });
+  const drag = async (x,y,u,v,button) => {
+    await mouse('mousePressed',x,y,button);
+    await mouse('mouseMoved',u,v,button);
+    await mouse('mouseReleased',u,v,button);
+  };
+  await drag(88,48,118,68);
+  assert.deepEqual(await tab.evaluate('commands.at(-1)'), {kind:'fire', key:'room',event:'drop',source:'frame',value:[70,50]});
+  await drag(188,138,218,158);
+  assert.deepEqual(await tab.evaluate('commands.at(-1).value'), ['note',[180,130]]);
+  await drag(320,200,350,220,'middle');
+  await drag(440,300,250,180);
+  assert.deepEqual(await tab.evaluate('commands.slice(-2).map(c => [c.event,c.value])'), [
+    ['seen',[-30,-20,640,400]], ['frame',[220,160,190,120]],
+  ]);
+  await tab.evaluate(`document.querySelector('.w-map').dispatchEvent(new WheelEvent('wheel',
+    {clientX:${origin.x+330},clientY:${origin.y+220},ctrlKey:true,deltaY:-Math.log(2)/.003,bubbles:true}))`);
+  await drag(330,220,330,220);
+  assert.deepEqual(await tab.evaluate('commands.slice(-2).map(c => [c.event,c.value])'), [
+    ['seen',[135,90,320,200]], ['press',[300,200]],
+  ]);
+  await mouse('mousePressed',330,220);
+  await mouse('mouseMoved',420,240);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  await mouse('mouseReleased',420,240);
+  assert.equal(await tab.evaluate('commands.length'),8);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2});
+  const touch = (type, ...xs) => tab.send('Input.dispatchTouchEvent', {
+    type, touchPoints:xs.map((x,id) => ({x:origin.x+x,y:origin.y+230,id})),
+  });
+  await touch('touchStart',280,480);
+  await touch('touchMove',330,430);
+  await touch('touchEnd');
+  await touch('touchStart',380);
+  await touch('touchEnd');
+  assert.deepEqual(await tab.evaluate('commands.slice(8).map(c => c.event)'), ['seen','press']);
+  assert.deepEqual(await tab.evaluate('commands.at(-1).value'), [325,205]);
+  await tab.evaluate('pane.dispose()');
+});

@@ -35,32 +35,47 @@ impl WebRender for Map {
         let (cx, cy) = project_mercator(center_lat, center_lon, zoom);
 
         let ground_cls = if props.ground { " ground" } else { "" };
-        let world_cls = if is_world { " world" } else { " canvas" };
-        let _ = write!(
-            out,
-            "<div class=\"w-map{world_cls}{ground_cls}\" role=\"region\" aria-label=\"{}\" \
-             data-lat=\"{center_lat:.5}\" data-lon=\"{center_lon:.5}\" data-zoom=\"{zoom:.2}\"",
-            escape(name)
-        );
+        if is_world {
+            let _ = write!(
+                out,
+                r#"<div class="w-map world{ground_cls}" role="region" aria-label="{}" data-lat="{center_lat:.5}" data-lon="{center_lon:.5}" data-zoom="{zoom:.2}""#,
+                escape(name)
+            );
+        } else {
+            let _ = write!(
+                out,
+                r#"<div class="w-map canvas{ground_cls}" data-w="Map" tabindex="0" role="region" aria-label="{}" data-zoom="{}""#,
+                escape(name),
+                props.zoom.unwrap_or(1.0)
+            );
+            if props.contain_pins {
+                out.push_str(" data-fixed");
+            }
+            for event in ["press", "frame", "seen", "context", "resize", "drop"] {
+                if ctx.has_event(event) {
+                    let _ = write!(out, " data-{event}");
+                }
+            }
+        }
         ctx.write_key_attr(out);
         if let Some(bm) = props.basemap.as_deref() {
             let _ = write!(out, " data-basemap=\"{}\"", escape(bm));
         }
-        if ctx.has_event("press") {
+        if is_world && ctx.has_event("press") {
             ctx.write_event_attrs("press", out);
         }
         out.push('>');
 
-        // Cartographic graticule grid (always visible underneath so offline/loading never shows a dead void)
-        out.push_str(
+        if is_world {
+            // Cartographic graticule grid (always visible underneath so offline/loading never shows a dead void)
+            out.push_str(
             "<svg class=\"w-map-grid\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\" aria-hidden=\"true\">\
              <defs><pattern id=\"tilo-map-grid\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\">\
              <path d=\"M 10 0 L 0 0 0 10\" fill=\"none\" stroke=\"currentColor\" stroke-opacity=\"0.08\" stroke-width=\"0.35\"/>\
              </pattern></defs><rect width=\"100\" height=\"100\" fill=\"url(#tilo-map-grid)\"/></svg>",
         );
 
-        // Slippy-map tile layer for world maps when basemap template is given
-        if is_world {
+            // Slippy-map tile layer for world maps when basemap template is given
             let template = props
                 .basemap
                 .as_deref()
@@ -173,48 +188,61 @@ impl WebRender for Map {
             out.push_str("</div>");
         }
 
-        // Canvas or geo pins
-        if !props.pins.is_empty() {
-            out.push_str("<div class=\"w-map-pins\">");
-            for pin in &props.pins {
-                let label = pin.name.as_deref().unwrap_or("Pin");
+        if !props.pins.is_empty() || !is_world {
+            out.push_str(r#"<div class="w-map-pins">"#);
+            if let [x, y, w, h] = props.outline.as_slice() {
+                let _ = write!(
+                    out,
+                    r#"<div class="w-map-outline" style="left:{x}px;top:{y}px;width:{w}px;height:{h}px"></div>"#
+                );
+            }
+            let mut pins = props.pins.iter();
+            ctx.visit_items("pins", |item| {
+                let Some(pin) = pins.next() else { return };
+                debug_assert_eq!(pin.key, item.key());
                 if let (Some(lat), Some(lon)) = (pin.latitude, pin.longitude) {
                     let (xp, yp) = to_pct(lat, lon);
-                    let _ = write!(
-                        out,
-                        "<div class=\"w-map-pin geo\" style=\"left:{xp:.2}%;top:{yp:.2}%\" data-k=\"{}\">{}</div>",
-                        escape(&pin.key),
-                        escape(label)
-                    );
+                    let _ = write!(out, r#"<div class="w-map-pin geo" style="left:{xp:.2}%;top:{yp:.2}%""#);
                 } else {
-                    let x = pin.x.unwrap_or(0);
-                    let y = pin.y.unwrap_or(0);
-                    if props.contain_pins && !is_world {
-                        let width = pin.width.unwrap_or(360).max(1);
-                        let height = pin.height.unwrap_or(1).max(1);
-                        let _ = write!(
-                            out,
-                            r#"<div class="w-map-pin canvas-pin" style="position:absolute;box-sizing:border-box;width:min({width}px,100%);max-height:100%;left:clamp(0px,{x}px,100% - {width}px);top:clamp(0px,{y}px,100% - {height}px)" data-k="{}">{}</div>"#,
-                            escape(&pin.key),
-                            escape(label)
-                        );
-                        continue;
+                    let band = if pin.band {
+                        tilo_ui::widget::canvas_place::PLACE_BAND as i64
+                    } else { 0 };
+                    let x = pin.x.unwrap_or_default();
+                    let y = pin.y.unwrap_or_default().saturating_sub(band);
+                    let width = pin.width.unwrap_or(360).max(1);
+                    let height = pin.height.unwrap_or(1).max(1).saturating_add(band);
+                    out.push_str(r#"<div class="w-map-pin canvas-pin" style="position:absolute;"#);
+                    if props.contain_pins {
+                        let _ = write!(out, "left:clamp(0px,{x}px,100% - {width}px);top:clamp(0px,{y}px,100% - {height}px);width:min({width}px,100%);max-height:100%;");
+                    } else {
+                        let _ = write!(out, "left:{x}px;top:{y}px;width:{width}px;");
                     }
-                    let w_style = pin
-                        .width
-                        .map(|w| format!("width:{w}px;"))
-                        .unwrap_or_default();
-                    let _ = write!(
-                        out,
-                        "<div class=\"w-map-pin canvas-pin\" style=\"left:{x}px;top:{y}px;{w_style}\" data-k=\"{}\">{}</div>",
-                        escape(&pin.key),
-                        escape(label)
-                    );
+                    if pin.height.is_some() {
+                        let prop = if pin.hug { "max-height" } else { "height" };
+                        let _ = write!(out, "{prop}:{height}px;");
+                    }
+                    out.push('"');
                 }
-            }
+                item.write_key_attr(out);
+                let _ = write!(out, r#" data-item="{}""#,escape(pin.item.as_deref().unwrap_or(&pin.key)));
+                if pin.leaving {
+                    out.push_str(" inert");
+                } else if pin.grows {
+                    out.push_str(" data-grows");
+                }
+                out.push('>');
+                if item.has_part("body") {
+                    item.render_part("body", out);
+                } else if let Some(name) = &pin.name {
+                    out.push_str(&escape(name));
+                }
+                if ctx.has_event("resize") && pin.item.is_some() && !pin.leaving {
+                    out.push_str(r#"<div class="w-pin-grip"></div>"#);
+                }
+                out.push_str("</div>");
+            });
             out.push_str("</div>");
         }
-
         if is_world {
             let _ = write!(
                 out,

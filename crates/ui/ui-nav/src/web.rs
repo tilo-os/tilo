@@ -122,7 +122,7 @@ impl WebRender for NavShell {
                 out.push_str("</div>");
                 if has_overview_actions {
                     out.push_str("<div class=\"w-nav-pane-actions\">");
-                    ctx.render_part("overview_actions", out);
+                    header_actions(ctx, "overview_actions", false, "", out);
                     out.push_str("</div>");
                 }
                 out.push_str("</div>");
@@ -186,52 +186,8 @@ impl WebRender for NavShell {
                 ctx.render_part("leading", out);
             }
             if has_actions {
-                let mut actions_html = String::new();
-                ctx.render_part("actions", &mut actions_html);
-                let items = split_action_items(&actions_html);
                 out.push_str("<div class=\"w-nav-actions\">");
-                if items.is_empty() {
-                    out.push_str(&actions_html);
-                }
-                {
-                    // Keep primary calls-to-action, segmented view switchers (`tablist`), and
-                    // compact icon-only utilities inline; fold secondary root verbs (such as
-                    // Export…, Copy link, or pane-irrelevant root actions) into the overflow menu.
-                    let max_inline = if compact { 1 } else { 3 };
-                    let mut inline_items: Vec<&str> = Vec::new();
-                    let mut overflow_items: Vec<&str> = Vec::new();
-                    for item in items {
-                        let is_inline_eligible = item.contains("class=\"w-btn primary")
-                            || item.contains("role=\"tablist\"")
-                            || item.contains("class=\"w-seg\"")
-                            || (!compact && item.contains("icon-only"));
-                        if is_inline_eligible && inline_items.len() < max_inline {
-                            inline_items.push(item);
-                        } else {
-                            overflow_items.push(item);
-                        }
-                    }
-                    for item in inline_items {
-                        out.push_str(item);
-                    }
-                    if !commands.is_empty() || !overflow_items.is_empty() {
-                        let _ = write!(
-                            out,
-                            "<details class=\"w-overflow-menu\">\
-                             <summary class=\"w-btn plain icon-only\" aria-label=\"More actions\" title=\"More actions\">{}</summary>\
-                             <div class=\"w-menu-popup\" role=\"menu\">",
-                            ctx.icon_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
-                        );
-                        out.push_str(&commands);
-                        if !commands.is_empty() && !overflow_items.is_empty() {
-                            out.push_str(r#"<div class="w-menu-sep" role="separator"></div>"#);
-                        }
-                        for item in overflow_items {
-                            out.push_str(item);
-                        }
-                        out.push_str("</div></details>");
-                    }
-                }
+                header_actions(ctx, "actions", compact, &commands, out);
                 out.push_str("</div>");
             }
             out.push_str("</header>");
@@ -270,6 +226,60 @@ impl WebRender for NavShell {
             out.push_str("</div>");
         }
         out.push_str("</div>");
+    }
+}
+
+fn header_actions(
+    ctx: &mut WebRenderCtx<'_>,
+    part: &str,
+    compact: bool,
+    commands: &str,
+    out: &mut String,
+) {
+    let mut actions_html = String::new();
+    ctx.render_part(part, &mut actions_html);
+    let items = split_action_items(&actions_html);
+    if items.is_empty() {
+        out.push_str(&actions_html);
+    }
+    {
+        // Keep primary calls-to-action, segmented view switchers (`tablist`), and
+        // compact icon-only utilities inline; fold secondary root verbs (such as
+        // Export…, Copy link, or pane-irrelevant root actions) into the overflow menu.
+        let max_inline = if compact { 1 } else { 3 };
+        let mut inline_items: Vec<&str> = Vec::new();
+        let mut overflow_items: Vec<&str> = Vec::new();
+        for item in items {
+            let is_inline_eligible = item.contains("class=\"w-btn primary")
+                || item.contains("role=\"tablist\"")
+                || item.contains("class=\"w-seg\"")
+                || (!compact && item.contains("icon-only"));
+            if is_inline_eligible && inline_items.len() < max_inline {
+                inline_items.push(item);
+            } else {
+                overflow_items.push(item);
+            }
+        }
+        for item in inline_items {
+            out.push_str(item);
+        }
+        if !commands.is_empty() || !overflow_items.is_empty() {
+            let _ = write!(
+                out,
+                "<details class=\"w-overflow-menu\">\
+                             <summary class=\"w-btn plain icon-only\" aria-label=\"More actions\" title=\"More actions\">{}</summary>\
+                             <div class=\"w-menu-popup\" role=\"menu\">",
+                ctx.icon_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
+            );
+            out.push_str(commands);
+            if !commands.is_empty() && !overflow_items.is_empty() {
+                out.push_str(r#"<div class="w-menu-sep" role="separator"></div>"#);
+            }
+            for item in overflow_items {
+                out.push_str(item);
+            }
+            out.push_str("</div></details>");
+        }
     }
 }
 

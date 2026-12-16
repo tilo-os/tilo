@@ -551,6 +551,197 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
   return cadence ? cadence - nowMs % cadence : null;
 }
 
+// Presentation stays local while a gesture is in progress. Only the final
+// logical rectangle or resource move goes through the app's action protocol.
+function canvasMotion(surface, send) {
+  const win = surface.ownerDocument.defaultView;
+  const mounted = new Map();
+  function attach(map) {
+    const controller = new win.AbortController();
+    const listen = (name, fn) => map.addEventListener(name, fn, {signal: controller.signal, passive: false});
+    const fixed = map.hasAttribute('data-fixed');
+    const accepts = event => map.hasAttribute('data-' + event);
+    const points = new Map();
+    let x = 0, y = 0, scale = fixed ? 1 : Number(map.dataset.zoom) || 1;
+    let gesture, raf, outline;
+    // A composed view starts at its logical position. Leave room above the
+    // first one for the handle, including when the view starts at (0, 0).
+    const first = map.querySelector(':scope > .w-map-pins > .canvas-pin');
+    if (!fixed && first && band(first)) {
+      x = Math.max(0, 24 - first.offsetLeft * scale);
+      y = Math.max(0, 12 - first.offsetTop * scale);
+    }
+    const home = [x,y,scale];
+    const position = e => {
+      const rect = map.getBoundingClientRect();
+      return [e.clientX - rect.x, e.clientY - rect.y];
+    };
+    const logical = ([u,v]) => [Math.round((u-x)/scale), Math.round((v-y)/scale)];
+    function commit(event, value, source) {
+      if (!accepts(event)) return;
+      const key = map.dataset.k;
+      if (accepts('seen')) send({kind:'fire', key, event:'seen',
+        value:[...logical([0,0]), Math.round(map.clientWidth/scale), Math.round(map.clientHeight/scale)]});
+      send({kind:'fire', key, event, value, source});
+      if (event === 'frame' || event === 'press' || event === 'context') {
+        map.querySelector(':scope > .w-map-pins > .canvas-pin:last-child [autofocus]')?.focus({preventScroll:true});
+      }
+    }
+    function paint() {
+      if (raf) win.cancelAnimationFrame(raf);
+      raf = 0;
+      const plane = map.querySelector(':scope > .w-map-pins');
+      if (!plane) return;
+      plane.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')';
+      const pitch = 24 * (scale < .5 ? scale * 2 : scale);
+      map.style.backgroundSize = pitch + 'px ' + pitch + 'px';
+      map.style.backgroundPosition = x + 'px ' + y + 'px';
+      if (!gesture?.moved) return;
+      const {mode, pin, rect, delta} = gesture;
+      if (mode === 'drop') {
+        pin.style.translate = delta[0] + 'px ' + delta[1] + 'px';
+        pin.style.zIndex = '1';
+      } else if (mode === 'resize') {
+        pin.style.width = rect[2] + 'px';
+        pin.style.height = rect[3] + 'px';
+      } else if (mode === 'frame') {
+        if (!outline) {
+          outline = map.ownerDocument.createElement('div');
+          outline.className = 'w-map-outline';
+        }
+        if (!outline.isConnected) plane.appendChild(outline);
+        [outline.style.left, outline.style.top, outline.style.width, outline.style.height] = rect.map(n => n + 'px');
+      }
+    }
+    const schedule = () => { if (!raf) raf = win.requestAnimationFrame(paint); };
+    function zoom(from, to, factor) {
+      const next = Math.min(3, Math.max(.2, scale * factor));
+      x = to[0] - (from[0] - x) * next/scale;
+      y = to[1] - (from[1] - y) * next/scale;
+      scale = next;
+      schedule();
+    }
+    function cancel() {
+      if (gesture?.pin && gesture.moved) gesture.pin.style.cssText = gesture.style;
+      gesture = null;
+      outline?.remove();
+      points.clear();
+    }
+    listen('wheel', e => {
+      if (fixed || e.target.closest('.w-map') !== map) return;
+      const magnify = e.ctrlKey || e.metaKey;
+      if (!magnify && e.target.closest('.w-map-pin')) return;
+      e.preventDefault();
+      if (gesture) return;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? map.clientHeight : 1;
+      const at = position(e);
+      if (magnify) zoom(at, at, Math.exp(-e.deltaY * unit * .003));
+      else { x -= e.deltaX * unit; y -= e.deltaY * unit; schedule(); }
+    });
+    listen('keydown', e => {
+      if (e.key === 'Escape' && gesture) { e.preventDefault(); cancel(); return; }
+      if (fixed || e.target !== map) return;
+      if (e.key === 'Home') {
+        e.preventDefault();
+        [x,y,scale] = home;
+        schedule();
+        return;
+      }
+      const step = {ArrowLeft:[80,0], ArrowRight:[-80,0], ArrowUp:[0,80], ArrowDown:[0,-80]}[e.key];
+      if (!step) return;
+      e.preventDefault();
+      x += step[0]; y += step[1]; schedule();
+    });
+    listen('contextmenu', e => {
+      if (!accepts('context') || e.target.closest('.w-map') !== map || e.target.closest('input,textarea,[contenteditable]')) return;
+      e.preventDefault();
+      cancel();
+      commit('context', [e.target.closest('.w-map-pin')?.dataset.item || '', logical(position(e))]);
+    });
+    listen('pointerdown', e => {
+      if (e.button > 1 || e.target.closest('.w-map') !== map) return;
+      const start = position(e);
+      if (gesture) {
+        if (fixed || gesture.mode !== 'pan' || e.pointerType !== 'touch' || points.size !== 1) return;
+        gesture.moved = true;
+      } else {
+        const pin = e.target.closest('.w-map-pin');
+        const handle = e.target.closest('[data-carries]');
+        const resize = e.target.closest('.w-pin-grip');
+        if (pin && ((!handle && !resize) || e.target.closest('button,input,a,textarea,[contenteditable]'))) return;
+        const mode = resize ? 'resize' : handle ? 'drop' :
+          e.button === 1 || e.pointerType === 'touch' || !accepts('frame') ? 'pan' : 'frame';
+        if ((pin && !accepts(mode)) || (fixed && !pin && !accepts('press'))) return;
+        gesture = {mode, pin, handle, start, style:pin?.style.cssText,
+          width:pin?.offsetWidth, height:pin?.offsetHeight, tap:e.button === 0};
+        map.focus({preventScroll:true});
+      }
+      e.preventDefault();
+      points.set(e.pointerId, start);
+      map.setPointerCapture(e.pointerId);
+    });
+    function move(e) {
+      const prev = points.get(e.pointerId);
+      if (!prev) return;
+      const at = position(e);
+      const g = gesture;
+      const dx = at[0]-g.start[0], dy = at[1]-g.start[1];
+      if (!g.moved && Math.hypot(dx,dy) < 4) return;
+      g.moved = true;
+      points.set(e.pointerId, at);
+      if (g.mode === 'pan') {
+        if (fixed) return;
+        const other = [...points.values()].find(p => p !== at);
+        if (other) {
+          const mid = p => [(p[0]+other[0])/2,(p[1]+other[1])/2];
+          const distance = p => Math.max(1, Math.hypot(p[0]-other[0], p[1]-other[1]));
+          zoom(mid(prev), mid(at), distance(at)/distance(prev));
+        } else zoom(prev, at, 1);
+        return;
+      }
+      g.delta = [Math.round(dx/scale), Math.round(dy/scale)];
+      const [u,v] = logical(g.start), [a,b] = logical(at);
+      g.rect = g.mode === 'resize'
+        ? [0,0,Math.max(120,g.width+g.delta[0]),Math.max(88,g.height+g.delta[1])]
+        : [Math.min(u,a),Math.min(v,b),Math.abs(a-u),Math.abs(b-v)];
+      schedule();
+    }
+    listen('pointermove', move);
+    listen('pointerup', e => {
+      if (!points.has(e.pointerId)) return;
+      move(e);
+      points.delete(e.pointerId);
+      if (points.size) return;
+      const {mode, moved, handle, pin, rect, delta, tap, start} = gesture;
+      cancel();
+      if (!moved) {
+        if (handle?.dataset.ev) send({kind:'fire',key:handle.dataset.k,event:handle.dataset.ev});
+        else if (!pin && tap) commit('press', logical(start));
+      } else if (mode === 'frame') commit('frame', rect);
+      else if (mode === 'resize') commit('resize', [pin.dataset.item, [rect[2], rect[3]-band(pin)]]);
+      else if (mode === 'drop') commit('drop',
+        [pin.offsetLeft + delta[0], pin.offsetTop + band(pin) + delta[1]], handle.dataset.carries);
+    });
+    function band(pin) { return pin.querySelector(':scope > .w-canvas-place > .w-place-controls')?.offsetHeight || 0; }
+    for (const type of ['pointercancel','lostpointercapture']) listen(type, e => {
+      if (points.has(e.pointerId)) cancel();
+    });
+    return {paint, dispose() { cancel(); controller.abort(); win.cancelAnimationFrame(raf); }};
+  }
+  return {
+    refresh() {
+      for (const [el, view] of mounted) {
+        if (!surface.contains(el) || !el.matches('.w-map.canvas')) { view.dispose(); mounted.delete(el); }
+      }
+      for (const el of surface.querySelectorAll('.w-map.canvas')) {
+        if (!mounted.has(el)) mounted.set(el, attach(el));
+        mounted.get(el).paint();
+      }
+    },
+    dispose() { for (const view of mounted.values()) view.dispose(); mounted.clear(); },
+  };
+}
+
 // The outer layers stay at rest. Measure them before writing transforms so
 // the wave never depends on the direction the pointer approached from.
 function dockMotion(surface) {
@@ -716,7 +907,7 @@ export function mountTilolangApp({
 
   const host = doc.createElement('div');
   host.className = 'ts-tl-host';
-  host.style.cssText = 'flex:1;min-height:0;position:relative;overflow:auto;display:flex;flex-direction:column;';
+  host.style.cssText = 'flex:1;min-width:0;min-height:0;height:100%;position:relative;overflow:auto;display:flex;flex-direction:column;';
   host.dataset.tlDir = appDir;
   host.dataset.tlApp = appId || appDir;
   host.dataset.tlLabel = appLabel || appDir;
@@ -725,7 +916,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock;
+  let dock, canvases;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   function renderSkeleton() {
@@ -1432,6 +1623,8 @@ export function mountTilolangApp({
     }
     if (!dock && html.includes('w-magnify')) dock = dockMotion(surface);
     dock?.refresh();
+    if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
+    canvases?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
     positionOpenMenus();
@@ -1880,7 +2073,7 @@ export function mountTilolangApp({
     }
 
     // 4. Map drag-to-pan
-    const mapEl = ev.target?.closest?.('.w-map');
+    const mapEl = ev.target?.closest?.('.w-map.world');
     if (mapEl && !ev.target?.closest?.('button, input, a')) {
       const lat = Number(mapEl.dataset.lat);
       const lon = Number(mapEl.dataset.lon);
@@ -1970,7 +2163,7 @@ export function mountTilolangApp({
 
   // Map wheel zoom
   surface.addEventListener('wheel', ev => {
-    const mapEl = ev.target?.closest?.('.w-map');
+    const mapEl = ev.target?.closest?.('.w-map.world');
     if (!mapEl) return;
     const lat = Number(mapEl.dataset.lat);
     const lon = Number(mapEl.dataset.lon);
@@ -2544,6 +2737,7 @@ export function mountTilolangApp({
     dispose() {
       disposed = true;
       dock?.dispose();
+      canvases?.dispose();
       flushPendingEditPressed();
       clearTimeout(resizeTimer);
       clearTimeout(hydrateDebounceTimer);

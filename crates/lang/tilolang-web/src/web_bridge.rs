@@ -653,6 +653,35 @@ impl WebUiPage {
                     && let Some((level, item)) = self.window.tree_selection(tree, key)
                 {
                     (level, tree, Some(item))
+                } else if ev == "drop"
+                    && let Some(source) = cmd.get("source").and_then(Json::as_str)
+                {
+                    // Resolve the drag payload from the live view, including after a rerender.
+                    let Some((level, node)) = self.window.find_node(source) else {
+                        return Ok(self.render());
+                    };
+                    let Some(WireVal::Text(id)) = node.props.get("carries") else {
+                        return Ok(self.render());
+                    };
+                    let Some(Json::Array(at)) = val_json else {
+                        return Ok(self.render());
+                    };
+                    if self.window.find_node(key).is_none_or(|(destination, map)| {
+                        destination != level || !map.events.contains_key("drop")
+                    }) {
+                        return Ok(self.render());
+                    }
+                    (
+                        level,
+                        key,
+                        Some(WireVal::List(vec![
+                            WireVal::Ref(ResourceRef {
+                                id: id.clone(),
+                                ty: String::new(),
+                            }),
+                            json_array_to_wire(at),
+                        ])),
+                    )
                 } else {
                     let level = self
                         .window
@@ -813,7 +842,11 @@ impl WebUiPage {
         self.protocol
             .instance
             .share_link(resource)
-            .map(|url| serde_json::json!({ "url": url }))
+            .and_then(|answer| {
+                answer
+                    .value
+                    .ok_or_else(|| "Share returned no link".to_owned())
+            })
     }
 
     pub fn dismiss_notice(&mut self, index: Option<usize>) -> String {

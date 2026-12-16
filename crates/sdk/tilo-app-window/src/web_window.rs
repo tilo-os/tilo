@@ -382,7 +382,7 @@ impl WebWindow {
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(4096);
         out.push_str("<div class=\"w-root\">");
-        let root_has_nav_shell = self.root.as_ref().is_some_and(contains_nav_shell);
+        let root_has_nav_shell = self.root.as_ref().and_then(window_navigation).is_some();
         if let Some(root) = self.root.as_ref()
             && (self.detail.is_none() || root_has_nav_shell)
         {
@@ -826,13 +826,6 @@ impl WebWindow {
                         WireVal::Opt(None) => None,
                         other => Some(other),
                     }
-                }
-                if let Some(group_heading) = format_list_group(node) {
-                    let _ = write!(
-                        out,
-                        "<div class=\"w-list-group-head\">{}</div>",
-                        escape(&group_heading)
-                    );
                 }
                 let author_val = node.props.get("author").and_then(unwrap_opt);
                 let author_name = author_val.and_then(|v| match v {
@@ -1475,10 +1468,31 @@ impl WebHost for WebNodeHost<'_> {
         &self.node.key
     }
 
+    fn visit_items(&self, part: &str, visit: &mut dyn FnMut(&mut WebRenderCtx<'_>)) {
+        let Some(desc) = self.desc else { return };
+        for node in crate::adapter::part_components(self.node, desc, part) {
+            if let Some(desc) = component_name(&node.kind).and_then(|name| catalogue().get(name)) {
+                let mut host = WebNodeHost {
+                    window: self.window,
+                    level: self.level,
+                    node,
+                    desc: Some(desc),
+                };
+                visit(&mut WebRenderCtx::new(&mut host));
+            }
+        }
+    }
+
     fn render_part(&mut self, part: &str, out: &mut String) {
         if self.level == Level::Root
             && part == "content"
             && component_name(&self.node.kind) == Some("NavShell")
+            && self
+                .window
+                .root
+                .as_ref()
+                .and_then(window_navigation)
+                .is_some_and(|nav| std::ptr::eq(nav, self.node))
             && let Some(detail) = self.window.detail.as_ref()
         {
             self.window.render_node(Level::Detail, detail, out);
@@ -1504,6 +1518,12 @@ impl WebHost for WebNodeHost<'_> {
         if self.level == Level::Root
             && part == "content"
             && component_name(&self.node.kind) == Some("NavShell")
+            && self
+                .window
+                .root
+                .as_ref()
+                .and_then(window_navigation)
+                .is_some_and(|nav| std::ptr::eq(nav, self.node))
             && self.window.detail.is_some()
         {
             return true;
@@ -1526,13 +1546,38 @@ impl WebHost for WebNodeHost<'_> {
         }
     }
 
-    fn render_rows(&mut self, _part: &str, out: &mut String) {
+    fn render_rows(&mut self, part: &str, out: &mut String) {
+        fn render(host: &WebNodeHost<'_>, row: &Node, last: &mut Option<String>, out: &mut String) {
+            if row.kind == "fragment" {
+                for child in &row.children {
+                    render(host, child, last, out);
+                }
+                return;
+            }
+            if component_name(&row.kind) == Some("ListItem") {
+                let heading = format_list_group(row);
+                if heading != *last
+                    && let Some(label) = &heading
+                {
+                    let _ = write!(
+                        out,
+                        r#"<div class="w-list-group-head">{}</div>"#,
+                        escape(label)
+                    );
+                }
+                *last = heading;
+            }
+            host.render_child(row, out);
+        }
+        let mut last = None;
         if let Some(rows) = self.window.rows.get(&(self.level, self.node.key.clone())) {
             for row in rows {
-                self.render_child(row, out);
+                render(self, row, &mut last, out);
             }
         } else {
-            self.render_default_children(out);
+            for row in self.part_children(part) {
+                render(self, row, &mut last, out);
+            }
         }
     }
 
@@ -1738,30 +1783,7 @@ impl Source for WebNodeSource<'_> {
         read: &mut dyn FnMut(&mut dyn Source) -> Result<(), String>,
     ) -> Result<usize, String> {
         let mut count = 0usize;
-        let part_nodes: Vec<&Node> = self
-            .node
-            .children
-            .iter()
-            .flat_map(|c| {
-                if matches!(c.kind.as_str(), "part" | "slot")
-                    && c.props.get("name").and_then(wire_text) == Some(part)
-                {
-                    c.children.iter().collect::<Vec<_>>()
-                } else if !matches!(c.kind.as_str(), "part" | "slot")
-                    && self
-                        .desc
-                        .parts
-                        .iter()
-                        .find(|p| p.name == part)
-                        .is_some_and(|p| p.default)
-                {
-                    vec![c]
-                } else {
-                    Vec::new()
-                }
-            })
-            .collect();
-        for child in part_nodes {
+        for child in crate::adapter::part_components(self.node, self.desc, part) {
             if let Some(cname) = component_name(&child.kind)
                 && let Some(cdesc) = catalogue().get(cname)
             {
@@ -1779,23 +1801,14 @@ impl Source for WebNodeSource<'_> {
     }
 
     fn part_kinds(&mut self, part: &str) -> Vec<Option<String>> {
-        self.node
-            .children
-            .iter()
-            .filter(|c| {
-                !matches!(c.kind.as_str(), "part" | "slot")
-                    || c.props.get("name").and_then(wire_text) == Some(part)
-            })
+        crate::adapter::part_components(self.node, self.desc, part)
+            .into_iter()
             .map(|c| component_name(&c.kind).map(str::to_owned))
             .collect()
     }
 
     fn holds(&mut self, part: &str) -> bool {
-        self.node.children.iter().any(|c| {
-            (matches!(c.kind.as_str(), "part" | "slot")
-                && c.props.get("name").and_then(wire_text) == Some(part))
-                || !matches!(c.kind.as_str(), "part" | "slot")
-        })
+        !crate::adapter::part_nodes(self.node, self.desc, part).is_empty()
     }
 }
 
@@ -1911,8 +1924,14 @@ fn presented_id<'a>(node: &'a Node, desc: Option<&Description>) -> Option<&'a st
     }
 }
 
-fn contains_nav_shell(node: &Node) -> bool {
-    component_name(&node.kind) == Some("NavShell") || node.children.iter().any(contains_nav_shell)
+// A window detail belongs only to the outer navigation. A composed card has
+// its own content, even when that content uses a full navigation shell.
+fn window_navigation(node: &Node) -> Option<&Node> {
+    match component_name(&node.kind) {
+        Some("NavShell") => Some(node),
+        Some("MapPin" | "Place" | "WindowFrame") => None,
+        _ => node.children.iter().find_map(window_navigation),
+    }
 }
 
 fn write_node_key(node: &Node, out: &mut String) {
@@ -2077,6 +2096,7 @@ fn wire_display(v: &WireVal) -> String {
         WireVal::Int(i) => i.to_string(),
         WireVal::Float(f) => f.to_string(),
         WireVal::Bool(b) => b.to_string(),
+        WireVal::Rich(doc) => tilo_rich_edit::rich_doc::plain_text(doc),
         WireVal::Actor(a) => a.name.clone(),
         WireVal::Ref(r) => r.id.clone(),
         WireVal::Opt(Some(inner)) => wire_display(inner),

@@ -152,7 +152,14 @@ impl WebRender for WindowFrame {
         ctx.write_key_attr(out);
         out.push('>');
         if props.name.is_some() || ctx.has_part("tabs") || ctx.has_part("controls") {
-            out.push_str("<header class=\"w-window-bar\">");
+            out.push_str(r#"<header class="w-window-bar""#);
+            if props.carries.is_some() {
+                let _ = write!(out, r#" data-carries="{}""#, escape(ctx.key()));
+            }
+            if ctx.has_event("press") {
+                ctx.write_event_attrs("press", out);
+            }
+            out.push('>');
             if let Some(name) = props.name.as_deref().filter(|s| !s.is_empty()) {
                 let _ = write!(
                     out,
@@ -169,7 +176,7 @@ impl WebRender for WindowFrame {
             out.push_str("</header>");
         }
         out.push_str("<div class=\"w-window-body\">");
-        ctx.render_default_children(out);
+        ctx.render_part("body", out);
         out.push_str("</div></section>");
     }
 }
