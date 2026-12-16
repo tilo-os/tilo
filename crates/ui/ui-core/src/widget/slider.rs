@@ -40,6 +40,18 @@ fn plain_number(value: f64) -> String {
     }
 }
 const TRACK_HEIGHT: f64 = 6.0;
+const TOUCH_TRACK_HEIGHT: f64 = 9.0;
+const HELD_TRACK_HEIGHT: f64 = 12.0;
+
+fn emphasis(hovered: bool, dragging: bool) -> f64 {
+    if dragging {
+        1.0
+    } else if hovered {
+        0.5
+    } else {
+        0.0
+    }
+}
 
 /// Knob radius at rest. Hover and press scale this — see the
 /// `_SCALE` constants below. Pulled out so tests can pin the
@@ -176,6 +188,7 @@ pub struct Slider {
     /// Where the thumb is drawn, as a share of the range: on the value,
     /// except while it glides to where the track was pressed.
     thumb: tilo_ui_base::motion::Thumb,
+    emphasis: tilo_ui_base::motion::Thumb,
     thumb_placed: bool,
     /// Where the press that sent the thumb gliding was, and what pressed
     /// (the pointer or a finger): the glide gives way to the hand once it
@@ -196,9 +209,9 @@ pub struct Slider {
 }
 
 /// What a slider's paint depends on besides its place and the theme: the
-/// value and the drawn thumb (as bits), hovered, dragging, focused and
+/// value, drawn thumb and emphasis (as bits), hovered, dragging, focused and
 /// enabled.
-type Painted = (u64, u64, bool, bool, bool, bool);
+type Painted = (u64, u64, u64, bool, bool, bool, bool, bool);
 
 impl Slider {
     /// How fast the value follows the pointer while Shift is held during a
@@ -243,6 +256,7 @@ impl Slider {
             readout_drawn: false,
             readout_reach: (0.0, vello::kurbo::Insets::ZERO),
             thumb: tilo_ui_base::motion::Thumb::default(),
+            emphasis: tilo_ui_base::motion::Thumb::default(),
             thumb_placed: false,
             glide_from: None,
             hand_on: tilo_ui_base::motion::HandOn::default(),
@@ -263,6 +277,7 @@ impl Slider {
     /// the hand holding it, if one is.
     fn take_up(&mut self, kept: KeptThumb) {
         self.thumb = kept.thumb;
+        self.emphasis = kept.emphasis;
         self.thumb_placed = kept.placed;
         self.glide_from = kept.glide_from;
         if let Some(held) = kept.held {
@@ -272,6 +287,7 @@ impl Slider {
             self.fine_from = held.fine_from;
             self.gesture = held.gesture;
             self.last_cursor = held.last_cursor;
+            self.is_hovered = held.hovered && self.interaction.supports_hover();
         }
     }
 
@@ -279,11 +295,36 @@ impl Slider {
         (
             self.fraction().to_bits(),
             self.thumb.get(tilo_ui_base::motion::frame_now()).to_bits(),
+            self.emphasis
+                .get(tilo_ui_base::motion::frame_now())
+                .to_bits(),
+            self.interaction.supports_hover(),
             self.is_hovered,
             self.is_dragging,
             self.is_focused,
             self.effectively_enabled(),
         )
+    }
+
+    // Only the thickness and the thumb's silhouette ease. The value under
+    // a dragging finger always follows it on the very same frame.
+    fn follow_emphasis(&mut self) {
+        let level = if self.effectively_enabled() {
+            emphasis(self.is_hovered, self.is_dragging)
+        } else {
+            0.0
+        };
+        let motion = self.effective_motion();
+        if motion.reduced() {
+            self.emphasis.snap(level);
+        } else if level.to_bits() != self.emphasis.target().to_bits() {
+            self.emphasis.go(
+                level,
+                motion,
+                tilo_ui_base::tokens::MotionSource::Pointer,
+                tilo_ui_base::motion::frame_now(),
+            );
+        }
     }
 
     fn effective_motion(&self) -> tilo_ui_base::tokens::EffectiveMotion {
@@ -784,8 +825,9 @@ impl Slider {
 pub struct SliderFace {
     rect: Rect,
     value: f64,
-    hovered: bool,
-    dragging: bool,
+    hover: f64,
+    press: f64,
+    thickness: f64,
     focused: bool,
     disabled: bool,
 }
@@ -796,20 +838,21 @@ impl SliderFace {
         Self {
             rect,
             value: value.clamp(0.0, 1.0),
-            hovered: false,
-            dragging: false,
+            hover: 0.0,
+            press: 0.0,
+            thickness: TRACK_HEIGHT,
             focused: false,
             disabled: false,
         }
     }
     #[must_use]
     pub fn hovered(mut self, v: bool) -> Self {
-        self.hovered = v;
+        self.hover = f64::from(v);
         self
     }
     #[must_use]
     pub fn dragging(mut self, v: bool) -> Self {
-        self.dragging = v;
+        self.press = f64::from(v);
         self
     }
     #[must_use]
@@ -856,31 +899,31 @@ impl SliderFace {
     /// The track rect this face paints, so a caller hit-tests the geometry it
     /// actually draws.
     pub fn track_rect(&self) -> Rect {
+        let height = self.thickness + (HELD_TRACK_HEIGHT - self.thickness) * self.activity();
         Rect::new(
             self.rect.x0 + TRACK_PADDING,
-            self.rect.y0 + (self.rect.height() - TRACK_HEIGHT) / 2.0,
+            self.rect.y0 + (self.rect.height() - height) / 2.0,
             self.rect.x1 - TRACK_PADDING,
-            self.rect.y0 + f64::midpoint(self.rect.height(), TRACK_HEIGHT),
+            self.rect.y0 + f64::midpoint(self.rect.height(), height),
         )
     }
 
     /// Everything this face paints: the rect plus the knob, its border and its pressed halo
     /// overhanging the ends.
     fn paint_bounds(&self) -> Rect {
-        // The pressed halo's outer ring (4) and the knob's border (1.5), as
+        // The pressed halo (4) and the knob's border (1.5), as
         // `Slider::paint` draws them.
         let bleed = Self::overhang() + 4.0 + KNOB_BORDER;
         self.rect.inflate(bleed, bleed)
     }
 
+    fn activity(&self) -> f64 {
+        (self.hover * 0.5) * (1.0 - self.press) + self.press
+    }
+
     fn knob_radius(&self) -> f64 {
-        if self.dragging {
-            KNOB_RADIUS * KNOB_RADIUS_PRESS_SCALE
-        } else if self.hovered {
-            KNOB_RADIUS * KNOB_RADIUS_HOVER_SCALE
-        } else {
-            KNOB_RADIUS
-        }
+        let growth = (KNOB_RADIUS_HOVER_SCALE - 1.0) * self.hover;
+        KNOB_RADIUS * (1.0 + growth + (KNOB_RADIUS_PRESS_SCALE - 1.0 - growth) * self.press)
     }
 }
 
@@ -928,33 +971,20 @@ impl Slider {
         // (above) and the halo.
         let (fill_color, border_color) = thumb_colors(theme, filled, unfilled);
         let border_width = KNOB_BORDER;
-        // Pressed halo: nested hairlines outside the knob, derived against
-        // the track they ring, drawn first so the knob sits cleanly on top.
-        if face.dragging {
-            for (r, col) in [
-                (
-                    knob_radius + 4.0,
-                    tilo_ui_base::tokens::colors::Colors::hairline_on(
-                        unfilled,
-                        tilo_ui_base::chrome::HAIRLINE_ALPHA,
-                    ),
-                ),
-                (
-                    knob_radius + 2.0,
-                    tilo_ui_base::tokens::colors::Colors::hairline_on(
-                        unfilled,
-                        tilo_ui_base::chrome::GLOW_ALPHA,
-                    ),
-                ),
-            ] {
-                scene.stroke(
-                    &vello::kurbo::Stroke::new(1.0),
-                    transform,
-                    col,
-                    None,
-                    &Circle::new(knob_center, r),
-                );
-            }
+        // A continuous wash expands with the thumb, inside its damage bounds.
+        if face.press > 0.0 {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "unit opacity for the painter"
+            )]
+            let alpha = f32::from(tilo_ui_base::chrome::GLOW_ALPHA) / 255.0 * face.press as f32;
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                transform,
+                filled.with_alpha(alpha),
+                None,
+                &Circle::new(knob_center, knob_radius + 4.0 * face.press),
+            );
         }
         scene.fill(
             vello::peniko::Fill::NonZero,
@@ -1135,7 +1165,8 @@ impl Widget for Slider {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.thumb.is_moving(tilo_ui_base::motion::frame_now())
+        let now = tilo_ui_base::motion::frame_now();
+        self.thumb.is_moving(now) || self.emphasis.is_moving(now)
     }
 
     fn set_interaction_environment(
@@ -1172,6 +1203,7 @@ impl Widget for Slider {
         theme: &Theme,
         node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
+        self.motion = Some(theme.motion());
         self.layout_target = Some(self.interaction.minimum_target());
         self.slop = f64::from(theme.tokens.metrics.click_slop);
         self.readout_reach = (readout_height(theme), readout_bleed(theme));
@@ -1275,6 +1307,7 @@ impl Widget for Slider {
             self.thumb_placed = true;
         }
         let now = tilo_ui_base::motion::frame_now();
+        self.follow_emphasis();
         self.drawing = Some(self.painted_now());
         let shown =
             tilo_ui_controls::widget::shown::interaction(tilo_ui_controls::widget::Interaction {
@@ -1283,11 +1316,19 @@ impl Widget for Slider {
                 focused: self.is_focused,
                 disabled: !self.effectively_enabled(),
             });
-        let face = SliderFace::new(self.track_rect(), self.thumb.get(now))
-            .hovered(shown.hovered)
-            .dragging(shown.pressed)
+        let mut face = SliderFace::new(self.track_rect(), self.thumb.get(now))
             .focused(shown.focused)
             .disabled(shown.disabled);
+        let amount = if tilo_ui_controls::widget::shown::is_shown() {
+            emphasis(shown.hovered, shown.pressed)
+        } else {
+            self.emphasis.get(now)
+        };
+        face.hover = (amount * 2.0).min(1.0);
+        face.press = (amount * 2.0 - 1.0).max(0.0);
+        if !self.interaction.supports_hover() {
+            face.thickness = TOUCH_TRACK_HEIGHT;
+        }
         Slider::paint(scene, transform, theme, &face);
         if !self.stops.is_empty() {
             let (min, max) = self.range;
@@ -1324,7 +1365,11 @@ impl Widget for Slider {
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         if self.needs_redraw() || self.needs_animation_frame() {
-            regions.push(self.rect);
+            regions.push(
+                SliderFace::new(self.track_rect(), self.fraction())
+                    .paint_bounds()
+                    .union(self.rect),
+            );
         }
         if self.readout_drawn || (self.reads_out && self.is_held()) {
             let (spare, bleed) = self.readout_reach;
@@ -1352,7 +1397,7 @@ impl Widget for Slider {
             WindowEvent::CursorMoved { position, .. } => {
                 let p = ctx.logical(position);
                 self.last_cursor = p;
-                let hover = self.hit_band().contains(p);
+                let hover = self.interaction.supports_hover() && self.hit_band().contains(p);
                 if hover != self.is_hovered {
                     self.is_hovered = hover;
                     *ctx.handled = true;
@@ -1362,6 +1407,7 @@ impl Widget for Slider {
                     self.drag_to(p, fine, ctx);
                 }
             }
+            WindowEvent::CursorLeft { .. } => self.is_hovered = false,
             WindowEvent::MouseInput {
                 state: element_state,
                 button: MouseButton::Left,
@@ -1413,6 +1459,7 @@ impl Widget for Slider {
             }
             _ => {}
         }
+        self.follow_emphasis();
     }
 
     fn claims_raw_touch(&self, point: Point) -> bool {
@@ -1548,6 +1595,7 @@ impl tilo_ui_base::widget::controls::ActionControls for Slider {
 #[derive(Default)]
 struct KeptThumb {
     thumb: tilo_ui_base::motion::Thumb,
+    emphasis: tilo_ui_base::motion::Thumb,
     placed: bool,
     glide_from: Option<(Point, tilo_ui_base::tokens::MotionSource)>,
     /// The hand holding the slider, when the view rebuilt it mid-drag (it
@@ -1564,12 +1612,14 @@ struct HeldDrag {
     fine_from: Option<(f64, f64)>,
     gesture: bool,
     last_cursor: Point,
+    hovered: bool,
 }
 
 impl Drop for Slider {
     fn drop(&mut self) {
         let kept = KeptThumb {
             thumb: std::mem::take(&mut self.thumb),
+            emphasis: self.emphasis,
             placed: self.thumb_placed,
             glide_from: self.glide_from,
             held: self.is_dragging.then_some(HeldDrag {
@@ -1578,6 +1628,7 @@ impl Drop for Slider {
                 fine_from: self.fine_from,
                 gesture: self.gesture,
                 last_cursor: self.last_cursor,
+                hovered: self.is_hovered,
             }),
         };
         self.hand_on.leave(kept);

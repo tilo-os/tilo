@@ -122,8 +122,19 @@ fn a_drag_goes_on_through_a_view_that_rebuilds_on_every_value() {
         assert_eq!(s.value(), left_at, "the release keeps the value");
         assert!(
             (s.test_thumb().get(now) - s.test_fraction()).abs() < 1e-9
-                && !s.needs_animation_frame(),
+                && !s.test_thumb().is_moving(now),
             "the release leaves the thumb where it is"
         );
+        // Let the track relax after release. Neither the thumb nor the
+        // value it controls should move while the track changes thickness.
+        assert!(d.wait_until(Duration::from_secs(2), |d| {
+            let s = d.root::<Slider>();
+            assert_eq!(s.value(), left_at);
+            assert_eq!(
+                s.test_thumb().get(tilo_ui_base::motion::frame_now()),
+                s.test_fraction()
+            );
+            !s.needs_animation_frame()
+        }));
     }
 }

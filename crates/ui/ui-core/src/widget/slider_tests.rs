@@ -668,7 +668,12 @@ fn a_press_on_the_track_glides_the_thumb_and_the_drag_after_it_is_welded_to_the_
         dispatch(&mut s, &cursor_moved(150.0, 15.0));
         assert!((s.value - 0.75).abs() < 1e-9);
         assert_eq!(s.thumb.get(ms(t0, 48)), s.value);
-        assert!(!s.needs_animation_frame(), "welded: nothing runs");
+        assert!(!s.thumb.is_moving(ms(t0, 48)), "the thumb follows the hand");
+        let growth = s.emphasis.get(ms(t0, 48));
+        assert!(
+            growth > 0.0 && growth < 1.0,
+            "track grows independently: {growth}"
+        );
         dispatch(&mut s, &cursor_moved(60.0, 15.0));
         assert_eq!(s.thumb.get(ms(t0, 48)), 0.3);
         dispatch(&mut s, &mouse_release());
@@ -679,7 +684,7 @@ fn a_press_on_the_track_glides_the_thumb_and_the_drag_after_it_is_welded_to_the_
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
         dispatch(&mut s, &cursor_moved(64.0, 15.0));
         dispatch(&mut s, &mouse_press());
-        assert!(!s.needs_animation_frame());
+        assert!(!s.thumb.is_moving(ms(t0, 1_000)));
         assert_eq!(s.thumb.get(ms(t0, 1_000)), s.value);
         dispatch(&mut s, &mouse_release());
     });
