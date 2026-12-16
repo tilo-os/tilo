@@ -13,6 +13,10 @@ pub enum BaseCoverage {
     /// The base holds the change's effect, and the copy verified the base and its member list
     /// lists the device: nothing is left to build on.
     Held,
+    /// The base holds the device's row marked removed: the base holds what the change wrote,
+    /// and the device is not one of its workspace's, so the copy's governance decides what the
+    /// device signs next.
+    Removed,
     /// The base names the change's number but is not one the copy verified.
     Unproven(String),
     /// The base names the change's number but its member list does not list the device.
@@ -104,7 +108,10 @@ impl StatePeer {
     /// holds only where the base is one this copy verified (a signed compaction by a device of the
     /// workspace's owner or an administrator, as its own member list names them) and the base's
     /// member list lists `device` at the role it was admitted with ([`BaseCoverage::Held`]). A
-    /// base that names the number but is unproven or does not list the device holds nothing here.
+    /// base that names the number but is unproven, does not name the change, or does not list the
+    /// device holds nothing here ([`BaseCoverage::Unproven`], [`BaseCoverage::NotCovered`],
+    /// [`BaseCoverage::Unlisted`]); one whose row for the device is kept marked removed holds
+    /// what the change wrote and the device is no member ([`BaseCoverage::Removed`]).
     #[must_use]
     pub fn base_coverage(&self, device: &[u8; 32], change: &automerge::Change) -> BaseCoverage {
         let Some(doc) = self.core.workspace_doc.as_deref() else {
@@ -140,6 +147,11 @@ impl StatePeer {
         let Ok(row) = crate::workspace::identity_row(row) else {
             return BaseCoverage::Unlisted;
         };
+        // A row kept after the device was taken off the member list is not a listing: the base
+        // holds it for the history that names it, and its device is no member's device.
+        if row.removed {
+            return BaseCoverage::Removed;
+        }
         let policy = crate::members::replay(&base, workspace);
         if policy
             .role_of(&hex::encode(row.device_cert.user_public_key))

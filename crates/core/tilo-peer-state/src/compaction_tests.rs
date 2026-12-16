@@ -756,6 +756,35 @@ tilo_test_env::scenario! {
             "a base that names the number but does not list the device holds nothing to drop"
         );
     }
+
+    phase a_verified_base_that_keeps_the_device_removed_holds_no_admission;
+    // A base whose row for the device is kept marked removed is not one that lists the device:
+    // the admission is not held, and the copy's governance decides what the device signs next.
+    {
+        let (mut peer, _key, guest) = workspace_with(Role::Editor);
+        let (owner_key, owner) = owner();
+        let mut original = document_of(&peer);
+        let guest_actor = peer.workspace_actor_for(&guest.device_public_key);
+        let guest_change = original
+            .get_changes(&[])
+            .into_iter()
+            .find(|change| change.actor_id() == &guest_actor)
+            .expect("the guest's admission is in the history");
+        assert!(
+            peer.governance_mut()
+                .forget_device(guest.device_public_key, &owner_key, at())
+                .unwrap(),
+            "the workspace takes the guest off its member list"
+        );
+        assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+        let mut copy = newcomer();
+        handed(&mut copy, owner.device_public_key, peer.workspace_message()).unwrap();
+        assert_eq!(
+            copy.base_coverage(&guest.device_public_key, &guest_change),
+            crate::BaseCoverage::Removed,
+            "a base that keeps the device's row marked removed does not list it"
+        );
+    }
 }
 
 /// A device that signed itself into a workspace and was away while its history started over
@@ -831,4 +860,128 @@ fn a_live_write_of_what_a_base_replaced_holds_nothing() {
     )
     .expect_err("the base never replaced the change of another history");
     assert!(refused.contains("does not build on"), "{refused}");
+}
+
+/// A device the workspace took off its member list after the base that holds its admission signs
+/// nothing new on it: the base holds what it signed before, and the removal written after that
+/// base is what refuses it, as it refuses any device the workspace no longer lists.
+#[test]
+fn a_device_taken_off_the_member_list_after_a_base_is_refused_by_that_removal() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    let (owner_key, owner) = owner();
+    let earlier = peer.own_admissions(&guest.device_public_key);
+    assert!(!earlier.is_empty(), "the guest signed itself in");
+    assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+    assert!(
+        peer.governance_mut()
+            .forget_device(guest.device_public_key, &owner_key, at())
+            .unwrap(),
+        "the workspace takes the guest off its member list"
+    );
+    let governance = vec![postcard::to_stdvec(&peer.workspace_message()).unwrap()];
+    let refused = crate::own_admission::further_device_row_turn(
+        WORKSPACE,
+        (&governance, &earlier),
+        &guest,
+        &key,
+        at(),
+    )
+    .expect_err("a device off the member list signs nothing new");
+    assert!(
+        refused.contains("took this device off its member list"),
+        "{refused}"
+    );
+}
+
+/// The same for a device the workspace took off its member list before the base that replaced
+/// its admission: the base keeps its row marked removed and holds what it signed before, and the
+/// governance that took it off the member list is what refuses it. Its person is a member still:
+/// the device is refused for what the workspace took away, not for who its person is.
+#[test]
+fn a_device_taken_off_the_member_list_before_a_base_is_refused_the_same_way() {
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    let (owner_key, owner) = owner();
+    let earlier = peer.own_admissions(&guest.device_public_key);
+    assert!(!earlier.is_empty(), "the guest signed itself in");
+    assert!(
+        peer.governance_mut()
+            .forget_device(guest.device_public_key, &owner_key, at())
+            .unwrap(),
+        "the workspace takes the guest off its member list"
+    );
+    assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+    let governance = vec![postcard::to_stdvec(&peer.workspace_message()).unwrap()];
+    let refused = crate::own_admission::further_device_row_turn(
+        WORKSPACE,
+        (&governance, &earlier),
+        &guest,
+        &key,
+        at(),
+    )
+    .expect_err("a device off the member list signs nothing new");
+    assert!(
+        refused.contains("took this device off its member list"),
+        "{refused}"
+    );
+}
+
+/// A device the workspace took off its member list before a base and took back after it enters
+/// on that base: the base keeps its row marked removed, which lists no device but holds what it
+/// signed before, and the governance lists it again.
+#[test]
+fn a_device_taken_back_after_a_base_that_keeps_it_removed_enters_on_that_base() {
+    use tilo_user_identity::StatementSigner as _;
+    let (mut peer, key, guest) = workspace_with(Role::Editor);
+    let (owner_key, owner) = owner();
+    let earlier = peer.own_admissions(&guest.device_public_key);
+    let administrator = tilo_action_policy::roles::administrator_grant(
+        WORKSPACE,
+        &hex::encode(guest.user_public_key),
+        tilo_action_policy::Grantee::person(hex::encode(owner.user_public_key)),
+    );
+    let granted = peer
+        .governance_mut()
+        .put_member_grants(&[administrator], &owner_key, at());
+    assert!(
+        granted.unwrap(),
+        "the guest's person administers the workspace"
+    );
+    let forgotten = peer
+        .governance_mut()
+        .forget_device(guest.device_public_key, &owner_key, at());
+    assert!(
+        forgotten.unwrap(),
+        "the workspace takes the guest off its member list"
+    );
+    assert!(peer.compact_workspace(&owner, &owner_key, at()).unwrap());
+    // The guest's other device, keeping its person's root, takes it back.
+    let root = SigningKey::from_bytes(&[41; 32]);
+    let holder_key = SigningKey::from_bytes(&[45; 32]);
+    let holder = crate::fixture::member_cert(&root, &holder_key, "holder");
+    let listed = peer
+        .governance_mut()
+        .admit_member_device(&holder, &holder_key, at());
+    assert!(listed.unwrap(), "the guest's other device lists itself");
+    let digest = tilo_user_identity::root_holder::root_holder_digest(&holder.device_public_key);
+    let marked = root.sign_digest(&digest).unwrap();
+    let taken_back = peer
+        .governance_mut()
+        .readmit_device(&guest, marked, &holder_key, at());
+    assert!(
+        taken_back.unwrap(),
+        "the device keeping the root takes the guest back"
+    );
+    let governance = vec![postcard::to_stdvec(&peer.workspace_message()).unwrap()];
+    let row = crate::own_admission::further_device_row_turn(
+        WORKSPACE,
+        (&governance, &earlier),
+        &guest,
+        &key,
+        at(),
+    )
+    .expect("the base holds what the device signed before, and the governance lists it");
+    assert!(
+        row.is_empty(),
+        "the governance lists the device again: {row:?}"
+    );
 }

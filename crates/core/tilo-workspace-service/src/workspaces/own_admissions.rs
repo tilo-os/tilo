@@ -59,9 +59,10 @@ impl Workspaces {
         let _writing = writing();
         let before = self.signed_before(workspace, device);
         // A change is held, and so no earlier admission to build on, only when the copy holds it
-        // or its base does as the base's state. A base the copy did not verify, or whose member
-        // list does not list the device, holds nothing to drop: the change stays in the file and
-        // is offered again, and the refusal names what the base lacked.
+        // or its base does as the base's state. A base the copy did not verify, whose member list
+        // does not list the device, or that keeps its row marked removed, holds nothing to drop:
+        // the change stays in the file and is offered again, and the refusal names what the base
+        // lacked.
         let held = |bytes: &Vec<u8>| -> bool {
             let Some(kept) = copy.as_ref() else {
                 return false;
@@ -74,7 +75,8 @@ impl Workspaces {
             }
             match kept.peer.base_coverage(device, &change) {
                 tilo_peer_state::BaseCoverage::Held => true,
-                tilo_peer_state::BaseCoverage::NotCovered => false,
+                tilo_peer_state::BaseCoverage::NotCovered
+                | tilo_peer_state::BaseCoverage::Removed => false,
                 tilo_peer_state::BaseCoverage::Unproven(reason) => {
                     tracing::warn!(
                         workspace = %workspace,

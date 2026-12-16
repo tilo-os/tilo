@@ -94,10 +94,15 @@ fn written(
         .map_err(|error| error.to_string())?;
     // A change the governance holds, or the verified base it starts from holds as its state, is
     // built on already: a holder whose history started over since the device signed answers
-    // that base, and takes none of the history it replaced back.
+    // that base, and takes none of the history it replaced back. A base that keeps the device's
+    // row marked removed holds what the change wrote too: the governance refuses the device when
+    // it writes, or lets it in once it took the device back, rather than what it signed before.
     let held = |peer: &StatePeer, change: &automerge::Change| {
         peer.workspace_holds_change(&change.hash())
-            || peer.base_coverage(&own.device_public_key, change) == crate::BaseCoverage::Held
+            || matches!(
+                peer.base_coverage(&own.device_public_key, change),
+                crate::BaseCoverage::Held | crate::BaseCoverage::Removed
+            )
     };
     // A governance that lists the device can still lack a later change of its own: it signs the
     // next under the number that change took, unless that change is taken in first.

@@ -104,6 +104,10 @@ pub struct IdentityRow {
     /// The device certificate the row names.
     pub device_cert: tilo_user_identity::DeviceCert,
     pub revocations: Vec<tilo_user_identity::RevocationEntry>,
+    /// The row is kept for the history that names it, and the device is not one of the
+    /// workspace's devices any more
+    /// ([`PeerGovernance::removed_from_member_list`](crate::PeerGovernance::removed_from_member_list)).
+    pub removed: bool,
 }
 
 /// Decode one [`WorkspaceGovernance::identities`] row exactly as admission does.
@@ -112,6 +116,7 @@ pub fn identity_row(bytes: &[u8]) -> Result<IdentityRow, String> {
     Ok(IdentityRow {
         device_cert: identity.device_cert,
         revocations: identity.revocations,
+        removed: identity.removed,
     })
 }
 
