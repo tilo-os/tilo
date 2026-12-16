@@ -193,36 +193,34 @@ view devices_pane() {
                 )
             }
         }
-        ui.Section("Everything that can act as you") {
-            ui.Text("Remove anything you don't recognize.", role: .caption, secondary: true)
-            row(gap: .related, align: .center, wrap: true) {
-                ui.Button("Add a device", icon: .monitor_smartphone, role: .primary) {
-                    on press: add_device()
-                }
-                ui.Button("Connect an agent", icon: .plus, size: .small) {
-                    on press: device.show_connect(device.invite)
-                }
+        ui.Section("Your devices") {
+            ui.Text(
+                "Use the same Tilo identity on another device to open your workspaces there.",
+                secondary: true,
+            )
+            ui.Button("Add a device", icon: .monitor_smartphone, role: .primary) {
+                on press: add_device()
             }
         }
         if device.invite.ticket != "" {
-            // The code stands in the page while it works: a person reads it here and hands it to
-            // the computer they are adding, by copying it or by typing it there.
             ui.Section("The new device's code") {
                 ui.Text(
-                    "On the new computer, sign in with your existing Tilo identity and enter this code. It works once. Only approve a computer you recognize.",
-                    role: .caption,
+                    "On the new device, sign in with this one-time code. Keep it private.",
                     secondary: true,
                 )
-                ui.Property("Code", device.invite.ticket, copyable: true)
                 ui.Button("Copy code", icon: .copy) {
                     on press: copy_device_ticket(device.invite.ticket)
                 }
+                ui.Property("Code", device.invite.ticket, copyable: true)
             }
         }
         let agents = listed.access.filter(
             one -> one.kind == .agent or one.agent != "" or one.kind == .script,
         )
         ui.Section("Agents") {
+            ui.Button("Connect an agent", icon: .plus, size: .small) {
+                on press: device.show_connect(device.invite)
+            }
             if agents.is_empty() {
                 ui.Text("No agent acts as you yet.", role: .caption, secondary: true)
             }
@@ -292,17 +290,18 @@ view devices_pane() {
                     role: .caption,
                     secondary: true,
                 )
+            } else {
+                ui.Text("Remove anything you don't recognize.", role: .caption, secondary: true)
             }
             for one in computers {
                 ui.ListRow(
                     if one.current { "This computer" } else { one.label },
                     secondary: if one.current and not one.revoked {
-                        "This computer; your other devices reach it"
+                        one.label
                     } else if one.kind == .placing and not one.revoked {
                         "Runs a workspace's computer for you"
                     } else { access_words(one) },
                     note: one.fingerprint,
-                    selected: one.current,
                     icon: if one.kind == .placing { .server } else { .monitor },
                 ) {
                     trailing: {
