@@ -2601,20 +2601,31 @@ impl HostedWorkspace {
             })
             .collect();
         let taken = received.len();
-        let refused = self
+        let mut refused = self
             .resources
             .receive(doc, readers, (received, whole), &admit)?;
-        let applied = if whole {
-            refused.is_empty()
-        } else {
-            refused.len() < taken
-        };
         for (change, refusal) in &refused {
             tracing::info!(workspace = %self.workspace(), %doc, %change, ?refusal, "a member's change to a resource was refused");
         }
         if !whole && let Some(refusal) = StoreRefused::of((app, doc), envelope, &refused) {
             store_refused.push(refusal);
         }
+        // A change refused for a kind no surface here declares yet is no final refusal: the store
+        // keeps none of it, and the changes built on it wait there for it. The write is not taken
+        // while it lacks that change, even when others of it were: it is answered with that
+        // refusal, kept, and taken again once the version that declares the kind is here.
+        let undeclared = refused.iter().position(|(_, refusal)| {
+            matches!(refusal, tilo_resource_store::Refusal::Undeclared(_))
+        });
+        if let Some(at) = undeclared {
+            refused.swap(0, at);
+        }
+        let applied = undeclared.is_none()
+            && if whole {
+                refused.is_empty()
+            } else {
+                refused.len() < taken
+            };
         Ok(if applied {
             Taken::Kept
         } else {

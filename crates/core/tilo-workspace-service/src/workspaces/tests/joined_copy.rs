@@ -274,12 +274,21 @@ async fn reads_record(workspaces: &Workspaces, workspace: &str, (kind, id): (&st
 /// What `workspaces` reads typed into the content of the note `id`, as its person: `None` while it
 /// reads none.
 async fn typed_text(workspaces: &Workspaces, workspace: &str, id: &str) -> Option<String> {
+    content_text(workspaces, workspace, (NOTE, id)).await
+}
+
+/// [`typed_text`] of the record `id` of `kind`.
+async fn content_text(
+    workspaces: &Workspaces,
+    workspace: &str,
+    (kind, id): (&str, &str),
+) -> Option<String> {
     let state = workspaces.workspace(workspace).await.ok()?;
     let mut hosted = state.lock().await;
     let who = hex::encode(workspaces.signing_device().cert.user_public_key);
     let store = workspaces.store_of(&mut hosted);
     let content = Command::Content {
-        kind: NOTE.to_owned(),
+        kind: kind.to_owned(),
         id: id.to_owned(),
     };
     let reads = tilo_resource_store::wire::reads_as(&who);
@@ -649,11 +658,11 @@ fn window_note(workspaces: &Workspaces, window: &[u8], text: &str) -> Vec<u8> {
     note.save()
 }
 
-/// Write `changes` of the note `id` as a window of `workspaces`' device sends them.
+/// Write `changes` of the record `id` of `kind` as a window of `workspaces`' device sends them.
 async fn window_writes(
     workspaces: &Workspaces,
     workspace: &str,
-    id: &str,
+    (kind, id): (&str, &str),
     changes: Vec<u8>,
 ) -> Result<collab_types::store::wire::Reply, String> {
     let device = workspaces.signing_device();
@@ -665,7 +674,7 @@ async fn window_writes(
     let context =
         tilo_broker_core::services::ResourceRequestContext::authenticated(APP, workspace, caller)
             .on_record(id)
-            .of_kind(Some(NOTE.to_owned()));
+            .of_kind(Some(kind.to_owned()));
     workspaces
         .resource_command(tilo_broker_core::services::Decided::by_the_test_device(
             context,
@@ -697,7 +706,7 @@ async fn a_write_carrying_the_first_change_the_copy_holds_already_writes_only_it
     window_writes(
         desk.workspaces(),
         &workspace,
-        "shared",
+        (NOTE, "shared"),
         window_note(desk.workspaces(), b"first window", "first"),
     )
     .await
@@ -707,7 +716,7 @@ async fn a_write_carrying_the_first_change_the_copy_holds_already_writes_only_it
         window_writes(
             desk.workspaces(),
             &workspace,
-            "shared",
+            (NOTE, "shared"),
             window_note(desk.workspaces(), b"second window", "second"),
         ),
     )
@@ -1262,6 +1271,25 @@ async fn retains_document(workspaces: &Workspaces, workspace: &str, document: &s
         })
 }
 
+/// The frame of `document` `workspaces` keeps in `workspace`, with its author, if it keeps one.
+async fn retained_frame(
+    workspaces: &Workspaces,
+    workspace: &str,
+    document: &str,
+) -> Option<([u8; 32], neighbour_wire::NeighbourMsg)> {
+    let frames = workspaces
+        .workspace_documents()
+        .retained(WorkspaceId::parse(workspace)?)
+        .await
+        .ok()?;
+    frames.into_iter().find_map(|frame| {
+        let message = neighbour_wire::NeighbourMsg::decode(&frame.body).ok()?;
+        matches!(&message, neighbour_wire::NeighbourMsg::AppDocument { document_id, .. }
+            if document_id == document)
+        .then_some((frame.author, message))
+    })
+}
+
 /// A replay of what the desk's store keeps, as an app surface that arrives or a write that lands
 /// asks for one: how many writes it read.
 async fn replay_read(desk: &TestHost, workspace: &str) -> usize {
@@ -1459,6 +1487,23 @@ async fn a_joined_device_never_reads_a_record_no_version_declares() {
     home.shutdown().await;
 }
 
+/// Wait until `device` runs the version of [`APP`] whose surface is `hash`.
+async fn runs_version(device: &TestHost, workspace: &str, hash: &str) {
+    tilo_test_env::within("the device runs the version declaring the kind", async {
+        while !device
+            .workspaces()
+            .app_versions(workspace)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|installed| installed.release.app == APP && installed.release.surface == hash)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+}
+
 /// A record reaches the desk before the app record of the version that declares its kind: the
 /// desk keeps it and reads none of it, and once the app record arrives and the desk replays what
 /// it keeps, it reads the record.
@@ -1498,21 +1543,7 @@ async fn a_joined_device_reads_a_record_that_came_before_its_version() {
     crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, APP, release)
         .await
         .expect("the person moves to the version declaring the kind");
-    tilo_test_env::within("the desk runs the version declaring the kind", async {
-        while !desk
-            .workspaces()
-            .app_versions(&workspace)
-            .await
-            .unwrap_or_default()
-            .iter()
-            .any(|installed| {
-                installed.release.app == APP && installed.release.surface == hash.as_str()
-            })
-        {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await;
+    runs_version(&desk, &workspace, &hash).await;
     replayed(desk.workspaces(), &workspace).await;
     assert!(
         reads_record(desk.workspaces(), &workspace, (EARLY, "early")).await,
@@ -1825,6 +1856,114 @@ async fn a_store_verdict_reaching_its_writer_moves_the_records_reach() {
     }
     home.shutdown().await;
     desk.shutdown().await;
+}
+
+/// A follower takes in one write that founds a record of an app surface it has not declared and
+/// writes the record's content on that founding. The founding is refused for its kind and the
+/// content waits behind it: the write is not taken in while it lacks its founding, so once the
+/// follower holds the surface and the workspace's apps move, the replay that asks for takes it in
+/// again, and the follower reads what the write says.
+#[tokio::test]
+async fn a_joined_device_reads_a_record_founded_in_one_write_with_its_content_once_declared() {
+    const LATER: &str = "tl.test.own.Later";
+    const OTHER: &str = "test.other";
+    const OTHERS: &str = "tl.test.other.Its";
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(dirs[0].path(), Arc::clone(&home_keys)).await;
+    let readers = own_readers(home.workspaces());
+    let joined_keys = || {
+        let keys = Arc::new(TestGroupKeys::of_reader_sets());
+        keys.hand_every_member_of(&home_keys, &workspace);
+        keys.hand_group_of(&home_keys, &workspace, &readers);
+        keys
+    };
+    let desk = desk_joins(dirs[1].path(), &home, &workspace, joined_keys()).await;
+    let laptop = device_joins(dirs[2].path(), &home, &workspace, joined_keys(), "laptop").await;
+
+    // The workspace moves the app to a surface declaring LATER, which the home device and the
+    // desk keep and the laptop has not been told. A window on the desk founds a record of it in
+    // one write together with what the window says.
+    let later = surface_of(LATER);
+    let hash = blake3::hash(&later).to_hex();
+    for device in [&home, &desk] {
+        device
+            .workspaces()
+            .inner
+            .host
+            .surfaces
+            .register_package(APP, &later);
+    }
+    let mut release = crate::workspaces::fixtures::release(APP).expect("a release of the app");
+    release.surface = hash.to_string();
+    crate::workspaces::fixtures::install_release(home.workspaces(), &workspace, APP, release)
+        .await
+        .expect("the person moves to the version declaring the kind");
+    runs_version(&desk, &workspace, &hash).await;
+    window_writes(
+        desk.workspaces(),
+        &workspace,
+        (LATER, "later"),
+        window_note(desk.workspaces(), b"window", "said"),
+    )
+    .await
+    .expect("the window founds the record");
+    let document = {
+        let state = desk.workspaces().workspace(&workspace).await.unwrap();
+        let mut hosted = state.lock().await;
+        desk.workspaces()
+            .store_of(&mut hosted)
+            .content_doc(LATER, "later")
+            .expect("the record's content document")
+    };
+
+    // The laptop is handed the write over its link, and keeps it.
+    let (author, message) = tilo_test_env::within("the laptop keeps the record's frame", async {
+        loop {
+            if let Some(frame) = retained_frame(laptop.workspaces(), &workspace, &document).await {
+                return frame;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let restored = {
+        let state = laptop.workspaces().workspace(&workspace).await.unwrap();
+        let mut hosted = state.lock().await;
+        laptop
+            .workspaces()
+            .replay_resource_write(&mut hosted, author, &message)
+            .await
+    };
+    assert!(
+        matches!(restored, Restored::Waiting(_)),
+        "a write whose founding the laptop refused for its kind, and whose content waits behind \
+         that founding, came back as {restored:?}: it waits for the version that declares the kind"
+    );
+
+    // The laptop is told the surface, and the workspace's apps move: that is all that takes the
+    // write in again, nothing here asks for it.
+    declare_app(&laptop, APP, &later);
+    declare_app(&home, OTHER, &surface_of(OTHERS));
+    crate::workspaces::fixtures::install_app(home.workspaces(), &workspace, OTHER)
+        .await
+        .expect("the person installs another app");
+    tilo_test_env::within(
+        "the laptop reads what the write founding the record says once its kind is declared",
+        async {
+            while content_text(laptop.workspaces(), &workspace, (LATER, "later"))
+                .await
+                .as_deref()
+                != Some("said")
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        },
+    )
+    .await;
+    laptop.shutdown().await;
+    desk.shutdown().await;
+    home.shutdown().await;
 }
 
 /// The app whose parent record holds children, and the kind its later version adds.
