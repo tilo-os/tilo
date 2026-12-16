@@ -128,8 +128,8 @@ pub fn reached(funcs: &[crate::ir::Func]) -> Vec<BTreeSet<Effect>> {
 
 pub struct Effects {
     pub class: Vec<EffectClass>,
-    /// Whether each action leaves the system for good, itself or through an own action it
-    /// invokes ([`crate::meta::ActionMeta::leaves`]).
+    /// Whether each action leaves the system for good, itself or through a helper it calls or an
+    /// own action it invokes ([`crate::meta::ActionMeta::leaves`]).
     pub leaves: Vec<bool>,
     pub reaches: Vec<Vec<Reach>>,
     /// Whether each action's body invokes another action, itself included: what a run journals for,
@@ -143,47 +143,11 @@ pub struct Effects {
     pub calls_by_address: Vec<bool>,
 }
 
-/// Whether each action calls by an address built as it runs ([`crate::ir::Facts::calls_by_address`]),
-/// itself or through an own action it invokes: its class says what it does itself and what it
-/// calls by name, and what such a call changes is decided where it is admitted.
-fn calls_by_address(m: &Module) -> Vec<bool> {
-    let mut out: Vec<bool> = m.funcs.iter().map(|f| f.facts.calls_by_address).collect();
-    loop {
-        let mut changed = false;
-        for (i, f) in m.funcs.iter().enumerate() {
-            if out.get(i) == Some(&true) {
-                continue;
-            }
-            let through = f
-                .facts
-                .calls
-                .iter()
-                .copied()
-                .chain(
-                    f.facts
-                        .invokes
-                        .iter()
-                        .filter(|a| a.own)
-                        .filter_map(|a| a.func),
-                )
-                .any(|g| out.get(g).copied().unwrap_or(false));
-            if through {
-                if let Some(slot) = out.get_mut(i) {
-                    *slot = true;
-                }
-                changed = true;
-            }
-        }
-        if !changed {
-            return out;
-        }
-    }
-}
-
-/// Whether each function waits on a job: its body calls `engine.wait`, or a function it calls or
-/// an own action it invokes does.
-fn waits(m: &Module) -> Vec<bool> {
-    let mut out: Vec<bool> = m.funcs.iter().map(|f| f.facts.waits).collect();
+/// Whether each function holds `own` of its facts, itself or through a function it calls or an own
+/// action it invokes, iterated to a fixed point: a helper's outside effect, job wait or address
+/// call is the caller's too.
+fn followed(m: &Module, own: impl Fn(&crate::ir::Facts) -> bool) -> Vec<bool> {
+    let mut out: Vec<bool> = m.funcs.iter().map(|f| own(&f.facts)).collect();
     loop {
         let mut changed = false;
         for (i, f) in m.funcs.iter().enumerate() {
@@ -225,14 +189,17 @@ fn func_id(export: &str) -> &str {
 pub fn analyze(m: &Module, app: &str) -> Effects {
     let n = m.funcs.len();
     let mut class = vec![EffectClass::Read; n];
-    let mut leaves: Vec<bool> = m.funcs.iter().map(|f| f.facts.leaves).collect();
+    // An own action or a helper it reaches that leaves the system leaves it through this one too: a
+    // press of it confirms the whole. A foreign action confirms at its own step.
+    let leaves = followed(m, |f| f.leaves);
+    let outside = followed(m, |f| f.outside);
     loop {
         let mut changed = false;
         for (i, f) in m.funcs.iter().enumerate() {
             if f.kind != FuncKind::Action {
                 continue;
             }
-            let mut c = if f.facts.outside {
+            let mut c = if outside.get(i) == Some(&true) {
                 EffectClass::Outside
             } else if f.facts.mutates {
                 EffectClass::Undoable
@@ -247,21 +214,6 @@ pub fn analyze(m: &Module, app: &str) -> Effects {
             if class.get(i).copied() != Some(c) {
                 if let Some(slot) = class.get_mut(i) {
                     *slot = c;
-                }
-                changed = true;
-            }
-            // An own action it invokes that leaves the system leaves it through this one too: a
-            // press of it confirms the whole. A foreign one confirms at its own step.
-            let through = f
-                .facts
-                .invokes
-                .iter()
-                .filter(|a| a.own)
-                .filter_map(|a| a.func)
-                .any(|g| leaves.get(g).copied().unwrap_or(false));
-            if through && leaves.get(i) == Some(&false) {
-                if let Some(slot) = leaves.get_mut(i) {
-                    *slot = true;
                 }
                 changed = true;
             }
@@ -334,8 +286,8 @@ pub fn analyze(m: &Module, app: &str) -> Effects {
             .map(|m| m.into_values().collect())
             .collect(),
         invokes,
-        waits: waits(m),
-        calls_by_address: calls_by_address(m),
+        waits: followed(m, |f| f.waits),
+        calls_by_address: followed(m, |f| f.calls_by_address),
     }
 }
 

@@ -736,6 +736,42 @@ tilo_test_env::scenario! {
         assert_eq!(meta("send").confirms(), Confirms::Always);
     }
 
+    phase an_action_takes_on_what_the_ops_its_helpers_ask_do;
+    {
+        let src = format!(
+            "{OPS}type R {{\n    said: Text\n}}\n\
+            fn go() -> Result<Text, Text> {{\n    engine.start(\"post\", \"\")\n}}\n\
+            fn relay() -> Result<Text, Text> {{\n    go()\n}}\n\
+            fn tell() -> Result<Text, Text> {{\n    engine.call(\"send\", \"\")\n}}\n\
+            fn quiet() -> Result<Text, Text> {{\n    engine.call(\"load\", \"\")\n}}\n{}{}{}{}",
+            asking("", "post", "go()"),
+            asking("", "passed", "relay()"),
+            asking("", "send", "tell()"),
+            asking("", "load", "quiet()"),
+        );
+        assert_eq!(codes(&src), Vec::<String>::new());
+        let compiled = crate::common::compile_body(&src);
+        let meta = |name: &str| {
+            compiled
+                .meta
+                .actions
+                .iter()
+                .find(|action| action.name == name)
+                .unwrap_or_else(|| panic!("the action {name}"))
+                .clone()
+        };
+        use tilolang::meta::Confirms;
+        use tilolang::types::EffectClass;
+        assert_eq!(meta("post").class, EffectClass::Outside, "the helper reaches a service outside Tilo");
+        assert!(!meta("post").leaves);
+        assert_eq!(meta("passed").class, EffectClass::Outside, "through a helper's helper too");
+        assert_eq!(meta("send").class, EffectClass::Outside);
+        assert!(meta("send").leaves, "what the helper sends nothing takes back");
+        assert_eq!(meta("send").confirms(), Confirms::Always);
+        assert_eq!(meta("load").class, EffectClass::Undoable, "a helper asking a plain op adds nothing");
+        assert!(!meta("load").leaves);
+    }
+
     phase the_declaration_keeps_its_canonical_form;
     {
         let src = format!(
