@@ -217,6 +217,7 @@ fn seated_by(
         let seat = Seat {
             uid: own,
             pid,
+            pin: None,
             admitted,
             account: admitted,
             app,

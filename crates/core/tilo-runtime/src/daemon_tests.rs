@@ -3961,6 +3961,7 @@ fn a_device_action_that_needs_the_person_is_answered_by_their_part() {
         Seat {
             uid: own,
             pid: None,
+            pin: None,
             admitted: Admitted::Device,
             account: Admitted::Device,
             app: None,
@@ -4817,10 +4818,19 @@ fn a_shell_link_answers_why_the_persons_part_did_not_start() {
     // again once its link ended.
     let uid = rustix::process::geteuid().as_raw();
     let pid = std::process::id();
-    let start = crate::apps::process_start_time(pid).expect("this process's start");
+    // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor or -1.
+    let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    let pidfd = i32::try_from(pidfd)
+        .ok()
+        .filter(|fd| *fd >= 0)
+        .expect("pidfd_open");
+    // SAFETY: pidfd_open returned a new descriptor nothing else owns.
+    let pidfd = unsafe { <std::os::fd::OwnedFd as std::os::fd::FromRawFd>::from_raw_fd(pidfd) };
+    let this = tilo_socket::peer::Pinned::from_pidfd(pidfd).unwrap();
+    let process = crate::seats::process_of(&this).expect("this kernel names a process");
     let seats = profile.join("seats");
     std::fs::create_dir_all(&seats).unwrap();
-    let record = json!({"uid": uid, "pid": pid, "start": start, "person": person});
+    let record = json!({"uid": uid, "pid": pid, "process": process, "person": person});
     tilo_files::native::atomic::write_private(
         &seats.join(format!("{uid}-{pid}.json")),
         record.to_string().as_bytes(),
@@ -5262,6 +5272,7 @@ fn a_connection_from_before_the_person_is_told_to_connect_again() {
         Seat {
             uid: 1000,
             pid: None,
+            pin: None,
             admitted: Admitted::Stranger,
             account: Admitted::Stranger,
             app: None,
@@ -5363,6 +5374,7 @@ fn an_accounts_program_the_shell_did_not_hand_over_is_refused_the_persons_worksp
         Seat {
             uid: 1000,
             pid: Some(4242),
+            pin: None,
             admitted: Admitted::Stranger,
             account: Admitted::Person(person),
             app: None,

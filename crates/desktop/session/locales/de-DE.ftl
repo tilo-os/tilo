@@ -949,6 +949,7 @@ session-yours = Dein Tilo
 daemon-reconnecting = Verbinde…
 window-awaiting-readmission = Die Verbindung zur App wurde unterbrochen. Versuche es gleich noch einmal. Falls das nicht hilft, schließe ihre Fenster und öffne die App erneut.
 daemon-unreachable = Der Dienst dieses Geräts läuft nicht; verbinde…
+daemon-sign-in-again = Melde dich erneut an, um diese Sitzung wieder zu verbinden
 
 # Deleting a workspace: the question the desktop asks wherever deleting was
 # asked for, drawn like every other question the person answers.

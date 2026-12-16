@@ -36,6 +36,7 @@ use std::time::Instant;
 
 use runtime_portal::process_link::Descriptor;
 use tilo_socket::Stream;
+use tilo_socket::peer;
 
 use ed25519_dalek::SigningKey;
 use tilo_user_identity::DeviceCert;
@@ -350,9 +351,11 @@ pub(crate) const UNLAUNCHED_PART: &str = "this package's part has no person's la
 #[derive(Clone, Debug)]
 pub(crate) struct Seat {
     pub(crate) uid: u32,
-    /// The process at the connection's other end, as the kernel names it: what a shell link is
-    /// tied to, so only the same session reaches the person's workspaces again.
+    /// The process at the connection's other end, as the kernel names it.
     pub(crate) pid: Option<u32>,
+    /// That process, pinned as it connected: what a shell link is tied to, so only the same
+    /// session reaches the person's workspaces again, never a later process at its pid.
+    pub(crate) pin: Option<peer::Pinned>,
     /// What the connection acts as.
     pub(crate) admitted: Admitted,
     /// What the connection's account is admitted as, whichever path the connection came by: what
@@ -429,6 +432,13 @@ pub(crate) trait Shells: Send + Sync {
     ) -> io::Result<Child>;
 }
 
+/// Why a kept seat cannot link again on a kernel that names a process by its pid alone.
+const UNNAMED_PROCESS: &str =
+    "this computer cannot tell this session from a later process at its pid";
+
+/// The seats' links by account and pid, each with the process it was admitted for pinned.
+type Links = HashMap<(u32, u32), (peer::Pinned, SeatLink)>;
+
 /// What a seat's link was admitted for, kept here for as long as the daemon runs: the process a
 /// sign-in's founding link was redeemed from, or the process whose shell link became a person's.
 #[derive(Clone, Copy)]
@@ -499,9 +509,9 @@ pub(crate) struct Seats {
     /// yet, each for the account and the person it signed in as: redeemed for the person's link
     /// once their services serve them.
     arriving: Arc<Mutex<Arriving>>,
-    /// The seats whose links were admitted, by account and process ([`seat_key`]), for as long
-    /// as this daemon runs.
-    links: Arc<Mutex<HashMap<SeatKey, SeatLink>>>,
+    /// The seats whose links were admitted, by account and pid, each with the process it was
+    /// admitted for pinned, for as long as this daemon runs ([`Seats::link_of`]).
+    links: Arc<Mutex<Links>>,
 }
 
 impl Seats {
@@ -643,14 +653,11 @@ impl Seats {
         // The session that made them is theirs from now on: its next calls, and its link, reach
         // the person without a restart, though it is not certified yet (that still reaches this
         // device's own actions through `seats#certified`).
-        if let Some(pid) = seat.pid
-            && matches!(
-                self.links.lock_recover().get(&seat_key(seat.uid, pid)),
-                Some(SeatLink::Founding)
-            )
+        if let (Some(pid), Some(pin)) = (seat.pid, &seat.pin)
+            && matches!(self.link_of(seat.uid, pid, pin), Some(SeatLink::Founding))
         {
             let device = self.device.person() == Some(person);
-            self.record_person(seat.uid, pid, person, device);
+            self.record_person(seat.uid, pid, pin, person, device);
         }
         Ok(())
     }
@@ -663,7 +670,7 @@ impl Seats {
             tracing::warn!(%error, "this computer did not keep whose person its account joined");
         }
         self.keys.lock_recover().remove(&uid);
-        for ((held, _, _), link) in self.links.lock_recover().iter_mut() {
+        for ((held, _), (_, link)) in self.links.lock_recover().iter_mut() {
             if *held == uid && matches!(link, SeatLink::Founding) {
                 *link = SeatLink::Person {
                     person,
@@ -749,38 +756,55 @@ impl Seats {
         }
     }
 
-    /// Keep that the seat `(uid, pid)` redeems a founding link: the process this daemon admits
-    /// as the account's session.
-    fn record_founding(&self, uid: u32, pid: u32) {
+    /// Keep that the seat `(uid, pid)`, the process `pin`, redeems a founding link: the process
+    /// this daemon admits as the account's session.
+    fn record_founding(&self, uid: u32, pid: u32, pin: &peer::Pinned) {
         self.links
             .lock_recover()
-            .insert(seat_key(uid, pid), SeatLink::Founding);
+            .insert((uid, pid), (pin.clone(), SeatLink::Founding));
     }
 
-    /// Keep that the seat `(uid, pid)` acts for `person` from now on: the session its founding
-    /// link made, through the endpoint of the person `device` names when this daemon serves them.
-    fn record_person(&self, uid: u32, pid: u32, person: [u8; 32], device: bool) {
+    /// Keep that the seat `(uid, pid)`, the process `pin`, acts for `person` from now on: the
+    /// session its founding link made, through the endpoint of the person `device` names when
+    /// this daemon serves them.
+    fn record_person(
+        &self,
+        uid: u32,
+        pid: u32,
+        pin: &peer::Pinned,
+        person: [u8; 32],
+        device: bool,
+    ) {
+        let link = SeatLink::Person { person, device };
         self.links
             .lock_recover()
-            .insert(seat_key(uid, pid), SeatLink::Person { person, device });
+            .insert((uid, pid), (pin.clone(), link));
     }
 
-    /// The seat `(uid, pid)` acts for `person` from now on: kept for the daemon that serves it
-    /// after a restart, and recorded here as every link its shell is admitted by. `device` says
-    /// whether the person's services serve that seat now.
-    fn seat_is(&self, uid: u32, pid: u32, person: [u8; 32], device: bool) {
-        if let Err(error) = self.remember_seat(uid, pid, person) {
+    /// The seat `(uid, pid)`, the process `pin`, acts for `person` from now on: kept for the
+    /// daemon that serves it after a restart, and recorded here as every link its shell is
+    /// admitted by. `device` says whether the person's services serve that seat now.
+    fn seat_is(&self, (uid, pid, pin): (u32, u32, &peer::Pinned), person: [u8; 32], device: bool) {
+        if let Err(error) = self.remember_seat(uid, pid, pin, person) {
             tracing::warn!(%error, "a seat's shell link is not kept");
         }
-        self.record_person(uid, pid, person, device);
+        self.record_person(uid, pid, pin, person, device);
     }
 
-    /// The person the seat `(uid, pid)` acts for, when a founding link or a person's link was
-    /// admitted for it here: the person its account certified once it made one, or the one its
-    /// shell link became.
-    pub(crate) fn seated_person(&self, uid: u32, pid: u32) -> Option<[u8; 32]> {
-        match self.links.lock_recover().get(&seat_key(uid, pid)) {
-            Some(SeatLink::Person { person, .. }) => Some(*person),
+    /// The link admitted here for the seat `(uid, pid)`, asked by the process `pin`: only while
+    /// the asking process is the one it was admitted for ([`peer::Pinned::same`]); a link whose
+    /// process ended is no one's.
+    fn link_of(&self, uid: u32, pid: u32, pin: &peer::Pinned) -> Option<SeatLink> {
+        let (held, link) = self.links.lock_recover().get(&(uid, pid)).cloned()?;
+        held.same(pin).then_some(link)
+    }
+
+    /// The person the seat `(uid, pid)`, the process `pin`, acts for, when a founding link or a
+    /// person's link was admitted for it here: the person its account certified once it made
+    /// one, or the one its shell link became.
+    fn seated_person(&self, uid: u32, pid: u32, pin: &peer::Pinned) -> Option<[u8; 32]> {
+        match self.link_of(uid, pid, pin) {
+            Some(SeatLink::Person { person, .. }) => Some(person),
             // A founding session acts for the person it made once its certified key is theirs.
             Some(SeatLink::Founding) => self.admission.person_of(uid),
             None => None,
@@ -812,6 +836,7 @@ impl Seats {
 
     /// Who the connection `stream` is. One whose account the kernel does not say is a stranger.
     pub(crate) fn seat(&self, stream: &Stream) -> Seat {
+        let pin = peer::Pinned::of(stream).ok();
         let peer = match (self.peer_of)(stream) {
             Ok(peer) => peer,
             Err(error) => {
@@ -819,6 +844,7 @@ impl Seats {
                 return Seat {
                     uid: u32::MAX,
                     pid: None,
+                    pin: None,
                     admitted: Admitted::Stranger,
                     account: Admitted::Stranger,
                     app: None,
@@ -855,12 +881,8 @@ impl Seats {
         // it made or joined, and once it is that person, theirs.
         let mut founding = false;
         let mut linked = false;
-        if let Some(pid) = peer.pid.filter(|_| app.is_none()) {
-            let link = self
-                .links
-                .lock_recover()
-                .get(&seat_key(peer.uid, pid))
-                .copied();
+        if let (Some(pid), Some(pin), None) = (peer.pid, &pin, &app) {
+            let link = self.link_of(peer.uid, pid, pin);
             linked = link.is_some();
             match link {
                 Some(SeatLink::Founding) => {
@@ -915,6 +937,7 @@ impl Seats {
         Seat {
             uid: peer.uid,
             pid: peer.pid,
+            pin,
             admitted,
             account,
             app,
@@ -1139,8 +1162,8 @@ impl Seats {
                 let pid = child.id();
                 // The shell is the seat of the link the daemon handed it: the same process
                 // reaches the person's workspaces again after this daemon restarts.
-                if let Some(person) = seats.device.person() {
-                    seats.seat_is(uid, pid, person, shells.serves(person));
+                if let (Some(person), Some(pin)) = (seats.device.person(), started_pin(pid)) {
+                    seats.seat_is((uid, pid, &pin), person, shells.serves(person));
                 }
                 seats
                     .started
@@ -1159,6 +1182,10 @@ impl Seats {
     /// this shell the first time; without one, the seat a link was admitted for before. The link is
     /// answered as a descriptor, and kept for the seat it was made for. It waits for the person's
     /// services when they have not started, and answers why when their start failed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one link's request, from its token or kept seat to the descriptor, read top to bottom"
+    )]
     fn link(&self, seat: &Seat, request: &Value, handed: &Hand) -> Answer<'static> {
         let handed = Arc::clone(handed);
         let token = request
@@ -1169,11 +1196,11 @@ impl Seats {
         let seats = self.clone();
         // A link is a known path itself: the token, or the record of the seat, is what admits it,
         // so it is judged by the account the connection is from.
-        let (uid, pid, admitted) = (seat.uid, seat.pid, seat.account);
+        let (uid, pid, pin, admitted) = (seat.uid, seat.pid, seat.pin.clone(), seat.account);
         let is_app = seat.app.is_some();
         Answer::InOrder(Box::pin(async move {
             let refusal = |why: String| Ok(Some(json!({"error": why})));
-            let Some(pid) = pid else {
+            let (Some(pid), Some(pin)) = (pid, pin) else {
                 return refusal(
                     "this connection's process is not known, so no shell link can be tied to it"
                         .to_owned(),
@@ -1199,7 +1226,7 @@ impl Seats {
                     );
                 }
                 let _ = seats.redeem_founding(&token);
-                seats.record_founding(uid, pid);
+                seats.record_founding(uid, pid, &pin);
                 return Ok(Some(json!({"founding": true, "shell": false})));
             }
             // Whose shell this is: a token is the daemon's own word for it, and without one the
@@ -1233,9 +1260,14 @@ impl Seats {
                 (holder, shells)
             } else {
                 let Some(person) = seats
-                    .seated_person(uid, pid)
-                    .or_else(|| seats.recorded_seat(uid, pid))
+                    .seated_person(uid, pid, &pin)
+                    .or_else(|| seats.recorded_seat(uid, pid, &pin))
                 else {
+                    // A kernel that does not name a process apart from its pid keeps no seat
+                    // between this daemon and the next: the person signs in again.
+                    if process_of(&pin).is_none() {
+                        return Ok(Some(json!({"error": UNNAMED_PROCESS, "sign_in": true})));
+                    }
                     return refusal(
                         "this process is no seat a shell link was admitted for: ask for one with the token the daemon gave it"
                             .to_owned(),
@@ -1250,7 +1282,7 @@ impl Seats {
                 };
                 (person, shells)
             };
-            let admitted = seats.seat_admits(uid, pid, person, admitted);
+            let admitted = seats.seat_admits((uid, pid, &pin), person, admitted);
             if !Self::acts_as(&shells, admitted, person) {
                 return refusal("this account does not act as the seat's person now".to_owned());
             }
@@ -1270,7 +1302,7 @@ impl Seats {
                 Ok(stream) => stream,
                 Err(error) => return refusal(format!("no shell link: {error}")),
             };
-            seats.seat_is(uid, pid, person, shells.serves(person));
+            seats.seat_is((uid, pid, &pin), person, shells.serves(person));
             *handed.lock_recover() = Some(runtime_portal::packet::descriptor_of(stream));
             Ok(Some(json!({"shell": true, "pid": pid})))
         }))
@@ -1314,20 +1346,21 @@ impl Seats {
         shells.hand_processes(seat.uid, &secret, packets)
     }
 
-    /// What the seat `(uid, pid)` asking for `person`'s link acts as: its account's admission, or
-    /// `person` when this daemon admitted the seat as theirs — the session that made or joined
-    /// them, kept here or in the profile — though its key is not certified yet. No other program
-    /// of the account holds a seat.
-    fn seat_admits(&self, uid: u32, pid: u32, person: [u8; 32], account: Admitted) -> Admitted {
-        let kept = self
-            .links
-            .lock_recover()
-            .get(&seat_key(uid, pid))
-            .and_then(|link| match link {
-                SeatLink::Person { person: held, .. } => Some(*held),
-                SeatLink::Founding => None,
-            });
-        if kept.or_else(|| self.recorded_seat(uid, pid)) == Some(person) {
+    /// What the seat `(uid, pid)`, the process `pin`, asking for `person`'s link, acts as: its
+    /// account's admission, or `person` when this daemon admitted the seat as theirs — the
+    /// session that made or joined them, kept here or in the profile — though its key is not
+    /// certified yet. No other program of the account holds a seat.
+    fn seat_admits(
+        &self,
+        (uid, pid, pin): (u32, u32, &peer::Pinned),
+        person: [u8; 32],
+        account: Admitted,
+    ) -> Admitted {
+        let kept = self.link_of(uid, pid, pin).and_then(|link| match link {
+            SeatLink::Person { person: held, .. } => Some(held),
+            SeatLink::Founding => None,
+        });
+        if kept.or_else(|| self.recorded_seat(uid, pid, pin)) == Some(person) {
             Admitted::Person(person)
         } else {
             account
@@ -1356,19 +1389,25 @@ impl Seats {
             .then(|| profile.join("seats").join(format!("{uid}-{pid}.json")))
     }
 
-    /// Keep that this daemon admitted a shell link for `person` on the seat `(uid, pid)`, so the
-    /// same process reaches them again after a restart.
-    fn remember_seat(&self, uid: u32, pid: u32, person: [u8; 32]) -> Result<(), String> {
+    /// Keep that this daemon admitted a shell link for `person` on the seat `(uid, pid)`, the
+    /// process `pin`, so the same process reaches them again after a restart.
+    fn remember_seat(
+        &self,
+        uid: u32,
+        pid: u32,
+        pin: &peer::Pinned,
+        person: [u8; 32],
+    ) -> Result<(), String> {
         let Some(path) = self.seat_record(uid, pid) else {
             return Ok(());
         };
-        // A pid is reused; the process's launch time is not.
-        let start = crate::apps::process_start_time(pid);
+        let process = process_of(pin);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
                 .map_err(|error| format!("the seat's link cannot be kept: {error}"))?;
         }
-        let record = json!({"uid": uid, "pid": pid, "start": start, "person": hex::encode(person)});
+        let record =
+            json!({"uid": uid, "pid": pid, "process": process, "person": hex::encode(person)});
         tilo_files::native::atomic::write_private(&path, record.to_string().as_bytes())
             .map_err(|error| format!("the seat's link cannot be kept: {error}"))
     }
@@ -1378,7 +1417,7 @@ impl Seats {
     fn forget_seats(&self, uid: u32) {
         self.links
             .lock_recover()
-            .retain(|(held, _, _), _| *held != uid);
+            .retain(|(held, _), _| *held != uid);
         // A sign-in's secret lives as long as the sign-in: it ends with it, redeemed or not.
         self.arriving
             .lock_recover()
@@ -1402,9 +1441,10 @@ impl Seats {
         }
     }
 
-    /// The person a shell link was admitted for on the seat `(uid, pid)`, when this daemon (or the
-    /// one before it) admitted one and that process is still the same one.
-    fn recorded_seat(&self, uid: u32, pid: u32) -> Option<[u8; 32]> {
+    /// The person a shell link was admitted for on the seat `(uid, pid)`, the process `pin`, when
+    /// this daemon (or the one before it) admitted one for that same process, which still runs.
+    fn recorded_seat(&self, uid: u32, pid: u32, pin: &peer::Pinned) -> Option<[u8; 32]> {
+        let process = process_of(pin)?;
         let path = self.seat_record(uid, pid)?;
         let bytes = std::fs::read(path).ok()?;
         let record: Value = serde_json::from_slice(&bytes).ok()?;
@@ -1414,8 +1454,10 @@ impl Seats {
         {
             return None;
         }
-        let start = record.get("start").and_then(Value::as_u64);
-        if crate::apps::process_start_time(pid) != start {
+        if record.get("process").and_then(Value::as_str) != Some(process.as_str())
+            || pin.pid() != pid
+            || !pin.alive()
+        {
             return None;
         }
         hex::decode(record.get("person")?.as_str()?)
@@ -1808,12 +1850,28 @@ impl Seats {
     }
 }
 
-/// A seat's account, process and that process's start: a pid is reused, its start is not, so a
-/// later process at the same pid is never the seat a link was admitted for.
-type SeatKey = (u32, u32, Option<u64>);
+/// The process `pin` pins as no later process is named, kept beside its link between this daemon
+/// and the next: this boot of the computer and the pidfd's own inode, where the kernel gives each
+/// process's pidfd one of its own (pidfs, Linux 6.9 on). A pid is reused and a start time is not
+/// always readable here; neither names it. `None` where nothing does: such a seat is never kept.
+pub(crate) fn process_of(pin: &peer::Pinned) -> Option<String> {
+    let process = pin.process()?;
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    Some(format!("{}:{process}", boot.trim()))
+}
 
-fn seat_key(uid: u32, pid: u32) -> SeatKey {
-    (uid, pid, crate::apps::process_start_time(pid))
+/// The shell this daemon just started as `pid`, pinned: its child, so no other process holds
+/// the pid until it is reaped.
+#[cfg(target_os = "linux")]
+fn started_pin(pid: u32) -> Option<peer::Pinned> {
+    let pid = rustix::process::Pid::from_raw(i32::try_from(pid).ok()?)?;
+    let pidfd = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).ok()?;
+    peer::Pinned::from_pidfd(pidfd).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn started_pin(_: u32) -> Option<peer::Pinned> {
+    None
 }
 
 /// The number a seat is known by, to the daemon and to the socket that serves its link: the
@@ -1961,3 +2019,7 @@ impl io::Write for Handing<'_> {
         io::Write::flush(&mut &*self.stream)
     }
 }
+
+#[cfg(test)]
+#[path = "seats_tests.rs"]
+mod tests;

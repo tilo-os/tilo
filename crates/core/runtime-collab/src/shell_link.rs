@@ -1258,6 +1258,9 @@ fn request_link(socket: &std::path::Path) -> Result<std::os::unix::net::UnixStre
         .map_err(|error| format!("{}{error}", complain("this device's daemon")))?;
     let answer: serde_json::Value = serde_json::from_slice(&bytes)
         .map_err(|error| format!("{}an answer that does not read: {error}", complain("")))?;
+    if answer.get("sign_in").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Err(crate::wire::shell::SIGN_IN_AGAIN.to_owned());
+    }
     if let Some(why) = answer.get("error").and_then(serde_json::Value::as_str) {
         return Err(format!("{}a shell link was refused: {why}", complain("")));
     }

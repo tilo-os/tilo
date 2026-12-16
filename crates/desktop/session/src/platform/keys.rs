@@ -838,6 +838,11 @@ impl Shared {
         let said = match link.link_status() {
             runtime_collab::ShellLink::Linked => return,
             runtime_collab::ShellLink::Reconnecting => crate::i18n::t("daemon-reconnecting"),
+            runtime_collab::ShellLink::Unreachable { why }
+                if why == runtime_collab::wire::shell::SIGN_IN_AGAIN =>
+            {
+                crate::i18n::t("daemon-sign-in-again")
+            }
             runtime_collab::ShellLink::Unreachable { why } => {
                 tracing::debug!(%why, "the device's daemon is not answering for a shell link");
                 crate::i18n::t("daemon-unreachable")

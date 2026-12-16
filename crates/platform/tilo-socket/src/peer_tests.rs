@@ -98,6 +98,21 @@ fn two_pins_of_one_process_are_the_same_and_another_is_not() {
     let (pid, pidfd) = (one.0.pid, other.0.pidfd.clone());
     #[cfg(target_os = "linux")]
     assert!(!one.same(&Pinned(Arc::new(imp::Pin { pidfd, pid }))));
+    // On pidfs each process has a number of its own, which a kernel without it gives none.
+    #[cfg(target_os = "linux")]
+    if pidfs(&one.0) {
+        assert_eq!(one.process(), again.process(), "one process, one number");
+        assert!(
+            one.process().is_some() && one.process() != other.process(),
+            "another number"
+        );
+    } else {
+        assert_eq!(
+            one.process(),
+            None,
+            "a pidfd's inode names no process off pidfs"
+        );
+    }
     first.kill().unwrap();
     first.wait().unwrap();
     assert!(!one.same(&again), "an ended process is nobody the same");

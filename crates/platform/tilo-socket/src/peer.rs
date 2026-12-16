@@ -100,6 +100,18 @@ impl Pinned {
         self.pid() == other.pid() && self.alive() && other.alive() && same_file(&self.0, &other.0)
     }
 
+    /// The pinned process as this boot's kernel names it, once and never again: the inode of its
+    /// pidfd on a kernel that keeps pidfds in their own filesystem (pidfs, Linux 6.9 on). An
+    /// older kernel gives every pidfd one inode, and other systems none, so there it is `None`
+    /// and names no process.
+    #[must_use]
+    pub fn process(&self) -> Option<u64> {
+        #[cfg(target_os = "linux")]
+        return pidfs(&self.0).then(|| inode(&self.0)).flatten();
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
     /// Resolves once the pinned process has ended, or at once when its end cannot be watched:
     /// a process this cannot watch is treated as gone, never as running forever.
     #[cfg(feature = "tokio")]
@@ -165,6 +177,17 @@ fn inode(pin: &imp::Pin) -> Option<u64> {
     // SAFETY: `fstat` fills a `stat` this owns for a live descriptor.
     (unsafe { libc::fstat(pin.pidfd.as_raw_fd(), stat.as_mut_ptr()) } == 0)
         .then(|| unsafe { stat.assume_init() }.st_ino)
+}
+
+/// Whether a pidfd lives in pidfs, where its inode is its process's alone.
+#[cfg(target_os = "linux")]
+fn pidfs(pin: &imp::Pin) -> bool {
+    use std::os::fd::AsRawFd as _;
+    const PIDFS_MAGIC: u64 = 0x5049_4446;
+    let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: `fstatfs` fills a `statfs` this owns for a live descriptor.
+    (unsafe { libc::fstatfs(pin.pidfd.as_raw_fd(), fs.as_mut_ptr()) } == 0)
+        && u64::try_from(unsafe { fs.assume_init() }.f_type).is_ok_and(|kind| kind == PIDFS_MAGIC)
 }
 
 #[cfg(target_os = "linux")]

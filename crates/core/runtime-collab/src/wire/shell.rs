@@ -57,6 +57,10 @@ pub const SHELL_LINK_FD_ENV: &str = "TILO_SHELL_LINK_FD";
 /// seat.
 pub const SHELL_LINK: &str = "shells#link";
 
+/// Why a shell's link could not be made again, when the daemon answers `{"sign_in":true}`: it
+/// cannot tell this session from a later process at its pid, so only signing in again links it.
+pub const SIGN_IN_AGAIN: &str = "sign in again to link this session";
+
 /// The request a shell hands the device's tilolang processes an instance with, on the daemon's
 /// native socket: `{"native":"shells#processes","secret":"<hex>"}`, the one-use secret the daemon
 /// answered the shell's [`ShellCall::Processes`] with, sent with the daemon's end of a packet
