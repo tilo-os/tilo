@@ -665,18 +665,13 @@ impl ModalSheet {
         // It arrives from its centre; the scrim fades with it, cut out where
         // the sheet is drawn. A full-window page only fades.
         self.appear.follow(true, theme.motion());
-        let mut pose = self.appear.pose(layout.card, layout.card.center());
-        if layout.card == layout.scrim {
-            pose.transform = Affine::IDENTITY;
-        }
-        let scrim = tilo_ui_base::motion::Pose {
-            opacity: pose.opacity,
-            transform: Affine::IDENTITY,
-        };
-        if let Some(at) = scrim.begin(scene, transform, layout.scrim) {
-            paint_scrim(scene, at, theme, &layout, pose.drawn_rect(layout.card));
-            scrim.end(scene);
-        }
+        let pose = layout.over_scrim(
+            scene,
+            transform,
+            theme,
+            &tilo_ui_base::motion::Appearance::Owned(self.appear),
+            0.0,
+        );
         let Some(transform) = pose.begin(scene, transform, layout.scrim) else {
             self.layout = Some(layout);
             return;
@@ -839,6 +834,81 @@ struct LayoutKey {
     min_target: f64,
 }
 
+/// A declared dialog may drop its entire body in the update that closes
+/// it. Keep only the paint, never live controls, for the departing frame.
+struct SheetPicture {
+    foreground: Scene,
+    layout: ModalLayout,
+    offset: f64,
+    progress: f64,
+}
+
+impl SheetPicture {
+    fn leave(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        theme: &Theme,
+        appear: &tilo_ui_base::motion::Appearance,
+    ) {
+        let layout = &self.layout;
+        // Continue from the height actually held under the finger, even
+        // for a swipe that interrupted the entrance.
+        let travel = if layout.foot && !theme.motion().reduced() && self.progress > 0.0 {
+            (layout.card.height() - self.offset)
+                * (1.0 - (appear.progress() / self.progress).clamp(0.0, 1.0))
+        } else {
+            0.0
+        };
+        let pose = layout.over_scrim(scene, transform, theme, appear, self.offset + travel);
+        if let Some(at) = pose.begin(scene, transform, layout.scrim) {
+            scene.append(
+                &self.foreground,
+                Some(at * Affine::translate((0.0, travel))),
+            );
+            pose.end(scene);
+        }
+    }
+}
+
+impl ModalLayout {
+    // Scale a floating panel about its centre. A page fades in place and
+    // a bottom sheet travels vertically. Cut the scrim at the drawn edge.
+    fn over_scrim(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        theme: &Theme,
+        appear: &tilo_ui_base::motion::Appearance,
+        offset: f64,
+    ) -> tilo_ui_base::motion::Pose {
+        let mut pose = appear.pose(self.card, self.card.center());
+        if self.foot {
+            // One spring drives both travel and opacity in either direction.
+            // Reversing midway must keep the same colour over the page.
+            pose.opacity = tilo_ui_base::motion::unit_opacity(appear.progress());
+        }
+        if self.card == self.scrim || self.foot {
+            pose.transform = Affine::IDENTITY;
+        }
+        let scrim = tilo_ui_base::motion::Pose {
+            opacity: pose.opacity,
+            transform: Affine::IDENTITY,
+        };
+        if let Some(at) = scrim.begin(scene, transform, self.scrim) {
+            paint_scrim(
+                scene,
+                at,
+                theme,
+                self,
+                pose.drawn_rect(self.card) + Vec2::new(0.0, offset),
+            );
+            scrim.end(scene);
+        }
+        pose
+    }
+}
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "independent open, presentation, hosting and invalidation flags"
@@ -906,6 +976,7 @@ pub struct ModalDialog<C: Widget + ?Sized> {
     pub appear: tilo_ui_base::motion::Appearance,
     anchor: Option<Rect>,
     foot: Option<super::BottomSheet>,
+    picture: Option<Box<SheetPicture>>,
     environment: InteractionEnvironment,
     pub content: C,
 }
@@ -963,6 +1034,7 @@ impl<C: Widget + 'static> ModalDialog<C> {
             appear: tilo_ui_base::motion::Appearance::default(),
             anchor: None,
             foot: None,
+            picture: None,
         }
     }
 
@@ -1076,6 +1148,7 @@ impl<C: Widget + 'static> ModalDialog<C> {
             // A live update can reapply open between motion and button down.
             // Only a new presentation invalidates the last pointer position.
             self.pointer_inside = false;
+            self.picture = None;
             if let Some(sheet) = &mut self.foot {
                 *sheet = super::BottomSheet::modal();
             }
@@ -1083,7 +1156,7 @@ impl<C: Widget + 'static> ModalDialog<C> {
             self.stale = true;
             self.remeasure = true;
         }
-        self.appear.show(true);
+        self.appear.follow(true, self.layout_theme.motion());
     }
 
     /// The main action, the inverted button. Enter fires it unless it is
@@ -1263,7 +1336,8 @@ impl<C: Widget + ?Sized> ModalDialog<C> {
         if !self.up() {
             return false;
         }
-        self.appear.show_from(false, source);
+        self.appear
+            .follow_from(false, self.layout_theme.motion(), source);
         self.pointer_inside = false;
         true
     }
@@ -2070,6 +2144,13 @@ impl Widget for ModalDialog<dyn Widget> {
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         if !self.appear.is_drawn() {
+            self.picture = None;
+            return;
+        }
+        if !self.up()
+            && let Some(picture) = &self.picture
+        {
+            picture.leave(scene, transform, theme, &self.appear);
             return;
         }
         // Each change starts on the motion the person allows, which only the theme says.
@@ -2115,6 +2196,23 @@ impl Widget for ModalDialog<dyn Widget> {
             );
             offset = layout.card.height() - placed.panel.height();
         }
+        let mut picture = self.picture.take();
+        if self.foot.is_some() && self.up() {
+            let frame = picture.get_or_insert_with(|| {
+                Box::new(SheetPicture {
+                    foreground: Scene::new(),
+                    layout: layout.clone(),
+                    offset,
+                    progress: self.appear.progress(),
+                })
+            });
+            frame.foreground.reset();
+            frame.layout.clone_from(&layout);
+            frame.offset = offset;
+            frame.progress = self.appear.progress();
+        } else {
+            picture = None;
+        }
         let focused = self.focused_slot();
         let (mut actions, slots) = self.actions();
         for ((action, rect), slot) in actions.iter_mut().zip(&layout.actions).zip(&slots) {
@@ -2129,28 +2227,17 @@ impl Widget for ModalDialog<dyn Widget> {
             .platform_conventions(self.platform)
             .closable(layout.close.is_some())
             .close_hovered(close_hovered);
-        // A floating sheet scales about its centre; a full-window page only fades, and the scrim
-        // fades with it, cut out where the sheet is drawn.
-        let mut pose = self.appear.pose(layout.card, layout.card.center());
-        if layout.card == layout.scrim || layout.foot {
-            pose.transform = Affine::IDENTITY;
-        }
-        let scrim = tilo_ui_base::motion::Pose {
-            opacity: pose.opacity,
-            transform: Affine::IDENTITY,
-        };
-        if let Some(at) = scrim.begin(scene, transform, layout.scrim) {
-            paint_scrim(
-                scene,
-                at,
-                theme,
-                &layout,
-                pose.drawn_rect(layout.card) + Vec2::new(0.0, offset),
-            );
-            scrim.end(scene);
-        }
+        let pose = layout.over_scrim(scene, transform, theme, &self.appear, offset);
         let Some(transform) = pose.begin(scene, transform, layout.scrim) else {
             return;
+        };
+        let output = scene;
+        let placement = transform;
+        let (scene, transform) = if let Some(frame) = &mut picture {
+            tilo_ui_base::part_paint::backdrop::nest_scene(&frame.foreground);
+            (&mut frame.foreground, Affine::IDENTITY)
+        } else {
+            (&mut *output, placement)
         };
         if let Some(sheet) = self.foot.as_ref().filter(|_| layout.foot) {
             sheet.paint(scene, transform, theme);
@@ -2198,7 +2285,11 @@ impl Widget for ModalDialog<dyn Widget> {
                 theme,
                 env.clone(),
             ));
-        pose.end(scene);
+        if let Some(frame) = picture {
+            tilo_ui_base::part_paint::backdrop::append_nested(output, &frame.foreground, placement);
+            self.picture = Some(frame);
+        }
+        pose.end(output);
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
@@ -2500,7 +2591,8 @@ impl Widget for ModalDialog<dyn Widget> {
     }
 
     fn accessibility_hidden(&self) -> bool {
-        !self.is_drawn()
+        // Only the picture leaves. The dialog no longer takes input.
+        !self.up()
     }
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {

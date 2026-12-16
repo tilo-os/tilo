@@ -338,6 +338,21 @@ impl Widget for DeclaredModal {
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         self.dialog.accessibility()
     }
+
+    fn perform_semantic_action(
+        &mut self,
+        target: &str,
+        action: &tilo_ui_base::a11y::Action,
+        edits: &mut tilo_ui_base::widget::Edits<'_>,
+        path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        self.dialog
+            .perform_semantic_action(target, action, edits, path)
+    }
+
+    fn synthetic_accessibility_rect(&self, path: &[usize]) -> Option<Rect> {
+        self.dialog.synthetic_accessibility_rect(path)
+    }
 }
 
 impl Described for DeclaredModal {
@@ -1737,6 +1752,121 @@ mod tests {
                 "opened with {first} rows, holding {then}: the wheel stops at {reached} of {ends}"
             );
         }
+    }
+
+    #[test]
+    fn a_declared_dialog_routes_the_spoken_close_action_only_while_open() {
+        let events = tilo_ui_base::Intents::default();
+        let props = |open| ModalProps {
+            title: "Contents".into(),
+            open,
+            dismiss: Event::View(tilo_ui_base::component::Intent::new(
+                &events, "sheet", "dismiss",
+            )),
+            ..ModalProps::default()
+        };
+        let mut modal = DeclaredModal::new(props(true));
+        let close = |modal: &mut DeclaredModal| {
+            modal.perform_semantic_action(
+                "modal.close",
+                &tilo_ui_base::a11y::Action::Activate,
+                &mut tilo_ui_base::widget::Edits::lend(&mut automerge::AutoCommit::new()),
+                &automerge::ROOT,
+            )
+        };
+        assert!(!modal.accessibility_hidden());
+        assert!(close(&mut modal));
+        assert!(modal.set_props(props(false)));
+        assert!(modal.accessibility_hidden());
+        assert!(!close(&mut modal));
+        let fired = events.take();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].event, "dismiss");
+    }
+
+    #[test]
+    fn a_sheet_keeps_its_picture_when_the_view_releases_the_body() {
+        use crate::test_support::ms;
+        use tilo_ui_base::motion::{frame_now, pin_frame_at};
+        use tilo_ui_base::offscreen::OffscreenRenderer;
+        use tilo_ui_base::presence::PresenceCtx;
+        use vello::{Scene, kurbo::Affine, peniko::Color};
+
+        let previous = tilo_ui_base::motion::input_source();
+        tilo_ui_base::motion::note_input(&tilo_ui_base::synthetic_input::mouse_press());
+        let mut renderer = OffscreenRenderer::new(320, 568);
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        for reduced in [false, true] {
+            let start = frame_now();
+            let _at = pin_frame_at(start);
+            let theme = tilo_ui_base::theme::Theme::dark().with_reduce_motion(reduced);
+            let props = |open| ModalProps {
+                title: "Go to location".into(),
+                open,
+                primary: Some("Go".into()),
+                secondary: Some("Cancel".into()),
+                ..ModalProps::default()
+            };
+            let mut modal = DeclaredModal::new(props(false));
+            let mut frame = |modal: &mut DeclaredModal, change: Option<bool>| {
+                if let Some(open) = change {
+                    assert!(modal.set_props(props(open)));
+                    let body = modal.part_views("body").unwrap();
+                    if open {
+                        body.insert(0, rows(4));
+                    } else {
+                        body.remove(0);
+                    }
+                }
+                let mut tree = taffy::TaffyTree::<()>::new();
+                let mut nodes = std::collections::HashMap::new();
+                let node = modal.build_layout(&mut tree, &theme, &mut nodes);
+                solve_in(modal, &mut tree, node, &nodes, &mut text, (320., 568.));
+                let mut scene = Scene::new();
+                modal.draw_overlay(&mut tilo_ui_base::DrawCtx::new(
+                    &mut scene,
+                    Affine::IDENTITY,
+                    &mut text,
+                    &theme,
+                    PresenceCtx::empty().draw_env(),
+                ));
+                renderer.render(&scene, Color::WHITE)
+            };
+            let blank = frame(&mut modal, None);
+            let _ = frame(&mut modal, Some(true));
+            let _at = pin_frame_at(ms(start, 500));
+            let open = frame(&mut modal, None);
+            let top = modal.dialog().dialog_rect().y0;
+            assert!(top > 0. && open != blank);
+            let leaving = frame(&mut modal, Some(false));
+            assert!(
+                open == leaving,
+                "closing changed the visible body before motion"
+            );
+            assert!(modal.modal_capture().is_none());
+            let _at = pin_frame_at(ms(start, 545));
+            let midway = frame(&mut modal, None);
+            assert!(midway != open && midway != blank);
+            // At the grip's original height, the sheet has either moved
+            // away (uniform scrim) or is still fading in place.
+            let row = tilo_ui_base::num::usize_of_f64(top + 16.);
+            let grip = |pixels: &[u8]| {
+                (row - 3..=row + 3).any(|line| {
+                    let first = line * 320 * 4;
+                    pixels[first + 160 * 4] != pixels[first + 80 * 4]
+                })
+            };
+            assert!(grip(&open));
+            assert_eq!(grip(&midway), reduced);
+            let _ = frame(&mut modal, Some(true));
+            let _at = pin_frame_at(ms(start, 1050));
+            assert!(open == frame(&mut modal, None));
+            let _ = frame(&mut modal, Some(false));
+            let _at = pin_frame_at(ms(start, 1550));
+            assert!(blank == frame(&mut modal, None));
+            assert!(!modal.presents_modal());
+        }
+        tilo_ui_base::motion::note_source(previous);
     }
 
     #[test]
