@@ -1731,6 +1731,15 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-media-transport .w-track { grid-area: 1 / 1 / 3 / 2; gap: 10px; }
 .w-track .w-media-art { width: 48px; margin: 0; flex: none; }
+.w-track .w-media-monogram {
+  position: absolute; inset: 0;
+  background: radial-gradient(circle closest-side,
+    var(--tilo-ground) 8%, var(--tilo-accent) 9% 34%, currentColor 35% 48%,
+    var(--groove) 49% 54%, currentColor 55% 64%, var(--groove) 65% 70%,
+    currentColor 71% 84%, var(--tilo-selected) 85%);
+  --groove: color-mix(in srgb, currentColor 76%, var(--tilo-selected));
+}
+.w-track .w-media-monogram > span { display: none; }
 .w-transport-info { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
 .w-transport-info > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-media-transport .w-playback { grid-area: 1 / 2; justify-content: center; }

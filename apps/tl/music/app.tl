@@ -311,6 +311,7 @@ fn place_title(place: Text) -> Text {
 }
 
 view library(lib: Library) {
+    let roomy = space.height >= 44.0
     state place: Text = "home"
     let downloads = lib.tracks.filter(t -> t.offline != "")
     let liked = lib.tracks.filter(.liked)
@@ -423,7 +424,7 @@ view library(lib: Library) {
                     } else if place == "taste" {
                         taste_page(lib)
                     } else {
-                        home_page(lib, place)
+                        home_page(lib, place, roomy)
                     }
                 }
             }
@@ -756,9 +757,9 @@ view mixtape(m: Mixtape) {
 }
 
 /// Keep the same footprint for a record whose cover is unavailable.
-view record_cover(cover: Text, title: Text, playing: Bool) {
+view record_cover(cover: Text, title: Text, playing: Bool, side: Float) {
     if cover != "" {
-        stack(min: 7rem, max: 7rem, height: 7rem) {
+        stack(min: 1dp * side, max: 1dp * side, height: 1dp * side) {
             ui.Image(cover, alt: title, fit: .cover)
         }
     } else {
@@ -795,48 +796,61 @@ view record_cover(cover: Text, title: Text, playing: Bool) {
                 ui.Shape.ellipse(cx: 0.89, cy: 0.13, rx: 0.023, ry: 0.023, fill: .some(.surface)),
             ],
             meaning: .decoration,
-            width: .some(112.0),
-            height: .some(112.0),
+            width: .some(side),
+            height: .some(side),
         )
     }
 }
 
 /// Home keeps playback and the person's library available without a catalogue.
-view home_page(lib: Library, place: State<Text>) {
+view home_page(lib: Library, place: State<Text>, roomy: Bool) {
     let current = if let p = lib.playing { p.track } else { "" }
     let saved = lib.tracks.filter(t -> t.found_for == "" and t.id != current).take(6)
     let recs = recommendations(lib)
     stack(gap: .section) {
         if current != "" {
             if let p = lib.playing {
-                ui.Card {
-                    row(gap: .section, align: .center, wrap: true) {
-                        record_cover(p.cover, p.title, p.state == .playing)
-                        stack(fill, min: 9rem, gap: .related) {
-                            stack(gap: .tight) {
-                                text(p.title, role: .title)
-                                if let song = lib.tracks.find(t -> t.id == p.track) {
-                                    text(row_line(song), role: .body, secondary: true)
-                                } else if p.artist != "" {
-                                    text(p.artist, role: .body, secondary: true)
-                                }
+                // A first song can be the whole library. Give it the stage
+                // until there are shelves to browse under it.
+                let alone = saved.is_empty() and recs.is_empty() and lib.suggestions.is_empty()
+                let tall = alone and space.compact and roomy
+                let side = if tall {
+                    208.0
+                } else if alone and space.width > 34.0 {
+                    240.0
+                } else if space.compact { 80.0 } else { 112.0 }
+                row(
+                    gap: if space.compact and not tall { .sibling } else { .group },
+                    align: .center,
+                    wrap: true,
+                    distribute: if tall { .center } else { .start },
+                ) {
+                    record_cover(p.cover, p.title, p.state == .playing, side: side)
+                    stack(
+                        fill,
+                        min: 9rem,
+                        gap: .related,
+                        align: if tall { .center } else { .start },
+                    ) {
+                        stack(gap: .tight, align: if tall { .center } else { .start }) {
+                            text(p.title, role: .title)
+                            if let song = lib.tracks.find(t -> t.id == p.track) {
+                                text(row_line(song), role: .body, secondary: true)
+                            } else if p.artist != "" {
+                                text(p.artist, role: .body, secondary: true)
                             }
-                            row(gap: .tight, wrap: true) {
-                                ui.Button(
-                                    place_title("now_playing"),
-                                    icon: .disc_3,
-                                    role: .primary,
-                                ) {
-                                    on press: set(place, "now_playing")
-                                }
-                                ui.Button(
-                                    place_title("queue"),
-                                    icon: .list,
-                                    icon_only: true,
-                                    role: .plain,
-                                ) {
-                                    on press: set(place, "queue")
-                                }
+                        }
+                        row(gap: .tight, wrap: true, align: .center) {
+                            ui.Button(place_title("now_playing"), icon: .disc_3, role: .primary) {
+                                on press: set(place, "now_playing")
+                            }
+                            ui.Button(
+                                place_title("queue"),
+                                icon: .list,
+                                icon_only: true,
+                                role: .plain,
+                            ) {
+                                on press: set(place, "queue")
                             }
                         }
                     }
@@ -872,11 +886,16 @@ view home_page(lib: Library, place: State<Text>) {
                 }
             }
         } else {
-            row(gap: .tight, wrap: true) {
-                ui.Button("Open audio file", icon: .file_plus) {
+            row(
+                gap: .tight,
+                wrap: true,
+                align: .center,
+                distribute: if space.compact { .center } else { .start },
+            ) {
+                ui.Button("Open audio file", icon: .file_plus, role: .plain) {
                     on press: file.choose(open_audio_file(lib), accept: audio_kinds())
                 }
-                ui.Button("Refresh", icon: .refresh) {
+                ui.Button("Refresh", icon: .refresh, icon_only: true, role: .plain) {
                     on press: refresh(lib)
                 }
             }
@@ -1109,7 +1128,7 @@ view now_playing_page(lib: Library) {
             } else {
                 let song = lib.tracks.find(t -> t.id == p.track)
                 row(gap: .group, align: .start, wrap: true) {
-                    record_cover(p.cover, p.title, p.state == .playing)
+                    record_cover(p.cover, p.title, p.state == .playing, side: 112.0)
                     stack(gap: .related, fill) {
                         text(p.title, role: .title)
                         text(p.artist, role: .subheading, secondary: true)

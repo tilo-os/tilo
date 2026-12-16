@@ -115,7 +115,7 @@ impl SongFace {
     }
 
     /// Paint the cover in `art` with corners of `radius`: the picture
-    /// cover-fitted, or the placeholder seeded with the song's art name.
+    /// cover-fitted, or a record while the artwork is unavailable.
     pub fn paint_art(&self, ctx: &mut PaintCtx<'_>, art: Rect, radius: f64, now: Instant) {
         for (song, opacity) in self.layers(now) {
             faded(ctx, art, opacity, |ctx| paint_cover(ctx, art, song, radius));
@@ -161,10 +161,40 @@ impl SongFace {
     }
 }
 
+/// A miniature sleeve in the player, switcher and lock screen. The title
+/// remains next to it and the real artwork takes over when it arrives.
+fn record(ctx: &mut PaintCtx<'_>, art: Rect) {
+    use vello::kurbo::Circle;
+    let colors = &ctx.theme.tokens.colors;
+    let sleeve = colors.intent.selection;
+    let ink = colors.text_primary;
+    let groove = tilo_ui_base::tokens::colors::mix8(ink, sleeve, 0.24);
+    let side = art.width().min(art.height());
+    ctx.scene
+        .fill(Fill::NonZero, ctx.transform, sleeve, None, &art);
+    for (radius, fill) in [
+        (0.42, ink),
+        (0.35, groove),
+        (0.32, ink),
+        (0.27, groove),
+        (0.24, ink),
+        (0.17, colors.intent.accent),
+        (0.04, colors.surfaces.content),
+    ] {
+        ctx.scene.fill(
+            Fill::NonZero,
+            ctx.transform,
+            fill,
+            None,
+            &Circle::new(art.center(), radius * side),
+        );
+    }
+}
+
 fn paint_cover(ctx: &mut PaintCtx<'_>, art: Rect, song: &Song, radius: f64) {
     let kind = match &song.art {
         TransportArt::None => return,
-        TransportArt::Placeholder | TransportArt::Picture(_) => MediaArt::Placeholder,
+        TransportArt::Placeholder | TransportArt::Picture(_) => MediaArt::Paint(&record),
         TransportArt::Image(image) => MediaArt::Image(image),
     };
     paint_art_tile(ctx, art, kind, &song.art_name, radius);
