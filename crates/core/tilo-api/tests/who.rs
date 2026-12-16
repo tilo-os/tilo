@@ -43,6 +43,16 @@ fn a_login_ends_with_the_persons_answer() {
     drop((home, daemon));
 }
 
+#[test]
+fn adding_a_device_before_sign_in_grants_no_workspace_access() {
+    let (_home, daemon) = machine(Login::BeforeSignIn);
+    let who = log_in(CODE, "Codex", "the desk").expect("the device was added");
+    assert_eq!(who.device, daemon.device_key());
+    assert!(who.claimed);
+    assert!(who.person.is_none());
+    assert!(who.home.is_none());
+}
+
 /// A person who never answers the login leaves the caller waiting: the wait is theirs, not a
 /// clock's, and it ends only when nothing answers it any more, saying so.
 #[test]

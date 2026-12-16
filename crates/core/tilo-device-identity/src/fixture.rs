@@ -45,6 +45,9 @@ const PRINTED: [u8; 32] = [0x42; 32];
 pub enum Login {
     /// Certify this computer, as the device that printed the code does.
     Certify,
+    /// Certify the computer before desktop sign-in. The calling process
+    /// can see the device's status, but has no access to the workspace.
+    BeforeSignIn,
     /// Refuse it with the message, as the device of a spent code does.
     Refuse(&'static str),
     /// Wait before certifying it, as a device a person has to approve by hand does.
@@ -323,7 +326,9 @@ fn who(answers: &Answers, key: &SigningKey) -> Value {
     if answers.holds_root {
         answer.insert("holds_root".into(), serde_json::json!(true));
     }
-    if let Some((person, home)) = home {
+    if let Some((person, home)) = home
+        && !matches!(answers.login, Some(Login::BeforeSignIn))
+    {
         answer.insert("person".into(), Value::String(person));
         answer.insert("home".into(), home);
     }
@@ -388,7 +393,7 @@ fn log_in(answers: &Answers, args: &Value, key: &SigningKey) -> Result<Value, St
     match answer {
         Login::Refuse(message) | Login::PendingRefused(message) => return Err(message.to_owned()),
         Login::Wait => std::thread::sleep(std::time::Duration::from_millis(750)),
-        Login::Certify | Login::Pending | Login::PendingForever => {}
+        Login::Certify | Login::BeforeSignIn | Login::Pending | Login::PendingForever => {}
     }
     let root = SigningKey::from_bytes(&PRINTED);
     let label = args
@@ -412,6 +417,9 @@ fn log_in(answers: &Answers, args: &Value, key: &SigningKey) -> Result<Value, St
         server_cert,
         server_address: None,
     });
+    if matches!(answer, Login::BeforeSignIn) {
+        return Ok(serde_json::json!({"sign_in_required": true}));
+    }
     Ok(serde_json::json!({ "ok": true }))
 }
 
