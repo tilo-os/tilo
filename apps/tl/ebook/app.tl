@@ -797,19 +797,59 @@ action saw_blocks(b: Book, blocks: List<Int>, chapter: Int = -1, place: Float = 
         return
     }
     let block = blocks.at(0) ?? 0
-    if let page = blocks.at(5), pages = blocks.at(6) {
-        record_at(b, section, block, page.max(0), place.clamp(0.0, 1.0))
-        measured_chapter(b, section, pages > 0, pages)
-    } else if my_progress(b, invoker) == .none or my_chapter(b, invoker) != section {
-        record_at(b, section, block, 0, 0.0)
-    } else if let held = my_progress(b, invoker) {
-        held.block = block
-        held.at = today
-        held.last_read = .some(now)
+    if b.lengths.len() != b.chapters.len() {
+        b.lengths = b.chapters.map(c -> c.body.text.len().max(1))
     }
+    let character = blocks.at(1) ?? -1
+    let within = passage_fraction(blocks)
     if let held = my_progress(b, invoker) {
-        held.character = blocks.at(1) ?? -1
-        held.within = passage_fraction(blocks)
+        // A measured passage already has a character and a page count. Writing
+        // a page-only position first would clear both before restoring them.
+        if held.chapter != section or blocks.at(5) != .none {
+            let page = (blocks.at(5) ?? 0).max(0)
+            let pages = (blocks.at(6) ?? 0).max(0)
+            let at = place.clamp(0.0, 1.0)
+            if held.chapter != section {
+                held.chapter = section
+            }
+            if held.page != page {
+                held.page = page
+            }
+            if held.pages != pages {
+                held.pages = pages
+            }
+            if held.place != at {
+                held.place = at
+            }
+        }
+        if held.block != block {
+            held.block = block
+        }
+        if held.character != character {
+            held.character = character
+        }
+        if held.within != within {
+            held.within = within
+        }
+        if held.at != today {
+            held.at = today
+        }
+        held.last_read = .some(now)
+    } else {
+        b.progress.insert(
+            Progress(
+                who: invoker,
+                chapter: section,
+                block: block,
+                character: character,
+                within: within,
+                page: (blocks.at(5) ?? 0).max(0),
+                pages: (blocks.at(6) ?? 0).max(0),
+                place: place.clamp(0.0, 1.0),
+                at: today,
+                last_read: .some(now),
+            ),
+        )
     }
 }
 
