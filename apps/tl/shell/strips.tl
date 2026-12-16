@@ -1810,7 +1810,9 @@ fn query_of(key: Text) -> Option<LayoutQuery> {
 /// of it — still searching, nothing matched (with Retry), or the app's reason (with Retry).
 view query_view(q: LayoutQuery, p: LayoutPlace) {
     stack(gap: .related, fill) {
-        ui.Text(query_heading(q), role: .label, secondary: true)
+        row(padding: .section) {
+            ui.Text(query_heading(q), role: .label, secondary: true)
+        }
         if q.state == "searching" {
             ui.ProgressBar()
         } else if q.state == "failed" {
@@ -1824,15 +1826,28 @@ view query_view(q: LayoutQuery, p: LayoutPlace) {
                 on press: query_retry(p.key)
             }
         } else {
-            for m in refs_of(q.key) {
-                if let r = resource(m.address) {
-                    ui.Button(m.title) {
-                        on press: query_show(p.key, r)
+            ui.VirtualList(in_column: true) {
+                on activate(m: LayoutRef): choose_match(p.key, m)
+                for m in refs_of(q.key) {
+                    ui.ListItem(item: m) {
+                        if let r = resource(m.address) {
+                            if meta(r).row {
+                                show(r, row: true)
+                            } else {
+                                ui.ListRow(title: m.title, icon: .file)
+                            }
+                        } else {
+                            ui.ListRow(title: m.title, secondary: "Unavailable", icon: .file)
+                        }
                     }
                 }
             }
         }
     }
+}
+
+action choose_match(place: Text, match_ref: LayoutRef) {
+    if let r = resource(match_ref.address) { query_show(place, r) }
 }
 
 /// The resources the query `key` found, in the order the app answered them.
@@ -1841,9 +1856,9 @@ fn refs_of(key: Text) -> List<LayoutRef> {
     a.refs.filter(r -> r.query == key)
 }
 
-/// What a query's place says while it runs: "Looking for <text> in <app>…".
+/// Keep package identifiers out of the search heading.
 fn query_heading(q: LayoutQuery) -> Text {
-    "Looking for {q.text} in {q.in_app}"
+    if q.state == "searching" { "Looking for {q.text}…" } else { "Results for {q.text}" }
 }
 
 /// The row the strip `strip` stands in, by the place it holds.

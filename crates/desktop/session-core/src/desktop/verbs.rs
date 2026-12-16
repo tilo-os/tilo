@@ -385,6 +385,8 @@ mod catalogue_tests {
             },
         ];
         let rows = [SearchRow {
+            icon: String::new(),
+            resource: String::new(),
             key: "shell:scratch".to_owned(),
             title: "Scratch".to_owned(),
             subtitle: None,

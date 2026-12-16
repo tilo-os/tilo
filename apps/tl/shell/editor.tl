@@ -1,0 +1,317 @@
+/// Each additional dock owns its order, size, magnification and material.
+type ExtraDock {
+    edge: Edge = .left
+    items: Collection<DockItem>
+    scale: Float = 1.2
+    zoom: Float = 0.4
+    finish: Finish = .translucent
+}
+
+action edit_desktop(s: Shell, element: Text) (label: "Edit desktop") {
+    s.settings_open = false
+    s.editing = element
+}
+
+action add_dock(s: Shell, edge: Edge) (label: "Add dock") {
+    require edge != s.dock_edge and not s.docks.any(d -> d.edge == edge) "This edge already has a dock"
+    let made = s.docks.insert(ExtraDock(edge: edge))
+    made.items.insert(DockItem(key: "launcher", icon: "layout-grid"))
+    s.editing = made.id()
+}
+
+action remove_dock(s: Shell, d: ExtraDock) (label: "Remove dock") {
+    s.docks.remove(d)
+    s.editing = "dock"
+}
+
+action add_shortcut(d: ExtraDock, key: Text, title: Text, icon: Text) (label: "Add shortcut") {
+    require not d.items.any(i -> i.key == key) "{title} is on the dock already"
+    d.items.insert(DockItem(key: key, title: title, icon: icon))
+}
+
+action remove_shortcut(d: ExtraDock, item: DockItem) (label: "Remove shortcut") {
+    d.items.remove(item)
+}
+
+action arrange_shortcut(d: ExtraDock, item: DockItem, at: Int) (label: "Move shortcut") {
+    if d.items.any(i -> i == item) { d.items.move(item, to: at) }
+}
+
+action finish_dock(d: ExtraDock, finish: Finish) (label: "Dock material") {
+    d.finish = finish
+}
+
+/// Drop and keyboard selection share the same move. An occupied edge swaps docks.
+action move_chrome(s: Shell, element: Text, edge: Edge) (label: "Move to edge") {
+    if element == "bar" {
+        if edge == .top or edge == .bottom { bar_on(s, edge) }
+    } else if element == "dock" {
+        dock_on(s, edge)
+    } else if let d = s.docks.find(item -> item.id() == element) {
+        let was = d.edge
+        if edge == s.dock_edge {
+            s.dock_edge = was
+        } else if let other = s.docks.find(item -> item.edge == edge) {
+            other.edge = was
+        }
+        d.edge = edge
+    }
+}
+
+action dock_drop(s: Shell, held: host.Resource, edge: Edge) (label: "Move to edge") {
+    if held.id() == s.id() {
+        move_chrome(s, "dock", edge)
+    } else if held.id() == viewing.id() {
+        move_chrome(s, "bar", edge)
+    } else if s.docks.any(d -> d.id() == held.id()) { move_chrome(s, held.id(), edge) }
+}
+
+/// Handles replace the actual launch targets during editing.
+view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
+    ui.DragSource(address, title: title) {
+        on activate: edit_desktop(s, element)
+        row(gap: .tight, align: .center, padding: .related) {
+            ui.Icon(.grip_vertical, secondary: s.editing != element)
+            if not space.compact {
+                ui.Text(title, role: .label, secondary: s.editing != element)
+            }
+        }
+    }
+}
+
+view edge_target(s: Shell, edge: Edge) {
+    ui.DropTarget {
+        on drop(held: host.Resource): dock_drop(s, held, edge)
+        ui.Button(edge.label(), role: .secondary, size: .small) {
+            on press: move_chrome(s, s.editing, edge)
+        }
+    }
+}
+
+view edit_bar(s: Shell) {
+    ui.Toggle(shown: s.bar_shown, label: "Show the top bar") {
+        on check(on): show_bar(s, on)
+    }
+    ui.ToggleGroup(caption: "Bar edge", fill: true) {
+        for edge in [Edge.top, Edge.bottom] {
+            ui.Segment(edge.label(), chosen: s.bar_edge == edge) {
+                on press: bar_on(s, edge)
+            }
+        }
+    }
+    ui.ToggleGroup(caption: "Bar fit", fill: true) {
+        for fit in cases(Fit) {
+            ui.Segment(fit.label(), chosen: s.bar_fit == fit) {
+                on press: set_bar_fit(s, fit)
+            }
+        }
+    }
+    ui.ToggleGroup(caption: "Bar material", fill: true) {
+        for finish in cases(Finish) {
+            ui.Segment(finish.label(), chosen: s.bar_finish == finish) {
+                on press: set_bar_finish(s, finish)
+            }
+        }
+    }
+    ui.ToggleGroup(caption: "Bar size", fill: true) {
+        for size in cases(Size) {
+            ui.Segment(size.label(), chosen: s.bar_size == size) {
+                on press: set_bar_size(s, size)
+            }
+        }
+    }
+    bar_parts(s)
+}
+
+view extra_options(s: Shell, d: ExtraDock) {
+    ui.Text("Icon size", role: .label)
+    ui.Slider(bind: d.scale, min: 0.8, max: 2.0, step: 0.1, label: "Icon size", shows_value: true)
+    ui.Text("Magnification", role: .label)
+    ui.Slider(
+        bind: d.zoom,
+        min: 0.0,
+        max: 1.5,
+        step: 0.1,
+        label: "Magnification",
+        shows_value: true,
+    )
+    ui.ToggleGroup(caption: "Dock material", fill: true) {
+        for finish in cases(Finish) {
+            ui.Segment(finish.label(), chosen: d.finish == finish) {
+                on press: finish_dock(d, finish)
+            }
+        }
+    }
+    ui.MenuButton("Add shortcut", icon: .plus) {
+        if not d.items.any(i -> i.key == "launcher") {
+            ui.MenuItem("Launcher", icon: .layout_grid) {
+                on choose: add_shortcut(d, "launcher", "Launcher", "layout-grid")
+            }
+        }
+        for entry in device.apps.installed.sort_by(e -> e.name) {
+            if not d.items.any(i -> i.key == entry.key) {
+                ui.MenuItem(entry.name, icon: entry.icon) {
+                    on choose: add_shortcut(d, entry.key, entry.name, entry.icon)
+                }
+            }
+        }
+    }
+    ui.DragRun(axis: .vertical) {
+        on drop(item: DockItem, at: Int): arrange_shortcut(d, item, at)
+        for item in d.items {
+            ui.DragItem(item, title: dock_item_name(item)) {
+                ui.ListRow(dock_item_name(item), icon: item.icon) {
+                    trailing: {
+                        ui.Button("Remove", icon: .x, icon_only: true, role: .plain) {
+                            on press: remove_shortcut(d, item)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ui.Button("Remove dock", icon: .trash_2) {
+        on press: remove_dock(s, d)
+    }
+}
+
+view edit_dock(s: Shell) {
+    ui.Toggle(shown: s.dock_shown, label: "Show the dock") {
+        on check(on): show_dock(s, on)
+    }
+    ui.Text("Icon size", role: .label)
+    ui.Slider(
+        bind: s.dock_scale,
+        min: 0.8,
+        max: 2.0,
+        step: 0.1,
+        label: "Icon size",
+        shows_value: true,
+    )
+    ui.ToggleGroup(caption: "Dock fit", fill: true) {
+        for fit in cases(Fit) {
+            ui.Segment(fit.label(), chosen: s.dock_fit == fit) {
+                on press: set_dock_fit(s, fit)
+            }
+        }
+    }
+    ui.ToggleGroup(caption: "Dock material", fill: true) {
+        for finish in cases(Finish) {
+            ui.Segment(finish.label(), chosen: s.dock_finish == finish) {
+                on press: set_dock_finish(s, finish)
+            }
+        }
+    }
+    ui.MenuButton("Add shortcut", icon: .plus) {
+        for entry in device.apps.installed.sort_by(e -> e.name) {
+            if not s.dock_items.any(i -> i.key == entry.key) {
+                ui.MenuItem(entry.name, icon: entry.icon) {
+                    on choose: pin(s, entry.key, entry.name, entry.icon)
+                }
+            }
+        }
+    }
+    dock_settings(s)
+}
+
+/// The inspector lives above the work. Changes apply to the shell as they are made.
+view desktop_editor(s: Shell, compact: Bool) {
+    let free = cases(Edge)
+        .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
+    let selected = s.docks.find(d -> d.id() == s.editing)
+    let current = if s.editing == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
+    if not compact {
+        if current != .top {
+            stack(at: .top, padding: .section) {
+                stack(height: 88dp) {
+                }
+                edge_target(s, .top)
+            }
+        }
+        if current != .bottom {
+            stack(at: .bottom, padding: .section) {
+                edge_target(s, .bottom)
+                stack(height: 88dp) {
+                }
+            }
+        }
+        if s.editing != "bar" {
+            if current != .left {
+                row(at: .leading, padding: .section) {
+                    stack(min: 100dp) {
+                    }
+                    edge_target(s, .left)
+                }
+            }
+            if current != .right {
+                row(at: .trailing, padding: .section) {
+                    edge_target(s, .right)
+                    stack(min: 100dp) {
+                    }
+                }
+            }
+        }
+    }
+    stack(
+        at: .center,
+        max: if compact { 288dp } else { 364dp },
+        min: if compact { 288dp } else { 364dp },
+        height: if compact { 386dp } else { 476dp },
+    ) {
+        ui.Card {
+            stack(fill, gap: .related) {
+                row(align: .center) {
+                    ui.Text("Edit desktop", role: .heading, fill)
+                    if not free.is_empty() {
+                        ui.MenuButton("Add dock", icon: .plus, icon_only: true) {
+                            for edge in free {
+                                ui.MenuItem(edge.label()) {
+                                    on choose: add_dock(s, edge)
+                                }
+                            }
+                        }
+                    }
+                    ui.Button("Done", role: .primary) {
+                        on press: edit_desktop(s, "")
+                    }
+                }
+                row(gap: .tight, wrap: true) {
+                    ui.Chip("Top bar", selected: s.editing == "bar") {
+                        on press: edit_desktop(s, "bar")
+                    }
+                    ui.Chip("Dock", selected: s.editing == "dock") {
+                        on press: edit_desktop(s, "dock")
+                    }
+                    for d in s.docks {
+                        ui.Chip(d.edge.label(), selected: s.editing == d.id()) {
+                            on press: edit_desktop(s, d.id())
+                        }
+                    }
+                }
+                scroll(height: if compact { 246dp } else { 336dp }) {
+                    stack(gap: .related) {
+                        if s.editing == "bar" {
+                            edit_bar(s)
+                        } else {
+                            ui.ToggleGroup(caption: "Dock edge", fill: true) {
+                                for edge in cases(Edge) {
+                                    ui.Segment(
+                                        edge.label(),
+                                        chosen: (selected?.edge ?? s.dock_edge) == edge,
+                                    ) {
+                                        on press: move_chrome(s, s.editing, edge)
+                                    }
+                                }
+                            }
+                            if let d = selected {
+                                extra_options(s, d)
+                            } else {
+                                edit_dock(s)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

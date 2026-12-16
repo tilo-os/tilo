@@ -35,6 +35,10 @@ use winit::keyboard::*;
 /// the dock draws them: a view call around the button is a wrapper, and the scale reaches the
 /// button through it.
 fn dock(zoom: f64, count: usize) -> Row {
+    scaled_dock(zoom, count, None)
+}
+
+fn scaled_dock(zoom: f64, count: usize, scale: Option<f64>) -> Row {
     let mut row = Row::new().with_rhythm(Rhythm::Sibling).with_id("dock");
     for index in 0..count {
         let tile = Button::icon_only(
@@ -47,6 +51,8 @@ fn dock(zoom: f64, count: usize) -> Row {
         row = row.push(Box::new(Magnify::from_props(
             &format!("m{index}"),
             MagnifyProps {
+                scale,
+                tile: scale.map(|_| format!("app-{index}")),
                 zoom,
                 axis: None,
                 body: Some(Box::new(wrapper)),
@@ -78,6 +84,27 @@ fn settle(driver: &mut Driver, along: &mut Vec<f64>) -> bool {
         }
         driver.next_frame().is_none()
     })
+}
+
+#[test]
+fn a_resized_dock_keeps_its_new_size_after_hover() {
+    let original = driver_with(0.0, Theme::dark()).targets()["t2"].height();
+    let mut driver = Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(scaled_dock(0.5, 5, Some(1.4))),
+        (600, 140),
+        Theme::dark(),
+    );
+    driver.relayout();
+    let rest = driver.targets()["t2"];
+    assert!(rest.height() > original + 4.0);
+    let centre = rest.center();
+    driver.hover_at(centre.x, centre.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert!(driver.targets()["t2"].height() > rest.height() + 4.0);
+    driver.hover_at(590.0, 130.0);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert!((driver.targets()["t2"].height() - rest.height()).abs() < 0.5);
 }
 
 #[test]
@@ -195,6 +222,8 @@ fn a_row_of_bare_tiles_at_touch_keeps_them_apart() {
         row = row.push(Box::new(Magnify::from_props(
             &format!("m{index}"),
             MagnifyProps {
+                scale: None,
+                tile: None,
                 zoom: 0.6,
                 axis: None,
                 // Each tile as the shell's view builds it: a component's props, an icon-only
@@ -355,6 +384,8 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
     let magnify = Magnify::from_props(
         "m",
         MagnifyProps {
+            scale: None,
+            tile: None,
             zoom: 0.6,
             axis: None,
             body: Some(Box::new(tile)),

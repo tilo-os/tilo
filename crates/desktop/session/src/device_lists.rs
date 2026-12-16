@@ -900,6 +900,8 @@ impl DeviceLists {
         for (at, row) in rows.into_iter().enumerate() {
             let index = i64::try_from(at).unwrap_or(i64::MAX);
             let result = SearchResult {
+                icon: row.icon,
+                resource: row.resource,
                 index,
                 key: row.key,
                 title: row.title,

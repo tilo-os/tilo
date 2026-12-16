@@ -2262,7 +2262,7 @@ impl Button {
                         || icon == tilo_ui_base::icons::Icon::HeartFilled
                         || (on && fills_when_on(icon))
                 }),
-                menu: self.opens_menu,
+                menu: self.opens_menu && self.role != ButtonRole::Bar,
             },
             metrics,
             moment,
@@ -2333,7 +2333,7 @@ impl Button {
                 detail: self.detail.as_deref(),
                 hint,
                 filled_icon: false,
-                menu: self.opens_menu,
+                menu: self.opens_menu && self.role != ButtonRole::Bar,
             }
             .intrinsic_width(&metrics, text, self.face_height()),
         )
@@ -2757,7 +2757,7 @@ impl Widget for Button {
             } else {
                 0.0
             };
-            let trail = if self.opens_menu {
+            let trail = if self.opens_menu && self.role != ButtonRole::Bar {
                 metrics.icon_gap + icon_px
             } else {
                 0.0

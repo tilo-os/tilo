@@ -1677,15 +1677,35 @@ view note_node(n: Note) {
 /// The notes on their own, as a place shows them: each note a row, in the notebook's
 /// order, opening beside the list. None of the window's tree, editor or bar is around them.
 view notes(nb: Notebook) {
-    if nb.notes.is_empty() {
-        ui.EmptyState("No notes yet", icon: .file_text)
-    } else {
-        ui.VirtualList(selection_follows_focus: true, in_column: true) {
-            on select(x: Note): open(x, front: false)
-            on activate(x: Note): open(x)
-            for n in nb.notes {
-                ui.ListItem(item: n) {
-                    note_row(n)
+    state narrowed: Text = ""
+    let entries = if narrowed == "" {
+        nb.notes.filter(n -> not n.archived)
+    } else { nb.notes.matching(narrowed) }
+    stack(fill, gap: .related) {
+        row(wrap: true, gap: .tight) {
+            ui.Chip("All notes", selected: narrowed == "") {
+                on press: set(narrowed, "")
+            }
+            for f in filters(Note) {
+                if f.toggle and f.query != "" {
+                    ui.Chip(f.label, selected: narrowed == f.query) {
+                        on press: set(narrowed, if narrowed == f.query { "" } else { f.query })
+                    }
+                }
+            }
+        }
+        if not nb.notes.is_empty() and entries.is_empty() {
+            ui.EmptyState("No matching notes", icon: .file_text)
+        } else if nb.notes.is_empty() {
+            ui.EmptyState("No notes yet", icon: .file_text)
+        } else {
+            ui.VirtualList(selection_follows_focus: true, in_column: true) {
+                on select(x: Note): open(x, front: false)
+                on activate(x: Note): open(x)
+                for n in entries {
+                    ui.ListItem(item: n) {
+                        note_row(n)
+                    }
                 }
             }
         }

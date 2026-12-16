@@ -37,6 +37,12 @@ view launcher() {
     let armed: Option<Text> = if current and search.selected != "" {
         .some("row:{search.selected}")
     } else { .none }
+    let results = if current {
+        search.groups.flat_map(group -> group.rows)
+    } else { [] }
+    let preview = if search.selected != "" {
+        results.find(r -> r.key == search.selected)
+    } else { results.first() }
     ui.FloatingPanel {
         header: {
             ui.Autocomplete(
@@ -46,7 +52,7 @@ view launcher() {
                 open_list: true,
                 tab_groups: true,
                 filter: false,
-                max_visible: 10,
+                max_visible: if (preview?.resource ?? "") != "" { 7 } else { 10 },
                 status: launcher_status(search, typed, current),
                 kinds: found,
                 chosen: narrowed,
@@ -68,7 +74,10 @@ view launcher() {
                                 subtitle: if row.subtitle != "" {
                                     row.subtitle
                                 } else { row.facts.at(0) ?? "" },
-                                icon: group.icon,
+                                detail: if row.subtitle != "" {
+                                    row.facts.at(0) ?? ""
+                                } else { row.facts.at(1) ?? "" },
+                                icon: if row.icon != "" { row.icon } else { group.icon },
                             )
                         }
                     }
@@ -136,6 +145,20 @@ view launcher() {
                                     icon: .sun,
                                     adjustable: true,
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if current and not space.compact {
+            if let result = preview {
+                if result.resource != "" {
+                    if let r = resource(result.resource) {
+                        if meta(r).row {
+                            ui.DragSource(result.resource, title: result.title) {
+                                on activate: choose_launcher_row("row:{result.key}", current)
+                                show(r, row: true)
                             }
                         }
                     }

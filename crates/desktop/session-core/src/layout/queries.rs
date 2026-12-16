@@ -58,3 +58,60 @@ pub(super) fn query_target(query: &LayoutQueryReading) -> Target {
         ..Target::default()
     }
 }
+/// A partial title shared by several readable resources of the same kind
+/// needs a choice. Preserve the search ranking, and never broaden a query
+/// from an action, a collection, or an exact resource name.
+pub(super) fn alternatives(
+    catalog: &super::Catalog,
+    hits: &[tilo_desktop_search::Hit],
+    first: &str,
+    text: &str,
+) -> Option<LayoutQueryReading> {
+    use tilo_ui_base::text_match::fold_search_text;
+    let top = catalog.get(first)?;
+    let needle = fold_search_text(text);
+    if needle.is_empty() || top.place_view.is_some() || top.kind.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut matches = Vec::new();
+    for hit in hits {
+        let tilo_desktop_search::Target::Invoke(invoke) = &hit.target else {
+            continue;
+        };
+        let address = &invoke.address.resource;
+        if invoke.address.action != tilo_desktop_search::OPEN_ACTION || !seen.insert(address) {
+            continue;
+        }
+        let Some(target) = catalog.get(address) else {
+            continue;
+        };
+        if target.app != top.app || target.kind != top.kind {
+            continue;
+        }
+        let label = fold_search_text(&target.title);
+        if label == needle {
+            return None;
+        }
+        if label.contains(&needle) {
+            matches.push(LayoutRefReading {
+                key: String::new(),
+                address: address.clone(),
+                title: target.title.clone(),
+                kind: target.kind.clone(),
+            });
+        }
+    }
+    if matches.len() < 2 || matches.first()?.address != first {
+        return None;
+    }
+    Some(LayoutQueryReading {
+        key: String::new(),
+        text: text.to_owned(),
+        app: top.app.clone(),
+        kind: top.kind.clone(),
+        state: "several".into(),
+        reason: String::new(),
+        matches,
+    })
+}

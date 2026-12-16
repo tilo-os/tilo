@@ -11499,6 +11499,20 @@
           "type": "float"
         },
         {
+          "name": "scale",
+          "doc": "Scale at rest, independent of pointer magnification. Defaults to the control's own size.",
+          "type": {
+            "option": "float"
+          }
+        },
+        {
+          "name": "tile",
+          "doc": "App identity for a themed square behind a dock icon. Omit for a bare control.",
+          "type": {
+            "option": "text"
+          }
+        },
+        {
           "name": "axis",
           "doc": "The direction the run lies in: `horizontal` for a dock along the foot, `vertical` for one up an edge.",
           "type": {

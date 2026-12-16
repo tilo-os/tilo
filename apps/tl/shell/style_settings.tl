@@ -121,6 +121,9 @@ view style_settings_body() {
         // The same switch the bar's menu and the viewing's own settings page offer, by the same
         // `show_style`: one action, whichever of them a person presses.
         style_switch(viewing)
+        ui.Button("Edit desktop", icon: .settings) {
+            on press: edit_desktop(s, "dock")
+        }
         if chosen == "so.tilo.shell:strips" {
             strips_style_settings(s)
         } else if chosen == "so.tilo.shell:frames" {

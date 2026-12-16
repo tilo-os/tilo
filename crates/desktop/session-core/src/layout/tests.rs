@@ -174,19 +174,27 @@ fn a_place_through_its_place_view_is_called_by_the_view() {
     );
 }
 
-/// Words that name the thing place it through its place view; words that name the app alone place
-/// its whole window (canvas.md §7, "The thing, never the app").
+/// A collection name places its contents. An explicit launch opens the app.
 #[test]
-fn the_words_name_the_thing_unless_they_name_the_app_alone() {
+fn content_is_the_default_unless_launch_is_explicit() {
     let mail = mail_root();
-    for thing in ["my mails", "mails", "my mail", "my inbox", "all my mail"] {
+    for thing in [
+        "Mail",
+        "mail",
+        "  Mail ",
+        "my mails",
+        "mails",
+        "my mail",
+        "my inbox",
+        "all my mail",
+    ] {
         assert_eq!(
             mail.view_for(thing),
             "all_inboxes",
             "{thing:?} names the mail"
         );
     }
-    for app in ["Mail", "mail", "open Mail", "open the mail app", "  Mail "] {
+    for app in ["open Mail", "open the mail app", "Mail app", "launch mail"] {
         assert_eq!(
             mail.view_for(app),
             "",
@@ -203,7 +211,11 @@ fn the_words_name_the_thing_unless_they_name_the_app_alone() {
         "all_notes",
         "the notes, not Notes"
     );
-    assert_eq!(notes.view_for("Notes"), "", "the app named alone");
+    assert_eq!(
+        notes.view_for("Notes"),
+        "all_notes",
+        "the collection named alone"
+    );
     assert_eq!(
         Placed::default().view_for("my mails"),
         "",
@@ -635,4 +647,31 @@ fn an_agents_arranging_change_carries_the_delegation_its_device_gives_it() {
         invoker.acting.handed_preset(WORKSPACE).is_empty(),
         "a person's own change delegates nothing"
     );
+}
+
+#[test]
+fn ambiguous_titles_keep_only_ranked_readable_matches_and_exact_titles_open_directly() {
+    let mut catalog = super::Catalog::default();
+    let mut hits = Vec::new();
+    for (id, title) in [
+        ("a", "Release notes"),
+        ("hidden", "Release date"),
+        ("b", "Release plan"),
+        ("b", "Release plan"),
+    ] {
+        hits.push(opening(id, title, ResourceKind::Record));
+        if id != "hidden" {
+            catalog.remember(id, published("notes", "note", title));
+        }
+    }
+    let choices = super::queries::alternatives(&catalog, &hits, "a", "release").expect("two notes");
+    assert_eq!(
+        choices
+            .matches
+            .iter()
+            .map(|item| item.address.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert!(super::queries::alternatives(&catalog, &hits, "a", "release notes").is_none());
 }

@@ -1302,3 +1302,12 @@ d-scfc5725-ink = Schrift
 d-qw36s3np = Persönliche Schriftgröße
 
 d-qmryggoz = Schrift in meiner Auswahl anzeigen
+
+d-hl4wbge4 = Bücherregal
+    .w-all-books = Alle Bücher
+    .w-reading = In Arbeit
+    .w-unread = Ungelesen
+    .w-favorites = Favoriten
+    .w-finished = Beendet
+    .w-my-archive = Mein Archiv
+    .w-no-books-here = Hier sind keine Bücher

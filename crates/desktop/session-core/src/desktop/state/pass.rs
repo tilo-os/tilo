@@ -762,6 +762,18 @@ impl DesktopPass {
                 .results()
                 .iter()
                 .map(|hit| SearchRow {
+                    icon: hit
+                        .icon
+                        .map_or_else(String::new, |icon| icon.name().to_owned()),
+                    resource: match &hit.target {
+                        tilo_desktop_search::Target::Invoke(invoke)
+                            if invoke.address.action == tilo_desktop_search::OPEN_ACTION
+                                && search.refusal_for(&hit.target).is_none() =>
+                        {
+                            invoke.address.resource.clone()
+                        }
+                        _ => String::new(),
+                    },
                     // A row's place among the rows moves as sources answer, so what the shell
                     // keys it by is its source's own id: the person's selection stays on the
                     // row it was made on.

@@ -678,23 +678,34 @@ d-afjfzjl6 = Leiste an der Kante
     .w-top-bar = Obere Leiste
 
 d-su7ogm3c = Obere Leiste
+    .w-top-bar = Obere Leiste
+    .w-bar = bar
 
 d-6a3axsap = Oberfläche
 
 d-ojscef66 = Dock
+    .w-dock-2 = Dock
+    .w-dock = dock
 
 d-lwre5gd7 = Dock-Lauf
+    .w-edit-desktop = Schreibtisch bearbeiten
+    .w-close = Schließen
+    .w-pin-to-the-dock = Ans Dock anheften
+    .w-remove-from-the-dock = Vom Dock entfernen
+    .w-remove-shortcut = Verknüpfung entfernen
+    .w-new-window = Neues Fenster
+    .w-new = { $title }, { $badge } neu
     .w-style-settings = Stileinstellungen
 
 d-fr6w4hgp = Kacheln laufender Apps
-
-d-lwt7iwsj = Dock-Kachel
-    .w-new = { $title }, { $badge } neu
-    .w-new-window = Neues Fenster
-    .w-remove-from-the-dock = Aus dem Dock entfernen
-    .w-pin-to-the-dock = An das Dock anheften
-    .w-close = Schließen
     .w-style-settings = Stileinstellungen
+    .w-edit-desktop = Schreibtisch bearbeiten
+    .w-close = Schließen
+    .w-pin-to-the-dock = Ans Dock anheften
+    .w-remove-from-the-dock = Vom Dock entfernen
+    .w-remove-shortcut = Verknüpfung entfernen
+    .w-new-window = Neues Fenster
+    .w-new = { $title }, { $badge } neu
 
 d-dpqvjh2f = Launcher
     .w-row = Zeile { $selected }
@@ -1035,6 +1046,7 @@ d-gncm64rz = Stileinstellungen als Blatt
     .w-close = Schließen
 
 d-mmqndkio = Einstellungen eines Stils
+    .w-edit-desktop = Schreibtisch bearbeiten
     .w-comes-from-and-its-settings-are = { $style_label } kommt aus { $package }, und seine Einstellungen gehören seinem Paket.
 
 d-5o2gn6hf = Einstellungen eines Stils
@@ -1094,6 +1106,9 @@ d-cijhlzxf = Fensterbefehle
     .w-close = Schließen
 
 d-yx7doxgr = Traditionelle Leiste
+    .w-settings-for = Einstellungen für { $style_title }
+    .w-edit-desktop = Schreibtisch bearbeiten
+    .w-overview = Übersicht
     .w-tilo = Tilo
 
 d-7xqpekfu = Einstellungen offen
@@ -1272,6 +1287,7 @@ d-lpwr6szi = Ungelesen-Zeile
     .w-unread = { $waiting } ungelesen
 
 d-6t5hb2z7 = Anfrageansicht
+    .w-unavailable = Nicht verfügbar
     .w-retry = Erneut versuchen
     .w-nothing-matched = Nichts passt zu { $text }
 
@@ -1337,6 +1353,7 @@ d-zlo3t3an = Aufnahmestatus
     .w-watching-2 = Sieht zu
 
 d-fcxy4mu5 = Shell-Ansicht
+    .w-edit-desktop = Schreibtisch bearbeiten
     .w-new-workspace = Neuer Arbeitsbereich
     .w-join-a-workspace = Einem Arbeitsbereich beitreten
     .w-invite-someone = Jemanden einladen
@@ -2310,7 +2327,8 @@ d-mqcgotiw = Stiltitel
     .w-strips = Streifen
 
 d-24skrsf6 = Abfrageüberschrift
-    .w-looking-for-in = Suche nach { $text } in { $in_app }
+    .w-results-for = Ergebnisse für { $text }
+    .w-looking-for = Suche nach { $text }…
 
 d-3fx2uvyj = Menüleistenname
     .w-a-window = Ein Fenster
@@ -3019,3 +3037,160 @@ d-c5kvpa6k = Name der Arbeitsbereichsansicht
     .w-strips = Streifen
 
 d-3udnngrx = Arbeitsbereichsansicht verwenden~present
+
+d-x4aqoopc = Dock-Größe
+
+d-stekeqdu = Docks
+
+d-mmluymag = Bearbeitung
+
+d-cejnvssb-filter-dock_scale = Dock-Größe
+
+d-as2tb7gd = Zusätzliches Dock
+    .doc = Jedes weitere Dock hat eine eigene Reihenfolge, Größe, Vergrößerung und ein eigenes Material.
+    .noun = { $count ->
+        [one] zusätzliches Dock
+       *[other] zusätzliche Docks
+    }
+
+d-o6kk65hc = Kante
+
+d-nj63mavl = Einträge
+
+d-zl4bplg7 = Größe
+
+d-bkloxobm = Zoom
+
+d-hq7bsqjg = Ausführung
+
+d-as2tb7gd-filter-edge = Kante
+
+d-as2tb7gd-filter-scale = Größe
+
+d-as2tb7gd-filter-zoom = Zoom
+
+d-as2tb7gd-filter-finish = Ausführung
+
+d-pwk62ajy = Schreibtisch bearbeiten
+
+d-pwk62ajy-element = Element
+
+d-nt2m3456 = Dock hinzufügen
+    .w-this-edge-already-has-a-dock = An diesem Rand ist bereits ein Dock
+
+d-nt2m3456-edge = Kante
+
+d-53noaxsn = Dock entfernen
+
+d-53noaxsn-d = D
+
+d-fwj273iv = Verknüpfung hinzufügen
+    .w-is-on-the-dock-already = { $title } ist schon auf dem Dock
+
+d-fwj273iv-key = Schlüssel
+
+d-fwj273iv-title = Titel
+
+d-fwj273iv-icon = Symbol
+
+d-tdqk2oue = Verknüpfung entfernen
+
+d-tdqk2oue-item = Eintrag
+
+d-wduchjsm = Verknüpfung verschieben
+
+d-wduchjsm-item = Eintrag
+
+d-wduchjsm-at = Uhrzeit
+
+d-lpz5k2r5 = Dock-Material
+
+d-lpz5k2r5-finish = Ausführung
+
+d-bqrn7fjc = An den Rand verschieben
+    .doc = Ablegen und Tastaturauswahl verschieben auf dieselbe Weise.
+
+d-bqrn7fjc-element = Element
+
+d-bqrn7fjc-edge = Kante
+
+d-aelkxtn4 = An den Rand verschieben
+
+d-aelkxtn4-held = Gehalten
+
+d-aelkxtn4-edge = Kante
+
+d-xj4p5xav = Treffer auswählen
+
+d-xj4p5xav-place = Platz
+
+d-xj4p5xav-match_ref = Trefferverweis
+
+d-olkebmnk = Zusätzliche Leiste
+    .w-add-shortcut = Verknüpfung hinzufügen
+    .w-new = { $title }, { $badge } neu
+    .w-new-window = Neues Fenster
+    .w-remove-shortcut = Verknüpfung entfernen
+    .w-remove-from-the-dock = Vom Dock entfernen
+    .w-pin-to-the-dock = Ans Dock anheften
+    .w-close = Schließen
+    .w-edit-desktop = Schreibtisch bearbeiten
+    .w-style-settings = Stileinstellungen
+
+d-riynelyj = Zusätzliches Dock
+    .w-dock = Dock
+
+d-j42ds2i7 = Dock hinzufügen~present
+
+d-gaxrac4w = Verknüpfung hinzufügen~present
+
+d-rkurflgr = Bearbeitungsgriff
+
+d-xionjxkc = Ziel am Rand
+
+d-pwwi4esx = Leiste bearbeiten
+    .w-show-the-top-bar = Obere Leiste zeigen
+    .w-bar-edge = Leistenkante
+    .w-bar-fit = Leistenform
+    .w-bar-material = Leistenmaterial
+    .w-bar-size = Größe der Leiste
+
+d-b6r7cfr6 = Weitere Optionen
+    .w-icon-size = Symbolgröße
+    .w-magnification = Vergrößerung
+    .w-dock-material = Dock-Material
+    .w-add-shortcut = Verknüpfung hinzufügen
+    .w-launcher = Launcher
+    .w-remove = Entfernen
+    .w-remove-dock = Dock entfernen
+
+d-p5kvyqun = Dock bearbeiten
+    .w-show-the-dock = Dock zeigen
+    .w-icon-size = Symbolgröße
+    .w-dock-fit = Dock-Form
+    .w-dock-material = Dock-Material
+    .w-add-shortcut = Verknüpfung hinzufügen
+
+d-je7wp2nt = Schreibtischeditor
+    .w-edit-desktop = Schreibtisch bearbeiten
+    .w-add-dock = Dock hinzufügen
+    .w-done = Fertig
+    .w-top-bar = Obere Leiste
+    .w-dock = Dock
+    .w-dock-edge = Dock-Kante
+
+d-nfewxw6e = Schreibtischmenüs
+    .w-new-window = Neues Fenster
+    .w-close-window = Fenster schließen
+    .w-file = Datei
+    .w-edit = Bearbeiten
+    .w-undo-layout-change = Layoutänderung zurücknehmen
+    .w-redo-layout-change = Layoutänderung wiederholen
+    .w-search-this-window = Dieses Fenster durchsuchen
+    .w-view = Ansicht
+    .w-history-of-this-window = Verlauf dieses Fensters
+    .w-full-screen = Vollbild
+    .w-edit-desktop = Schreibtisch bearbeiten
+    .w-window = Fenster
+    .w-restore = Wiederherstellen
+    .w-maximize = Maximieren

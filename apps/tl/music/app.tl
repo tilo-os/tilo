@@ -266,6 +266,12 @@ default view library for Library
 
 default view track for Track
 
+row view song_result for Track
+
+row view playlist_result for Playlist
+
+place view songs for Library
+
 default view album for Album
 
 default view artist for Artist
@@ -2308,4 +2314,45 @@ scenario "a song playing" {
         ),
     )
     play_song(song)
+}
+
+view song_result(song: Track) {
+    ui.ListRow(
+        title: meta(song).title,
+        secondary: row_line(song),
+        icon: .music,
+        mark: if song.liked { .heart },
+    )
+}
+
+view playlist_result(pl: Playlist) {
+    ui.ListRow(
+        title: meta(pl).title,
+        secondary: pl.subtitle,
+        icon: .music,
+        meta: if pl.track_count > 0 { "{pl.track_count} tracks" },
+    )
+}
+
+view songs(lib: Library) {
+    state narrowed: Text = ""
+    stack(fill, gap: .related) {
+        row(wrap: true, gap: .tight) {
+            ui.Chip("All songs", selected: narrowed == "") {
+                on press: set(narrowed, "")
+            }
+            for f in filters(Track) {
+                if f.toggle and f.query != "" {
+                    ui.Chip(f.label, selected: narrowed == f.query) {
+                        on press: set(narrowed, if narrowed == f.query { "" } else { f.query })
+                    }
+                }
+            }
+        }
+        track_list(
+            lib,
+            if narrowed == "" { lib.tracks } else { lib.tracks.matching(narrowed) },
+            "No songs here",
+        )
+    }
 }

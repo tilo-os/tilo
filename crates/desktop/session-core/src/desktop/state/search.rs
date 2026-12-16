@@ -515,6 +515,9 @@ pub trait SearchHost {
 /// One row the open search shows, as the desktop publishes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchRow {
+    pub icon: String,
+    /// Only open commands can supply a resource row. Other commands keep their own presentation.
+    pub resource: String,
     /// What tells the row apart while the search fills in: its source and the row's id there.
     /// Rows arrive from several sources at once and rank again as answers land, so a row keeps
     /// this key while its place among the rows moves.

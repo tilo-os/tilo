@@ -156,6 +156,9 @@ type Shell {
     dock_showing: Showing = .always
     dock_size: Size = .regular
     dock_items: Collection<DockItem>
+    dock_scale: Float = 1.0
+    docks: Collection<ExtraDock>
+    editing: Text = ""
     /// The corner of the display in use the cards of what is live dock in: the person's choice,
     /// on every device they use.
     cards_corner: CardCorner = .bottom_trailing
@@ -286,9 +289,13 @@ primary action apply(s: Shell, layout: ChromePreset) (
     icon: .layout_grid,
     label: "Use this layout",
 ) {
+    if let other = s.docks.find(d -> d.edge == .bottom) {
+        other.edge = s.dock_edge
+    }
     s.preset = layout
     s.based_on = layout
     s.tuned = false
+    s.dock_scale = if layout == .macos { 1.4 } else { 1.0 }
     if layout != .macos and layout != .windows_desktop {
         s.bar_parts.remove_where(p -> p.kind == BarPartKind.app_menu)
     }
@@ -477,6 +484,9 @@ action dock_on(s: Shell, edge: Edge) (
     label: "Move the dock to the {edge}",
     group: "Dock",
 ) {
+    if let other = s.docks.find(d -> d.edge == edge) {
+        other.edge = s.dock_edge
+    }
     s.dock_edge = edge
     s.tuned = true
 }
@@ -754,7 +764,7 @@ fn bar_lists_actions_for(s: Shell, roomy: Bool, traditional: Bool) -> Bool {
         return false
     }
     if traditional or bar_is_traditional(s) {
-        return true
+        return s.bar_parts.any(p -> p.kind == .app_menu and p.shown)
     }
     // On the canvas the bar keeps no window menu (`canvas_keeps`), so its frames keep theirs.
     roomy
@@ -777,10 +787,11 @@ fn bar_is_traditional(s: Shell) -> Bool {
 fn dock_shows(s: Shell) -> Bool {
     let edges = edges_here()
     s.dock_shown
-        and (not frames_style() or bar_is_traditional(s) or s.tuned)
-        and shows(
-            s.dock_showing,
-            edge_reached(edges, s.dock_edge),
-            edge_covered(edges, s.dock_edge),
-        )
+        and (s.editing != "" or not frames_style() or bar_is_traditional(s) or s.tuned)
+        and (s.editing != ""
+            or shows(
+                s.dock_showing,
+                edge_reached(edges, s.dock_edge),
+                edge_covered(edges, s.dock_edge),
+            ))
 }

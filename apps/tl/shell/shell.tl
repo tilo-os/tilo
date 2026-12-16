@@ -36,7 +36,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
     let dock_hides_itself = s.dock_showing != .always
     let dock_takes_room = front != .none
         and dock_shows(s)
-        and s.dock_edge == .bottom
+        and (s.dock_edge == .bottom or s.dock_edge == .top)
         and (space.compact or not dock_hides_itself)
     // A dock up a side edge takes its own column the same way, so the page beside it is never
     // under it; its body keeps the band it rests in while its magnified items grow over it.
@@ -59,18 +59,34 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                 if bar_shows(s) and s.bar_edge == .top {
                     bar_on_edge(s, traditional)
                 }
-                if side_takes_room {
+                if dock_takes_room and s.dock_edge == .top {
+                    row(
+                        distribute: .center,
+                        align: .center,
+                        padding: if s.dock_fit == .floating { .related } else { .none },
+                    ) {
+                        dock_ground(s, .top)
+                    }
+                }
+                if let d = s.docks.find(d -> d.edge == .top) {
+                    extra_dock(s, d)
+                }
+                if side_takes_room or s.docks.any(d -> d.edge == .left or d.edge == .right) {
                     // The dock takes its own column beside the band, so nothing of the page
                     // stands under it. Its body keeps the band it rests in, so an item that
                     // magnifies grows over the page without moving it.
                     row(fill) {
-                        if s.dock_edge == .left {
+                        if let d = s.docks.find(d -> d.edge == .left) {
+                            extra_dock(s, d)
+                        } else if side_takes_room and s.dock_edge == .left {
                             side_dock(s, .left)
                         }
                         band {
                             content
                         }
-                        if s.dock_edge == .right {
+                        if let d = s.docks.find(d -> d.edge == .right) {
+                            extra_dock(s, d)
+                        } else if side_takes_room and s.dock_edge == .right {
                             side_dock(s, .right)
                         }
                     }
@@ -83,7 +99,10 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                     bar_on_edge(s, traditional)
                 }
             }
-            if dock_takes_room {
+            if let d = s.docks.find(d -> d.edge == .bottom) {
+                extra_dock(s, d)
+            }
+            if dock_takes_room and s.dock_edge == .bottom {
                 // The dock's own height, under the band: `fill` here would share the shell's
                 // height between the dock and the windows.
                 row(
@@ -593,7 +612,9 @@ view top_bar(traditional: Bool) {
     // A display that is not the one in use carries the compact bar, whichever style the person
     // picked: its traditional bar lists the focused window's commands, which are the commands of
     // the window the person is working in, on the display they are working on.
-    if (traditional or bar_is_traditional(shell)) and on_primary() {
+    if shell.editing != "" {
+        editor_handle(shell, "bar", viewing.id(), "Top bar")
+    } else if (traditional or bar_is_traditional(shell)) and on_primary() {
         traditional_bar()
     } else {
         bar()

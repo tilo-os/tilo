@@ -226,6 +226,8 @@ d-qrsfr4a5 = Notizbuchmenü
     .w-new-sub-note = Neue Unternotiz
 
 d-kdl43aw7 = Notizen
+    .w-no-matching-notes = Keine passenden Notizen
+    .w-all-notes = Alle Notizen
     .w-no-notes-yet = Noch keine Notizen
 
 d-xqxkoqbj = Notizzeile

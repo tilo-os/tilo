@@ -14,7 +14,21 @@
 /// one on the leading or trailing edge stands up it.
 view dock(s: Shell) {
     if dock_shows(s) {
-        dock_run(s)
+        if s.editing != "" {
+            if s.dock_edge == .left or s.dock_edge == .right {
+                stack(align: .center) {
+                    editor_handle(s, "dock", s.id(), "Dock")
+                    dock_run(s)
+                }
+            } else {
+                row(align: .center) {
+                    editor_handle(s, "dock", s.id(), "Dock")
+                    dock_run(s)
+                }
+            }
+        } else {
+            dock_run(s)
+        }
     }
 }
 
@@ -51,7 +65,9 @@ view dock_run(s: Shell) {
                     for item in s.dock_items {
                         if item.pinned or s.dock_running {
                             ui.DragItem(item, title: dock_item_name(item)) {
-                                on activate: if item.key == "launcher" {
+                                on activate: if s.editing != "" {
+                                    edit_desktop(s, "dock")
+                                } else if item.key == "launcher" {
                                     device.show_surface(device.overlays, surface: "launcher")
                                 } else { open_item(s, item.key) }
                                 dock_tile(s, item)
@@ -63,8 +79,16 @@ view dock_run(s: Shell) {
             }
         }
     } else if across {
-        row(fill, gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
-            scroll(axis: .horizontal, fill) {
+        row(fill, gap: .sibling, align: .center) {
+            scroll(
+                axis: .horizontal,
+                fill,
+                height: if space.compact {
+                    1dp * (16.0 + 48.0 * s.dock_scale.max(1.0))
+                } else if s.dock_size == .large {
+                    1dp * (16.0 + 40.0 * s.dock_scale)
+                } else { 1dp * (16.0 + 32.0 * s.dock_scale) },
+            ) {
                 row(gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
                     ui.DragRun(
                         axis: .horizontal,
@@ -74,7 +98,9 @@ view dock_run(s: Shell) {
                         for item in s.dock_items {
                             if item.pinned or s.dock_running {
                                 ui.DragItem(item, title: dock_item_name(item)) {
-                                    on activate: if item.key == "launcher" {
+                                    on activate: if s.editing != "" {
+                                        edit_desktop(s, "dock")
+                                    } else if item.key == "launcher" {
                                         device.show_surface(device.overlays, surface: "launcher")
                                     } else { open_item(s, item.key) }
                                     dock_tile(s, item)
@@ -106,7 +132,9 @@ view dock_run(s: Shell) {
                     for item in s.dock_items {
                         if item.pinned or s.dock_running {
                             ui.DragItem(item, title: dock_item_name(item)) {
-                                on activate: if item.key == "launcher" {
+                                on activate: if s.editing != "" {
+                                    edit_desktop(s, "dock")
+                                } else if item.key == "launcher" {
                                     device.show_surface(device.overlays, surface: "launcher")
                                 } else { open_item(s, item.key) }
                                 dock_tile(s, item)
@@ -217,15 +245,21 @@ fn dock_item_name(item: DockItem) -> Text {
 /// Magnified, the tile under the pointer grows and the run gives it the room, as a dock's icons
 /// do: the growth is the toolkit's (`ui.Magnify`), where the pointer is known between frames, so
 /// a neighbouring item makes room in the same frame rather than a rebuild later.
-view dock_tile(s: Shell, item: DockItem) {
+view dock_tile(s: Shell, item: DockItem, extra: Option<ExtraDock> = .none) {
     let title = dock_item_name(item)
     let windows = device.windows.all.filter(w -> w.app_key == item.key and not w.elsewhere)
     let is_running = item.running or not windows.is_empty()
     let focused = windows.any(w -> w.focused)
     let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
-    let access = s.dock_edge == .left or s.dock_edge == .right
+    let edge = extra?.edge ?? s.dock_edge
+    let access = edge == .left or edge == .right
+    let scale = extra?.scale ?? s.dock_scale
+    let element = if let d = extra { d.id() } else { "dock" }
+    let zoom = extra?.zoom ?? if s.dock_zoom { s.dock_zoom_amount } else { 0.0 }
     ui.Magnify(
-        zoom: if s.dock_zoom { s.dock_zoom_amount } else { 0.0 },
+        scale: scale,
+        tile: if extra != .none or s.dock_fit == .floating { item.key },
+        zoom: zoom,
         axis: if access { .vertical } else { .horizontal },
     ) {
         layers {
@@ -234,7 +268,11 @@ view dock_tile(s: Shell, item: DockItem) {
                     ui.MenuItem("New window", icon: .plus) {
                         on choose: session.open_app(app: item.key)
                     }
-                    if let held = s.dock_items.find(i -> i.key == item.key) {
+                    if let d = extra {
+                        ui.MenuItem("Remove shortcut", icon: .x) {
+                            on choose: remove_shortcut(d, item)
+                        }
+                    } else if let held = s.dock_items.find(i -> i.key == item.key) {
                         ui.MenuItem("Remove from the dock", icon: .pin) {
                             on choose: unpin(s, held)
                         }
@@ -258,6 +296,9 @@ view dock_tile(s: Shell, item: DockItem) {
                         }
                     }
                 }
+                ui.MenuItem("Edit desktop", icon: .settings) {
+                    on choose: edit_desktop(s, element)
+                }
                 ui.MenuItem("Style settings", icon: .settings) {
                     on choose: open_style_settings(s)
                 }
@@ -266,23 +307,89 @@ view dock_tile(s: Shell, item: DockItem) {
                 name,
                 icon: item.icon,
                 icon_only: true,
-                role: if focused { .primary } else if s.dock_zoom { .key } else { .plain },
+                role: if focused { .primary } else { .plain },
                 toggled: focused,
                 description: title,
                 size: if s.dock_size == .small {
                     .small
                 } else if s.dock_size == .large { .large } else { .regular },
                 count: item.badge,
-                dot: item.attention or is_running and not s.dock_zoom,
+                dot: item.attention or is_running and zoom == 0.0,
                 alert: item.attention,
             ) {
-                on press: if item.key == "launcher" {
+                on press: if s.editing != "" {
+                    edit_desktop(s, element)
+                } else if item.key == "launcher" {
                     device.show_surface(device.overlays, surface: "launcher")
                 } else { open_item(s, item.key) }
             }
-            if s.dock_zoom and is_running {
+            if zoom > 0.0 and is_running {
                 row(at: .bottom, distribute: .center) {
                     ui.Badge(dot: true, tone: if focused { .info } else { .neutral })
+                }
+            }
+        }
+    }
+}
+
+view extra_run(s: Shell, d: ExtraDock) {
+    let side = d.edge == .left or d.edge == .right
+    if s.editing != "" {
+        editor_handle(s, d.id(), d.id(), d.edge.label())
+    }
+    if d.items.is_empty() {
+        ui.Button("Add shortcut", icon: .plus, icon_only: true) {
+            on press: edit_desktop(s, d.id())
+        }
+    } else {
+        scroll(axis: if side { .vertical } else { .horizontal }) {
+            ui.DragRun(
+                axis: if side { .vertical } else { .horizontal },
+                distribute: .center,
+                align: if d.edge == .left or d.edge == .top { .start } else { .end },
+            ) {
+                on drop(moved: DockItem, at: Int): arrange_shortcut(d, moved, at)
+                for item in d.items {
+                    ui.DragItem(item, title: dock_item_name(item)) {
+                        on activate: if s.editing != "" {
+                            edit_desktop(s, d.id())
+                        } else if item.key == "launcher" {
+                            device.show_surface(device.overlays, surface: "launcher")
+                        } else { open_item(s, item.key) }
+                        dock_tile(s, item, extra: d)
+                    }
+                }
+            }
+        }
+    }
+}
+
+view extra_dock(s: Shell, d: ExtraDock) {
+    if d.edge == .left or d.edge == .right {
+        row(fill: 0, align: .center, padding: .related) {
+            ui.Chrome(
+                name: "Dock",
+                shape: .rounded,
+                edge: if d.edge == .left { .leading } else { .trailing },
+                material: if d.finish == .translucent { .glass } else { .calm },
+                reserve: true,
+            ) {
+                stack(align: .center) {
+                    extra_run(s, d)
+                }
+            }
+        }
+    } else {
+        row(distribute: .center, align: .center, padding: .related) {
+            ui.Chrome(
+                name: "Dock",
+                shape: .rounded,
+                edge: if d.edge == .top { .top } else { .bottom },
+                material: if d.finish == .translucent { .glass } else { .calm },
+                reserve: true,
+            ) {
+                row(align: .center) {
+                    extra_run(s, d)
                 }
             }
         }

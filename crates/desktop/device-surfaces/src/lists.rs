@@ -186,6 +186,11 @@ pub struct Said {
     tilo_resource::JsonSchema,
 )]
 pub struct SearchResult {
+    /// The provider's glyph and the readable target of an open command, when present.
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub resource: String,
     /// Its place among all the rows, counting from zero: what choosing it names.
     pub index: i64,
     /// What tells the row apart while the search fills in: its source and the row's id there.

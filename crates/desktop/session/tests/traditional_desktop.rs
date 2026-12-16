@@ -602,3 +602,48 @@ fn dragging_a_frames_bar_moves_the_window_there() {
     );
     crate::common::shot(&mut session, "desktop-frame-moved");
 }
+
+/// Move the actual dock by its handle. Its new location survives leaving the inspector.
+#[test]
+fn the_visual_editor_drags_the_dock_to_the_left_edge() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = crate::common::private_home();
+    let (mut session, notes) = session(root.path());
+    until(&mut session, "the bar", |session| {
+        on_screen(session, BELL).is_some()
+    });
+    place(&mut session, &notes[0], 100, 120, 480, 360);
+    session
+        .run_shell_action("apply", vec![json!("macos")])
+        .unwrap();
+    until(&mut session, "the focused window menus", |session| {
+        ["File", "Edit", "View", "Window"]
+            .iter()
+            .all(|label| on_screen(session, label).is_some())
+    });
+    session
+        .run_shell_action("edit_desktop", vec![json!("dock")])
+        .unwrap();
+    until(&mut session, "the dock inspector", |session| {
+        on_screen(session, "Done").is_some()
+    });
+    let (x, y, _, h) = widest_named(&session, "Dock").expect("dock");
+    let (left, top, w, height) = session
+        .shell_controls("Left")
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .expect("edge target");
+    drag(
+        &mut session,
+        (x + 22., y + h / 2.),
+        (left + w / 2., top + height / 2.),
+    );
+    until(&mut session, "the dock at the left edge", |session| {
+        widest_named(session, "Dock").is_some_and(|(x, _, w, h)| x < 40. && h > w)
+    });
+    crate::common::press(&mut session, "Done");
+    until(&mut session, "the dock stays on the left", |session| {
+        on_screen(session, "Done").is_none()
+            && widest_named(session, "Dock").is_some_and(|(x, _, w, h)| x < 40. && h > w)
+    });
+}

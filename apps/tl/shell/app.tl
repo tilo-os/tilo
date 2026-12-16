@@ -67,6 +67,9 @@ view shell_view(a: Layout) screen "Desktop shell" {
             ui.MenuItem("Overview", icon: .layout_grid) {
                 on choose: session.overview()
             }
+            ui.MenuItem("Edit desktop", icon: .settings) {
+                on choose: edit_desktop(shell, "dock")
+            }
             ui.MenuItem("Style settings", icon: .settings) {
                 on choose: open_style_settings(shell)
             }
@@ -78,7 +81,9 @@ view shell_view(a: Layout) screen "Desktop shell" {
         // same actions (`shell.md` §6). A style that draws no bar
         // is reached by Settings, which shows the same panel. A phone's shell is narrower than
         // the settings are wide, so there they take the screen rather than a panel over it.
-        if shell.settings_open and space.compact {
+        if shell.editing != "" and space.compact {
+            ui.Backdrop()
+        } else if shell.settings_open and space.compact {
             style_sheet()
         } else {
             if loads_style(chosen) {
@@ -98,7 +103,11 @@ view shell_view(a: Layout) screen "Desktop shell" {
         }
         // The control hints stand over all of it: a hint teaches a control beside where it is,
         // whatever the style drew there.
-        control_hints()
+        if shell.editing != "" {
+            desktop_editor(shell, space.compact)
+        } else {
+            control_hints()
+        }
     }
 }
 

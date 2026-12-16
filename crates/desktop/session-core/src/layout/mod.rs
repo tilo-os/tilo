@@ -162,9 +162,7 @@ pub fn found_place(
     Some((resource, view))
 }
 
-/// Whether `text` names the app called `title` and nothing else: its name, with at most the words
-/// that ask for an app ([`ui::search::system::APP_WORDS`]) around it. "Mail" and "open Mail" do;
-/// "my mails", "mails" and "my inbox" name what Mail holds.
+/// Only an explicit launch request opens the entire app. "Mail" shows the inbox.
 fn names_app(text: &str, title: &str) -> bool {
     let title = tilo_ui_base::text_match::fold_search_text(title);
     let title: Vec<&str> = title.split_whitespace().collect();
@@ -176,7 +174,9 @@ fn names_app(text: &str, title: &str) -> bool {
         .split_whitespace()
         .filter(|word| !ui::search::system::APP_WORDS.contains(word))
         .collect();
-    words == title
+    text.split_whitespace()
+        .any(|word| matches!(word, "open" | "start" | "launch" | "app" | "application"))
+        && words == title
 }
 
 /// What the canvas does with text that is a question, or that nothing matches (shell.md §8.1,
@@ -408,14 +408,13 @@ pub struct Target {
     /// names rather than the record the resource's own label is (an app's root goes by its first
     /// account or record).
     pub place_title: String,
-    /// What its app is called (`Mail`): the words that, typed alone, name the app rather than the
-    /// resource, so its whole window stands (canvas.md §7, "The thing, never the app").
+    /// What its app is called (`Mail`): used for explicit launch requests.
     pub app_title: String,
 }
 
 impl Target {
     /// The view a place made from `text` shows the resource through: its place view, unless the
-    /// text names the app alone ("Mail", "open Mail"), which is the app's whole window, its primary
+    /// text asks to launch the app ("open Mail"), which is the app's whole window, its primary
     /// view. Empty for the primary view, as `place` takes it (canvas.md §7).
     #[must_use]
     pub fn view_for(&self, text: &str) -> String {
@@ -917,25 +916,43 @@ impl Layout {
         // its own search action, for what it says: the query stands as a place of its own while
         // the app answers, and answers into it (`Self::answer_query`). A question goes to the
         // person's agent instead (shell.md §8.1), never both.
-        if named.is_none()
-            && !tilo_desktop_search::answers::question::asks(text)
-            && let Some((app, kind, held, outcome)) = ask_origin(text)
-        {
+        let question = tilo_desktop_search::answers::question::asks(text);
+        let local = if !question && view.is_empty() && strip.is_none() {
+            named
+                .as_deref()
+                .and_then(|id| queries::alternatives(&self.catalog.borrow(), hits, id, text))
+        } else {
+            None
+        };
+        let remote = if named.is_none() && !question {
+            ask_origin(text)
+        } else {
+            None
+        };
+        let pending = local.map(|q| (q, None)).or_else(|| {
+            remote.map(|(app, kind, held, outcome)| {
+                let (state, reason) = query_state_from_outcome(outcome);
+                (
+                    LayoutQueryReading {
+                        key: String::new(),
+                        text: text.to_owned(),
+                        app,
+                        kind,
+                        state,
+                        reason,
+                        matches: Vec::new(),
+                    },
+                    Some(held),
+                )
+            })
+        });
+        if let Some((mut query, held)) = pending {
             let surface = self.surface_at_strip(strip)?;
             let key = surface.place.to_string();
-            // The app's own search either ran (and its answer settles the query as it lands) or
-            // refused / failed, which is this invocation's own result: the query stands `.failed`
-            // with the reason it gave (shell.md §8).
-            let (state, reason) = query_state_from_outcome(outcome);
-            let query = LayoutQueryReading {
-                key: key.clone(),
-                text: text.to_owned(),
-                app,
-                kind,
-                state,
-                reason,
-                matches: Vec::new(),
-            };
+            query.key.clone_from(&key);
+            for (index, item) in query.matches.iter_mut().enumerate() {
+                item.key = format!("{key}/{index}");
+            }
             let query_resource = Item::Query.resource(&key);
             self.catalog
                 .borrow_mut()
@@ -943,7 +960,9 @@ impl Layout {
             self.queries.borrow_mut().insert(key.clone(), query);
             // What the app held of the kind when it was asked: what it holds of that kind
             // afterwards that it did not hold then is what the search found.
-            self.query_held.borrow_mut().insert(key, held);
+            if let Some(held) = held {
+                self.query_held.borrow_mut().insert(key, held);
+            }
             let action = LayoutAction::Place {
                 workspace: surface.workspace,
                 row: surface.row,
@@ -966,7 +985,7 @@ impl Layout {
         // A question is answered even when it happens to match something the search holds: the
         // person asked, so the text they typed is a message to their agent, not a thing to stand
         // (shell.md §8.1).
-        let asks_agent = tilo_desktop_search::answers::question::asks(text) || named.is_none();
+        let asks_agent = question || named.is_none();
         if asks_agent {
             let Some(sent) = ask(text) else {
                 return Err(format!("nothing matches {text:?}"));

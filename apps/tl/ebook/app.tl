@@ -372,6 +372,8 @@ root library: Library
 
 default view library for Library
 
+place view bookshelf for Library
+
 default view book_page for Book
 
 default view found_page for Found
@@ -4410,4 +4412,43 @@ view mark_row(m: Mark) {
             .bookmark
         } else if m.kind == "highlight" { .highlighter } else { .pencil },
     )
+}
+
+view bookshelf(lib: Library) {
+    state scope: Text = ""
+    let books = shelf(lib, invoker, scope)
+    stack(fill, gap: .related) {
+        row(wrap: true, gap: .tight) {
+            ui.Chip("All books", selected: scope == "") {
+                on press: set(scope, "")
+            }
+            ui.Chip("Reading", selected: scope == "reading") {
+                on press: set(scope, "reading")
+            }
+            ui.Chip("Unread", selected: scope == "unread") {
+                on press: set(scope, "unread")
+            }
+            ui.Chip("Favorites", selected: scope == "favorites") {
+                on press: set(scope, "favorites")
+            }
+            ui.Chip("Finished", selected: scope == "finished") {
+                on press: set(scope, "finished")
+            }
+            ui.Chip("My archive", selected: scope == "archive") {
+                on press: set(scope, "archive")
+            }
+        }
+        if books.is_empty() {
+            ui.EmptyState("No books here", icon: .book_open)
+        } else {
+            ui.VirtualList(in_column: true) {
+                on activate(b: Book): open(b)
+                for b in books {
+                    ui.ListItem(item: b) {
+                        book_row(b)
+                    }
+                }
+            }
+        }
+    }
 }

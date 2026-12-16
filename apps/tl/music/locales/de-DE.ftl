@@ -945,3 +945,12 @@ d-cphhme2b = Ortstitel
     .w-downloads = Downloads
     .w-recommendations = Empfehlungen
     .w-music = Musik
+
+d-nga5yn5x = Musiktreffer
+
+d-6tj3ounq = Gefundene Wiedergabeliste
+    .w-tracks = { $track_count } Titel
+
+d-ct57luvj = Songs
+    .w-all-songs = Alle Titel
+    .w-no-songs-here = Hier sind keine Titel

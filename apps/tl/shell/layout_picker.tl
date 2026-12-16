@@ -343,6 +343,7 @@ view dock_settings(s: Shell) {
                 on check(on): set_dock_zoom(s, on)
             }
             if s.dock_zoom {
+                ui.Text("Magnification", role: .label)
                 ui.Slider(
                     bind: s.dock_zoom_amount,
                     label: "Magnification",

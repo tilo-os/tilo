@@ -862,7 +862,9 @@ impl WindowFrame {
     fn controls_offset(&self, m: &HeaderRowMetrics, bar: Rect, controls: Rect) -> Vec2 {
         Vec2::new(
             bar.x1.min(self.rect.x1) - m.inset - controls.x1,
-            bar.center().y - controls.center().y,
+            tilo_ui_base::widget::layout::snap_to_device_pixels(
+                bar.center().y - controls.height() * 0.5,
+            ) - controls.y0,
         )
     }
 

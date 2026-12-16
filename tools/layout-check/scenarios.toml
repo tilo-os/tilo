@@ -1521,6 +1521,12 @@ file = "apps/tl/shell/0139-files-and-selection-preview.scenario.tl"
 title = "files and selection preview"
 
 [[scenario]]
+name = "shell/editing-the-desktop"
+app = "shell"
+file = "apps/tl/shell/0140-editing-the-desktop.scenario.tl"
+title = "editing the desktop"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"

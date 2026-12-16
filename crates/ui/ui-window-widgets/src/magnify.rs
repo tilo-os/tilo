@@ -47,6 +47,10 @@ pub struct MagnifyProps {
     /// again as large at its middle, falling away to its own size a few items off, and `0` leaves
     /// it its size.
     pub zoom: f64,
+    /// Scale at rest, independent of pointer magnification. Defaults to the control's own size.
+    pub scale: Option<f64>,
+    /// App identity for a themed square behind a dock icon. Omit for a bare control.
+    pub tile: Option<String>,
     /// The direction the run lies in: `horizontal` for a dock along the foot, `vertical` for one
     /// up an edge.
     pub axis: Option<MagnifyAxis>,
@@ -57,6 +61,8 @@ pub struct MagnifyProps {
 
 pub struct Magnify {
     zoom: f64,
+    scale: f64,
+    tile: Option<String>,
     axis: MagnifyAxis,
     child: Element,
     /// How much larger than its own size the item stands this frame, and the motion taking it
@@ -80,6 +86,8 @@ impl Magnify {
         Self {
             zoom: zoom.clamp(0.0, 3.0),
             axis: MagnifyAxis::default(),
+            scale: 1.0,
+            tile: None,
             child,
             extra: MotionValue::new(0.0),
             applied: 0.0,
@@ -133,7 +141,7 @@ impl Magnify {
     /// Take `view` as what it holds, laid at the growth it stands at now: a rebuilt item must not
     /// fall back to its own size for a frame while the pointer is still over it.
     fn adopt(&mut self, mut view: Element) {
-        view.set_visual_scale(1.0 + self.extra.get(frame_now()));
+        view.set_visual_scale(self.scale * (1.0 + self.extra.get(frame_now())));
         self.child = view;
         self.dirty = true;
     }
@@ -145,7 +153,7 @@ impl Magnify {
         let scale = self.extra.get(now);
         if (scale - self.applied).abs() > 1e-4 {
             self.applied = scale;
-            self.child.set_visual_scale(1.0 + scale);
+            self.child.set_visual_scale(self.scale * (1.0 + scale));
             self.dirty = true;
             // The item's own size follows the growth, so the run it stands in makes room for it.
             tilo_ui_base::widget::note_layout_moved();
@@ -157,16 +165,33 @@ impl Described for Magnify {
     type Props = MagnifyProps;
 
     fn from_props(_key: &str, props: MagnifyProps) -> Self {
-        let MagnifyProps { zoom, axis, body } = props;
+        let MagnifyProps {
+            zoom,
+            axis,
+            body,
+            scale,
+            tile,
+        } = props;
         let child = body.unwrap_or_else(|| {
             Box::new(Spacer::token(tilo_ui_base::tokens::SpacingStep::S0)) as Element
         });
         let mut magnify = Self::new(zoom, child);
         magnify.axis = axis.unwrap_or_default();
+        magnify.scale = scale.unwrap_or(1.0).clamp(0.75, 2.5);
+        magnify.tile = tile;
         magnify
     }
 
     fn set_props(&mut self, props: MagnifyProps) -> bool {
+        let scale = props.scale.unwrap_or(1.0).clamp(0.75, 2.5);
+        if (self.scale - scale).abs() > 1e-4 || self.tile != props.tile {
+            self.scale = scale;
+            self.tile = props.tile;
+            self.rest = Rect::ZERO;
+            self.dirty = true;
+            self.child.set_visual_scale(scale * (1.0 + self.applied));
+            tilo_ui_base::widget::note_layout_moved();
+        }
         self.zoom = props.zoom.clamp(0.0, 3.0);
         self.axis = props.axis.unwrap_or_default();
         true
@@ -236,7 +261,7 @@ impl Widget for Magnify {
         self.follow(now);
         let scale = 1.0 + self.extra.get(now);
         self.applied = self.extra.get(now);
-        self.child.set_visual_scale(scale);
+        self.child.set_visual_scale(self.scale * scale);
         self.child.build_layout(taffy, theme, node_map)
     }
 
@@ -261,6 +286,20 @@ impl Widget for Magnify {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text, theme, env) = ctx.parts();
+        if let Some(identity) = &self.tile {
+            use tilo_ui_base::tokens::colors::{PresenceHue, mix8};
+            let colors = &theme.tokens.colors;
+            let ground = colors.surfaces.base;
+            let hue = colors.presence.hue(PresenceHue::of_identity(identity));
+            let face = self.rect.inset(-1.0);
+            let body = face.to_rounded_rect(face.width().min(face.height()) * 0.26);
+            let fill = if theme.colors_are_forced() {
+                ground
+            } else {
+                mix8(ground, hue, 0.26)
+            };
+            scene.fill(vello::peniko::Fill::NonZero, transform, fill, None, &body);
+        }
         self.child.draw_child(scene, transform, text, theme, &env);
     }
 
