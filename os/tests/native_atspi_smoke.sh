@@ -453,6 +453,9 @@ backup_field="New backup passphrase"
 backup_later="Later"
 oobe_to_backup() {
   local attempt
+  # The clipboard check resumes in a new process after the keyboard probe.
+  # Read the current page before deciding which Back action to take.
+  collect_settled_tree
   if node_named "Code from your other device" >/dev/null; then
     click_named "Back"
   fi

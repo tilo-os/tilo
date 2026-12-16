@@ -146,33 +146,23 @@ at "founding the person on A"
 # desktop's check takes, so the founding stays a page a person walks.
 vm_a wait
 vm_a login --passcode-only "$TILO_PASS"
+# Wait for the first painted frame. native-atspi-smoke enables accessibility
+# and finds the compositor on the accessibility bus by its session-bus PID.
 for attempt in $(seq 1 120); do
-  vm_a ssh 'busctl --user status org.freedesktop.impl.portal.desktop.tilo >/dev/null 2>&1' && break
-  [ "$attempt" -lt 120 ] || die "the compositor did not start for A's first use"
-  sleep 1
-done
-# A window's tree reaches the session's AT-SPI publisher only once the shell
-# has drawn its first surface; the ceremony is driven through that tree, so
-# wait for the publisher, as a screen reader's client does.
-cat > "$out/atspi-ready.sh" <<'GUEST'
-set -eu
-address=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
-  --method org.a11y.Bus.GetAddress | sed -e "s/^('//" -e "s/'.*//")
-busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true
-busctl --address="$address" list --no-pager | grep -q 'org.freedesktop.impl.portal.desktop.tilo'
-GUEST
-for attempt in $(seq 1 120); do
-  vm_a ssh 'bash -s' < "$out/atspi-ready.sh" >/dev/null 2>&1 && break
-  [ "$attempt" -lt 120 ] || die "A's shell did not register on the AT-SPI bus"
+  TILO_SSH_BOUND=10 vm_a ssh 'test -s "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tilo-session/desktop-ready"' && break
+  [ "$attempt" -lt 120 ] || die "A's desktop did not paint its first frame"
   sleep 1
 done
 TILO_SSH_BOUND=900 vm_a test native-atspi-smoke.sh oobe-actions \
   || die "A's first-use ceremony did not finish"
 for attempt in $(seq 1 60); do
-  vm_a ssh "test -s $identity_dir/primary.json" && break
+  vm_a ssh 'set -- "$HOME"/.config/tilo/identity/accounts/"$(id -u)"/identity-*.json && test -s "$1"' && break
   [ "$attempt" -lt 60 ] || die "A's first use wrote no identity"
   sleep 1
 done
+vm_a test native-atspi-smoke.sh oobe-finish-focused
+vm_a keys ret
+vm_a test native-atspi-smoke.sh oobe-finished
 note "A founded the person at its first use"
 
 # A ticket is the person's own to issue: `tilo device add` asks them, and the
@@ -237,10 +227,9 @@ vm_b ssh "test ! -e $identity_dir/primary.json && test ! -e $identity_dir/secret
   || die "joining left a root identity on the device"
 # The person reads the device certificate as themselves, as their session
 # does to verify the device: it is public, whatever umask joining ran under.
-cert_before="$(vm_b ssh 'sha256sum /var/lib/tilo/device/cert.bin')" \
-  || die "joining left the device certificate unreadable to the person"
-vm_b ssh 'set -- /var/lib/tilo/device/certs/*.bin && [ -e "$1" ] && cat -- "$@" >/dev/null' \
-  || die "joining left the per-identity certificates unreadable to the person"
+certificates='sha256sum /var/lib/tilo/device/certs/*.bin'
+cert_before="$(vm_b ssh "$certificates")" \
+  || die "joining left no readable per-identity device certificate"
 vm_b ssh "ls -la $identity_dir /var/lib/tilo/device /var/lib/tilo/device-private /var/lib/tilo/user-identity" \
   > "$out/joined-layout.txt" 2>&1 || true
 
@@ -271,7 +260,7 @@ if vm_b ssh 'journalctl -b --no-pager -o cat _UID=$(id -u)' \
 fi
 vm_b ssh "test ! -e $identity_dir/primary.json && test ! -e $identity_dir/secrets" \
   || die "startup minted a root identity on a joined device"
-[ "$(vm_b ssh 'sha256sum /var/lib/tilo/device/cert.bin')" = "$cert_before" ] \
+[ "$(vm_b ssh "$certificates")" = "$cert_before" ] \
   || die "startup replaced the joined device's certificate"
 # An authored app starts on the joined device: its launch brokers the joined
 # identity, which holds no key of its own, and writes none of its records. The
