@@ -699,7 +699,84 @@ pub struct MonthFace<'a> {
     pub untitled: &'a str,
 }
 
+// Below this width even a short title loses most of its letters to the ellipsis.
+pub(super) const MIN_CHIP_COLUMN: f64 = 88.0;
+
 impl MonthFace<'_> {
+    /// A narrow month navigates a schedule. The whole cell selects the day,
+    /// including its activity marks, so a small touch never opens a stray appointment.
+    fn navigator(
+        &self,
+        ctx: &mut PaintCtx<'_>,
+        area: Rect,
+        grid: &[Date],
+        m: &MonthMetrics,
+    ) -> MonthReport {
+        let mut hits = Vec::with_capacity(grid.len());
+        let mut painted = 0;
+        let mut marks = vec![Vec::new(); grid.len()];
+        for item in self.items {
+            let first = grid.partition_point(|day| *day < item.day);
+            for (day, dots) in grid[first..].iter().zip(&mut marks[first..]) {
+                if *day > item.end_day {
+                    break;
+                }
+                if dots.len() < 3 {
+                    dots.push(item.color);
+                }
+            }
+        }
+        let w = area.width() / 7.0;
+        let h = (area.height() - m.header_h) / (grid.len() / 7) as f64;
+        let c = &ctx.theme.tokens.colors;
+        for (col, weekday) in format::week().into_iter().enumerate() {
+            let x = area.x0 + w * col as f64;
+            text_centered(
+                ctx,
+                &format::weekday_short(weekday),
+                &m.weekday,
+                c.text_dim,
+                Rect::new(x, area.y0, x + w, area.y0 + m.header_h),
+            );
+        }
+        for (index, (&day, dots)) in grid.iter().zip(marks).enumerate() {
+            let x = area.x0 + w * (index % 7) as f64;
+            let y = area.y0 + m.header_h + h * (index / 7) as f64;
+            let cell = Rect::new(x, y, x + w, y + h);
+            hits.push((cell, MonthTarget::OpenDay(day)));
+            let center = Point::new(cell.center().x, cell.center().y - m.inset);
+            let radius = (m.pill_r + m.inset).min(w * 0.45).min(h * 0.36);
+            let ink = if day == self.anchor {
+                disc(ctx, center, radius, c.intent.accent);
+                c.intent.on_accent
+            } else if day == self.today {
+                disc(ctx, center, radius, c.intent.selection);
+                c.text_primary
+            } else if day.month() != self.anchor.month() {
+                c.text_tertiary
+            } else {
+                c.text_primary
+            };
+            text_centered(
+                ctx,
+                &day.day().to_string(),
+                &m.day,
+                ink,
+                Rect::from_center_size(center, (w, h)),
+            );
+            let mut dot = Point::new(
+                center.x - dots.len().saturating_sub(1) as f64 * m.inset,
+                cell.y1 - m.inset,
+            );
+            for color in dots {
+                disc(ctx, dot, m.inset * 0.6, color);
+                dot.x += m.inset * 2.0;
+                painted += 1;
+            }
+        }
+        MonthReport { hits, painted }
+    }
+
     #[must_use]
     pub fn paint(
         &self,
@@ -716,6 +793,9 @@ impl MonthFace<'_> {
         let grid = super::month_grid(self.anchor);
         let rows = grid.len() / 7;
         let cell_w = area.width() / f64::from(cols);
+        if cell_w < MIN_CHIP_COLUMN {
+            return self.navigator(ctx, area, &grid, &m);
+        }
         let grid_top = area.y0 + m.header_h;
         let cell_h = (area.height() - m.header_h) / rows as f64;
 

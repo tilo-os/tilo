@@ -354,4 +354,27 @@ fn month_opens_the_painted_appointment_and_cancels_a_cross_cell_press() {
     assert_eq!(fired.len(), 1);
     assert_eq!(fired[0].event, "open_day");
     assert_eq!(fired[0].value, Some(Value::Text(day.to_string())));
+
+    // Resizing to a phone trades chips for whole-day targets, including the marks.
+    timeline.layout_for(Rect::new(0.0, 0.0, 390.0, 300.0), &theme);
+    timeline.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+        &mut scene,
+        Affine::IDENTITY,
+        &mut text,
+        &theme,
+        tilo_ui_base::presence::PresenceCtx::empty().draw_env(),
+    ));
+    let cell = item_bounds(&timeline, &tilo_ui_base::format::day_heading(day, false)).to_rect();
+    let mark = Point::new(cell.center().x, cell.y1 - 4.0);
+    gesture(
+        &mut timeline,
+        mark,
+        Point::new(mark.x + cell.width(), mark.y),
+    );
+    assert!(queue.take().is_empty());
+    press(&mut timeline, mark);
+    let fired = queue.take();
+    assert_eq!(fired.len(), 1);
+    assert_eq!(fired[0].event, "open_day");
+    assert_eq!(fired[0].value, Some(Value::Text(day.to_string())));
 }

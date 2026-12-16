@@ -700,8 +700,16 @@ impl Timeline {
         self.dirty = true;
     }
 
+    fn is_month_navigator(&self) -> bool {
+        self.mode == TimelineMode::Month && self.rect.width() / 7.0 < super::face::MIN_CHIP_COLUMN
+    }
+
     fn month_height(&self, tokens: &TimelineTokens, width: f64) -> f64 {
-        let row = (width.max(320.0) / 7.0 * 0.75).max(64.0);
+        let row = if width / 7.0 < super::face::MIN_CHIP_COLUMN {
+            48.0
+        } else {
+            width / 7.0 * 0.75
+        };
         let head = (tokens.weekday_h + 2.0 * tokens.s2).ceil();
         head + (self.days.len() / 7) as f64 * row
     }
@@ -834,9 +842,19 @@ impl Timeline {
 
     /// The day `day` as a reader and a page find it: a group named by its date, its date in a
     /// `<time>`, and what stands on it.
-    fn day_access(day: Date, bounds: Rect, items: Vec<AccessNode>) -> AccessNode {
-        AccessNode::new(Role::Group)
-            .with_name(tilo_ui_base::format::day_heading(day, false))
+    fn day_access(&self, day: Date, bounds: Rect, items: Vec<AccessNode>) -> AccessNode {
+        let node = if self.is_month_navigator() {
+            AccessNode::new(Role::Button)
+                .with_action_target(format!("tilo.key-action:timeline:{}", Self::day_key(day)))
+                .with_state(
+                    AccessState::new()
+                        .focusable(true)
+                        .selected(day == self.anchor),
+                )
+        } else {
+            AccessNode::new(Role::Group)
+        };
+        node.with_name(tilo_ui_base::format::day_heading(day, false))
             .with_value(tilo_ui_base::format::machine!(
                 "a day on a timeline, as a page's <time> holds it",
                 day.to_string()
@@ -1252,6 +1270,22 @@ impl Widget for Timeline {
     /// Only what the viewport shows is a node, as only what it shows is painted, but every
     /// all-day event is one wherever its day is shown.
     fn accessibility(&self) -> Option<AccessNode> {
+        if self.is_month_navigator() {
+            let days = self
+                .days
+                .iter()
+                .enumerate()
+                .filter_map(|(i, day)| {
+                    let cell = self.month_cell_rect(i / 7, i % 7)?;
+                    Some(self.day_access(*day, cell, Vec::new()))
+                })
+                .collect();
+            return Some(
+                AccessNode::new(Role::Group)
+                    .with_optional_name(self.label.clone())
+                    .with_children(days),
+            );
+        }
         // Each event once, under the day it starts on, so neither the week's few days nor the
         // month's many read the whole list again.
         let mut on_day: Vec<Vec<(usize, &TimelineItem)>> = vec![Vec::new(); self.days.len()];
@@ -1302,7 +1336,7 @@ impl Widget for Timeline {
                         items.push(node);
                     }
                 }
-                days.push(Self::day_access(*day, cell, items));
+                days.push(self.day_access(*day, cell, items));
             } else {
                 let column_w = super::column_width(self.rect, self.days.len(), geom);
                 let x0 = self.rect.x0 + geom.gutter + column_w * col as f64;
@@ -1337,7 +1371,7 @@ impl Widget for Timeline {
                         items.push(node);
                     }
                 }
-                days.push(Self::day_access(*day, column, items));
+                days.push(self.day_access(*day, column, items));
             }
         }
         Some(
@@ -1357,6 +1391,16 @@ impl Widget for Timeline {
     ) -> bool {
         use tilo_ui_base::a11y::Action;
         if !matches!(action, Action::Activate | Action::Focus) {
+            return false;
+        }
+        if self.is_month_navigator() {
+            if matches!(action, Action::Activate)
+                && let Some(&key) = key_path.last()
+                && let Some(day) = self.days.iter().find(|day| Self::day_key(**day) == key)
+            {
+                self.open_day.fire(Some(Value::Text(day.to_string())));
+                return true;
+            }
             return false;
         }
         // The element an action names carries the event's own key: the last of its path. One an

@@ -1009,6 +1009,7 @@ d-qfoc7u6b = Take invitation~present
 d-54cnby6r = Kalenderkonten
 
 d-nd2mftjh = Window
+    .w-nothing-planned = Nichts geplant
     .w-the-account-was-not-added = Das Konto wurde nicht hinzugefügt
     .w-calendar-accounts = Kalenderkonten
     .w-nobody-holds-this-connection = Niemand hält diese Verbindung

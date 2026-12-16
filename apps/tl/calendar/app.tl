@@ -2749,6 +2749,11 @@ fn stamp(at: Time) -> Text {
     at.iso().replace("-", "").replace(":", "")
 }
 
+/// The timeline switches from event titles to activity marks below 88dp per day.
+fn month_schedule(place: Text, width: Float) -> Bool {
+    place == "month" and width < 7.0 * 88.0
+}
+
 /// The calendar's window: the week, the month and what is coming, in the sidebar, over the events
 /// of the calendars chosen there.
 view window(c: Calendars) {
@@ -2816,6 +2821,7 @@ view window(c: Calendars) {
         title: title,
         title_short: title_short,
         sidebar_title: "Calendar",
+        sidebar_collapse: .drawer,
     ) {
         on search(q: Text): set(searched, q)
         // What each account's server says of itself stands beside the sidebar's name, so a
@@ -2826,8 +2832,16 @@ view window(c: Calendars) {
             }
         }
         actions: {
-            ui.Button("New event", icon: .calendar_plus, key: "N", role: .primary) {
-                on press: new_event(c)
+            if not month_schedule(place, space.width * space.rem) {
+                ui.Button(
+                    "New event",
+                    icon: .calendar_plus,
+                    icon_only: space.compact,
+                    key: "N",
+                    role: .primary,
+                ) {
+                    on press: new_event(c)
+                }
             }
             ui.Button(
                 "",
@@ -3004,6 +3018,24 @@ view window(c: Calendars) {
                     stack(padding: .group, gap: .related, fill: true) {
                         settings.accounts_pane(kind: .some(.calendar))
                     }
+                }
+            } else if month_schedule(place, space.width * space.rem) {
+                // Reserve one touch target per week and give the rest to the schedule.
+                let first = first_of_month(day)
+                let last = first_of_month(first + 32d) - 1d
+                let weeks = if first.start_of_week() + 35d <= last {
+                    6.0
+                } else if first.start_of_week() + 28d <= last { 5.0 } else { 4.0 }
+                stack(gap: .none, fill: true) {
+                    // Seven 48dp dates and a scrollbar need 352dp.
+                    if space.width * space.rem < 352.0 {
+                        timeline_controls(c, place, picked)
+                    } else {
+                        stack(height: (112.0 + weeks * 48.0) * 1dp) {
+                            timeline(c, chosen, searched, hidden, place, picked)
+                        }
+                    }
+                    agenda(c, chosen, searched, hidden, place)
                 }
             } else if place == "week" and space.compact {
                 // A phone's week is the days it holds, one after another: the timeline's seven
@@ -3280,7 +3312,7 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
         // Weeks by the keyboard, from whichever view the window shows: Up and Down answer
         // while the menu is shut, as a control's offered commands do. A phone's week holds its
         // line with the arrows alone, which are the two commands.
-        if not (space.compact and place == "week") {
+        if not (space.compact and place == "week" or month_schedule(place, space.width * space.rem)) {
             ui.MenuButton(std.say("Jump"), icon: .arrow_up_down, role: .plain) {
                 ui.MenuItem(std.say("Previous week"), key: "ArrowUp") {
                     on choose: previous_week(c)
@@ -3307,6 +3339,33 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
     }
 }
 
+template view timeline_controls(c: Calendars, place: State<Text>, picked: State<Option<Date>>) {
+    // The sidebar already switches between periods. Keep the navigation
+    // beside quick entry on wide windows, with a full line each on phones.
+    row(gap: .related, padding: .related, align: .center, wrap: true) {
+        period_bar(c, place, picked)
+        if month_schedule(place, space.width * space.rem) {
+            spacer()
+            ui.Button(
+                "New event",
+                icon: .calendar_plus,
+                icon_only: space.compact,
+                key: "N",
+                role: .primary,
+            ) {
+                on press: new_event(c)
+            }
+        } else {
+            stack(fill, min: 14rem) {
+                std.add_entry(
+                    std.say("New event, such as Lunch with Sam Friday at 1pm"),
+                    quick_add(c),
+                )
+            }
+        }
+    }
+}
+
 /// The timeline: the week's seven days or one day, its events at their hours and what is all
 /// day over them, moved and resized where they stand, and a press on a free hour making one.
 ///
@@ -3321,6 +3380,7 @@ view timeline(
     picked: State<Option<Date>>,
 ) {
     state zoom: Float = 1.0
+    let picked_place = if month_schedule(place, space.width * space.rem) { "month" } else { "day" }
     // A repeating event that is moved or resized asks where it was dropped whether the change is
     // that date's alone or the rest of the series'.
     state asked: Option<Event> = .none
@@ -3339,17 +3399,7 @@ view timeline(
     let shown = between(c, chosen, first, last, hidden).filter(e -> named(e, searched))
     let repeats = repeating_in(c, chosen, hidden).filter(e -> named(e, searched))
     stack(gap: .related, fill: true) {
-        // The sidebar already switches between periods. Keep the navigation
-        // beside quick entry on wide windows, with a full line each on phones.
-        row(gap: .related, padding: .related, align: .center, wrap: true) {
-            period_bar(c, place, picked)
-            stack(fill, min: 14rem) {
-                std.add_entry(
-                    std.say("New event, such as Lunch with Sam Friday at 1pm"),
-                    quick_add(c),
-                )
-            }
-        }
+        timeline_controls(c, place, picked)
         // The timeline draws the hours, the all-day lane, the month's bars and the now line; in a
         // window too short for all its hours it scrolls under the bar that keeps it there.
         ui.Scroll(fill: 1.0, fill_height: true) {
@@ -3362,7 +3412,7 @@ view timeline(
                 zoom: zoom,
             ) {
                 on created(start: Time, end: Time): new_between(c, start, end)
-                on open_day(day: Time): set(place, "day").then(go_to_day(c, day))
+                on open_day(day: Time): set(place, picked_place).then(go_to_day(c, day))
                 on zoomed(z: Float): set(zoom, z)
                 for e in shown {
                     timeline_item(e, place, asked, asked_from, asked_to, asked_end)
@@ -3533,15 +3583,33 @@ view agenda(
 ) {
     // The next three weeks, from the day the window stands on; the week a phone shows is the
     // seven days it holds.
-    let from = if place == "week" { c.anchor_at.day().start_of_week() } else { c.anchor_at.day() }
-    let to = if place == "week" { from + 6d } else { from + 20d }
-    let coming = if let k = chosen {
+    let month_list = place == "month" and space.width * space.rem < 352.0
+    let from = if month_list {
+        first_of_month(c.anchor_at.day())
+    } else if place == "week" { c.anchor_at.day().start_of_week() } else { c.anchor_at.day() }
+    let to = if month_list {
+        first_of_month(from + 32d) - 1d
+    } else if place == "week" { from + 6d } else if place == "month" { from } else { from + 20d }
+    // A selected date can precede today. Include ongoing events and expand each series once.
+    let coming = if place == "month" {
+        between(c, chosen, from, to, hidden).filter(e -> e.recurrence == "")
+            + repeating_in(c, chosen, hidden).filter(e -> not e.cancelled)
+    } else if let k = chosen {
         c.events.matching(Event.coming, Event.calendar(k)).filter(e -> kept(e, hidden))
     } else {
         c.events.matching(Event.coming).filter(e -> kept(e, hidden))
     }
     let moments_shown = coming.flat_map(
-        e -> moments(e, from, to).map(at -> Moment(event: e, at: at, day: day_of(e, at))),
+        e -> moments(e, from, to)
+            .map(
+                at -> Moment(
+                    event: e,
+                    at: at,
+                    day: if place == "month" and day_of(e, at) < from {
+                        from
+                    } else { day_of(e, at) },
+                ),
+            ),
     )
     let shown = moments_shown.filter(r -> found(r, searched))
     // The tasks due in the same days, each on the day it is due: what is coming is the day's
@@ -3553,8 +3621,7 @@ view agenda(
     // band and holds the rows to the room the window leaves them. A phone's week names every day
     // it holds, with a quiet word for the ones nothing stands on, so the seven days read as one
     // week and not as a list of what happens to be there.
-    let week = place == "week"
-    let rows = agenda_rows(from, to, shown, due, week: week)
+    let rows = agenda_rows(from, to, shown, due, week: place != "agenda" and not month_list)
     // What each account's server says of itself stands over the days, and the list takes the
     // rest of the column, the entry at its foot: the shared list holds the rows to the room the
     // window leaves, however many days they fill.
@@ -3562,14 +3629,27 @@ view agenda(
         account_notices(c, place)
         ui.Docked(fill: 1.0) {
             foot: {
-                stack {
-                    std.add_entry(std.say("New event"), new_event(c))
+                if place == "month" {
+                    if space.height * space.rem >= 680.0 {
+                        std.add_entry(std.say("New event"), quick_add(c))
+                    }
+                } else {
+                    stack {
+                        std.add_entry(std.say("New event"), new_event(c))
+                    }
                 }
             }
             if rows.is_empty() {
-                ui.EmptyState(std.say("Nothing scheduled in the next three weeks"), icon: .calendar)
+                ui.EmptyState(
+                    if month_list {
+                        std.say("Nothing planned")
+                    } else {
+                        std.say("Nothing scheduled in the next three weeks")
+                    },
+                    icon: .calendar,
+                )
             } else {
-                stack(fill: 1.0, padding: .section) {
+                stack(fill: 1.0, padding: if place == "month" { .group } else { .section }) {
                     ui.VirtualList(
                         name: std.say("What is coming"),
                         fill: 1.0,
