@@ -41,6 +41,16 @@ architectures in the catalog, verify the reviewed internal bundle is ARM64
 and the loader is `\EFI\BOOT\BOOTAA64.EFI`. With only an x64 bundle,
 setup must refuse the internal install before changing the disk.
 
+Run `t test build/macos-imager-check-aarch64 build/macos-imager-check-x86_64`
+to type-check both Mac installers on Linux. The checks use the same features
+as the DMGs. They skip linking, packaging and launching the app.
+
+On Apple silicon, run both `install/macos-aarch64` and `install/macos-x86_64`.
+With both architectures in the catalog, also verify by hand that the Intel
+app under Rosetta offers the same ARM64 host media as the native app. This
+checks media selection only. Booting Tilo on a particular Mac requires
+separate verification on that model.
+
 ## Check first login before building a disk
 
 Run `t cargo test --locked -p tilo-session --test it_layout setup_walk::keyboard_defers_media_and_takes_the_tour`

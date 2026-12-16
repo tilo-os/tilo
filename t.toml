@@ -6050,6 +6050,18 @@ id_token = ["sts.amazonaws.com"]
 arch = ["x86_64", "aarch64"]
 
 [[check]]
+name = "build/macos-imager-check-{arch}"
+# Type-check both DMG binaries on Linux without waiting for the Mac that
+# links, packages and launches them. Reuse the CLI's Darwin toolchain.
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash tools/ci/macos-check.sh {arch}-apple-darwin -p imager --features host-media-writer"
+setup = { run = "bash tools/ci/install-cli-toolchain.sh {arch}-apple-darwin", egress = { to = ["0.0.0.0/0", "::/0"], pinned = true } }
+requires = ["arch=x86_64"]
+default = false
+[check.matrix]
+arch = ["aarch64", "x86_64"]
+
+[[check]]
 name = "build/macos-{arch}"
 # Installs packages (rustup targets) from hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
