@@ -2415,6 +2415,7 @@ view project(p: Project) {
     state palette: Bool = false
     state palette_query: Text = ""
     state help: Bool = false
+    on show(entry: Entry): set(opened, entry)
     std.tree(
         p,
         p.files,
@@ -2529,26 +2530,39 @@ template view file_page(
     palette: State<Bool>,
     help: State<Bool>,
 ) {
-    let segments = path_of(e).split("/").filter(s -> s != "")
-    stack(gap: .group) {
-        stack(gap: .tight) {
-            file_head(p, e, panel, goto, palette, help)
-            if segments.len() > 1 {
-                ui.Breadcrumb(root_icon: .folder) {
-                    for seg in segments {
-                        ui.BreadcrumbSegment(seg)
-                    }
+    if e.kind == .folder {
+        let children = p.files.filter(x -> x.parent == .some(e))
+        if children.is_empty() {
+            ui.EmptyState("No files yet", icon: .folder)
+        } else {
+            stack(gap: .tight) {
+                for child in children {
+                    entry_preview(child, false)
                 }
             }
         }
-        file_code(p, e)
-        if not p.found.is_empty() {
-            found_list(p, e)
+    } else {
+        let segments = path_of(e).split("/").filter(s -> s != "")
+        stack(gap: .group) {
+            stack(gap: .tight) {
+                file_head(p, e, panel, goto, palette, help)
+                if segments.len() > 1 {
+                    ui.Breadcrumb(root_icon: .folder) {
+                        for seg in segments {
+                            ui.BreadcrumbSegment(seg)
+                        }
+                    }
+                }
+            }
+            file_code(p, e)
+            if not p.found.is_empty() {
+                found_list(p, e)
+            }
+            if panel != "" {
+                file_panel(p, e, panel)
+            }
+            status_line(p, e, panel)
         }
-        if panel != "" {
-            file_panel(p, e, panel)
-        }
-        status_line(p, e, panel)
     }
 }
 
@@ -3053,31 +3067,7 @@ view file_view(e: Entry) {
         content: {
             ui.Scroll(fill_height: true) {
                 page {
-                    if e.kind == .folder {
-                        let children = p.files.filter(x -> x.parent == .some(e))
-                        if children.is_empty() {
-                            ui.EmptyState("No files yet", icon: .folder)
-                        } else {
-                            stack(gap: .tight) {
-                                for child in children {
-                                    ui.ListRow(
-                                        title: child.name,
-                                        meta: path_of(child),
-                                        secondary: if child.kind == .file {
-                                            excerpt(child)
-                                        } else { "" },
-                                        icon: if child.kind == .folder {
-                                            .folder
-                                        } else { .file_text },
-                                    ) {
-                                        on activate: open(child)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        file_page(p, e, panel, goto, palette, help)
-                    }
+                    file_page(p, e, panel, goto, palette, help)
                 }
             }
         }
@@ -3226,17 +3216,22 @@ view files(p: Project) {
             on select(x: Entry): open(x, front: false)
             for e in p.files {
                 ui.ListItem(item: e) {
-                    ui.ListRow(
-                        title: e.name,
-                        meta: path_of(e),
-                        secondary: if e.kind == .file { excerpt(e) } else { "" },
-                        icon: if e.kind == .folder { .folder } else { .file_text },
-                    ) {
-                        on activate: open(e)
-                    }
+                    entry_preview(e, true)
                 }
             }
         }
+    }
+}
+
+/// Only the project-wide list needs a path to distinguish names in different folders.
+view entry_preview(e: Entry, show_path: Bool) {
+    ui.ListRow(
+        title: e.name,
+        meta: if show_path { path_of(e) } else { "" },
+        secondary: excerpt(e),
+        icon: if e.kind == .folder { .folder } else { .file_text },
+    ) {
+        on activate: open(e)
     }
 }
 
@@ -3244,7 +3239,9 @@ fn excerpt(e: Entry) -> Text {
     if e.kind == .folder {
         ""
     } else {
-        one_line(e.text).slice(0, one_line(e.text).len().min(80))
+        // A declaration is more useful here than several statements run together.
+        let start = e.text.slice(0, e.text.len().min(80)).trim()
+        start.split("\n").first() ?? ""
     }
 }
 

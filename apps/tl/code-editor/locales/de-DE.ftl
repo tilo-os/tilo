@@ -1168,6 +1168,7 @@ d-qe5s5jlf = Projekt head
     .w-open-a-terminal = Ein Terminal öffnen
 
 d-744hb56m = Projekt
+    .w-no-files-yet = Noch keine Dateien
     .w-unsaved = Ungespeichert
     .w-changed-on-disk = Auf der Platte geändert
     .w-file = Datei
@@ -1197,7 +1198,7 @@ d-744hb56m = Projekt
     .w-no-command-has-run-in-the = No command has run in the project
     .w-run-again = Ausführen again
     .w-open-a-terminal = Ein Terminal öffnen
-    .w-line = line { $value }
+    .w-line = Zeile
     .w-unsaved-changes = Ungespeichert changes
     .w-1-problem = 1 problem
     .w-problems-2 = { $len } problems
@@ -1641,3 +1642,5 @@ d-6sjegenm = Git-Änderungen
     .w-no-uncommitted-changes-in-this-file = Keine ungespeicherten Git-Änderungen in dieser Datei
     .w-lines = { $kind } ({ $count } Zeilen)
     .w-line = Zeile { $value } · { $kind }
+
+d-hnh3db2v = Eintragsvorschau
