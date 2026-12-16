@@ -5,6 +5,14 @@ pub mod apps;
 pub mod chat;
 pub mod passwords;
 
+/// Console's public entry points for the desktop.
+pub mod console {
+    /// Root document, addressed by the stable Window id in apps/tl/console/app.ids.
+    pub const WINDOW: &str = "tl:so.tilo.console:root-cbpvmmnd";
+    /// Opens the agent connection page.
+    pub const CONNECT: &str = "show-connect";
+}
+
 /// `package_id` as the fleet names it: a development build's `dev.tilo.` app is its `so.tilo.` one.
 /// An id an app was published under before is the policy's to resolve, from what the app's signed
 /// package declares when it loads (`tilo_action_policy::earlier`).

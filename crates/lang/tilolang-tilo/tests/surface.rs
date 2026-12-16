@@ -16,6 +16,30 @@ use tilolang_tilo::surface::{HOST_KIND, host_surface, package_surfaces, surface_
 
 use crate::fixtures::{COUNTER, Replica, TODO, field_id};
 
+#[test]
+fn a_closed_console_needs_a_window_to_show_agent_setup() {
+    let source = include_str!("../../../../apps/tl/console/app.tl");
+    let ids = include_str!("../../../../apps/tl/console/app.ids");
+    let (replica, packages) = Replica::new("ada", Workspace::new(), &[(source, ids)]);
+    let meta = &packages[0].meta;
+    let root = replica.host.root_of(&meta.app).unwrap();
+    assert_eq!(
+        resource_id(&meta.app, &root.id_string()),
+        tilo_app_id::console::WINDOW
+    );
+    let surfaces = package_surfaces(meta, &SourceWords);
+    let window = surfaces
+        .iter()
+        .find(|s| s.kind == meta.kind_of("Window"))
+        .unwrap();
+    assert!(
+        window
+            .shows
+            .iter()
+            .any(|action| action == tilo_app_id::console::CONNECT)
+    );
+}
+
 fn counter() -> Meta {
     let (_, packages) = Replica::new("ada", Workspace::new(), &[(COUNTER, "")]);
     packages[0].meta.clone()

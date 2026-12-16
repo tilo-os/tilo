@@ -87,7 +87,7 @@ impl LaunchpadAppAction {
             app_id: CONSOLE_APP.to_owned(),
             display_name: "Console".to_owned(),
             resource: CONSOLE_RESOURCE.to_owned(),
-            action: "show-connect".to_owned(),
+            action: tilo_app_id::console::CONNECT.to_owned(),
             arguments: Vec::new(),
         }
     }
@@ -97,9 +97,7 @@ impl LaunchpadAppAction {
 /// package: a verb that takes only the client stands there, not on a card the caller would have
 /// to name first.
 pub const CONSOLE_APP: &str = "so.tilo.console";
-/// The kind Console's root document is published under (`tl.<app id>.Window`), which its verbs
-/// that act on it stand on, while its window is open or closed.
-pub const CONSOLE_RESOURCE: &str = "tl.so.tilo.console.Window";
+pub use tilo_app_id::console::WINDOW as CONSOLE_RESOURCE;
 
 /// A welcome verb of the empty shell, declared once: the card that shows it,
 /// the host action that offers it to search and agents, and the app action it
@@ -201,10 +199,10 @@ impl LaunchpadAction {
     pub fn app_action(self) -> Option<LaunchpadAppAction> {
         match self {
             Self::Meet => Some(LaunchpadAppAction {
-                app_id: "so.tilo.chat".to_owned(),
+                app_id: tilo_app_id::apps::CHAT.to_owned(),
                 display_name: "Chat".to_owned(),
-                resource: "chat.workspace".to_owned(),
-                action: "start-call".to_owned(),
+                resource: tilo_app_id::chat::CONVERSATIONS.to_owned(),
+                action: tilo_app_id::chat::START_CALL.to_owned(),
                 arguments: Vec::new(),
             }),
             // Console's own Connect place: the commands that add Tilo to an agent, and the agents
@@ -530,7 +528,7 @@ mod tests {
                     call.resource.as_str(),
                     call.action.as_str()
                 ),
-                ("so.tilo.chat", "chat.workspace", "start-call")
+                ("so.tilo.chat", tilo_app_id::chat::CONVERSATIONS, "start_call")
             );
             assert_eq!(
                 LaunchpadAction::Tasks.app_action(),

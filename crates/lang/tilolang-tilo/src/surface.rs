@@ -883,7 +883,13 @@ pub fn package_surfaces(meta: &Meta, words: &dyn Words) -> Vec<Surface> {
         }
         // An action on a union of the package's types is one on each of them: the change a call
         // makes is claimed on the kind of the resource it was called on.
-        let mut shows = Vec::new();
+        // A named place is handled by a view. The broker needs to know this
+        // before any window has opened and published its actions.
+        let mut shows: Vec<_> = meta
+            .places_of(&ty.id)
+            .iter()
+            .map(|place| crate::publish::show_place_id(&place.name))
+            .collect();
         verbs.extend(
             meta.offered_actions()
                 .filter(|action| {

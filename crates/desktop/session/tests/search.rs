@@ -672,7 +672,10 @@ fn a_welcome_card_does_what_its_published_action_does() {
             target.address.resource.as_str(),
             target.address.action.as_str()
         ),
-        ("chat.workspace", "start-call"),
+        (
+            tilo_app_id::chat::CONVERSATIONS,
+            tilo_app_id::chat::START_CALL
+        ),
         "Chat starts a call in the workspace: {target:?}"
     );
 
