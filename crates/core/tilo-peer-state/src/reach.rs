@@ -526,6 +526,18 @@ impl Ledgers {
         self.moved.subscribe()
     }
 
+    /// Tell whoever follows the reach that `record` of `app` in `workspace` moved though no write
+    /// of this device's did: a verdict on one of them came, changed or went.
+    pub(crate) fn verdict_moved(&self, workspace: WorkspaceId, (app, record): (&str, &str)) {
+        let _ = self.moved.send(ReachMoved {
+            workspace,
+            app: app.to_owned(),
+            record: record.to_owned(),
+            items: None,
+            by: None,
+        });
+    }
+
     /// Forget `workspace`'s list with the workspace.
     pub(crate) fn forget(&self, disk: &Disk, workspace: WorkspaceId) -> std::io::Result<()> {
         self.ledgers.lock_recover().remove(&workspace);

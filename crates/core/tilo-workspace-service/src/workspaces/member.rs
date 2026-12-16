@@ -3654,6 +3654,9 @@ impl Workspaces {
         // Nothing is taken as kept: the first move keeps the copy as it stands, whatever came
         // before the link did.
         let mut kept = None;
+        // The verdicts of devices keeping the workspace on this device's writes, as the governance
+        // last read here holds them: one that comes, changes or goes moves its record's reach.
+        let mut verdicts = std::collections::BTreeSet::new();
         let mut moved = link.changes();
         let workspaces = self.downgrade();
         let name = workspace.to_owned();
@@ -3688,6 +3691,21 @@ impl Workspaces {
                 // them ([`Workspaces::refresh_blocked`]).
                 let peer = hosted.peer().clone();
                 drop(hosted);
+                let own = workspaces.member_device_key();
+                let now: std::collections::BTreeSet<_> = (peer.workspace().write_refusals())
+                    .into_iter()
+                    .filter(|verdict| Some(verdict.author) == own)
+                    .map(|verdict| (verdict.app, verdict.record, verdict.seq, verdict.reason, verdict.changes))
+                    .collect();
+                let records: std::collections::BTreeSet<_> = (verdicts.symmetric_difference(&now))
+                    .map(|(app, record, ..)| (app.clone(), record.clone()))
+                    .collect();
+                verdicts = now;
+                if let Some(id) = tilo_server_protocol::WorkspaceId::parse(&name) {
+                    for (app, record) in &records {
+                        workspaces.inner.store.verdict_moved(id, (app, record));
+                    }
+                }
                 workspaces.member_list_moved_as(&name, peer);
             }
         });

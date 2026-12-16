@@ -1878,6 +1878,13 @@ impl Store {
         self.reach.moved()
     }
 
+    /// Tell whoever follows the reach that `record` of `app` in `workspace` moved: a device
+    /// keeping the workspace filed, changed or withdrew its verdict on one of this device's
+    /// writes of it, which reaches this device with the workspace's governance.
+    pub fn verdict_moved(&self, workspace: WorkspaceId, at: (&str, &str)) {
+        self.reach.verdict_moved(workspace, at);
+    }
+
     /// `workspace`'s channel governance, each frame with its author, in the
     /// order the store kept them ([`Self::keep_channel`]).
     #[must_use]

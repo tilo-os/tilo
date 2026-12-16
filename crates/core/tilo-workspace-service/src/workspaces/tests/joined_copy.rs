@@ -1723,6 +1723,110 @@ async fn a_joined_copy_files_no_verdict_on_what_its_store_refused() {
     desk.shutdown().await;
 }
 
+/// The desk writes a record of a kind only its later version declares, and the home device,
+/// holding the workspace at the version before, takes the write by the rules while its store
+/// refuses the record for good. The verdict reaches the desk by the workspace's governance, after
+/// the write's answer: the record's reach moves then, and reads the refused change.
+#[tokio::test]
+async fn a_store_verdict_reaching_its_writer_moves_the_records_reach() {
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (home, desk, workspace, children) =
+        nested_app_and_children(home_dir.path(), desk_dir.path()).await;
+    let surface = nested_surface(true);
+    declare_surface_beyond_versions(desk.workspaces(), &workspace, NESTED_APP, &surface).await;
+    let mut moved = desk.workspaces().reach_moved();
+    let later = (LATER, "later");
+    write_child_of(
+        desk.workspaces(),
+        &workspace,
+        NESTED_APP,
+        later,
+        "parent",
+        "later",
+    )
+    .await;
+    let own = desk
+        .workspaces()
+        .member_device_key()
+        .expect("the desk is a member");
+    let copy = desk.workspaces().workspace(&workspace).await.unwrap();
+    let reaches = async |for_good: bool, step: &str| {
+        tilo_test_env::within(step, async {
+            loop {
+                let filed = copy.lock().await.peer().workspace().write_refusals();
+                if let Some(verdict) = filed.into_iter().find(|verdict| {
+                    verdict.author == own
+                        && verdict.record == children
+                        && verdict.reason.permanent() == for_good
+                }) {
+                    return verdict;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+    };
+    let verdict = reaches(false, "the home device's verdict reaches the desk").await;
+    // A move that names no item and no connection says anything of the record may have moved:
+    // the verdict's, as the write's own note and answer each name what they moved.
+    let reach_moves = async |moved: &mut tokio::sync::broadcast::Receiver<_>, step: &str| {
+        tilo_test_env::within(step, async {
+            loop {
+                let at: tilo_peer_state::reach::ReachMoved = moved.recv().await.unwrap();
+                if at.record == children && at.items.is_none() && at.by.is_none() {
+                    return;
+                }
+            }
+        })
+        .await;
+    };
+    reach_moves(&mut moved, "the record's reach moves with the verdict").await;
+    // The home device's verdict on the write comes to be for good, as its store's is on a write
+    // it may not take: the desk's reach moves again and reads the write's change as refused.
+    let state = home.workspaces().workspace(&workspace).await.unwrap();
+    let mut hosted = state.lock().await;
+    let host = &home.workspaces().inner.host;
+    let now = tilo_clock::wall();
+    let mut for_good = neighbour_wire::WriteRefusal {
+        reason: neighbour_wire::RefusalReason::Forbidden,
+        ..verdict.clone()
+    };
+    for_good.sign(&host.key).unwrap();
+    let filed = hosted.change(
+        &host.key,
+        now,
+        |_, candidate| {
+            let filed = (candidate.workspace_mut())
+                .record_own_write_refusal(&host.cert, &for_good, &host.key, now)?;
+            Ok((filed, filed))
+        },
+        |record, _| Ok(record.collaboration.clone()),
+    );
+    assert!(filed.unwrap(), "the home device files its verdict for good");
+    let mut staged = Vec::new();
+    (home
+        .workspaces()
+        .settle_staged(&mut hosted, &mut staged)
+        .await)
+        .unwrap();
+    drop(hosted);
+    home.workspaces().inner.records.finish(staged).unwrap();
+    reaches(true, "the verdict for good reaches the desk").await;
+    reach_moves(
+        &mut moved,
+        "the record's reach moves with the verdict for good",
+    )
+    .await;
+    let reach = (desk.workspaces())
+        .record_reach(&workspace, NESTED_APP, &children)
+        .await;
+    for change in &verdict.changes {
+        assert!(reach.refused.contains(&hex::encode(change)), "{reach:?}");
+    }
+    home.shutdown().await;
+    desk.shutdown().await;
+}
+
 /// The app whose parent record holds children, and the kind its later version adds.
 const NESTED_APP: &str = "test.nested";
 const PARENT: &str = "tl.test.nested.Parent";
