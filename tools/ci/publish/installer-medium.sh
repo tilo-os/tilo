@@ -106,7 +106,7 @@ medium="$out/disk.qcow2"
 # The disk step's raw disk, its mounts, its log and its scratch live on a local filesystem,
 # not in $out: a job's build directory is a virtiofs share, which a loop-mounted raw disk
 # crosses for every block and where a long-held log descriptor has gone bad mid-install.
-# Only the finished medium is moved into $out.
+# Only the finished medium is copied into $out.
 work="$(mktemp -d "${TILO_MEDIUM_WORK_DIR:-/var/tmp}/tilo-installer-medium.XXXXXX")" \
   || die "could not make the medium's working directory"
 installer_output="$work/installer"
@@ -228,8 +228,11 @@ fi
 [[ -s "$TILO_INSTALLER_DISK" ]] || die "the installer disk step produced no qcow2"
 [[ -f "$TILO_INSTALLER_DISK.hardware.json" ]] \
   || die "the installer disk step produced no media provenance"
-mv "$TILO_INSTALLER_DISK" "$medium"
-mv "$TILO_INSTALLER_DISK.hardware.json" "$medium.hardware.json"
+phase transfer
+# A cross-filesystem mv can punch holes on virtiofs and fail with EIO after
+# the install. The qcow2 is already compact. Stream it and verify it below.
+cp --reflink=never --sparse=never "$TILO_INSTALLER_DISK" "$medium"
+cp "$TILO_INSTALLER_DISK.hardware.json" "$medium.hardware.json"
 rm -rf "$work"
 
 # The canonical provenance validator reads the finished qcow2 again and names its installer
