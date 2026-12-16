@@ -223,18 +223,17 @@ pub fn named_runtimes(manifest: &tilo_app_package::Manifest) -> Vec<String> {
 /// package, and for every runtime but the Tilo runtime.
 #[must_use]
 pub fn host_refusal(runtime: &str, host: Host) -> Option<String> {
-    let (computer, program) = match host {
+    let program = match host {
         Host::Linux => return None,
-        Host::Macos => ("this Mac", "Tilo.app"),
-        Host::Windows => ("this computer", "the Tilo daemon"),
+        Host::Macos => "Tilo.app",
+        Host::Windows => "the Tilo daemon",
     };
     if !runtime.starts_with("tilo-runtime/") {
         return None;
     }
     Some(format!(
-        "{computer}'s Tilo runtime is the one {program} ships, and this package needs \
-         {runtime}: install a {program} whose runtime is that release, or a package built for \
-         this one"
+        "This package needs {runtime}. Install a version of {program} that includes it, \
+         or choose a package built for your version of Tilo."
     ))
 }
 
@@ -1474,7 +1473,9 @@ mode = "off"
             said.contains("Tilo.app") && said.contains("tilo-runtime/2027.01"),
             "the refusal names the runtime the package needs and what this Mac runs: {said}"
         );
-        assert!(host_refusal("tilo-runtime/2027.01", Host::Windows).is_some());
+        let windows = host_refusal("tilo-runtime/2027.01", Host::Windows)
+            .expect("Windows gets its runtime from the daemon");
+        assert!(windows.contains("Tilo daemon") && windows.contains("tilo-runtime/2027.01"));
         assert!(
             host_refusal("tilo-runtime/2027.01", Host::Linux).is_none(),
             "on Linux a runtime is a bundle like any package"
