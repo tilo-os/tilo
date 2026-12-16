@@ -274,3 +274,77 @@ tilo_test_env::scenario! {
         }
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_change_claiming_an_allowed_file_that_writes_the_kept_one_is_refused;
+
+    phase the_kept_file_is_refused_though_the_change_names_the_one_beside_it;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret();
+        let secret = node_of(&peer, SECRET);
+        let beside = node_of(&peer, BESIDE);
+        // The member's device names the file its share lets it move, and writes the one it is
+        // kept from: the claim a peer reads is not what the change does.
+        let message = member_change(
+            &peer,
+            (&key, &cert),
+            ("move", Some(BESIDE)),
+            |doc, nodes| {
+                let node = field_of(doc, nodes, SECRET);
+                doc.put(&node, "name", "stolen.md").unwrap();
+            },
+            now,
+        );
+        let refused = take(&mut peer, message, now)
+            .err()
+            .expect("the claim on the file beside the kept one covers the kept file");
+        assert_eq!(
+            node_of(&peer, SECRET),
+            secret,
+            "the kept file was renamed through a claim on the file beside it"
+        );
+        assert_eq!(
+            node_of(&peer, BESIDE),
+            beside,
+            "the file the claim named was changed by the refused change"
+        );
+        let said = format!("{:?} {}", refused.refusal, refused.reason);
+        for tell in [SECRET, "secret.md"] {
+            assert!(
+                !said.contains(tell),
+                "the refusal names the kept file ({tell}): {said}"
+            );
+        }
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_members_rename_of_a_file_the_workspace_shares_with_them_is_taken_in;
+
+    phase the_rename_lands_in_the_tree;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret();
+        let secret = node_of(&peer, SECRET);
+        let message = member_change(
+            &peer,
+            (&key, &cert),
+            ("move", Some(BESIDE)),
+            |doc, nodes| {
+                let node = field_of(doc, nodes, BESIDE);
+                doc.put(&node, "name", "diary.md").unwrap();
+            },
+            now,
+        );
+        take(&mut peer, message, now).expect("the member renames the file they may write");
+        let renamed = node_of(&peer, BESIDE).expect("the renamed file is in the tree");
+        assert!(
+            renamed.contains(&("name".to_owned(), "\"diary.md\"".to_owned())),
+            "the rename did not land: {renamed:?}"
+        );
+        assert_eq!(
+            node_of(&peer, SECRET),
+            secret,
+            "the rename of one file changed the one beside it"
+        );
+    }
+}
