@@ -401,6 +401,150 @@ async fn a_file_in_a_watched_folder_fires_its_shortcut_from_the_workspace_tree()
     host.shutdown().await;
 }
 
+/// The id of the node at `path` of `workspace`'s tree: what a share of it is given on.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+async fn tree_node(
+    puts: &tilo_workspace_service::files::Puts,
+    id: tilo_server_protocol::WorkspaceId,
+    path: &str,
+) -> String {
+    let mut found = None;
+    puts.read(id, &mut |tree| {
+        found = tree.live_node_ids().into_iter().find(|node| {
+            tree.path_for_id(node)
+                .is_some_and(|at| at.trim_start_matches('/') == path)
+        });
+        Ok(Value::Null)
+    })
+    .await
+    .expect("the tree is read");
+    found.expect("the path is a node of the tree")
+}
+
+/// A shortcut sees only what its saver sees: a file the saver's access does not show appearing
+/// in the shortcut's folder is no change of it, while a file in the part of the folder shared
+/// with them is.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_its_saver_cannot_see_is_no_change_of_a_folder_shortcut() {
+    use tilo_action_policy::{Answer, Grant, Grantee};
+    use tilo_workspace_service::workspaces::fixtures::admit_device;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let host = test_host(dir.path(), &key, &owner).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Home").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    let puts = workspaces.puts();
+    // The saver is a member whose files are only the folder `Inbox/mine` the owner shared
+    // with them.
+    let (_, theirs) = admit_device(workspaces, &workspace, &owner, 7).await;
+    let saver = hex::encode(theirs.user_public_key);
+    let owner_person = Grantee::person(hex::encode(owner.user_public_key));
+    tree_folder(&puts, id, "Inbox").await;
+    puts.change(id, None, &mut |tree| {
+        let inbox = tree
+            .resolve_path_ino("Inbox")
+            .ok_or_else(|| "the folder is not in the tree".to_owned())?;
+        tree.create_dir(inbox, "mine", tilo_clock::unix_now_ms())
+            .map(|_| Value::Null)
+            .ok_or_else(|| "the folder was not made".to_owned())
+    })
+    .await
+    .expect("the shared folder is in the tree");
+    let mine = tree_node(&puts, id, "Inbox/mine").await;
+    let [records, ..] = tilo_workspace_service::files::access::nodes(&workspace);
+    for command in [
+        WorkspaceMembershipCommand::Grant {
+            grant: Grant::new(
+                "no-files",
+                Grantee::person(saver.clone()),
+                records,
+                tilo_action_types::KindSet::READ,
+                Answer::Deny,
+                owner_person.clone(),
+            ),
+        },
+        WorkspaceMembershipCommand::Grant {
+            grant: Grant::new(
+                "share:mine",
+                Grantee::person(saver.clone()),
+                fs_protocol::file_action::node_scope(&workspace, &mine),
+                tilo_action_types::KindSet::READ,
+                Answer::Allow,
+                owner_person.clone(),
+            ),
+        },
+        WorkspaceMembershipCommand::Settings(SettingsChange::GrantSandbox {
+            capability: tilo_capabilities::CapOverride::grant(
+                Grantee::person(saver.clone()),
+                tilo_capabilities::Scope::FsPath(format!(
+                    "/var/workspace/.workspaces/{workspace}/Inbox"
+                )),
+                tilo_capabilities::Access::Read,
+            )
+            .with_id("inbox"),
+        }),
+    ] {
+        workspaces
+            .commit_own_membership(&workspace, command, None)
+            .await
+            .unwrap();
+    }
+    let described = workspaces
+        .described()
+        .await
+        .into_iter()
+        .find(|described| described.id().to_string() == workspace)
+        .expect("the workspace is held here");
+    let shortcut: Shortcut = serde_json::from_value(json!({
+        "id": "tidy",
+        "name": "Tidy",
+        "steps": [],
+        "triggers": [{"trigger": "file_changed", "capability": "inbox"}],
+    }))
+    .unwrap();
+    let armed = [Armed {
+        workspace: workspace.clone(),
+        shortcut,
+        saver: saver.clone(),
+        agent: None,
+        starter: theirs.device_public_key,
+        described,
+    }];
+    let mut watch = folders::FolderWatch::default();
+    watch
+        .watch(workspaces, folders::watched_folders(&armed))
+        .await;
+
+    // The file the saver cannot see comes first, so it would settle no later than theirs.
+    tree_file(&puts, id, "Inbox", "a-secret.pdf").await;
+    tree_file(&puts, id, "Inbox/mine", "scan.pdf").await;
+    let mut seen: Vec<String> = Vec::new();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !seen.iter().any(|file| file == "mine/scan.pdf") {
+            let settled = std::time::Instant::now() + folders::SETTLE * 2;
+            seen.extend(
+                watch
+                    .changes_at(workspaces, settled)
+                    .await
+                    .into_iter()
+                    .map(|change| change.file),
+            );
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the file in the shared folder is never a change of the shortcut's folder");
+    assert_eq!(
+        seen,
+        ["mine/scan.pdf"],
+        "only the file the saver sees is a change of their shortcut's folder"
+    );
+    host.shutdown().await;
+}
+
 /// A shortcut whose trigger is an event the Discord connector reports in one channel.
 fn on_connector_event() -> Shortcut {
     serde_json::from_value(json!({
