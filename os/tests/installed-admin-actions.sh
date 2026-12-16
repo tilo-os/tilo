@@ -7,8 +7,8 @@
 #   1. the compositor serves the admin control socket by default;
 #   2. any Notes window already open closes through its own action;
 #   3. `tilo open notes` succeeds;
-#   4. `tilo action list notes` answers, and offers Notes' new note;
-#   5. the state read (`tilo-control windows`) shows its new window;
+#   4. the state read (`tilo-control windows`) shows its new window;
+#   5. `tilo action list new note` offers the action to create a note;
 #   6. a note made through `tilo do notes#new-note` answers as typed data,
 #      and is then offered under its title;
 #   7. the Notes it opened closes again through its own action, pass or fail,
@@ -105,8 +105,10 @@ echo "admin actions: Notes opened through the action model"
 
 listed=""
 for _ in $(seq 1 30); do
-  listed=$(tilo action list new note) || fail "tilo action list failed"
-  grep -qi 'new note' <<<"$listed" && break
+  listed=$(tilo --json action list new note) || fail "tilo action list failed"
+  python3 -c 'import json,sys
+hits = json.load(sys.stdin)["hits"]
+sys.exit(not any(hit["path"].endswith(("#new-note", "#new_note")) for hit in hits))' <<<"$listed" && break
   listed=""
   sleep 1
 done
@@ -123,8 +125,10 @@ assert answer["status"] == "ok", answer' "$made" \
   || fail "notes#new-note did not answer as typed data: $made"
 found=""
 for _ in $(seq 1 30); do
-  found=$(tilo action list "$title") || fail "tilo action list failed"
-  grep -qF "$title" <<<"$found" && break
+  found=$(tilo --json action list "$title") || fail "tilo action list failed"
+  python3 -c 'import json,sys
+hits = json.load(sys.stdin)["hits"]
+sys.exit(not any(sys.argv[1] in hit["label"] for hit in hits))' "$title" <<<"$found" && break
   found=""
   sleep 1
 done

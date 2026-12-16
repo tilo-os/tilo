@@ -87,11 +87,35 @@ async fn open(reach: Reach<'_>) -> Result<Calls> {
 /// admits the connection and decides the workspace on each frame. Once chosen,
 /// a refusal there must never turn into a call on the device's own endpoint.
 async fn open_action(reach: Reach<'_>, workspace: Option<&str>, path: &str) -> Result<Calls> {
+    use tilo_actions::remote::{ActionProvider as _, Caller, CatalogueQuery};
+
     if let Some(socket) = crate::desktop::action_sockets(reach, workspace, path).first() {
         let line = tilo_action_line::LineClient::connect(socket.path())
             .context("connecting to this desktop's actions")?;
-        // No caller-selected workspace: the session supplies its own.
-        return Ok(Calls::in_workspace(std::sync::Arc::new(line), ""));
+
+        // The session scopes the catalogue to the workspace in front. The
+        // local action tree also filters providers by that workspace's id.
+        let query = CatalogueQuery {
+            max_results: 0,
+            ..CatalogueQuery::default()
+        };
+        let page = tokio::time::timeout(
+            tilo_actions::tree::ANSWER_WAIT,
+            line.query(&Caller::local_person(""), query),
+        )
+        .await
+        .context("waiting for the desktop's workspaces")?
+        .context("the desktop closed before answering")??;
+        let mut ids = page
+            .providers
+            .iter()
+            .map(|p| p.workspace.as_str())
+            .filter(|id| !id.is_empty());
+        let active = ids.next().context("the desktop has no active workspace")?;
+        if ids.any(|id| id != active) {
+            bail!("the desktop reported more than one workspace; name one with -w");
+        }
+        return Ok(Calls::in_workspace(std::sync::Arc::new(line), active));
     }
     open(reach).await
 }

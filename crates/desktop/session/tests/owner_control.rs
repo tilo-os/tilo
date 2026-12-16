@@ -142,32 +142,94 @@ fn session(root: &Path) -> Session {
     session
 }
 
+fn run_cli(session: &mut Session, root: &Path, args: &[&str]) -> std::process::Output {
+    use tilo_test_env::SpawnUnderEnvLock as _;
+    let mut command = std::process::Command::new(tilo_test_env::sibling_binary("tilo-cli", "tilo"));
+    command
+        .args(args)
+        .env_clear()
+        .env("HOME", root)
+        .env("XDG_RUNTIME_DIR", root)
+        .current_dir(root);
+    // The daemon fixture owns the environment lock on this thread.
+    // Only draining the pipes and waiting for exit can move off the session loop.
+    let process = command
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn_locked()
+        .unwrap();
+    let child = std::thread::spawn(move || process.wait_with_output().unwrap());
+    crate::common::wait_for(session, format!("tilo {args:?}"), |_| {
+        child.is_finished().then_some(())
+    });
+    child.join().unwrap()
+}
+
+#[test]
+fn the_owners_cli_creates_a_note_in_the_desktops_workspace() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = crate::common::private_home();
+    let dir = root.path().join(tilo_paths::login::SESSION_DIR);
+    std::fs::create_dir(&dir).unwrap();
+    let mut fixture = crate::common::linked::Builder::installing(crate::common::NOTES)
+        .start_with_admin_control(Some(dir.join("admin-control.sock")));
+    let opened = run_cli(&mut fixture.session, root.path(), &["open", "notes"]);
+    assert!(opened.status.success(), "{opened:?}");
+    fixture.until_published(crate::common::NOTES);
+    let offered = run_cli(
+        &mut fixture.session,
+        root.path(),
+        &["--json", "action", "list", "new note"],
+    );
+    assert!(offered.status.success(), "{offered:?}");
+    let actions: Value = serde_json::from_slice(&offered.stdout).unwrap();
+    assert!(
+        actions["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["path"]
+                .as_str()
+                .is_some_and(|path| path.ends_with("#new_note") || path.ends_with("#new-note"))),
+        "{actions}"
+    );
+    let made = run_cli(
+        &mut fixture.session,
+        root.path(),
+        &["do", "notes#new-note", "title=Packing list", "--json"],
+    );
+    assert!(made.status.success(), "{made:?}; offered: {offered:?}");
+    let answer: Value = serde_json::from_slice(&made.stdout).unwrap();
+    assert_eq!(answer["status"], "ok", "{answer}");
+    let listed = run_cli(
+        &mut fixture.session,
+        root.path(),
+        &["--json", "action", "list", "Packing list"],
+    );
+    assert!(listed.status.success(), "{listed:?}");
+    let found: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert!(
+        found["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["label"]
+                .as_str()
+                .is_some_and(|label| label.contains("Packing list"))),
+        "{found}"
+    );
+}
+
 /// An SSH login has the runtime directory but no graphical environment. Drive
 /// the same window through the installed command's walk before and after lock.
 #[test]
 fn the_owners_cli_obeys_the_desktop_lock() {
-    use tilo_test_env::SpawnUnderEnvLock as _;
-
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = crate::common::private_home();
     let dir = root.path().join(tilo_paths::login::SESSION_DIR);
     std::fs::create_dir(&dir).unwrap();
     let mut session = session(&dir);
-    let run = |session: &mut Session, args: &[&str]| {
-        let mut command =
-            std::process::Command::new(tilo_test_env::sibling_binary("tilo-cli", "tilo"));
-        command
-            .args(args)
-            .env_clear()
-            .env("HOME", root.path())
-            .env("XDG_RUNTIME_DIR", root.path())
-            .current_dir(root.path());
-        let child = std::thread::spawn(move || command.output_locked().unwrap());
-        crate::common::wait_for(session, format!("tilo {args:?}"), |_| {
-            child.is_finished().then_some(())
-        });
-        child.join().unwrap()
-    };
+    let run = |session: &mut Session, args: &[&str]| run_cli(session, root.path(), args);
     let listed = run(&mut session, &["action", "list", TITLE]);
     assert!(
         listed.status.success() && String::from_utf8_lossy(&listed.stdout).contains(TITLE),

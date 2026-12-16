@@ -123,6 +123,12 @@ impl Builder {
     /// The daemon or the session does not start, or a package cannot be installed.
     #[track_caller]
     pub fn start(self) -> Fixture {
+        self.start_with_admin_control(None)
+    }
+
+    /// Start with the owner's socket at the given path for a real CLI client.
+    #[track_caller]
+    pub fn start_with_admin_control(self, admin_control: Option<PathBuf>) -> Fixture {
         // What the daemon says of the calls it serves, at `RUST_LOG`'s word (warnings by default):
         // a link it closes and a call it refuses are explained there.
         crate::common::people::install_log();
@@ -170,6 +176,7 @@ impl Builder {
                     person: person.clone(),
                     collab: false,
                     app_socket: AppSocket::Launcher,
+                    admin_control,
                     apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
                     launch: Some(Rc::clone(&apps)),
                     launches: Arc::clone(&launch_record),
