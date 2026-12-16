@@ -1644,18 +1644,32 @@ action clear_found(lib: Library) (did: "cleared the books found online") {
     }
 }
 
-/// How far through a book the person is, as a sentence its card and row say.
-fn progress_of(b: Book, who: Actor) -> Text {
-    let total = b.chapters.len()
-    if finished_by(b, who) {
-        "Finished"
-    } else if my_progress(b, who) == .none {
-        "Unread"
-    } else if total == 0 {
-        ""
-    } else {
-        let ch = (my_chapter(b, who) + 1).clamp(1, total)
-        "Chapter {ch} of {total}"
+/// Keep the author's name and the current chapter together so a long chapter
+/// label never squeezes the title out of a narrow row.
+fn reading_line(b: Book, progress: Option<Progress>) -> Text {
+    let author = author_of(b)
+    if let p = progress {
+        let chapter = b.chapters.at(p.chapter)?.title ?? ""
+        let location = if chapter == "" { progress_of(b, progress, false) } else { chapter }
+        if not p.finished and location != "" { "{author} · {location}" } else { author }
+    } else { author }
+}
+
+/// A row has room for a percentage beside the title. A card has a full line
+/// for the chapter count and shows the fraction on its cover.
+fn progress_of(b: Book, progress: Option<Progress>, compact: Bool) -> Text {
+    match progress {
+        .none => "Unread",
+        .some(p) => if p.finished {
+            "Finished"
+        } else if compact {
+            let share = book_progress(b, p.chapter, saved_fraction(p))
+            "{(share * 100.0).to_int().min(99)}%"
+        } else {
+            let total = b.chapters.len()
+            let ch = (p.chapter + 1).clamp(1, total.max(1))
+            if total == 0 { "" } else { "Chapter {ch} of {total}" }
+        },
     }
 }
 
@@ -1965,7 +1979,7 @@ template view manage_books(
                         item: b,
                         title: b.title,
                         picture: b.cover,
-                        meta: [author_of(b), progress_of(b, invoker)],
+                        meta: [author_of(b), progress_of(b, my_progress(b, invoker), false)],
                         progress: shelf_progress(b, invoker),
                         aspect: .portrait,
                         selected: marked.contains(b.id),
@@ -2350,16 +2364,12 @@ view library(lib: Library) {
                     if let current = resume {
                         let share = shelf_progress(current, invoker) ?? 0.0
                         let pct = (share * 100.0).to_int().min(99)
-                        let chapter = current.chapters.at(my_chapter(current, invoker))?.title ?? ""
-                        let location = if chapter == "" {
-                            progress_of(current, invoker)
-                        } else { chapter }
                         stack(max: 36rem, gap: .tight) {
                             text("Continue reading", role: .heading)
                             ui.ListRow(
                                 item: current,
                                 title: current.title,
-                                secondary: "{author_of(current)} · {location}",
+                                secondary: reading_line(current, my_progress(current, invoker)),
                                 picture: current.cover,
                                 aspect: .portrait,
                                 value: if pct > 0 { "{pct}%" } else { "" },
@@ -2455,7 +2465,10 @@ view library(lib: Library) {
                                     item: b,
                                     title: b.title,
                                     picture: b.cover,
-                                    meta: [author_of(b), progress_of(b, invoker)],
+                                    meta: [
+                                        author_of(b),
+                                        progress_of(b, my_progress(b, invoker), false),
+                                    ],
                                     progress: shelf_progress(b, invoker),
                                     aspect: .portrait,
                                 ) {
@@ -4375,13 +4388,15 @@ view mark_page(m: Mark) {
 
 /// A book as a row: what it is, who wrote it, and how far the person is.
 view book_row(b: Book) {
+    let progress = my_progress(b, invoker)
     ui.ListRow(
         item: b,
         title: b.title,
-        secondary: author_of(b),
+        secondary: reading_line(b, progress),
         picture: b.cover,
         aspect: .portrait,
-        value: progress_of(b, invoker),
+        mark: if b.favorites.any(w -> w == invoker) { .star },
+        value: progress_of(b, progress, true),
     )
 }
 
