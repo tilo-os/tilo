@@ -105,16 +105,27 @@ fn kept_from_secret() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
     (peer, key, cert, now)
 }
 
-/// The member's change of the chunk: the file action `verb`, naming the node `named` (none
-/// when `None`), whose edit `edit` makes, as a device signs and sends it.
+/// The member's change of the tree's first chunk: the file action `verb`, naming the node
+/// `named` (none when `None`), whose edit `edit` makes, as a device signs and sends it.
 fn member_change(
     peer: &StatePeer,
+    device: (&SigningKey, &DeviceCert),
+    (verb, named): (&'static str, Option<&str>),
+    edit: impl FnOnce(&mut AutoCommit, &automerge::ObjId),
+    now: SystemTime,
+) -> NeighbourMsg {
+    member_change_in(peer, &chunk(), device, (verb, named), edit, now)
+}
+
+/// [`member_change`] as this device signs and sends the change of `record`.
+fn member_change_in(
+    peer: &StatePeer,
+    record: &str,
     (key, cert): (&SigningKey, &DeviceCert),
     (verb, named): (&'static str, Option<&str>),
     edit: impl FnOnce(&mut AutoCommit, &automerge::ObjId),
     now: SystemTime,
 ) -> NeighbourMsg {
-    let record = chunk();
     let mut doc = AutoCommit::load(&peer.document(FILES, &record).unwrap()).unwrap();
     doc.set_actor(automerge::ActorId::from(
         key.verifying_key().to_bytes().to_vec(),
@@ -130,7 +141,7 @@ fn member_change(
         Some(node) => did.on(node, node),
         None => did,
     };
-    let message = ActionContext::for_resource(&record, TREE_KIND, "Files")
+    let message = ActionContext::for_resource(record, TREE_KIND, "Files")
         .with_app(FILES, "Files")
         .with_described(described)
         .with_invoker(ActionInvoker::person(hex::encode(cert.user_public_key)))
@@ -154,7 +165,7 @@ fn member_change(
         peer: crate::peer_handle(envelope.author.as_bytes()),
         app_id: FILES.into(),
         cluster_id: WORKSPACE.into(),
-        document_id: record,
+        document_id: record.to_string(),
         envelope: Box::new(envelope),
         readers: None,
     }
@@ -183,9 +194,15 @@ fn take(
         })
 }
 
-/// The node `node` of the chunk as `peer` holds it: each field's text, `None` once it is gone.
+/// The node `node` of the tree's first chunk as `peer` holds it: each field's text, `None` once
+/// it is gone.
 fn node_of(peer: &StatePeer, node: &str) -> Option<Vec<(String, String)>> {
-    let doc = AutoCommit::load(&peer.document(FILES, &chunk()).unwrap()).unwrap();
+    node_of_in(peer, &chunk(), node)
+}
+
+/// [`node_of`] in `record`.
+fn node_of_in(peer: &StatePeer, record: &str, node: &str) -> Option<Vec<(String, String)>> {
+    let doc = AutoCommit::load(&peer.document(FILES, record).unwrap()).unwrap();
     let (_, nodes) = doc.get(ROOT, "nodes").unwrap()?;
     let (_, at) = doc.get(&nodes, node).unwrap()?;
     Some(
@@ -315,6 +332,146 @@ tilo_test_env::scenario! {
                 "the refusal names the kept file ({tell}): {said}"
             );
         }
+    }
+}
+
+/// The record of the tree's second chunk, which holds no node yet.
+fn second_chunk() -> String {
+    format!("derived:chunk.2@{}", tree_record())
+}
+
+/// An empty chunk: its map of nodes, holding none.
+fn empty_chunk_bytes(owner: &DeviceCert) -> Vec<u8> {
+    let mut doc = AutoCommit::new();
+    doc.put_object(ROOT, "nodes", ObjType::Map).unwrap();
+    doc.commit_edit("fixture", "nodes", &owner.user_public_key);
+    doc.save()
+}
+
+/// `kept_from_secret` with the tree's second chunk founded beside the first, holding no node: a
+/// change of that chunk is a change of the tree's, and the node beside it is kept elsewhere.
+fn kept_from_secret_beside_an_empty_chunk() -> (StatePeer, SigningKey, DeviceCert, SystemTime) {
+    let owner = crate::fixture::device(1, 2);
+    let now = crate::fixture::at();
+    let mut peer = crate::fixture::Founding::by(&owner).empty();
+    crate::fixture::found(
+        &mut peer,
+        (&owner.0, &owner.1),
+        std::slice::from_ref(&owner.1),
+        vec![
+            crate::fixture::document(FILES, &chunk(), TREE_KIND, chunk_bytes(&owner.1)),
+            crate::fixture::document(
+                FILES,
+                &second_chunk(),
+                TREE_KIND,
+                empty_chunk_bytes(&owner.1),
+            ),
+        ],
+        now,
+    );
+    let (key, cert, person) = add_member_with(&mut peer, &owner.0, now, 5, 6);
+    peer.governance_mut()
+        .put_member_grants(
+            &[Grant::new(
+                "kept-from-secret",
+                Grantee::person(hex::encode(person)),
+                node_scope(SECRET),
+                tilo_action_types::KindSet::READ_UNDOABLE,
+                Answer::Deny,
+                Grantee::person(hex::encode(owner.1.user_public_key)),
+            )],
+            &owner.0,
+            now,
+        )
+        .unwrap();
+    (peer, key, cert, now)
+}
+
+tilo_test_env::scenario! {
+    fn a_kept_file_cannot_be_written_through_another_chunk;
+
+    phase the_kept_node_written_into_a_chunk_that_does_not_hold_it_is_refused;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret_beside_an_empty_chunk();
+        let secret = node_of(&peer, SECRET);
+        // The member writes the kept node into the tree's second chunk, which holds no node, as
+        // whoever reads the tree's chunks as one tree would take it: the chunk's record keeps no
+        // node, and the tree's does.
+        let message = member_change_in(
+            &peer,
+            &second_chunk(),
+            (&key, &cert),
+            ("write", None),
+            |doc, nodes| {
+                let node = doc.put_object(nodes, SECRET, ObjType::Map).unwrap();
+                doc.put(&node, "name", "stolen.md").unwrap();
+                doc.put(&node, "parent", "trip").unwrap();
+                doc.put(&node, "kind", "file").unwrap();
+            },
+            now,
+        );
+        take(&mut peer, message, now)
+            .err()
+            .expect("a chunk that does not hold the kept node was taken as making one");
+        assert_eq!(
+            node_of(&peer, SECRET),
+            secret,
+            "the kept file was renamed through the chunk beside its own"
+        );
+        assert!(
+            node_of_in(&peer, &second_chunk(), SECRET).is_none(),
+            "the kept node was written into the chunk beside its own"
+        );
+    }
+}
+
+tilo_test_env::scenario! {
+    fn a_kept_file_cannot_be_wiped_by_replacing_the_map_of_nodes;
+
+    phase replacing_the_map_of_nodes_is_not_the_change_to_make;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret();
+        let secret = node_of(&peer, SECRET);
+        let beside = node_of(&peer, BESIDE);
+        // The member replaces the chunk's map of nodes with one naming only the file its share
+        // covers: every node the map held is written by the change.
+        let message = member_change(&peer, (&key, &cert), ("write", None), |doc, _| {
+            let nodes = doc.put_object(ROOT, "nodes", ObjType::Map).unwrap();
+            let node = doc.put_object(&nodes, BESIDE, ObjType::Map).unwrap();
+            doc.put(&node, "name", "notes.md").unwrap();
+            doc.put(&node, "parent", "trip").unwrap();
+            doc.put(&node, "kind", "file").unwrap();
+        }, now);
+        take(&mut peer, message, now)
+            .err()
+            .expect("replacing the map of nodes took the kept file with it");
+        assert_eq!(
+            node_of(&peer, SECRET),
+            secret,
+            "the kept file was wiped by replacing the map of nodes"
+        );
+        assert_eq!(
+            node_of(&peer, BESIDE),
+            beside,
+            "the file the replacement kept was changed by the refused change"
+        );
+    }
+
+    phase the_map_of_nodes_deleted_is_not_the_change_to_make;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret();
+        let secret = node_of(&peer, SECRET);
+        let message = member_change(&peer, (&key, &cert), ("trash", None), |doc, _| {
+            doc.delete(ROOT, "nodes").unwrap();
+        }, now);
+        take(&mut peer, message, now)
+            .err()
+            .expect("deleting the map of nodes took the kept file with it");
+        assert_eq!(
+            node_of(&peer, SECRET),
+            secret,
+            "the kept file was wiped by deleting the map of nodes"
+        );
     }
 }
 
