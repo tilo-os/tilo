@@ -261,12 +261,12 @@ view style_menu(compact: Bool) {
 /// `current`). The others are a switch away in the bar, not a second shell under this one, so the
 /// view draws the front workspace's rows and no other's — two workspaces side by side would halve
 /// the room every window has, and an empty one would take half of it for nothing.
-view strips_view(a: Layout, lists: Bool) {
+view strips_view(a: Layout, lists: Bool, shared: Text) {
     let maximizing = maximized_strips(a)
     if not maximizing.is_empty() {
         row(gap: .group, fill) {
             for s in maximizing {
-                strip_window(a, s, lists, fill(1))
+                strip_window(a, s, lists, shared, fill(1))
             }
         }
     } else if let workspace = shown_workspace(a) {
@@ -281,7 +281,7 @@ view strips_view(a: Layout, lists: Bool) {
                 // The room the person sees is this view's, not the scrolled content's: `space`
                 // inside the scroll is the room the content could take, so the phone's one
                 // window is chosen here and carried down.
-                workspace_rows(a, workspace.key, lists, space.compact, fill(1))
+                workspace_rows(a, workspace.key, lists, shared, space.compact, fill(1))
             }
         }
     } else if a.waiting {
@@ -397,10 +397,10 @@ view start_cards() {
 /// The rows of one workspace this part's display shows, filling the room the shell gives them:
 /// they stand under one another, each the height of its share of the shell. One display shows
 /// every row; displays worked on apart each show their own.
-view workspace_rows(a: Layout, workspace: Text, lists: Bool, compact: Bool) {
+view workspace_rows(a: Layout, workspace: Text, lists: Bool, shared: Text, compact: Bool) {
     stack(gap: .group, fill) {
         for held in rows_of(a, workspace).filter(r -> row_shown_here(a, r)) {
-            rows_of_the_shell(a, held, lists, compact, fill(1))
+            rows_of_the_shell(a, held, lists, shared, compact, fill(1))
         }
     }
 }
@@ -414,13 +414,13 @@ view workspace_rows(a: Layout, workspace: Text, lists: Bool, compact: Bool) {
 ///
 /// A row is not named here: the strip a person is in is what the bar's strip pill says, and the
 /// row itself carries no label of its own (docs/design-language.md, `BarChip`).
-view rows_of_the_shell(a: Layout, held: LayoutRow, lists: Bool, compact: Bool) {
+view rows_of_the_shell(a: Layout, held: LayoutRow, lists: Bool, shared: Text, compact: Bool) {
     let strips = strips_of(a, held.key)
     let front = strips.find(s -> s.key == strip_in_front(a)) ?? strips.last()
     stack(gap: .related, fill) {
         if compact {
             if let s = front {
-                strip_window(a, s, lists, fill(1))
+                strip_window(a, s, lists, shared, fill(1))
             } else {
                 ui.EmptyState("No window here yet", inline: true)
             }
@@ -431,14 +431,14 @@ view rows_of_the_shell(a: Layout, held: LayoutRow, lists: Bool, compact: Bool) {
             scroll(axis: .horizontal, offset: held.pan, fill) {
                 // The row fills the scroll's room, so its windows stand the height between the
                 // bar and the dock, whatever the place in front draws.
-                row_of_windows(a, held, strips, lists, fill)
+                row_of_windows(a, held, strips, lists, shared, fill)
             }
         } else {
             // The front strip is kept in view: a person who moves between windows (a press on a
             // window, a key that brings another forward) is shown the strip they moved to, at
             // the pace the motion sets from their recent input, rather than left to pan for it.
             scroll(axis: .horizontal, keep: "front", fill) {
-                row_of_windows(a, held, strips, lists, fill)
+                row_of_windows(a, held, strips, lists, shared, fill)
             }
         }
     }
@@ -447,7 +447,13 @@ view rows_of_the_shell(a: Layout, held: LayoutRow, lists: Bool, compact: Bool) {
 /// The windows of a row side by side, each the share of the row its width names, with each gap
 /// after a window a drop target of its own: what a row in front holds, drawn at the desktop's
 /// pan, and what a row that scrolls itself holds.
-view row_of_windows(a: Layout, held: LayoutRow, strips: List<LayoutStrip>, lists: Bool) {
+view row_of_windows(
+    a: Layout,
+    held: LayoutRow,
+    strips: List<LayoutStrip>,
+    lists: Bool,
+    shared: Text,
+) {
     // Each gap between two windows is a drop target of its own (`gap_here`), so a tab or a
     // window's bar carried into the row lands at that place in it: the row's own gap is the room
     // those targets take.
@@ -457,7 +463,7 @@ view row_of_windows(a: Layout, held: LayoutRow, strips: List<LayoutStrip>, lists
             // carried edge is seen where the person put it, and never narrower than the least its
             // bar, its tabs and an app need: a row of more windows than that holds scrolls along
             // it.
-            row_window(a, s, lists, fill(strip_weight(s).to_float()), min: 44rem)
+            row_window(a, s, lists, shared, fill(strip_weight(s).to_float()), min: 44rem)
             // Only between two windows: the row's last window reaches the shell's edge, as its
             // first reaches the other.
             if strip_after(strips, s) != "" {
@@ -516,11 +522,11 @@ action drop_place_here(a: Layout, next: LayoutStrip, target: host.Resource) (
 /// the leading window's trailing edge: the border a person drags is the one whose width the drag
 /// changes, so no border belongs to two windows. The row's first window's leading edge is the
 /// row's own start, which has nothing to give: it is no grip.
-view row_window(a: Layout, s: LayoutStrip, lists: Bool) {
+view row_window(a: Layout, s: LayoutStrip, lists: Bool, shared: Text) {
     if s.leaving {
         leaving_window(a, s)
     } else {
-        standing_window(a, s, lists, true)
+        standing_window(a, s, lists, shared == s.key, true)
     }
 }
 
@@ -540,11 +546,11 @@ view row_window(a: Layout, s: LayoutStrip, lists: Bool) {
 /// gets a window of its own. Every one is an arranging action of the session's, so a press, a key
 /// and an agent make the same change, attributed and undoable. A window's bar likewise carries
 /// its place's document, so another window's bar takes it as a tab.
-view strip_window(a: Layout, s: LayoutStrip, lists: Bool) {
+view strip_window(a: Layout, s: LayoutStrip, lists: Bool, shared: Text) {
     if s.leaving {
         leaving_window(a, s)
     } else {
-        standing_window(a, s, lists, false)
+        standing_window(a, s, lists, shared == s.key, false)
     }
 }
 
@@ -560,8 +566,60 @@ view leaving_window(a: Layout, s: LayoutStrip) {
     }
 }
 
+/// A single independent surface cannot host frame controls inside its own
+/// toolbar. Decide once at the display root so the bar and the window
+/// always agree, including during a resize.
+fn shared_bar_strip(a: Layout, width: Float) -> Option<LayoutStrip> {
+    let c = shell
+    if width < 78.0
+        or not on_primary()
+        or shown_style() != "so.tilo.shell:strips"
+        or bar_is_traditional(c)
+        or c.editing != ""
+        or c.tuned
+        or device.continuity.offer != ""
+        or not c.bar_shown
+        or c.bar_edge != .top
+        or c.bar_showing != .always
+        or c.bar_fit != .full
+        or device.overlays.ask != ""
+        or not device.shares.sharing.is_empty()
+        or not device.shares.starting.is_empty() {
+        return .none
+    }
+    let here = strips_here(a)
+    if here.len() != 1 {
+        return .none
+    }
+    if let s = here.first() {
+        let placed = places_of(a, s.key)
+        if s.key != strip_in_front(a) or s.floating or s.leaving or placed.len() != 1 {
+            return .none
+        }
+        if let p = placed.first(), w = shown_window(p) {
+            // A field, an app's own commands and a live page need their local row.
+            if w.bar != .none
+                or w.elsewhere
+                or w.as_page
+                or w.not_responding
+                or w.bar_field != ""
+                or w.bar_location != "" and w.bar_location != w.title
+                or query_of(p.key) != .none {
+                return .none
+            }
+            if let r = placed_resource(p.resource) {
+                if p.shown_as != "" or meta(r).opens {
+                    return .none
+                }
+            }
+            return .some(s)
+        }
+    }
+    .none
+}
+
 /// A window that stands: its places, its bar and its content, drawn as the style shows a window.
-view standing_window(a: Layout, s: LayoutStrip, lists: Bool, resizable: Bool) {
+view standing_window(a: Layout, s: LayoutStrip, lists: Bool, shared: Bool, resizable: Bool) {
     let in_front = s.key == strip_in_front(a)
     let placed = places_of(a, s.key)
     let chosen = placed.find(p -> p.key == s.active)
@@ -578,6 +636,7 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, resizable: Bool) {
             name: window_name(shown),
             glyph: window_glyph(shown),
             focused: in_front,
+            bar_in_shell: shared,
             keep: if in_front { "front" } else { "" },
             lists_actions: lists_the_shown(shown),
             carries: place_bar(shown),
@@ -608,7 +667,9 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, resizable: Bool) {
                 // The window's own class, read where the strip is: the bar's view is laid in a
                 // slot one control wide, whose space would fold the bar's controls on every
                 // window.
-                window_controls(s, shown, lists, space.compact)
+                if not shared {
+                    window_controls(s, shown, lists, space.compact)
+                }
             }
             tabs: {
                 // The bar's leading area: the window's own find while it is open, taking the
@@ -2472,11 +2533,12 @@ view strip_before(a: Layout) {
 /// strip shown numbered against the workspace's count. Nothing while the workspace is one strip
 /// that holds nothing: there is nowhere else to go, nothing to count, and a new strip would be as
 /// empty as this one.
-view strip_count(a: Layout) {
+view strip_count(a: Layout, strip_menu: Bool) {
     if let held = shown_workspace(a) {
         let rows = rows_of(a, held.key)
         if let current = row_in_front_here(a, rows) {
-            if rows.len() > 1 or row_holds_a_window(a, current.key) {
+            // New strip is already in the shared bar. Keep the app edge clear.
+            if rows.len() > 1 or not strip_menu and row_holds_a_window(a, current.key) {
                 let at = rows.index_of(current) ?? 0
                 let number = at + 1
                 // The count and the new-strip press stand on one card: the band's windows run

@@ -6577,6 +6577,11 @@
           "type": "bool"
         },
         {
+          "name": "bar_in_shell",
+          "doc": "The surrounding shell hosts the controls for this single window. A tab strip still takes its own row when a second place appears.",
+          "type": "bool"
+        },
+        {
           "name": "carries",
           "doc": "The resource the window's bar carries when a person picks it up, by its published address: a place on the canvas is dragged onto a composer, or back onto the canvas, by its own bar ([`ui.DragSource`](super::drag_source::DragSource), `shell.md` §8.1). Empty leaves the bar no source, as a foreign window's bar has nothing to carry.",
           "type": {

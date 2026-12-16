@@ -87,7 +87,7 @@ view shell_view(a: Layout) screen "Desktop shell" {
             if space.compact {
                 ui.Backdrop()
             } else {
-                shell_around(a, shown_style() == "so.tilo.shell:desktop") {
+                shell_around(a, shown_style() == "so.tilo.shell:desktop", .none) {
                     if shown_style() == "so.tilo.shell:desktop" {
                         editor_windows(a, fill)
                     } else {
@@ -169,7 +169,7 @@ view clock(compact: Bool) {
 /// person needs on any screen — the time, the notices and the person — and a question put to
 /// the person. The style and the workspaces are in the person's own menu and in Settings,
 /// not in a control that is always there (`canvas_keeps`).
-view bar() {
+view bar(shared: Option<LayoutStrip>) {
     let s = shell
     let roomy = space.width_class == .expanded or space.width_class == .wide
     // What the bar's room allows each part: a part is drawn in a box of its own size, so it is
@@ -213,7 +213,9 @@ view bar() {
         ui.DragRun(
             axis: .horizontal,
             name: "Top bar",
-            gap: if beside_clock { .tight } else if compact { .sibling } else { .section },
+            gap: if beside_clock {
+                .tight
+            } else if compact or not wide { .sibling } else { .section },
         ) {
             on drop(moved: BarPart, at: Int): place_part(s, moved, at)
             for part in s.bar_parts {
@@ -244,10 +246,35 @@ view bar() {
                                         on choose: open_style_settings(s)
                                     }
                                 }
-                                bar_part(part, narrow, compact, wide, sharing)
+                                if part.kind == .strip and shared != .none {
+                                    row(gap: .related, align: .center) {
+                                        strip_part()
+                                        if let s = shared, p = strip_place(layout, s) {
+                                            ui.Text(
+                                                place_own_title(p),
+                                                role: .label,
+                                                lines: 1,
+                                                truncate,
+                                                max: 11rem,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    bar_part(part, narrow, compact, wide, sharing)
+                                }
                             }
                         }
                     }
+                }
+            }
+            trailing: {
+                if let single = shared {
+                    window_controls(
+                        single,
+                        strip_place(layout, single),
+                        shell_lists(false, true),
+                        false,
+                    )
                 }
             }
         }
@@ -358,7 +385,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
     } else if part.kind == .clock {
         clock_or_news(compact, narrow)
     } else if part.kind == .menu {
-        row(gap: .related, align: .center) {
+        row(gap: if wide { .related } else { .tight }, align: .center) {
             ui.MenuButton(
                 "Tilo",
                 icon: .tilo,
@@ -391,20 +418,11 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
             // person picked is never out of reach, and no control is pressed into its neighbour
             // to keep it here.
             if not narrow {
-                style_menu(compact)
+                style_menu(compact or not wide)
             }
         }
     } else if part.kind == .workspace {
-        row(gap: .related, align: .center) {
-            workspace_menu(narrow, compact, wide)
-            // Where this session runs, when it is a window of a desktop it did not start: said
-            // quietly beside the workspace's name, never instead of it, and never on a device
-            // that owns its machine.
-            let hosted_at = layout.hosted_at
-            if not narrow and hosted_at != "" {
-                ui.Chip(std.say("Hosted at {hosted_at}"), icon: .monitor)
-            }
-        }
+        workspace_menu(narrow, compact, wide)
     } else if part.kind == .app_menu {
         action_bar(layout, BarRoom.menus)
     } else if part.kind == .strip {
@@ -587,16 +605,23 @@ view workspace_menu(narrow: Bool, compact: Bool, wide: Bool) {
         // A compact bar has the clock and the status beside the menu already, so the workspace
         // keeps its icon there; its name stands where there is room for it, and gives way too
         // where a folder or something live needs the room below a wide bar.
+        // The monitor marks a hosted session. Its full name belongs
+        // with the workspace choices, where it can be read even on a tablet.
+        let hosted_at = layout.hosted_at
         let icon_only = compact or narrow or live_on_bar() and not wide
         ui.MenuButton(
             name,
-            icon: if icon_only { .layers },
+            icon: if hosted_at != "" { .monitor } else if icon_only { .layers },
             icon_only: icon_only,
             role: .bar,
             size: if shell.bar_size == .small {
                 .small
             } else if shell.bar_size == .large { .large } else { .regular },
         ) {
+            if hosted_at != "" {
+                ui.MenuItem(std.say("Hosted at {hosted_at}"), icon: .monitor, disabled: true)
+                ui.MenuSeparator()
+            }
             for w in layout.workspaces {
                 if w.home != "" {
                     // Where the shell is a page, each workspace is a page of its own: the menu

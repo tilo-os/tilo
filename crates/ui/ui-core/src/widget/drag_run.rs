@@ -531,7 +531,7 @@ impl DragRun {
                 // sliver of itself; a run too narrow for its parts overflows whole, which its
                 // owner sees and gives parts up for.
                 let mut groups = Vec::with_capacity(3);
-                let mut columns = Grid::columns_keeping_content(3).gap(Rhythm::Tight);
+                let mut columns = Grid::balanced_bar().gap(Rhythm::Tight);
                 for (group, distribute) in [
                     (RunGroup::Leading, Distribute::Start),
                     (RunGroup::Center, Distribute::Center),

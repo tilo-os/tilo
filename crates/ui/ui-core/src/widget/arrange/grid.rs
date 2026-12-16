@@ -29,6 +29,7 @@ pub struct GridLayout {
     /// Each item as tall as its content rather than its row: a dashboard's cards of different
     /// lengths, which would otherwise stand with empty space under the shorter ones.
     hug: bool,
+    hug_center: bool,
 }
 
 impl GridLayout {
@@ -70,10 +71,15 @@ impl Layout for GridLayout {
         lead_container(
             Style {
                 display: taffy::Display::Grid,
-                grid_template_columns: vec![repeat(
-                    self.count.max(1),
-                    vec![minmax(min, fr(1.0_f32))],
-                )],
+                grid_template_columns: if self.hug_center {
+                    let side = minmax(min, fr(1.0_f32));
+                    vec![repeat(
+                        1,
+                        vec![side, taffy::style_helpers::max_content(), side],
+                    )]
+                } else {
+                    vec![repeat(self.count.max(1), vec![minmax(min, fr(1.0_f32))])]
+                },
                 grid_auto_rows: vec![taffy::style_helpers::auto()],
                 align_items: Some(if self.hug {
                     taffy::AlignItems::Start
@@ -135,6 +141,7 @@ impl Arranged<GridLayout> {
             count: 1,
             items: usize::MAX,
             hug: false,
+            hug_center: false,
         })
     }
 
@@ -146,6 +153,7 @@ impl Arranged<GridLayout> {
             count: count.max(1),
             items: usize::MAX,
             hug: false,
+            hug_center: false,
         })
     }
 
@@ -159,7 +167,16 @@ impl Arranged<GridLayout> {
             count: count.max(1),
             items: usize::MAX,
             hug: false,
+            hug_center: false,
         })
+    }
+
+    /// Fit the middle group to its contents. Equal outer tracks keep a
+    /// short clock centred and leave the remaining width for navigation.
+    pub(crate) fn balanced_bar() -> Self {
+        let mut grid = Self::columns_keeping_content(3);
+        grid.layout.hug_center = true;
+        grid
     }
 
     /// Items as tall as their content, each at the top of its row.

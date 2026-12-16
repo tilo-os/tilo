@@ -28,7 +28,12 @@
 ///
 /// `traditional` makes this the traditional desktop's chrome: its bar lists the window in
 /// front's actions, and its own bar is drawn (`top_bar`). The desktop style passes it.
-template view shell_around(front: Option<Layout>, traditional: Bool, content: View) {
+template view shell_around(
+    front: Option<Layout>,
+    traditional: Bool,
+    shared: Option<LayoutStrip>,
+    content: View,
+) {
     let s = shell
     let dock_width = if space.compact { space.width * space.rem } else { 0.0 }
     // A dock that stays in sight takes its own room at the foot, so the windows stop at its top
@@ -58,7 +63,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                 fill,
             ) {
                 if bar_shows(s) and s.bar_edge == .top {
-                    bar_on_edge(s, traditional)
+                    bar_on_edge(s, traditional, shared)
                 }
                 if dock_takes_room and s.dock_edge == .top {
                     row(
@@ -97,7 +102,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                     }
                 }
                 if bar_shows(s) and s.bar_edge != .top {
-                    bar_on_edge(s, traditional)
+                    bar_on_edge(s, traditional, shared)
                 }
             }
             if let d = s.docks.find(d -> d.edge == .bottom) {
@@ -417,7 +422,7 @@ fn shell_lists(traditional: Bool, roomy: Bool) -> Bool {
 /// style's chrome and `body` the places: every style that shows the layout beside the
 /// shell's bar and dock draws through this, so no style repeats the chrome.
 template view style_shell(a: Layout, traditional: Bool, body: View) {
-    shell_around(a, traditional, body)
+    shell_around(a, traditional, .none, body)
 }
 
 /// Strips
@@ -425,10 +430,11 @@ template view style_shell(a: Layout, traditional: Bool, body: View) {
 /// The person's places as windows in rows and strips, scrolled sideways (`strips_view`).
 view strips(a: Layout) {
     let lists = shell_lists(false, space.width_class == .expanded or space.width_class == .wide)
+    let shared = shared_bar_strip(a, space.width)
     layers(fill) {
-        style_shell(a, false) {
+        shell_around(a, false, shared) {
             layers(fill) {
-                strips_view(a, lists, fill)
+                strips_view(a, lists, shared?.key ?? "", fill)
                 // Where the person is among the strips, each card at its own edge of the band.
                 // The stack is placed here, not in the views: a view call is a boundary of its
                 // own, and a stack placed inside one never reaches this layer — it stands at the
@@ -451,7 +457,7 @@ view strips(a: Layout) {
                     align: .center,
                     padding: if remote { .related } else { .group },
                 ) {
-                    strip_count(a)
+                    strip_count(a, shared != .none)
                 }
             }
         }
@@ -465,7 +471,7 @@ view strips(a: Layout) {
                 max: s.float_width.to_float() * 1dp,
                 height: s.float_height.to_float() * 1dp,
             ) {
-                strip_window(a, s, lists, fill)
+                strip_window(a, s, lists, "", fill)
             }
         }
     }
@@ -560,7 +566,7 @@ view dock_ground(s: Shell, edge: Edge, compact_width: Float) {
 /// under it. Its ground is the theme's material for the bar's style either way; how much of the
 /// output it spans is what its fit says. `traditional` draws the desktop style's bar, which lists
 /// the window in front's commands (`top_bar`).
-view bar_on_edge(s: Shell, traditional: Bool) {
+view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
     let on_top = s.bar_edge == .top
     // The stack holds the bar at its own height: the bar fills the shell's width, and takes no
     // share of its height, so the shell's windows get the room the bar leaves.
@@ -574,7 +580,7 @@ view bar_on_edge(s: Shell, traditional: Bool) {
                     material: if s.bar_finish == .translucent { .glass } else { .calm },
                     fill,
                 ) {
-                    top_bar(traditional)
+                    top_bar(traditional, shared)
                 }
             }
         } else if s.bar_fit == .full {
@@ -586,7 +592,7 @@ view bar_on_edge(s: Shell, traditional: Bool) {
                     material: if s.bar_finish == .translucent { .glass } else { .calm },
                     fill,
                 ) {
-                    top_bar(traditional)
+                    top_bar(traditional, shared)
                 }
             }
         } else if on_top {
@@ -597,7 +603,7 @@ view bar_on_edge(s: Shell, traditional: Bool) {
                     edge: .top,
                     material: if s.bar_finish == .translucent { .glass } else { .calm },
                 ) {
-                    top_bar(traditional)
+                    top_bar(traditional, shared)
                 }
             }
         } else {
@@ -608,7 +614,7 @@ view bar_on_edge(s: Shell, traditional: Bool) {
                     edge: .bottom,
                     material: if s.bar_finish == .translucent { .glass } else { .calm },
                 ) {
-                    top_bar(traditional)
+                    top_bar(traditional, shared)
                 }
             }
         }
@@ -622,7 +628,7 @@ view bar_on_edge(s: Shell, traditional: Bool) {
 ///
 /// `traditional` is the desktop style's chrome: its bar lists the focused window's commands
 /// whatever the chrome's own preset, so `top_bar` draws `traditional_bar`.
-view top_bar(traditional: Bool) {
+view top_bar(traditional: Bool, shared: Option<LayoutStrip>) {
     // A display that is not the one in use carries the compact bar, whichever style the person
     // picked: its traditional bar lists the focused window's commands, which are the commands of
     // the window the person is working in, on the display they are working on.
@@ -632,13 +638,13 @@ view top_bar(traditional: Bool) {
             if (traditional or bar_is_traditional(shell)) and on_primary() {
                 traditional_bar(fill)
             } else {
-                bar(fill)
+                bar(.none, fill)
             }
         }
     } else if (traditional or bar_is_traditional(shell)) and on_primary() {
         traditional_bar()
     } else {
-        bar()
+        bar(shared)
     }
 }
 

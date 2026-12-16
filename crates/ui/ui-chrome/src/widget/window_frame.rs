@@ -73,6 +73,9 @@ pub struct WindowFrameProps {
     /// bar's window menu): its header's actions that do not fit give way with no API of
     /// their own. Without it what does not fit goes behind the header's API.
     pub lists_actions: bool,
+    /// The surrounding shell hosts the controls for this single window.
+    /// A tab strip still takes its own row when a second place appears.
+    pub bar_in_shell: bool,
     /// The frame's controls (close, and what else the shell offers on the window), at the
     /// trailing end of the window's bar.
     #[component(part)]
@@ -154,6 +157,7 @@ impl Default for WindowFrameProps {
             glyph: None,
             focused: false,
             lists_actions: false,
+            bar_in_shell: false,
             controls: None,
             tabs: None,
             carries: None,
@@ -200,6 +204,7 @@ pub struct WindowFrame {
     name: Option<String>,
     focused: bool,
     lists_actions: bool,
+    bar_in_shell: bool,
     layers: Layers,
     /// The part a host is changing: 0 for the controls, 1 for the tabs, 2 for the content.
     editing: usize,
@@ -425,6 +430,7 @@ impl Described for WindowFrame {
             glyph,
             focused,
             lists_actions,
+            bar_in_shell,
             controls,
             tabs,
             carries,
@@ -484,6 +490,7 @@ impl Described for WindowFrame {
             name,
             focused,
             lists_actions,
+            bar_in_shell,
             layers,
             editing: 2,
             tabbed,
@@ -552,12 +559,15 @@ impl Described for WindowFrame {
             return false;
         }
         let glyph = props.glyph.as_deref().and_then(Icon::from_name);
-        let bar_changed =
-            self.name != props.name || self.glyph != glyph || self.focused != props.focused;
+        let bar_changed = self.name != props.name
+            || self.glyph != glyph
+            || self.focused != props.focused
+            || self.bar_in_shell != props.bar_in_shell;
         self.key = props.key;
         self.name = props.name;
         self.glyph = glyph;
         self.focused = props.focused;
+        self.bar_in_shell = props.bar_in_shell;
         // A new title can arrive without a layout change. Replace the name in the mounted
         // bar so its row requests a remount, keeping the frame, its controls and body in place.
         if bar_changed
@@ -742,11 +752,11 @@ impl WindowFrame {
     /// Offer the content's header row the window's bar — or take it away while the window's
     /// own tabs are the bar — and show the frame's own bar when nothing takes it.
     fn offer_bar(&mut self, m: &HeaderRowMetrics) {
-        if self.tabbed {
+        if self.tabbed || self.bar_in_shell {
             if let Some(body) = self.body_mut() {
                 crate::widget::window_header::offer_window_bar(body.as_mut(), None);
             }
-            self.merged = false;
+            self.merged = !self.tabbed;
             return;
         }
         let bar = WindowBar {
@@ -852,6 +862,11 @@ impl WindowFrame {
 
     /// The bar's row: the content's header row when it holds the bar, else the frame's own.
     fn bar_row(&self, m: &HeaderRowMetrics) -> Rect {
+        if self.bar_in_shell && !self.tabbed {
+            // The first line of an independent surface belongs to its app.
+            // It must never act as a drag or context-menu target for the frame.
+            return Rect::ZERO;
+        }
         if self.merged {
             return self
                 .layers
@@ -1328,7 +1343,11 @@ impl Decorator for WindowFrame {
             clippy::cast_possible_truncation,
             reason = "a header row measure fits f32"
         )]
-        let height = Length::Dp(m.height as f32);
+        let height = Length::Dp(if self.bar_in_shell && !self.tabbed {
+            0.0
+        } else {
+            m.height as f32
+        });
         let mut fit = Fit::hug();
         fit.height.min = Some(height);
         fit.height.max = Some(height);
@@ -1359,7 +1378,7 @@ impl Decorator for WindowFrame {
         };
         self.bar = self.bar_row(&m);
         let mut controls = self.controls_rect();
-        if self.merged && controls.area() > 0.0 {
+        if self.merged && !self.bar_in_shell && controls.area() > 0.0 {
             let by = self.controls_offset(&m, self.bar, controls);
             if by != Vec2::ZERO {
                 self.layers.offset_child(taffy, OVERLAY, by);
@@ -2179,6 +2198,31 @@ mod tests {
             (body.y0 - bar.y1).abs() < 0.5 && (body.y1 - rect.y1).abs() < 0.5,
             "the window's content fills it under its one bar: {body:?} under {bar:?}"
         );
+    }
+
+    #[test]
+    fn shell_controls_leave_the_first_line_to_the_application() {
+        let rect = Rect::new(0.0, 0.0, 480.0, 360.0);
+        let mut frame = WindowFrame::from_props(
+            "w",
+            WindowFrameProps {
+                name: Some("Terminal".to_owned()),
+                bar_in_shell: true,
+                body: Some(Box::new(Spacer::new())),
+                ..WindowFrameProps::default()
+            },
+        );
+        laid_out(&mut frame, rect);
+        assert_eq!(frame.bar, Rect::ZERO);
+        let (_, body) = parts(&frame);
+        assert_eq!(body, frame.rect);
+        assert!((body.height() - rect.height()).abs() < 0.5);
+        assert!(frame.set_props(WindowFrameProps {
+            name: Some("Terminal".to_owned()),
+            ..WindowFrameProps::default()
+        }));
+        laid_out(&mut frame, rect);
+        assert!(parts(&frame).1.y0 > rect.y0);
     }
 
     #[test]

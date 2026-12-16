@@ -165,7 +165,9 @@ impl WebRender for WindowFrame {
             }
         }
         out.push('>');
-        if props.name.is_some() || ctx.has_part("tabs") || ctx.has_part("controls") {
+        if !props.bar_in_shell
+            && (props.name.is_some() || ctx.has_part("tabs") || ctx.has_part("controls"))
+        {
             out.push_str(r#"<header class="w-window-bar""#);
             if props.carries.is_some() {
                 let _ = write!(out, r#" data-carries="{}""#, escape(ctx.key()));

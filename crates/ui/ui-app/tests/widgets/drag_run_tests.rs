@@ -131,6 +131,21 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase the_clock_leaves_space_for_a_workspace_and_its_host;
+    {
+        let run = DragRun::new("hosted")
+            .push(group_item("view", 148.0, RunGroup::Leading))
+            .push(group_item("workspace", 164.0, RunGroup::Leading))
+            .push(group_item("host", 156.0, RunGroup::Leading))
+            .push(group_item("clock", 64.0, RunGroup::Center))
+            .push(group_item("status", 170.0, RunGroup::Trailing));
+        let host = Driver::for_root(tilo_ui_app::State::new(), run, (1120, 120), Theme::light());
+        let rects = host.root::<DragRun>().item_rects_for_tests();
+        assert!((rects[3].center().x - 560.0).abs() < 1.0, "{rects:?}");
+        assert!(rects[2].width() >= 155.0 && rects[2].x1 < rects[3].x0, "{rects:?}");
+        assert!((rects[4].x1 - 1120.0).abs() < 1.0, "{rects:?}");
+    }
+
     phase a_dock_packs_its_items_where_its_distribute_says;
     {
         let width = 1280.0;
