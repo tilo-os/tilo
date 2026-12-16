@@ -2137,33 +2137,50 @@ impl QuickFS {
         }
     }
 
+    /// The one account this mount answers: the account its files are presented as owned by,
+    /// never root. `None` answers nobody.
+    pub fn account(&self) -> Option<u32> {
+        self.owner.map(|(uid, _)| uid).filter(|&uid| uid != 0)
+    }
+
     /// Who process `pid` writes for.
-    fn writing(&self, pid: u32) -> Writing {
+    ///
+    /// # Errors
+    /// `EACCES` for a process the mount cannot name as acting for the person: of another
+    /// account, gone, or never read ([`crate::writer::Writer::Unnamed`]).
+    fn writing(&self, pid: u32) -> Result<Writing, i32> {
         let Some(writers) = &self.writers else {
-            return Writing {
+            return Ok(Writing {
                 resolved: false,
                 invoker: None,
                 process: Some(pid),
-            };
+            });
         };
+        let writer = writers.resolve(pid, self.account());
+        if writer == crate::writer::Writer::Unnamed {
+            return Err(libc::EACCES);
+        }
         // A mount the workspace admits writes for the person it knows this device as; one it
         // does not, for the person it was mounted for.
         let person = match &self.admission {
             Some(admission) => admission.person(),
             None => self.actor.as_ref().map(|actor| hex::encode(actor.person.0)),
         };
-        Writing {
+        Ok(Writing {
             resolved: true,
-            invoker: writers.resolve(pid).invoker(person.as_deref()),
+            invoker: writer.invoker(person.as_deref()),
             process: Some(pid),
-        }
+        })
     }
 
     /// Note who process `pid` writes for, for the rest of this request on this thread: the
     /// file actions it makes are done by them.
-    fn note_writer(&self, pid: u32) -> WriterNote {
+    ///
+    /// # Errors
+    /// `EACCES` for a process the mount cannot name ([`Self::writing`]).
+    fn note_writer(&self, pid: u32) -> Result<WriterNote, i32> {
         let _timing = OpTimer::new("writer-note");
-        self.writing(pid).noted()
+        Ok(self.writing(pid)?.noted())
     }
 
     /// [`Self::note_writer`], once the workspace admits the file action `verb` from that
@@ -2171,7 +2188,7 @@ impl QuickFS {
     ///
     /// # Errors
     /// `EROFS` when the workspace refuses it: what no holder of the workspace would take is
-    /// read-only here.
+    /// read-only here. `EACCES` for a process the mount cannot name ([`Self::writing`]).
     fn admit_writer(&self, pid: u32, ino: Option<u64>, verb: &str) -> Result<WriterNote, i32> {
         let _timing = OpTimer::new("admit");
         // A sync of the content or the journals failed: what is written now would be refused or
@@ -2181,7 +2198,7 @@ impl QuickFS {
         {
             return Err(EIO);
         }
-        let writing = self.writing(pid);
+        let writing = self.writing(pid)?;
         self.admit_as(writing.invoker.as_ref(), ino, verb)?;
         Ok(writing.noted())
     }
@@ -2210,7 +2227,7 @@ impl QuickFS {
         {
             return Err(EIO);
         }
-        let writing = self.writing(pid);
+        let writing = self.writing(pid)?;
         self.admit_within(writing.invoker.as_ref(), (None, Some(parent)), verb)?;
         Ok(writing.noted())
     }

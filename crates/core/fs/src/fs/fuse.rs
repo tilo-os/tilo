@@ -4,6 +4,20 @@
 use super::*;
 use std::os::unix::ffi::OsStrExt as _;
 
+/// Answer `reply` with `EACCES` and return unless the process `req` names is of the one account
+/// this mount answers ([`QuickFS::answers`]). Every request a person's process makes asks it;
+/// the ones the kernel may send with no process behind them (`read`, `write`, `readdir`, `fsync`,
+/// `release`, as libfuse and fuser exempt them from their own owner check) go through a handle
+/// an asking request opened.
+macro_rules! only_its_account {
+    ($fs:expr, $req:expr, $reply:expr) => {
+        if let Err(errno) = $fs.answers($req.uid()) {
+            $reply.error(to_errno(errno));
+            return;
+        }
+    };
+}
+
 impl Filesystem for QuickFS {
     fn init(&mut self, _req: &Request, config: &mut KernelConfig) -> Result<(), io::Error> {
         let _ = config.set_max_readahead(1024 * 1024);
@@ -33,6 +47,7 @@ impl Filesystem for QuickFS {
     /// the same order, so a nonexistent name and a name hidden by the view cost the same work and
     /// return the same `ENOENT`.
     fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         note_request("lookup");
         let entry = match self.layout.node(parent.0) {
@@ -50,6 +65,7 @@ impl Filesystem for QuickFS {
     }
 
     fn getattr(&self, req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         note_request("getattr");
         let attr = match self.layout.node(ino.0) {
@@ -62,6 +78,11 @@ impl Filesystem for QuickFS {
             Ok(attr) => reply.attr(&self.attr_ttl(TTL), &attr),
             Err(e) => reply.error(to_errno(e)),
         }
+    }
+
+    fn opendir(&self, req: &Request, _ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
+        only_its_account!(self, req, reply);
+        reply.opened(FileHandle(0), FopenFlags::empty());
     }
 
     fn readdir(
@@ -190,6 +211,7 @@ impl Filesystem for QuickFS {
     }
 
     fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         note_request("open");
         let Node::Tree(ino) = self.layout.node(ino.0) else {
@@ -310,6 +332,7 @@ impl Filesystem for QuickFS {
         flags: i32,
         reply: ReplyCreate,
     ) {
+        only_its_account!(self, req, reply);
         match self.create_request(req.pid(), parent.0, name.as_bytes(), mode & !umask, flags) {
             Ok((attr, handle)) => reply.created(
                 &self.attr_ttl(TTL),
@@ -348,6 +371,7 @@ impl Filesystem for QuickFS {
         _lock_owner: LockOwner,
         reply: ReplyEmpty,
     ) {
+        only_its_account!(self, req, reply);
         match self.flush_request(req.pid(), ino.0) {
             Ok(()) => reply.ok(),
             Err(errno) => reply.error(to_errno(errno)),
@@ -368,7 +392,13 @@ impl Filesystem for QuickFS {
             return;
         };
         let ino = INodeNo(ino);
-        let _writer = self.note_writer(req.pid());
+        let _writer = match self.note_writer(req.pid()) {
+            Ok(writer) => writer,
+            Err(errno) => {
+                reply.error(to_errno(errno));
+                return;
+            }
+        };
         match self.fsync_inode(ino.0) {
             Ok(()) => reply.ok(),
             Err(errno) => reply.error(to_errno(errno)),
@@ -444,6 +474,7 @@ impl Filesystem for QuickFS {
         _flags: Option<BsdFileFlags>,
         reply: ReplyAttr,
     ) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         let Node::Tree(ino) = self.layout.node(ino.0) else {
             reply.error(to_errno(EROFS));
@@ -509,6 +540,7 @@ impl Filesystem for QuickFS {
         umask: u32,
         reply: ReplyEntry,
     ) {
+        only_its_account!(self, req, reply);
         match self.mkdir_request(req.pid(), parent.0, name.as_bytes(), mode & !umask) {
             Ok(attr) => reply.entry_with_ttls(
                 &self.attr_ttl(TTL),
@@ -521,6 +553,7 @@ impl Filesystem for QuickFS {
     }
 
     fn unlink(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         let Node::Tree(parent) = self.layout.node(parent.0) else {
             reply.error(to_errno(EROFS));
@@ -543,6 +576,7 @@ impl Filesystem for QuickFS {
     }
 
     fn rmdir(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         let Node::Tree(parent) = self.layout.node(parent.0) else {
             reply.error(to_errno(EROFS));
@@ -574,6 +608,7 @@ impl Filesystem for QuickFS {
         flags: RenameFlags,
         reply: ReplyEmpty,
     ) {
+        only_its_account!(self, req, reply);
         #[cfg(target_os = "linux")]
         let unsupported_flags = flags.difference(RenameFlags::RENAME_NOREPLACE);
         #[cfg(not(target_os = "linux"))]
@@ -599,7 +634,7 @@ impl Filesystem for QuickFS {
 
     fn setxattr(
         &self,
-        _req: &Request,
+        req: &Request,
         ino: INodeNo,
         name: &OsStr,
         value: &[u8],
@@ -607,6 +642,7 @@ impl Filesystem for QuickFS {
         position: u32,
         reply: ReplyEmpty,
     ) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         if position != 0 {
             reply.error(to_errno(EINVAL));
@@ -668,7 +704,8 @@ impl Filesystem for QuickFS {
         clippy::too_many_lines,
         reason = "one dispatch point owns the bounded collaborative extended-attribute protocol"
     )]
-    fn getxattr(&self, _req: &Request, ino: INodeNo, name: &OsStr, size: u32, reply: ReplyXattr) {
+    fn getxattr(&self, req: &Request, ino: INodeNo, name: &OsStr, size: u32, reply: ReplyXattr) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         let ino = match self.layout.node(ino.0) {
             Node::Tree(ino) => INodeNo(ino),
@@ -866,7 +903,8 @@ impl Filesystem for QuickFS {
 
     /// List the extended attributes on `ino`: just `user.tilo.sync` (NUL terminated), so
     /// `getfattr` and `listxattr` discover it.
-    fn listxattr(&self, _req: &Request, ino: INodeNo, size: u32, reply: ReplyXattr) {
+    fn listxattr(&self, req: &Request, ino: INodeNo, size: u32, reply: ReplyXattr) {
+        only_its_account!(self, req, reply);
         let _answering = self.activity.begin();
         let Node::Tree(ino) = self.layout.node(ino.0) else {
             // The device's folders list nothing: the change signal is the daemon's alone.
@@ -948,6 +986,20 @@ impl Filesystem for QuickFS {
 /// into the folder does (a measurement of the mount, say) goes through the same steps. Inodes are
 /// the kernel's, and `pid` is the process that asked.
 impl QuickFS {
+    /// Whether this mount answers a request of a process of the account `uid`: only the account
+    /// whose files these are ([`Self::account`]). Root and the system's service accounts are no
+    /// such account, and a mount that names none answers nobody.
+    ///
+    /// # Errors
+    /// `EACCES` for any other account.
+    pub fn answers(&self, uid: u32) -> Result<(), i32> {
+        if self.account() == Some(uid) {
+            Ok(())
+        } else {
+            Err(libc::EACCES)
+        }
+    }
+
     /// `rename` of `name` in the folder `parent` to `newname` in the folder `newparent`, refused
     /// where `newname` is taken there when `no_replace`.
     ///
@@ -1084,7 +1136,7 @@ impl QuickFS {
         let Node::Tree(ino) = self.layout.node(ino) else {
             return Ok(());
         };
-        let _writer = self.note_writer(pid);
+        let _writer = self.note_writer(pid)?;
         let flushed = tracing::trace_span!("folder.flush").in_scope(|| self.flush_inode(ino));
         // A file created and closed with nothing written is kept as the close answers.
         self.keep_held();

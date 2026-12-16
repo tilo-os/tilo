@@ -356,6 +356,14 @@ pub(super) async fn run_mount(
         None => mount_point_owner(&mount_point),
     };
     let fs = fs.with_owner(owner);
+    // Only the account the files are presented as owned by asks anything of the mount.
+    if fs.account().is_none() {
+        eprintln!(
+            "{} answers nobody: no account is named to own its files. Its person's next sign-in \
+             names them, or owner=<account> in /etc/tilo/store-volume.conf does.",
+            mount_point.display()
+        );
+    }
     // Watchers on the mount hear of the changes the kernel did not make (a peer's edit) instead of
     // polling. A read-only mount cannot take the signal, so its watchers keep polling.
     #[cfg(target_os = "linux")]

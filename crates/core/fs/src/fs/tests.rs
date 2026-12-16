@@ -2752,7 +2752,9 @@ async fn a_folder_is_shown_and_written_as_the_person_its_workspace_knows_the_dev
         known.attr_for_request(ROOT_INO, None).is_ok(),
         "the root answers"
     );
-    let writing = known.writing(std::process::id());
+    let writing = known
+        .writing(std::process::id())
+        .expect("this process is named");
     assert_eq!(
         writing
             .invoker
@@ -2940,6 +2942,31 @@ mod one_account {
                 .is_none(),
             "nothing another account asked for is in the person's folder"
         );
+    }
+
+    /// Every request a process makes of the mount is first asked whether its account is the
+    /// person's: another account's lookup, listing, open or read of the person's file is
+    /// refused before any of it is answered, and so is root's. A mount that names no account
+    /// answers nobody.
+    #[tokio::test]
+    async fn another_account_reads_nothing_of_the_persons_folder() {
+        let procs = processes(&[(4710, PERSON_ACCOUNT)]);
+        let (_, fs) = folder(&procs);
+        let (written, _) = create(&fs, 4710, b"diary.txt").unwrap();
+        assert_eq!(fs.answers(PERSON_ACCOUNT), Ok(()), "the person reads");
+        assert!(fs.attr_for_request(written.ino.0, None).is_ok());
+
+        for account in [OTHER_ACCOUNT, 0] {
+            assert_eq!(
+                fs.answers(account),
+                Err(libc::EACCES),
+                "account {account} is answered as the person"
+            );
+        }
+        let (_, unowned) = folder(&procs);
+        let unowned = unowned.with_owner(Some((0, 0)));
+        assert_eq!(unowned.answers(0), Err(libc::EACCES));
+        assert_eq!(unowned.answers(PERSON_ACCOUNT), Err(libc::EACCES));
     }
 
     /// A process the mount cannot name (it ended before its request was read, or its process
