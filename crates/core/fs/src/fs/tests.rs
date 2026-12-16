@@ -3025,6 +3025,35 @@ mod one_account {
         );
     }
 
+    /// A file or folder whose mode another device set to nothing (`chmod 000` there) still
+    /// opens for the person here: the kernel checks access by what the mount presents, and the
+    /// person is never locked out of their own files by a mode. The mode kept is unchanged.
+    #[tokio::test]
+    async fn a_mode_set_elsewhere_never_locks_the_person_out() {
+        let procs = processes(&[(4710, PERSON_ACCOUNT)]);
+        let (_, fs) = folder(&procs);
+        let person = Asker::new(4710, PERSON_ACCOUNT, PERSON_ACCOUNT);
+        let (file, _) = fs
+            .create_request(4710, ROOT_INO, b"locked.txt", 0, libc::O_WRONLY)
+            .unwrap();
+        let folder = fs.mkdir_request(4710, ROOT_INO, b"locked", 0).unwrap();
+        assert_eq!(file.perm & 0o777, 0, "the mode is kept as it was set");
+        let file = fs.presented_to(person, fs.attr_for_request(file.ino.0, None).unwrap());
+        let folder = fs.presented_to(person, fs.attr_for_request(folder.ino.0, None).unwrap());
+        assert_eq!(
+            file.perm & 0o600,
+            0o600,
+            "the person cannot open their file: {:o}",
+            file.perm
+        );
+        assert_eq!(
+            folder.perm & 0o700,
+            0o700,
+            "the person cannot enter their folder: {:o}",
+            folder.perm
+        );
+    }
+
     /// A process of the person whose process table is slow to read (git's index-pack writing a
     /// pack while another of its threads faults in a page it maps from this folder) writes as
     /// the person once it is read, however long that takes; and another process's write is not
