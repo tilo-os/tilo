@@ -811,8 +811,10 @@ fn reduced_motion_tracks_device_pixels_without_coasting_or_stretching() {
     let pixels = |y| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0., y));
     book.wheel(&pixels(120.), TouchPhase::Started, 2.);
     assert!(book.column_give().abs() < 0.5);
-    book.wheel(&pixels(-160.), TouchPhase::Moved, 2.);
-    book.wheel(&pixels(0.), TouchPhase::Ended, 2.);
+    book.wheel(&pixels(-100.), TouchPhase::Moved, 2.);
+    book.wheel(&pixels(-40.), TouchPhase::Ended, 2.);
+    book.wheel(&pixels(-20.), TouchPhase::Ended, 2.);
+    book.wheel(&pixels(-80.), TouchPhase::Cancelled, 2.);
     assert!(!book.needs_animation_frame());
     assert!((book.offset(book.laid.as_ref().unwrap()) - 80.).abs() < 0.5);
 }

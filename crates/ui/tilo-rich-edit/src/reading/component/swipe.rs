@@ -38,6 +38,30 @@ impl Reading {
         phase: TouchPhase,
         scale: f64,
     ) -> bool {
+        // A trackpad can send the last motion (even the entire stroke)
+        // together with lift. Apply it before releasing the page or column.
+        // A turn already committed owns its tail, however late it arrives.
+        if phase == TouchPhase::Ended
+            && let MouseScrollDelta::PixelDelta(at) = delta
+            && (at.x != 0.0 || at.y != 0.0)
+            && !matches!(self.gesture, Gesture::Consumed(_))
+        {
+            let motion = if matches!(self.gesture, Gesture::Idle) {
+                TouchPhase::Started
+            } else {
+                TouchPhase::Moved
+            };
+            self.wheel_step(delta, motion, scale);
+            return self.wheel_step(
+                &MouseScrollDelta::PixelDelta(Default::default()),
+                phase,
+                scale,
+            );
+        }
+        self.wheel_step(delta, phase, scale)
+    }
+
+    fn wheel_step(&mut self, delta: &MouseScrollDelta, phase: TouchPhase, scale: f64) -> bool {
         if self.mode == ReadingMode::Continuous && !self.sample {
             return self.scroll_column(delta, phase, scale);
         }
@@ -56,18 +80,7 @@ impl Reading {
         if matches!(phase, TouchPhase::Started | TouchPhase::Moved) {
             return self.move_wheel(dx, dy);
         }
-        // Wayland can deliver the whole stroke in the frame that lifts
-        // the fingers. A bare lift or a tail after a turn carries no new step.
         let released = phase == TouchPhase::Ended;
-        if released
-            && (dx != 0.0 || dy != 0.0)
-            && matches!(
-                self.gesture,
-                Gesture::Idle | Gesture::Deciding { .. } | Gesture::Across { .. }
-            )
-        {
-            self.move_wheel(dx, dy);
-        }
         match std::mem::take(&mut self.gesture) {
             Gesture::Idle => false,
             Gesture::Vertical => !self.sample,
