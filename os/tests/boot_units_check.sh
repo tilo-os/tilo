@@ -8,7 +8,7 @@
 #     confirmed the running generation. Its timer fires ten minutes after boot,
 #     so the check starts it itself when the timer has not got there yet.
 #   * no tilo service died on a syscall its own filter refuses (SIGSYS, the
-#     kernel's audit type=1326), and the device's daemon has not restarted this
+#     kernel's audit type=1326), and the runtime and workspace filesystem have not restarted this
 #     boot: a unit with Restart=on-failure is active again seconds later, so a
 #     service that loses that call on every restart never shows as failed.
 #   * the device's daemon learned the clock's synchronisation from timedated
@@ -95,14 +95,19 @@ else
   bad 'a tilo service was killed by a refused syscall (SIGSYS or seccomp):'
   printf '%s\n' "$refused" | tail -8 | sed 's/^/      /' >&2
 fi
-# The device's daemon is the machine's: a restart is a failure it recovered
-# from, never a state a boot may end in.
-runtime_restarts="$(systemctl show -p NRestarts --value tilo-runtime.service 2>/dev/null || true)"
-case "$runtime_restarts" in
-  0) ok 'the device daemon has not restarted this boot' ;;
-  ''|*[!0-9]*) bad 'tilo-runtime.service restart count is unavailable' ;;
-  *) bad "tilo-runtime.service restarted $runtime_restarts times this boot" ;;
-esac
+# A workspace mount in a restart loop can spend most of the boot between
+# attempts. The failed-unit list alone misses services with Restart=always.
+for unit in tilo-runtime.service fs.service; do
+  restarts="$(systemctl show -p NRestarts --value "$unit" 2>/dev/null)" || restarts=
+  case "$restarts" in
+    0) ok "$unit has not restarted this boot" ;;
+    ''|*[!0-9]*) bad "$unit restart count is unavailable" ;;
+    *)
+      bad "$unit restarted $restarts times this boot"
+      journalctl -b --no-pager -o cat -u "$unit" -n 12 | sed 's/^/      /' >&2
+      ;;
+  esac
+done
 
 # The daemon asks systemd's timedated for the clock's state over the system bus, because the
 # kernel call its own filter refuses cannot answer it; on Tilo OS chrony holds the clock, so it
@@ -117,7 +122,10 @@ else
     | grep -F 'the clock is ' | tail -3 | sed 's/^/      /' >&2 || true
 fi
 
-failed="$(systemctl list-units --state=failed --no-legend --plain 2>/dev/null | awk '{print $1}')"
+if ! failed="$(systemctl list-units --state=failed --no-legend --plain | awk '{print $1}')"; then
+  bad 'could not enumerate failed units'
+  exit "$fail"
+fi
 unexpected=()
 while IFS= read -r unit; do
   [ -n "$unit" ] || continue
@@ -133,6 +141,10 @@ else
   bad "${#unexpected[@]} unit(s) failed on this boot:"
   for unit in "${unexpected[@]}"; do
     printf '  %s\n' "$unit" >&2
+    # An audit can log many passing checks after the failed invariant.
+    if [ "$unit" = tilo-security-audit.service ]; then
+      journalctl -b --no-pager -o cat -u "$unit" | grep -F '[FAIL]' >&2
+    fi
     journalctl -b --no-pager -o cat -u "$unit" 2>/dev/null | tail -8 | sed 's/^/      /' >&2
   done
 fi

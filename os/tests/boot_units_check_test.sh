@@ -19,7 +19,9 @@ case "$*" in
   'show -p Result --value tilo-rollback-confirm.service') echo "${STUB_CONFIRM_RESULT:-success}" ;;
   'show -p ExecMainStatus --value tilo-rollback-confirm.service') echo "${STUB_CONFIRM_STATUS:-0}" ;;
   'show -p NRestarts --value tilo-runtime.service') echo "${STUB_RUNTIME_RESTARTS:-0}" ;;
+  'show -p NRestarts --value fs.service') echo "${STUB_FS_RESTARTS-0}" ;;
   'list-units --state=failed --no-legend --plain')
+    [ "${STUB_LIST_FAILED:-yes}" = yes ] || exit 1
     for unit in ${STUB_FAILED:-}; do printf '%s loaded failed failed Something\n' "$unit"; done ;;
   *) echo "unexpected systemctl $*" >&2; exit 99 ;;
 esac
@@ -27,6 +29,9 @@ EOF
 cat >"$work/bin/journalctl" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
+  '-b --no-pager -o cat -u tilo-security-audit.service')
+    echo '[FAIL]   required invariant missing'
+    for i in {1..12}; do echo "[ OK ]   check $i"; done ;;
   '-b -o cat --no-pager') printf '%s\n' "${STUB_BOOT_LOG:-}" ;;
   '-b -q --no-pager -o cat -u tilo-runtime.service')
     printf '%s\n' "${STUB_RUNTIME_LOG-the clock is synchronised (timedated)}" ;;
@@ -84,6 +89,11 @@ expect_fail 'a failed syscall the kernel audited' 'type=1326' \
 expect_pass 'a refused syscall outside every tilo service' \
   STUB_BOOT_LOG='audit: type=1326 audit(1.2:3): pid=9 comm="chromium" exe="/usr/lib64/chromium-browser/chromium-browser" syscall=305'
 expect_fail 'the device daemon restarted' 'tilo-runtime.service restarted 3 times' STUB_RUNTIME_RESTARTS=3
+expect_fail 'workspace mount restarting between probes' 'fs.service restarted 8 times' STUB_FS_RESTARTS=8
+expect_fail 'missing mount restart count' 'fs.service restart count is unavailable' STUB_FS_RESTARTS=
+expect_fail 'failed-unit query refused' 'could not enumerate failed units' STUB_LIST_FAILED=no
+expect_fail 'audit failure before the journal tail' '[FAIL]   required invariant missing' \
+  STUB_FAILED=tilo-security-audit.service
 expect_fail 'a daemon that never learned the clock' 'never reported the clock synchronised' \
   STUB_RUNTIME_LOG=
 
