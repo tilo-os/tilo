@@ -3194,3 +3194,5 @@ d-nfewxw6e = Schreibtischmenüs
     .w-window = Fenster
     .w-restore = Wiederherstellen
     .w-maximize = Maximieren
+
+d-l2qxohlc = Fertig

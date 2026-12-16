@@ -12,6 +12,10 @@ action edit_desktop(s: Shell, element: Text) (label: "Edit desktop") {
     s.editing = element
 }
 
+action finish_editing(s: Shell) (label: "Done") {
+    s.editing = ""
+}
+
 action add_dock(s: Shell, edge: Edge) (label: "Add dock") {
     require edge != s.dock_edge and not s.docks.any(d -> d.edge == edge) "This edge already has a dock"
     let made = s.docks.insert(ExtraDock(edge: edge))
@@ -258,8 +262,8 @@ view desktop_editor(s: Shell, compact: Bool) {
         min: if compact { 288dp } else { 364dp },
         height: if compact { 386dp } else { 476dp },
     ) {
-        ui.Card {
-            stack(fill, gap: .related) {
+        ui.FloatingPanel(width: if compact { 288.0 } else { 364.0 }) {
+            header: {
                 row(align: .center) {
                     ui.Text("Edit desktop", role: .heading, fill)
                     if not free.is_empty() {
@@ -272,41 +276,45 @@ view desktop_editor(s: Shell, compact: Bool) {
                         }
                     }
                     ui.Button("Done", role: .primary) {
-                        on press: edit_desktop(s, "")
+                        on press: finish_editing(s)
                     }
                 }
-                row(gap: .tight, wrap: true) {
-                    ui.Chip("Top bar", selected: s.editing == "bar") {
-                        on press: edit_desktop(s, "bar")
-                    }
-                    ui.Chip("Dock", selected: s.editing == "dock") {
-                        on press: edit_desktop(s, "dock")
-                    }
-                    for d in s.docks {
-                        ui.Chip(d.edge.label(), selected: s.editing == d.id()) {
-                            on press: edit_desktop(s, d.id())
+            }
+            body: {
+                stack(height: if compact { 290dp } else { 380dp }, gap: .related) {
+                    row(gap: .tight, wrap: true) {
+                        ui.Chip("Top bar", selected: s.editing == "bar") {
+                            on press: edit_desktop(s, "bar")
+                        }
+                        ui.Chip("Dock", selected: s.editing == "dock") {
+                            on press: edit_desktop(s, "dock")
+                        }
+                        for d in s.docks {
+                            ui.Chip(d.edge.label(), selected: s.editing == d.id()) {
+                                on press: edit_desktop(s, d.id())
+                            }
                         }
                     }
-                }
-                scroll(height: if compact { 246dp } else { 336dp }) {
-                    stack(gap: .related) {
-                        if s.editing == "bar" {
-                            edit_bar(s)
-                        } else {
-                            ui.ToggleGroup(caption: "Dock edge", fill: true) {
-                                for edge in cases(Edge) {
-                                    ui.Segment(
-                                        edge.label(),
-                                        chosen: (selected?.edge ?? s.dock_edge) == edge,
-                                    ) {
-                                        on press: move_chrome(s, s.editing, edge)
+                    scroll(height: if compact { 246dp } else { 336dp }) {
+                        stack(gap: .related) {
+                            if s.editing == "bar" {
+                                edit_bar(s)
+                            } else {
+                                ui.ToggleGroup(caption: "Dock edge", fill: true) {
+                                    for edge in cases(Edge) {
+                                        ui.Segment(
+                                            edge.label(),
+                                            chosen: (selected?.edge ?? s.dock_edge) == edge,
+                                        ) {
+                                            on press: move_chrome(s, s.editing, edge)
+                                        }
                                     }
                                 }
-                            }
-                            if let d = selected {
-                                extra_options(s, d)
-                            } else {
-                                edit_dock(s)
+                                if let d = selected {
+                                    extra_options(s, d)
+                                } else {
+                                    edit_dock(s)
+                                }
                             }
                         }
                     }
