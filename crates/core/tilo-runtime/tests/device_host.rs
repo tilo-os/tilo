@@ -111,29 +111,25 @@ struct Box_ {
     _state: tempfile::TempDir,
 }
 
-/// Register the key's agent through the owner's workspace action. A local roster write updates
-/// the follower before it answers. The caller keeps that follower alive for the duration of the test.
-async fn list_key_agent(device: &Box_, cert: &DeviceCert) -> Arc<FollowedAgents> {
-    let workspaces = device.host.workspaces();
-    let roster = FollowedAgents::new(workspaces);
+/// The device following its workspaces' agents, as one that runs agents does, once its list
+/// names the agent whose key `cert` is: what the key's entry listed. The caller keeps the
+/// follower alive for the duration of the test.
+async fn follow_entered_agent(device: &Box_, cert: &DeviceCert) -> Arc<FollowedAgents> {
+    let roster = FollowedAgents::new(device.host.workspaces());
+    tokio::spawn(Arc::clone(&roster).follow());
     let id = tilo_member_types::key_agent_id(&cert.device_public_key);
-    ask_agents(
-        workspaces,
-        &device.workspace,
-        &device.cert,
-        (
-            tilo_actions::remote::WORKSPACE_AGENT_CREATE,
-            json!({"name": cert.device_label, "id": id, "mcp_client": cert.device_label}),
-        ),
-    )
-    .await
-    .expect("the owner lists this key's agent");
-    assert!(
-        roster
-            .listed(&device.workspace)
-            .iter()
-            .any(|agent| { agent.id == id && agent.acts_for == hex::encode(cert.user_public_key) })
-    );
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !roster
+        .listed(&device.workspace)
+        .iter()
+        .any(|agent| agent.id == id && agent.acts_for == hex::encode(cert.user_public_key))
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the workspace lists the agent whose key entered"
+        );
+        tokio::task::yield_now().await;
+    }
     roster
 }
 
@@ -314,7 +310,7 @@ async fn a_key_lists_enters_and_acts_in_a_workspace_its_persons_device_hosts() {
     );
 
     // Its agent surface acts there, on the device's broker, in a run of its own.
-    let _followed = list_key_agent(&device, &agent.1).await;
+    let _followed = follow_entered_agent(&device, &agent.1).await;
     let id = tilo_member_types::key_agent_id(&agent.1.device_public_key);
     let entered = tilo_mcp::McpServer::for_agent(
         key.actions(workspace_id),
@@ -360,18 +356,17 @@ async fn a_key_lists_enters_and_acts_in_a_workspace_its_persons_device_hosts() {
     key.close();
 }
 
+/// An agent's key acts only as the agent the workspace's list names active: a device that
+/// follows no list refuses it, and an agent its person paused or retired is not brought back by
+/// entering again.
 #[tokio::test(flavor = "current_thread")]
 async fn an_independent_key_requires_a_registered_workspace_agent() {
-    let root = SigningKey::from_bytes(&[0x17; 32]);
-    let device = device_host(&root).await;
-    let grant = DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces);
-    let agent = certified(&root, 18, "Unlisted", grant.clone());
-    let key = session(&device, &agent).await;
-    let workspace = key
-        .enter_workspace(&device.workspace, "Unlisted")
-        .await
-        .unwrap();
-    let pin = || {
+    use tilo_broker_core::services::AgentRoster as _;
+
+    async fn pin(
+        key: &Device,
+        workspace: tilo_server_protocol::WorkspaceId,
+    ) -> Result<Value, tilo_session_client::device::DeviceRefusal> {
         key.ask_host(
             workspace,
             tilo_actions::remote::RemoteActionTarget {
@@ -380,22 +375,70 @@ async fn an_independent_key_requires_a_registered_workspace_agent() {
             },
             serde_json::Map::new(),
         )
-    };
-    let absent = pin()
+        .await
+    }
+
+    let root = SigningKey::from_bytes(&[0x17; 32]);
+    let device = device_host(&root).await;
+    let grant = DeviceCapabilities::agent_grant(AgentScope::AllWorkspaces);
+    let agent = certified(&root, 18, "Unlisted", grant);
+    let key = session(&device, &agent).await;
+    let workspace = key
+        .enter_workspace(&device.workspace, "Unlisted")
+        .await
+        .unwrap();
+    let absent = pin(&key, workspace)
         .await
         .expect_err("a device without a roster refuses the agent");
     assert_eq!(absent.code, "refused");
     assert!(absent.message.contains("doesn't run agents"), "{absent:?}");
-
-    let (_, other) = certified(&root, 19, "Listed", grant);
-    let _followed = list_key_agent(&device, &other).await;
-    let unlisted = pin()
-        .await
-        .expect_err("another key's listing grants nothing");
-    assert_eq!(unlisted.code, "refused");
-    assert!(unlisted.message.contains("no active agent"), "{unlisted:?}");
-    assert!(device.runs.broker.invoked.lock().unwrap().is_empty());
     key.close();
+
+    let roster = FollowedAgents::new(device.host.workspaces());
+    let following = tokio::spawn(Arc::clone(&roster).follow());
+    let id = tilo_member_types::key_agent_id(&agent.1.device_public_key);
+    // Its person stops it in the list, then it enters again: it stays as they left it.
+    for (operation, change, words) in [
+        (
+            tilo_actions::remote::WORKSPACE_AGENT_UPDATE,
+            json!({"action": "pause-agent", "arguments": {"agent": id}}),
+            "is paused",
+        ),
+        (
+            tilo_actions::remote::WORKSPACE_AGENT_DELETE,
+            json!({"agent": id}),
+            "taken out of the workspace",
+        ),
+    ] {
+        ask_agents(
+            device.host.workspaces(),
+            &device.workspace,
+            &device.cert,
+            (operation, change),
+        )
+        .await
+        .expect("the person stops the agent their key's entry listed");
+        let key = session(&device, &agent).await;
+        let workspace = key
+            .enter_workspace(&device.workspace, "Unlisted")
+            .await
+            .unwrap();
+        let stopped = pin(&key, workspace)
+            .await
+            .expect_err("entering again does not bring a stopped agent back");
+        assert_eq!(stopped.code, "refused");
+        assert!(stopped.message.contains(words), "{stopped:?}");
+        assert!(
+            !roster.lists(
+                &device.workspace,
+                &tilo_member_types::MemberId::agent(&id, hex::encode(agent.1.user_public_key))
+            ),
+            "the list keeps it stopped"
+        );
+        key.close();
+    }
+    assert!(device.runs.broker.invoked.lock().unwrap().is_empty());
+    following.abort();
 }
 
 /// An agent's key that enters a workspace acts there from the call it makes next, before
@@ -523,7 +566,7 @@ async fn an_agents_grant_reads_no_persons_formats_where_a_server_key_does() {
         .enter_workspace(&device.workspace, "Visa backend #3")
         .await
         .unwrap();
-    let _followed = list_key_agent(&device, &agent.1).await;
+    let _followed = follow_entered_agent(&device, &agent.1).await;
     let refused = agent_key
         .ask_host(
             entered,

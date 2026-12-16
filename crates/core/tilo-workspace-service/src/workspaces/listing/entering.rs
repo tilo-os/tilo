@@ -827,6 +827,8 @@ impl Workspaces {
             return entered;
         };
         crate::workspaces::person_workspace::devices::keep_if_own(self, workspace, cert).await;
+        #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
+        self.list_entered_agent(workspace_id, cert).await;
         let host = match self.workspace(workspace).await {
             Ok(hosted) => {
                 let hint = self.transport_hint(&*hosted.lock().await);
@@ -840,6 +842,45 @@ impl Workspaces {
             name,
             role,
             host,
+        }
+    }
+
+    /// Name the agent whose key `cert` is in `workspace`'s list of its agents as it enters, on
+    /// a device of the agent's person: its next call is judged on that list, which nothing else
+    /// on its way in writes. It is the record's own `create-agent`, asked as the person, so an
+    /// agent the list names in any state (paused, retired) is left as it is, and another
+    /// person's agent is listed only by a device of theirs.
+    #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
+    async fn list_entered_agent(
+        &self,
+        workspace: tilo_server_protocol::WorkspaceId,
+        cert: &DeviceCert,
+    ) {
+        let own = self.signing_device().cert.clone();
+        let Ok(Some(agent)) = crate::workspace_access::certified_agent(cert) else {
+            return;
+        };
+        let id = workspace.to_string();
+        if own.user_public_key != cert.user_public_key
+            || !tilo_member_types::is_key_agent(&agent, &cert.device_public_key)
+            || self.agent_name(&id, &agent).await.is_some()
+        {
+            return;
+        }
+        let mut arguments = serde_json::Map::new();
+        arguments.insert("name".into(), cert.device_label.clone().into());
+        arguments.insert("id".into(), agent.clone().into());
+        arguments.insert("mcp_client".into(), cert.device_label.clone().into());
+        let request = tilo_actions::remote::InvokeRequest::plain(
+            tilo_actions::remote::RemoteActionTarget::workspace_governance(
+                &id,
+                tilo_actions::remote::WORKSPACE_AGENT_CREATE,
+            ),
+            arguments,
+        );
+        let person = crate::service::local_caller(&own).in_workspace(&id);
+        if let Err(error) = self.agents_invoke(workspace, &person, &request).await {
+            tracing::warn!(workspace = %id, %agent, %error, "an entering agent is not listed in the workspace's agents");
         }
     }
 }
