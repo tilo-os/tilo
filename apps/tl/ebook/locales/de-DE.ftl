@@ -874,6 +874,12 @@ d-qzus6seo = Markierungsseite
 d-hjpohooo = Buchzeile
     .w-favorite = Favorit
 
+d-y5u3sdgx = Regalzeile
+    .w-unfavorite = Favorit entfernen
+    .w-favorite = Favorit
+    .w-restore = Wiederherstellen
+    .w-archive = Archivieren
+
 d-4dzykgkv = Markierungszeile
     .w-chapter = Kapitel { $value }
 

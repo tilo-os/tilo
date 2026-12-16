@@ -2478,7 +2478,7 @@ view library(lib: Library) {
                         ui.VirtualList(name: "Books", fill) {
                             for b in books {
                                 ui.ListItem(item: b, actions: []) {
-                                    book_row(b)
+                                    shelf_row(b)
                                     menu: {
                                         shelf_commands(
                                             b,
@@ -4620,16 +4620,47 @@ view mark_page(m: Mark) {
 /// A book as a row: what it is, who wrote it, and how far the person is.
 view book_row(b: Book) {
     let progress = my_progress(b, invoker)
+    let starred = b.favorites.any(w -> w == invoker)
     ui.ListRow(
         item: b,
         title: b.title,
         secondary: reading_line(b, progress),
         picture: b.cover,
         aspect: .portrait,
-        mark: if b.favorites.any(w -> w == invoker) { .star },
+        mark: if starred { .star },
         mark_label: "Favorite",
         value: progress_of(b, progress, true),
     )
+}
+
+view shelf_row(b: Book) {
+    let starred = b.favorites.any(w -> w == invoker)
+    let stored = archived(b, invoker)
+    let star_label = if starred { "Unfavorite" } else { "Favorite" }
+    let archive_label = if stored { "Restore" } else { "Archive" }
+    book_row(b)
+    // Both gestures change this reader's shelf only. Set the intended state
+    // explicitly so a concurrent change cannot reverse the person's choice.
+    ui.Swipe {
+        leading: {
+            ui.SwipeAction(star_label, icon: if starred { .star_off } else { .star }) {
+                on swipe: favorite_books([b], not starred)
+            }
+        }
+        trailing: {
+            ui.SwipeAction(archive_label, icon: if stored { .undo_2 } else { .archive }) {
+                on swipe: archive_books([b], not stored)
+            }
+        }
+    }
+    ui.HoverToolbar {
+        ui.Button(star_label, icon: if starred { .star_off } else { .star }, icon_only: true) {
+            on press: favorite_books([b], not starred)
+        }
+        ui.Button(archive_label, icon: if stored { .undo_2 } else { .archive }, icon_only: true) {
+            on press: archive_books([b], not stored)
+        }
+    }
 }
 
 /// A mark as a row: the passage, and what it says.
@@ -4675,7 +4706,7 @@ view bookshelf(lib: Library) {
                 on activate(b: Book): open(b)
                 for b in books {
                     ui.ListItem(item: b) {
-                        book_row(b)
+                        shelf_row(b)
                     }
                 }
             }

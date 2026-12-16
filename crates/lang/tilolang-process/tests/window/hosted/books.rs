@@ -224,6 +224,56 @@ impl Session {
     }
 }
 
+#[test]
+fn shelf_swipes_favorite_archive_and_restore_the_same_book() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::new(BOOKS, "ada");
+    session.stage("a shelf with a book");
+    session.settle();
+    session.press_anywhere("Show list");
+    session.settle();
+    let books = session.books();
+    let Value::Ref(book) = &books[0] else {
+        panic!("expected a book")
+    };
+    let count = |session: &Session, field: &str| {
+        let value = session
+            .instance_host()
+            .runtime()
+            .read(&book.target, field)
+            .unwrap();
+        let Value::List(actors) = value else {
+            panic!("{field}: {value:?}")
+        };
+        actors.len()
+    };
+    let swipe = |session: &mut Session, direction: f64| {
+        let inspection = session.window.harness().inspection();
+        let [x, y, w, h] = inspection
+            .root
+            .nodes()
+            .into_iter()
+            .find(|node| node.widget == "SwipeRow")
+            .expect("swipeable book")
+            .rect;
+        let y = y + h / 2.0;
+        session.window.harness().swipe_at(
+            (x + w * (0.5 - direction * 0.35), y),
+            (x + w * (0.5 + direction * 0.35), y),
+        );
+        session.settle();
+    };
+    swipe(&mut session, 1.);
+    assert_eq!(count(&session, "favorites"), 1);
+    swipe(&mut session, -1.);
+    assert_eq!(count(&session, "archived_by"), 1);
+    session.press_anywhere("Open my archive");
+    session.settle();
+    swipe(&mut session, -1.);
+    assert_eq!(count(&session, "archived_by"), 0);
+    assert_eq!(count(&session, "favorites"), 1);
+}
+
 // The library's scenario is the shelf the shots open on: the book is the one the app's walk
 // opens from the person's files, taken in by the library's own import.
 #[test]
