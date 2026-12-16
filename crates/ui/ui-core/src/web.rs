@@ -643,6 +643,9 @@ impl WebRender for Slider {
             out,
             "<input type=\"range\" class=\"w-slider-input\" min=\"{min}\" max=\"{max}\" step=\"{step}\" value=\"{val}\" data-a=\"edit\""
         );
+        if let Some(label) = props.label.as_deref() {
+            let _ = write!(out, r#" aria-label="{}""#, escape(label));
+        }
         ctx.write_key_attr(out);
         if !props.enabled {
             out.push_str(" disabled");
@@ -667,16 +670,35 @@ impl WebRender for ToggleGroup {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
         out.push('>');
+        let selected =
+            crate::widget::toggle_group::component::chosen_at(props.selected, &props.options);
+        // Some strips bind an index. Others are a row of actions, each
+        // addressed by its own key (including choices created by a loop).
+        let mut actions = Vec::with_capacity(props.options.len());
+        ctx.visit_items("options", |item| {
+            let mut attrs = String::new();
+            if item.has_event("press") {
+                item.write_event_attrs("press", &mut attrs);
+            }
+            actions.push(attrs);
+        });
         for (i, opt) in props.options.iter().enumerate() {
-            let sel = props.selected == i64::try_from(i).ok();
+            let sel = selected == i;
             let cls = if sel { "w-seg active" } else { "w-seg" };
             let _ = write!(
                 out,
-                "<button type=\"button\" class=\"{cls}\" role=\"radio\" aria-checked=\"{sel}\" \
-                 data-a=\"fire\" data-ev=\"change\" data-k=\"{}\" data-val=\"{i}\"",
-                escape(ctx.key())
+                r#"<button type="button" class="{cls}" role="radio" aria-checked="{sel}""#
             );
-            if !props.enabled {
+            if let Some(attrs) = actions.get(i).filter(|attrs| !attrs.is_empty()) {
+                out.push_str(attrs);
+            } else {
+                let _ = write!(
+                    out,
+                    r#" data-a="fire" data-ev="change" data-k="{}" data-val="{i}""#,
+                    escape(ctx.key())
+                );
+            }
+            if !props.enabled || !opt.enabled {
                 out.push_str(" disabled");
             }
             out.push('>');

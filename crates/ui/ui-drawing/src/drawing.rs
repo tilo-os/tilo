@@ -555,6 +555,7 @@ pub struct Drawing {
     pub(crate) on_drag_start: Option<Box<dyn FnMut(f64, f64)>>,
     pub(crate) on_drag: Option<Box<dyn FnMut(f64, f64)>>,
     pub(crate) on_drag_end: Option<Box<dyn FnMut(f64, f64)>>,
+    pub(crate) on_drag_cancel: Option<Box<dyn FnMut()>>,
     /// A pointer went down over the drawing, at fractions of its box: the point a person pressed.
     pub(crate) on_press_at: Option<Box<dyn FnMut(f64, f64)>>,
     /// The pointer moved while pressed, to fractions of the drawing's box.
@@ -943,6 +944,15 @@ impl Drawing {
     /// drag from press to release, a wheel turn, a pinch. Answers whether it is one this drawing
     /// takes, so a window can stop the event there instead of scrolling or panning under it.
     pub(crate) fn gesture(&mut self, event: &WindowEvent, scale_factor: f64) -> bool {
+        if self.dragging
+            && let Some(cancel) = self.on_drag_cancel.as_mut()
+            && (matches!(event, WindowEvent::Focused(false))
+                || matches!(event, WindowEvent::KeyboardInput {event,..} if event.state == ElementState::Pressed && event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)))
+        {
+            self.dragging = false;
+            cancel();
+            return true;
+        }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.last_cursor = Point::new(position.x / scale_factor, position.y / scale_factor);
@@ -1141,6 +1151,14 @@ impl Widget for Drawing {
     /// Frames only while a reading moves: a drawing at rest asks for none.
     fn needs_animation_frame(&self) -> bool {
         self.is_moving(tilo_ui_base::motion::frame_now())
+    }
+
+    fn wants_pointer_capture(&self) -> bool {
+        self.dragging
+            && (self.on_drag.is_some()
+                || self.on_drag_end.is_some()
+                || self.on_drag_at.is_some()
+                || self.on_release_at.is_some())
     }
 
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {

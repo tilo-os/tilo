@@ -56,6 +56,12 @@ impl WebRender for ChromeBody {
             out,
             "<div class=\"w-chrome-body{shape}\" data-edge=\"{edge}\""
         );
+        if props.reserve {
+            out.push_str(" data-reserve");
+        }
+        if props.material == Some(tilo_ui_base::tokens::ChromeMaterial::Glass) {
+            out.push_str(" data-glass");
+        }
         ctx.write_key_attr(out);
         if let Some(n) = props.name.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(n));

@@ -30,6 +30,7 @@
 /// front's actions, and its own bar is drawn (`top_bar`). The desktop style passes it.
 template view shell_around(front: Option<Layout>, traditional: Bool, content: View) {
     let s = shell
+    let dock_width = if space.compact { space.width * space.rem } else { 0.0 }
     // A dock that stays in sight takes its own room at the foot, so the windows stop at its top
     // edge rather than running under it. One that hides itself (auto-hide, or reached for at the
     // edge) floats over them until the person brings it out.
@@ -65,7 +66,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                         align: .center,
                         padding: if s.dock_fit == .floating { .related } else { .none },
                     ) {
-                        dock_ground(s, .top)
+                        dock_ground(s, .top, dock_width)
                     }
                 }
                 if let d = s.docks.find(d -> d.edge == .top) {
@@ -110,7 +111,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                     distribute: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .bottom)
+                    dock_ground(s, .bottom, dock_width)
                 }
             }
         }
@@ -134,7 +135,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                     distribute: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .bottom)
+                    dock_ground(s, .bottom, dock_width)
                 }
             } else if s.dock_edge == .top {
                 row(
@@ -144,7 +145,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                     distribute: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .top)
+                    dock_ground(s, .top, dock_width)
                 }
             } else if s.dock_edge == .left {
                 // A dock at a leading or trailing edge hugs its own width: the layer
@@ -155,7 +156,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                     align: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .left)
+                    dock_ground(s, .left, 0.0)
                 }
             } else {
                 stack(
@@ -163,7 +164,7 @@ template view shell_around(front: Option<Layout>, traditional: Bool, content: Vi
                     align: .center,
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
-                    dock_ground(s, .right)
+                    dock_ground(s, .right, 0.0)
                 }
             }
         }
@@ -359,7 +360,7 @@ view side_dock(s: Shell, edge: Edge) {
         // bar: the bar's band stands under it in the same layer, so the pair is centred as one.
         layers(fill) {
             stack(at: .center) {
-                dock_ground(s, edge)
+                dock_ground(s, edge, 0.0)
                 stack(height: device.room.y * 1dp) {
                 }
             }
@@ -529,7 +530,7 @@ fn style_of(v: Viewing) -> Text {
 /// The dock's ground on `edge`: the theme's material for the style the person picked, edge to
 /// edge along a top or a foot and inset with rounded corners on a floating dock, which `edge`
 /// as `ui.Chrome` names it. What stands on it is the dock's own run (`dock`).
-view dock_ground(s: Shell, edge: Edge) {
+view dock_ground(s: Shell, edge: Edge, compact_width: Float) {
     if edge == .top or edge == .bottom {
         ui.Chrome(
             name: "Dock",
@@ -539,7 +540,7 @@ view dock_ground(s: Shell, edge: Edge) {
             reserve: true,
             fill: if s.dock_fit == .full { 1 } else { 0 },
         ) {
-            dock(s)
+            dock(s, compact_width)
         }
     } else {
         ui.Chrome(
@@ -549,7 +550,7 @@ view dock_ground(s: Shell, edge: Edge) {
             material: if s.dock_finish == .translucent { .glass } else { .calm },
             reserve: true,
         ) {
-            dock(s)
+            dock(s, compact_width)
         }
     }
 }

@@ -291,6 +291,10 @@ pub enum Cursor {
     Grabbing,
     /// Something that moves.
     Move,
+    /// A grip that changes width.
+    ResizeHorizontal,
+    /// A grip that changes height.
+    ResizeVertical,
     /// A press that does nothing here.
     NotAllowed,
 }
@@ -303,6 +307,8 @@ crate::choice!(Cursor, "Cursor", {
     Grab => "grab",
     Grabbing => "grabbing",
     Move => "move",
+    ResizeHorizontal => "resize_horizontal",
+    ResizeVertical => "resize_vertical",
     NotAllowed => "not_allowed",
 });
 
@@ -318,6 +324,8 @@ impl Cursor {
             Self::Grab => winit::window::CursorIcon::Grab,
             Self::Grabbing => winit::window::CursorIcon::Grabbing,
             Self::Move => winit::window::CursorIcon::Move,
+            Self::ResizeHorizontal => winit::window::CursorIcon::EwResize,
+            Self::ResizeVertical => winit::window::CursorIcon::NsResize,
             Self::NotAllowed => winit::window::CursorIcon::NotAllowed,
         }
     }

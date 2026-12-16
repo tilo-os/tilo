@@ -826,6 +826,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   gap: 8px;
   cursor: pointer;
 }
+.w-box:has(> .w-toggle + .w-toggle) { display: flex; flex-direction: column; gap: 12px; }
 .w-toggle input { position: absolute; opacity: 0; width: 0; height: 0; }
 .w-toggle-track {
   position: relative;
@@ -852,7 +853,9 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-toggle input:checked + .w-toggle-track::after { transform: translateX(16px); }
 
 .w-slider { display: flex; align-items: center; gap: 10px; width: 100%; }
-.w-slider-input { flex: 1 1 auto; accent-color: var(--tilo-value-fill, var(--tilo-accent)); }
+/* A stacked field already has a visible label. Keep the input's accessible name. */
+.w-col > .w-text.role-label + .w-slider > .w-slider-label { display: none; }
+.w-slider-input { min-width: 0; flex: 1 1 auto; accent-color: var(--tilo-value-fill, var(--tilo-accent)); }
 .w-slider-label { font-size: 13px; color: var(--tilo-text-dim); white-space: nowrap; }
 
 /* ── Segmented Controls & ViewTabs ── */
@@ -1371,7 +1374,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-panel {
   display: flex;
   flex-direction: column;
-  width: min(600px, calc(100vw - 32px));
+  width: min(600px, 100%, calc(100vw - 32px));
   max-height: min(560px, 78dvh);
   margin: auto;
   border-radius: var(--tilo-floating-radius, 14px);
@@ -1716,6 +1719,38 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-window-bar { border-bottom: 1px solid var(--tilo-border); }
 .w-window-title { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 6px; }
+/* Each hosted page gets the width of its own window. Keep navigation in
+   reach without letting a pinned sidebar squeeze out the whole list. */
+.w-window-frame { position: relative; container: app-window / inline-size; }
+@container app-window (width <= 768px) {
+  .w-nav-shell:has(.w-sidebar-toggle) .w-nav-sidebar { display: none; }
+  .w-nav-shell:has(.w-sidebar-toggle) .w-sidebar-toggle { display: inline-flex; }
+  .w-nav-shell[data-drawer-open="true"] .w-drawer-backdrop {
+    display: block; position: absolute; inset: 0; background: rgb(0 0 0 / 28%); z-index: 50;
+  }
+  .w-nav-shell[data-drawer-open="true"]:has(.w-sidebar-toggle) .w-nav-sidebar {
+    display: flex; position: absolute; inset: 0 auto 0 0; width: min(300px, 84%); z-index: 55;
+    box-shadow: var(--tilo-floating-lift);
+  }
+}
+/* A document with its own toolbar shares one band with the window
+   actions. Leave a clear drag target between the tools and controls. */
+@container app-window (width >= 480px) {
+  .w-window-bar:has(+ .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead:empty + .w-toolbar) {
+    position: absolute; inset: 0 0 auto auto; z-index: 2;
+    width: 188px; height: 56px; border: none; background: transparent;
+    & > .w-window-title {
+      position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
+    }
+  }
+  .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head:has(> .w-nav-head-lead:empty + .w-toolbar) {
+    height: 56px; padding-inline: 10px 188px; justify-content: start; gap: 0;
+    & > .w-toolbar {
+      gap: 2px; padding-inline: 0; flex-wrap: nowrap; overflow-x: auto;
+      scrollbar-width: thin; border: none; background: transparent;
+    }
+  }
+}
 .w-place-controls { transition: opacity var(--tilo-fade, 120ms) ease; }
 @media (hover: hover) {
   .w-canvas-place:not(:hover,:focus-within) > .w-place-controls { opacity: 0; }
@@ -1999,6 +2034,11 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-clock-zone { font-size: 11px; color: var(--tilo-text-dim); }
 .w-drawing { display: inline-flex; align-items: center; justify-content: center; width: 100%; }
 .w-drawing-svg { border-radius: var(--tilo-radius, 8px); border: 1px solid var(--tilo-border); overflow: hidden; display: block; }
+.w-drawing:is([aria-hidden], [data-drag-start]) > .w-drawing-svg { border: none; border-radius: 0; }
+.w-drawing:is([data-drag-start],[data-drag],[data-drag-end],[data-press-at],[data-drag-at],[data-release-at]) {
+  touch-action: none;
+  user-select: none;
+}
 .w-drawing[data-theme="light"] {
   --tilo-bg: #f6f7f9;
   --tilo-surface: #ffffff;
@@ -2053,8 +2093,23 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-chrome-body[data-edge="leading"] { --dock-origin: left center; }
 .w-chrome-body[data-edge="trailing"] { --dock-origin: right center; }
 .w-chrome-body.rounded:has(.w-magnify) {
+  position: relative; isolation: isolate; padding: 7px;
+}
+.w-chrome-body.rounded:has(.w-magnify)::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
   background: var(--tilo-raised); border: 1px solid var(--tilo-border); border-radius: 20px;
-  padding: 6px; box-shadow: 0 4px 16px rgb(0 0 0 / 14%);
+  transform: translateX(var(--dock-offset, 0px)) scaleX(var(--dock-stretch, 1));
+  transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
+  box-shadow: inset 0 1px rgb(255 255 255 / 18%), var(--tilo-floating-lift, 0 4px 16px rgb(0 0 0 / 14%));
+}
+.w-chrome-body[data-reserve]:not(.rounded) {
+  flex: 1; min-width: 0; background: var(--tilo-raised);
+}
+.w-chrome-body.rounded:has(.w-magnify.vertical)::before { transform: translateY(var(--dock-offset, 0px)) scaleY(var(--dock-stretch, 1)); }
+.w-chrome-body[data-glass].rounded:has(.w-magnify)::before,
+.w-chrome-body[data-glass]:not(.rounded):has(.w-magnify) {
+  background: var(--tilo-material, var(--tilo-raised));
+  backdrop-filter: blur(var(--tilo-material-blur, 24px)) saturate(145%);
 }
 .w-layer:has(> .w-magnify) { flex: none; height: auto; overflow: visible; }
 .w-layer > .w-magnify:first-child { flex: none; width: auto; height: auto; align-self: center; }
@@ -2099,25 +2154,25 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 /* Keep the running indicator with its icon. Neither moves the rest box
    that the pointer wave measures. */
-.ts-tl-host .w-drag-run .w-layer:has(> .w-magnify) {
+.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer:has(> .w-magnify) {
   pointer-events: none;
   --dock-shift: 0%;
   --dock-lift: 0;
 }
-.ts-tl-host .w-drag-run .w-layer > .w-magnify {
+.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer > .w-magnify {
   pointer-events: auto;
   margin: 0;
   transform: translateX(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
   transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
 }
-.ts-tl-host .w-drag-run .w-layer > .w-magnify.vertical {
+.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer > .w-magnify.vertical {
   transform: translateY(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
 }
-.ts-tl-host .w-drag-run .w-magnify ~ [data-at="bottom"] {
+.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify ~ [data-at="bottom"] {
   transform: translateX(var(--dock-shift));
   transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
 }
-.ts-tl-host .w-drag-run .w-magnify.vertical ~ [data-at="bottom"] {
+.ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify.vertical ~ [data-at="bottom"] {
   transform: translateY(var(--dock-shift));
 }
 /* A short run can grow beyond its resting band. Long runs still scroll. */
@@ -2130,12 +2185,28 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   pointer-events: none;
 }
 .w-chrome-body .w-scroll:has(.w-magnify) > * { pointer-events: auto; }
+/* A side dock occupies its intrinsic width beside the workspace. */
+.w-row:has(> .w-chrome-body:is([data-edge="leading"],[data-edge="trailing"])),
+.w-row:has(> .w-layer > .w-col > .w-chrome-body:is([data-edge="leading"],[data-edge="trailing"])) {
+  flex: none !important; width: max-content !important;
+}
+.w-row > .w-layer:has(> .w-col > .w-chrome-body .w-magnify.vertical) {
+  overflow: visible; flex: none;
+}
 .w-chrome-body .w-scroll:has(.w-magnify.vertical) {
   padding-block: 0; margin-block: 0;
   padding-inline: var(--clearance); margin-inline: calc(-1 * var(--clearance));
 }
 .w-chrome-body .w-scroll:has(.w-magnify) .w-drag-run { flex: none; width: max-content; height: max-content; }
 .w-chrome-body .w-scroll:has(.w-magnify) > .w-row { width: max-content; }
+.w-chrome-body .w-scroll[data-wave-room]:has(.w-magnify) { overflow: visible; }
+.w-chrome-body .w-drawing[data-drag-start] {
+  align-self: center; transform: translateX(var(--grip-shift, 0px));
+  transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
+}
+.w-chrome-body:is([data-edge="leading"],[data-edge="trailing"]) .w-drawing[data-drag-start] {
+  transform: translateY(var(--grip-shift, 0px));
+}
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .w-magnify:hover { z-index: 2; --lift: var(--grow); }
   .w-layer:has(> .w-magnify:hover) { z-index: 2; }

@@ -680,3 +680,95 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
     assert!(wide.contains(">sin<") && !wide.contains("Functions"));
     assert!(tilolang_web::app_close(handle(&calculator)));
 }
+
+#[test]
+fn dock_resize_previews_cancels_and_commits_in_shell() {
+    let files = files_json(&app_files());
+    let initial = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"the macos preset","width":1280,"height":800}"#,
+    );
+    let shell = handle(&initial);
+    let body = initial["body"].as_str().expect("shell page");
+    let grip = body
+        .split('<')
+        .find(|tag| tag.contains("data-drag-start") && tag.contains("Resize dock"))
+        .expect("dock handle");
+    let key = grip
+        .split_once("data-k=\"")
+        .expect("key")
+        .1
+        .split('"')
+        .next()
+        .expect("key value");
+    let scale = |answer: &Json| {
+        answer["body"]
+            .as_str()
+            .expect("shell page")
+            .split_once("w-magnify tiled\" style=\"zoom:")
+            .expect("app tile")
+            .1
+            .split(';')
+            .next()
+            .expect("scale")
+            .parse::<f64>()
+            .expect("numeric scale")
+    };
+    let gesture = |event: &str, y: Option<f64>| {
+        let cmd =
+            serde_json::json!({"kind":"fire","key":key,"event":event,"value": y.map(|v|[0.5,v])});
+        let answer: Json =
+            serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string())).expect("gesture");
+        assert_eq!(
+            answer["ok"], true,
+            "gesture {event} failed: {:?}",
+            answer["error"]
+        );
+        scale(&answer)
+    };
+    let saved = scale(&initial);
+    gesture("drag_start", Some(0.75));
+    let preview = gesture("drag", Some(0.5));
+    assert!(
+        (preview - saved - 0.25).abs() < 0.001,
+        "{preview} from {saved}"
+    );
+    assert!((gesture("drag_cancel", None) - saved).abs() < 0.001);
+    gesture("drag_start", Some(0.75));
+    assert!((gesture("drag_end", Some(0.5)) - preview).abs() < 0.001);
+    assert!(tilolang_web::app_close(shell));
+}
+
+#[test]
+fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
+    fn fit_buttons(answer: &Json) -> Vec<&str> {
+        answer["body"]
+            .as_str()
+            .expect("shell")
+            .split_once("aria-label=\"Dock fit\"")
+            .expect("dock settings")
+            .1
+            .split("</div>")
+            .next()
+            .expect("choices")
+            .split("<button")
+            .skip(1)
+            .collect()
+    }
+    let files = files_json(&app_files());
+    let initial = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"editing the desktop","width":1280,"height":800}"#,
+    );
+    let shell = handle(&initial);
+    let choices = fit_buttons(&initial);
+    assert!(choices[0].contains("aria-checked=\"true\""));
+    assert!(choices[1].contains("data-ev=\"press\""), "{}", choices[1]);
+    let full = fire(shell, choices[1]);
+    let updated = fit_buttons(&full);
+    assert!(updated[1].contains("aria-checked=\"true\""));
+    assert!(updated[0].contains("aria-checked=\"false\""));
+    assert!(tilolang_web::app_close(shell));
+}

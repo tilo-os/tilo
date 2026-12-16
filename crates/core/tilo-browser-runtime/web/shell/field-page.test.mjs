@@ -993,7 +993,7 @@ test('a formatting request acts once on the selected draft text', async t => {
 
 test('dock hover follows distance on both axes without moving its layout or swallowing the press', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
-  const run = vertical => '<div class="w-chrome-body" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
+  const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
     '<div class="w-scroll"><div class="w-drag-run">' +
     Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
       '" style="--grow:0.6"><button class="w-btn plain tile icon-only" data-ev="press" data-k="app' + i +
@@ -1039,6 +1039,14 @@ test('dock hover follows distance on both axes without moving its layout or swal
     assert.ok(middle[2] > middle[1] && middle[1] > point.size, JSON.stringify(middle));
     assert.ok(Math.abs(middle[1] - middle[3]) < 0.1);
     assert.equal(await tab.evaluate(`document.elementFromPoint(${point.x},${point.y}).closest('button')?.textContent`), '2');
+    assert.ok(await tab.evaluate(`(() => {
+      const run = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      return [run.firstElementChild, run.lastElementChild].every(item => {
+        const button = item.querySelector('button');
+        const r = button.getBoundingClientRect();
+        return document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest('button') === button;
+      });
+    })()`), 'the wave keeps end icons visible');
     const between = await move(12);
     assert.ok(between[2] < middle[2] && between[3] > middle[3]);
     const back = await move(0);
@@ -1164,4 +1172,44 @@ test('canvas gestures keep camera changes local and send logical coordinates thr
   assert.deepEqual(await tab.evaluate('commands.slice(8).map(c => c.event)'), ['seen','press']);
   assert.deepEqual(await tab.evaluate('commands.at(-1).value'), [325,205]);
   await tab.evaluate('pane.dispose()');
+});
+
+test('drawing grip captures beyond its bounds and discards a cancelled resize', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const body = '<div class="w-drawing" data-k="grip" data-drag-start data-drag data-drag-end data-drag-cancel ' +
+      'style="width:16px;height:48px;margin:100px"><svg width="16" height="48"></svg></div>';
+    export function web_open_app() {
+      window.commands = [];
+      return JSON.stringify({ok:true, handle:1, body});
+    }
+    export function web_act(handle, raw) {
+      window.commands.push(JSON.parse(raw));
+      return JSON.stringify({ok:true, body});
+    }
+    export function web_close_app() {}
+  `);
+  const origin = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+        appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady});
+    });
+    const {x,y} = document.querySelector('.w-drawing').getBoundingClientRect();
+    return {x,y};
+  })()`);
+  const mouse = (type,y) => tab.send('Input.dispatchMouseEvent', {
+    type, x:origin.x+8, y:origin.y+y, button:'left', buttons:type==='mouseReleased'?0:1, clickCount:1,
+  });
+  await mouse('mousePressed',24);
+  await mouse('mouseMoved',-12);
+  await mouse('mouseReleased',-24);
+  const events = await tab.evaluate('window.commands.splice(0)');
+  assert.deepEqual(events.map(e=>e.event), ['drag_start','drag','drag_end']);
+  assert.deepEqual(events.map(e=>e.value), [[0.5,0.5],[0.5,-0.25],[0.5,-0.5]]);
+  await mouse('mousePressed',24);
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape'});
+  await mouse('mouseReleased',0);
+  assert.deepEqual(await tab.evaluate('window.commands.map(e=>e.event)'), ['drag_start','drag_cancel']);
+  await tab.evaluate('window.pane.dispose()');
 });

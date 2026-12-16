@@ -132,7 +132,7 @@ fn presses(options: &mut [SegmentProps]) -> Vec<Press> {
 
 /// The choice a strip shows as made: the one it was given, or the one a choice says is the
 /// setting's.
-fn chosen_at(selected: Option<i64>, options: &[SegmentProps]) -> usize {
+pub(crate) fn chosen_at(selected: Option<i64>, options: &[SegmentProps]) -> usize {
     selected
         .map(|index| place(index, options.len()))
         .or_else(|| options.iter().position(|option| option.chosen))

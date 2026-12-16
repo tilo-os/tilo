@@ -98,6 +98,7 @@ pub struct Magnify {
     extra: MotionValue<f64>,
     // A press changes paint only. It never changes the dock's measured
     // pitch, the hit target or the destination of a minimizing window.
+    release: tilo_ui_base::motion::Attention,
     compression: MotionValue<f64>,
     painted_compression: f64,
     /// What the child was last laid at, so a frame that moved it is laid out again.
@@ -123,6 +124,7 @@ impl Magnify {
             destination: None,
             child,
             extra: MotionValue::new(0.0),
+            release: tilo_ui_base::motion::Attention::default(),
             compression: MotionValue::new(0.0),
             painted_compression: 0.0,
             applied: 0.0,
@@ -346,7 +348,14 @@ impl Widget for Magnify {
         };
         self.compression
             .set(if held { 0.09 } else { 0.0 }, timing, now);
-        self.painted_compression = self.compression.get(now);
+        // A completed press rebounds in paint only. The wave, hit testing
+        // and minimize destination keep their layout through the release.
+        let pulse = if theme.motion().reduced() {
+            0.0
+        } else {
+            self.release.scale(now) - 1.0
+        };
+        self.painted_compression = self.compression.get(now) - pulse;
         let transform = transform
             * vello::kurbo::Affine::scale_about(1.0 - self.painted_compression, self.rect.center());
         let mut ink = transform;
@@ -375,6 +384,19 @@ impl Widget for Magnify {
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
         match event {
+            winit::event::WindowEvent::MouseInput {
+                state: winit::event::ElementState::Released,
+                button: winit::event::MouseButton::Left,
+                ..
+            } if self.tile.is_some()
+                && !self.away
+                && !self.motion.reduced()
+                && self.child.has_held_press()
+                && last_pointer().is_some_and(|p| self.rect.contains(p)) =>
+            {
+                self.release.pulse(self.motion, frame_now());
+                self.dirty = true;
+            }
             winit::event::WindowEvent::CursorMoved { .. } => self.away = false,
             winit::event::WindowEvent::CursorLeft { .. }
             | winit::event::WindowEvent::Focused(false) => {
@@ -393,7 +415,8 @@ impl Widget for Magnify {
     fn needs_animation_frame(&self) -> bool {
         // The spring can expire between two frames. Keep the last layout owed
         // until the scale actually applied to the button reaches its destination.
-        self.compression.is_moving(frame_now())
+        self.release.is_moving(frame_now())
+            || self.compression.is_moving(frame_now())
             || (self.painted_compression - self.compression.target()).abs() > f64::EPSILON
             || self.extra.is_moving(frame_now())
             || (self.extra.target() - self.applied).abs() > 1e-4

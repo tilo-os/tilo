@@ -7,7 +7,7 @@ use tilo_ui_base::component::{WebRender, WebRenderCtx};
 use tilo_ui_base::page_css::escape;
 
 use crate::diff_grid::{DiffGrid, DiffGridProps};
-use crate::drawing::{Anchor, Drawing, DrawingProps, Ink, Shape, Weight};
+use crate::drawing::{Anchor, Drawing, DrawingProps, Ink, Meaning, Shape, Weight};
 use crate::graph_canvas::{GraphCanvas, GraphCanvasProps};
 use crate::hex_grid::{HexGrid, HexGridProps};
 
@@ -76,10 +76,53 @@ impl WebRender for DiffGrid {
 
 impl WebRender for Drawing {
     fn render_web(props: DrawingProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let h = props.height.unwrap_or(180.0).max(24.0);
-        let w = props.width.unwrap_or(h).max(24.0);
+        let h = props.height.unwrap_or(48.0).max(1.0);
+        let w = props.width.unwrap_or(h).max(1.0);
         let short = w.min(h);
-        out.push_str("<div class=\"w-drawing\" role=\"img\"");
+        out.push_str(r#"<div class="w-drawing""#);
+        if props.meaning == Meaning::Decoration {
+            out.push_str(r#" aria-hidden="true""#);
+        } else {
+            out.push_str(r#" role="img""#);
+        }
+        out.push_str(r#" style=""#);
+        if props.width.is_some() {
+            let _ = write!(out, "width:{w}px;height:{h}px;flex:none;");
+        }
+        if props.enabled
+            && let Some(cursor) = props.cursor
+        {
+            use tilo_ui_base::widget::Cursor;
+            let css = match cursor {
+                Cursor::Default => "default",
+                Cursor::Grab => "grab",
+                Cursor::Grabbing => "grabbing",
+                Cursor::Pointer => "pointer",
+                Cursor::Move => "move",
+                Cursor::Text => "text",
+                Cursor::NotAllowed => "not-allowed",
+                Cursor::Crosshair => "crosshair",
+                Cursor::ResizeHorizontal => "ew-resize",
+                Cursor::ResizeVertical => "ns-resize",
+            };
+            let _ = write!(out, "cursor:{css}");
+        }
+        out.push('"');
+        if props.enabled {
+            for event in [
+                "drag_start",
+                "drag",
+                "drag_end",
+                "drag_cancel",
+                "press_at",
+                "drag_at",
+                "release_at",
+            ] {
+                if ctx.has_event(event) {
+                    let _ = write!(out, " data-{}", event.replace('_', "-"));
+                }
+            }
+        }
         ctx.write_key_attr(out);
         if let Some(theme) = props.theme.as_deref() {
             let lower = theme.to_ascii_lowercase();
@@ -92,7 +135,7 @@ impl WebRender for Drawing {
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
-        if ctx.has_event("press") {
+        if props.enabled && ctx.has_event("press") {
             ctx.write_event_attrs("press", out);
         }
         let _ = write!(

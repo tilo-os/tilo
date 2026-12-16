@@ -25,7 +25,7 @@ use tilo_ui_base::tokens::colors::{NON_TEXT_MIN_CONTRAST, ON_FILL_MIN_CONTRAST};
 use tilo_ui_base::{chrome::SelectionState, chrome::SelectionTier, chrome::selection_tier_on};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 #[path = "toggle_group_component.rs"]
-mod component;
+pub(crate) mod component;
 pub use component::{SegmentProps, ToggleGroupProps, ViewTabsProps};
 use tilo_ui_base::{
     widget::ActionEmitter, widget::ControlBindingMetadata, widget::TaffyTreeExt, widget::Widget,

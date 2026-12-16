@@ -55,6 +55,9 @@ pub struct DrawingProps {
     /// A drag ended at (x, y) in fractions of its box.
     #[component(event(value = f64, at = f64))]
     pub drag_end: Event,
+    /// The person abandoned the drag. Discard its preview without committing the release.
+    #[component(event(press))]
+    pub drag_cancel: Event,
     /// A pointer went down over the drawing, at (x, y) in fractions of its box: the point a person
     /// pressed, for a drawing they set things on.
     #[component(event(value = Vec<f64>))]
@@ -116,6 +119,7 @@ impl Default for DrawingProps {
             drag_start: Event::None,
             drag: Event::None,
             drag_end: Event::None,
+            drag_cancel: Event::None,
             press_at: Event::None,
             drag_at: Event::None,
             release_at: Event::None,
@@ -213,6 +217,9 @@ impl Described for Drawing {
         self.on_drag_start = pair(drag_start);
         self.on_drag = pair(drag);
         self.on_drag_end = pair(drag_end);
+        let cancel = props.drag_cancel;
+        self.on_drag_cancel =
+            (!cancel.is_none()).then(|| Box::new(move || cancel.fire(None)) as Box<dyn FnMut()>);
         self.on_wheel = pair(wheel);
         self.on_press_at = pair(press_at);
         self.on_drag_at = pair(drag_at);

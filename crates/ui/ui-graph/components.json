@@ -10015,6 +10015,8 @@
                   "grab",
                   "grabbing",
                   "move",
+                  "resize_horizontal",
+                  "resize_vertical",
                   "not_allowed"
                 ]
               }
@@ -10070,6 +10072,11 @@
           "doc": "A drag ended at (x, y) in fractions of its box.",
           "value": "float",
           "at": "float"
+        },
+        {
+          "name": "drag_cancel",
+          "doc": "The person abandoned the drag. Discard its preview without committing the release.",
+          "press": true
         },
         {
           "name": "press_at",

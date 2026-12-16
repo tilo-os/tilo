@@ -12,22 +12,22 @@
 /// edge: edge to edge and square on the `full` fit, a rounded body inset from the edges on the
 /// floating one, over what is under it. A dock on the top or bottom edge runs along that edge;
 /// one on the leading or trailing edge stands up it.
-view dock(s: Shell) {
+view dock(s: Shell, compact_width: Float) {
     if dock_shows(s) {
         if s.editing != "" {
             if s.dock_edge == .left or s.dock_edge == .right {
                 stack(align: .center) {
                     editor_handle(s, "dock", s.id(), "Dock")
-                    dock_run(s)
+                    dock_run(s, compact_width)
                 }
             } else {
                 row(align: .center) {
                     editor_handle(s, "dock", s.id(), "Dock")
-                    dock_run(s)
+                    dock_run(s, compact_width)
                 }
             }
         } else {
-            dock_run(s)
+            dock_run(s, compact_width)
         }
     }
 }
@@ -62,37 +62,32 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
     let edge = extra?.edge ?? s.dock_edge
     let side = edge == .left or edge == .right
     let scale = extra?.scale ?? s.dock_scale
-    let extent = if space.compact { 48.0 } else { 40.0 }
+    // Keep the hit area fixed while the tiles move. The divider widens
+    // and takes the accent while the person's hand is on it.
+    let active = preview > 0.0
+    let thickness = if active { 0.22 } else { 0.125 }
+    let inset = (1.0 - thickness) / 2.0
+    let extent = if space.compact or s.dock_size == .large { 48.0 } else { 36.0 }
     ui.Drawing(
         [
-            ui.Shape.ellipse(
-                cx: if side { 0.35 } else { 0.5 },
-                cy: if side { 0.5 } else { 0.35 },
-                rx: if side { 1.45 / extent } else { 0.09 },
-                ry: if side { 0.09 } else { 1.45 / extent },
-                fill: .some(.muted),
-            ),
-            ui.Shape.ellipse(
-                cx: if side { 0.5 } else { 0.5 },
-                cy: if side { 0.5 } else { 0.5 },
-                rx: if side { 1.45 / extent } else { 0.09 },
-                ry: if side { 0.09 } else { 1.45 / extent },
-                fill: .some(.muted),
-            ),
-            ui.Shape.ellipse(
-                cx: if side { 0.65 } else { 0.5 },
-                cy: if side { 0.5 } else { 0.65 },
-                rx: if side { 1.45 / extent } else { 0.09 },
-                ry: if side { 0.09 } else { 1.45 / extent },
-                fill: .some(.muted),
+            ui.Shape.rect(
+                x: if side { 0.12 } else { inset },
+                y: if side { inset } else { 0.12 },
+                w: if side { 0.76 } else { thickness },
+                h: if side { thickness } else { 0.76 },
+                round: 0.5,
+                fill: .some(if active { .accent } else { .muted }),
             ),
         ],
+        cursor: if side { .resize_horizontal } else { .resize_vertical },
         meaning: .picture,
         label: .some("Resize dock"),
         width: .some(if side { extent } else { 16.0 }),
         height: .some(if side { 16.0 } else { extent }),
     ) {
         on drag_start(x, y): set(origin, scale - grip_position(edge, x, y))
+            .then(set(preview, scale))
+        on drag_cancel: set(preview, 0.0)
         on drag(x, y): set(preview, grip_size(origin, edge, x, y))
         on drag_end(x, y): resize_dock(s, element, origin, x, y).then(set(preview, 0.0))
     }
@@ -111,7 +106,7 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
 /// app the person never pinned names no document, so a drop could carry nothing of it — it is
 /// drawn, and pressed, and not dragged. They stand the run's own gap apart, so a badge on a
 /// tile's corner never reaches the next.
-view dock_run(s: Shell) {
+view dock_run(s: Shell, compact_width: Float) {
     state preview: Float = 0.0
     let access = s.dock_edge == .left or s.dock_edge == .right
     let across = s.dock_fit == .full
@@ -225,6 +220,13 @@ view dock_run(s: Shell) {
             }
         }
     } else {
+        // A phone still gives every icon its full touch target. Spend spare
+        // width on the preferred size before letting a long dock scroll.
+        let fitting = compact_width > 0.0 and s.editing == ""
+        let count = s.dock_items.count(i -> i.pinned or s.dock_running) + running.len()
+        let room = compact_width - 36.0
+        let limit = ((room / count.max(1).to_float() - 6.0) / 48.0).max(1.0)
+        let shown = if fitting { s.dock_scale.min(limit) } else { preview }
         scroll(axis: .horizontal) {
             row(gap: .sibling, align: if s.dock_edge == .top { .start } else { .end }) {
                 ui.DragRun(
@@ -242,16 +244,18 @@ view dock_run(s: Shell) {
                                 } else if item.key == "launcher" {
                                     device.show_surface(device.overlays, surface: "launcher")
                                 } else { open_item(s, item.key) }
-                                dock_tile(s, item, preview: preview)
+                                dock_tile(s, item, preview: shown)
                             }
                         }
                     }
                 }
-                dock_grip(s, preview)
+                if not fitting {
+                    dock_grip(s, preview)
+                }
                 dock_running_tiles(
                     s,
                     running,
-                    preview: preview,
+                    preview: shown,
                     vertical: false,
                     to_end: s.dock_edge != .top,
                 )
@@ -452,16 +456,17 @@ view dock_tile(s: Shell, item: DockItem, preview: Float, extra: Option<ExtraDock
                 let taskbar = s.preset == .windows and look == .tiles
                 ui.Drawing(
                     [
-                        ui.Shape.ellipse(
-                            cx: 0.5,
-                            cy: 0.58,
-                            rx: 0.5,
-                            ry: if taskbar { 0.23 } else { 0.35 },
+                        ui.Shape.rect(
+                            x: if taskbar { if focused { 0.0 } else { 0.24 } } else { 0.0 },
+                            y: if taskbar { 0.32 } else { 0.22 },
+                            w: if taskbar { if focused { 1.0 } else { 0.52 } } else { 1.0 },
+                            h: if taskbar { 0.5 } else { 0.7 },
+                            round: 0.5,
                             fill: .some(if focused { .accent } else { .muted }),
                         ),
                     ],
                     meaning: .decoration,
-                    width: .some(if taskbar { if focused { 16.0 } else { 9.0 } } else { 4.2 }),
+                    width: .some(if taskbar { 16.0 } else { 4.2 }),
                     height: .some(6.0),
                 )
             }

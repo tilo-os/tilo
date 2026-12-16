@@ -551,6 +551,77 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
   return cadence ? cadence - nowMs % cadence : null;
 }
 
+// Drawings use fractions of the drawing, including coordinates outside
+// the box. Keep the original box for a grip that moves during its drag.
+function drawingGestures(surface, send) {
+  const win = surface.ownerDocument.defaultView;
+  const controller = new win.AbortController();
+  const listen = (el, type, handler) => el.addEventListener(type, handler, {signal:controller.signal});
+  let held, next, frame;
+  const valid = () => held && surface.contains(held.el) && held.el.dataset.k === held.key;
+  function fire(event, pointer) {
+    if (!valid() || !held.el.hasAttribute('data-' + event.replaceAll('_','-'))) return;
+    const {left,top,width,height} = held.box;
+    const value = pointer && [(pointer.clientX-left)/width,(pointer.clientY-top)/height];
+    send({kind:'fire', key:held.key, event, value});
+  }
+  function flush() {
+    frame = null;
+    const pointer = next;
+    next = null;
+    if (!pointer) return;
+    fire('drag', pointer);
+    fire('drag_at', pointer);
+  }
+  function reset() {
+    const grip = held;
+    held = next = null;
+    win.cancelAnimationFrame(frame);
+    frame = null;
+    if (grip?.el.hasPointerCapture(grip.id)) grip.el.releasePointerCapture(grip.id);
+  }
+  function cancel() {
+    fire('drag_cancel');
+    reset();
+  }
+  listen(surface, 'pointerdown', e => {
+    if (held || e.button !== 0) return;
+    const el = e.target.closest?.('.w-drawing:is([data-drag-start],[data-drag],[data-drag-end],[data-press-at],[data-drag-at],[data-release-at])');
+    if (!el) return;
+    const box = el.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    held = {el, box, id:e.pointerId, key:el.dataset.k};
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    fire('drag_start', e);
+    fire('press_at', e);
+  });
+  listen(surface, 'pointermove', e => {
+    if (held?.id !== e.pointerId) return;
+    next = e;
+    if (!frame) frame = win.requestAnimationFrame(flush);
+  });
+  listen(surface, 'pointerup', e => {
+    if (held?.id !== e.pointerId) return;
+    win.cancelAnimationFrame(frame);
+    flush();
+    fire('drag_end', e);
+    fire('release_at', e);
+    reset();
+  });
+  for (const type of ['pointercancel','lostpointercapture']) listen(surface, type, e => {
+    if (held?.id === e.pointerId) cancel();
+  });
+  listen(win, 'keydown', e => {
+    if (held && e.key === 'Escape') { e.preventDefault(); cancel(); }
+  });
+  listen(win, 'blur', cancel);
+  return {
+    refresh() { if (held && !valid()) reset(); },
+    dispose() { reset(); controller.abort(); },
+  };
+}
+
 // Presentation stays local while a gesture is in progress. Only the final
 // logical rectangle or resource move goes through the app's action protocol.
 function canvasMotion(surface, send) {
@@ -750,6 +821,17 @@ function dockMotion(surface) {
   let run = null, pointer, frame;
   let previous = [];
   const clear = () => {
+    const body = run?.closest('.w-chrome-body');
+    if (body) {
+      body.style.removeProperty('--dock-stretch');
+      body.style.removeProperty('--dock-offset');
+      body.style.removeProperty('--grip-shift');
+      const lane = run;
+      // Clip again only when the returning icons have settled.
+      win.setTimeout(() => {
+        if (run !== lane) lane.removeAttribute('data-wave-room');
+      }, 300);
+    }
     for (const layer of previous) {
       layer.style.removeProperty('--dock-lift');
       layer.style.removeProperty('--dock-shift');
@@ -758,8 +840,8 @@ function dockMotion(surface) {
   };
   function stop() {
     if (frame) win.cancelAnimationFrame(frame);
-    frame = run = pointer = null;
     clear();
+    frame = run = pointer = null;
   }
   function paint() {
     frame = null;
@@ -783,8 +865,27 @@ function dockMotion(surface) {
     // At either end grow inward so the first and last targets stay
     // reachable in a scrolling lane. Keep the middle of the run centred.
     const edge = item => Math.max(0, 1 - Math.abs(axis - item.center) / Math.max(1, item.extent));
-    const balance = (1 - edge(items[0]) + edge(items.at(-1))) / 2;
-    let offset = -items.reduce((sum, item) => sum + item.extra, 0) * balance;
+    const body = run.closest('.w-chrome-body');
+    const extraSpace = items.reduce((sum, item) => sum + item.extra, 0);
+    const span = vertical ? 'offsetHeight' : 'offsetWidth';
+    const bounds = body?.getBoundingClientRect();
+    const host = surface.getBoundingClientRect();
+    const start = bounds ? Math.max(0, vertical ? bounds.top - host.top : bounds.left - host.left) : 0;
+    const end = bounds ? Math.max(0, vertical ? host.bottom - bounds.bottom : host.right - bounds.right) : 0;
+    const room = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span]
+      && start + end >= extraSpace && extraSpace > 0;
+    const balance = room ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
+      : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
+    let offset = -extraSpace * balance;
+    const grip = run.querySelector('.w-drawing[data-drag-start]');
+    if (body) {
+      const before = grip ? items.reduce((n, item) =>
+        n + (item.layer.compareDocumentPosition(grip) & win.Node.DOCUMENT_POSITION_FOLLOWING ? item.extra : 0), 0) : 0;
+      body.style.setProperty('--grip-shift', (offset + before) + 'px');
+      body.style.setProperty('--dock-offset', (room ? extraSpace * (0.5 - balance) : 0) + 'px');
+      body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / body[span] : 1);
+      run.toggleAttribute('data-wave-room', !!room);
+    }
     for (const {layer, lift, extent, extra} of items) {
       const shift = extent ? (offset + extra / 2) / extent * 100 : 0;
       layer.style.setProperty('--dock-shift', shift.toFixed(3) + '%');
@@ -797,7 +898,9 @@ function dockMotion(surface) {
     if (run && !frame) frame = win.requestAnimationFrame(paint);
   }
   function move(event) {
-    const next = event.target.closest?.('.w-drag-run') ?? null;
+    const next = event.target.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
+      ?? event.target.closest?.('.w-drag-run') ?? null;
+    if (event.target.closest?.('.w-drawing[data-drag-start]')) return stop();
     if (!next) return run && stop();
     if (next !== run) {
       stop();
@@ -808,6 +911,14 @@ function dockMotion(surface) {
     pointer = {x: event.clientX, y: event.clientY};
     refresh();
   }
+  // Use individual scale so the release composes with the pointer wave.
+  surface.addEventListener('click', event => {
+    const tile = event.target.closest?.('.w-magnify.tiled > button:enabled')?.parentElement;
+    if (tile && !reduced.matches) {
+      tile.animate([{scale:'1'}, {scale:'1.06', offset:0.24}, {scale:'1'}],
+        {duration:240, easing:'ease-out'});
+    }
+  });
   surface.addEventListener('pointerover', move);
   surface.addEventListener('pointermove', event => { if (run) move(event); });
   surface.addEventListener('pointerout', event => {
@@ -916,7 +1027,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock, canvases;
+  let dock, canvases, drawings;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   function renderSkeleton() {
@@ -1625,6 +1736,8 @@ export function mountTilolangApp({
     dock?.refresh();
     if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
     canvases?.refresh();
+    if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
+    drawings?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
     positionOpenMenus();
@@ -1876,7 +1989,8 @@ export function mountTilolangApp({
     if (drawerToggle) {
       const shell = drawerToggle.closest('.w-nav-shell');
       if (shell) {
-        const isMobile = (doc.defaultView?.innerWidth ?? 1200) <= 768;
+        const isMobile = (doc.defaultView?.innerWidth ?? 1200) <= 768
+          || (shell.closest('.w-window-frame')?.clientWidth ?? Infinity) <= 768;
         if (isMobile) {
           if (shell.getAttribute('data-drawer-open') === 'true') shell.removeAttribute('data-drawer-open');
           else shell.setAttribute('data-drawer-open', 'true');
@@ -1952,7 +2066,11 @@ export function mountTilolangApp({
         key: evEl.dataset.k,
         event: evEl.dataset.ev,
       };
-      if (evEl.dataset.evVal !== undefined) cmd.value = evEl.dataset.evVal;
+      if (evEl.matches('.w-drawing[data-ev="press"]')) {
+        const shape = ev.target.closest('[data-idx]');
+        if (!shape) return;
+        cmd.value = Number(shape.dataset.idx);
+      } else if (evEl.dataset.evVal !== undefined) cmd.value = evEl.dataset.evVal;
       else if (evEl.dataset.val !== undefined) cmd.value = evEl.dataset.val;
       else if (evEl.dataset.evInt !== undefined) cmd.value = Number(evEl.dataset.evInt);
       if (evEl.classList.contains('w-nav-item')) {
@@ -2738,6 +2856,7 @@ export function mountTilolangApp({
       disposed = true;
       dock?.dispose();
       canvases?.dispose();
+      drawings?.dispose();
       flushPendingEditPressed();
       clearTimeout(resizeTimer);
       clearTimeout(hydrateDebounceTimer);
