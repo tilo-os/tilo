@@ -52,7 +52,10 @@ fixture() {
         8) printf 'Cycle User  Password' ;;
       esac > "$run/$2.png" ;;
     status) echo running ;;
-    greeter-ready) test "$(cat "$run/count")" = 8 ;;
+    console-port) if [ "$(cat "$run/count")" -lt 7 ]; then echo closed; else echo open; fi ;;
+    greeter-ready)
+      cat "$run/count" >> "$run/probes"
+      test "$(cat "$run/count")" = 8 ;;
     type)
       test "$#" = 2 && test "$2" = - && test "$(cat)" = dummy-secret || return 1
       cat "$run/count" >> "$run/typed" ;;
@@ -73,6 +76,7 @@ unlock_target_to_greeter dummy-secret result
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((Path(temporary) / 'result.txt').read_text(), 'Cycle User  Password')
             self.assertEqual((Path(temporary) / 'typed').read_text().splitlines(), ['5'])
+            self.assertEqual((Path(temporary) / 'probes').read_text().splitlines(), ['7', '8'])
             self.assertNotIn('dummy-secret', result.stderr + result.stdout)
 
     def test_interrupted_setup_authenticates_before_resuming_identity_backup(self):

@@ -885,7 +885,7 @@ else
   "$vm" boot-target "$display_arg" --no-tpm --serial-socket
 fi
 unlock_target_to_greeter "$TILO_PASS" 19-reboot-greeter \
-  || die "second installed boot bypassed the password greeter"
+  || die "the password greeter did not confirm keyboard focus after reboot"
 target_reboot_greeter_seen="$(date +%s)"
 printf 'cold_reboot_to_greeter_seconds=%s\n' \
   "$((target_reboot_greeter_seen - target_reboot_started))" >> "$out/boot-timing.txt"

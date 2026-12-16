@@ -28,6 +28,9 @@ disk_prompt() {
 # greeter itself, while still retaining the frame from the same boot.
 screen_matches() {
   if [ "$1" = @greeter ]; then
+    # Avoid queueing state requests before the guest has a reader. Only the
+    # greeter itself can confirm focus, even when the port is open.
+    [[ ${2:-} != closed ]] || return 1
     "$vm" greeter-ready
   else
     ocr_flat "$out/observe.txt" | grep -Eqi "$1"
@@ -35,7 +38,7 @@ screen_matches() {
 }
 
 wait_screen() {
-  local unlock="${5:-}" sent=0
+  local unlock="${5:-}" sent=0 port="" last_port=""
   local saved="$1" pattern="$2" attempts="${3:-60}" delay="${4:-5}" image i
   for i in $(seq 1 "$attempts"); do
     if image="$(shot_ocr observe 2>"$out/$saved-shot.txt")"; then
@@ -55,7 +58,14 @@ wait_screen() {
         printf 'App view failed while waiting for %s\n' "$saved" >&2
         return 1
       fi
-      if screen_matches "$pattern"; then
+      if [[ $pattern == @greeter ]]; then
+        port="$("$vm" console-port 2>/dev/null || true)"
+        if [[ $port != "$last_port" ]]; then
+          printf 'Guest console %s while waiting for %s\n' "${port:-unknown}" "$saved" >&2
+          last_port=$port
+        fi
+      fi
+      if screen_matches "$pattern" "$port"; then
         cp -f "$image" "$out/$saved.png" || return 1
         cp -f "$out/observe.txt" "$out/$saved.txt" || return 1
         rm -f -- "$out/$saved-shot.txt"

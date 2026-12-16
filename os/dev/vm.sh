@@ -64,6 +64,7 @@
 #   ./os/dev/vm.sh status                       is it running?
 #   ./os/dev/vm.sh stop                         power off
 #   ./os/dev/vm.sh capture-boot [DIR]          boot->greeter->login->desktop demo
+#   ./os/dev/vm.sh console-port                whether the guest has opened the console device
 #   ./os/dev/vm.sh greeter-ready               check whether the greeter accepts input
 #   ./os/dev/vm.sh greeter-acceptance [DIR]    judge the sign-in screen's scanned-out
 #                                             frames: idle, pointer, typing latency,
@@ -128,6 +129,24 @@ char_key() {
 }
 
 vm_running() { [ -f "$TILO_PIDFILE" ] && inenv "kill -0 \$(cat '$TILO_PIDFILE') 2>/dev/null"; }
+
+# One QMP command on the VM monitor socket, after the
+# capabilities handshake every QMP session starts with.
+qmp_reply() {
+  local session
+  session="$(printf '{"execute":"qmp_capabilities"}\n%s\n' "$(printf '%s' "$1" | tr -d '\n')")"
+  if command -v socat >/dev/null 2>&1; then
+    printf '%s\n' "$session" | timeout 5 socat -t1 - "unix:$TILO_QMP"
+  else
+    printf '%s\n' "$session" | inenv "timeout 5 socat -t1 - 'unix:$TILO_QMP'"
+  fi
+}
+
+qmp() {
+  local reply
+  reply="$(qmp_reply "$1")" || return 1
+  [[ $reply != *'"error"'* ]]
+}
 
 # Start the VM through tilo-vm with this toolkit's settings, the display mode
 # $1 and the flags after it (disks, forwards). Every boot has the console
@@ -755,6 +774,12 @@ case "$sub" in
   status) cmd_status;;
   stop) cmd_stop;;
   capture-boot) cmd_capture_boot "$@";;
+  console-port)
+    # Expose only the guest's open flag, never socket paths or other channels.
+    qmp_reply '{"execute":"query-chardev"}' | jq -r '
+      .return | arrays | .[] | select(.label == "tiloconsole") |
+      .["frontend-open"] | booleans | if . then "open" else "closed" end'
+    ;;
   greeter-ready) greeter_accepts_input 1;;
   greeter-acceptance) cmd_greeter_acceptance "$@";;
   check-frame) cmd_check_frame "$@";;

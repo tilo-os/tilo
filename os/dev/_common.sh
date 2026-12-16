@@ -338,19 +338,6 @@ hmp() {
   fi
 }
 
-# One QMP command on the socket TILO_VM_INPUT=touch opens, after the
-# capabilities handshake every QMP session starts with.
-qmp() {
-  local session
-  session="$(printf '{"execute":"qmp_capabilities"}\n%s\n' "$(printf '%s' "$1" | tr -d '\n')")"
-  if command -v socat >/dev/null 2>&1; then
-    printf '%s\n' "$session" | socat -t1 - "unix:$TILO_QMP" | grep -q '"error"' && return 1
-  else
-    printf '%s\n' "$session" | inenv "socat -t1 - 'unix:$TILO_QMP'" | grep -q '"error"' && return 1
-  fi
-  return 0
-}
-
 # Run a command in the guest over SSH (password auth via sshpass, on the host
 # since that's where the forwarded port binds; with TILO_SSH_IDENTITY, that key
 # instead, as vm.sh hands the guest root's public key in TILO_VM_ROOT_KEY_FILE).
