@@ -127,6 +127,9 @@ impl RunState {
     reason = "each bool is an independent fact of the run: its row's document, its row's menu, what it read"
 )]
 pub struct ViewState {
+    /// The package declaring this view's bindings. A written view's frame names its
+    /// author for action permissions, while the compiled module owns the declarations.
+    pub declarations: ModuleHash,
     /// The space this run of the view was offered.
     pub space: Space,
     /// Whether the row this run of the view is for stands open into its document: a slot that
@@ -182,8 +185,9 @@ pub struct ViewState {
 impl ViewState {
     /// A run of a view `viewer` looks at, offered no space yet.
     #[must_use]
-    pub fn of(viewer: Actor) -> Self {
+    pub fn of(viewer: Actor, declarations: ModuleHash) -> Self {
         Self {
+            declarations,
             space: Space::default(),
             open: false,
             menu: true,

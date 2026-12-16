@@ -351,7 +351,7 @@ impl Core {
             pkg.hash.clone(),
             FrameKind::View(ViewState {
                 window: window.to_owned(),
-                ..ViewState::of(viewer.clone())
+                ..ViewState::of(viewer.clone(), pkg.hash.clone())
             }),
         );
         let out = self.call_in_frame(pkg, export, params, args, Some(result));
@@ -419,7 +419,7 @@ impl Core {
                 open,
                 menu,
                 window: offer.window.to_owned(),
-                ..ViewState::of(offer.viewer.clone())
+                ..ViewState::of(offer.viewer.clone(), pkg.hash.clone())
             }),
         );
         let root = self.call_in_frame(&pkg, &target.export, &target.params, args, Some("View"));

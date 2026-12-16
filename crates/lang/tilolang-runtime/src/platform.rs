@@ -4148,7 +4148,7 @@ impl Core {
             pkg.hash.clone(),
             FrameKind::View(ViewState {
                 decides: true,
-                ..ViewState::of(viewer.clone())
+                ..ViewState::of(viewer.clone(), pkg.hash.clone())
             }),
         );
         // The presentation runs in a frame of its own, as a requirement does, so a failure
@@ -4222,7 +4222,7 @@ impl Core {
             FrameKind::View(ViewState {
                 decides: true,
                 holds_connection,
-                ..ViewState::of(viewer.clone())
+                ..ViewState::of(viewer.clone(), pkg.hash.clone())
             }),
         );
         let given = args.get(..params.len()).unwrap_or(args);

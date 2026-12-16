@@ -293,13 +293,14 @@ impl Core {
     /// in the view's package, so a `kept` input edits the very slot that `kept_state` reads.
     fn referenced_state(&self, id: i32) -> HResult<(StateKey, crate::meta::StateMeta)> {
         let mut key = self.state_key(id)?;
-        let module = self.module_of_frame()?;
-        let Some(state) = self
-            .registry
-            .borrow()
-            .package(&module)
-            .and_then(|package| package.state(&key.state).cloned())
-        else {
+        let state = self.with_view(|view| {
+            Ok(self
+                .registry
+                .borrow()
+                .package(&view.declarations)
+                .and_then(|package| package.state(&key.state).cloned()))
+        })?;
+        let Some(state) = state else {
             return trap(format!("no view declares the state `{}`", key.state));
         };
         key.declared = !state.kept;
