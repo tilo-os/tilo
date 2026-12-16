@@ -47,11 +47,176 @@ enum Removal {
 }
 /// A current member's role, and the bound on it when its device is a
 /// delegate.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the workspace's word for a device is read as one step: its row or address, the \
-              certificate it carries, its revocations and the delegation it holds"
-)]
+/// What a device's key stands as in a workspace apart from its role there: the person it acts
+/// as, and the agent it acts as when its identity row names a delegation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SignerStanding {
+    /// The root key of the person the device acts as.
+    pub person: [u8; 32],
+    /// The agent it acts as, and the grants its delegation hands it.
+    pub agent: Option<crate::state::ActingAs>,
+}
+
+/// What the device `identity` names stands as in `workspace` at `now_ns`, as that row and the
+/// workspace's `grant` for its key say: its person, and the agent it acts as. A key whose grant
+/// its person ended, a device the person revoked, or an ended delegation stands as no one here,
+/// and every reader of its authority reads that end the same.
+///
+/// The one standing function every reader shares: [`current`] on the command path, history replay
+/// and the admission gates, each reading a change's signer here, never the device that carried
+/// it. Admission passes the row and grant as the change's own past held them, so an end counts
+/// against the writes made after it and no other. Replay reads a write at its own time
+/// (`ends_at`): an end stamped after it does not take it back. Signatures — the key's, its
+/// revocations' — are checked here, and the change that carries a write once where it is admitted
+/// ([`crate::workspace::signature`]).
+///
+/// # Errors
+/// Why the device stands as no one here, as [`MembershipError`] says.
+pub(crate) fn signer_access(
+    identity: &crate::state::DeviceRow,
+    workspace: &str,
+    (now_ns, ends_at): (u64, Option<u64>),
+    grant: Option<&collab_types::workspace_grant::WorkspaceGrant>,
+) -> Result<SignerStanding, MembershipError> {
+    standing(
+        Some(identity),
+        &identity.device_cert,
+        workspace,
+        (now_ns, ends_at, true),
+        grant,
+        Removal::Refuses,
+    )
+}
+
+/// [`signer_access`] with the certificate and row as a reader holds them, and what its person
+/// removing the device means to the question ([`Removal`]).
+fn standing(
+    identity: Option<&crate::state::DeviceRow>,
+    cert: &tilo_user_identity::DeviceCert,
+    workspace: &str,
+    (now_ns, ends_at, valid): (u64, Option<u64>, bool),
+    grant: Option<&collab_types::workspace_grant::WorkspaceGrant>,
+    removal: Removal,
+) -> Result<SignerStanding, MembershipError> {
+    let source = &cert.device_public_key;
+    if identity.is_some_and(|identity| identity.device_cert.device_public_key != *source) {
+        return Err(MembershipError::CertificateMismatch);
+    }
+    // The workspace's word is a certificate a root signed for this very device, valid at the time
+    // the write is judged as the one it carries would have to be. One check reads both the
+    // signature and the time; a reader that checked the signature itself and asks the validity
+    // of the certificate the device carries does not ask again (`valid` false).
+    if valid {
+        tilo_user_identity::verify_device_cert_at(cert, now_ns)
+            .map_err(MembershipError::Certificate)?;
+    }
+    // A grant the workspace ended ends the key it names at once, whatever its certificate still
+    // says: its person revoked it, or its expiry passed. The key is nobody's agent here, so the
+    // delegate its certificate would make it is no one's either, and every reader of its
+    // authority reads the same end. Replay reads a write at its own time (`ends_at`): an end
+    // stamped after it does not take it back.
+    if removal == Removal::Refuses
+        && let Some(ended) = super::super::workspace_grants::ended_grant(
+            grant,
+            now_ns / 1_000_000,
+            ends_at.map(|at| at / 1_000_000),
+        )
+    {
+        return Err(match ended {
+            super::super::workspace_grants::GrantEnded::Revoked => MembershipError::Revoked,
+            super::super::workspace_grants::GrantEnded::Expired => {
+                MembershipError::Delegate(DelegateInactive::Delegation)
+            }
+        });
+    }
+    if let Some(identity) = identity {
+        let mut revoked = false;
+        for entry in &identity.revocations {
+            if entry.user_public_key != cert.user_public_key {
+                return Err(MembershipError::RevocationRoot);
+            }
+            // Every entry is its root's, checked once however often a standing reads it, and it
+            // says when the device it names stopped: a write replay reads at its own time is
+            // judged as it stood then.
+            let digest = tilo_user_identity::revocation::revocation_signing_digest(entry)
+                .map_err(MembershipError::Revocation)?;
+            tilo_user_identity::verify_remembered(
+                &entry.user_public_key,
+                &digest,
+                &entry.signature,
+                false,
+            )
+            .map_err(|_| {
+                MembershipError::Revocation(tilo_user_identity::RevocationError::BadSignature)
+            })?;
+            revoked |= ends_at.is_none_or(|at| entry.revoked_at_ns <= at)
+                && &entry.revoked_device_public_key == source;
+        }
+        if revoked && removal == Removal::Refuses {
+            return Err(MembershipError::Revoked);
+        }
+        identity
+            .delegate_acting(workspace, now_ns)
+            .map_err(MembershipError::Delegate)?;
+    }
+    let person = hex::encode(cert.user_public_key);
+    // A delegate acts with its person's authority bounded by its own: an
+    // agent by the agent preset. It does not govern the workspace, and never
+    // rises above an Editor.
+    let agent = match identity.and_then(|identity| identity.delegate.as_ref()) {
+        // A key its person's root certified as one of their agents is that agent, by the id the
+        // certificate names, whichever device holds the key: one agent on every device, acting
+        // with its grants here and never as its person. A grant that names no agent — one for a
+        // workspace alone — is the agent its key is
+        // ([`tilo_member_types::key_agent_id`]), the id `approved_keys` gives that key's grant
+        // and the one its caller acts as
+        // ([`tilo_workspace_join::key_caller::caller_of_key`]). A server key is not an agent but its person
+        // there ([`tilo_user_identity::DeviceCapabilities::own_key_grant`]).
+        None => match cert.capabilities.agent.as_ref() {
+            Some(scope) if !cert.capabilities.server_key => {
+                if !scope.reaches(workspace) {
+                    return Err(MembershipError::Delegate(DelegateInactive::OtherWorkspace));
+                }
+                let agent = match scope {
+                    tilo_user_identity::AgentScope::Agent(grant) => grant.agent.clone(),
+                    _ => collab_types::workspace_grant::key_agent_id(source),
+                };
+                Some(crate::state::ActingAs {
+                    actor: tilo_member_types::Actor::Member(MemberId::agent(
+                        agent.clone(),
+                        person.as_str(),
+                    )),
+                    grants: tilo_member_types::Acting::handed_agent(&agent, person.as_str())
+                        .handed_preset(workspace),
+                })
+            }
+            _ => None,
+        },
+        Some(row) => {
+            // An active delegation names an agent: a retired bot's never verifies.
+            let agent_id = row
+                .delegation
+                .delegate
+                .agent_id()
+                .ok_or(MembershipError::Delegate(DelegateInactive::Delegation))?;
+            Some(crate::state::ActingAs {
+                actor: tilo_member_types::Actor::Member(MemberId::agent(
+                    agent_id.to_owned(),
+                    person.as_str(),
+                )),
+                // Its person handed it the delegation its root-signed
+                // certificate names.
+                grants: tilo_member_types::Acting::handed_agent(agent_id, person.as_str())
+                    .handed_preset(workspace),
+            })
+        }
+    };
+    Ok(SignerStanding {
+        person: cert.user_public_key,
+        agent,
+    })
+}
+
 fn current(
     peer: &PeerCore,
     source: &[u8; 32],
@@ -67,24 +232,6 @@ fn current(
         .workspace_doc
         .as_ref()
         .ok_or(MembershipError::RulesMissing)?;
-    // A grant the workspace ended ends the key it names at once, whatever its certificate still
-    // says: its person revoked it, or its expiry passed. The key is nobody's agent here, so the
-    // delegate its certificate would make it is no one's either, and every reader of its
-    // authority reads the same end.
-    if removal == Removal::Refuses
-        && let Some(ended) = super::super::workspace_grants::ended_key_in(
-            workspace,
-            source,
-            crate::state::now_ns(now) / 1_000_000,
-        )
-    {
-        return Err(match ended {
-            super::super::workspace_grants::GrantEnded::Revoked => MembershipError::Revoked,
-            super::super::workspace_grants::GrantEnded::Expired => {
-                MembershipError::Delegate(DelegateInactive::Delegation)
-            }
-        });
-    }
     let policy = workspace.workspace_policy(&peer.workspace);
     let key = key_text(source);
     // Decoded once per document state, not on every lookup. The workspace's own row for the
@@ -132,89 +279,28 @@ fn current(
             return Err(error.into());
         }
     }
-    if let Some(identity) = &identity {
-        let mut revoked = false;
-        for entry in &identity.revocations {
-            if entry.user_public_key != cert.user_public_key {
-                return Err(MembershipError::RevocationRoot);
-            }
-            // The historical temporary union only served is_revoked(source).
-            // Verify EVERY row, in the same order, including duplicate targets and
-            // rows after a matching target. No cloned revocation map is necessary.
-            tilo_user_identity::verify_revocation_entry(entry)
-                .map_err(MembershipError::Revocation)?;
-            revoked |= &entry.revoked_device_public_key == source;
-        }
-        if revoked && removal == Removal::Refuses {
-            return Err(MembershipError::Revoked);
-        }
-        identity
-            .delegate_acting(&peer.workspace, crate::state::now_ns(now))
-            .map_err(MembershipError::Delegate)?;
-    }
-    let person = key_text(&cert.user_public_key);
+    // The grants are the document's, read once per state of it; the certificate's validity is the
+    // one the device carries, read above.
+    let grants = workspace.key_grants();
+    let standing = standing(
+        identity,
+        cert,
+        &peer.workspace,
+        (crate::state::now_ns(now), None, false),
+        grants.get(&collab_types::workspace_grant::WorkspaceGrant::id_of(
+            source,
+        )),
+        removal,
+    )?;
+    let person = key_text(&standing.person);
     let role = role_in(policy, &peer.workspace, (person.as_str(), source))
         .ok_or(MembershipError::NoMembership)?;
-    // A delegate acts with its person's authority bounded by its own: an
-    // agent by the agent preset. It does not govern the workspace, and never
-    // rises above an Editor.
-    let delegate = match identity
-        .as_ref()
-        .and_then(|identity| identity.delegate.as_ref())
-    {
-        // A key its person's root certified as one of their agents is that agent, by the id the
-        // certificate names, whichever device holds the key: one agent on every device, acting
-        // with its grants here and never as its person. A grant that names no agent — one for a
-        // workspace alone — is the agent its key is
-        // ([`tilo_member_types::key_agent_id`]), the id `approved_keys` gives that key's grant
-        // and the one its caller acts as
-        // ([`tilo_workspace_join::key_caller::caller_of_key`]). A server key is not an agent but its person
-        // there ([`tilo_user_identity::DeviceCapabilities::own_key_grant`]).
-        None => match cert.capabilities.agent.as_ref() {
-            Some(scope) if !cert.capabilities.server_key => {
-                if !scope.reaches(&peer.workspace) {
-                    return Err(MembershipError::Delegate(DelegateInactive::OtherWorkspace));
-                }
-                let agent = match scope {
-                    tilo_user_identity::AgentScope::Agent(grant) => grant.agent.clone(),
-                    _ => collab_types::workspace_grant::key_agent_id(source),
-                };
-                Some(crate::state::ActingAs {
-                    actor: tilo_member_types::Actor::Member(MemberId::agent(
-                        agent.clone(),
-                        person.as_str(),
-                    )),
-                    grants: tilo_member_types::Acting::handed_agent(&agent, person.as_str())
-                        .handed_preset(&peer.workspace),
-                })
-            }
-            _ => None,
-        },
-        Some(row) => {
-            // An active delegation names an agent: a retired bot's never verifies.
-            let agent_id = row
-                .delegation
-                .delegate
-                .agent_id()
-                .ok_or(MembershipError::Delegate(DelegateInactive::Delegation))?;
-            Some(crate::state::ActingAs {
-                actor: tilo_member_types::Actor::Member(MemberId::agent(
-                    agent_id.to_owned(),
-                    person.as_str(),
-                )),
-                // Its person handed it the delegation its root-signed
-                // certificate names.
-                grants: tilo_member_types::Acting::handed_agent(agent_id, person.as_str())
-                    .handed_preset(&peer.workspace),
-            })
-        }
-    };
-    let role = if delegate.is_some() {
+    let role = if standing.agent.is_some() {
         tilo_action_policy::roles::agent_policy::role(role)
     } else {
         role
     };
-    Ok((role, delegate))
+    Ok((role, standing.agent))
 }
 /// Whether `cert`'s device is held to the foreign-device bound: a device
 /// that is not the person's own, unless the replica was made on it or joined

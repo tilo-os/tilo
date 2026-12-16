@@ -30,6 +30,7 @@ use tilo_action_policy::agent_answers::is_answer;
 use tilo_action_policy::{Change, Context, GrantId, Grantee, Role, WorkspacePolicy, roles};
 
 use super::op::{MembershipOpCommand, OpId, SignedMembershipOp};
+use crate::state::signer_access;
 use crate::workspace::GovernanceRow;
 
 /// The operations a workspace document holds, by id.
@@ -726,7 +727,19 @@ struct Log<'a> {
     /// id: a later operation reads what its parents' place held, so a guest's
     /// admission is judged by the entry of its own time and no other.
     entries: BTreeMap<OpId, Option<EntryAt>>,
+    /// Each author's row and grant as the document holds them, read once however many
+    /// operations the author wrote.
+    authors: BTreeMap<[u8; 32], HeldAuthor>,
 }
+
+/// An author's row and grant as the replayed document holds them, and the changes that removed
+/// the device, unanswered: what [`effect`] judges each of its operations by, at the operation's
+/// own time.
+type HeldAuthor = (
+    Option<crate::state::DeviceRow>,
+    Option<collab_types::workspace_grant::WorkspaceGrant>,
+    Vec<automerge::ChangeHash>,
+);
 
 /// The entry a workspace's governance recorded, and the digest an admission
 /// names it by.
@@ -740,7 +753,16 @@ impl<'a> Log<'a> {
             parts: None,
             entry_changes: None,
             entries: BTreeMap::new(),
+            authors: BTreeMap::new(),
         }
+    }
+
+    /// The row and grant the document holds for `device`, read on its first operation.
+    fn author(&mut self, device: &[u8; 32]) -> &HeldAuthor {
+        let doc = self.doc;
+        self.authors
+            .entry(*device)
+            .or_insert_with(|| held_author(doc, device))
     }
 
     /// The entry in force where `parents` stand, from the causal order the
@@ -1014,7 +1036,12 @@ fn op_effect(
         MembershipOpCommand::Project { .. } => {
             let Ok(next) = tilo_failure::ignored!(
                 "a change this author's grants do not allow takes the whole operation with it",
-                effect(log.doc, policy, op, superseded)
+                effect(
+                    (log.doc, log.author(&op.author.device_public_key)),
+                    policy,
+                    op,
+                    superseded
+                )
             ) else {
                 return (true, false);
             };
@@ -1052,7 +1079,7 @@ pub fn people(doc: &AutoCommit) -> Option<BTreeSet<String>> {
 /// `policy` at ([`op_effect`]), or the first of its changes its author's grants
 /// do not allow, with why.
 fn effect(
-    doc: &AutoCommit,
+    (doc, (held_row, grant, removal)): (&AutoCommit, &HeldAuthor),
     policy: &WorkspacePolicy,
     op: &SignedMembershipOp,
     superseded: &BTreeSet<GrantId>,
@@ -1060,11 +1087,51 @@ fn effect(
     let MembershipOpCommand::Project { changes } = &op.command else {
         return Ok(policy.clone());
     };
-    let person = op.person();
     let cx = Context::at(op.at_ns / 1_000_000);
     let mut next = policy.clone();
-    let foreign = op.author.capabilities.foreign && !next.is_owner(&person);
     let device = hex::encode(op.author.device_public_key);
+    // A device the workspace removed wrote as a member only what its removal had seen.
+    if let (false, Some(first)) = (removal.is_empty(), changes.first()) {
+        let seen = op.id().ok().is_some_and(|id| {
+            removal.iter().any(|removal| {
+                doc.get_at(ROOT, super::op::op_key(id).as_str(), &[*removal])
+                    .ok()
+                    .flatten()
+                    .is_some()
+            })
+        });
+        if !seen {
+            return Err(Box::new((
+                first.clone(),
+                "its device's removal had not seen it".to_owned(),
+            )));
+        }
+    }
+    // The writer's row as this document holds it; a document that lists no row for it still
+    // carries the certificate its operation signed with, and no delegation beyond it. Its
+    // standing is the same for every change of the operation: read once, against the one grant
+    // the document holds for its key.
+    let row = held_row
+        .clone()
+        .unwrap_or_else(|| crate::state::DeviceRow::bare(op.author.clone()));
+    let standing = match changes.first() {
+        None => None,
+        Some(first) => Some(
+            signer_access(
+                &row,
+                &next.workspace,
+                (op.at_ns, Some(op.at_ns)),
+                grant.as_ref(),
+            )
+            .map_err(|why| Box::new((first.clone(), why.to_string())))?,
+        ),
+    };
+    let person = standing
+        .as_ref()
+        .map_or_else(|| op.person(), |standing| hex::encode(standing.person));
+    let agent = standing
+        .as_ref()
+        .and_then(|standing| standing.agent.clone());
     for change in changes {
         // A grant a copy had not heard taken back is not given again: the take-back wins over
         // it ([`replay_held`]).
@@ -1095,7 +1162,18 @@ fn effect(
             )));
         }
         let mut after = next.clone();
-        let authority = next.person_on_device(&person, foreign);
+        // The change is its writer's: the device that signed the operation, with the delegation
+        // its own row names. An agent writes as the agent, never with its person's authority.
+        let access = crate::state::access_of(
+            std::sync::Arc::new(next.clone()),
+            (
+                person.clone(),
+                row.device_cert.capabilities.foreign && !next.is_owner(&person),
+                agent.clone(),
+                row.device_cert.capabilities.workspace_name(),
+            ),
+        );
+        let authority = access.authority();
         next = match after.apply(&person, &authority, change.clone(), &cx, false) {
             Ok(()) => after,
             Err(refusal) => crate::workspace::share::members_own(
@@ -1118,6 +1196,15 @@ fn effect(
     Ok(next)
 }
 
+/// The row and grant `doc` holds for `device`, and the change that marked it removed.
+fn held_author(doc: &AutoCommit, device: &[u8; 32]) -> HeldAuthor {
+    (
+        crate::workspace::signer_row(doc, device),
+        crate::state::workspace_grants::grant_at(doc, device, None),
+        crate::workspace::removal_of(doc, device),
+    )
+}
+
 /// Why `op`, written on top of the membership `policy`, changes nothing: the
 /// first of its changes its author's grants do not allow, and the answer it
 /// got. `None` when it applies.
@@ -1129,7 +1216,8 @@ pub fn refused(
 ) -> Option<String> {
     // Whether its author may make the change, which is no part of what a take-back beside it
     // does: a grant such an operation would not give again is still the author's to write.
-    effect(doc, policy, op, &BTreeSet::new())
+    let held = held_author(doc, &op.author.device_public_key);
+    effect((doc, &held), policy, op, &BTreeSet::new())
         .err()
         .map(|refused| refused.1)
 }

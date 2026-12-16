@@ -89,14 +89,48 @@ pub(crate) fn ended_key_in(
     device: &[u8; 32],
     now_ms: u64,
 ) -> Option<GrantEnded> {
-    let grant = key_grant_in(doc, device)?;
-    if grant.revoked_ms.is_some() {
+    ended_grant(key_grant_in(doc, device).as_ref(), now_ms, None)
+}
+
+/// How `grant` ended at `now_ms`, if it has: revoked, or its expiry passed. Read as of a write's
+/// own time (`ends_at_ms`), a revocation stamped after it has not ended it yet.
+pub(crate) fn ended_grant(
+    grant: Option<&WorkspaceGrant>,
+    now_ms: u64,
+    ends_at_ms: Option<u64>,
+) -> Option<GrantEnded> {
+    let grant = grant?;
+    if grant
+        .revoked_ms
+        .is_some_and(|revoked| ends_at_ms.is_none_or(|at| revoked <= at))
+    {
         return Some(GrantEnded::Revoked);
     }
     grant
         .expires_ms
         .is_some_and(|expiry| now_ms >= expiry)
         .then_some(GrantEnded::Expired)
+}
+
+/// The grant `doc` records for the key `device` speaks for, as it stood at `heads` (now, with
+/// none): one entry read, never the workspace's every grant.
+pub(crate) fn grant_at(
+    doc: &automerge::AutoCommit,
+    device: &[u8; 32],
+    heads: Option<&[automerge::ChangeHash]>,
+) -> Option<WorkspaceGrant> {
+    let Some(automerge::ScalarValue::Str(json)) = crate::workspace::winner_at(
+        doc,
+        WORKSPACE_GRANTS_KEY,
+        &WorkspaceGrant::id_of(device),
+        heads,
+    ) else {
+        return None;
+    };
+    tilo_failure::ignored!(
+        "a grant entry that does not read back is no grant",
+        serde_json::from_str::<WorkspaceGrant>(&json).ok()
+    )
 }
 
 impl PeerGovernance<'_> {

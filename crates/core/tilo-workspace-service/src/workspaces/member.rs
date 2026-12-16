@@ -3261,12 +3261,14 @@ impl Workspaces {
             || !workspace
                 .peer()
                 .administers_history(&host.cert.user_public_key)
-            || !workspace.peer().holds_unsigned_member_writes()
         {
             return;
         }
+        let Some(refused) = workspace.peer().holds_unsigned_member_writes() else {
+            return;
+        };
         if let Err(error) = workspace.start_history_over(&host.key, tilo_clock::wall()) {
-            tracing::warn!(%error, workspace = %workspace.workspace(), "the workspace's history holds member writes no operation signed, and it did not start over");
+            tracing::warn!(%error, %refused, workspace = %workspace.workspace(), "every device refuses the workspace's history whole, and it did not start over");
         }
     }
 

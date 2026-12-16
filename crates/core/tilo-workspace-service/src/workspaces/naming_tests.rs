@@ -30,7 +30,10 @@ async fn a_rename_another_device_writes_is_what_the_hosts_lists_name() {
     let body = {
         let state = workspaces.workspace(&workspace).await.unwrap();
         let hosted = state.lock().await;
-        let mut written = hosted.peer().clone();
+        let mut written = hosted
+            .peer()
+            .clone()
+            .as_member_of(writer_key.verifying_key().to_bytes());
         let heads = written.workspace_heads().unwrap();
         written
             .governance_mut()

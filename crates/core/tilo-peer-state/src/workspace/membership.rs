@@ -20,6 +20,7 @@
 //! member list, and that naming gives it no person and no role.
 
 use super::AdmissionFailure;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use automerge::AutoCommit;
@@ -43,6 +44,8 @@ pub enum MembershipRefusal {
     Position(String),
     /// A stored role, grant or identity does not decode.
     Malformed(String),
+    /// A membership operation is written in a form this build does not read.
+    Unread,
     /// One of the changes is not the writer's to make.
     Refused(String),
     /// The changes the writer may make do not give what the batch wrote.
@@ -63,6 +66,7 @@ impl std::fmt::Display for MembershipRefusal {
             }
             Self::Position(error) => write!(f, "membership change does not apply: {error}"),
             Self::Malformed(error) => write!(f, "membership change is malformed: {error}"),
+            Self::Unread => f.write_str(crate::members::op::UNREAD),
             Self::Refused(error) => write!(f, "membership change refused: {error}"),
             Self::Mismatch => f.write_str("membership change is not what its actions make"),
             Self::Unsigned => {
@@ -89,11 +93,36 @@ pub fn dependency_state(
     before: &AutoCommit,
     changes: &[Vec<u8>],
 ) -> Result<AutoCommit, MembershipRefusal> {
-    let decoded = changes
+    let decoded = decoded(changes)?;
+    let Some(heads) = dependency_heads(before, &decoded) else {
+        return Ok(before.clone());
+    };
+    let mut before = before.clone();
+    // A change written on what the document holds is read against the document itself: a fork
+    // at its own heads built the whole document again.
+    if heads == before.get_heads() {
+        before.set_actor(automerge::ActorId::random());
+        return Ok(before);
+    }
+    before
+        .fork_at(&heads)
+        .map_err(|error| MembershipRefusal::Position(error.to_string()))
+}
+
+fn decoded(changes: &[Vec<u8>]) -> Result<Vec<automerge::Change>, MembershipRefusal> {
+    changes
         .iter()
         .map(|bytes| automerge::Change::from_bytes(bytes.clone()))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| MembershipRefusal::Position(error.to_string()))?;
+        .map_err(|error| MembershipRefusal::Position(error.to_string()))
+}
+
+/// The dependencies the changes of `decoded` that `before` does not hold name outside
+/// themselves, sorted; none when it holds them all.
+fn dependency_heads(
+    before: &AutoCommit,
+    decoded: &[automerge::Change],
+) -> Option<Vec<automerge::ChangeHash>> {
     let own: BTreeMap<_, _> = decoded
         .iter()
         .map(|change| (change.hash(), change))
@@ -105,7 +134,7 @@ pub fn dependency_state(
         .filter(|change| !before.has_change(&change.hash()))
         .collect();
     if pending.is_empty() {
-        return Ok(before.clone());
+        return None;
     }
     while let Some(change) = pending.pop() {
         for dep in change.deps() {
@@ -122,16 +151,56 @@ pub fn dependency_state(
     }
     heads.sort();
     heads.dedup();
-    let mut before = before.clone();
-    // A change written on what the document holds is read against the document itself: a fork
-    // at its own heads built the whole document again.
-    if heads == before.get_heads() {
-        before.set_actor(automerge::ActorId::random());
-        return Ok(before);
+    Some(heads)
+}
+
+/// The heads of `before` with the changes of `decoded` on it: its own heads and the batch's
+/// changes it does not hold, less every change one of those builds on.
+fn heads_with(
+    before: &[automerge::ChangeHash],
+    held: impl Fn(&automerge::ChangeHash) -> bool,
+    decoded: &[automerge::Change],
+) -> Vec<automerge::ChangeHash> {
+    let added: Vec<&automerge::Change> = decoded
+        .iter()
+        .filter(|change| !held(&change.hash()))
+        .collect();
+    let built_on: std::collections::BTreeSet<automerge::ChangeHash> = added
+        .iter()
+        .flat_map(|change| change.deps().iter().copied())
+        .collect();
+    let mut heads: Vec<_> = before
+        .iter()
+        .copied()
+        .chain(added.iter().map(|change| change.hash()))
+        .filter(|head| !built_on.contains(head))
+        .collect();
+    heads.sort_unstable();
+    heads.dedup();
+    heads
+}
+
+/// Where `changes`' writer stood and the workspace with them on it, as [`position`] builds them,
+/// taken as they are where they are at hand: when the writer stood where `before` stands and
+/// `candidate`'s heads are those of `before` with the batch on it, `candidate` is that state.
+/// Heads name a history whole, so a `candidate` holding anything else, or missing anything,
+/// has other heads and the two are built again.
+fn positioned<'a>(
+    before: &'a AutoCommit,
+    candidate: &'a AutoCommit,
+    changes: &[Vec<u8>],
+) -> Result<(Cow<'a, AutoCommit>, Cow<'a, AutoCommit>), MembershipRefusal> {
+    let decoded = decoded(changes)?;
+    let held = before.committed_heads();
+    let stood_at_before = dependency_heads(before, &decoded).is_none_or(|heads| heads == held);
+    if stood_at_before
+        && candidate.committed_heads()
+            == heads_with(&held, |hash| before.has_change(hash), &decoded)
+    {
+        return Ok((Cow::Borrowed(before), Cow::Borrowed(candidate)));
     }
-    before
-        .fork_at(&heads)
-        .map_err(|error| MembershipRefusal::Position(error.to_string()))
+    let (at, after) = position(before, changes)?;
+    Ok((Cow::Owned(at), Cow::Owned(after)))
 }
 
 /// The workspace as `changes`' writer saw it, and with the changes on it: `before`
@@ -159,33 +228,34 @@ pub fn position(
 /// A part is changed without an operation naming it, or by an author whose role
 /// does not permit it.
 ///
-/// With `keeps_checkpoints`, the sender keeps the workspace's checkpoints, which
-/// it writes as it publishes them with no operation naming them
-/// ([`GovernanceRow::Checkpoints`]).
+/// With `keeps`, the devices whose person holds `SETTINGS` publish the workspace's checkpoints as
+/// they publish them, with no operation naming them ([`GovernanceRow::Checkpoints`]); a change of
+/// any other device does not.
 pub fn admit_operations(
     before: Option<&AutoCommit>,
     candidate: &AutoCommit,
     changes: &[Vec<u8>],
     workspace: &str,
-    (now_ns, keeps_checkpoints): (u64, bool),
+    (now_ns, keeps): (u64, &std::collections::BTreeSet<[u8; 32]>),
 ) -> Result<(), MembershipRefusal> {
     // A workspace this device does not hold yet is its host's to send: the
     // operations of a first answer from anyone else change nothing here.
     let Some(before) = before else {
         return Err(MembershipRefusal::NotMembership);
     };
-    let (at, after) = position(before, changes)?;
+    let (at, after) = positioned(before, candidate, changes)?;
+    let (at, after) = (at.as_ref(), after.as_ref());
     let written: Vec<automerge::Change> = changes
         .iter()
         .filter_map(|bytes| automerge::Change::try_from(bytes.as_slice()).ok())
         .collect();
-    writes_signed((before, &after), &written, (workspace, keeps_checkpoints))?;
+    writes_signed((before, after), &written, (workspace, Some(keeps), true))?;
     operations_name_rows(
         (before, candidate),
-        (&at, &after),
+        (at, after),
         Some(&written),
         workspace,
-        (now_ns, keeps_checkpoints),
+        (now_ns, keeps),
     )
 }
 
@@ -202,14 +272,14 @@ pub fn admit_base_operations(
     before: &AutoCommit,
     candidate: &AutoCommit,
     workspace: &str,
-    (now_ns, keeps_checkpoints): (u64, bool),
+    (now_ns, keeps): (u64, &std::collections::BTreeSet<[u8; 32]>),
 ) -> Result<(), MembershipRefusal> {
     operations_name_rows(
         (before, candidate),
         (before, candidate),
         None,
         workspace,
-        (now_ns, keeps_checkpoints),
+        (now_ns, keeps),
     )
 }
 
@@ -217,18 +287,39 @@ pub fn admit_base_operations(
 /// operation it adds names, permitted to its author from `at` to `after`. `written` is
 /// what the batch wrote on `before`, read where it wrote it; with none, both are read
 /// whole.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the operations, the rows they name and the standing they take are judged in one \
+              pass over the batch, one operation after another"
+)]
 fn operations_name_rows(
     (before, candidate): (&AutoCommit, &AutoCommit),
     (at, after): (&AutoCommit, &AutoCommit),
     written: Option<&[automerge::Change]>,
     workspace: &str,
-    (now_ns, keeps_checkpoints): (u64, bool),
+    (now_ns, keeps): (u64, &std::collections::BTreeSet<[u8; 32]>),
 ) -> Result<(), MembershipRefusal> {
     let mut held_rows = match written {
         Some(written) => super::changed_rows_by(before, candidate, written, false),
         None => super::changed_rows(Some(before), Some(candidate), false),
     };
-    if keeps_checkpoints {
+    // Checkpoint rows stand outside the operations only for the devices that publish them: a
+    // change of any other device writes none of them.
+    let checkpoint_rows_kept = match written {
+        Some(written) => written.iter().all(|change| {
+            let writes_checkpoint = super::rows::touched(after, std::slice::from_ref(change))
+                .is_some_and(|keys| {
+                    super::rows::CHECKPOINT_KEYS
+                        .iter()
+                        .any(|key| keys.contains_key(*key))
+                });
+            !writes_checkpoint
+                || super::signature::signer_of(change).is_some_and(|device| keeps.contains(&device))
+        }),
+        // A base's changes are not at hand: only a publisher's copy makes one.
+        None => !keeps.is_empty(),
+    };
+    if checkpoint_rows_kept {
         held_rows.retain(|row| *row != GovernanceRow::Checkpoints);
     }
     held_rows.sort_unstable();
@@ -324,7 +415,7 @@ fn operations_name_rows(
     if !readmitted.is_empty() && !declared.contains(&GovernanceRow::Identities) {
         declared.push(GovernanceRow::Identities);
     }
-    if keeps_checkpoints {
+    if checkpoint_rows_kept {
         declared.retain(|row| *row != GovernanceRow::Checkpoints);
     }
     declared.sort_unstable();
@@ -357,7 +448,7 @@ fn readmissions(
 ) -> Result<Vec<String>, MembershipRefusal> {
     let mut readmitted: Vec<String> = Vec::new();
     for op in ops {
-        if let MembershipOpCommand::Readmit { device, root } = &op.command {
+        if let MembershipOpCommand::Readmit { device, root, .. } = &op.command {
             readmits(
                 workspace,
                 (at, after),
@@ -505,23 +596,41 @@ fn keeps(after: &AutoCommit, change: &automerge::Change, op: &SignedMembershipOp
 /// arrives by, its writer's own, a copy relayed whole, a host's retained one, is judged by this
 /// alone, never by who relayed it.
 ///
-/// With `keeps_checkpoints`, the sender keeps the workspace's checkpoints, which it writes with no
-/// operation.
+/// With `keeps`, the devices that publish the workspace's checkpoints do so with no operation;
+/// `None` exempts them all, as a whole copy is read without its order.
+///
+/// With `proven`, the operations are not verified again here: [`crate::members::growth`] verified
+/// every operation the candidate stores, its certificate and its signature, before the batch was
+/// judged. An operation a change carries that no stored value keeps is judged nowhere, so it
+/// grants nothing either.
 ///
 /// # Errors
 /// A change writes a governance row no operation of its own signed.
 fn writes_signed(
     (before, after): (&AutoCommit, &AutoCommit),
     written: &[automerge::Change],
-    (workspace, keeps_checkpoints): (&str, bool),
+    (workspace, keeps, proven): (&str, Option<&std::collections::BTreeSet<[u8; 32]>>, bool),
 ) -> Result<(), MembershipRefusal> {
     let known = before.committed_document();
     for change in written
         .iter()
         .filter(|change| known.get_change_meta_by_hash(&change.hash()).is_none())
     {
-        let writes = crate::members::op::writes_of(change).map_err(MembershipRefusal::Malformed)?;
+        let writes = crate::members::op::writes_of(change).map_err(|error| {
+            let error = crate::members::op::logged(
+                error,
+                crate::members::op::kept(&change.decode().operations),
+            );
+            if error == crate::members::op::UNREAD {
+                MembershipRefusal::Unread
+            } else {
+                MembershipRefusal::Malformed(error)
+            }
+        })?;
         let Some((first, _)) = writes.ops.first() else {
+            let keeps_checkpoints = keeps.is_none_or(|keeps| {
+                super::signature::signer_of(change).is_some_and(|device| keeps.contains(&device))
+            });
             let governs = super::rows::written_rows(after, std::slice::from_ref(change))
                 .is_none_or(|rows| {
                     rows.iter()
@@ -537,7 +646,7 @@ fn writes_signed(
             || writes.ops.iter().any(|(op, before)| {
                 op.writes != Some(*before)
                     || op.author.device_public_key != device
-                    || op.verify(workspace).is_err()
+                    || (!proven && op.verify(workspace).is_err())
             })
         {
             return Err(MembershipRefusal::Unsigned);
@@ -551,17 +660,18 @@ fn writes_signed(
 /// workspace. They are judged as the device holding them sends them, one keeping the workspace's
 /// checkpoints; history that cannot be read is judged refused. A history no base started over
 /// starts from its founding, which a member holds from its first answer and never judges.
-pub(crate) fn holds_unsigned(doc: &mut AutoCommit, workspace: &str) -> bool {
+/// Returns why, when they do.
+pub(crate) fn holds_unsigned(doc: &mut AutoCommit, workspace: &str) -> Option<MembershipRefusal> {
     let base = doc
         .get_changes_meta(&[])
         .into_iter()
         .find(|change| change.deps.is_empty())
         .map(|change| change.hash);
     let Ok(before) = doc.fork_at(base.as_slice()) else {
-        return true;
+        return Some(MembershipRefusal::Unsigned);
     };
     let past = doc.get_changes(base.as_slice());
-    writes_signed((&before, &*doc), &past, (workspace, true)).is_err()
+    writes_signed((&before, &*doc), &past, (workspace, None, false)).err()
 }
 
 /// Whether the member list row of `op`'s author, as `after` holds it, was last written by the
@@ -733,6 +843,7 @@ fn written_rows(
         };
         for device in &identities {
             if let Some(bytes) = winner("peer_identities_v1", device) {
+                let bytes = crate::marks::merged(doc, None, device, bytes);
                 governance.identities.insert(device.clone(), bytes);
             }
         }
@@ -1121,14 +1232,24 @@ fn rows_permitted(
                         (op.at_ns, now_ns),
                     )?,
                 };
+                // The rows the change writes as stored, apart from the marks beside them.
+                let stored = |doc, device: &str| {
+                    crate::workspace::winner_at(doc, "peer_identities_v1", device, None)
+                };
+                let touched: Vec<&String> = written
+                    .identities
+                    .keys()
+                    .filter(|device| stored(at, device) != stored(after, device))
+                    .collect();
                 identities(
                     &held,
                     &wanted,
                     &invited,
                     (writer, &op.author.device_public_key),
                     (before, written),
-                    elsewhere,
+                    (elsewhere, &touched),
                 )?;
+                removals_marked((at, after), &touched, &op.author.device_public_key)?;
             }
             _ => {
                 return Err(MembershipRefusal::Refused(format!(
@@ -1620,7 +1741,7 @@ fn identities(
         &[u8; 32],
     ),
     (before, written): (&WorkspaceGovernance, &WorkspaceGovernance),
-    elsewhere: &[String],
+    (elsewhere, touched): (&[String], &[&String]),
 ) -> Result<(), MembershipRefusal> {
     let decoded = |bytes: &[u8]| {
         DeviceRow::decode(bytes).map_err(|error| MembershipRefusal::Malformed(error.to_string()))
@@ -1631,8 +1752,10 @@ fn identities(
     let author = hex::encode(author);
     for (device, bytes) in &written.identities {
         let held_row = before.identities.get(device);
-        // A row another operation of the batch answers for is judged under that one.
-        if held_row == Some(bytes) || elsewhere.contains(device) {
+        // A row another operation of the batch answers for is judged under that one. One that
+        // reads the same is unchanged only where its stored row is: a mark beside it can make a
+        // row written anew read as the row held.
+        if (held_row == Some(bytes) && !touched.contains(&device)) || elsewhere.contains(device) {
             continue;
         }
         let person = person_of(bytes)?;
@@ -1673,6 +1796,12 @@ fn identities(
             return Err(MembershipRefusal::Refused(format!(
                 "device {device} is listed under another person than its writer's"
             )));
+        }
+        // A device that leaves with its person marks its own row removed, as it marks theirs.
+        if let Some(held_row) = held_row
+            && takes_out(&decoded(held_row)?, identity.clone())?
+        {
+            continue;
         }
         // An agent's key is listed only where its certificate's grant reaches: listed anywhere
         // else, it would hold the workspace's keys with no access to read what they open.
@@ -1795,6 +1924,42 @@ fn readmits(
         }
     }
     Ok(())
+}
+
+/// Whether every stored row the change writes anew, `touched`, of a device other than `author`
+/// keeps the removal it stored at `at`. Another device's removal is a mark beside the row
+/// ([`crate::marks`]), which a readmission answers: one written into the row itself no readmission
+/// could, and the device could never come back. A device's own row is its own to write.
+///
+/// # Errors
+/// Another device's row that stores a removal `at` did not, or drops one it did.
+fn removals_marked(
+    (at, after): (&AutoCommit, &AutoCommit),
+    touched: &[&String],
+    author: &[u8; 32],
+) -> Result<(), MembershipRefusal> {
+    let author = hex::encode(author);
+    let stored = |doc: &AutoCommit, device: &str| match crate::workspace::winner_at(
+        doc,
+        "peer_identities_v1",
+        device,
+        None,
+    ) {
+        Some(automerge::ScalarValue::Bytes(bytes)) => {
+            DeviceRow::decode(&bytes).is_ok_and(|row| row.removed)
+        }
+        _ => false,
+    };
+    match touched
+        .iter()
+        .filter(|device| ***device != author)
+        .find(|device| stored(at, device) != stored(after, device))
+    {
+        Some(device) => Err(MembershipRefusal::Refused(format!(
+            "device {device} is removed by a mark beside its row, never in it"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Whether `written`, another device's row in place of `held`, only takes the
@@ -1942,5 +2107,45 @@ mod tests {
         forked.extend(right);
         let mut fork = dependency_state(&holder, &forked).unwrap();
         assert_eq!(fork.get_heads(), holder.get_heads());
+    }
+
+    #[test]
+    fn a_candidate_is_taken_as_it_is_only_where_its_heads_are_the_batch_on_what_is_held() {
+        let mut doc = AutoCommit::new();
+        doc.put(ROOT, "one", 1_u64).unwrap();
+        doc.commit();
+        let holder = doc.clone();
+        let mut writer = doc.clone().with_actor(automerge::ActorId::random());
+        let batch = written(&mut writer, |doc| {
+            doc.put(ROOT, "two", 2_u64).unwrap();
+        });
+        let on = |base: &AutoCommit, changes: &[Vec<u8>]| {
+            super::super::candidate(Some(base), changes).unwrap()
+        };
+
+        // What the holder applied the batch to is the batch on what it holds.
+        let candidate = on(&holder, &batch);
+        let (at, after) = positioned(&holder, &candidate, &batch).unwrap();
+        assert!(matches!(at, Cow::Borrowed(_)) && matches!(after, Cow::Borrowed(_)));
+
+        // A candidate that holds a change besides the batch has other heads: both are built
+        // again, and what is judged is the batch on what is held, not the candidate.
+        let mut grown = candidate.clone().with_actor(automerge::ActorId::random());
+        grown.put(ROOT, "three", 3_u64).unwrap();
+        grown.commit();
+        let (at, after) = positioned(&holder, &grown, &batch).unwrap();
+        assert!(matches!(at, Cow::Owned(_)) && matches!(after, Cow::Owned(_)));
+        assert_eq!(after.committed_heads(), candidate.committed_heads());
+        assert!(after.get(ROOT, "three").unwrap().is_none());
+
+        // A batch written on less than the holder holds stood elsewhere: where it stood is built.
+        let mut ahead = holder.clone().with_actor(automerge::ActorId::random());
+        ahead.put(ROOT, "four", 4_u64).unwrap();
+        ahead.commit();
+        let candidate = on(&ahead, &batch);
+        let (at, after) = positioned(&ahead, &candidate, &batch).unwrap();
+        assert!(matches!(at, Cow::Owned(_)) && matches!(after, Cow::Owned(_)));
+        assert_eq!(at.committed_heads(), holder.committed_heads());
+        assert!(after.get(ROOT, "four").unwrap().is_none());
     }
 }

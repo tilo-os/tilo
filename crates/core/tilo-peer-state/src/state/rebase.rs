@@ -125,16 +125,18 @@ impl StatePeer {
 }
 
 impl StatePeer {
-    /// Whether the history past the workspace's base holds a member write no operation of its
-    /// writer's signed: every device refuses a whole copy carrying it. A base its owner's or an
-    /// administrator's device signs ([`Self::compact_workspace`]) holds the workspace as it
-    /// stands, and is taken in.
+    /// Why every device refuses a whole copy of the workspace, when the history past its base
+    /// holds a member write no operation of its writer's signed, or one this build cannot read.
+    /// A base its owner's or an administrator's device signs ([`Self::compact_workspace`]) holds
+    /// the workspace as it stands, and is taken in.
     #[must_use]
-    pub fn holds_unsigned_member_writes(&self) -> bool {
-        self.core.workspace_doc.as_deref().is_some_and(|doc| {
-            let mut doc = automerge::AutoCommit::clone(doc);
-            workspace::membership::holds_unsigned(&mut doc, &self.core.workspace)
-        })
+    pub fn holds_unsigned_member_writes(&self) -> Option<String> {
+        let doc = self.core.workspace_doc.as_deref()?;
+        workspace::membership::holds_unsigned(
+            &mut automerge::AutoCommit::clone(doc),
+            &self.core.workspace,
+        )
+        .map(|refusal| refusal.to_string())
     }
 
     /// Keep `doc` as the workspace, unjudged, as an older build took a history in

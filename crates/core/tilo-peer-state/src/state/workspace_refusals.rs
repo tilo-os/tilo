@@ -549,7 +549,7 @@ impl PeerWorkspaceMut<'_> {
     ///
     /// # Errors
     /// As [`Self::record_own_write_refusal`], and for a message that is no
-    /// document write.
+    /// document write or workspace changes.
     pub fn refuse_write(
         self,
         caller: &tilo_user_identity::DeviceCert,
@@ -558,16 +558,78 @@ impl PeerWorkspaceMut<'_> {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
-        let NeighbourMsg::AppDocument {
-            app_id,
-            document_id,
-            envelope,
-            ..
-        } = message
-        else {
-            return Err("a refused write is a document".into());
+        match message {
+            NeighbourMsg::AppDocument {
+                app_id,
+                document_id,
+                envelope,
+                ..
+            } => {
+                self.refuse_signed_write(caller, (app_id, document_id), envelope, refused, key, now)
+            }
+            NeighbourMsg::SyncResp { changes, .. } => {
+                self.refuse_removed_writes(caller, changes, refused, key, now)
+            }
+            _ => Err("a refused write is a document or the workspace's".into()),
+        }
+    }
+
+    /// [`Self::refuse_write`] for workspace changes: one verdict for each device the workspace
+    /// marks removed whose changes among `changes` it does not hold. A held removal holds all it
+    /// had seen, so those are changes its removal had not seen, which nothing takes in; the
+    /// verdict names them where the device's person reads why. Answers whether one was filed.
+    ///
+    /// # Errors
+    /// As [`Self::record_own_write_refusal`].
+    fn refuse_removed_writes(
+        self,
+        caller: &tilo_user_identity::DeviceCert,
+        changes: &[Vec<u8>],
+        refused: &crate::AdmissionError,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        let Some(doc) = self.peer.core.workspace_doc.as_deref() else {
+            return Ok(false);
         };
-        self.refuse_signed_write(caller, (app_id, document_id), envelope, refused, key, now)
+        let mut unseen = std::collections::BTreeMap::<[u8; 32], Vec<[u8; 32]>>::new();
+        for change in changes
+            .iter()
+            .filter_map(|bytes| automerge::Change::try_from(bytes.as_slice()).ok())
+        {
+            if let Some(author) = crate::workspace::signature::signer_of(&change)
+                && doc
+                    .committed_document()
+                    .get_change_by_hash(&change.hash())
+                    .is_none()
+                && crate::workspace::signer_row(doc, &author).is_some_and(|row| row.removed)
+            {
+                unseen.entry(author).or_default().push(change.hash().0);
+            }
+        }
+        let mut filed = false;
+        for (author, changes) in unseen {
+            let mut refusal = WriteRefusal {
+                workspace: self.peer.core.workspace.clone(),
+                app: String::new(),
+                record: String::new(),
+                author,
+                seq: 0,
+                operation: String::new(),
+                changes,
+                reason: refused.reason(),
+                detail: refused.to_string(),
+                by: caller.device_public_key,
+                at_ns: now_ns(now),
+                signature: Vec::new(),
+            };
+            refusal.sign(key)?;
+            filed |= self
+                .peer
+                .workspace_mut()
+                .record_own_write_refusal(caller, &refusal, key, now)?;
+        }
+        Ok(filed)
     }
 
     /// [`Self::refuse_write`], for `envelope`, a write of `record` of `app`.

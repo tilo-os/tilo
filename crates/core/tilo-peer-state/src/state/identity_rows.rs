@@ -10,16 +10,33 @@ use super::DelegateRow;
 pub(crate) type IdentityRow = (String, Vec<u8>, DeviceRow);
 
 /// The workspace document's device rows, in key order.
+///
+/// Each row is read as stored, without the marks a reader merges into it ([`crate::marks`]): what
+/// a writer writes back is that stored row, so no mark is ever folded into a row write.
 pub(crate) fn identity_rows(doc: &AutoCommit) -> Result<Vec<IdentityRow>, String> {
-    crate::workspace::governance_of(Some(doc))
-        .identities
-        .into_iter()
+    let map = identities(doc)?;
+    doc.map_range(&map, ..)
+        .filter_map(|item| match item.value {
+            automerge::ValueRef::Scalar(automerge::ScalarValueRef::Bytes(bytes)) => {
+                Some((item.key.to_string(), bytes.to_vec()))
+            }
+            _ => None,
+        })
         .map(|(id, bytes)| {
             DeviceRow::decode(&bytes)
                 .map(|row| (id, bytes, row))
                 .map_err(err)
         })
         .collect()
+}
+
+/// `device`'s (hex) row as stored, without the marks a reader merges into it: the row a writer
+/// starts from.
+pub(crate) fn stored_row(doc: &AutoCommit, device: &str) -> Option<Vec<u8>> {
+    match crate::workspace::winner_at(doc, "peer_identities_v1", device, None)? {
+        ScalarValue::Bytes(bytes) => Some(bytes),
+        _ => None,
+    }
 }
 
 /// Write the rows whose bytes changed, as gone from `rows` where the document
@@ -93,16 +110,19 @@ pub(crate) struct DeviceRow {
 }
 
 impl DeviceRow {
-    /// The certificate the identity row `bytes` hold, its first part, read
-    /// without the rest of the row.
-    ///
-    /// # Errors
-    ///
-    /// The bytes do not start with a certificate.
-    pub(crate) fn certificate_of(bytes: &[u8]) -> Result<DeviceCert, RowError> {
-        postcard::take_from_bytes::<DeviceCert>(bytes)
-            .map(|(cert, _)| cert)
-            .map_err(RowError::Postcard)
+    /// A row holding nothing but `cert`: a device no admission, delegation or revocation is
+    /// recorded for, as a certificate its operations name holds it.
+    pub(crate) fn bare(cert: DeviceCert) -> Self {
+        Self {
+            device_cert: cert,
+            revocations: Vec::new(),
+            admission: None,
+            admissions: Vec::new(),
+            delegate: None,
+            workspace_delegations: Vec::new(),
+            removed: false,
+            entry: None,
+        }
     }
 
     /// The identity row `bytes` hold, as stored.

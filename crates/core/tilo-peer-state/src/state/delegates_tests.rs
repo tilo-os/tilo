@@ -696,3 +696,77 @@ fn one_agent_on_two_devices_is_one_agent_in_permissions_and_in_history() {
         "{invokers:?}"
     );
 }
+
+/// An agent the owner took out, by a mark beside its row, is still withdrawn: the withdrawal
+/// writes the row as stored, never the removal the mark lays over it. Taken back, the agent is
+/// delegated anew.
+#[test]
+fn an_agent_taken_out_is_withdrawn_or_taken_back_and_delegated_anew() {
+    use ed25519_dalek::Signer as _;
+    let (mut owner_copy, authority, _, _, now) = crate::admission_tests::seeded();
+    let workspace = owner_copy.workspace_id().to_owned();
+    let person = SigningKey::from_bytes(&ROOT_SEED);
+    let (key, cert) = agent(&person, 8);
+    let device = cert.device_public_key;
+    let window = |from: SystemTime| {
+        delegation(
+            &person,
+            device,
+            &workspace,
+            from,
+            from + Duration::from_secs(3600),
+        )
+    };
+    owner_copy
+        .governance_mut()
+        .admit_agent(
+            cert.clone(),
+            window(now - Duration::from_secs(1)),
+            &key,
+            now,
+        )
+        .unwrap();
+    assert!(
+        owner_copy
+            .governance_mut()
+            .forget_device(device, &authority, now)
+            .unwrap()
+    );
+    let later = now + Duration::from_secs(5);
+
+    let mut withdrawn = owner_copy.clone();
+    assert!(
+        withdrawn
+            .governance_mut()
+            .withdraw_agent(device, &authority, later)
+            .expect("an agent taken out is withdrawn")
+    );
+    assert!(withdrawn.governance().removed_from_member_list(&cert));
+    assert_eq!(
+        withdrawn
+            .governance()
+            .listed_delegate(&device)
+            .map(|(_, _, at)| at),
+        Some(Some(ns(later)))
+    );
+
+    let root = person
+        .sign(&tilo_user_identity::root_holder::root_holder_digest(
+            &authority.verifying_key().to_bytes(),
+        ))
+        .to_bytes();
+    assert!(
+        owner_copy
+            .governance_mut()
+            .readmit_device(&cert, root, &authority, later)
+            .unwrap()
+    );
+    assert!(
+        owner_copy
+            .governance_mut()
+            .admit_agent(cert.clone(), window(later), &key, later)
+            .expect("an agent taken back is delegated anew")
+    );
+    assert!(!owner_copy.governance().removed_from_member_list(&cert));
+    assert!(owner_copy.permissions(device, later).is_ok());
+}

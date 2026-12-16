@@ -95,6 +95,8 @@ pub(crate) fn visit_governance_entries<R: WorkspaceRead, E>(
     {
         return Err(error);
     }
+    // Each device's row is read with the marks held against it beside the row.
+    let marks = crate::marks::all(read);
     for (field, kind) in [("peers", 1), ("peer_identities_v1", 2), ("sandbox", 4)] {
         let values = read
             .visit_property(&root, field, Selection::Winner, |value| {
@@ -114,9 +116,14 @@ pub(crate) fn visit_governance_entries<R: WorkspaceRead, E>(
                                 (1, WorkspaceValue::Str(name)) => {
                                     visitor(GovernanceEntry::Peer { key, name })?;
                                 }
-                                (2, WorkspaceValue::Bytes(bytes)) => {
-                                    visitor(GovernanceEntry::Identity { key, bytes })?;
-                                }
+                                (2, WorkspaceValue::Bytes(bytes)) => match marks.get(key) {
+                                    Some(marks) => {
+                                        let bytes =
+                                            crate::marks::merged_with(marks, bytes.to_vec());
+                                        visitor(GovernanceEntry::Identity { key, bytes: &bytes })?;
+                                    }
+                                    None => visitor(GovernanceEntry::Identity { key, bytes })?,
+                                },
                                 _ => {}
                             }
                         }

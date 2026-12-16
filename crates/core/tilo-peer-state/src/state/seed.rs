@@ -171,6 +171,7 @@ pub(crate) fn founding_rows(
         super::CHECKPOINT_CHECKS_KEY,
         super::invitation_receipts::PARTS_KEY,
         crate::removals::FIELD_V1,
+        crate::marks::FIELD_V1,
         crate::standing::FIELD_V1,
         crate::coverage::FIELD_V2,
         crate::durability::FIELD_V2,

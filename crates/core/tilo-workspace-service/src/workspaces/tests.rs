@@ -284,13 +284,16 @@ async fn an_entry_cut_off_before_its_settle_is_settled_by_the_next() {
         let hosted = workspaces.workspace(&created.workspace).await.unwrap();
         let mut hosted = hosted.lock().await;
         let now = SystemTime::now();
-        let mut candidate = hosted.peer().clone();
+        // The page writes its own admission on its own copy; the host keeps what it wrote.
+        let mut candidate = hosted.peer().clone().as_member_of(page.device_public_key);
         assert!(
             candidate
                 .governance_mut()
                 .admit_member_device(&page, &page_key, now)
                 .unwrap()
         );
+        candidate.write_as_workspace_host();
+        candidate.write_as_device(workspaces.host_device());
         let state = hosted.collaboration().clone();
         hosted
             .keep(candidate, &workspaces.inner.host.key, now, |_, _| Ok(state))
@@ -1407,7 +1410,7 @@ async fn a_window_a_member_opens_becomes_the_workspaces_next_generation() {
     let heads = doc.get_heads();
     doc.set_actor(automerge::ActorId::from(member.device_public_key.to_vec()));
     write_windows(&mut doc, &created.workspace, &member, salt, &windows);
-    doc.commit();
+    tilo_peer_state::fixture::sign_pending(&mut doc, &member_key);
     let changes = doc.get_changes(&heads);
     assert!(
         !changes.is_empty(),
@@ -1486,7 +1489,10 @@ async fn a_removal_another_device_writes_is_taken_in_with_the_persons_invitation
     let body = {
         let state = workspaces.workspace(&workspace).await.unwrap();
         let hosted = state.lock().await;
-        let mut written = hosted.peer().clone();
+        let mut written = hosted
+            .peer()
+            .clone()
+            .as_member_of(writer_key.verifying_key().to_bytes());
         let heads = written.workspace_heads().unwrap();
         written
             .governance_mut()
@@ -1516,7 +1522,7 @@ async fn a_removal_another_device_writes_is_taken_in_with_the_persons_invitation
         "the removed person's invitation went with them"
     );
 
-    let _windows = terminals_opened(&workspaces, &workspace, &writer, salt).await;
+    let _windows = terminals_opened(&workspaces, &workspace, (&writer_key, &writer), salt).await;
     drop(workspaces);
     server.shutdown().await;
 }
@@ -1553,7 +1559,7 @@ pub(crate) fn further_device(cert: &DeviceCert, seed: u8) -> (SigningKey, Device
 async fn terminals_opened(
     workspaces: &Workspaces,
     workspace: &str,
-    member: &DeviceCert,
+    (member_key, member): (&SigningKey, &DeviceCert),
     salt: u16,
 ) -> Vec<u8> {
     use tilo_desktop_model::{Strip, StripId, Tab, TileContent, WindowGroup, WindowWidth};
@@ -1589,7 +1595,7 @@ async fn terminals_opened(
     let heads = doc.get_heads();
     doc.set_actor(automerge::ActorId::from(member.device_public_key.to_vec()));
     write_windows(&mut doc, workspace, member, salt, &windows);
-    doc.commit();
+    tilo_peer_state::fixture::sign_pending(&mut doc, member_key);
     postcard::to_stdvec(&neighbour_wire::NeighbourMsg::SyncResp {
         workspace: workspace.to_owned(),
         changes: doc
@@ -1622,7 +1628,8 @@ async fn the_windows_a_member_opens_are_shared_by_the_workspace() {
     let workspaces = server.workspaces().clone();
     let workspace = workspaces.create("Team").await.unwrap().workspace;
     let (a, a_salt) = admitted_member(&workspaces, &workspace, &cert, 3).await;
-    let body = terminals_opened(&workspaces, &workspace, &a, a_salt).await;
+    let a_key = further_device(&cert, 3).0;
+    let body = terminals_opened(&workspaces, &workspace, (&a_key, &a), a_salt).await;
     workspaces
         .absorb(&workspace, a.device_public_key, &body)
         .await
@@ -1639,7 +1646,7 @@ async fn the_windows_a_member_opens_are_shared_by_the_workspace() {
 async fn windows_closed(
     workspaces: &Workspaces,
     workspace: &str,
-    member: &DeviceCert,
+    (member_key, member): (&SigningKey, &DeviceCert),
     salt: u16,
 ) -> Vec<u8> {
     let mut doc = {
@@ -1653,7 +1660,7 @@ async fn windows_closed(
         tilo_desktop_model::peer_salt_of(id) == salt
     })
     .unwrap();
-    doc.commit();
+    tilo_peer_state::fixture::sign_pending(&mut doc, member_key);
     postcard::to_stdvec(&neighbour_wire::NeighbourMsg::SyncResp {
         workspace: workspace.to_owned(),
         changes: doc
@@ -1698,7 +1705,8 @@ async fn a_member_admitted_later_is_replayed_no_window_withdrawn_before() {
     let created = workspaces.create("Team").await.unwrap();
     let workspace = created.workspace.clone();
     let (a, a_salt) = admitted_member(&workspaces, &workspace, &cert, 3).await;
-    let body = terminals_opened(&workspaces, &workspace, &a, a_salt).await;
+    let a_key = further_device(&cert, 3).0;
+    let body = terminals_opened(&workspaces, &workspace, (&a_key, &a), a_salt).await;
     workspaces
         .absorb(&workspace, a.device_public_key, &body)
         .await
@@ -1708,7 +1716,7 @@ async fn a_member_admitted_later_is_replayed_no_window_withdrawn_before() {
         2,
         "the workspace shares A's terminals while they are open"
     );
-    let body = windows_closed(&workspaces, &workspace, &a, a_salt).await;
+    let body = windows_closed(&workspaces, &workspace, (&a_key, &a), a_salt).await;
     workspaces
         .absorb(&workspace, a.device_public_key, &body)
         .await
@@ -1765,7 +1773,8 @@ async fn a_listed_workspace_keeps_sharing_its_windows_after_a_restart() {
     let workspaces = server.workspaces().clone();
     let workspace = workspaces.create("Lounge").await.unwrap().workspace;
     let (a, a_salt) = admitted_member(&workspaces, &workspace, &cert, 3).await;
-    let body = terminals_opened(&workspaces, &workspace, &a, a_salt).await;
+    let a_key = further_device(&cert, 3).0;
+    let body = terminals_opened(&workspaces, &workspace, (&a_key, &a), a_salt).await;
     workspaces
         .absorb(&workspace, a.device_public_key, &body)
         .await
@@ -2389,7 +2398,7 @@ async fn the_owners_device_starts_over_a_history_holding_unsigned_member_writes(
     let hosted = server.workspaces().workspace(&workspace).await.unwrap();
     let member = hosted.lock().await.peer().clone();
     assert!(
-        !member.holds_unsigned_member_writes(),
+        member.holds_unsigned_member_writes().is_none(),
         "a workspace this build founds holds none"
     );
     {
@@ -2407,7 +2416,7 @@ async fn the_owners_device_starts_over_a_history_holding_unsigned_member_writes(
                 Ok(record.collaboration.clone())
             })
             .unwrap();
-        assert!(hosted.peer().holds_unsigned_member_writes());
+        assert!(hosted.peer().holds_unsigned_member_writes().is_some());
     }
     let catch_up = |member: &StatePeer, host: &StatePeer| {
         let mut member = member.clone();
@@ -2430,7 +2439,7 @@ async fn the_owners_device_starts_over_a_history_holding_unsigned_member_writes(
     let hosted = server.workspaces().workspace(&workspace).await.unwrap();
     let host = hosted.lock().await.peer().clone();
     assert!(
-        !host.holds_unsigned_member_writes(),
+        host.holds_unsigned_member_writes().is_none(),
         "the history started over"
     );
     let caught_up = catch_up(&member, &host).expect("the member's device takes the base in");
@@ -2695,13 +2704,16 @@ async fn a_restarted_host_admits_exactly_what_the_member_list_committed() {
         let hosted = workspaces.workspace(&created.workspace).await.unwrap();
         let mut hosted = hosted.lock().await;
         let now = SystemTime::now();
-        let mut candidate = hosted.peer().clone();
+        // The page writes its own admission on its own copy; the host keeps what it wrote.
+        let mut candidate = hosted.peer().clone().as_member_of(page.device_public_key);
         assert!(
             candidate
                 .governance_mut()
                 .admit_member_device(&page, &page_key, now)
                 .unwrap()
         );
+        candidate.write_as_workspace_host();
+        candidate.write_as_device(workspaces.host_device());
         let state = hosted.collaboration().clone();
         hosted
             .keep(candidate, &workspaces.inner.host.key, now, |_, _| Ok(state))

@@ -88,7 +88,6 @@ pub(crate) fn verify(
 }
 
 /// The device that signed `change`, as its footer names it, once the footer decodes.
-#[cfg(test)]
 #[must_use]
 pub fn signer_of(change: &Change) -> Option<[u8; 32]> {
     change

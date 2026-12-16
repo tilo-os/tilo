@@ -84,6 +84,8 @@ pub use local_admission::NotAdmitted;
 mod membership_error;
 mod owner_membership;
 pub use authority::PlacedDevice;
+pub(crate) use authority::access_of;
+pub(crate) use backend::member::{SignerStanding, signer_access};
 pub use membership_error::MembershipError;
 mod workspace_delta;
 pub use workspace_delta::BaseCoverage;
@@ -115,6 +117,8 @@ pub use seed::{seed_workspace, workspace_seed};
 pub use workspace_settings::entry_digest;
 mod checkpoints;
 pub use checkpoints::CHECKPOINT_CHECKS_KEY;
+#[cfg(test)]
+pub(crate) use checkpoints::CheckpointCheck;
 pub(crate) use checkpoints::kept_by as checkpoint_check_kept_by;
 mod compaction_set;
 mod decided_records;

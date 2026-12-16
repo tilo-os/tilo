@@ -344,7 +344,7 @@ impl DueFrames {
 }
 
 impl DeviceWorkspaces {
-    /// Keep this device's verdicts on the document writes `heard` names, each with what
+    /// Keep this device's verdicts on the writes `heard` names, each with what
     /// [`Self::receive`] answered for it, in its own slice of `workspace`, signed by `signer`: a
     /// refused write reaches its author, and a write that landed clears the verdict it lands on.
     /// Answers the changes of the workspace's document this made, for the caller to send to the
@@ -369,7 +369,12 @@ impl DeviceWorkspaces {
     ) -> Result<Vec<Vec<u8>>, String> {
         let heard = heard
             .iter()
-            .filter(|(message, _)| matches!(message, NeighbourMsg::AppDocument { .. }))
+            // Workspace changes leave a verdict only when refused: a removed device's changes.
+            .filter(|(message, report)| match message {
+                NeighbourMsg::AppDocument { .. } => true,
+                NeighbourMsg::SyncResp { .. } => report.is_err(),
+                _ => false,
+            })
             .collect::<Vec<_>>();
         if heard.is_empty() {
             return Ok(Vec::new());

@@ -378,3 +378,262 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+/// `doc` listing `certs`' devices among its rows, as a founding writes them.
+fn listing(mut doc: AutoCommit, certs: &[&DeviceCert]) -> AutoCommit {
+    crate::fixture::list_identities(&mut doc, certs);
+    doc.commit();
+    doc
+}
+
+/// The key the owner made for an agent of theirs in this workspace.
+fn owners_agent() -> (SigningKey, DeviceCert) {
+    crate::fixture::owners_agent(&SigningKey::from_bytes(&[1; 32]), WORKSPACE)
+}
+
+/// The owner's workspace listing Ada, Ada joined as an editor, and Ada's own write saying
+/// where its work runs, made after the join.
+fn joined_places() -> (AutoCommit, SignedMembershipOp, (SigningKey, DeviceCert)) {
+    let owner = device(1);
+    let ada = device(3);
+    let doc = listing(workspace(&owner.1), &[&owner.1, &ada.1]);
+    let joined = op(&owner, Vec::new(), 1, vec![adding(&ada.1, Role::Editor)]);
+    let places = op(
+        &ada,
+        vec![id(&joined)],
+        2,
+        vec![Change::SetDeviceWork {
+            person: person(&ada.1),
+            device: hex::encode(ada.1.device_public_key),
+            runs: false,
+        }],
+    );
+    (holding(&doc, &[&joined]), places, ada)
+}
+
+tilo_test_env::scenario! {
+    fn a_replayed_operation_is_judged_as_its_signer_stood_when_it_wrote;
+
+    phase an_agents_operation_grants_nothing_its_person_could;
+    {
+        let owner = device(1);
+        let agent = owners_agent();
+        let newcomer = device(5);
+        let doc = listing(workspace(&owner.1), &[&owner.1, &agent.1]);
+        let first = op(&owner, Vec::new(), 1, vec![adding(&device(3).1, Role::Viewer)]);
+        let held = replay(&holding(&doc, &[&first]), WORKSPACE);
+        // The owner may add a member; its agent, acting as the agent, may not.
+        let theirs = op(
+            &agent,
+            vec![id(&first)],
+            2,
+            vec![adding(&newcomer.1, Role::Editor)],
+        );
+        assert!(
+            refused(&holding(&doc, &[&first]), &held, &theirs).is_some(),
+            "an agent's operation is the agent's, not its person's"
+        );
+        assert_eq!(
+            replay(&holding(&doc, &[&first, &theirs]), WORKSPACE),
+            held,
+            "and changes nothing on replay"
+        );
+        // The same change, made by the owner's own device, applies.
+        let owners = op(
+            &owner,
+            vec![id(&first)],
+            3,
+            vec![adding(&newcomer.1, Role::Editor)],
+        );
+        assert!(
+            refused(&holding(&doc, &[&first]), &held, &owners).is_none(),
+            "the owner makes the change its agent may not"
+        );
+    }
+
+
+    phase a_device_revoked_after_its_write_still_holds_on_replay;
+    {
+        let (before, places, ada) = joined_places();
+        assert!(
+            refused(&before, &replay(&before, WORKSPACE), &places).is_none(),
+            "a member says where its own work runs"
+        );
+        // Its person revokes it afterwards: the write was made before that and stands.
+        let revoked = revoking(
+            before,
+            3,
+            &ada,
+            revocation_of(&ada.1, AT_NS.saturating_add(10)),
+        );
+        assert!(
+            refused(&revoked, &replay(&revoked, WORKSPACE), &places).is_none(),
+            "a write made before its device's revocation holds on replay"
+        );
+    }
+
+    phase a_grant_revoked_after_its_write_still_holds_on_replay;
+    {
+        use collab_types::workspace_grant::{WORKSPACE_GRANTS_KEY, WorkspaceGrant};
+        use automerge::{ObjType, ReadDoc as _};
+        let (mut revoked, places, ada) = joined_places();
+        let grants = match revoked.get(ROOT, WORKSPACE_GRANTS_KEY).unwrap() {
+            Some((_, grants)) => grants,
+            None => revoked
+                .put_object(ROOT, WORKSPACE_GRANTS_KEY, ObjType::Map)
+                .unwrap(),
+        };
+        let grant = WorkspaceGrant {
+            id: WorkspaceGrant::id_of(&ada.1.device_public_key),
+            person: person(&ada.1),
+            device: hex::encode(ada.1.device_public_key),
+            name: "Scribe".to_owned(),
+            scope: None,
+            expires_ms: None,
+            parent: None,
+            created_ms: 0,
+            revoked_ms: Some(AT_NS / 1_000_000 + 10),
+        };
+        revoked
+            .put(
+                &grants,
+                grant.id.as_str(),
+                serde_json::to_string(&grant).unwrap(),
+            )
+            .unwrap();
+        revoked.commit();
+        assert!(
+            refused(&revoked, &replay(&revoked, WORKSPACE), &places).is_none(),
+            "a grant revoked after the write is not read against it"
+        );
+    }
+
+    phase an_unproven_revocation_entry_stands_for_nothing;
+    {
+        use automerge::ReadDoc as _;
+        let (before, places, ada) = joined_places();
+        // An entry no root signed proves nothing, whatever time it names.
+        let forged = revoking(
+            before,
+            3,
+            &ada,
+            tilo_user_identity::RevocationEntry {
+                signature: [0; 64],
+                ..revocation_of(&ada.1, AT_NS.saturating_add(10))
+            },
+        );
+        let mut forged = forged;
+        // Undo the signing `revoking` gives every entry: this one's signature is not its root's.
+        let signature = forged
+            .get(ROOT, "peer_identities_v1")
+            .unwrap()
+            .unwrap()
+            .1;
+        let bytes = match forged
+            .get(&signature, hex::encode(ada.1.device_public_key))
+            .unwrap()
+        {
+            Some((automerge::Value::Scalar(value), _)) => match value.as_ref() {
+                automerge::ScalarValue::Bytes(bytes) => bytes.clone(),
+                _ => panic!("a row is bytes"),
+            },
+            _ => panic!("the device is listed"),
+        };
+        let mut row = crate::state::DeviceRow::decode(&bytes).unwrap();
+        if let Some(entry) = row.revocations.first_mut() {
+            entry.signature = [0; 64];
+        }
+        forged
+            .put(
+                &signature,
+                hex::encode(ada.1.device_public_key),
+                automerge::ScalarValue::Bytes(row.encode().unwrap()),
+            )
+            .unwrap();
+        forged.commit();
+        assert!(
+            refused(&forged, &replay(&forged, WORKSPACE), &places).is_some(),
+            "a revocation entry that does not verify stands for nothing"
+        );
+    }
+
+    phase an_agents_grant_is_judged_by_the_agents_own_grants;
+    {
+        let owner = device(1);
+        let agent = owners_agent();
+        let newcomer = device(5);
+        let doc = listing(workspace(&owner.1), &[&owner.1, &agent.1]);
+        let first = op(&owner, Vec::new(), 1, vec![adding(&device(3).1, Role::Viewer)]);
+        let held = replay(&holding(&doc, &[&first]), WORKSPACE);
+        let grant = roles::administrator_grant(
+            WORKSPACE,
+            &person(&newcomer.1),
+            tilo_action_policy::Grantee::person(person(&owner.1)),
+        );
+        let theirs = op(&agent, vec![id(&first)], 2, vec![Change::Grant(grant.clone())]);
+        assert!(
+            refused(&holding(&doc, &[&first]), &held, &theirs).is_some(),
+            "an agent's grant is its own grants' to make, never its person's"
+        );
+        assert_eq!(
+            replay(&holding(&doc, &[&first, &theirs]), WORKSPACE),
+            held,
+            "and changes nothing on replay"
+        );
+        // The owner's own device, whose grants reach governance, makes the same grant.
+        let owners = op(&owner, vec![id(&first)], 3, vec![Change::Grant(grant)]);
+        assert!(
+            refused(&holding(&doc, &[&first]), &held, &owners).is_none(),
+            "the owner grants what its agent may not"
+        );
+    }
+}
+
+/// `doc` carrying `entry` among the revocations of `device`'s identity row, as the device's
+/// person root signed it.
+fn revoking(
+    mut doc: AutoCommit,
+    seed: u8,
+    (_, cert): &(SigningKey, DeviceCert),
+    mut entry: tilo_user_identity::RevocationEntry,
+) -> AutoCommit {
+    use automerge::{ObjType, ReadDoc as _};
+    let rows = match doc.get(ROOT, "peer_identities_v1").unwrap() {
+        Some((_, rows)) => rows,
+        None => doc
+            .put_object(ROOT, "peer_identities_v1", ObjType::Map)
+            .unwrap(),
+    };
+    let bytes = match doc.get(&rows, hex::encode(cert.device_public_key)).unwrap() {
+        Some((automerge::Value::Scalar(value), _)) => match value.as_ref() {
+            automerge::ScalarValue::Bytes(bytes) => bytes.clone(),
+            _ => panic!("a row is bytes"),
+        },
+        _ => panic!("the device is listed"),
+    };
+    let mut row = crate::state::DeviceRow::decode(&bytes).unwrap();
+    let root = SigningKey::from_bytes(&[seed; 32]);
+    entry.user_public_key = cert.user_public_key;
+    entry.revoked_device_public_key = cert.device_public_key;
+    tilo_user_identity::sign_revocation_entry(&mut entry, &root).unwrap();
+    row.revocations.push(entry);
+    doc.put(
+        &rows,
+        hex::encode(cert.device_public_key),
+        automerge::ScalarValue::Bytes(row.encode().unwrap()),
+    )
+    .unwrap();
+    doc.commit();
+    doc
+}
+
+/// The revocation entry `device`'s person signed for it at `at_ns`.
+fn revocation_of(device: &DeviceCert, at_ns: u64) -> tilo_user_identity::RevocationEntry {
+    tilo_user_identity::RevocationEntry {
+        user_public_key: device.user_public_key,
+        revoked_device_public_key: device.device_public_key,
+        revoked_at_ns: at_ns,
+        reason: tilo_user_identity::RevocationReason::Retired,
+        signature: [0; 64],
+    }
+}

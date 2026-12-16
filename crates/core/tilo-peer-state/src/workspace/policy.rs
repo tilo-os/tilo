@@ -179,7 +179,10 @@ fn patched(
                 }
             } else {
                 held.identities.remove(entry);
-                if let Some(bytes) = value.and_then(scalar_bytes) {
+                if let Some(bytes) = value
+                    .and_then(scalar_bytes)
+                    .map(|bytes| crate::marks::merged(document, None, entry, bytes))
+                {
                     let _ = tilo_failure::ignored!(
                         "the governance reading's destination cannot fail",
                         Destination::identity(&mut held, entry, &bytes)

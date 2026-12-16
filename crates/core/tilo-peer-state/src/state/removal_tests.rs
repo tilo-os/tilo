@@ -383,8 +383,11 @@ tilo_test_env::scenario! {
         // workspace, and the host has not written what it had
         // taken of the device.
         let mut owner_copy = story.owner_copy.clone();
+        let actor = owner_copy.workspace_actor_of(&story.a);
         {
             let doc = owner_copy.core.workspace_doc.as_deref_mut().unwrap();
+            // The owner's device writes as itself and signs what it writes.
+            doc.set_actor(actor);
             let map = doc
                 .get(ROOT, crate::removals::FIELD_V1)
                 .unwrap()
@@ -394,7 +397,7 @@ tilo_test_env::scenario! {
             for key in keys {
                 doc.delete(&map, key.as_str()).unwrap();
             }
-            doc.commit();
+            crate::fixture::sign_pending(doc, &story.a);
         }
         assert!(owner_copy.governance().lacks_removal_cuts());
         // A device joining now takes the workspace in as it stands, the
@@ -469,6 +472,8 @@ tilo_test_env::scenario! {
         let erased = {
             let mut doc = story.owner_copy.core.workspace_doc.clone().unwrap();
             let before = doc.get_heads();
+            // The owner's device writes as itself, as it does in production.
+            doc.set_actor(story.owner_copy.workspace_actor_of(&story.a));
             doc.delete(ROOT, crate::removals::FIELD_V1).unwrap();
             // With the operation naming what it changes, as the owner's
             // devices write governance.
@@ -484,7 +489,7 @@ tilo_test_env::scenario! {
             )
             .unwrap();
             crate::members::op::tests_support::put_signed(&mut doc, &op, &story.a);
-            doc.commit();
+            crate::fixture::sign_pending(&mut doc, &story.a);
             NeighbourMsg::SyncResp {
                 changes: doc
                     .get_changes(&before)
@@ -767,4 +772,23 @@ fn what_a_removed_device_issued_is_cut_with_it() {
         assert!(refused.contains("revoked"), "{who}: {refused}");
         assert!(!says(&peer, "late"), "{who}");
     }
+}
+
+/// A device the workspace forgets is no member's device any more, though its person stays one:
+/// neither the access the workspace gives nor its member list names it.
+#[test]
+fn a_forgotten_device_of_a_member_holds_no_access() {
+    let (mut peer, a_key, _, b_cert, now) = seeded();
+    let b = b_cert.device_public_key;
+    let devices = |peer: &StatePeer| {
+        let access = peer.governance().member_list_access(now).unwrap();
+        let list = peer.governance().member_list(now).unwrap();
+        (
+            access.member_devices.contains(&b),
+            list.devices.values().any(|devices| devices.contains(&b)),
+        )
+    };
+    assert_eq!(devices(&peer), (true, true), "a listed device");
+    assert!(peer.governance_mut().forget_device(b, &a_key, now).unwrap());
+    assert_eq!(devices(&peer), (false, false), "a forgotten device");
 }

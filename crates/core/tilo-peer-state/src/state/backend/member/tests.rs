@@ -38,8 +38,13 @@ fn sign_as_owner(peer: &mut StatePeer, change: tilo_action_policy::Change) {
         (key, cert)
     };
     let workspace = peer.core.workspace_doc.as_mut().unwrap();
+    // The device writes as itself and signs what it writes, as every device does.
+    let actor = automerge::ActorId::from(signer.1.device_public_key.to_vec());
+    if workspace.get_actor() != &actor {
+        workspace.set_actor(actor);
+    }
     crate::members::op::tests_support::sign_into(workspace, &signer, 1_000, vec![change]);
-    workspace.commit();
+    crate::fixture::sign_pending(workspace, &signer.0);
 }
 fn put_member(peer: &mut StatePeer, person: &str, role: Role) {
     let doc = peer.core.workspace_doc.as_deref().unwrap();

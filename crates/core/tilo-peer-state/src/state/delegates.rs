@@ -26,7 +26,7 @@ use tilo_action_policy::roles::agent_policy;
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_join::delegation::Delegation;
 
-use super::{DeviceRow, SystemTime, err, now_ns, workspace};
+use super::{DeviceRow, SystemTime, err, now_ns};
 use crate::join::WorkspaceId;
 
 /// What a member identity carries when its device is a delegate of its
@@ -232,10 +232,8 @@ impl PeerGovernanceMut<'_> {
             .clone()
             .ok_or("workspace governance missing")?;
         let id = hex::encode(cert.device_public_key);
-        let prior = workspace::governance_of(Some(&doc))
-            .identities
-            .get(&id)
-            .map(|bytes| DeviceRow::decode(bytes))
+        let prior = super::identity_rows::stored_row(&doc, &id)
+            .map(|bytes| DeviceRow::decode(&bytes))
             .transpose()
             .map_err(err)?;
         let identity = match prior {
@@ -301,11 +299,7 @@ impl PeerGovernanceMut<'_> {
             .workspace_doc
             .clone()
             .ok_or("workspace governance missing")?;
-        let Some(bytes) = workspace::governance_of(Some(&doc))
-            .identities
-            .get(&hex::encode(device))
-            .cloned()
-        else {
+        let Some(bytes) = super::identity_rows::stored_row(&doc, &hex::encode(device)) else {
             return Ok(false);
         };
         let mut identity = DeviceRow::decode(&bytes).map_err(err)?;

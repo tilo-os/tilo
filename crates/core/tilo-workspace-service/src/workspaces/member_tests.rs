@@ -3397,6 +3397,7 @@ async fn a_copied_disk_holds_its_workspace_as_a_member_copy_once_the_source_admi
 
     // The copy comes up as a device of its own, as a branched machine does.
     let copy = test_host(copy_state.path(), &branch.0, &branch.1).await;
+    let branch_device = branch.1.device_public_key;
     copy.workspaces().set_member_device(Arc::new(MemberDevice {
         cert: branch.1,
         signer: Arc::new(branch.0),
@@ -3433,6 +3434,15 @@ async fn a_copied_disk_holds_its_workspace_as_a_member_copy_once_the_source_admi
     assert_eq!(
         state.governance().workspace_name().as_deref(),
         Some("Shared")
+    );
+    // Before any restart, what the copy writes goes under its own device's actor, which the
+    // workspace reads as that device's: never as a host the workspace does not list.
+    let generation =
+        tilo_peer_state::workspace::base::generation(state.admitted_workspace().unwrap());
+    assert_eq!(
+        state.workspace_actor_for(&branch_device),
+        tilo_peer_state::workspace_device_actor_at(&branch_device, generation),
+        "the member copy writes as its device"
     );
 }
 

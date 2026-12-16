@@ -24,8 +24,9 @@ const TRUST_KEYS: [&str; 2] = ["package_attestors_v1", "package_revoked_v1"];
 /// The document key of the registries a workspace fetches apps from.
 const REGISTRIES_KEY: &str = "package_registries_v1";
 /// The document keys holding what a workspace vouches for the record history it
-/// published and the checkpoint it rests on.
-const CHECKPOINT_KEYS: [&str; 3] = [
+/// published and the checkpoint it rests on: [`GovernanceRow::Checkpoints`], which only a
+/// keeper's `SETTINGS` publishes.
+pub(crate) const CHECKPOINT_KEYS: [&str; 3] = [
     "document_checkpoint_coverage_v2",
     "document_durability_receipts_v2",
     "native_checkpoint_root_v1",
@@ -127,7 +128,7 @@ impl GovernanceRow {
             Self::Owner => &["owner", crate::state::seed::FOUNDER],
             Self::Membership => &["invitation_receipts_v1", "invitation_parts_v1"],
             Self::Sandbox => &["sandbox"],
-            Self::Identities => &["peers", "peer_identities_v1"],
+            Self::Identities => &["peers", "peer_identities_v1", crate::marks::FIELD_V1],
             Self::Settings => &["name", "presets_v1", "entry_v1"],
             Self::RetiredMedia => &[MEDIA_KEY],
             Self::Versions => &[VERSIONS_KEY],
@@ -215,6 +216,16 @@ pub fn changed_rows_by(
     let Some(touched) = touched(after, changes) else {
         return changed_rows(Some(before), Some(after), membership);
     };
+    changed_rows_where(before, after, &touched, membership)
+}
+
+/// [`changed_rows_by`] where the changes wrote `touched`, as [`touched`] reads it.
+pub(crate) fn changed_rows_where(
+    before: &AutoCommit,
+    after: &AutoCommit,
+    touched: &BTreeMap<String, Wrote>,
+    membership: bool,
+) -> Vec<GovernanceRow> {
     GovernanceRow::ALL
         .into_iter()
         .filter(|row| {
@@ -387,23 +398,119 @@ pub(crate) enum Wrote {
     Entries(std::collections::BTreeSet<String>),
 }
 
-/// The document key an object lies under, and whether directly (its entries
-/// are that key's map's) or deeper.
-type Placed = (String, bool);
+/// The document key an object lies under, and where: `Some(None)` directly (its entries are that
+/// key's map's), `Some(Some(row))` as the row `row` of that map, and `None` deeper.
+type Placed = (String, Option<Option<String>>);
 
-/// The document keys `changes` wrote under, each with where, read against
-/// `after`, the document holding them. `None` when an operation names an
-/// object that cannot be placed under a key.
-pub(crate) fn touched(
+/// Where each object the operations of a batch name lies in the document holding them, by its
+/// id: placed once however many of the batch's changes name it.
+pub(crate) type Places = BTreeMap<(u64, Vec<u8>), Option<Placed>>;
+
+/// One change's writes, decoded once: the document keys it writes as a whole (the key itself,
+/// or something nested deeper than an entry), and the entries it writes under the maps of rows.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Written {
+    /// The keys written as a whole.
+    pub whole: std::collections::BTreeSet<String>,
+    /// The maps of rows whose map a change makes at the key, writing no entry with it.
+    pub made: std::collections::BTreeSet<String>,
+    /// The entries written under the maps of rows, by key.
+    pub entries: BTreeMap<String, std::collections::BTreeSet<String>>,
+}
+
+impl Written {
+    /// The keys written, as [`Wrote`] names where.
+    pub(crate) fn keys(&self) -> BTreeMap<String, Wrote> {
+        let mut keys: BTreeMap<String, Wrote> = self
+            .entries
+            .iter()
+            .map(|(key, entries)| (key.clone(), Wrote::Entries(entries.clone())))
+            .collect();
+        for key in self.whole.iter().chain(&self.made) {
+            keys.insert(key.clone(), Wrote::Whole);
+        }
+        keys
+    }
+
+    /// The entries written under `key`, or `None` when the key itself, or something below an
+    /// entry, was written: then the key is compared whole.
+    pub(crate) fn entries_of(&self, key: &str) -> Option<std::collections::BTreeSet<String>> {
+        if self.whole.contains(key) {
+            return None;
+        }
+        Some(self.entries.get(key).cloned().unwrap_or_default())
+    }
+
+    /// Fold `other`'s writes in: a key written whole stays whole.
+    pub(crate) fn merge(&mut self, other: &Self) {
+        for key in &other.whole {
+            self.whole.insert(key.clone());
+            self.made.remove(key);
+            self.entries.remove(key);
+        }
+        for key in &other.made {
+            if !self.whole.contains(key) {
+                self.made.insert(key.clone());
+            }
+        }
+        for (key, entries) in &other.entries {
+            if self.whole.contains(key) {
+                continue;
+            }
+            self.entries
+                .entry(key.clone())
+                .or_default()
+                .extend(entries.iter().cloned());
+        }
+    }
+
+    fn whole_key(&mut self, key: String) {
+        // A device's marks are read into its row ([`crate::marks`]): rewriting them rewrites
+        // every row.
+        if key == crate::marks::FIELD_V1 {
+            self.whole_key("peer_identities_v1".to_owned());
+        }
+        self.entries.remove(&key);
+        self.made.remove(&key);
+        self.whole.insert(key);
+    }
+
+    fn made_map(&mut self, key: String) {
+        if !self.whole.contains(&key) {
+            self.made.insert(key);
+        }
+    }
+
+    fn entry(&mut self, key: &str, entry: String) {
+        // A mark against a device is read into its row ([`crate::marks`]): writing it writes
+        // that row.
+        if key == crate::marks::FIELD_V1
+            && let Some(device) = crate::marks::device_of(&entry)
+        {
+            self.entry("peer_identities_v1", device.to_owned());
+        }
+        if self.whole.contains(key) {
+            return;
+        }
+        self.entries
+            .entry(key.to_owned())
+            .or_default()
+            .insert(entry);
+    }
+}
+
+/// One change's operations placed in `after`, the document holding them: the keys and entries
+/// they write. `None` when an operation names an object that cannot be placed under a key.
+pub(crate) fn written_ops(
     after: &AutoCommit,
-    changes: &[automerge::Change],
-) -> Option<BTreeMap<String, Wrote>> {
+    placed: &mut Places,
+    operations: &[automerge::legacy::Op],
+) -> Option<Written> {
     use automerge::legacy::{Key, ObjectId};
     // Where each object an operation names lies: the document key it is held
     // under, and whether directly (its entries are that key's map's) or
     // deeper. Placed through its own parents, never by reading every key of
     // the document, whose operation log grows with every admission.
-    let mut placed: BTreeMap<(u64, Vec<u8>), Option<Placed>> = BTreeMap::new();
     let mut place = |id: &automerge::legacy::OpId| -> Option<Placed> {
         placed
             .entry((id.0, id.1.to_bytes().to_vec()))
@@ -414,38 +521,85 @@ pub(crate) fn touched(
                 let Prop::Map(key) = &top.prop else {
                     return None;
                 };
-                Some((key.clone(), parents.len() == 1))
+                // The key's own entries are what an operation on its map writes; one on a row map
+                // one level under it writes that row, which is compared whole. Deeper, the key is
+                // compared whole.
+                let row = match parents.as_slice() {
+                    [_] => Some(None),
+                    [row, _] => match &row.prop {
+                        Prop::Map(row) => Some(Some(row.clone())),
+                        Prop::Seq(_) => None,
+                    },
+                    _ => None,
+                };
+                Some((key.clone(), row))
             })
             .clone()
     };
-    let mut touched: BTreeMap<String, Wrote> = BTreeMap::new();
-    let whole = |touched: &mut BTreeMap<String, Wrote>, key: String| {
-        touched.insert(key, Wrote::Whole);
-    };
-    for change in changes {
-        for op in change.decode().operations {
-            match (&op.obj, &op.key) {
-                (ObjectId::Root, Key::Map(key)) => whole(&mut touched, key.to_string()),
-                (ObjectId::Root, Key::Seq(_)) => return None,
-                (ObjectId::Id(id), key) => {
-                    let (root, direct) = place(id)?;
-                    match (direct, key, touched.get_mut(&root)) {
-                        (_, _, Some(Wrote::Whole)) => {}
-                        (true, Key::Map(entry), Some(Wrote::Entries(entries))) => {
-                            entries.insert(entry.to_string());
-                        }
-                        (true, Key::Map(entry), None) => {
-                            touched.insert(root, Wrote::Entries([entry.to_string()].into()));
-                        }
-                        // A list's element, or something nested deeper: the
-                        // key it lies under, rewritten whole.
-                        _ => whole(&mut touched, root),
-                    }
+    let mut written = Written::default();
+    for op in operations {
+        match (&op.obj, &op.key) {
+            (ObjectId::Root, Key::Map(key)) => {
+                if matches!(
+                    op.action,
+                    automerge::legacy::OpType::Make(automerge::ObjType::Map)
+                ) {
+                    written.made_map(key.to_string());
+                } else {
+                    written.whole_key(key.to_string());
+                }
+            }
+            (ObjectId::Root, Key::Seq(_)) => return None,
+            (ObjectId::Id(id), key) => {
+                let (root, row) = place(id)?;
+                match (row, key) {
+                    (Some(Some(row)), _) => written.entry(&root, row),
+                    (Some(None), Key::Map(entry)) => written.entry(&root, entry.to_string()),
+                    // A list's element, or something nested deeper: the
+                    // key it lies under, rewritten whole.
+                    _ => written.whole_key(root),
                 }
             }
         }
     }
-    Some(touched)
+    Some(written)
+}
+
+/// The document keys `changes` wrote under, each with where, read against
+/// `after`, the document holding them. `None` when an operation names an
+/// object that cannot be placed under a key.
+pub(crate) fn touched(
+    after: &AutoCommit,
+    changes: &[automerge::Change],
+) -> Option<BTreeMap<String, Wrote>> {
+    Some(written_of(after, changes)?.keys())
+}
+
+/// [`touched`] over the writes of every change, folded into one.
+pub(crate) fn written_of(after: &AutoCommit, changes: &[automerge::Change]) -> Option<Written> {
+    let mut places = Places::default();
+    let mut all = Written::default();
+    for change in changes {
+        all.merge(&written_ops(
+            after,
+            &mut places,
+            &change.decode().operations,
+        )?);
+    }
+    Some(all)
+}
+
+/// The entries of the map under `key` that `changes` themselves write, read against `after`.
+/// `None` when they write the key itself (other than making its map) or something below an
+/// entry: then the key is compared whole. A change that makes the map writes no entry with it,
+/// and the entries another change adds are that change's, so a check over one device's changes
+/// reads that device's rows alone.
+pub(crate) fn entries_written(
+    after: &AutoCommit,
+    changes: &[automerge::Change],
+    key: &str,
+) -> Option<std::collections::BTreeSet<String>> {
+    written_of(after, changes)?.entries_of(key)
 }
 
 /// Whether what `wrote` names under `key` reads differently in `before` and

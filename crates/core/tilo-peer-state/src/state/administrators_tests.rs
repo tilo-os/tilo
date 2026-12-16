@@ -310,7 +310,7 @@ tilo_test_env::scenario! {
     // An administrator's own device lets an app author the workspace, as a grant
     // of their own; an editor's cannot, and letting it again changes nothing.
     // A member leaves the workspace on their own device: leaving is nobody's
-    // grant, and the workspace they leave takes their device rows with them.
+    // grant, and the workspace they leave takes their device rows off its roster.
     {
         use crate::workspace_membership::WorkspaceMembershipCommand;
         let (mut peer, host_key, _, _, now) = crate::admission_tests::seeded();

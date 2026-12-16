@@ -2383,3 +2383,76 @@ fn what_a_revoked_device_issued_is_let_in_no_more() {
         "nor does it come back by saying hello again"
     );
 }
+
+/// A person who leaves comes back with the same device and key: another member invites them,
+/// the ordinary join path admits the device again, and the write it makes after that lands.
+/// Leaving takes the leaver's rows out, so nothing marks the device as one the workspace
+/// refuses for good.
+#[test]
+fn a_person_who_left_comes_back_by_an_ordinary_members_invitation() {
+    use crate::fixture::{join, key, labelled_with};
+    use tilo_action_policy::{Grantee, roles};
+    use tilo_user_identity::DeviceCapabilities;
+
+    let (mut peer, owner, _, _, now) = seeded();
+    // A member who is not the owner, holding the governance grant that lets them invite.
+    let (inviter_key, _inviter_cert, inviter_person) =
+        add_member_with(&mut peer, &owner, now, 5, 6);
+    let workspace = peer.workspace_id().to_owned();
+    let owner_person = hex::encode(peer.owner());
+    assert!(
+        peer.governance_mut()
+            .put_member_grants(
+                &[roles::administrator_grant(
+                    &workspace,
+                    &hex::encode(inviter_person),
+                    Grantee::person(owner_person),
+                )],
+                &owner,
+                now,
+            )
+            .unwrap()
+    );
+
+    let (leaver_key, leaver_cert, leaver_person) = add_member_with(&mut peer, &owner, now, 7, 8);
+    assert!(
+        peer.governance_mut()
+            .remove_member(leaver_person, &leaver_key, now)
+            .unwrap(),
+        "the member leaves"
+    );
+    assert!(
+        !peer
+            .governance()
+            .member_list_access(now)
+            .unwrap()
+            .member_devices
+            .contains(&leaver_cert.device_public_key),
+        "the leaver's device is off the member list"
+    );
+
+    assert!(
+        join(&mut peer, &inviter_key, (&leaver_key, &leaver_cert), 9, now),
+        "another member's invitation admits the device that left"
+    );
+    assert_eq!(
+        peer.role(&leaver_cert.device_public_key, now).unwrap(),
+        collab_types::Role::Editor,
+        "the person is a member again"
+    );
+
+    let renewed = labelled_with(
+        &key(7),
+        &leaver_key,
+        &format!("device-{}", leaver_key.to_bytes()[0]),
+        DeviceCapabilities::member(),
+        2,
+        None,
+    );
+    assert!(
+        peer.governance_mut()
+            .renew_member_certificate(&renewed, &leaver_key, now)
+            .unwrap(),
+        "the readmitted device's own write lands"
+    );
+}

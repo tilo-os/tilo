@@ -1,12 +1,15 @@
 //! A change's Automerge actor is chosen by whoever writes it. Before admission bound it, a member
 //! could set the actor to another device's key, make a change, and sync it: nothing between the
 //! frame and the document compared the actor with the device that signed it, and a workspace
-//! rebase read that actor as authorship. These are the cases a signed change still takes: a
-//! host's change is its host actor's, and a change of an older generation waits rather than being
-//! refused.
+//! rebase read that actor as authorship. These are the sync and rebase cases: a member's change
+//! is admitted by the device its operation names though another device relays it, an operation a
+//! copy holds is not written again as its author's new change, a host's change is its host
+//! actor's, and a change of an older generation waits rather than being refused.
 
 use automerge::{ROOT, transaction::Transactable as _};
-use tilo_peer_state::fixture::{Founding, WORKSPACE, at, device, now_ns, origin, sign_pending};
+use tilo_peer_state::fixture::{
+    Founding, WORKSPACE, add_member_with, at, device, now_ns, origin, sign_pending,
+};
 use tilo_peer_state::members::{
     MembershipOpCommand, SignedMembershipOp, heads, op::pending_writes, ops, put_op,
 };
@@ -42,6 +45,131 @@ fn host_address(
         key,
     )
     .unwrap()
+}
+
+/// A member's change is admitted by the device its operation names, whichever device relays it:
+/// another person's device carries it to the owner, and the member's signed operation is the
+/// author.
+#[test]
+fn a_relayed_members_change_is_admitted_by_its_operations_author() {
+    let (owner_key, owner_cert) = device(1, 2);
+    let mut owner = Founding::by(&(owner_key.clone(), owner_cert)).peer();
+    let (relay_key, _relay_cert, _) = add_member_with(&mut owner, &owner_key, at(), 5, 6);
+    let (member_key, member_cert, _) = add_member_with(&mut owner, &owner_key, at(), 2, 4);
+
+    // The member's own change: the actor its device writes, and an operation signed by it.
+    let mut written = owner.admitted_workspace().unwrap().clone();
+    written.set_actor(owner.workspace_actor_in(&member_cert.device_public_key, 0));
+    let signed = SignedMembershipOp::signed_writing(
+        &member_cert,
+        &member_key,
+        (
+            heads(&ops(&written)),
+            u64::try_from(
+                at().duration_since(web_time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos(),
+            )
+            .unwrap(),
+        ),
+        MembershipOpCommand::Project {
+            changes: Vec::new(),
+        },
+        Some(pending_writes(&written).unwrap()),
+    )
+    .unwrap();
+    put_op(&mut written, &signed).unwrap();
+    sign_pending(&mut written, &member_key);
+    let held = owner.workspace_heads().unwrap();
+    let relays: Vec<Vec<u8>> = written
+        .get_changes(&held)
+        .iter()
+        .map(|change| change.raw_bytes().to_vec())
+        .collect();
+    let hash = automerge::Change::try_from(relays[0].as_slice())
+        .unwrap()
+        .hash();
+
+    // Another member's device hands it on, as a member relays what a peer wrote.
+    owner
+        .receive_from(
+            origin(&relay_key),
+            neighbour_wire::NeighbourMsg::SyncResp {
+                changes: relays,
+                workspace: WORKSPACE.to_owned(),
+            },
+            at(),
+        )
+        .expect("the member's signed change is the member's, though the owner relayed it");
+    assert!(owner.workspace_holds_change(&hash));
+}
+
+/// An operation a copy already holds is not written again: re-putting it makes no operation, so
+/// no change can carry it a second time and be read as its author's new one. The change that
+/// first carries an operation is the only one that can.
+#[test]
+fn an_operation_a_copy_holds_is_not_written_again_by_a_replay() {
+    let (owner_key, owner_cert) = device(1, 2);
+    let (relay_key, relay_cert) = device(1, 3);
+    let mut owner = Founding::by(&(owner_key.clone(), owner_cert.clone()))
+        .with([&relay_cert])
+        .peer();
+
+    // The owner's own operation, in a change of its own, taken in from its other device.
+    let mut signed = owner.admitted_workspace().unwrap().clone();
+    signed.set_actor(owner.workspace_actor_in(&owner_cert.device_public_key, 0));
+    let op = SignedMembershipOp::signed_writing(
+        &owner_cert,
+        &owner_key,
+        (heads(&ops(&signed)), now_ns()),
+        MembershipOpCommand::Project {
+            changes: Vec::new(),
+        },
+        Some(pending_writes(&signed).unwrap()),
+    )
+    .unwrap();
+    put_op(&mut signed, &op).unwrap();
+    sign_pending(&mut signed, &owner_key);
+    let held = owner.workspace_heads().unwrap();
+    let own: Vec<Vec<u8>> = signed
+        .get_changes(&held)
+        .iter()
+        .map(|change| change.raw_bytes().to_vec())
+        .collect();
+    owner
+        .receive_from(
+            origin(&relay_key),
+            neighbour_wire::NeighbourMsg::SyncResp {
+                changes: own,
+                workspace: WORKSPACE.to_owned(),
+            },
+            at(),
+        )
+        .expect("the owner's own signed change is taken in");
+    let operations = ops(owner.admitted_workspace().unwrap()).len();
+    assert_eq!(
+        operations, 1,
+        "the workspace holds the signed operation once"
+    );
+
+    // A member copies the workspace and re-puts that operation under the owner's actor.
+    let mut replay = owner.admitted_workspace().unwrap().clone();
+    replay.set_actor(owner.workspace_actor_in(&owner_cert.device_public_key, 0));
+    put_op(&mut replay, &op).unwrap();
+    assert!(
+        replay.commit().is_none(),
+        "re-putting an operation a copy holds writes no change"
+    );
+    assert!(
+        replay
+            .get_changes(&owner.workspace_heads().unwrap())
+            .is_empty()
+    );
+    assert_eq!(
+        ops(owner.admitted_workspace().unwrap()).len(),
+        operations,
+        "the copy holds the owner's operation once"
+    );
 }
 
 /// A host's own change, written under its host actor, is admitted: a device's host copy writes as

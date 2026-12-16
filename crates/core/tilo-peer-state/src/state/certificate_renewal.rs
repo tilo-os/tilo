@@ -3,7 +3,7 @@
 //! device as the same member, with the same role and grants, once an
 //! administrator replaces the certificate it holds with the renewed one.
 use super::facades::{PeerGovernance, PeerGovernanceMut};
-use super::{DeviceCert, DeviceRow, ROOT, ReadDoc, SystemTime, err, now_ns};
+use super::{DeviceCert, ROOT, ReadDoc, SystemTime, err, now_ns};
 use automerge::transaction::Transactable as _;
 use collab_types::signer::DeviceSigner;
 
@@ -76,7 +76,7 @@ impl PeerGovernanceMut<'_> {
             .workspace_doc
             .clone()
             .ok_or("workspace governance missing")?;
-        let rows = super::workspace::governance_of(Some(&doc)).identities;
+        let rows = super::identity_rows::identity_rows(&doc)?;
         let before = doc.get_heads();
         let identities = doc
             .get(ROOT, "peer_identities_v1")
@@ -85,8 +85,7 @@ impl PeerGovernanceMut<'_> {
             .1;
         doc.set_actor(self.peer.workspace_actor_of(key));
         let mut changed = false;
-        for (id, bytes) in rows {
-            let mut identity = DeviceRow::decode(&bytes).map_err(err)?;
+        for (id, _, mut identity) in rows {
             if identity.device_cert != held {
                 continue;
             }

@@ -1923,7 +1923,7 @@ pub async fn entry_join_as(
         )
         .await
     else {
-        panic!("no challenge");
+        panic!("no challenge: TEMPDIAG");
     };
     // The device signs its own admission, as a joining device does.
     let redemption = tilo_workspace_join::verify_connection_redemption(

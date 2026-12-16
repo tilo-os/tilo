@@ -43,27 +43,6 @@ pub struct Writer<'a> {
     pub access: SenderAccess,
 }
 
-impl Writer<'_> {
-    fn person(&self) -> Option<&[u8; 32]> {
-        match &self.access {
-            SenderAccess::Member { person, .. } => Some(person),
-            SenderAccess::TransportAuthorized | SenderAccess::Enrolling => None,
-        }
-    }
-
-    /// Whether the sender keeps the workspace's history for its members: a
-    /// device of its owner, or of one of `administrators`, from a device of
-    /// their own, each holding that role on the signed member list. They
-    /// relay what members recorded and send the workspace's compacted base.
-    fn keeps_history(&self, owner: &[u8; 32], administrators: &[[u8; 32]]) -> bool {
-        matches!(
-            self.access,
-            SenderAccess::Member { person, foreign: false }
-                if person == *owner || administrators.contains(&person)
-        )
-    }
-}
-
 /// Everything [`admit_workspace_changes`] decides a batch against.
 #[derive(Clone, Copy, Debug)]
 pub struct WorkspaceAdmission<'a> {
@@ -157,15 +136,15 @@ pub enum WorkspaceRefusal {
     /// takes a redemption back.
     RedemptionImmutable,
     /// The batch records an effect receipt, or anchors archived ones,
-    /// outside its writer's own slice ([`super::effect_slices_kept`]).
+    /// outside its writer's own slice ([`super::effect_slices_in`]).
     ReceiptWriter,
     /// The batch keeps, rewrites or clears a write refusal outside its
     /// writer's own device's slice, or one no such device signed
-    /// ([`super::refusal_slices_kept`]).
+    /// ([`super::refusal_slices_in`]).
     RefusalWriter,
     /// The batch keeps, rewrites or clears a checkpoint check outside its
     /// writer's own device's slice, or one no such device signed
-    /// ([`super::checkpoint_check_slices_kept`]).
+    /// ([`super::checkpoint_check_slices_in`]).
     CheckpointCheckWriter,
     Coverage(String),
     /// A change erases or lowers the cut of a device's removal
@@ -184,6 +163,9 @@ pub enum WorkspaceRefusal {
     /// A change's actor is not one the device that signed it writes as: a change put under
     /// another device's actor.
     ForeignActor,
+    /// A change of a device the workspace removed that its removal had not seen: what the device
+    /// wrote after, or beside, being taken out.
+    RemovedSigner,
     /// A change's signature does not hold: none, undecodable, or not its device's over the change.
     ChangeSignature(String),
     /// The batch starts the workspace's history where no device takes it
@@ -214,6 +196,9 @@ impl std::fmt::Display for WorkspaceRefusal {
             Self::ForeignActor => {
                 f.write_str("a change is written under a device actor that did not sign it")
             }
+            Self::RemovedSigner => f.write_str(
+                "a change of a device removed from the workspace that its removal had not seen",
+            ),
             Self::Refounded => f.write_str(
                 "the workspace was founded once already: a document founded again under its id \
                  replaces nothing it holds",
@@ -253,7 +238,8 @@ impl WorkspaceRefusal {
             | Self::Compaction(_)
             | Self::ShortcutAuthorship(_)
             | Self::PersonWorkspace
-            | Self::ForeignActor => RefusalReason::Forbidden,
+            | Self::ForeignActor
+            | Self::RemovedSigner => RefusalReason::Forbidden,
             Self::Malformed(_) | Self::DeclaredWorkspaceMismatch | Self::Coverage(_) => {
                 RefusalReason::Malformed
             }
@@ -340,21 +326,12 @@ pub fn admit_workspace_changes(
             // a device holding no role does: a reader's device redeeming its
             // invitation, or listing itself.
             if !writes
+                && carries_own(&input, &changes)
                 && !super::only_reader_writes_differ(input.before, &candidate)
-                && !resigns_own_address(&input, &candidate)
+                && !narrows_own_address(&input, &changes, &candidate)
             {
                 return enrolling_writes(&input, &changes);
             }
-            // Each change is its signer's before any of it is judged: what the candidate newly
-            // applied, not the batch's bytes (a change of another history waits, and a queued
-            // change the batch finally applies is verified too).
-            let applied = applied_changes(&mut candidate, input.before);
-            super::signed_actors(
-                input.before.unwrap_or(&candidate),
-                &candidate,
-                &applied,
-                input.signed_here,
-            )?;
             // What a batch changes in the workspace's governance is what its
             // operations say it changes, each of them its author's to make: a
             // membership change replays under its writer's grants
@@ -363,65 +340,89 @@ pub fn admit_workspace_changes(
             // devices write theirs the same way.
             let grown = crate::members::growth(input.before, &candidate, input.workspace)
                 .map_err(WorkspaceRefusal::Membership)?;
-            // Read where the batch wrote, never every row: a record's checkpoint costs what it
-            // wrote however many records the workspace covers.
-            let written: Vec<automerge::Change> = changes
-                .iter()
-                .filter_map(|bytes| automerge::Change::try_from(bytes.as_slice()).ok())
-                .collect();
-            let touched = super::rows::touched(&candidate, &written);
+            // Each change is its signer's before any operation of it is judged: what the candidate
+            // newly applied, not the batch's bytes (a change of another history waits, and a
+            // queued change the batch finally applies is judged too).
+            let applied = applied_changes(&mut candidate, input.before);
+            // The operations are judged on the changes applied, in the order they were.
+            let operations_on = (grown > 0).then(|| bytes_of(&applied));
+            let judged = input.before.unwrap_or(&candidate);
+            let signers = super::signed_actors(
+                judged,
+                &candidate,
+                applied,
+                (input.before, input.signed_here),
+            )?;
+            // Where the changes it applied write, as their signers' checks read them. Governance
+            // is read there too, never every row: a record's checkpoint costs what it wrote
+            // however many records the workspace covers.
+            let touched = super::touched_by(&signers);
+            let changed_rows = input
+                .before
+                .map(|before| super::rows::changed_rows_where(before, &candidate, &touched, true));
+            // What a device whose person holds `SETTINGS` may publish without an operation naming
+            // the rows: checkpoints, and only its own. Asked only of a batch that writes one.
+            let held = super::Held::new(judged, input.workspace);
             // An import step says which of a person's writes that name no one are theirs, and
             // every receiver admits those as the person's: it decides what the workspace's
             // history is, so the workspace's administrators alone write one, whatever else the
             // batch carries.
-            if super::rows::writes_under(touched.as_ref(), &written, crate::IMPORTED_HISTORY_PREFIX)
-                && !holds_settings(&input)
-            {
-                return Err(WorkspaceRefusal::GovernanceWriter.into());
-            }
-            let changed_rows =
-                |before: &AutoCommit| super::changed_rows_by(before, &candidate, &written, true);
-            // Governance a batch changes is judged here, where the rows it wrote are read: an
-            // operation's change, or a keeper's checkpoints. Anything else it changes is refused.
-            if grown > 0 {
-                super::membership::admit_operations(
-                    input.before,
-                    &candidate,
-                    &changes,
-                    input.workspace,
-                    (input.now_ns, holds_settings(&input)),
-                )
-                .map_err(membership)?;
-                kept_to_its_person(&input, &candidate)?;
-            } else if let Some(changed) = input
-                .before
-                .map(changed_rows)
-                .filter(|changed| !changed.is_empty())
-            {
-                // A change to the workspace's governance is an operation's: a
-                // batch that changes it without one changes nothing, but for
-                // the checkpoints a keeper publishes as it publishes them.
-                if !(changed == [super::GovernanceRow::Checkpoints] && holds_settings(&input)) {
+            let imported_writers =
+                super::signers_writing_prefix(&signers, crate::IMPORTED_HISTORY_PREFIX);
+            if !imported_writers.is_empty() {
+                let settings = held.checkpoint_publishers(input.now_ns, &signers);
+                if imported_writers
+                    .iter()
+                    .any(|signer| !settings.contains(signer))
+                {
                     return Err(WorkspaceRefusal::GovernanceWriter.into());
                 }
             }
-            let routes = touched.as_ref().and_then(checkpoint_routes);
+            if let Some(before) = input.before {
+                super::marks_kept(before, &candidate, &touched)?;
+                super::marks_judged(&held, (before, &candidate), &touched, input.now_ns, false)?;
+            }
+            let keeps = if grown > 0
+                && super::rows::CHECKPOINT_KEYS
+                    .iter()
+                    .any(|key| touched.contains_key(*key))
+            {
+                held.checkpoint_publishers(input.now_ns, &signers)
+            } else {
+                BTreeSet::new()
+            };
+            // Governance a batch changes is judged here, where the rows it wrote are read: an
+            // operation's change, or a keeper's checkpoints. Anything else it changes is refused.
+            if let Some(applied) = operations_on {
+                super::membership::admit_operations(
+                    input.before,
+                    &candidate,
+                    &applied,
+                    input.workspace,
+                    (input.now_ns, &keeps),
+                )
+                .map_err(membership)?;
+                kept_to_its_person(&input, &candidate)?;
+            } else if let Some(changed) = changed_rows.filter(|changed| !changed.is_empty()) {
+                // A change to the workspace's governance is an operation's: a
+                // batch that changes it without one changes nothing, but for
+                // the checkpoints a keeper publishes as it publishes them.
+                if changed != [super::GovernanceRow::Checkpoints] {
+                    return Err(WorkspaceRefusal::GovernanceWriter.into());
+                }
+            }
+            // Every gate reads each change's signer as the policy already held names it.
+            super::signers_permitted(&input, &held, &candidate, &signers)?;
+            let routes = checkpoint_routes(&touched);
             checked(&input, &candidate, routes.as_ref())?;
             Ok(AdmittedWorkspace {
-                checkpoints_only: touched.as_ref().and_then(only_checkpoints),
+                checkpoints_only: only_checkpoints(&touched),
                 candidate,
                 rebased: false,
             })
         }
         super::base::Lineage::Newer { base, changes } => {
             let mut candidate = super::candidate_on(*base, &changes)?;
-            let applied = applied_changes(&mut candidate, input.before);
-            super::signed_actors(
-                input.before.unwrap_or(&candidate),
-                &candidate,
-                &applied,
-                input.signed_here,
-            )?;
             // A newer base is its maker's signed compaction, whoever carried
             // it: a device of the owner's or of an administrator's, as the
             // base's own member list names them. A base holds the workspace as
@@ -431,27 +432,22 @@ pub fn admit_workspace_changes(
             // each one it adds proves its author, as a first governance is.
             // An administrator's base changes what the operations it adds say
             // it changes, each its author's to make, as in a batch.
-            let maker = super::compaction::compacted_by(&candidate, input.workspace, input.owner)
-                .map_err(WorkspaceRefusal::Compaction)?;
             super::base::foreign_base_write(&candidate, &changes)?;
-            crate::members::growth(input.before, &candidate, input.workspace)
-                .map_err(WorkspaceRefusal::Membership)?;
-            if maker != *input.owner
-                && let Some(before) = input.before
-            {
-                super::membership::admit_base_operations(
-                    before,
-                    &candidate,
-                    input.workspace,
-                    (input.now_ns, holds_settings(&input)),
-                )
-                .map_err(membership)?;
-            }
-            // Whoever made it, a base gives no one else what a batch could not.
-            kept_to_its_person(&input, &candidate)?;
-            // The receiver projects what it owns onto the base it adopts, so a
-            // base leaving out or changing its entries holds only until then.
-            checked(&input, &candidate, None)?;
+            let authored = applied_changes(&mut candidate, input.before);
+            let judged = input.before.unwrap_or(&candidate);
+            let signers = super::signed_actors(
+                judged,
+                &candidate,
+                authored,
+                (input.before, input.signed_here),
+            )?;
+            let held = super::Held::new(judged, input.workspace);
+            // A base's own change is not read as a batch's are: an operation it holds that this
+            // build cannot read is named in the log where the base is refused.
+            base_admitted(&input, &held, &candidate, &signers).map_err(|error| {
+                let held = crate::members::replay::raw(&candidate);
+                crate::members::op::logged(error, held.values().map(Vec::as_slice))
+            })?;
             Ok(AdmittedWorkspace {
                 candidate,
                 rebased: true,
@@ -460,6 +456,61 @@ pub fn admit_workspace_changes(
         }
         super::base::Lineage::Refounded => Err(WorkspaceRefusal::Refounded.into()),
     }
+}
+
+/// Whether `candidate`, a newer base `signers` signed, is taken in over `held`: its maker is one
+/// who keeps the workspace's history, it keeps every operation and mark the receiver holds, and
+/// each operation it adds is its author's to make.
+fn base_admitted(
+    input: &WorkspaceAdmission<'_>,
+    held: &super::Held<'_>,
+    candidate: &AutoCommit,
+    signers: &BTreeMap<[u8; 32], Vec<super::SignedChange>>,
+) -> Result<(), AdmissionFailure> {
+    super::signers_permitted(input, held, candidate, signers)?;
+    base_keeps_marks(held, input.before, candidate, input.now_ns)?;
+    let maker = super::compaction::compacted_by(candidate, input.workspace, input.owner)
+        .map_err(WorkspaceRefusal::Compaction)?;
+    crate::members::growth(input.before, candidate, input.workspace)
+        .map_err(WorkspaceRefusal::Membership)?;
+    let keeps = held.checkpoint_publishers(input.now_ns, signers);
+    if maker != *input.owner
+        && let Some(before) = input.before
+    {
+        super::membership::admit_base_operations(
+            before,
+            candidate,
+            input.workspace,
+            (input.now_ns, &keeps),
+        )
+        .map_err(membership)?;
+    }
+    // Whoever made it, a base gives no one else what a batch could not.
+    kept_to_its_person(input, candidate)?;
+    // The receiver projects what it owns onto the base it adopts, so a
+    // base leaving out or changing its entries holds only until then.
+    checked(input, candidate, None)?;
+    Ok(())
+}
+
+/// Whether a base keeps every mark `before` holds against a device, as it keeps every operation
+/// ([`super::marks_kept`], read over every row).
+fn base_keeps_marks(
+    held: &super::Held<'_>,
+    before: Option<&AutoCommit>,
+    candidate: &AutoCommit,
+    now_ns: u64,
+) -> Result<(), WorkspaceRefusal> {
+    let Some(before) = before else {
+        return Ok(());
+    };
+    let whole: BTreeMap<String, super::rows::Wrote> =
+        [crate::marks::FIELD_V1, "peer_identities_v1"]
+            .map(|key| (key.to_owned(), super::rows::Wrote::Whole))
+            .into_iter()
+            .collect();
+    super::marks_kept(before, candidate, &whole)?;
+    super::marks_judged(held, (before, candidate), &whole, now_ns, true)
 }
 
 /// The workspace's governance as this replica first takes it in, with nothing
@@ -494,9 +545,19 @@ fn first_member_list(
     super::base::foreign_base_write(&candidate, &changes)?;
     crate::members::growth(None, &candidate, input.workspace)
         .map_err(WorkspaceRefusal::Membership)?;
-    // Every change of a first copy is its signer's, the founding change included.
+    // The changes this first copy newly applied, never the batch's unfiltered bytes.
     let applied = applied_changes(&mut candidate, None);
-    super::signed_actors(&candidate, &candidate, &applied, input.signed_here)?;
+    let signers = super::signed_actors(&candidate, &candidate, applied, (None, input.signed_here))?;
+    // With no rules held yet, no role is judged here: each signer stood when it wrote, as its
+    // change's own past says, and each change writes its own device's rows, never another's. The
+    // founding change trusts its own signer's signature, under the row it founds the workspace
+    // with, as a copy holding the whole history would read that row.
+    super::signers_permitted(
+        input,
+        &super::Held::new(&candidate, input.workspace),
+        &candidate,
+        &signers,
+    )?;
     let policy = super::policy_of(&candidate, input.workspace);
     if policy.owner().is_none() {
         return Err(WorkspaceRefusal::RulesMissing.into());
@@ -537,17 +598,43 @@ fn first_member_list(
     })
 }
 
-/// Whether `candidate` changes nothing of the workspace's governance but the address its
-/// sender's device signed for itself among the workspace's hosts, signed again where it answers
-/// now or to offer less ([`crate::state::resigns_own_entry`]), and the operation recording it:
-/// what a host writes whatever its person's role. The operation is then judged as every
-/// writer's is.
-fn resigns_own_address(input: &WorkspaceAdmission<'_>, candidate: &AutoCommit) -> bool {
+/// Whether `changes` carry a change the sender's own device signed: a sender that only reads
+/// the workspace writes its own way in as a device holding no role does, and what it relays of
+/// others' is each signer's, judged as theirs.
+fn carries_own(input: &WorkspaceAdmission<'_>, changes: &[Vec<u8>]) -> bool {
+    let mut sender = [0; 32];
+    hex::decode_to_slice(input.source.key, &mut sender).is_err()
+        || changes.iter().any(|bytes| {
+            automerge::Change::try_from(bytes.as_slice())
+                .ok()
+                .and_then(|change| super::signature::signer_of(&change))
+                == Some(sender)
+        })
+}
+
+/// Whether `candidate` changes nothing of the workspace's governance but the address one host
+/// signed for itself among the workspace's hosts, signed again where it answers now or to offer
+/// less ([`crate::state::resigns_own_entry`]), and the operation recording it: what a host writes
+/// whatever its person's role. This trusts the host's own signature: every change of `changes` is
+/// signed by the device whose address resigns, whichever device carried them, and
+/// [`super::signed_actors`] verifies each. The operation is then judged as every writer's is.
+fn narrows_own_address(
+    input: &WorkspaceAdmission<'_>,
+    changes: &[Vec<u8>],
+    candidate: &AutoCommit,
+) -> bool {
     let Some(before) = input.before else {
         return false;
     };
-    let mut device = [0; 32];
-    if hex::decode_to_slice(input.source.key, &mut device).is_err() {
+    let mut signers = changes.iter().map(|bytes| {
+        automerge::Change::try_from(bytes.as_slice())
+            .ok()
+            .and_then(|change| super::signature::signer_of(&change))
+    });
+    let Some(Some(device)) = signers.next() else {
+        return false;
+    };
+    if !signers.all(|signer| signer == Some(device)) {
         return false;
     }
     super::only_keys_differ(
@@ -563,8 +650,9 @@ fn resigns_own_address(input: &WorkspaceAdmission<'_>, candidate: &AutoCommit) -
 /// What a governance batch from a sender holding no role may change: the
 /// device rows and display names an admission writes, the invitation it
 /// redeems, the membership operations it signs, and the grant a key its person
-/// made for an agent or a program is admitted under.
-const OWN_ADMISSION_KEYS: [&str; 6] = [
+/// made for an agent or a program is admitted under. A change no held row lists
+/// its signer under writes only these, whichever device carries it.
+pub(super) const OWN_ADMISSION_KEYS: [&str; 6] = [
     "peers",
     "peer_identities_v1",
     crate::state::invitation_receipts::RECEIPTS_KEY,
@@ -606,24 +694,46 @@ fn enrolling_writes(
     if !super::only_keys_differ(Some(before), &candidate, &OWN_ADMISSION_KEYS) {
         return Err(WorkspaceRefusal::WriteForbidden.into());
     }
-    // Every change an enrolling device sends is its signer's, as every batch's is.
+    // Read only where the changes the candidate applied wrote, never the workspace's every row:
+    // a device listing itself costs what it wrote however many are listed, and a change an
+    // earlier batch left waiting that this one releases is read with it.
     let applied = applied_changes(&mut candidate, Some(before));
-    super::signed_actors(before, &candidate, &applied, input.signed_here)?;
-    // Read only where the batch wrote, never the workspace's every row: a
-    // device listing itself costs what it wrote however many are listed.
-    let written: Vec<automerge::Change> = changes
-        .iter()
-        .filter_map(|bytes| automerge::Change::try_from(bytes.as_slice()).ok())
-        .collect();
     let touched =
-        super::rows::touched(&candidate, &written).ok_or(WorkspaceRefusal::WriteForbidden)?;
+        super::rows::touched(&candidate, &applied).ok_or(WorkspaceRefusal::WriteForbidden)?;
+    super::marks_kept(before, &candidate, &touched)?;
+    crate::marks::founded_kept(before, &candidate, false)?;
     // A key its person made, listed already, records the grant it is admitted under beside
-    // the row it wrote: that grant alone, and only its own.
-    if !touched.is_empty()
+    // the row it wrote: that grant alone, and only its own. Such a batch adds no operation, and
+    // its grant is judged below, once its changes prove their signer.
+    let grants_only = !touched.is_empty()
         && touched
             .keys()
-            .all(|key| key == collab_types::workspace_grant::WORKSPACE_GRANTS_KEY)
-    {
+            .all(|key| key == collab_types::workspace_grant::WORKSPACE_GRANTS_KEY);
+    // Its own admission only, before any signature is read: what no held member may write is
+    // refused as a forbidden workspace write, whatever device carried it.
+    if !grants_only {
+        let author = own_operations((before, &candidate), &touched, (sender, input.workspace))?;
+        only_own_rows((before, &candidate), &touched, sender, &author)?;
+    }
+    let grown = crate::members::growth(Some(before), &candidate, input.workspace)
+        .map_err(WorkspaceRefusal::Membership)?;
+    if !grants_only && grown == 0 {
+        return Err(WorkspaceRefusal::WriteForbidden.into());
+    }
+    // Every change on every route is its signer's, a grant-only batch included. An enrolling
+    // batch trusts the enrolling device's own signature alone: its redemption or admission, its
+    // own row, and a key's own grant are each signed by the device whose operations they are.
+    let operations_on = bytes_of(&applied);
+    let signers = super::signed_actors(
+        before,
+        &candidate,
+        applied,
+        (Some(before), input.signed_here),
+    )?;
+    if signers.keys().any(|signer| *signer != sender) {
+        return Err(WorkspaceRefusal::WriteForbidden.into());
+    }
+    if grants_only {
         let author = listed(before, input.workspace, sender)?;
         own_grant((before, &candidate), &touched, &author)?;
         checked(input, &candidate, checkpoint_routes(&touched).as_ref())?;
@@ -633,19 +743,12 @@ fn enrolling_writes(
             checkpoints_only: None,
         });
     }
-    let author = own_operations((before, &candidate), &touched, (sender, input.workspace))?;
-    only_own_rows((before, &candidate), &touched, sender, &author)?;
-    let grown = crate::members::growth(Some(before), &candidate, input.workspace)
-        .map_err(WorkspaceRefusal::Membership)?;
-    if grown == 0 {
-        return Err(WorkspaceRefusal::WriteForbidden.into());
-    }
     super::membership::admit_operations(
         Some(before),
         &candidate,
-        &changes,
+        &operations_on,
         input.workspace,
-        (input.now_ns, false),
+        (input.now_ns, &BTreeSet::new()),
     )
     .map_err(membership)?;
     kept_to_its_person(input, &candidate)?;
@@ -725,20 +828,19 @@ fn own_operations(
     Ok(author)
 }
 
-/// The certificate `before` lists `sender`'s device under, its person holding a role in
-/// `workspace`.
+/// The certificate `before` keeps `sender`'s device on its member list under, its person holding a
+/// role in `workspace`.
 fn listed(
     before: &AutoCommit,
     workspace: &str,
     sender: [u8; 32],
 ) -> Result<tilo_user_identity::DeviceCert, AdmissionFailure> {
-    let Some(automerge::ScalarValue::Bytes(bytes)) =
-        super::membership::winner(before, "peer_identities_v1", &hex::encode(sender))
+    let Some(cert) = super::signer_row(before, &sender)
+        .filter(|row| !row.removed)
+        .map(|row| row.device_cert)
     else {
         return Err(WorkspaceRefusal::WriteForbidden.into());
     };
-    let cert = crate::state::DeviceRow::certificate_of(&bytes)
-        .map_err(|_| WorkspaceRefusal::WriteForbidden)?;
     let policy = super::policy_of(before, workspace);
     if cert.device_public_key != sender
         || policy
@@ -900,15 +1002,16 @@ fn membership(refusal: super::membership::MembershipRefusal) -> AdmissionFailure
 /// 2. Governance changed beyond what an operation of the batch or its writer's
 ///    own membership change admits is refused ([`WorkspaceRefusal::GovernanceWriter`]):
 ///    by the caller, which reads the rows the batch wrote rather than every row.
-/// 3. Effect receipts are immutable ([`super::immutable_receipts`]), and
-///    one not from the owner's devices records only its writer's own
-///    ([`super::effect_slices_kept`]).
+/// 3. Effect receipts are immutable ([`super::immutable_receipts`]).
 /// 4. Every invitation keeps the one redemption the workspace recorded for it
 ///    ([`super::redemptions_kept`]).
 /// 5. Coverage and durable receipts never rewind
 ///    ([`crate::coverage::monotonic`], [`crate::durability::monotonic`]), and
 /// 6. A shortcut names as who saved it only a proven saver
 ///    ([`super::saved_shortcut`]).
+///
+/// A change's own rows of the per-device slices are judged with its signer
+/// ([`super::signers_permitted`]).
 ///
 /// # Errors
 ///
@@ -921,40 +1024,13 @@ fn checked(
     let WorkspaceAdmission {
         before,
         workspace,
-        source,
-        owner,
-        administrators,
         now_ns,
         ..
     } = *input;
-    let keeps = source.keeps_history(owner, administrators);
     let declared = uuid::Uuid::parse_str(workspace)
         .map_err(|_| WorkspaceRefusal::DeclaredWorkspaceMismatch)?;
     if super::declared_workspace_mismatches(candidate, declared) {
         return Err(WorkspaceRefusal::DeclaredWorkspaceMismatch);
-    }
-    if !keeps {
-        // The owner's and the administrators' devices relay what members
-        // recorded; anyone else records only their own.
-        if !super::effect_slices_kept(before, candidate, source.person()) {
-            return Err(WorkspaceRefusal::ReceiptWriter);
-        }
-        // A device's verdicts on other devices' writes are its own to keep
-        // and clear, as its receipts are.
-        let sender = tilo_failure::ignored!(
-            "a key that is not a device key keeps no slice of its own, so every refusal it writes \
-             is refused rather than trusted",
-            hex::decode(source.key)
-                .ok()
-                .and_then(|key| <[u8; 32]>::try_from(key.as_slice()).ok())
-        );
-        if !super::refusal_slices_kept(before, candidate, source.person(), sender.as_ref()) {
-            return Err(WorkspaceRefusal::RefusalWriter);
-        }
-        if !super::checkpoint_check_slices_kept(before, candidate, source.person(), sender.as_ref())
-        {
-            return Err(WorkspaceRefusal::CheckpointCheckWriter);
-        }
     }
     // Every writer, the owner's devices included: it relays and merges what members
     // write, so who sent a batch says nothing about who saved a shortcut.
@@ -1042,33 +1118,16 @@ fn saved_shortcuts_proven(
     Ok(())
 }
 
-/// Whether the sender's role holds the workspace's settings, so it keeps the
-/// workspace's checkpoints (coverage, durability receipts and import floors) and writes the
-/// workspace's import steps. The checkpoints move with every checkpoint a keeper of the
-/// workspace publishes, so they are written as it publishes, with no operation recorded for
-/// each; what they say is judged as for every writer: coverage and durability never rewind
-/// ([`checked`]).
-fn holds_settings(input: &WorkspaceAdmission<'_>) -> bool {
-    let (Some(before), SenderAccess::Member { person, foreign }) =
-        (input.before, input.source.access)
-    else {
-        return false;
-    };
-    let policy = crate::workspace::policy_of(before, input.workspace);
-    let person = hex::encode(person);
-    let authority = policy.person_on_device(&person, foreign);
-    policy
-        .check_action(
-            &authority,
-            tilo_action_policy::roles::governance::SETTINGS,
-            &Context::at_secs(input.now_ns / 1_000_000_000),
-            false,
-        )
-        .is_ok()
+/// `changes` as they are sent.
+fn bytes_of(changes: &[automerge::Change]) -> Vec<Vec<u8>> {
+    changes
+        .iter()
+        .map(|change| change.raw_bytes().to_vec())
+        .collect()
 }
 
-/// The changes `candidate` holds past `before`'s heads: read from the candidate itself, which the
-/// caller owns, never from a copy of it.
+/// The changes `candidate` holds past `before`'s heads, as they are sent: read from the
+/// candidate itself, which the caller owns, never from a copy of it.
 fn applied_changes(
     candidate: &mut AutoCommit,
     before: Option<&AutoCommit>,

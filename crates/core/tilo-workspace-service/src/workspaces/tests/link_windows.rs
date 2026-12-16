@@ -76,7 +76,7 @@ async fn committed_with(workspaces: &Workspaces, workspace: &str, titles: usize)
 fn closed_on(
     mut doc: automerge::AutoCommit,
     workspace: &str,
-    member: &DeviceCert,
+    (member_key, member): (&SigningKey, &DeviceCert),
     salt: u16,
 ) -> neighbour_wire::NeighbourMsg {
     let heads = doc.get_heads();
@@ -85,7 +85,7 @@ fn closed_on(
         tilo_desktop_model::peer_salt_of(id) == salt
     })
     .unwrap();
-    doc.commit();
+    tilo_peer_state::fixture::sign_pending(&mut doc, member_key);
     neighbour_wire::NeighbourMsg::SyncResp {
         workspace: workspace.to_owned(),
         changes: doc
@@ -120,7 +120,7 @@ async fn a_members_windows_the_link_admitted_outlive_a_restart() {
     let workspace = created.workspace.clone();
     let (member, salt) = admitted_member(&workspaces, &workspace, &cert, 3).await;
     let member_key = SigningKey::from_bytes(&[3; 32]);
-    let opened = terminals_opened(&workspaces, &workspace, &member, salt).await;
+    let opened = terminals_opened(&workspaces, &workspace, (&member_key, &member), salt).await;
     let (pairing, link) = linked(&workspaces, created.workspace_id, member_key.clone()).await;
     link.send(postcard::from_bytes(&opened).unwrap()).unwrap();
     committed_with(&workspaces, &workspace, 2).await;
@@ -139,9 +139,14 @@ async fn a_members_windows_the_link_admitted_outlive_a_restart() {
         "the server starts again with the member's windows"
     );
     // The member's device restarted too: a new link, from what it kept.
-    let (pairing, link) = linked(&workspaces, created.workspace_id, member_key).await;
-    link.send(closed_on(members_copy, &workspace, &member, salt))
-        .unwrap();
+    let (pairing, link) = linked(&workspaces, created.workspace_id, member_key.clone()).await;
+    link.send(closed_on(
+        members_copy,
+        &workspace,
+        (&member_key, &member),
+        salt,
+    ))
+    .unwrap();
     committed_with(&workspaces, &workspace, 0).await;
     pairing.abort();
     drop(link);

@@ -5397,9 +5397,12 @@ impl DirectSync {
         // The certificate the verdicts below are filed under is this device's
         // own, read before the replica is locked: a replica locked already is
         // not to be read again. A device not in the roster files none.
-        let own = matches!(message, NeighbourMsg::AppDocument { .. })
-            .then(|| self.certificate().ok())
-            .flatten();
+        let own = matches!(
+            message,
+            NeighbourMsg::AppDocument { .. } | NeighbourMsg::SyncResp { .. }
+        )
+        .then(|| self.certificate().ok())
+        .flatten();
         let received =
             self.0
                 .replica

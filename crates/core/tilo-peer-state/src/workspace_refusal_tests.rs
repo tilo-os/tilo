@@ -148,28 +148,34 @@ tilo_test_env::scenario! {
             .unwrap();
         let after = peer.admitted_workspace().unwrap().clone();
         assert!(
-            crate::workspace::refusal_slices_kept(
-                before.as_ref(),
+            crate::workspace::refusal_slices_in(
+                &crate::workspace::patches_of(before.as_ref(), &after),
                 &after,
+                before.as_ref(),
                 Some(&a_cert.user_public_key),
                 Some(&a_cert.device_public_key),
+                None,
             ),
             "the verdict is the refuser's own slice"
         );
         assert!(
-            !crate::workspace::refusal_slices_kept(
-                before.as_ref(),
+            !crate::workspace::refusal_slices_in(
+                &crate::workspace::patches_of(before.as_ref(), &after),
                 &after,
+                before.as_ref(),
                 Some(&b_cert.user_public_key),
                 Some(&b_cert.device_public_key),
+                None,
             ),
             "a change from another device leaves the verdict alone"
         );
         assert!(
-            !crate::workspace::refusal_slices_kept(
-                before.as_ref(),
+            !crate::workspace::refusal_slices_in(
+                &crate::workspace::patches_of(before.as_ref(), &after),
                 &after,
+                before.as_ref(),
                 Some(&a_cert.user_public_key),
+                None,
                 None,
             ),
             "a sender that names no device files no verdict"
@@ -472,4 +478,150 @@ fn a_verdict_on_a_record_whose_id_holds_another_key_is_not_read_as_its() {
         [],
         "nothing of another record's verdict reads as this record's"
     );
+}
+
+tilo_test_env::scenario! {
+    fn a_removal_and_a_leave_reach_every_receiver;
+
+    phase a_receiver_admits_a_removal_that_clears_a_verdict_row;
+    {
+        let (mut peer, a_key, b_key, b_cert, now) = seeded();
+        // The receiver holds the workspace as it stood before the verdict and the removal:
+        // both arrive in one catch-up.
+        let mut receiver = peer.clone();
+        let message = write(&mut peer, &b_key, now, "value");
+        assert!(
+            peer.workspace_mut()
+                .refuse_write(&b_cert, &message, &forbidden(), &b_key, now)
+                .unwrap()
+        );
+        peer.governance_mut()
+            .forget_device(b_cert.device_public_key, &a_key, now)
+            .unwrap();
+        let changes = peer.workspace_changes_since(&receiver.workspace_heads().unwrap());
+        receiver
+            .receive_from(
+                crate::fixture::origin(&a_key),
+                NeighbourMsg::SyncResp {
+                    changes,
+                    workspace: receiver.workspace_id().to_owned(),
+                },
+                now,
+            )
+            .expect("a receiver takes in the verdict and the removal that clears it");
+        assert!(
+            receiver.workspace().write_refusals().is_empty(),
+            "the removal cleared the removed device's verdict"
+        );
+    }
+
+    phase a_receiver_admits_a_leave_that_takes_the_leavers_rows;
+    {
+        let (mut peer, a_key, b_key, _, now) = seeded();
+        let (member_key, member_cert, member_person) =
+            add_member_with(&mut peer, &a_key, now, 41, 42);
+        let message = write(&mut peer, &b_key, now, "value");
+        assert!(
+            peer.workspace_mut()
+                .refuse_write(&member_cert, &message, &forbidden(), &member_key, now)
+                .unwrap()
+        );
+        let mut receiver = peer.clone();
+        peer.governance_mut()
+            .remove_member(member_person, &member_key, now)
+            .unwrap();
+        let changes = peer.workspace_changes_since(&receiver.workspace_heads().unwrap());
+        receiver
+            .receive_from(
+                crate::fixture::origin(&member_key),
+                NeighbourMsg::SyncResp {
+                    changes,
+                    workspace: receiver.workspace_id().to_owned(),
+                },
+                now,
+            )
+            .expect("a receiver takes in the member leaving with their own rows");
+        assert!(
+            receiver.workspace().write_refusals().is_empty(),
+            "the leave took the leaver's verdict with it"
+        );
+    }
+
+    phase a_leave_that_clears_another_devices_verdict_row_is_refused;
+    {
+        use automerge::ReadDoc as _;
+        use crate::members::op::put_op;
+        use tilo_action_policy::Change;
+        let (mut peer, a_key, b_key, b_cert, now) = seeded();
+        let (member_key, member_cert, member_person) =
+            add_member_with(&mut peer, &a_key, now, 41, 42);
+        let message = write(&mut peer, &b_key, now, "value");
+        assert!(
+            peer.workspace_mut()
+                .refuse_write(&b_cert, &message, &forbidden(), &b_key, now)
+                .unwrap()
+        );
+        let mut receiver = peer.clone();
+        // A change the member signs that leaves the workspace and also takes the other device's
+        // verdict row with it: the row is not the leaver's to clear.
+        let mut doc = peer.admitted_workspace().unwrap().clone();
+        doc.set_actor(peer.workspace_actor_for(&member_cert.device_public_key));
+        let heads = doc.get_heads();
+        // The row goes before the operation, which signs every write before it.
+        let rows = doc
+            .get(
+                automerge::ROOT,
+                tilo_desktop_model::projection::WORKSPACE_WRITE_REFUSALS_KEY,
+            )
+            .unwrap()
+            .unwrap()
+            .1;
+        let row = format!(
+            "{}/{}",
+            hex::encode(b_cert.user_public_key),
+            hex::encode(b_cert.device_public_key)
+        );
+        doc.delete(&rows, row.as_str()).unwrap();
+        let op = crate::members::SignedMembershipOp::signed_writing(
+            &member_cert,
+            &member_key,
+            (
+                crate::members::heads(&crate::members::ops(&doc, peer.workspace_id())),
+                crate::fixture::ns(now),
+            ),
+            crate::members::MembershipOpCommand::Project {
+                changes: vec![Change::RemoveMember {
+                    person: hex::encode(member_person),
+                }],
+            },
+            Some(crate::members::op::pending_writes(&doc).unwrap()),
+        )
+        .unwrap();
+        put_op(&mut doc, &op).unwrap();
+        crate::fixture::sign_pending(&mut doc, &member_key);
+        let changes: Vec<Vec<u8>> = doc
+            .get_changes(&heads)
+            .into_iter()
+            .map(|change| change.raw_bytes().to_vec())
+            .collect();
+        let refused = receiver
+            .receive_from(
+                crate::fixture::origin(&member_key),
+                NeighbourMsg::SyncResp {
+                    changes,
+                    workspace: receiver.workspace_id().to_owned(),
+                },
+                now,
+            )
+            .expect_err("a leaver clears no other device's verdict");
+        assert!(
+            refused.to_string().contains("not its recorder's own"),
+            "{refused}"
+        );
+        assert_eq!(
+            receiver.workspace().write_refusals().len(),
+            1,
+            "the other device's verdict stays"
+        );
+    }
 }

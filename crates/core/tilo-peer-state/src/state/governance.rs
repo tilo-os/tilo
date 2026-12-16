@@ -785,6 +785,10 @@ impl PeerGovernance<'_> {
         }
         for (id, identity) in doc.identities() {
             let identity = identity.as_ref().map_err(err)?;
+            // A device the workspace took off its member list is no one's here.
+            if identity.removed {
+                continue;
+            }
             let root = identity.device_cert.user_public_key;
             // A person the workspace removed keeps the part their admission
             // gave them, so what they did here still reads as theirs.
@@ -1226,6 +1230,16 @@ impl PeerGovernanceMut<'_> {
         }
         let mut changed =
             super::identity_rows::put_identity_rows(&mut doc, &projected).map_err(err)?;
+        // Each revocation of a listed device is kept beside its row too, where no write of the
+        // row takes it back ([`crate::marks`]).
+        for entry in verified.iter().filter(|entry| {
+            projected.iter().any(|(_, _, identity)| {
+                identity.device_cert.device_public_key == entry.revoked_device_public_key
+                    && identity.device_cert.user_public_key == entry.user_public_key
+            })
+        }) {
+            changed |= crate::marks::revoke(&mut doc, entry)?;
+        }
         // With every removal the governance carries goes its cut, written
         // once: where each document's history stood for the removed device, as
         // this replica holds it now. A removal the governance carried before
@@ -1554,41 +1568,30 @@ impl PeerGovernanceMut<'_> {
             .clone()
             .ok_or("workspace governance missing")?;
         let id = hex::encode(device.device_public_key);
-        let row = match doc
+        let held = doc
             .identities()
             .get(&id)
-            .and_then(|row| row.as_ref().ok().cloned())
-        {
-            Some(row) if !row.removed => return Ok(false),
-            Some(mut row) => {
-                row.removed = false;
-                row
-            }
-            None => DeviceRow {
-                device_cert: device.clone(),
-                revocations: Vec::new(),
-                admission: None,
-                admissions: Vec::new(),
-                delegate: None,
-                workspace_delegations: Vec::new(),
-                removed: false,
-                backup_runner: None,
-                entry: None,
-            },
-        };
-        let identities = doc
-            .get(ROOT, "peer_identities_v1")
-            .map_err(err)?
-            .ok_or("the workspace's identities are missing")?
-            .1;
+            .map(|row| row.as_ref().is_ok_and(|row| row.removed));
+        if held == Some(false) {
+            return Ok(false);
+        }
         let before = doc.get_heads();
         doc.set_actor(self.peer.workspace_actor_of(key));
-        doc.put(
-            &identities,
-            id,
-            automerge::ScalarValue::Bytes(row.encode().map_err(err)?),
-        )
-        .map_err(err)?;
+        // The removals it answers are named, so one made beside it stands.
+        let answered = if held.is_some() {
+            crate::marks::readmit(&mut doc, &device.device_public_key)?
+        } else {
+            let identities = workspace_map(&doc, "peer_identities_v1")?;
+            doc.put(
+                &identities,
+                id,
+                automerge::ScalarValue::Bytes(
+                    DeviceRow::bare(device.clone()).encode().map_err(err)?,
+                ),
+            )
+            .map_err(err)?;
+            Vec::new()
+        };
         self.peer.write_membership(
             doc,
             &before,
@@ -1597,6 +1600,7 @@ impl PeerGovernanceMut<'_> {
             Some(crate::members::MembershipOpCommand::Readmit {
                 device: device.device_public_key,
                 root,
+                answered,
             }),
         )?;
         Ok(true)
@@ -1634,7 +1638,7 @@ impl PeerGovernanceMut<'_> {
             .map(|row| row.as_ref().map_err(err))
             .collect::<Result<Vec<_>, String>>()?
             .into_iter()
-            .filter(|row| row.revocations.is_empty())
+            .filter(|row| row.revocations.is_empty() && !row.removed)
             .filter(|row| row.admission.is_none() && row.admissions.is_empty())
             .filter(|row| row.delegate.is_none())
             .filter(|row| {
@@ -1653,10 +1657,10 @@ impl PeerGovernanceMut<'_> {
     /// Take `device`'s row out of the workspace's governance before its
     /// certificate expires, as [`Self::forget_expired_devices`] does after:
     /// what the workspace does with a device that stopped being one of its
-    /// own, so no member's device admits it any longer. A row that records an
-    /// admission, a delegation or a revocation is kept, for the history that
-    /// names it and for verification, and marked removed
-    /// ([`PeerGovernance::removed_from_member_list`]). Whether the workspace changed.
+    /// own, so no member's device admits it any longer. The row is kept,
+    /// marked removed ([`PeerGovernance::removed_from_member_list`]), for the
+    /// history that names it and so every copy refuses alike what the device
+    /// wrote that the removal had not seen. Whether the workspace changed.
     ///
     /// # Errors
     ///
@@ -1668,22 +1672,14 @@ impl PeerGovernanceMut<'_> {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
-        let bare = {
-            let Some(doc) = self.peer.core.workspace_doc.as_ref() else {
-                return Ok(false);
-            };
-            let identities = doc.identities();
-            let Some(row) = identities.get(&hex::encode(device)) else {
-                return Ok(false);
-            };
-            let row = row.as_ref().map_err(err)?;
-            row.revocations.is_empty()
-                && row.admission.is_none()
-                && row.admissions.is_empty()
-                && row.delegate.is_none()
-        };
-        if bare {
-            return self.forget_identity_rows(&[device], key, now);
+        let listed = self
+            .peer
+            .core
+            .workspace_doc
+            .as_ref()
+            .is_some_and(|doc| doc.identities().contains_key(&hex::encode(device)));
+        if !listed {
+            return Ok(false);
         }
         self.mark_identity_removed(device, key, now)
     }
@@ -1743,23 +1739,17 @@ impl PeerGovernanceMut<'_> {
             .get(&id)
             .cloned()
             .ok_or("member identity missing")?;
-        let mut row = DeviceRow::decode(&bytes).map_err(err)?;
-        if !edit(&mut row) {
+        let row = DeviceRow::decode(&bytes).map_err(err)?;
+        if row.removed {
             return Ok(false);
         }
-        let identities = doc
-            .get(ROOT, "peer_identities_v1")
-            .map_err(err)?
-            .ok_or("member identities missing")?
-            .1;
         let before = doc.get_heads();
         doc.set_actor(self.peer.workspace_actor_of(key));
-        doc.put(
-            &identities,
-            &id,
-            automerge::ScalarValue::Bytes(row.encode().map_err(err)?),
-        )
-        .map_err(err)?;
+        // A removed device's verdicts on others' writes and the checks it gave go with it, in
+        // the removal's own change: its person took them out of the workspace's life, and no
+        // one else keeps or clears them.
+        clear_slice_rows(&mut doc, &row.device_cert.user_public_key, &device).map_err(err)?;
+        crate::marks::remove(&mut doc, &device)?;
         self.peer.write_governance(doc, &before, key, now)
     }
 
@@ -1786,6 +1776,14 @@ impl PeerGovernanceMut<'_> {
         let before = doc.get_heads();
         doc.set_actor(self.peer.workspace_actor_of(key));
         for device in devices {
+            if let Some((automerge::Value::Scalar(value), _)) =
+                doc.get(&identities, hex::encode(device)).map_err(err)?
+                && let automerge::ScalarValue::Bytes(bytes) = value.as_ref()
+                && let Ok(row) = DeviceRow::decode(bytes)
+            {
+                clear_slice_rows(&mut doc, &row.device_cert.user_public_key, device)
+                    .map_err(err)?;
+            }
             doc.delete(&identities, hex::encode(device)).map_err(err)?;
         }
         // A backup runner taken out is listed by no device from then on.
@@ -2189,20 +2187,22 @@ impl PeerGovernanceMut<'_> {
         doc.set_actor(self.peer.workspace_actor_of(key));
         // Someone who leaves takes their own devices off the workspace with
         // them: the rows that admit a device go, so no key of theirs stays
-        // named here. Another person's devices stay until whoever may remove
-        // them takes them.
+        // named here, and a device comes back as the workspace admits it
+        // again. Another person's devices stay until whoever may remove them
+        // takes them.
         if let Some(leaving) = signer.filter(|signer| people.contains(signer)) {
             let identities = workspace_map(&doc, "peer_identities_v1")?;
-            let own: Vec<String> = crate::workspace::governance_of(Some(&doc))
+            let own: Vec<(String, [u8; 32])> = crate::workspace::governance_of(Some(&doc))
                 .identities
                 .into_iter()
-                .filter(|(_, bytes)| {
-                    super::DeviceRow::decode(bytes)
-                        .is_ok_and(|identity| identity.device_cert.user_public_key == leaving)
+                .filter_map(|(device, bytes)| {
+                    let row = DeviceRow::decode(&bytes).ok()?;
+                    (row.device_cert.user_public_key == leaving)
+                        .then_some((device, row.device_cert.device_public_key))
                 })
-                .map(|(device, _)| device)
                 .collect();
-            for device in own {
+            for (device, device_public_key) in own {
+                clear_slice_rows(&mut doc, &leaving, &device_public_key).map_err(err)?;
                 doc.delete(&identities, device.as_str()).map_err(err)?;
                 gone.push(device);
             }
@@ -2232,6 +2232,30 @@ impl PeerGovernanceMut<'_> {
             )
         })
     }
+}
+
+/// Clear the rows `device` kept alone out of `doc`'s per-device slices: its verdicts on others'
+/// writes ([`tilo_desktop_model::projection::WORKSPACE_WRITE_REFUSALS_KEY`]) and the checks it
+/// gave ([`crate::CHECKPOINT_CHECKS_KEY`]). A removal takes them with it and nothing else writes
+/// them.
+fn clear_slice_rows(
+    doc: &mut automerge::AutoCommit,
+    person: &[u8; 32],
+    device: &[u8; 32],
+) -> Result<(), String> {
+    let row = super::device_rows::person_row_key(person, device);
+    for key in [
+        tilo_desktop_model::projection::WORKSPACE_WRITE_REFUSALS_KEY,
+        crate::CHECKPOINT_CHECKS_KEY,
+    ] {
+        let Some((_, rows)) = doc.get(ROOT, key).map_err(err)? else {
+            continue;
+        };
+        if doc.get(&rows, row.as_str()).map_err(err)?.is_some() {
+            doc.delete(&rows, row.as_str()).map_err(err)?;
+        }
+    }
+    Ok(())
 }
 
 /// The action an entry admission is, for whoever reads the workspace's

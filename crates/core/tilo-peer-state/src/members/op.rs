@@ -102,12 +102,18 @@ pub enum MembershipOpCommand {
     /// gains nothing else. Only a device that keeps its person's root does this, and `root` shows
     /// it: that root's signature marking the author's device as the one keeping it
     /// ([`tilo_user_identity::root_holder::keeps_root`]), which every receiver checks itself.
+    /// `answered` is the removals of the device it answers, as its mark names them
+    /// ([`crate::marks`]): signed here, so no mark answers what its readmission did not.
     Readmit {
         device: [u8; 32],
         #[serde(with = "serde_bytes")]
         root: [u8; 64],
+        answered: Vec<String>,
     },
 }
+
+/// Why a membership operation this build cannot read is refused, as a person reads it.
+pub const UNREAD: &str = "A change to the members can't be read by this version of Tilo";
 
 /// One member's change to a workspace's authority, signed by their device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,15 +217,17 @@ impl SignedMembershipOp {
     }
 
     /// The operation `bytes` hold, unverified.
+    ///
+    /// # Errors
+    /// The bytes are no operation this build reads: one a newer or older build wrote in another
+    /// form. The refusal says so in words a person reads, [`UNREAD`]; [`logged`] logs the
+    /// operation's id where a change is refused for it.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        let (mut op, rest): (Self, _) =
-            postcard::take_from_bytes(bytes).map_err(|error| error.to_string())?;
+        let unread = || UNREAD.to_owned();
+        let (mut op, rest): (Self, _) = postcard::take_from_bytes(bytes).map_err(|_| unread())?;
         op.writes = match rest {
             [] => None,
-            rest => Some(
-                <[u8; 32]>::try_from(rest)
-                    .map_err(|_| "membership operation has bytes after it")?,
-            ),
+            rest => Some(<[u8; 32]>::try_from(rest).map_err(|_| unread())?),
         };
         Ok(op)
     }
@@ -562,15 +570,19 @@ pub struct ChangeWrites {
 /// # Errors
 /// A write does not encode, or an operation does not decode.
 pub fn writes_of(change: &automerge::Change) -> Result<ChangeWrites, String> {
-    use automerge::legacy::{Key, ObjectId, OpType};
+    writes_of_ops(&change.decode().operations)
+}
+
+/// [`writes_of`] over a change's operations, decoded once by its caller.
+///
+/// # Errors
+/// A write does not encode, or an operation does not decode.
+pub fn writes_of_ops(operations: &[automerge::legacy::Op]) -> Result<ChangeWrites, String> {
     let mut hasher = writes_hasher();
     let mut ops = Vec::new();
     let mut trailing = false;
-    for write in change.decode().operations {
-        if let (ObjectId::Root, Key::Map(key), OpType::Put(automerge::ScalarValue::Bytes(bytes))) =
-            (&write.obj, &write.key, &write.action)
-            && keyed(key).is_some()
-        {
+    for write in operations {
+        if let Some(bytes) = op_bytes(write) {
             ops.push((
                 SignedMembershipOp::from_bytes(bytes)?,
                 *hasher.finalize().as_bytes(),
@@ -588,6 +600,47 @@ pub fn writes_of(change: &automerge::Change) -> Result<ChangeWrites, String> {
         all: *hasher.finalize().as_bytes(),
         trailing,
     })
+}
+
+/// Whether any of `operations` keeps a membership operation: what [`writes_of_ops`] reads one
+/// from.
+#[must_use]
+pub fn carries_ops(operations: &[automerge::legacy::Op]) -> bool {
+    operations.iter().any(|write| op_bytes(write).is_some())
+}
+
+/// `error`, the refusal of what holds the membership operations `held`: the id of every one of
+/// them this build cannot read goes to the log, which names it to whoever reads the log, never to
+/// the person.
+#[must_use]
+pub fn logged<'a, E>(error: E, held: impl IntoIterator<Item = &'a [u8]>) -> E {
+    for bytes in held {
+        if SignedMembershipOp::from_bytes(bytes).is_err() {
+            tracing::warn!(
+                operation = %hex::encode(blake3::hash(bytes).as_bytes()),
+                "a membership operation is written in a form this build does not read"
+            );
+        }
+    }
+    error
+}
+
+/// The membership operations among a change's `operations`, as written.
+pub fn kept(operations: &[automerge::legacy::Op]) -> impl Iterator<Item = &[u8]> {
+    operations.iter().filter_map(op_bytes)
+}
+
+/// The bytes of the membership operation `write` keeps, when it keeps one.
+fn op_bytes(write: &automerge::legacy::Op) -> Option<&[u8]> {
+    use automerge::legacy::{Key, ObjectId, OpType};
+    match (&write.obj, &write.key, &write.action) {
+        (ObjectId::Root, Key::Map(key), OpType::Put(automerge::ScalarValue::Bytes(bytes)))
+            if keyed(key).is_some() =>
+        {
+            Some(bytes)
+        }
+        _ => None,
+    }
 }
 
 /// What an operation joining the change `doc` would commit now signs: the digest of its writes
