@@ -52,7 +52,7 @@ fi
 # so.tilo.runtime.tilolang for Windows. The key that signs it is made for the build unless
 # TILO_RUNTIME_PACKAGE_IDENTITY names one; its public key goes beside the package.
 runtime_package() {
-  local binary="$1" runtimes="$2" work closure tools identity version root
+  local binary="$1" daemon="$2" runtimes="$3" work closure tools identity version package
   work="$(mktemp -d "${TMPDIR:-/tmp}/tilolang-runtime.XXXXXX")"
   closure="$work/closure"
   mkdir -p "$closure"
@@ -79,15 +79,10 @@ runtime_package() {
   # What it carries of GStreamer is the reviewed closure, byte for byte: no GPL code, no encoder.
   python3 -I "$here/gstreamer_runtime.py" audit "$work/bundle" \
     /target/windows/x86_64/gstreamer/gstreamer-runtime-x86_64.json
-  tools/apps/pack-runtime-package.sh "$work/bundle" so.tilo.runtime.tilolang "tilolang runtime" \
-    "$version" "$identity" "$tools" "$work/package" windows >/dev/null
-  local whole=("$work"/package/whole-*.tapp)
-  [ "${#whole[@]}" = 1 ] && [ -f "${whole[0]}" ] || { printf 'no runtime package was packed\n' >&2; exit 1; }
-  root="$("$tools/tilo-app-package" inspect "${whole[0]}" | sed -n 's/^package-id: tapp://p')"
-  [[ "$root" =~ ^[0-9a-f]{64}$ ]] || { printf 'unexpected runtime package id %s\n' "$root" >&2; exit 1; }
-  rm -rf -- "$runtimes" && mkdir -p "$runtimes"
-  install -m 0644 "${whole[0]}" "$runtimes/$root.tapp"
-  windows_digest "$runtimes/$root.tapp"
+  rm -rf -- "$runtimes"
+  tools/apps/carry-desktop-runtimes.sh windows "$daemon" "$work/bundle" \
+    "$(<dist/VERSION)" "$identity" "$tools" "$runtimes"
+  for package in "$runtimes"/*.tapp; do windows_digest "$package"; done
   "$tools/tilo-runtime-bundle" key pubkey --identity "$identity" >"$runtimes/trusted-publishers.txt"
   rm -rf -- "$work"
 }
@@ -169,11 +164,8 @@ print(paths[0])' "${TMPDIR:-/tmp}/$crate-tests.json")"
       platform_test "$crate" --all-features --lib
     done
     platform_test tilo-dialogs --test chosen_folder
-    # The daemon and the tilolang runtime programs of a Tilo desktop: cross-built
-    # so that a platform arm which stops compiling is a failed check, and so the
-    # x86_64 daemon can be run under Wine to prove it refuses legibly. The
-    # daemon's Windows port is partial: it compiles, and its CLI answers the
-    # refusal until its services have Windows bodies.
+    # Cross-build both desktop programs. The Wine check exercises the x86-64
+    # daemon and installs an app against the two runtimes it carries.
     if [ "$arch" = aarch64 ]; then
       # With CPU probing off, Opus builds the NEON kernels but its CMake
       # files omit the guard for their declarations in celt/arm/pitch_arm.h.
@@ -182,10 +174,12 @@ print(paths[0])' "${TMPDIR:-/tmp}/$crate-tests.json")"
     fi
     cargo xwin build --locked -p tilo-daemon -p tilolang-process \
       --features tilolang-process/app-launch --target "$target"
-    install -m 0644 "${CARGO_TARGET_DIR:-target}/$target/debug/tilo-runtime.exe" "$out/tilo-runtime.exe"
+    programs="${CARGO_TARGET_DIR:-target}/$target/debug"
+    install -m 0644 "$programs/tilo-runtime.exe" "$out/tilo-runtime.exe"
     windows_digest "$out/tilo-runtime.exe"
     if [ "$arch" = x86_64 ]; then
-      runtime_package "${CARGO_TARGET_DIR:-target}/$target/debug/tilolang-process.exe" "$out/runtimes"
+      # The packer checks executable permissions on the original build outputs.
+      runtime_package "$programs/tilolang-process.exe" "$programs/tilo-runtime.exe" "$out/runtimes"
     fi
     ;;
   *) printf 'unknown mode: %s\n' "$mode" >&2; exit 2 ;;
