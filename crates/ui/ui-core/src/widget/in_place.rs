@@ -21,6 +21,11 @@ pub trait Queryable {
 
     fn set_query_text(&mut self, text: &str);
 
+    /// Whether the frame that opened Find is still showing its results.
+    fn query_current(&self) -> bool {
+        true
+    }
+
     fn enter_results(&mut self) {}
 
     fn query_closed(&mut self);

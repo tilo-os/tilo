@@ -96,6 +96,9 @@ pub struct NavShellProps {
     /// does; empty while the search is closed.
     #[component(event(value = String))]
     pub search: Event,
+    /// Enter in the window’s search field accepts the current result.
+    #[component(event)]
+    pub submit_search: Event,
     /// Files were dropped on the window, anywhere no component of its own took them: each as a
     /// `File` — its name, its media type, its size and where its bytes are — kept by the window.
     /// What an app takes a dropped document with, wherever on it the person lets go.
@@ -258,6 +261,7 @@ impl Described for NavShell {
             inspector_open,
             back,
             search: _,
+            submit_search: _,
             drop: _,
         } = props;
         let mut shell = Self::new()

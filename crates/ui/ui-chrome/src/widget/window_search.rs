@@ -837,6 +837,13 @@ impl WindowSearch {
         if self.remote {
             return false;
         }
+        if self.is_open() && self.in_place == InPlace::Query {
+            let mut current = false;
+            with_queryable(root, &mut |target| current = target.query_current());
+            if !current {
+                self.close(tilo_ui_base::motion::input_source());
+            }
+        }
         let query = self.field.value().to_owned();
         let step = self.step.take();
         let finishing = std::mem::take(&mut self.finishing);
@@ -1046,9 +1053,10 @@ impl WindowSearch {
             {
                 self.step(!modifiers.shift_key());
             }
-            Key::Named(NamedKey::Enter | NamedKey::ArrowDown)
-                if self.in_place == InPlace::Query =>
-            {
+            Key::Named(NamedKey::ArrowDown) if self.in_place == InPlace::Query => {
+                self.release_keyboard();
+            }
+            Key::Named(NamedKey::Enter) if self.in_place == InPlace::Query => {
                 if !self.field.value().is_empty() {
                     self.step(true);
                 }

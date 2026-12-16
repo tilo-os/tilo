@@ -632,6 +632,8 @@ pub struct AppWindow {
     /// How many rows the frame's list showed before the search typed anything: what the search's
     /// counter counts them of.
     search_total: Option<usize>,
+    /// The frame to clear when Find ends, even if a result just opened over it.
+    search_owner: Option<(Level, String)>,
     /// Whether the person's changes are saved, as the window's bar says it ([`ToUi::Save`]).
     save: ui::SaveStatusSurface,
     /// Whether Undo and Redo at this window would take back or bring back a step of the person's,
@@ -954,6 +956,7 @@ impl AppWindow {
             drawn: Vec::new(),
             outputs: None,
             search_total: None,
+            search_owner: None,
             save: ui::SaveStatusSurface::new(),
             undoable: None,
             save_report: None,
@@ -5716,21 +5719,21 @@ fn widget_rects(window: &dyn Widget) -> HashMap<String, ui::vello::kurbo::Rect> 
 const SEARCH: &str = "search";
 
 impl AppWindow {
-    /// The frame can keep the shelf's key while showing a document's
-    /// content and actions. Dispatch to the level that declared the event.
-    fn search_target(&self) -> Option<(Level, &str)> {
-        let shell = self.composed()?;
-        if shell.events.contains_key(SEARCH) {
-            return Some(match shell.key.strip_prefix(DETAIL) {
-                Some(key) => (Level::Detail, key),
-                None => (Level::Root, &shell.key),
-            });
-        }
-        let detail = crate::shell::shell_of(&self.detail.as_ref()?.tree)?;
-        detail
-            .events
-            .contains_key(SEARCH)
-            .then_some((Level::Detail, detail.key.as_str()))
+    /// Look up the event on its original frame. A composed frame can
+    /// keep the shelf's key while showing a document's content and actions.
+    fn search_frame(&self, level: Level) -> Option<&UiNode> {
+        let view = match level {
+            Level::Root => self.root.as_ref(),
+            Level::Detail => self.detail.as_ref(),
+        }?;
+        crate::shell::shell_of(&view.tree).filter(|frame| frame.events.contains_key(SEARCH))
+    }
+
+    fn search_target(&self) -> Option<(Level, &UiNode)> {
+        let overview = crate::shell::has_overview(self.composed()?);
+        Level::search_order(self.detail.is_some(), overview)
+            .iter()
+            .find_map(|&level| self.search_frame(level).map(|frame| (level, frame)))
     }
 
     /// How many rows the window's list shows now: the rows of the first list its views show, a
@@ -5757,10 +5760,10 @@ impl AppWindow {
     /// Type `text` into the window's search: the frame narrows what it lists, as a place chosen in
     /// the sidebar narrows it. Closing the search widens it again.
     fn narrow_to(&mut self, text: &str) {
-        let Some((level, key)) = self.search_target() else {
+        let Some((level, frame)) = self.search_target() else {
             return;
         };
-        let key = key.to_owned();
+        let key = frame.key.clone();
         if text.is_empty() {
             self.search_total = None;
         } else if self.search_total.is_none() {
@@ -5785,8 +5788,51 @@ impl ui::widget::Queryable for AppWindow {
         self.narrow_to(text);
     }
 
+    fn query_opened(&mut self) {
+        self.search_owner = self
+            .search_target()
+            .map(|(level, frame)| (level, frame.key.clone()));
+    }
+
+    fn query_current(&self) -> bool {
+        self.search_owner.as_ref().is_none_or(|(level, key)| {
+            self.search_target()
+                .is_some_and(|(active, frame)| *level == active && *key == frame.key)
+        })
+    }
+
+    fn enter_results(&mut self) {
+        if let Some((level, frame)) = self.search_target()
+            && frame.events.contains_key("submit_search")
+        {
+            self.out.push(ToApp::Fire {
+                level,
+                key: frame.key.clone(),
+                event: "submit_search".to_owned(),
+                value: None,
+                gesture: None,
+            });
+        }
+    }
+
     fn query_closed(&mut self) {
-        self.narrow_to("");
+        self.search_total = None;
+        let Some((level, key)) = self.search_owner.take() else {
+            self.narrow_to("");
+            return;
+        };
+        if self
+            .search_frame(level)
+            .is_some_and(|frame| frame.key == key)
+        {
+            self.out.push(ToApp::Fire {
+                level,
+                key,
+                event: SEARCH.to_owned(),
+                value: Some(Value::text("")),
+                gesture: None,
+            });
+        }
     }
 
     /// The rows the list shows now, of the rows it held before anything was typed. The app answers
@@ -6352,7 +6398,9 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         &'a mut self,
         request: &mut tilo_ui_base::widget::capability::RequestMut<'a, '_>,
     ) {
-        if request.wants::<dyn ui::widget::Queryable>() && self.offers_search() {
+        if request.wants::<dyn ui::widget::Queryable>()
+            && (self.search_owner.is_some() || self.offers_search())
+        {
             request.provide::<dyn ui::widget::Queryable>(self);
             return;
         }

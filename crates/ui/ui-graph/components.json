@@ -9490,6 +9490,10 @@
           "value": "text"
         },
         {
+          "name": "submit_search",
+          "doc": "Enter in the window’s search field accepts the current result."
+        },
+        {
           "name": "drop",
           "doc": "Files were dropped on the window, anywhere no component of its own took them: each as a `File` — its name, its media type, its size and where its bytes are — kept by the window. What an app takes a dropped document with, wherever on it the person lets go.",
           "value": {

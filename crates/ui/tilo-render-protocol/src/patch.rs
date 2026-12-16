@@ -78,6 +78,19 @@ pub enum Level {
     Detail,
 }
 
+impl Level {
+    /// An overview keeps its search beside an open document. A page
+    /// replacing the root takes its search with it, even in a merged frame.
+    #[must_use]
+    pub fn search_order(detail: bool, overview: bool) -> &'static [Self] {
+        match (detail, overview) {
+            (false, _) => &[Self::Root],
+            (true, false) => &[Self::Detail],
+            (true, true) => &[Self::Root, Self::Detail],
+        }
+    }
+}
+
 /// A node of a view's tree: a described component (`ui.ListRow`), a primitive of the language
 /// (`stack`, `row`, `list`), a `slot` holding a component's named slot, or a `fragment`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -1393,7 +1393,14 @@ impl Instance {
     /// Type `query` into the window's search: the frame hears its `search` event where it stands,
     /// narrowing what it lists as the person typing there would. Whether a view took it.
     pub fn fire_search(&mut self, query: &str) -> bool {
-        for level in [Level::Root, Level::Detail] {
+        let overview = self.root.as_ref().is_some_and(|shown| {
+            shown.view.borrow().tree().children.iter().any(|part| {
+                part.kind == "part"
+                    && !part.children.is_empty()
+                    && part.props.get("name").and_then(Value::as_text) == Some("overview")
+            })
+        });
+        for &level in Level::search_order(self.detail.is_some(), overview) {
             let Some(key) = self
                 .level(level)
                 .and_then(|shown| search_node(shown.view.borrow().tree()))
