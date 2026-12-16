@@ -100,10 +100,15 @@ case "$mode" in
     # answer comes from the daemon's native endpoint (a named pipe here).
     ask='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"wine-test","version":"1"}}}'
     answer=""
-    for _ in $(seq 1 120); do
+    # One startup budget, including time a stalled client spends waiting on its pipe.
+    deadline=$((SECONDS + 120))
+    while (( SECONDS < deadline )); do
+      remaining=$((deadline - SECONDS))
+      if (( remaining > 60 )); then remaining=60; fi
+      (( remaining > 0 )) || break
       kill -0 "$daemon" 2>/dev/null || break
       answer="$(printf '%s\n' "$ask" \
-        | timeout --kill-after=10 60 wine "$runtime" --profile "$profile" --connect 2>/dev/null \
+        | timeout --kill-after=5 "$remaining" wine "$runtime" --profile "$profile" --connect 2>"$prefix/client.log" \
         | head -n 1 || true)"
       case "$answer" in *'"result"'*) break ;; esac
       sleep 1
@@ -114,6 +119,7 @@ case "$mode" in
       *'"result"'*) printf 'the Windows daemon served: %s\n' "$answer" ;;
       *)
         printf 'the Windows daemon answered no client (last answer: %s); its log:\n' "${answer:-none}" >&2
+        if [ -s "$prefix/client.log" ]; then cat "$prefix/client.log" >&2; fi
         cat "$log" >&2
         exit 1
         ;;
