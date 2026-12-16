@@ -5,8 +5,8 @@ filenames and tag prefixes keep `Imager` for compatibility.
 
 ## What every head of main gets
 
-On main's newest head, whenever t has room, every download a person can get is
-built, packaged and started on a machine that did not build it:
+The table shows which builds have a separate installation check. Windows
+package startup under Wine covers x86-64 only.
 
 | Platform | Built and packaged | Installed and started |
 |---|---|---|
@@ -23,6 +23,23 @@ and checks it is complete, with every checksum
 (`tools/ci/imager-release/assets.sh`). On main that is a dry run: it produces
 the files and publishes nothing. A break shows on the day it happens and t
 bisects it.
+
+## Check the host installer before building a disk
+
+Run `t test imager-tests-x86_64 imager-tests-aarch64` for the Linux hosts.
+These suites use disposable VMs so staging tests can change file ownership
+and prove that a different user's record is refused.
+
+Run `t test wine/windows-x86_64-tests` for the portable Windows checks.
+Wine cannot supply the volume information required to save setup choices
+and staging records. On Windows workers, run `t test windows/x86_64-imager`
+and `t test windows/aarch64-imager` for the full suites without Wine's
+exclusions. Neither suite qualifies a physical laptop for a disk install.
+
+On Windows ARM64, also open the x64 installer under emulation. With both
+architectures in the catalog, verify the reviewed internal bundle is ARM64
+and the loader is `\EFI\BOOT\BOOTAA64.EFI`. With only an x64 bundle,
+setup must refuse the internal install before changing the disk.
 
 ## Check first login before building a disk
 

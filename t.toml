@@ -6179,6 +6179,17 @@ timeout_secs = 5400
 # carries, app and Video's package, for the walk above.
 default = false
 
+# Run the full host-writer suite on each native Windows architecture.
+# This includes the volume, ACL and disk geometry checks Wine cannot run.
+[[check]]
+name = "windows/{arch}-imager"
+run = "/target/windows/{arch}/tests/imager-tests.exe --test-threads 1 --nocapture"
+needs = ["build/windows-{arch}-tests"]
+requires = ["os=windows", "arch={arch}"]
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
 [[check]]
 name = "windows/x86_64-platform"
 # The platform tests Wine cannot show (tools/ci/windows/wine-skip.txt): a pipe's access list and
