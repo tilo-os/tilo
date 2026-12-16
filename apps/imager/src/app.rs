@@ -2584,20 +2584,17 @@ impl Widget for ImagerApp {
         if !self.seeded {
             if self.live {
                 self.targets = crate::backend::probe::probe().unwrap_or_default();
-            }
-            if self.live {
                 self.reconcile_persisted_write_state();
+                // The embedded catalog and destination are fixed for this writer.
+                // An empty match is a valid result, including on unsupported hosts.
+                match self.media_destination.releases() {
+                    Ok(releases) => self.releases = releases,
+                    Err(error) => self.status = error,
+                }
             } else {
                 self.startup_write_state_reconciled = true;
             }
             self.seeded = true;
-        }
-
-        if self.live && self.releases.is_empty() {
-            match self.media_destination.releases() {
-                Ok(releases) => self.releases = releases,
-                Err(error) => self.status = error,
-            }
         }
 
         if let Some(progress) = self.release_progress() {
