@@ -973,6 +973,39 @@ action open_window(resource: host.Resource) {
             assert_eq!(books.mark_field(&book, "start"), serde_json::json!(0));
         }
 
+        phase a_chapter_swipe_only_carries_the_neighbour_at_the_visible_edge;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let mut reader = books.book_window(&book);
+            let surface = of_kind(reader.tree(), "ui.Reading")[0].key.clone();
+            let content = |reader: &ViewInstance, prop: &str| {
+                let page = of_kind(reader.tree(), "ui.Reading")[0];
+                match page.props.get(prop) {
+                    Some(Value::Opt(value)) => value.as_deref().cloned(),
+                    value => value.cloned(),
+                }
+            };
+            let first = content(&reader, "value").expect("opening chapter");
+            assert!(content(&reader, "section_before").is_none());
+            assert!(content(&reader, "section_after").is_none());
+            reader.fire_with(&surface, "at_end", Some(&Value::Bool(true))).unwrap();
+            reader.poll_patches().unwrap();
+            let next = content(&reader, "section_after").expect("the next chapter under the page");
+            assert_ne!(first, next);
+            assert_eq!(content(&reader, "value"), Some(first.clone()));
+            reader.fire_with(&surface, "boundary", Some(&Value::Int(1))).unwrap();
+            reader.poll_patches().unwrap();
+            assert_eq!(content(&reader, "value"), Some(next));
+            assert_eq!(content(&reader, "section_before"), Some(first));
+            assert!(content(&reader, "section_after").is_none());
+            books.call("animate_pages", books.args("animate_pages", &[
+                ("lib", Value::resource(&books.lib)), ("on", Value::Bool(false)),
+            ]));
+            reader.poll_patches().unwrap();
+            assert!(content(&reader, "section_before").is_none());
+        }
+
         phase finishing_and_resuming_on_the_last_page_keeps_the_passage;
         {
             let books = Books::new();

@@ -3726,6 +3726,11 @@ view book_page(b: Book) {
                 let paged = layout_mode != "continuous"
                 let can_go_back = paged and page > 0 or chapter > 0
                 let can_go_forward = not final_chapter or page < pages - 1
+                // Only send a neighbouring chapter at the edge facing it.
+                // The reading surface sets its type on the first drag.
+                let animate = my_animate_turns(lib, invoker)
+                let before = animate and paged and chapter > 0 and page == 0
+                let after = animate and paged and end_chapter == chapter and not final_chapter
                 let previous = (chapter - 1).max(0)
                 let following = (chapter + 1).min(total_chapters - 1)
                 stack(fill, gap: .none, padding: .none) {
@@ -3743,6 +3748,14 @@ view book_page(b: Book) {
                         )
                     }
                     ui.Reading(
+                        section_before: if before { b.chapters.at(previous)?.body },
+                        section_after: if after { b.chapters.at(following)?.body },
+                        highlights_before: if before {
+                            passage_bands(b.marks.filter(m -> m.chapter == previous))
+                        } else { [] },
+                        highlights_after: if after {
+                            passage_bands(b.marks.filter(m -> m.chapter == following))
+                        } else { [] },
                         value: open.body,
                         scale: reading_scale(lib, invoker),
                         spacing: my_line_spacing(lib, invoker),
@@ -3756,7 +3769,7 @@ view book_page(b: Book) {
                         flush: true,
                         margin: my_margin(lib, invoker),
                         bookmarked: marked,
-                        animate_turns: my_animate_turns(lib, invoker),
+                        animate_turns: animate,
                         immersive: my_auto_hide(lib, invoker)
                             and not seeking
                             and not show_settings
