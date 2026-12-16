@@ -1245,6 +1245,7 @@ async fn the_founding_device_s_revocation_reaches_the_others_through_the_record(
 /// which keeps the workspace and so runs its keys: the desktop ends the runs of the agent's key
 /// where the record's change lands there, with no call of the key's and no word between the two
 /// sessions.
+#[cfg(feature = "apps")]
 #[tokio::test]
 async fn an_agent_retired_on_one_device_ends_its_keys_runs_on_the_other() {
     use tilo_actions::remote::{WORKSPACE_AGENT_CREATE, WORKSPACE_AGENT_DELETE};
@@ -1342,6 +1343,7 @@ async fn an_agent_retired_on_one_device_ends_its_keys_runs_on_the_other() {
 }
 
 /// The agents `followed`'s roster names in `workspace`, as a broker admits them.
+#[cfg(feature = "apps")]
 fn followed_agents(followed: &super::super::FollowedAgents, workspace: &str) -> Vec<String> {
     followed
         .listed(workspace)

@@ -786,7 +786,7 @@ async fn dial_holder(
         }
         links.set(device, Link::Reaching);
         let at = addr.borrow_and_update().clone();
-        #[cfg(feature = "test-support")]
+        #[cfg(all(test, feature = "device-keys"))]
         links.dialling(device, &at);
         let reached = tokio::select! {
             reached = link.dial(&endpoint, at, device) => reached,

@@ -38,7 +38,7 @@ struct LinksInner {
     content_missing: std::sync::atomic::AtomicU32,
     changed: tokio::sync::Notify,
     /// The address of each dial to each device, in turn.
-    #[cfg(feature = "test-support")]
+    #[cfg(all(test, feature = "device-keys"))]
     dials: std::sync::Mutex<BTreeMap<[u8; 32], Vec<iroh_base::EndpointAddr>>>,
 }
 
@@ -97,7 +97,7 @@ impl Links {
     }
 
     /// This device dials `device` at `addr`.
-    #[cfg(feature = "test-support")]
+    #[cfg(all(test, feature = "device-keys"))]
     pub(super) fn dialling(&self, device: [u8; 32], addr: &iroh_base::EndpointAddr) {
         self.0
             .dials
@@ -108,7 +108,7 @@ impl Links {
     }
 
     /// Where this device dialled `device`, each dial in turn.
-    #[cfg(all(test, feature = "test-support"))]
+    #[cfg(all(test, feature = "device-keys"))]
     pub(super) fn dials(&self, device: &[u8; 32]) -> Vec<iroh_base::EndpointAddr> {
         self.0
             .dials

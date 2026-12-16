@@ -10,6 +10,10 @@ license = "MIT OR Apache-2.0"
 name = "tilo_workspace_service"
 path = "src/lib.rs"
 
+[[example]]
+name = "density_bench"
+required-features = ["agents", "test-support"]
+
 [package.metadata.cargo-machete]
 # Used only as `#[serde(with = "serde_bytes")]`, a string machete does not read.
 ignored = ["serde_bytes"]

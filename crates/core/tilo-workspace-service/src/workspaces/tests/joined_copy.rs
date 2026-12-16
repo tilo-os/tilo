@@ -1575,7 +1575,7 @@ async fn a_joined_device_reads_a_record_when_its_surface_is_declared_after() {
         .expect("the host's store keeps what it wrote");
     for frame in &frames {
         desk.workspaces()
-            .absorb_member_write(&workspace, frame.author, &frame.body)
+            .absorb(&workspace, frame.author, &frame.body)
             .await
             .expect("the follower takes the host's write in");
     }

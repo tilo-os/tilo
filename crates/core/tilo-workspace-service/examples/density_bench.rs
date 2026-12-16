@@ -5,7 +5,7 @@
 //! Tilo actions (list, read, create/write, edit, search) through `workspaces.providers()`.
 //!
 //! Run with:
-//!   t run --locked --release -p tilo-workspace-service --features agents --example density_bench
+//!   t run --locked --release -p tilo-workspace-service --features agents,test-support --example density_bench
 //!
 //! Configurable via environment variables:
 //!   WORKSPACES=1000
