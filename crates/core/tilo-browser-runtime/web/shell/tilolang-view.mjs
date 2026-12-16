@@ -551,6 +551,91 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
   return cadence ? cadence - nowMs % cadence : null;
 }
 
+// The outer layers stay at rest. Measure them before writing transforms so
+// the wave never depends on the direction the pointer approached from.
+function dockMotion(surface) {
+  const win = surface.ownerDocument.defaultView;
+  const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+  let run = null, pointer, frame;
+  let previous = [];
+  const clear = () => {
+    for (const layer of previous) {
+      layer.style.removeProperty('--dock-lift');
+      layer.style.removeProperty('--dock-shift');
+    }
+    previous = [];
+  };
+  function stop() {
+    if (frame) win.cancelAnimationFrame(frame);
+    frame = run = pointer = null;
+    clear();
+  }
+  function paint() {
+    frame = null;
+    if (!surface.contains(run) || reduced.matches) return stop();
+    const tiles = run.querySelectorAll('.w-layer > .w-magnify');
+    if (!tiles.length) return stop();
+    const vertical = tiles[0].classList.contains('vertical');
+    const axis = vertical ? pointer.y : pointer.x;
+    const items = Array.from(tiles, tile => {
+      const layer = tile.parentElement;
+      const rect = layer.getBoundingClientRect();
+      const extent = vertical ? rect.height : rect.width;
+      const center = vertical ? rect.top + extent / 2 : rect.left + extent / 2;
+      const distance = Math.abs(axis - center);
+      // Same compact, twice-differentiable curve as Magnify::target.
+      const t = extent ? Math.max(0, 1 - distance / (2.25 * extent)) : 0;
+      const lift = Number(tile.style.getPropertyValue('--grow')) * t ** 3 * (10 + t * (6 * t - 15));
+      return {layer, center, lift, extent, extra: extent * lift};
+    });
+    if (items[0].center > items.at(-1).center) items.reverse();
+    // At either end grow inward so the first and last targets stay
+    // reachable in a scrolling lane. Keep the middle of the run centred.
+    const edge = item => Math.max(0, 1 - Math.abs(axis - item.center) / Math.max(1, item.extent));
+    const balance = (1 - edge(items[0]) + edge(items.at(-1))) / 2;
+    let offset = -items.reduce((sum, item) => sum + item.extra, 0) * balance;
+    for (const {layer, lift, extent, extra} of items) {
+      const shift = extent ? (offset + extra / 2) / extent * 100 : 0;
+      layer.style.setProperty('--dock-shift', shift.toFixed(3) + '%');
+      layer.style.setProperty('--dock-lift', lift.toFixed(4));
+      offset += extra;
+    }
+    previous = items.map(item => item.layer);
+  }
+  function refresh() {
+    if (run && !frame) frame = win.requestAnimationFrame(paint);
+  }
+  function move(event) {
+    const next = event.target.closest?.('.w-drag-run') ?? null;
+    if (!next) return run && stop();
+    if (next !== run) {
+      stop();
+      if (!next.querySelector('.w-magnify')) return;
+      run = next;
+    }
+    if (event.pointerType === 'touch' || reduced.matches) return stop();
+    pointer = {x: event.clientX, y: event.clientY};
+    refresh();
+  }
+  surface.addEventListener('pointerover', move);
+  surface.addEventListener('pointermove', event => { if (run) move(event); });
+  surface.addEventListener('pointerout', event => {
+    if (run && !run.contains(event.relatedTarget)) stop();
+  });
+  surface.addEventListener('pointercancel', stop);
+  surface.addEventListener('scroll', refresh, true);
+  reduced.addEventListener('change', stop);
+  win.addEventListener('blur', stop);
+  return {
+    refresh,
+    dispose() {
+      stop();
+      reduced.removeEventListener('change', stop);
+      win.removeEventListener('blur', stop);
+    },
+  };
+}
+
 /**
  * Mount a real `.tl` app (e.g. `apps/tl/assistant`, `apps/tl/files`, `apps/tl/notes`,
  * `apps/tl/word-processor`, `apps/tl/chat`, or any of the 60+ apps in `apps/tl/*`)
@@ -640,6 +725,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
+  let dock;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   function renderSkeleton() {
@@ -1344,6 +1430,8 @@ export function mountTilolangApp({
       tpl.innerHTML = html;
       morphChildren(surface, tpl.content, active, preserveInputValue);
     }
+    if (!dock && html.includes('w-magnify')) dock = dockMotion(surface);
+    dock?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
     positionOpenMenus();
@@ -2455,6 +2543,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      dock?.dispose();
       flushPendingEditPressed();
       clearTimeout(resizeTimer);
       clearTimeout(hydrateDebounceTimer);

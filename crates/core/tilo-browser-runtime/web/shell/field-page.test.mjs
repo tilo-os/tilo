@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
-import {mkdtempSync, mkdirSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {launch, serve} from '../../../../../tools/web/chrome.mjs';
@@ -989,4 +989,107 @@ test('a formatting request acts once on the selected draft text', async t => {
     return edits;
   })()`);
   assert.deepEqual(result, ['**Café** noir', 'Café noir']);
+});
+
+test('dock hover follows distance on both axes without moving its layout or swallowing the press', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const run = vertical => '<div class="w-chrome-body" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
+    '<div class="w-scroll"><div class="w-drag-run">' +
+    Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
+      '" style="--grow:0.6"><button class="w-btn plain tile icon-only" data-ev="press" data-k="app' + i +
+      '">' + i + '</button></div></div>').join('') + '</div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok: true, handle: 1, body: ${JSON.stringify(run(false) + run(true))}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)} + '.w-chrome-body {width:max-content;margin:36px}';
+    document.head.appendChild(style);
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({
+        container: document.body, appDir: 'apps/tl/shell', appId: 'so.tilo.shell',
+        client: {onChanges() { return () => {}; }}, onReady,
+      });
+    });
+    window.sizes = vertical => [...document.querySelectorAll('.w-drag-run')[+vertical].querySelectorAll('.w-magnify')]
+      .map(el => el.getBoundingClientRect()[vertical ? 'height' : 'width']);
+  })()`);
+  for (const vertical of [false, true]) {
+    const point = await tab.evaluate(`(() => {
+      const el = document.querySelectorAll('.w-drag-run')[+${vertical}].children[2];
+      const r = el.getBoundingClientRect();
+      return {x: r.x + r.width / 2, y: r.y + r.height / 2, size: sizes(${vertical})[2]};
+    })()`);
+    const settled = () => tab.evaluate(`(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await Promise.all(document.getAnimations().map(a => a.finished));
+      return sizes(${vertical});
+    })()`);
+    const move = async delta => {
+      await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved',
+        x: point.x + (vertical ? 0 : delta), y: point.y + (vertical ? delta : 0)});
+      return settled();
+    };
+    const middle = await move(0);
+    assert.ok(middle[2] > middle[1] && middle[1] > point.size, JSON.stringify(middle));
+    assert.ok(Math.abs(middle[1] - middle[3]) < 0.1);
+    assert.equal(await tab.evaluate(`document.elementFromPoint(${point.x},${point.y}).closest('button')?.textContent`), '2');
+    const between = await move(12);
+    assert.ok(between[2] < middle[2] && between[3] > middle[3]);
+    const back = await move(0);
+    assert.deepEqual(back, middle);
+    for (const direction of [-1, 1]) {
+      const delta = direction * (point.size + 4) * 2;
+      const edge = await move(delta);
+      const index = direction < 0 ? 0 : 4;
+      assert.ok(edge[index] > point.size);
+      const hits = await tab.evaluate(`(() => {
+        const tile = document.querySelectorAll('.w-drag-run')[+${vertical}].children[${index}].querySelector('button');
+        const r = tile.getBoundingClientRect();
+        return [0.15, 0.85].every(f => document.elementFromPoint(
+          r.left + r.width * f, r.top + r.height * f)?.closest('button') === tile);
+      })()`);
+      assert.ok(hits, 'the enlarged end button stays reachable');
+    }
+    await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 2, y: 2});
+    assert.deepEqual(await settled(), Array(5).fill(point.size));
+    await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+    assert.deepEqual(await move(0), Array(5).fill(point.size));
+    await tab.send('Emulation.setEmulatedMedia', {features: []});
+    await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 2, y: 2});
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
+test('a stacked split fits its parent and honors pane minima and key sizes when resized', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const sizes = await tab.evaluate(`(() => {
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)};
+    document.head.appendChild(style);
+    document.body.innerHTML = '<div class="w-split" data-stack style="--primary:68;--secondary:32">' +
+      '<div class="w-box" style="--pane-min:340px;--share:var(--primary)"><div class="w-row">' +
+      '<button class="w-btn secondary large" data-fill style="--button-fill:1">AC<kbd class="w-kbd">Esc</kbd></button>' +
+      '<button class="w-btn key large">7</button><button class="w-btn key large">8</button>' +
+      '<button class="w-btn key large">9</button></div></div>' +
+      '<div class="w-box" style="--pane-min:16rem;--share:var(--secondary)">Earlier</div></div>';
+    const split = document.querySelector('.w-split');
+    return [900, 570, 256].map(width => {
+      split.style.width = width + 'px';
+      const [a,b] = Array.from(split.children, el => el.getBoundingClientRect());
+      const keys = Array.from(split.querySelectorAll('button'), el => el.offsetWidth);
+      return {keys, stacked: b.top >= a.bottom, fits: split.scrollWidth <= width,
+        balanced: Math.max(...keys) - Math.min(...keys) <= 1,
+        shortcut: !!split.querySelector('kbd').offsetWidth};
+    });
+  })()`);
+  assert.deepEqual(sizes.map(s => s.stacked), [false, true, true]);
+  assert.ok(sizes.every(s => s.fits && s.balanced), JSON.stringify(sizes));
+  assert.deepEqual(sizes.map(s => s.shortcut), [true, true, false]);
 });

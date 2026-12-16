@@ -90,7 +90,11 @@ fn render_faces(faces: &[tilo_ui_base::component::Person], out: &mut String) {
 
 impl WebRender for Button {
     fn render_web(props: ButtonProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let role = button_role_class(props.role, props.icon_only || !props.faces.is_empty());
+        let role = if props.role == Some(ButtonRole::Key) {
+            "key"
+        } else {
+            button_role_class(props.role, props.icon_only || !props.faces.is_empty())
+        };
         let size = size_class(props.size);
         let toggled = if props.toggled == Some(true) {
             " toggled"
@@ -110,6 +114,13 @@ impl WebRender for Button {
             "<button type=\"button\" class=\"w-btn {role}{size}{toggled}{icon_only_cls}\"{disabled_attr}"
         );
         ctx.write_key_attr(out);
+        if let Some(weight) = ctx
+            .raw_prop_text("fill")
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|weight| weight.is_finite() && *weight > 0.0)
+        {
+            let _ = write!(out, " style=\"--button-fill:{weight}\" data-fill");
+        }
         if enabled {
             ctx.write_event_attrs("press", out);
         }

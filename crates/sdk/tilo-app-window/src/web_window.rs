@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
 use tilo_render_protocol::patch::{
-    Ask, Form, Level, Node, NoticeKind, RowChange, ToUi, Value as WireVal, Words,
+    Ask, Form, Level, Node, NoticeKind, RowChange, ToApp, ToUi, Value as WireVal, Words,
 };
 use tilo_ui_base::component::{
     Bound, BoundValue, Description, Event, PlatformHost, PlatformNode, PlatformRenderCtx,
@@ -85,6 +85,20 @@ impl WebWindow {
     /// Update the viewport dimensions in CSS pixels.
     pub fn set_viewport(&mut self, width: u32, height: u32) {
         self.viewport = (width, height);
+    }
+
+    /// Root and detail each occupy the page when shown. Their nested views
+    /// inherit this offer until assigned a more specific container.
+    #[must_use]
+    pub fn viewport_space(&self, level: Level) -> ToApp {
+        let rem = ui::widget::arrange::rem_of(&self.theme);
+        ToApp::Space {
+            level,
+            key: String::new(),
+            width: tilo_ui_base::num::f32_of_u32(self.viewport.0) / rem,
+            height: tilo_ui_base::num::f32_of_u32(self.viewport.1) / rem,
+            rem,
+        }
     }
 
     /// Toggle an ephemeral popup/menu keyed by `key`.
@@ -565,19 +579,40 @@ impl WebWindow {
             "split" => {
                 out.push_str("<div class=\"w-split\"");
                 write_node_key(node, out);
-                if let Some(WireVal::Float(r)) = node.props.get("ratio") {
-                    let pct = (r.clamp(0.15, 0.85) * 100.0).round();
-                    let _ = write!(
-                        out,
-                        " style=\"grid-template-columns:{pct:.0}% {:.0}%\"",
-                        100.0 - pct
-                    );
-                } else if node.props.get("side").and_then(wire_text) == Some("leading") {
-                    out.push_str(
-                        " style=\"grid-template-columns:minmax(320px,380px) minmax(0,1fr)\"",
-                    );
+                let ratio = match node.props.get("ratio") {
+                    Some(WireVal::Float(r)) if r.is_finite() => r.clamp(0.15, 0.85),
+                    _ => 0.4,
+                };
+                let stack = matches!(
+                    node.props.get("collapse").and_then(wire_text),
+                    None | Some("stack")
+                );
+                if stack {
+                    out.push_str(" data-stack");
                 }
+                let primary = ratio * 100.0;
+                let secondary = 100.0 - primary;
+                let _ = write!(
+                    out,
+                    " style=\"--primary:{primary:.2};--secondary:{secondary:.2}\""
+                );
                 out.push('>');
+                for child in &node.children {
+                    self.render_node(level, child, out);
+                }
+                out.push_str("</div>");
+            }
+            "primary" | "secondary" => {
+                let primary = node.kind == "primary";
+                let min = layout_length(node, "min")
+                    .unwrap_or_else(|| if primary { "16rem" } else { "20rem" }.to_owned());
+                out.push_str("<div class=\"w-box\"");
+                write_node_key(node, out);
+                let _ = write!(
+                    out,
+                    " style=\"--pane-min:{min};--share:var(--{})\">",
+                    node.kind
+                );
                 for child in &node.children {
                     self.render_node(level, child, out);
                 }
@@ -1886,31 +1921,38 @@ fn write_node_key(node: &Node, out: &mut String) {
     }
 }
 
-fn wire_length_css(val: &WireVal) -> Option<String> {
-    match val {
-        WireVal::Float(n) if *n > 0.0 => Some(format!("{n:.0}px")),
-        WireVal::Int(n) if *n > 0 => Some(format!("{n}px")),
-        WireVal::Text(s) => {
-            let t = s.trim();
-            if let Some(num) = t.strip_suffix("dp") {
-                Some(format!("{num}px"))
-            } else if t.ends_with("rem") || t.ends_with("px") || t.ends_with('%') {
-                Some(t.to_owned())
-            } else {
-                None
-            }
+/// Layout lengths use unit-tagged properties. Only finite numbers become CSS.
+fn layout_length(node: &Node, name: &str) -> Option<String> {
+    let length = |n: f64, unit: &str| (n.is_finite() && n > 0.0).then(|| format!("{n}{unit}"));
+    let (dp, rem) = match name {
+        "min" => ("min.dp", "min.rem"),
+        "max" => ("max.dp", "max.rem"),
+        _ => return None,
+    };
+    for (tag, unit) in [(dp, "px"), (rem, "rem"), (name, "px")] {
+        if let Some(number) = node.props.get(tag).and_then(wire_float) {
+            return length(number, unit);
         }
-        _ => None,
     }
+    let raw = node.props.get(name).and_then(wire_text)?.trim();
+    for suffix in ["dp", "px", "rem", "%"] {
+        if let Some(n) = raw.strip_suffix(suffix) {
+            return length(
+                n.trim().parse().ok()?,
+                if suffix == "dp" { "px" } else { suffix },
+            );
+        }
+    }
+    None
 }
 
 fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
     let mut css = String::new();
-    if let Some(max) = node.props.get("max").and_then(wire_length_css) {
+    if let Some(max) = layout_length(node, "max") {
         let _ = write!(css, "max-width:{max};width:100%;margin-inline:auto;");
     }
-    if let Some(min) = node.props.get("min").and_then(wire_length_css) {
-        let _ = write!(css, "min-width:{min};");
+    if let Some(min) = layout_length(node, "min") {
+        let _ = write!(css, "min-width:min(100%,{min});");
     }
     if let Some(align) = node.props.get("align").and_then(wire_text) {
         let v = match align {

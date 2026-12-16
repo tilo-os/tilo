@@ -616,3 +616,40 @@ fn unified_web_renderer_opens_real_apps_through_ui_registry() {
         assert!(tilolang_web::web_close_app(h));
     }
 }
+
+#[test]
+fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
+    let files = files_json(&app_files());
+    let desktop = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"the macos preset","width":1280,"height":800}"#,
+    );
+    assert_eq!(desktop["ok"], true, "{}", desktop["message"]);
+    let body = desktop["body"].as_str().expect("a body");
+    let dock = body.split_once("w-drag-run").expect("a dock").1;
+    assert!(dock.matches("w-magnify tiled").count() >= 4);
+    assert!(dock.matches("tile-mark").count() >= 4);
+    assert!(tilolang_web::app_close(handle(&desktop)));
+
+    let calculator = open(
+        &files,
+        "apps/tl/calculator",
+        r#"{"width":1280,"height":800}"#,
+    );
+    let body = calculator["body"].as_str().expect("calculator body");
+    assert!(body.contains("w-btn key large") && body.contains("data-fill"));
+    assert!(body.contains("data-stack") && body.contains("--pane-min:640px"));
+    assert!(body.contains("w-btn key\"") && body.contains(">sin<"));
+    let resize = |width| {
+        let reply = tilolang_web::app_resize(handle(&calculator), width, 800);
+        let resized: Json = serde_json::from_str(&reply).expect("resize response");
+        resized["body"].as_str().expect("a resized body").to_owned()
+    };
+    let narrow = resize(320);
+    assert!(narrow.contains("--pane-min:340px"));
+    assert!(narrow.contains("Functions") && !narrow.contains(">sin<"));
+    let wide = resize(1280);
+    assert!(wide.contains(">sin<") && !wide.contains("Functions"));
+    assert!(tilolang_web::app_close(handle(&calculator)));
+}

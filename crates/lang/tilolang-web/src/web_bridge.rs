@@ -264,7 +264,7 @@ impl WebUiPage {
             pending_calls,
             callees,
         };
-        page.exchange();
+        page.offer_viewport();
         let _ = page.protocol.instance.take_pressed();
         page.foreign_calls.borrow_mut().clear();
         page.pending_calls.borrow_mut().clear();
@@ -439,8 +439,16 @@ impl WebUiPage {
         self.window.css()
     }
 
+    fn offer_viewport(&mut self) {
+        for level in [Level::Root, Level::Detail] {
+            self.send_app(self.window.viewport_space(level));
+        }
+        self.exchange();
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) -> String {
         self.window.set_viewport(width, height);
+        self.offer_viewport();
         self.render()
     }
 

@@ -11,7 +11,9 @@ fn tile_hue(identity: &str) -> crate::tokens::colors::PresenceHue {
     use crate::tokens::colors::PresenceHue;
     match identity {
         "layout-grid" => PresenceHue::Violet,
-        "folder" | "folder-open" => PresenceHue::Sky,
+        "folder" | "folder-open" | "cloud-sun" | "cloud" => PresenceHue::Sky,
+        "users" => PresenceHue::Orange,
+        "map-pin" => PresenceHue::Teal,
         "file-text" | "notebook" => PresenceHue::Amber,
         "mail" | "inbox" => PresenceHue::Blue,
         "message-square" | "messages-square" => PresenceHue::Green,
@@ -40,6 +42,16 @@ fn tile_stops(
             [(255, 220, 91), (255, 177, 32), (229, 120, 16)]
         }
         .map(|(r, g, b)| Color::from_rgb8(r, g, b));
+    }
+    if matches!(identity, "settings" | "hash" | "camera" | "clock") {
+        // Neutral housings keep the instruments' small coloured details legible.
+        let stops = match identity {
+            "settings" => [(178, 193, 217), (111, 131, 162), (64, 79, 110)],
+            "camera" => [(153, 147, 208), (94, 88, 157), (55, 47, 99)],
+            "clock" => [(78, 90, 124), (38, 48, 80), (20, 25, 49)],
+            _ => [(90, 109, 140), (53, 68, 92), (34, 42, 60)],
+        };
+        return stops.map(|(r, g, b)| Color::from_rgb8(r, g, b));
     }
     static NIGHT: OnceLock<[PresencePalette; 3]> = OnceLock::new();
     let ramps = if dark && illustrated(identity) {
@@ -289,8 +301,117 @@ const TERMINAL: &[Layer] = &[
     (PAPER, "M12 16H19V18H12Z"),
 ];
 
+const NIGHT_INK: [u8; 4] = [27, 38, 67, 255];
+const CORAL: [u8; 4] = [250, 75, 76, 255];
+const SUN: [u8; 4] = [255, 196, 49, 255];
+
+const WEATHER: &[Layer] = &[
+    (SUN, "M10 8A6.5 6.5 0 1 0 23 8A6.5 6.5 0 1 0 10 8Z"),
+    ([255, 237, 152, 255], "M11 8Q12 1 19 3Q13 4 11 8Z"),
+    (
+        SHADE,
+        "M5 22C-1 22 -1 13 5 13C6 4 18 5 18 13C25 13 25 22 19 22Z",
+    ),
+    (
+        PAPER,
+        "M5 21C-1 21 -1 12 5 12C6 3 18 4 18 12C25 12 25 21 19 21Z",
+    ),
+    (FOLD, "M3 20Q14 20 21 13Q26 19 19 21H5Z"),
+];
+
+const CLOCK: &[Layer] = &[
+    (PAPER, "M0 12A12 12 0 1 0 24 12A12 12 0 1 0 0 12Z"),
+    (
+        INK,
+        "M11.3 1H12.7V3.5H11.3ZM11.3 20.5H12.7V23H11.3ZM1 11.3H3.5V12.7H1ZM20.5 11.3H23V12.7H20.5Z",
+    ),
+    (NIGHT_INK, "M6 8L7.5 6.5L12 10.6L18.2 5L19.5 6.4L12 13.4Z"),
+    (
+        CORAL,
+        "M10.5 9L11.5 8.5L17.5 20L16.5 20.5ZM10.5 12A1.5 1.5 0 1 0 13.5 12A1.5 1.5 0 1 0 10.5 12Z",
+    ),
+];
+
+const CALCULATOR: &[Layer] = &[
+    (FOLD, "M2 3Q2 1 4 1H20Q22 1 22 3V6Q22 8 20 8H4Q2 8 2 6Z"),
+    (INK, "M17 3H19V6H17Z"),
+    (
+        PAPER,
+        "M2 12.5A2.5 2.5 0 1 0 7 12.5A2.5 2.5 0 1 0 2 12.5ZM9.5 12.5A2.5 2.5 0 1 0 14.5 12.5A2.5 2.5 0 1 0 9.5 12.5ZM2 20A2.5 2.5 0 1 0 7 20A2.5 2.5 0 1 0 2 20ZM9.5 20A2.5 2.5 0 1 0 14.5 20A2.5 2.5 0 1 0 9.5 20Z",
+    ),
+    (
+        SUN,
+        "M17 12.5A2.5 2.5 0 0 1 22 12.5V20A2.5 2.5 0 0 1 17 20Z",
+    ),
+];
+
+const CONTACTS: &[Layer] = &[
+    (INK, "M3 3H22Q24 3 24 5V9H3Z"),
+    (SKY, "M3 9H24V15H3Z"),
+    (FOLD, "M3 15H24V19Q24 21 22 21H3Z"),
+    (
+        SHADE,
+        "M1 6Q1 3 4 3H17Q20 3 20 6V20Q20 23 17 23H4Q1 23 1 20Z",
+    ),
+    (
+        PAPER,
+        "M1 5Q1 2 4 2H17Q20 2 20 5V19Q20 22 17 22H4Q1 22 1 19Z",
+    ),
+    (
+        INK,
+        "M7 9A3.5 3.5 0 1 0 14 9A3.5 3.5 0 1 0 7 9ZM4.5 18C4.5 12 16.5 12 16.5 18Z",
+    ),
+];
+
+const MAPS: &[Layer] = &[
+    (PAPER, "M0 7L8 4L16 7L24 4V20L16 23L8 20L0 23Z"),
+    (
+        [136, 224, 160, 255],
+        "M1 8L7 6V14L1 16ZM17 15L23 13V19L17 21Z",
+    ),
+    (FOLD, "M8 6L16 9V21L8 18Z"),
+    (SKY, "M0 18L8 15L16 12L24 9V12L16 15L8 18L0 21Z"),
+    (SHADE, "M8 18Q8 16 13 16Q18 16 18 18Q18 20 13 20Q8 20 8 18Z"),
+    (
+        CORAL,
+        "M13 18C10 14 6 11 6 7A7 7 0 1 1 20 7C20 11 16 14 13 18Z",
+    ),
+    (PAPER, "M10 7A3 3 0 1 0 16 7A3 3 0 1 0 10 7Z"),
+];
+
+const CAMERA: &[Layer] = &[
+    (
+        FOLD,
+        "M0 8Q0 5 3 5H6L8 2H16L18 5H21Q24 5 24 8V18Q24 21 21 21H3Q0 21 0 18Z",
+    ),
+    (PAPER, "M0 8Q0 5 3 5H6L8 2H16L18 5H21Q24 5 24 8V10H0Z"),
+    (NIGHT_INK, "M5 13A7 7 0 1 0 19 13A7 7 0 1 0 5 13Z"),
+    (SKY, "M7.5 13A4.5 4.5 0 1 0 16.5 13A4.5 4.5 0 1 0 7.5 13Z"),
+    (INK, "M9 13A3 3 0 1 0 15 13A3 3 0 1 0 9 13Z"),
+    (PAPER, "M8.5 11A1.6 1.6 0 1 0 11.7 11A1.6 1.6 0 1 0 8.5 11Z"),
+    (CORAL, "M19 6.5H22V8.5H19Z"),
+];
+
+const SETTINGS: &[Layer] = &[
+    (SHADE, "M1 13A11 11 0 1 0 23 13A11 11 0 1 0 1 13Z"),
+    (
+        PAPER,
+        "M10 0H14L15 3L17 4L20 2.8L22 5L20.5 8L21 10L24 10.5V14L21 15L20 17L21.5 20L19 22L16 20.5L14 21L13.5 24H10L9 21L7 20L4 21.5L2 19L3.5 16L3 14L0 13.5V10L3 9L4 7L2.5 4L5 2L8 3.5L9 3Z",
+    ),
+    (INK, "M5 12A7 7 0 1 0 19 12A7 7 0 1 0 5 12Z"),
+    (FOLD, "M7 12A5 5 0 1 0 17 12A5 5 0 1 0 7 12Z"),
+    (NIGHT_INK, "M9 12A3 3 0 1 0 15 12A3 3 0 1 0 9 12Z"),
+];
+
 fn layers(icon: &str) -> &'static [Layer] {
     match icon {
+        "clock" => CLOCK,
+        "cloud-sun" | "cloud" => WEATHER,
+        "users" => CONTACTS,
+        "settings" => SETTINGS,
+        "map-pin" => MAPS,
+        "camera" => CAMERA,
+        "hash" => CALCULATOR,
         "calendar" => CALENDAR,
         "list-checks" => TASKS,
         "music" => MUSIC,
@@ -372,8 +493,15 @@ mod tests {
             Icon::Image,
             Icon::Terminal,
             Icon::Settings,
+            Icon::Clock,
+            Icon::Users,
+            Icon::MapPin,
+            Icon::Camera,
+            Icon::CloudSun,
+            Icon::Hash,
+            Icon::Plus,
         ] {
-            let illustrated = icon != Icon::Settings;
+            let illustrated = icon != Icon::Plus;
             let mut svg = String::new();
             write_svg(&mut svg, icon);
             assert_eq!(svg.contains("tile-mark"), illustrated);

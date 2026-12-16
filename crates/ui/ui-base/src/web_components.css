@@ -354,8 +354,12 @@ html, body {
 }
 
 .w-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; min-width: 0; }
-.w-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.w-split { display: grid; grid-template-columns: minmax(0, calc((100% - 12px) * var(--primary, 50) / 100)) minmax(0, 1fr); gap: 12px; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .w-split > * { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; }
+/* The split wraps at the sum of the two declared minima in its actual
+   parent, even in a narrow card on a wide desktop. */
+.w-split[data-stack] { display: flex; flex-wrap: wrap; align-content: start; height: auto; }
+.w-split[data-stack] > * { flex: var(--share, 1) 1 0px; min-width: min(100%, var(--pane-min, 16rem)); height: auto; }
 .w-scroll { flex: 1 1 0%; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 .w-scroll.across { overflow-x: auto; overflow-y: hidden; }
 .w-spacer { flex: 1 1 auto; min-width: 4px; min-height: 4px; }
@@ -577,6 +581,10 @@ html, body {
   flex-shrink: 0;
   transition: background var(--tilo-fade, 120ms) ease, border-color var(--tilo-fade, 120ms) ease, opacity var(--tilo-fade, 120ms) ease;
 }
+.w-row > .w-btn[data-fill] {
+  flex: var(--button-fill) 1 0px; min-width: 0; padding-inline: 4px; container-type: inline-size;
+}
+@container (max-width: 82px) { .w-btn[data-fill] > .w-kbd { display: none; } }
 .w-btn.secondary {
   background: var(--tilo-raised);
   border-color: var(--tilo-face-edge, var(--tilo-border));
@@ -1889,14 +1897,15 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-graph-node { position: absolute; padding: 10px 12px; border-radius: var(--tilo-radius, 10px); background: var(--tilo-raised); border: 1px solid var(--tilo-border); font-size: 13px; }
 
 .w-btn.key, .w-btn.role-key {
-  flex: 1 1 0; min-width: 0; height: 42px; font-weight: 500;
-  background: var(--tilo-raised); border: 1px solid var(--tilo-border);
+  flex: 1 1 0; min-width: 0; padding-inline: 4px; font-weight: 600;
+  background: var(--tilo-raised); border: 1px solid var(--tilo-border, transparent);
 }
 .w-btn:is(.key,.role-key):not(.small):not(.large) { height: 32px; font-size: 1rem; }
-.w-btn:is(.key,.role-key).large { height: 40px; font-size: 1.25rem; }
+.w-btn:is(.key,.role-key).large { font-size: 1.25rem; }
+.w-btn:is(.key,.role-key).large, .w-row > .w-btn[data-fill].large { height: 40px; }
 .w-btn:is(.key,.role-key).small { height: 28px; }
 @media (pointer: coarse) {
-  .w-btn:is(.key,.role-key) { min-height: 48px; }
+  .w-btn:is(.key,.role-key), .w-row > .w-btn[data-fill].large { min-height: 48px; }
 }
 .w-btn.key:hover, .w-btn.role-key:hover { background: var(--tilo-selected); border-color: var(--tilo-accent); }
 
@@ -1923,7 +1932,12 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   margin-inline: calc(var(--half) * var(--lift));
   transition: transform var(--tilo-move) var(--tilo-settle), margin var(--tilo-move) var(--tilo-settle);
 }
-.w-magnify.tiled { padding: 4px 6px 8px; --half: 22px; }
+.w-magnify.tiled { padding: 2px 4px 6px; --half: 22px; }
+.w-magnify.tiled > .w-btn.tile {
+  width: 36px; height: 36px; border: 0;
+}
+.w-magnify.tiled > .w-btn.tile.small { width: 30px; height: 30px; }
+.w-magnify.tiled > .w-btn.tile.large { width: 42px; height: 42px; }
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
 .w-icon.app-tile {
   display: inline-grid; place-items: center; width: var(--tile-size); height: var(--tile-size);
@@ -1931,7 +1945,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-icon.app-tile > .tilo-glyph { width: 60%; height: 60%; }
 .w-magnify.tiled::before {
-  content: ""; position: absolute; z-index: -1; inset: 4px 4px 8px; border-radius: 25%;
+  content: ""; position: absolute; z-index: -1; inset: 2px 4px 6px; border-radius: 25%;
 }
 .w-icon.app-tile, .w-magnify.tiled::before {
   background: linear-gradient(165deg, var(--tile-0), var(--tile-1), var(--tile-2));
@@ -1948,7 +1962,46 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     transition-duration: var(--tilo-fade);
   }
 }
-@media not (pointer: coarse) {
+/* Keep the running indicator with its icon. Neither moves the rest box
+   that the pointer wave measures. */
+.ts-tl-host .w-drag-run .w-layer:has(> .w-magnify) {
+  pointer-events: none;
+  --dock-shift: 0%;
+  --dock-lift: 0;
+}
+.ts-tl-host .w-drag-run .w-layer > .w-magnify {
+  pointer-events: auto;
+  margin: 0;
+  transform: translateX(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
+  transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
+}
+.ts-tl-host .w-drag-run .w-layer > .w-magnify.vertical {
+  transform: translateY(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
+}
+.ts-tl-host .w-drag-run .w-magnify ~ [data-at="bottom"] {
+  transform: translateX(var(--dock-shift));
+  transition: transform var(--tilo-move, 140ms) var(--tilo-settle, ease-out);
+}
+.ts-tl-host .w-drag-run .w-magnify.vertical ~ [data-at="bottom"] {
+  transform: translateY(var(--dock-shift));
+}
+/* A short run can grow beyond its resting band. Long runs still scroll. */
+.w-chrome-body .w-scroll:has(.w-magnify) {
+  flex: 0 1 auto; overflow: auto; scrollbar-width: none;
+  /* Reserve space beyond the band for magnified artwork. Only the
+     contents take pointer input, leaving the adjacent workspace usable. */
+  --clearance: min(25vmin, 180px);
+  padding-block: var(--clearance); margin-block: calc(-1 * var(--clearance));
+  pointer-events: none;
+}
+.w-chrome-body .w-scroll:has(.w-magnify) > * { pointer-events: auto; }
+.w-chrome-body .w-scroll:has(.w-magnify.vertical) {
+  padding-block: 0; margin-block: 0;
+  padding-inline: var(--clearance); margin-inline: calc(-1 * var(--clearance));
+}
+.w-chrome-body .w-scroll:has(.w-magnify) .w-drag-run { flex: none; width: max-content; height: max-content; }
+.w-chrome-body .w-scroll:has(.w-magnify) > .w-row { width: max-content; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .w-magnify:hover { z-index: 2; --lift: var(--grow); }
   .w-layer:has(> .w-magnify:hover) { z-index: 2; }
   .w-layer:has(+ .w-layer > .w-magnify:hover) > .w-magnify,
