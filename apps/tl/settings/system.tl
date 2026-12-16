@@ -160,6 +160,12 @@ fn schedule_index(schedule: Text) -> Int {
 view devices_pane() {
     state renaming: Text = ""
     state name_draft: Text = ""
+    state ticket: Text = ""
+    let sign_in = if ticket.trim() == "" {
+        set(ticket, "")
+    } else {
+        device.log_in(device.devices, ticket: ticket.trim()).then(set(ticket, ""))
+    }
     let listed = device.devices
     let server = mcp.server
     let me = settings.identity
@@ -167,13 +173,22 @@ view devices_pane() {
         ui.StatusLine(listed.refused, status: .error)
     }
     if not listed.signed_in {
-        ui.Section("Add this device") {
+        ui.Section("Sign in to Tilo") {
             ui.Text(
-                "This device is not one of yours yet, so nothing here acts as you. Add it to your own with a code from another of your devices.",
-                role: .body,
+                "On a device where you’re signed in, open Settings → Devices and access → Add a device. Paste the one-time code here. Keep it private.",
+                secondary: true,
             )
-            ui.Button("Add a device", icon: .monitor_smartphone, role: .primary) {
-                on press: device.show_pair_device(device.invite)
+            ui.TextInput(bind: ticket, placeholder: "One-time code", secret: true) {
+                on submit: sign_in
+            }
+            ui.Button(
+                "Sign in",
+                icon: .log_in,
+                role: .primary,
+                enabled: ticket.trim() != "",
+                description: "Enter a one-time code first",
+            ) {
+                on press: sign_in
             }
         }
     } else {

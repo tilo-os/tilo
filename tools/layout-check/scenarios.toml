@@ -741,6 +741,12 @@ file = "apps/tl/settings/0008-adding-an-account.scenario.tl"
 title = "adding an account"
 
 [[scenario]]
+name = "settings/a-signed-out-device"
+app = "settings"
+file = "apps/tl/settings/0009-a-signed-out-device.scenario.tl"
+title = "a signed-out device"
+
+[[scenario]]
 name = "shell/the-default-shell"
 app = "shell"
 file = "apps/tl/shell/0001-the-default-shell.scenario.tl"

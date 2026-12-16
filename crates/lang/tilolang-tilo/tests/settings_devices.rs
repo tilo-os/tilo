@@ -525,10 +525,9 @@ fn the_new_devices_code_shows_with_the_control_that_copies_it() {
     labelled(pane.view.tree(), "ui.Button", "Copy code");
 }
 
-/// A device that is nobody's yet offers the one thing it can do, and lists nothing as acting as a
-/// person.
+/// A signed-out device accepts a code from another device without exposing the person's agents.
 #[test]
-fn a_device_that_is_nobodys_lists_nothing_as_acting_as_you() {
+fn a_signed_out_device_uses_the_code_once() {
     let pane = pane();
     let mut reading: serde_json::Value = serde_json::from_str(&devices_reading()).unwrap();
     reading["signed_in"] = serde_json::json!(false);
@@ -538,18 +537,26 @@ fn a_device_that_is_nobodys_lists_nothing_as_acting_as_you() {
         .runtime()
         .set_reading(&devices(), &reading.to_string())
         .expect("the reading is set");
-    let view = devices_pane(&pane.host);
+    let mut view = devices_pane(&pane.host);
     let shown = texts(&view);
-    assert!(
-        shown
-            .iter()
-            .any(|line| line.contains("This device is not one of yours yet")),
-        "{shown:?}"
-    );
     assert!(
         !shown.iter().any(|line| line == "Claude Code"),
         "nothing acts as anyone yet: {shown:?}"
     );
+    let seen = watching(&pane);
+    let code = field(view.tree(), "One-time code");
+    let submit = labelled(view.tree(), "ui.Button", "Sign in");
+    view.edit(&code, &Value::text("  tilo1example  ")).unwrap();
+    view.poll_patches().unwrap();
+    view.press_answering(&pane.host, &me(), &submit).unwrap();
+    let args = asked(&seen, "so.tilo.device", "log-in");
+    assert!(args.contains(&("ticket".into(), Value::text("tilo1example"))));
+
+    // Submitting again without typing a new code must not replay the ticket.
+    seen.borrow_mut().clear();
+    view.poll_patches().unwrap();
+    view.press_answering(&pane.host, &me(), &submit).unwrap();
+    assert!(seen.borrow().is_empty());
 }
 
 /// A person who left the backup of their identity for later finds it on Devices, beside who they
