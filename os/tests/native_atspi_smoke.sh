@@ -368,11 +368,13 @@ assert_password_role() {
     echo "AT-SPI $mode tree has no editable password node named '$expected'" >&2
     return 1
   }
+  # AccessKit exports the AT-SPI role even when its localized name is empty.
+  # ATSPI_ROLE_PASSWORD_TEXT is 40 in the wire protocol.
   role=$(gdbus call --address "$atspi_address" \
     --dest "$app_bus" \
     --object-path "$path" \
-    --method org.a11y.atspi.Accessible.GetLocalizedRoleName)
-  [[ $role == *"password text"* ]] || {
+    --method org.a11y.atspi.Accessible.GetRole)
+  [[ $role == '(uint32 40,)' ]] || {
     echo "AT-SPI '$expected' is not exposed as password text: $role" >&2
     return 1
   }
