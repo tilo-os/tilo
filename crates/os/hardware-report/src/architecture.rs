@@ -41,11 +41,57 @@ pub fn native_architecture() -> Result<Option<&'static str>, String> {
     Ok(windows_catalog_architecture(native_machine))
 }
 
+/// An Intel build of Imager can also be running under Rosetta.
+///
+/// # Errors
+/// Returns an error if macOS cannot reliably identify the processor.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+pub fn native_architecture() -> Result<Option<&'static str>, String> {
+    let mut translated = 0_i32;
+    let mut size = std::mem::size_of_val(&translated);
+    // SAFETY: the key is NUL-terminated, the writable buffer and length live
+    // through the call, and a null new value makes this a read-only query.
+    let status = unsafe {
+        libc::sysctlbyname(
+            c"sysctl.proc_translated".as_ptr(),
+            (&raw mut translated).cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    let flag = if status != 0 {
+        Err(std::io::Error::last_os_error())
+    } else if size == std::mem::size_of_val(&translated) {
+        Ok(translated)
+    } else {
+        Err(std::io::ErrorKind::InvalidData.into())
+    };
+    mac_architecture(flag).map(Some)
+}
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "x86_64")))]
+fn mac_architecture(translated: std::io::Result<i32>) -> Result<&'static str, String> {
+    // Apple's Rosetta detection contract treats an absent key as native.
+    match translated {
+        Ok(0) => Ok("x86_64"),
+        Ok(1) => Ok("aarch64"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok("x86_64"),
+        Err(error) => Err(format!(
+            "Could not detect the Mac host architecture: {error}"
+        )),
+        Ok(value) => Err(format!("Unexpected Rosetta translation flag: {value}")),
+    }
+}
+
 /// Native boot architecture supported by the installer, if known.
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(
+    target_os = "windows",
+    all(target_os = "macos", target_arch = "x86_64")
+)))]
 #[allow(
     clippy::unnecessary_wraps,
-    reason = "same interface as fallible Windows native-architecture detection"
+    reason = "same interface as fallible Windows and macOS native-architecture detection"
 )]
 pub fn native_architecture() -> Result<Option<&'static str>, String> {
     Ok(match std::env::consts::ARCH {
@@ -67,6 +113,19 @@ fn windows_catalog_architecture(native_machine: u16) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intel_mac_build_selects_media_for_the_physical_processor() {
+        use std::io::ErrorKind;
+        assert_eq!(mac_architecture(Ok(1)).unwrap(), "aarch64");
+        assert_eq!(mac_architecture(Ok(0)).unwrap(), "x86_64");
+        assert_eq!(
+            mac_architecture(Err(ErrorKind::NotFound.into())).unwrap(),
+            "x86_64"
+        );
+        assert!(mac_architecture(Err(ErrorKind::PermissionDenied.into())).is_err());
+        assert!(mac_architecture(Ok(2)).is_err());
+    }
 
     #[test]
     fn host_architecture_selects_only_matching_catalog_entries() {

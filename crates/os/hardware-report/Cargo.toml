@@ -19,6 +19,10 @@ serde_json.workspace = true
 # The workspace-hack's native feature set does not build for wasm32.
 workspace-hack = { version = "0.1" }
 
+[target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
+# Distinguish Intel hardware from an Intel process running under Rosetta.
+libc.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 # The Windows probe reads the signed drivers through PowerShell, bounded.
 bounded-command = { package = "tilo-bounded-command", path = "../../platform/bounded-command" }
