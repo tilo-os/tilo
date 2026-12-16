@@ -57,7 +57,11 @@ fn kept_of(value: Option<Value>) -> Vec<Kept> {
 
 impl Store for DeviceStore {
     fn load(&self) -> Vec<Kept> {
-        match self.records.record(RECORD).read() {
+        let value = match self.following.lock_recover().as_ref() {
+            Some(record) => record.read(),
+            None => self.records.record(RECORD).read(),
+        };
+        match value {
             Ok(value) => kept_of(value),
             Err(error) => {
                 tracing::warn!(%error, "the files people chose earlier are not read");
@@ -76,13 +80,13 @@ impl Store for DeviceStore {
         }
     }
 
-    fn follow(&self, changed: Arc<dyn Fn(Vec<Kept>) + Send + Sync>) -> bool {
+    fn follow(&self, changed: Arc<dyn Fn() + Send + Sync>) -> bool {
         if self.followed.swap(true, Ordering::AcqRel) {
             return self.following.lock_recover().is_some();
         }
         let wake = Arc::clone(&self.wake);
-        let handed = self.records.record(RECORD).follow(move |value| {
-            changed(kept_of(value));
+        let handed = self.records.record(RECORD).follow(move |_| {
+            changed();
             wake();
         });
         match handed {

@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// Where a chosen item is named from on every device: the app reaches nothing of it but the
 /// descriptor the chooser hands, and this path names the choice again later.
@@ -133,14 +133,13 @@ fn tree_of(rest: &Path) -> Option<String> {
 /// Where the device keeps the table: its own records, read when the session starts and written as
 /// each choice is made.
 pub trait Store: Send + Sync {
-    /// What the record held when this session started.
+    /// What the record holds now, including this session's latest write.
     fn load(&self) -> Vec<Kept>;
     /// Keep `kept` as the record from now on.
     fn keep(&self, kept: Vec<Kept>);
-    /// Follow the record from now on, handing `changed` what it holds each time the record changes
-    /// elsewhere: what another of the person's tools writes reaches the table as it lands. Whether
-    /// the record can be followed.
-    fn follow(&self, _changed: Arc<dyn Fn(Vec<Kept>) + Send + Sync>) -> bool {
+    /// Notify the table asynchronously when the record changes. The table reads the
+    /// current value once any local write has finished. Returns whether it can be followed.
+    fn follow(&self, _changed: Arc<dyn Fn() + Send + Sync>) -> bool {
         false
     }
 }
@@ -353,6 +352,10 @@ type Views = HashMap<AppKey, View>;
 /// The files people chose for their apps outside any workspace, as this session reaches them.
 #[derive(Clone, Default)]
 pub struct ChosenTable {
+    // Serialize the entire read/replace or edit/keep operation. A notification
+    // for the first file of a multi-pick can arrive during the next grant.
+    // Readers still use the last published view while the store is busy.
+    update: Arc<Mutex<()>>,
     views: Arc<RwLock<Views>>,
     store: Arc<OnceLock<Arc<dyn Store>>>,
     /// How often what the table holds changed: what a reader compares to tell whether any choice
@@ -421,15 +424,15 @@ impl ChosenTable {
         let loaded = std::thread::Builder::new()
             .name("tilo-chosen-load".into())
             .spawn(move || {
-                table.load();
                 table.follow();
+                table.load();
             });
         if let Err(error) = loaded {
             // A loader this device cannot start reads the record here: a choice kept earlier is
             // never lost to a thread the system refused.
             tracing::warn!(%error, "the files people chose earlier are read here instead");
-            self.load();
             self.follow();
+            self.load();
         }
     }
 
@@ -441,13 +444,17 @@ impl ChosenTable {
         };
         let table = self.clone();
         // A store that cannot follow its record reads it when the table is bound only.
-        store.follow(Arc::new(move |kept| table.replace(kept)));
+        store.follow(Arc::new(move || table.load()));
     }
 
     fn load(&self) {
         let Some(store) = self.store.get().cloned() else {
             return;
         };
+        let _update = self
+            .update
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.replace(store.load());
     }
 
@@ -552,16 +559,12 @@ impl ChosenTable {
             kind,
         };
         let token = token(key, &document);
-        let changed = self.views.write().is_ok_and(|mut views| {
+        self.edit(|views| {
             views
                 .entry(key.clone())
                 .or_default()
                 .choose(token.clone(), document.clone())
         });
-        if changed {
-            self.keep();
-            self.changed();
-        }
         Ok(entry(&token, document))
     }
 
@@ -632,14 +635,7 @@ impl ChosenTable {
 
     /// Forget everything chosen for `key`.
     pub fn revoke(&self, key: &AppKey) {
-        let removed = self
-            .views
-            .write()
-            .is_ok_and(|mut views| views.remove(key).is_some());
-        if removed {
-            self.keep();
-            self.changed();
-        }
+        self.edit(|views| views.remove(key).is_some());
     }
 
     /// Every choice the table holds, by the app it was made for, most recent first within an app:
@@ -665,7 +661,7 @@ impl ChosenTable {
     /// Forget the one choice `token` of `key`, keeping the rest. Whether it was there: the device's
     /// record is written again without it.
     pub fn forget(&self, key: &AppKey, token: &str) -> bool {
-        let removed = self.views.write().is_ok_and(|mut views| {
+        self.edit(|views| {
             let Some(view) = views.get_mut(key) else {
                 return false;
             };
@@ -677,12 +673,20 @@ impl ChosenTable {
                 }
             }
             removed
-        });
-        if removed {
+        })
+    }
+
+    fn edit(&self, edit: impl FnOnce(&mut Views) -> bool) -> bool {
+        let _update = self
+            .update
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = self.views.write().is_ok_and(|mut views| edit(&mut views));
+        if changed {
             self.keep();
             self.changed();
         }
-        removed
+        changed
     }
 }
 
@@ -799,7 +803,6 @@ pub fn bind_store(store: Arc<dyn Store>) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
 
     use super::*;
 

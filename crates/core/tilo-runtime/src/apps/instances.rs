@@ -335,13 +335,13 @@ impl tilo_dialogs::chosen::Store for ChosenRecords {
 
     /// The record is followed as it changes, whoever writes it: the files a session's chooser
     /// keeps reach this daemon's instances as they are chosen, not only at the next start.
-    fn follow(&self, changed: Arc<dyn Fn(Vec<tilo_dialogs::chosen::Kept>) + Send + Sync>) -> bool {
+    fn follow(&self, changed: Arc<dyn Fn() + Send + Sync>) -> bool {
         let records = Arc::clone(&self.records);
         // Followed on the app runtime, which outlives the part this follows for: the part's end
         // ends it too, so nothing it keeps outlives the part.
         let ended = tilo_rt::part_ended();
+        let mut moved = records.changed();
         tilo_rt::app().handle().spawn(async move {
-            let mut moved = records.changed();
             tokio::pin!(ended);
             loop {
                 tokio::select! {
@@ -350,7 +350,7 @@ impl tilo_dialogs::chosen::Store for ChosenRecords {
                     },
                     () = &mut ended => return,
                 }
-                changed(chosen_in(&records));
+                changed();
             }
         });
         true
