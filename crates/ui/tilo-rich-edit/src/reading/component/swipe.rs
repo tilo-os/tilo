@@ -56,14 +56,14 @@ impl Reading {
         if matches!(phase, TouchPhase::Started | TouchPhase::Moved) {
             return self.move_wheel(dx, dy);
         }
-        // A lift can share a frame with the last motion. Never restart a
-        // consumed stroke on a delayed lift or apply motion on cancellation.
+        // Wayland can deliver the whole stroke in the frame that lifts
+        // the fingers. A bare lift or a tail after a turn carries no new step.
         let released = phase == TouchPhase::Ended;
         if released
             && (dx != 0.0 || dy != 0.0)
             && matches!(
                 self.gesture,
-                Gesture::Deciding { .. } | Gesture::Across { .. }
+                Gesture::Idle | Gesture::Deciding { .. } | Gesture::Across { .. }
             )
         {
             self.move_wheel(dx, dy);

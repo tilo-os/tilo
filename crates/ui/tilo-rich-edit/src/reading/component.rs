@@ -2479,6 +2479,9 @@ mod tests {
             (480, TouchPhase::Ended, 4.0),
             (500, TouchPhase::Started, -3.0),
             (510, TouchPhase::Cancelled, -10.0),
+            // A whole stroke in one frame, then a lift without motion.
+            (530, TouchPhase::Ended, -12.0),
+            (540, TouchPhase::Ended, 0.0),
         ] {
             let _frame = pin_frame_at(now + std::time::Duration::from_millis(ms));
             dispatch(
@@ -2490,8 +2493,8 @@ mod tests {
                 },
             );
         }
-        assert_eq!(queue.take().len(), 4);
-        assert_eq!(reading.page, 2);
+        assert_eq!(queue.take().len(), 5);
+        assert_eq!(reading.page, 3);
     }
 
     #[test]
