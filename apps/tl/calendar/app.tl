@@ -3807,10 +3807,7 @@ template view task_body(c: Calendars, t: Task) {
                     on submit: add_step(c, t, step).then(set(step, ""))
                 }
             }
-            std.after_body {
-                std.linked(t)
-                std.history(t)
-            }
+            std.linked(t)
         }
     }
 }
@@ -4015,10 +4012,11 @@ template view event_body(e: Event) {
                         }
                     }
                 }
-                // Where and what it is: its place, the zone its wall times are read in, the
-                // calendar and project it is filed under, and what else is done with it.
-                row(gap: .tight, align: .center, wrap: true) {
-                    ui.TextInput(bind: e.location, placeholder: std.say("Add a place"))
+                // Give the location room for a full address or a meeting link.
+                row(gap: .related, align: .center, wrap: true) {
+                    stack(fill, min: 10rem) {
+                        ui.TextInput(bind: e.location, placeholder: std.say("Add a place"))
+                    }
                     if e.location.starts_with("https://") or e.location.starts_with("http://") {
                         ui.Link(e.location, label: std.say("Join link"))
                     }
@@ -4034,51 +4032,8 @@ template view event_body(e: Event) {
                             on choose: set_zone(e, "UTC")
                         }
                     }
-                    ui.MenuButton(e.calendar?.name ?? std.say("My calendar"), icon: .calendar) {
-                        for k in calendar.calendars {
-                            ui.MenuItem(k.name, icon: .calendar, checked: e.calendar == .some(k)) {
-                                on choose: file_in(e, k)
-                            }
-                        }
-                    }
-                    ui.MenuButton(std.say("Colour"), icon: .palette) {
-                        for tone in [
-                            "",
-                            "indigo",
-                            "emerald",
-                            "amber",
-                            "red",
-                            "blue",
-                            "violet",
-                            "slate",
-                        ] {
-                            ui.MenuItem(
-                                if tone == "" {
-                                    std.say("Its calendar's colour")
-                                } else { color_label(tone) },
-                                icon: if tone == "" { .x } else { .palette },
-                                checked: e.color == tone,
-                            ) {
-                                on choose: if tone == "" {
-                                    clear_event_color(e)
-                                } else { set_event_color(e, color_of(tone)) }
-                            }
-                        }
-                    }
-                    ui.MenuButton(e.filed_under?.name ?? std.say("No project"), icon: .folder) {
-                        ui.MenuItem(
-                            std.say("No project"),
-                            icon: .x,
-                            checked: e.filed_under == .none,
-                        ) {
-                            on choose: file_event(e, .none)
-                        }
-                        for p in calendar.projects.sort_by(x -> x.order) {
-                            ui.MenuItem(p.name, icon: .folder, checked: e.filed_under == .some(p)) {
-                                on choose: file_event(e, .some(p))
-                            }
-                        }
-                    }
+                }
+                row(gap: .related, align: .center, wrap: true) {
                     // An event nothing was written in yet has nothing to move: it is made where
                     // the person stands on it.
                     if not pristine(e) {
@@ -4264,6 +4219,53 @@ template view event_body(e: Event) {
                 }
             }
             section(std.say("Filed under")) {
+                row(gap: .related, align: .center, wrap: true) {
+                    ui.MenuButton(e.calendar?.name ?? std.say("My calendar"), icon: .calendar) {
+                        for k in calendar.calendars {
+                            ui.MenuItem(k.name, icon: .calendar, checked: e.calendar == .some(k)) {
+                                on choose: file_in(e, k)
+                            }
+                        }
+                    }
+                    ui.MenuButton(std.say("Colour"), icon: .palette) {
+                        for tone in [
+                            "",
+                            "indigo",
+                            "emerald",
+                            "amber",
+                            "red",
+                            "blue",
+                            "violet",
+                            "slate",
+                        ] {
+                            ui.MenuItem(
+                                if tone == "" {
+                                    std.say("Its calendar's colour")
+                                } else { color_label(tone) },
+                                icon: if tone == "" { .x } else { .palette },
+                                checked: e.color == tone,
+                            ) {
+                                on choose: if tone == "" {
+                                    clear_event_color(e)
+                                } else { set_event_color(e, color_of(tone)) }
+                            }
+                        }
+                    }
+                    ui.MenuButton(e.filed_under?.name ?? std.say("No project"), icon: .folder) {
+                        ui.MenuItem(
+                            std.say("No project"),
+                            icon: .x,
+                            checked: e.filed_under == .none,
+                        ) {
+                            on choose: file_event(e, .none)
+                        }
+                        for p in calendar.projects.sort_by(x -> x.order) {
+                            ui.MenuItem(p.name, icon: .folder, checked: e.filed_under == .some(p)) {
+                                on choose: file_event(e, .some(p))
+                            }
+                        }
+                    }
+                }
                 for c in e.categories {
                     ui.ListRow(c, icon: .tag) {
                         trailing: {
@@ -4384,10 +4386,7 @@ template view event_body(e: Event) {
             // Nothing links to or happened to an event nothing was put in yet: its page reads
             // none of the store for those, so it draws at once, whatever the store is doing.
             if not pristine(e) {
-                std.after_body {
-                    std.linked(e)
-                    std.history(e)
-                }
+                std.linked(e)
             }
         }
     }

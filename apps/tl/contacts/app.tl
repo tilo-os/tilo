@@ -2064,117 +2064,214 @@ view contact_page(c: Contact) {
     }
 }
 
-/// The writing of a contact's page: their name, how to reach them, where they live and what they
-/// are part of, every part of it a control that writes the contact as it is typed. A window of the
-/// card alone gives it a shell (`std.document`); a window that lists the book beside it gives the
-/// card the content column's page, so the list stays where it was.
+/// A saved card opens for reading. Keep edit mode local to this person,
+/// including while typing the first name into a new, unnamed card.
 view contact_page_body(c: Contact) {
-    let book = root Book
+    state editing: Text = if c.name.trim().is_empty() { c.id() } else { "" }
+    let writing = editing == c.id()
     stack(gap: .group) {
         stack(gap: .related) {
-            row(gap: .related, align: .center) {
-                ui.Avatar(
-                    name: c.name,
-                    picture: c.photo,
-                    size: if space.compact { .regular } else { .large },
-                )
-                ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill) {
-                    on blur: refresh_priority(root Book, c)
-                    on submit: refresh_priority(root Book, c)
+            row(gap: .related, align: .center, wrap: true) {
+                row(fill, min: 11rem, gap: .related, align: .center) {
+                    ui.Avatar(
+                        name: c.name,
+                        picture: c.photo,
+                        size: if space.compact { .regular } else { .large },
+                    )
+                    if writing {
+                        ui.TextInput(bind: c.name, title: true, placeholder: "Name", fill) {
+                            on blur: refresh_priority(root Book, c)
+                            on submit: refresh_priority(root Book, c)
+                        }
+                    } else {
+                        stack(fill, gap: .tight) {
+                            text(
+                                if c.name.trim().is_empty() { "Name" } else { c.name },
+                                role: .title,
+                            )
+                            if not c.org.trim().is_empty() or not c.role.trim().is_empty() {
+                                if let line = about(c) {
+                                    text(line, secondary: true)
+                                }
+                            }
+                        }
+                    }
                 }
-                ui.Button(
-                    "Favorite",
-                    icon: .star,
-                    icon_only: true,
-                    role: .plain,
-                    toggled: c.favorite,
-                ) {
-                    on press: favorite(c)
+                row(gap: .related, align: .center) {
+                    ui.Button(
+                        "Favorite",
+                        icon: .star,
+                        icon_only: true,
+                        role: .plain,
+                        toggled: c.favorite,
+                    ) {
+                        on press: favorite(c)
+                    }
+                    if writing {
+                        ui.Button("Done", role: .primary) {
+                            on press: set(editing, "")
+                        }
+                    } else {
+                        ui.Button("Edit") {
+                            on press: set(editing, c.id())
+                        }
+                    }
                 }
             }
             std.origin(c)
         }
-        std.body() {
-            field("Organization") {
-                ui.TextInput(bind: c.org, placeholder: "Enter organization")
-            }
-            field("Job title") {
-                ui.TextInput(bind: c.role, placeholder: "Enter job title")
-            }
-            field("Website") {
-                row(gap: .tight, align: .center) {
-                    ui.TextInput(bind: c.website, placeholder: "https://", fill)
-                    // The address is a link where it stands, so a person opens the page
-                    // from the field that holds it rather than a second line repeating it.
-                    if not c.website.trim().is_empty() {
-                        ui.Link(c.website, label: "Open")
-                    }
-                }
-            }
-            section("Phones") {
-                phones(c)
-            }
-            section("Email") {
-                emails(c)
-            }
-            field("Birthday") {
-                ui.DateField(bind: c.birthday, optional: true, label: std.say("Birthday"))
-            }
-            // A birthday many address books keep without its year: the day is the person's,
-            // and it falls on that day every year.
-            if c.birthday != .none {
-                stack(gap: .tight) {
-                    ui.ToggleGroup(
-                        selected: if c.birthday_year { 0 } else { 1 },
-                        caption: "The year",
-                    ) {
-                        ui.Segment("Part of it") {
-                            on press: keep_birthday_year(c, true)
-                        }
-                        ui.Segment("Left out") {
-                            on press: keep_birthday_year(c, false)
-                        }
-                    }
-                    // A day kept without its year reads as the day it falls on every year.
-                    if not c.birthday_year {
-                        if let day = c.birthday {
-                            let month = month_word(day.month())
-                            let on = day.day().to_text()
-                            text("{month} {on}", role: .caption, secondary: true)
-                        }
-                    }
-                }
-            }
-            section("Addresses") {
-                addresses(c)
-            }
-            section("Groups") {
-                groups(book, c)
-            }
-            // Who this card is in the workspace's directory, and the accounts the apps reach
-            // them on: the review that binds one is the directory's own.
-            section("Connected accounts") {
-                associations(c)
-            }
-            if not twins(book, c).is_empty() {
-                // A merge takes the review away and moves the card's rows: the section
-                // leaves at the calm pace, and the list follows the rows at its own.
-                section("Possibly the same person", motion: .calm) {
-                    duplicates(book, c)
-                }
-            }
-            section("Notes") {
-                ui.BlockEditor(bind: c.notes, placeholder: "Anything worth remembering about them")
-            }
-            std.after_body {
+        if writing {
+            contact_fields(c)
+        } else {
+            profile(c)
+        }
+    }
+}
+
+/// Use the same link resolvers as the editor. Keep invalid values visible for correction.
+view profile(c: Contact) {
+    let book = root Book
+    std.body() {
+        for p in c.phones {
+            field(if p.label.trim().is_empty() { "Phone number" } else { p.label }) {
                 row(gap: .related, align: .center, wrap: true) {
-                    ui.Button("Delete this contact", icon: .trash, role: .destructive) {
-                        on press: delete(book, c, contacts.directory)
+                    text(p.value)
+                    if not tel_uri(p.value).is_empty() {
+                        ui.Link(tel_uri(p.value), label: "Call")
+                        ui.Link(sms_uri(p.value), label: "Text")
                     }
                 }
-                std.linked(c, compact: true)
-                std.history(c)
             }
+        }
+        for e in c.emails {
+            field(if e.label.trim().is_empty() { "Email" } else { e.label }) {
+                if not mailto_uri(e.value).is_empty() {
+                    ui.Link(mailto_uri(e.value), label: e.value)
+                } else {
+                    text(e.value)
+                }
+            }
+        }
+        if not c.website.trim().is_empty() {
+            field("Website") {
+                ui.Link(c.website, label: c.website)
+            }
+        }
+        for a in c.addresses {
+            field(if a.label.trim().is_empty() { "Addresses" } else { a.label }) {
+                let line = [a.city, a.region, a.postal]
+                    .filter(v -> not v.trim().is_empty())
+                    .join(" ")
+                text([a.street, line, a.country].filter(v -> not v.trim().is_empty()).join("\n"))
+            }
+        }
+        if let day = c.birthday {
+            field("Birthday") {
+                let month = month_word(day.month())
+                if c.birthday_year {
+                    text("{month} {day.day()}, {day.year()}")
+                } else {
+                    text("{month} {day.day()}")
+                }
+            }
+        }
+        if not c.groups.is_empty() {
+            field("Groups") {
+                text(c.groups.sort_by(n -> n.lower()).join(", "))
+            }
+        }
+        if not c.notes.text.trim().is_empty() {
+            section("Notes") {
+                text(c.notes.text)
+            }
+        }
+        if not twins(book, c).is_empty() {
+            section("Possibly the same person", motion: .calm) {
+                duplicates(book, c)
+            }
+        }
+        std.linked(c, compact: true)
+    }
+}
+
+view contact_fields(c: Contact) {
+    let book = root Book
+    std.body() {
+        field("Organization") {
+            ui.TextInput(bind: c.org, placeholder: "Enter organization")
+        }
+        field("Job title") {
+            ui.TextInput(bind: c.role, placeholder: "Enter job title")
+        }
+        field("Website") {
+            row(gap: .tight, align: .center) {
+                ui.TextInput(bind: c.website, placeholder: "https://", fill)
+                // The address is a link where it stands, so a person opens the page
+                // from the field that holds it rather than a second line repeating it.
+                if not c.website.trim().is_empty() {
+                    ui.Link(c.website, label: "Open")
+                }
+            }
+        }
+        section("Phones") {
+            phones(c)
+        }
+        section("Email") {
+            emails(c)
+        }
+        field("Birthday") {
+            ui.DateField(bind: c.birthday, optional: true, label: std.say("Birthday"))
+        }
+        // A birthday many address books keep without its year: the day is the person's,
+        // and it falls on that day every year.
+        if c.birthday != .none {
+            stack(gap: .tight) {
+                ui.ToggleGroup(selected: if c.birthday_year { 0 } else { 1 }, caption: "The year") {
+                    ui.Segment("Part of it") {
+                        on press: keep_birthday_year(c, true)
+                    }
+                    ui.Segment("Left out") {
+                        on press: keep_birthday_year(c, false)
+                    }
+                }
+                // A day kept without its year reads as the day it falls on every year.
+                if not c.birthday_year {
+                    if let day = c.birthday {
+                        let month = month_word(day.month())
+                        let on = day.day().to_text()
+                        text("{month} {on}", role: .caption, secondary: true)
+                    }
+                }
+            }
+        }
+        section("Addresses") {
+            addresses(c)
+        }
+        section("Groups") {
+            groups(book, c)
+        }
+        // Who this card is in the workspace's directory, and the accounts the apps reach
+        // them on: the review that binds one is the directory's own.
+        section("Connected accounts") {
+            associations(c)
+        }
+        if not twins(book, c).is_empty() {
+            // A merge takes the review away and moves the card's rows: the section
+            // leaves at the calm pace, and the list follows the rows at its own.
+            section("Possibly the same person", motion: .calm) {
+                duplicates(book, c)
+            }
+        }
+        section("Notes") {
+            ui.BlockEditor(bind: c.notes, placeholder: "Anything worth remembering about them")
+        }
+        std.after_body {
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Button("Delete this contact", icon: .trash, role: .destructive) {
+                    on press: delete(book, c, contacts.directory)
+                }
+            }
+            std.linked(c, compact: true)
         }
     }
 }

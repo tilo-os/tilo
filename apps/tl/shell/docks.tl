@@ -65,13 +65,26 @@ view dock_grip(s: Shell, preview: State<Float>, extra: Option<ExtraDock> = .none
     let extent = if space.compact { 48.0 } else { 40.0 }
     ui.Drawing(
         [
-            ui.Shape.line(
-                x1: if side { 0.15 } else { 0.5 },
-                x2: if side { 0.85 } else { 0.5 },
-                y1: if side { 0.5 } else if edge == .top { 0.32 } else { 0.08 },
-                y2: if side { 0.5 } else if edge == .top { 0.92 } else { 0.68 },
-                stroke: .muted,
-                weight: .hairline,
+            ui.Shape.ellipse(
+                cx: if side { 0.35 } else { 0.5 },
+                cy: if side { 0.5 } else { 0.35 },
+                rx: if side { 1.45 / extent } else { 0.09 },
+                ry: if side { 0.09 } else { 1.45 / extent },
+                fill: .some(.muted),
+            ),
+            ui.Shape.ellipse(
+                cx: if side { 0.5 } else { 0.5 },
+                cy: if side { 0.5 } else { 0.5 },
+                rx: if side { 1.45 / extent } else { 0.09 },
+                ry: if side { 0.09 } else { 1.45 / extent },
+                fill: .some(.muted),
+            ),
+            ui.Shape.ellipse(
+                cx: if side { 0.65 } else { 0.5 },
+                cy: if side { 0.5 } else { 0.65 },
+                rx: if side { 1.45 / extent } else { 0.09 },
+                ry: if side { 0.09 } else { 1.45 / extent },
+                fill: .some(.muted),
             ),
         ],
         meaning: .picture,

@@ -355,6 +355,22 @@ d-nhhj3wnt = Kontaktseite
 d-z4nzsmh2 = Kontaktseite
     .w-name = Name
     .w-favorite = Favorit
+    .w-done = Fertig
+    .w-edit = Bearbeiten
+
+d-k6q2b6fa = Profil
+    .w-phone-number = Telefonnummer
+    .w-call = Anrufen
+    .w-text = Nachricht
+    .w-email = E-Mail
+    .w-website = Website
+    .w-addresses = Adressen
+    .w-birthday = Geburtstag
+    .w-groups = Gruppen
+    .w-notes = Notizen
+    .w-possibly-the-same-person = Möglicherweise dieselbe Person
+
+d-27v2ohih = Kontaktfelder
     .w-organization = Organisation
     .w-enter-organization = Organisation eingeben
     .w-job-title = Position
