@@ -863,9 +863,10 @@ d-tntic6tx = Buchseite
     .w-save = Speichern
 
 d-uxr7ymrf = Kapitelseite
+    .w-ch = Kap. { $value }
     .w-previous-match = Vorheriger Treffer
     .w-next-match = Nächster Treffer
-    .w-read = Lesen
+    .w-open-book = Buch öffnen
     .w-return-to-passage = Zurück zur Textstelle
     .w-read-in = In { $title } lesen
     .w-continuous = fortlaufend

@@ -2171,6 +2171,7 @@ view library(lib: Library) {
     // A short shelf can show several complete rows, but only part of a cover.
     // Keep an explicit layout choice across resizes.
     let short = space.height < 30.0
+    let narrow = space.width < 36.0
     let listed = browsing and (lib.reader_listed.get(invoker.id()) ?? short)
     let large_covers = lib.reader_large_covers.get(invoker.id()) ?? false
     let group = lib.collections.find(g -> g.id == scope)
@@ -2284,13 +2285,14 @@ view library(lib: Library) {
             }
             if on_shelf {
                 if group != .none and not books.is_empty() {
-                    ui.Button("Choose books", icon: .book_open, role: .plain) {
+                    ui.Button("Choose books", icon: .book_open, role: .plain, in_menu: narrow) {
                         on press: set(initial, []).then(set(picked, [])).then(set(showing, 3))
                     }
                 }
                 ui.Button(
                     if group != .none { "Import into collection" } else { "Add books" },
-                    icon: .file_plus,
+                    icon: if narrow { .plus } else { .file_plus },
+                    icon_only: narrow,
                     role: .plain,
                 ) {
                     on press: file.choose(
@@ -2348,7 +2350,8 @@ view library(lib: Library) {
                     }
                 }
             }
-            if selecting or choosing or on_shelf and not lib.books.is_empty() {
+            // On a phone the layout choices already live in Sort and display.
+            if selecting or choosing or on_shelf and not narrow and not lib.books.is_empty() {
                 ui.Button(
                     if listed { "Show covers" } else { "Show list" },
                     icon: if listed { .layout_grid } else { .list },
@@ -4590,7 +4593,7 @@ view chapter_page(c: Chapter) {
         .some(b) => b.chapters.index_of(c) ?? 0,
         .none => 0,
     }
-    ui.NavShell(content_kind: .reading, title: c.title) {
+    ui.NavShell(content_kind: .reading, title: c.title, title_short: "Ch {chapter + 1}") {
         on search(words: Text): {
             let totals = count_matches([c], words)
             let target = match_at([c], words, totals, 0)
@@ -4654,7 +4657,7 @@ view chapter_page(c: Chapter) {
                             let label = "Read in {b.title}"
                             ui.Button(
                                 if label.len().to_float() > space.width - 6.0 {
-                                    "Read"
+                                    "Open book"
                                 } else { label },
                                 description: label,
                                 icon: .book_open,

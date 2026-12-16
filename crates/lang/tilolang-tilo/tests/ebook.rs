@@ -220,6 +220,24 @@ action open_window(resource: host.Resource) {
         device: Device,
     }
 
+    fn show_shelf(window: &mut ViewInstance) {
+        // A full-height shelf opens on covers. Short windows default to a list.
+        window.set_space("", tilolang_runtime::Space::from_rem(60.0, 48.0));
+        window.poll_patches().unwrap();
+        window.set_lazy_rows(false).unwrap();
+    }
+
+    // The reader reports the visible passage immediately and saves it when motion stops.
+    fn settle_page(view: &ViewInstance, key: &str, position: [i64; 7]) {
+        let visible = Value::List(position[..4].iter().copied().map(Value::Int).collect());
+        view.fire_with(key, "showing", Some(&visible)).unwrap();
+        let settled = Value::List(vec![
+            Value::List(position.map(Value::Int).into()),
+            Value::Float(0.0),
+        ]);
+        view.fire_with(key, "positioned", Some(&settled)).unwrap();
+    }
+
     impl Books {
         fn new() -> Self {
             let authority = TestAuthority::new();
@@ -317,9 +335,11 @@ action open_window(resource: host.Resource) {
                 .rt
                 .open_view(&me(), &self.app.view(view), args)
                 .unwrap();
-            // The shelf is a virtual grid: its cards are built when a host shows them, so a
-            // test that reads the tree reads every one.
-            window.set_lazy_rows(false).unwrap();
+            if view == "library" {
+                show_shelf(&mut window);
+            } else {
+                window.set_lazy_rows(false).unwrap();
+            }
             window
         }
 
@@ -1046,8 +1066,7 @@ action open_window(resource: host.Resource) {
             reader.fire_with(&page, "pages", Some(&Value::Int(1))).unwrap();
             reader.poll_patches().unwrap();
             assert!(progress(&reader).abs() < 1e-6);
-            let here = Value::List(vec![Value::Int(7), Value::Int(12), Value::Int(800), Value::Int(1600)]);
-            reader.fire_with(&page, "showing", Some(&here)).unwrap();
+            settle_page(&reader, &page, [7, 12, 800, 1600, 0, 0, 1]);
             reader.poll_patches().unwrap();
             let reached = progress(&reader);
             assert!(reached > 0.1 && reached < 0.25, "halfway through the first chapter: {reached}");
@@ -1076,8 +1095,7 @@ action open_window(resource: host.Resource) {
             let reading = of_kind(window.tree(), "ui.Reading")[0].key.clone();
             window.fire_with(&reading, "pages", Some(&Value::Int(12))).unwrap();
             window.poll_patches().unwrap();
-            let words = Value::List(vec![Value::Int(0), Value::Int(4)]);
-            window.fire_with(&reading, "showing", Some(&words)).unwrap();
+            settle_page(&window, &reading, [0, 4, 4, 600, 0, 0, 12]);
             window.poll_patches().unwrap();
             let open_location = |window: &mut ViewInstance| {
                 let button = of_kind(window.tree(), "ui.Button").into_iter()
@@ -1146,7 +1164,7 @@ action open_window(resource: host.Resource) {
             ).unwrap();
             let other_page = of_kind(other.tree(), "ui.Reading")[0].key.clone();
             let later = Value::List(vec![Value::Int(1), Value::Int(9)]);
-            other.fire_with(&other_page, "showing", Some(&later)).unwrap();
+            settle_page(&other, &other_page, [1, 9, 54, 600, 0, 1, 12]);
             window.poll_patches().unwrap();
             assert_eq!(books.progress(&book, "character"), serde_json::json!(9));
 
@@ -1211,6 +1229,7 @@ action open_window(resource: host.Resource) {
             assert_eq!(number_prop(page, "reveal_character"), Some(4));
             assert!(return_button(&window).is_none());
             let reopened = books.book_window(&book);
+            let words = Value::List(vec![Value::Int(0), Value::Int(4)]);
             assert_eq!(of_kind(reopened.tree(), "ui.Reading")[0].props.get("resume"), Some(&words));
         }
 
@@ -1922,7 +1941,7 @@ action open_window(resource: host.Resource) {
             assert!(books.opened_books().is_empty());
             let mut peer = books.rt.open_view(&agent("scribe"), &books.app.view("library"),
                 vec![Value::resource(&books.lib)]).unwrap();
-            peer.set_lazy_rows(false).unwrap();
+            show_shelf(&mut peer);
             assert_eq!(of_kind(peer.tree(), "ui.MediaCard").len(), 2, "another reader keeps both editions");
             assert_eq!(cover_size(&peer), compact, "cover size belongs to the reader");
             assert_eq!(starred(&peer), 0, "another reader sees their own favorites");
@@ -2260,8 +2279,7 @@ action open_window(resource: host.Resource) {
             let book = books.open();
             let mut reader = books.book_window(&book);
             let page = of_kind(reader.tree(), "ui.Reading")[0].key.clone();
-            let here = Value::List(vec![Value::Int(1), Value::Int(4)]);
-            reader.fire_with(&page, "showing", Some(&here)).unwrap();
+            settle_page(&reader, &page, [1, 4, 49, 600, 0, 0, 3]);
             reader.poll_patches().unwrap();
             let star = of_kind(reader.tree(), "ui.Button").into_iter()
                 .find(|node| text_prop(node, "label") == "Favorite").unwrap();
