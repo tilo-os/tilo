@@ -316,6 +316,7 @@ fn decide_change_op(
             (document, holding),
             allows,
             (imported, signer),
+            whole(op),
         );
     };
     // A change of a store's content document that names no kind is of the one resource the
@@ -386,7 +387,7 @@ fn decide_cleartext_changes(
     let written = held.and_then(|held| collab_types::units::units_by_change(held, changes));
     // The nodes each change writes in a record of the workspace's files tree, as this receiver
     // holds it: a change of the tree is decided by what it writes, not by the file it names.
-    let tree = collab_types::receipt::tree_writes(document.document, holding, changes);
+    let tree = collab_types::receipt::tree_writes(document.document, holding, changes, whole(op));
     let mut claims = cleartext_claims(changes, written.as_ref(), (imported, signer))?;
     collab_types::claim::name_record_kinds(&mut claims, &kinds);
     // A change whose earlier changes are not here yet waits, never refused.
@@ -525,6 +526,15 @@ fn opened_changes(
     }
 }
 
+/// Whether the op carries the record whole, as a founding or a checkpoint does.
+fn whole(op: &SignedOp) -> bool {
+    op.encryption.is_none()
+        && matches!(
+            DocumentMutation::decode(&op.payload),
+            Ok(DocumentMutation::Snapshot(_))
+        )
+}
+
 /// Whether a record of `document` sent whole is read as the changes it carries. A record of a
 /// workspace's files tree always is, whether this receiver keeps it or not: a chunk sent as new
 /// is a founding whose nodes are creates, and one sent into a copy it keeps is a write, each
@@ -610,6 +620,7 @@ fn decide_as_document_edit(
     (document, holding): (&WrittenDocument<'_>, Option<&automerge::Automerge>),
     allows: &Allows<'_>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
+    whole: bool,
 ) -> Result<Receipt, ReceiptRefusal> {
     // Each change is decided as who made it ([`crate::claim::maker_of`]) at the record of the
     // tree it was made through ([`invoker_app`]), or a store's change at the verb it was written
@@ -623,13 +634,20 @@ fn decide_as_document_edit(
     // it: a change of the tree is decided at the nodes it writes, never at the file it names.
     // A write this receiver cannot read names its file, and is decided as the claim says.
     let tree = changes.and_then(|changes| {
-        collab_types::receipt::tree_writes(document.document, holding, changes)
+        collab_types::receipt::tree_writes(document.document, holding, changes, whole)
     });
     let mut invokers: Vec<(Option<Acting>, TreePath)> = Vec::new();
     match changes {
         Some(changes) => {
             let calls = tilo_actions::stamp::KeptCalls::of_changes(changes.iter());
             for change in changes {
+                // A change this receiver already has is no new write: reading who made it could
+                // only refuse one it has had all along.
+                if holding.is_some_and(|held| {
+                    automerge::ReadDoc::get_change_by_hash(held, &change.hash()).is_some()
+                }) {
+                    continue;
+                }
                 let action = ChangeClaim::of_change_in(
                     change.hash().0,
                     change.message(),

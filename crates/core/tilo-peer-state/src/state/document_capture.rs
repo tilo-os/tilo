@@ -600,13 +600,23 @@ impl StatePeer {
         // which carries its changes whole: it is decided by the changes it was
         // assembled into, as admission decides them, grants and callers alike.
         match mutation {
-            collab_types::DocumentMutation::Snapshot(_) => {
-                // A whole record is decided by who wrote it, never by what it holds: what an
-                // empty one carries decides it as this one.
-                opened.payload = collab_types::DocumentMutation::Snapshot(Vec::new())
-                    .encode()
-                    .map_err(|error| OpenedRefusal::CannotDecide(error.to_string()))?;
-                self.decide_opened(app, record, write, (&opened, None), reading)
+            collab_types::DocumentMutation::Snapshot(bytes) => {
+                // A whole record is decided by the changes it holds, as the same writes would be
+                // in the clear: a stand-in carrying nothing would leave the signer's word to
+                // decide it. Bytes this device cannot open are refused, never taken as empty.
+                let changes = match tilo_automerge_isolate::load(bytes) {
+                    Ok(mut record) => record.get_changes(&[]),
+                    Err(_) => {
+                        return Err(self.refused_opened(
+                            app,
+                            record,
+                            write,
+                            &collab_types::ReceiptRefusal::Unclaimed,
+                        ));
+                    }
+                };
+                opened.payload = Vec::new();
+                self.decide_opened(app, record, write, (&opened, Some(&changes)), reading)
             }
             collab_types::DocumentMutation::Incremental(bytes) => {
                 let changes = tilo_automerge_isolate::parse_changes(bytes).map_err(|_| {

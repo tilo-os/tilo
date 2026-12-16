@@ -170,7 +170,7 @@ fn founding_op(
     doc.commit_with(CommitOptions::default().with_message(message));
     let author = collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes());
     let mut envelope = collab_types::SignedOp::new_unsigned(
-        collab_types::DocumentMutation::Incremental(doc.save_after(&[]))
+        collab_types::DocumentMutation::Snapshot(doc.save())
             .encode()
             .unwrap(),
         collab_types::document_artifact_id(FILES, WORKSPACE, record),
@@ -638,19 +638,143 @@ fn a_peer_keeping_no_chunk() -> (StatePeer, SigningKey, DeviceCert, SystemTime) 
     (peer, key, cert, now)
 }
 
+/// A chunk record no tree uses yet: where a member's forged chunk would go.
+fn unused_chunk() -> String {
+    format!("derived:chunk.9@{}", tree_record())
+}
+
+/// The empty genesis of `record`: a record founded, holding nothing.
+fn empty_genesis(
+    record: &str,
+    (key, cert): (&SigningKey, &DeviceCert),
+    now: SystemTime,
+) -> collab_types::SignedOp {
+    let author = collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes());
+    let _ = cert;
+    let mut envelope = collab_types::SignedOp::new_unsigned(
+        collab_types::DocumentMutation::Snapshot(Vec::new())
+            .encode()
+            .unwrap(),
+        collab_types::document_artifact_id(FILES, WORKSPACE, record),
+        author,
+        collab_types::document_attestation_id(FILES, WORKSPACE, record),
+        collab_types::OpKind::Change,
+        now,
+        1,
+    );
+    collab_types::sign_op(&mut envelope, key).unwrap();
+    envelope
+}
+
+/// The op this device signs, an incremental change of `record` that `edit` makes and `message`
+/// writes the entry of: one change, not the record whole.
+fn incremental_op(
+    (key, _): (&SigningKey, &DeviceCert),
+    record: &str,
+    message: impl FnOnce(&AutoCommit) -> String,
+    edit: impl FnOnce(&mut AutoCommit),
+    now: SystemTime,
+) -> collab_types::SignedOp {
+    let mut doc = AutoCommit::new().with_actor(automerge::ActorId::from(
+        key.verifying_key().to_bytes().to_vec(),
+    ));
+    let message = message(&doc);
+    let heads = doc.get_heads();
+    edit(&mut doc);
+    doc.commit_with(CommitOptions::default().with_message(message));
+    let author = collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes());
+    let mut envelope = collab_types::SignedOp::new_unsigned(
+        collab_types::DocumentMutation::Incremental(doc.save_after(&heads))
+            .encode()
+            .unwrap(),
+        collab_types::document_artifact_id(FILES, WORKSPACE, record),
+        author,
+        collab_types::document_attestation_id(FILES, WORKSPACE, record),
+        collab_types::OpKind::Change,
+        now,
+        2,
+    );
+    collab_types::sign_op(&mut envelope, key).unwrap();
+    envelope
+}
+
+/// A whole record this device starts: `edit` makes its one change, and `message` writes its entry.
+fn forged_whole(
+    record: &str,
+    (key, _): (&SigningKey, &DeviceCert),
+    message: impl FnOnce(&AutoCommit) -> String,
+    edit: impl FnOnce(&mut AutoCommit),
+    now: SystemTime,
+) -> collab_types::SignedOp {
+    let mut doc = AutoCommit::new().with_actor(automerge::ActorId::from(
+        key.verifying_key().to_bytes().to_vec(),
+    ));
+    let message = message(&doc);
+    edit(&mut doc);
+    doc.commit_with(CommitOptions::default().with_message(message));
+    let author = collab_types::Ed25519PublicKey::from_bytes(key.verifying_key().to_bytes());
+    let mut envelope = collab_types::SignedOp::new_unsigned(
+        collab_types::DocumentMutation::Snapshot(doc.save())
+            .encode()
+            .unwrap(),
+        collab_types::document_artifact_id(FILES, WORKSPACE, record),
+        author,
+        collab_types::document_attestation_id(FILES, WORKSPACE, record),
+        collab_types::OpKind::Change,
+        now,
+        1,
+    );
+    collab_types::sign_op(&mut envelope, key).unwrap();
+    envelope
+}
+
+/// Assert `message` was refused by the tree, at the tree's record, naming no node.
+#[track_caller]
+fn refused_at_the_tree(message: NeighbourMsg, peer: &mut StatePeer, now: SystemTime) {
+    let refused =
+        take(peer, message, now).expect_err("the write was taken in, and the tree refused it not");
+    let tilo_server_protocol::refusal::Refusal::NotGranted(at) = &refused.refusal else {
+        panic!("the write was refused for something else: {refused:?}");
+    };
+    assert!(
+        at.contains(&tree_record()),
+        "the refusal is not at the tree's record: {at}"
+    );
+    let said = format!("{at} {}", refused.reason);
+    for tell in [SECRET, "secret.md"] {
+        assert!(
+            !said.contains(tell),
+            "the refusal names the kept file ({tell}): {said}"
+        );
+    }
+}
+
 tilo_test_env::scenario! {
     fn a_chunk_new_to_a_receiver_is_read_as_the_writes_it_carries;
 
-    phase a_snapshot_of_a_new_chunk_holding_a_kept_files_rename_is_refused;
+    phase the_empty_genesis_of_an_unused_chunk_is_taken_in;
     {
-        // The sender's own copy founds the chunk, and the change renames the kept file.
-        let (sender, key, cert, now) = kept_from_secret();
-        let envelope = member_snapshot(
-            &sender,
-            &chunk(),
+        // A member may create tree records: an empty genesis founds the route, holding nothing.
+        let (mut receiver, key, cert, now) = a_peer_keeping_no_chunk();
+        let genesis = empty_genesis(&unused_chunk(), (&key, &cert), now);
+        take(&mut receiver, sent(&unused_chunk(), genesis), now)
+            .expect("the empty genesis of a chunk is taken in");
+    }
+
+    phase a_whole_copy_of_it_holding_a_kept_files_rename_is_refused;
+    {
+        let (mut receiver, key, cert, now) = a_peer_keeping_no_chunk();
+        let record = unused_chunk();
+        let genesis = empty_genesis(&record, (&key, &cert), now);
+        take(&mut receiver, sent(&record, genesis), now)
+            .expect("the empty genesis of a chunk is taken in");
+        // A whole chunk record, made here, whose one change renames the kept file: its node is
+        // new to this receiver, so it is a create, decided at that node.
+        let forged = forged_whole(
+            &record,
             (&key, &cert),
             |doc| {
-                ActionContext::for_resource(chunk(), TREE_KIND, "Files")
+                ActionContext::for_resource(&record, TREE_KIND, "Files")
                     .with_app(FILES, "Files")
                     .with_described(
                         Described::new(Did::Verb(VerbCall::new(
@@ -663,21 +787,45 @@ tilo_test_env::scenario! {
                     .entry_in(doc)
                     .unwrap()
             },
-            |doc, nodes| {
-                let node = field_of(doc, nodes, SECRET);
+            |doc| {
+                let nodes = doc.put_object(ROOT, "nodes", ObjType::Map).unwrap();
+                let node = doc.put_object(&nodes, SECRET, ObjType::Map).unwrap();
                 doc.put(&node, "name", "stolen.md").unwrap();
+                doc.put(&node, "parent", "trip").unwrap();
+                doc.put(&node, "kind", "file").unwrap();
             },
             now,
         );
-        // A receiver that keeps no copy of the chunk takes the record sent whole as the writes
-        // it carries, and the rename is a write of the kept file.
-        let (mut receiver, _, _, _) = a_peer_keeping_no_chunk();
-        take(&mut receiver, sent(&chunk(), envelope), now)
-            .expect_err("a chunk new to the receiver took a write of the kept file");
+        refused_at_the_tree(sent(&record, forged), &mut receiver, now);
         assert!(
-            receiver.document(FILES, &chunk()).is_none(),
-            "the chunk was taken in"
+            node_of_in(&receiver, &record, SECRET).is_none(),
+            "the forged chunk's node was taken in"
         );
+    }
+
+    phase an_alias_in_one_change_of_an_empty_route_is_refused;
+    {
+        // A route held empty is no whole record: an alias arriving in one change of it is
+        // refused, whatever the stamp and whatever the route's heads say.
+        let (mut receiver, key, cert, now) = a_peer_keeping_no_chunk();
+        let record = unused_chunk();
+        let genesis = empty_genesis(&record, (&key, &cert), now);
+        take(&mut receiver, sent(&record, genesis), now)
+            .expect("the empty genesis of a chunk is taken in");
+        let content = "aa".repeat(32);
+        let envelope = incremental_op(
+            (&key, &cert),
+            &record,
+            |_| tilo_actions::FrameworkChange::Migrate.change_message(),
+            |doc| {
+                let aliases = doc
+                    .put_object(ROOT, "file_version_aliases", ObjType::Map)
+                    .unwrap();
+                doc.put(&aliases, content.as_str(), "bb".repeat(32)).unwrap();
+            },
+            now,
+        );
+        refused_at_the_tree(sent(&record, envelope), &mut receiver, now);
     }
 }
 
@@ -816,6 +964,79 @@ fn chunks_of(peer: &StatePeer) -> Vec<String> {
         return Vec::new();
     };
     doc.keys(&listing).collect()
+}
+
+tilo_test_env::scenario! {
+    fn a_whole_copy_of_a_kept_record_is_taken_in_from_those_who_may_write_it;
+
+    phase an_allowed_members_whole_copy_is_taken_in;
+    {
+        let (mut peer, key, cert, now) = kept_from_secret();
+        let envelope = member_snapshot(
+            &peer,
+            &chunk(),
+            (&key, &cert),
+            |doc| {
+                ActionContext::for_resource(chunk(), TREE_KIND, "Files")
+                    .with_app(FILES, "Files")
+                    .with_described(
+                        Described::new(Did::Verb(VerbCall::new(
+                            ActionKey::new(FILES, TREE_KIND, "move"),
+                            [],
+                        )))
+                        .on(BESIDE, BESIDE),
+                    )
+                    .with_invoker(ActionInvoker::person(hex::encode(cert.user_public_key)))
+                    .entry_in(doc)
+                    .unwrap()
+            },
+            |doc, nodes| {
+                let node = field_of(doc, nodes, BESIDE);
+                doc.put(&node, "name", "diary.md").unwrap();
+            },
+            now,
+        );
+        take(&mut peer, sent(&chunk(), envelope), now)
+            .expect("the member's whole copy renames the file they may write");
+        assert!(
+            node_of(&peer, BESIDE)
+                .unwrap_or_default()
+                .contains(&("name".to_owned(), "\"diary.md\"".to_owned())),
+            "the member's whole copy did not land"
+        );
+    }
+
+    phase the_owners_whole_copy_is_taken_in;
+    {
+        let (mut peer, _, _, now) = kept_from_secret();
+        let (owner, owner_cert) = crate::fixture::device(1, 2);
+        let envelope = member_snapshot(
+            &peer,
+            &chunk(),
+            (&owner, &owner_cert),
+            |doc| {
+                ActionContext::for_resource(chunk(), TREE_KIND, "Files")
+                    .with_app(FILES, "Files")
+                    .with_described(
+                        Described::new(Did::Verb(VerbCall::new(
+                            ActionKey::new(FILES, TREE_KIND, "move"),
+                            [],
+                        )))
+                        .on(BESIDE, BESIDE),
+                    )
+                    .with_invoker(ActionInvoker::person(hex::encode(owner_cert.user_public_key)))
+                    .entry_in(doc)
+                    .unwrap()
+            },
+            |doc, nodes| {
+                let node = field_of(doc, nodes, BESIDE);
+                doc.put(&node, "name", "diary.md").unwrap();
+            },
+            now,
+        );
+        take(&mut peer, sent(&chunk(), envelope), now)
+            .expect("the owner's whole copy of the record is taken in");
+    }
 }
 
 tilo_test_env::scenario! {

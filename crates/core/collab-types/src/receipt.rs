@@ -484,6 +484,7 @@ pub fn check_claims(
             None if claims_any_unit || inside => false,
             None => in_outbox(&claim.units),
         };
+        let queued_nothing = !queues && !outboxes.is_empty();
         let mut footprint: Vec<UnitPath> = Vec::new();
         if queues || in_outbox(&claim.units) {
             footprint.extend(outboxes.iter().cloned());
@@ -516,34 +517,20 @@ pub fn check_claims(
             };
             let kind = match kind {
                 _ if queues => ActionKind::Outside,
-                ActionKind::Outside if !outboxes.is_empty() => ActionKind::Undoable,
+                ActionKind::Outside if queued_nothing => ActionKind::Undoable,
                 kind => kind,
             };
             if store_member && !matches!(member, ClaimedAction::Verb { .. }) {
                 footprint.extend(surface.footprint(member));
                 continue;
             }
-            // A change of the workspace's files tree is decided at the nodes it writes, never at
-            // the file it names: each node the tree holds at its own item, and the tree for a
-            // node it makes. A member kept from one is refused in the tree's own words
-            // ([`tree_refusal`]), so the refusal says nothing about the file it names.
-            if let Some(nodes) = nodes {
-                tree_allows(
-                    &nodes(&claim.change),
-                    document,
-                    claim.invoker.as_deref(),
-                    kind,
-                    allows,
-                )?;
-            } else {
-                let node = claim_node(app, document, surface, member);
-                if !allows(claim.invoker.as_deref(), &node, kind) {
-                    return Err(ReceiptRefusal::NotGranted {
-                        node: node.to_string(),
-                        kind,
-                    });
-                }
-            }
+            claim_allowed(
+                (nodes, claim),
+                (app, document),
+                (surface, member),
+                kind,
+                allows,
+            )?;
             footprint.extend(surface.footprint(member));
         }
         if let Some(unit) = claim.units.iter().find(|unit| {
@@ -851,6 +838,7 @@ pub fn tree_writes(
     record: &str,
     held: Option<&automerge::Automerge>,
     changes: &[automerge::Change],
+    whole: bool,
 ) -> Option<BTreeMap<[u8; 32], TreeWrite>> {
     is_tree_record(record).then(|| {
         use automerge::ReadDoc as _;
@@ -867,7 +855,10 @@ pub fn tree_writes(
             }
             let change = taken.decode();
             write_makes(&change, &mut made);
-            writes.insert(taken.hash().0, tree_write(held, &made, taken, &change));
+            writes.insert(
+                taken.hash().0,
+                tree_write(held, &made, taken, &change, whole),
+            );
         }
         writes
     })
@@ -902,6 +893,7 @@ fn tree_write(
     >,
     taken: &automerge::Change,
     change: &automerge::legacy::Change,
+    whole: bool,
 ) -> TreeWrite {
     use automerge::legacy::Key;
     let mut write = TreeWrite::default();
@@ -911,7 +903,9 @@ fn tree_write(
             Some([]) => match &op.key {
                 Key::Map(key) if key == FILES_TREE_NODES => write.anywhere(held),
                 Key::Map(key) if key == FILES_TREE_CHUNKS => write.listing(held),
-                Key::Map(key) if key == FILES_TREE_ALIASES => write.aliases(held, None, None),
+                Key::Map(key) if key == FILES_TREE_ALIASES => {
+                    write.aliases(held, None, None, whole);
+                }
                 _ => write.tree = true,
             },
             // The op writes the node the map of nodes keeps at its own key, or a field of a node
@@ -926,7 +920,7 @@ fn tree_write(
             // An entry of the list of chunks, or of the re-addressed hashes.
             Some([key]) if key.as_str() == FILES_TREE_CHUNKS => write.chunk(&op.action),
             Some([key]) if key.as_str() == FILES_TREE_ALIASES => {
-                write.aliases(held, Some(taken), Some(&op.key));
+                write.aliases(held, Some(taken), Some(&op.key), whole);
             }
             // The tree's own structure, and a write this receiver cannot place.
             Some(_) => write.tree = true,
@@ -996,6 +990,7 @@ impl TreeWrite {
         held: Option<&automerge::Automerge>,
         change: Option<&automerge::Change>,
         key: Option<&automerge::legacy::Key>,
+        whole: bool,
     ) {
         // A record's aliases answer older content hashes, and the nodes that show them live in
         // the tree's chunks, never in the record that writes one: nothing here can be decided at
@@ -1006,7 +1001,9 @@ impl TreeWrite {
         let kept = held.is_some_and(|held| !held.get_heads().is_empty());
         let entry = key.is_none_or(|key| matches!(key, automerge::legacy::Key::Map(_)));
         let import = change.is_none_or(is_migration);
-        if kept || !entry || !import {
+        // A route held empty is no founding of a whole record: an alias arriving in one change
+        // of a record sent in pieces is refused, whatever the route's heads say.
+        if kept || !entry || !import || !whole {
             self.refuse = true;
         } else {
             self.tree = true;
@@ -1341,6 +1338,38 @@ pub fn check_claims_by_kind(
         }
     }
     Ok(Receipt::Admit)
+}
+
+/// Refuse `claim`'s action of `kind` unless its author is granted it: at each node the workspace's
+/// files tree decides it at when the change's writes are read ([`tree_allows`]), and otherwise
+/// at the node `claim_node` names. A change of the tree is decided at the nodes it writes, never
+/// at the file it names, and is refused in the tree's own words ([`tree_refusal`]), so the
+/// refusal says nothing about the file it names.
+fn claim_allowed(
+    (nodes, claim): (Option<WrittenNodes<'_>>, &ChangeClaim),
+    (app, document): (&str, &WrittenDocument<'_>),
+    (surface, member): (&dyn ReceiptSurface, &ClaimedAction),
+    kind: ActionKind,
+    allows: &Allows<'_>,
+) -> Result<(), ReceiptRefusal> {
+    if let Some(nodes) = nodes {
+        return tree_allows(
+            &nodes(&claim.change),
+            document,
+            claim.invoker.as_deref(),
+            kind,
+            allows,
+        );
+    }
+    let node = claim_node(app, document, surface, member);
+    if allows(claim.invoker.as_deref(), &node, kind) {
+        Ok(())
+    } else {
+        Err(ReceiptRefusal::NotGranted {
+            node: node.to_string(),
+            kind,
+        })
+    }
 }
 
 /// Refuse a change of a record of the workspace's files tree that writes a node its author is
