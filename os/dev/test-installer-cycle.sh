@@ -845,9 +845,9 @@ cat > "$browser_fixture_dir/index.html" <<'EOF'
 <!doctype html>
 <meta charset="utf-8">
 <title>Tilo browser offline acceptance</title>
-<style>body{background:#183245;color:#fff;font:32px sans-serif;padding:48px}h1{font-size:64px}</style>
+<style>body{background:#183245;color:#fff;font:28px sans-serif;padding:24px}h1{font-size:32px}</style>
 <h1>Tilo browser offline ready</h1>
-<p>This page came from the local ARM VM acceptance fixture.</p>
+<p>This page came from the local VM.</p>
 EOF
 browser_fixture_sha256="$(sha256sum "$browser_fixture_dir/index.html" | awk '{print $1}')"
 cp "$browser_fixture_dir/index.html" "$out/browser-offline-fixture.html"
