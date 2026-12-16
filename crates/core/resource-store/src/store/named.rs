@@ -717,7 +717,7 @@ mod tests {
             format!("tilo.content:{}", hash(7)).into(),
         ));
         let mut peer = tree();
-        peer.apply_writes(&writes);
+        peer.apply_writes(&writes).unwrap();
         let ((), changed) = peer
             .edit_content(TREE, "chunk.1", &Stamp::default(), |tx, _| {
                 let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
@@ -1062,7 +1062,7 @@ mod tests {
             format!("tilo.content:{}", hash(7)).into(),
         ));
         let mut peer = tree();
-        peer.apply_writes(&writes);
+        peer.apply_writes(&writes).unwrap();
         let ((), changed) = device
             .edit_content(TREE, "chunk.1", &Stamp::default(), |tx, _| {
                 let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();

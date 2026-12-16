@@ -8,9 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use automerge::legacy::{Key, OpType};
-use automerge::{
-    Automerge, Change as AmChange, ObjId as ExId, ObjType, Prop, ReadDoc, ScalarValue,
-};
+use automerge::{Automerge, Change as AmChange, ObjId as ExId, Prop, ReadDoc, ScalarValue};
 
 /// The key at a document's root that names who reads it: fixed when the document is placed.
 pub const READERS: &str = "w";
@@ -47,63 +45,6 @@ pub struct Touch {
     pub fields: BTreeSet<String>,
     /// Its content (rich text, lists, maps) changes.
     pub content: bool,
-    /// What the change writes into its content, where it lands: what a content document's
-    /// content is admitted by, which its own values are. Read for the tree's chunk alone, whose
-    /// readers give its values meaning no other app's do.
-    pub content_values: Vec<ContentWrite>,
-}
-
-/// One thing a content change writes, and where it lands.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ContentWrite {
-    /// The key it lands on; `None` for a position in a list or in a text.
-    pub key: Option<String>,
-    /// What it writes there.
-    pub what: ContentWhat,
-}
-
-/// What a content change writes in one place.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ContentWhat {
-    /// A scalar of this kind, with its text when it holds one.
-    Value(ValueKind, Option<String>),
-    /// An object of this type that it makes.
-    Object(ObjType),
-    /// A mark, or another write that is no value and no object.
-    Other,
-}
-
-/// The kind of value one operation puts into a document: what a document holds where it lands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ValueKind {
-    Bytes,
-    Text,
-    Int,
-    Uint,
-    Float,
-    Counter,
-    Timestamp,
-    Bool,
-    /// A value no reader here knows, or none at all.
-    Other,
-}
-
-impl ValueKind {
-    /// The kind `value` is.
-    #[must_use]
-    pub fn of(value: &ScalarValue) -> Self {
-        match value {
-            ScalarValue::Bytes(_) => Self::Bytes,
-            ScalarValue::Str(_) => Self::Text,
-            ScalarValue::Int(_) => Self::Int,
-            ScalarValue::Uint(_) => Self::Uint,
-            ScalarValue::F64(_) => Self::Float,
-            ScalarValue::Counter(_) => Self::Counter,
-            ScalarValue::Timestamp(_) => Self::Timestamp,
-            ScalarValue::Boolean(_) => Self::Bool,
-            ScalarValue::Unknown { .. } | ScalarValue::Null => Self::Other,
-        }
-    }
 }
 
 /// What one change touches in one document.
@@ -113,30 +54,6 @@ pub struct Touched {
     pub resources: BTreeMap<String, Touch>,
     /// The reader set it writes into the document: only ever the one the document has.
     pub readers: Option<String>,
-}
-
-/// What `change` writes into the content of a tree chunk, by the key it lands on: the values a
-/// content document holds are the change's own, so admission reads them from it, and it needs no
-/// path through a document it has not read. Only the tree's chunks are admitted by their values,
-/// so only they decode: every other app's content costs what it did.
-fn tree_content(change: &AmChange, touch: &mut Touch) {
-    for op in change.decode().operations {
-        let what = match &op.action {
-            OpType::Put(value) => {
-                ContentWhat::Value(ValueKind::of(value), value.as_str().map(str::to_owned))
-            }
-            OpType::Make(typ) => ContentWhat::Object(*typ),
-            OpType::Delete | OpType::Increment(_) => continue,
-            OpType::MarkBegin(_) | OpType::MarkEnd(_) => ContentWhat::Other,
-        };
-        touch.content_values.push(ContentWrite {
-            key: match &op.key {
-                Key::Map(key) => Some(key.to_string()),
-                Key::Seq(_) => None,
-            },
-            what,
-        });
-    }
 }
 
 /// Where each object of `doc` and of the change being read lies, as the keys leading to it.
@@ -204,15 +121,11 @@ pub fn touched(
     // operation's path would walk the document once per operation to learn what the document's
     // own id already says.
     if let Some((kind, id)) = content_of(doc_id) {
-        let tree = kind == crate::FILES_TREE_KIND;
         let touch = touched.resources.entry(id).or_default();
         if !kind.is_empty() {
             touch.kind = Some(kind);
         }
         touch.content = true;
-        if tree {
-            tilo_actions::profiling::measure("store.tree_values", || tree_content(change, touch));
-        }
         return Some((touched, Vec::new()));
     }
     let expanded = change.decode();

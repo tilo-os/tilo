@@ -186,7 +186,7 @@ pub use refusal::{RefusalReason, WriteRefusal};
 pub use role::{ArtifactKind, OpKind, Role};
 pub use stamp::Stamp;
 pub use tilo_member_types::{MemberId, PersonId, PersonIdError};
-pub use tree_values::{tree_admits, tree_holds};
+pub use tree_values::{ValueKind, tree_admits, tree_holds};
 pub use workspace_id::{is_person_workspace, person_workspace, person_workspace_of};
 
 pub use validator::{DEFAULT_WORKSPACE, InboundState, ValidationError, document_node};

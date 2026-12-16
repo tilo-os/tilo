@@ -485,7 +485,7 @@ mod tests {
             AUTHOR_KEY, DOCUMENT_ID_KEY, HASH_KEY, KIND_KEY, MTIME_KEY, NAME_KEY, PARENT_KEY,
             PLACEMENT_NAME_KEY, PREV_PARENT_KEY, ROOT_DOCUMENT_ID_KEY, SIZE_KEY,
         };
-        use collab_types::touch::ValueKind::{Bytes, Text, Uint};
+        use collab_types::ValueKind::{Bytes, Text, Uint};
         for key in [NAME_KEY, PLACEMENT_NAME_KEY] {
             assert!(collab_types::tree_holds(key, Bytes), "{key} is bytes");
             assert!(!collab_types::tree_holds(key, Text), "{key} is no text");
@@ -520,7 +520,7 @@ mod tests {
         };
         for (key, value) in create.created_fields().unwrap() {
             assert!(
-                collab_types::tree_holds(key, collab_types::touch::ValueKind::of(&value)),
+                collab_types::tree_holds(key, collab_types::ValueKind::of(&value)),
                 "{key} holds what the gate expects"
             );
         }

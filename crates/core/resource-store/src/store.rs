@@ -4001,6 +4001,7 @@ impl Store {
         let (touched, writes) =
             collab_types::touch::touched(doc, doc_id, &received.change).ok_or(Refusal::Unplaced)?;
         let queued_by = apps_of_queued_effects(doc, &touched);
+        judge_tree(doc_id, &received.change, &touched)?;
         // A document's reader set is the one it was placed by, whoever writes it.
         if touched
             .readers
@@ -4831,6 +4832,33 @@ fn invoker_of_invocation(doc: &Automerge, invocation: &str) -> Option<tilo_actio
         let stamp = Stamp::of(change).filter(|stamp| stamp.invocation == invocation)?;
         collab_types::claim::stamp_invoker(&stamp).ok()
     })
+}
+
+/// Refuses what the files tree's kind writes beyond its protocol: a chunk holds the values its
+/// protocol writes and no text that names content, and its record keeps the containers its
+/// content sits in and no field after its founding, since a field's members are read as what the
+/// record names. A name that reads as a content address would let the tree's readers read that
+/// content. Both are read from the change alone, so every holder refuses alike, and no other
+/// app's content is read for it.
+fn judge_tree(
+    doc_id: &str,
+    change: &AmChange,
+    touched: &collab_types::touch::Touched,
+) -> Result<(), Refusal> {
+    if content_resource(doc_id).is_some_and(|(kind, _)| kind == collab_types::FILES_TREE_KIND) {
+        return collab_types::tree_admits(change).map_err(Refusal::Undeclared);
+    }
+    for (id, touch) in &touched.resources {
+        if touch.kind.as_deref() == Some(collab_types::FILES_TREE_KIND)
+            && !touch.made
+            && !touch.fields.is_empty()
+        {
+            return Err(Refusal::Undeclared(format!(
+                "`{id}` writes a field of a files tree, which its protocol keeps as content"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The app each queued effect the change `touched` touches says it is for, as `doc` stands:

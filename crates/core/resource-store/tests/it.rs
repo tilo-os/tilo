@@ -5869,143 +5869,116 @@ mod store {
         (device, peer)
     }
 
+    /// Whether a change writing what `edit` writes to a tree chunk is refused by a peer, and
+    /// whether that peer then names nothing at `address`: a device and a peer holding the same
+    /// chunk, the peer taking the change as a member's.
+    fn refuses_tree(
+        address: &str,
+        edit: impl FnOnce(
+            &mut automerge::transaction::Transaction<'_>,
+        ) -> Result<(), automerge::AutomergeError>,
+    ) -> (bool, bool) {
+        const TREE: &str = "files.tree";
+        let (mut device, mut peer) = tree_and_peer();
+        let ((), written) = device
+            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, _| edit(tx))
+            .unwrap();
+        let refused = matches!(
+            deliver(&[written.unwrap()], &mut peer, &|_: &Proposal<'_>| true).as_slice(),
+            [Refusal::Undeclared(_)]
+        );
+        (refused, peer.naming_content(address, &|_| true).is_empty())
+    }
+
     /// A tree chunk names no content: its readers take no list, no text and no text that reads
     /// as a content address, wherever a member puts one, because a file's bytes are named by its
     /// hash and no address a chunk holds is one the protocol writes.
     #[test]
     fn a_tree_chunk_that_names_content_is_refused() {
         use automerge::transaction::Transactable as _;
-        use automerge::{ObjType, ReadDoc as _, ScalarValue};
-        const TREE: &str = "files.tree";
+        use automerge::{ObjType, ROOT, ReadDoc as _, ScalarValue};
         let address = format!("tilo.content:{}", "a".repeat(64));
-        let anyone = |_: &Proposal<'_>| true;
-        let refused = |written: &[Written], peer: &mut Store| {
-            matches!(
-                deliver(written, peer, &anyone).as_slice(),
-                [Refusal::Undeclared(_)]
-            )
-        };
         // A field the protocol holds as text, kept as one that reads as an address.
-        let (mut device, mut peer) = tree_and_peer();
-        let ((), written) = device
-            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
-                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
-                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
-                tx.put(&node, "author", ScalarValue::Str(address.clone().into()))?;
-                Ok(())
-            })
-            .unwrap();
-        assert!(
-            refused(&[written.unwrap()], &mut peer),
-            "a field naming content is refused"
-        );
+        let (refused, unnamed) = refuses_tree(&address, |tx| {
+            let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+            let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+            tx.put(&node, "author", ScalarValue::Str(address.clone().into()))?;
+            Ok(())
+        });
+        assert!(refused, "a field naming content is refused");
+        assert!(unnamed, "a refused field names nothing to the peer");
         // A node keyed by an address.
-        let (mut device, mut peer) = tree_and_peer();
-        let ((), written) = device
-            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
-                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
-                tx.put_object(&nodes, address.as_str(), ObjType::Map)?;
-                Ok(())
-            })
-            .unwrap();
-        assert!(
-            refused(&[written.unwrap()], &mut peer),
-            "a node keyed by an address is refused"
-        );
+        let (refused, unnamed) = refuses_tree(&address, |tx| {
+            let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+            tx.put_object(&nodes, address.as_str(), ObjType::Map)?;
+            Ok(())
+        });
+        assert!(refused, "a node keyed by an address is refused");
+        assert!(unnamed, "a refused key names nothing to the peer");
         // A list, which a tree holds none of.
-        let (mut device, mut peer) = tree_and_peer();
-        let ((), written) = device
-            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
-                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
-                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
-                tx.put_object(&node, "notes", ObjType::List)?;
-                Ok(())
-            })
-            .unwrap();
-        assert!(
-            refused(&[written.unwrap()], &mut peer),
-            "a list in a tree chunk is refused"
-        );
+        let (refused, _) = refuses_tree(&address, |tx| {
+            let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+            let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+            tx.put_object(&node, "notes", ObjType::List)?;
+            Ok(())
+        });
+        assert!(refused, "a list in a tree chunk is refused");
+        // A table, which a tree holds no more than a list.
+        let (refused, _) = refuses_tree(&address, |tx| {
+            let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+            let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+            tx.put_object(&node, "rows", ObjType::Table)?;
+            Ok(())
+        });
+        assert!(refused, "a table in a tree chunk is refused");
         // A text, with an address spliced into it.
-        let (mut device, mut peer) = tree_and_peer();
-        let ((), written) = device
-            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
-                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
-                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
-                let prose = tx.put_object(&node, "note", ObjType::Text)?;
-                tx.splice_text(&prose, 0, 0, &address)?;
-                Ok(())
-            })
-            .unwrap();
-        assert!(
-            refused(&[written.unwrap()], &mut peer),
-            "a text naming content is refused"
-        );
-        assert!(
-            peer.naming_content(&address, &|_| true).is_empty(),
-            "a refused text names nothing to the peer"
-        );
+        let (refused, unnamed) = refuses_tree(&address, |tx| {
+            let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+            let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+            let prose = tx.put_object(&node, "note", ObjType::Text)?;
+            tx.splice_text(&prose, 0, 0, &address)?;
+            Ok(())
+        });
+        assert!(refused, "a text naming content is refused");
+        assert!(unnamed, "a refused text names nothing to the peer");
         // A text marked: a mark's value is a value the tree's readers read too.
-        let (mut device, mut peer) = tree_and_peer();
-        let ((), written) = device
-            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
-                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
-                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
-                let prose = tx.put_object(&node, "note", ObjType::Text)?;
-                tx.splice_text(&prose, 0, 0, "a note")?;
-                tx.mark(
-                    &prose,
-                    automerge::marks::Mark::new(
-                        "link".to_owned(),
-                        ScalarValue::Str(address.clone().into()),
-                        0,
-                        6,
-                    ),
-                    automerge::marks::ExpandMark::None,
-                )?;
-                Ok(())
-            })
-            .unwrap();
-        assert!(
-            refused(&[written.unwrap()], &mut peer),
-            "a mark naming content is refused"
-        );
-        // A table, which a tree holds no more than a list or a text.
-        let (mut device, mut peer) = tree_and_peer();
-        let ((), written) = device
-            .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
-                let (_, nodes) = tx.get(root, "nodes")?.unwrap();
-                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
-                tx.put_object(&node, "rows", ObjType::Table)?;
-                Ok(())
-            })
-            .unwrap();
-        assert!(
-            refused(&[written.unwrap()], &mut peer),
-            "a table in a tree chunk is refused"
-        );
+        let (refused, _) = refuses_tree(&address, |tx| {
+            let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+            let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+            let prose = tx.put_object(&node, "note", ObjType::Text)?;
+            tx.splice_text(&prose, 0, 0, "a note")?;
+            tx.mark(
+                &prose,
+                automerge::marks::Mark::new(
+                    "link".to_owned(),
+                    ScalarValue::Str(address.clone().into()),
+                    0,
+                    6,
+                ),
+                automerge::marks::ExpandMark::None,
+            )?;
+            Ok(())
+        });
+        assert!(refused, "a mark naming content is refused");
         // A key two maps deep, and a link in its own scheme.
         for form in [
             format!("tilo-blob://{}", "b".repeat(64)),
             format!("blake3:{}:12", "c".repeat(64)),
         ] {
-            let (mut device, mut peer) = tree_and_peer();
-            let ((), written) = device
-                .edit_content(TREE, "chunk.1", &stamp("write", "i2"), |tx, root| {
-                    let (_, nodes) = tx.get(root, "nodes")?.unwrap();
-                    let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
-                    let inner = tx.put_object(&node, "inner", ObjType::Map)?;
-                    tx.put(&inner, form.as_str(), "a value")?;
-                    Ok(())
-                })
-                .unwrap();
+            let (refused, unnamed) = refuses_tree(&form, |tx| {
+                let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
+                let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
+                let inner = tx.put_object(&node, "inner", ObjType::Map)?;
+                tx.put(&inner, form.as_str(), "a value")?;
+                Ok(())
+            });
             assert!(
-                refused(&[written.unwrap()], &mut peer),
+                refused,
                 "a key two maps deep naming content as {form:?} is refused"
             );
             assert!(
-                peer.naming_content(&form, &|_| true).is_empty(),
-                "a refused key names nothing to the peer"
+                unnamed,
+                "a refused key names nothing to the peer as {form:?}"
             );
         }
     }
