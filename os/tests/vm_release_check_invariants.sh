@@ -189,6 +189,13 @@ BROWSER
     die 'accepted a rendered page with an action failure'
   fi
   cmp "$run/display" "$out/browser-error-view-error.png"
+
+  # After reboot a restored Terminal can still show the previous hostname.
+  printf '%s\n' 'Terminal' 'cycle-tilo' 'Linux guest could not be started: payload: usr/share/locale' > "$run/display"
+  if wait_app_screen guest-error 'cycle.?tilo' 1 0; then
+    die 'accepted a stale hostname after guest image verification failed'
+  fi
+  cmp "$run/display" "$out/guest-error-view-error.png"
 )
 ok 'first login and the tour lead to the Browser app and its rendered page'
 

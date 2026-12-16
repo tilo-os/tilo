@@ -67,7 +67,7 @@ wait_screen() {
       if [[ ${6:-} == stop-at-view-error ]] &&
         ocr_flat "$out/observe.txt" | grep -Eqi \
           -e "This couldn(’|')?t be shown|the other side closed the connection|This app stopped responding|This app could not be opened|The shell couldn(’|')?t start" \
-          -e 'not found: the action of event'; then
+          -e 'not found: the action of event|guest could not be started: payload'; then
         cp -f "$image" "$out/$saved-view-error.png"
         cp -f "$out/observe.txt" "$out/$saved-view-error.txt"
         printf 'App view failed while waiting for %s\n' "$saved" >&2
