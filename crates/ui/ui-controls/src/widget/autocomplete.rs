@@ -2278,6 +2278,40 @@ fn a_view_offered_list_narrows_as_text_is_typed() {
     assert_eq!(ac.suggestions().len(), 2, "an empty field offers them all");
 }
 
+#[test]
+fn refreshing_suggestions_preserves_typing_the_host_has_not_heard() {
+    use crate::testing::dispatch;
+    use tilo_ui_base::component::{Described, Event, Intent, Value};
+    use tilo_ui_base::synthetic_input::char_key;
+
+    let queue = tilo_ui_base::Intents::default();
+    let props = |query: &str| {
+        let props = AutocompleteProps {
+            change: Event::View(Intent::new(&queue, "search", "change")),
+            status: Some(format!("Results for {query}")),
+            ..Default::default()
+        };
+        props.value.state.set(query.to_owned());
+        props
+    };
+    let mut field = Autocomplete::from_props("search", props(""));
+    field.apply_layout_external(Rect::new(0.0, 0.0, 300.0, 34.0));
+    field.begin_edit();
+    let doc = automerge::AutoCommit::new();
+    dispatch(&mut field, &char_key("b"));
+    Widget::update(&mut field, &doc, &automerge::ROOT);
+    dispatch(&mut field, &char_key("r"));
+    // The first query's results arrive before the next update reports the second key.
+    field.set_props(props("b"));
+    Widget::update(&mut field, &doc, &automerge::ROOT);
+    assert_eq!(field.text(), "br");
+    assert!(
+        matches!(queue.take().last().and_then(|event| event.value.as_ref()), Some(Value::Text(s)) if s == "br")
+    );
+    field.set_props(props("elsewhere"));
+    assert_eq!(field.text(), "elsewhere");
+}
+
 /// Typing into the field reports the text as it is edited, so a host that reads the query as the
 /// person types hears it; an edit alone is no choice, so `accept` stays silent until a row or the
 /// text is taken.

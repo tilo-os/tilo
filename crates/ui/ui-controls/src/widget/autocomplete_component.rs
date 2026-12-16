@@ -231,7 +231,9 @@ impl Described for Autocomplete {
 
     fn set_props(&mut self, props: AutocompleteProps) -> bool {
         let text = props.value.state.get();
-        if text != self.text() {
+        // Results can arrive between a keystroke and the update that
+        // reports it. Keep the pending edit while refreshing the rows.
+        if !self.edited && text != self.text() {
             self.set_text(&text);
         }
         self.set_open_list(props.open_list);
