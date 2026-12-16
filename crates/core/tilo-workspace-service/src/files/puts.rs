@@ -10,7 +10,7 @@
 //! The tree of each workspace is opened when the first file is put into it, and kept while this
 //! service runs: the service's stop lets go of the trees ([`Puts::let_go`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -47,12 +47,12 @@ pub struct FilesWatch {
     task: tokio::task::JoinHandle<()>,
 }
 
-/// An entry beneath a folder of a workspace's tree, as a watcher of that folder compares it with
-/// its last look ([`Puts::entries_below`]).
+/// An entry of a folder of a workspace's tree, as a watcher of that folder compares it with its
+/// last look ([`Puts::entries_in`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderEntry {
-    /// The entry's path below the folder looked at, with no leading slash.
-    pub path: String,
+    /// The entry's name in the folder.
+    pub name: String,
     /// Whether the entry is a folder.
     pub folder: bool,
     /// The file's size in bytes, `0` for a folder.
@@ -183,51 +183,61 @@ impl Puts {
         Ok(FilesWatch { task })
     }
 
-    /// Every entry `folder` of `workspace` holds, everything beneath it too, as the tree has it
-    /// now: what a watcher of the folder compares with its last look to know what moved inside
-    /// it, the folder itself being the root when empty.
+    /// What each of `folders` of `workspace` holds directly, as `view` shows it: an entry the
+    /// view does not hold is absent, as a files mount leaves it out. A folder that is not one of
+    /// the tree now is absent from the answer. Only the folders named are read, so what a look
+    /// costs follows the folders that changed and not the size of the tree.
     ///
     /// # Errors
-    /// A path that leaves the workspace or names no folder of it, or this device does not hold
-    /// the workspace.
-    pub async fn entries_below(
+    /// A path that leaves the workspace, or this device does not hold the workspace.
+    pub async fn entries_in(
         &self,
         workspace: WorkspaceId,
-        folder: &str,
-    ) -> Result<Vec<FolderEntry>, String> {
-        let folder = super::paths::path_of(folder)?;
-        let mut entries = Vec::new();
+        folders: &[String],
+        view: &super::access::FilesView,
+    ) -> Result<BTreeMap<String, Vec<FolderEntry>>, String> {
+        let folders = folders
+            .iter()
+            .map(|folder| super::paths::path_of(folder))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut listed = BTreeMap::new();
         self.read(workspace, &mut |tree| {
-            entries.clear();
-            let start = tree
-                .resolve_path_ino(&folder)
-                .ok_or_else(|| format!("{folder:?} is no folder of this workspace"))?;
-            // Each folder is taken with the path its entries are named by below the folder looked
-            // at, and the path it stands at in the tree, which a failure names.
-            let mut folders = vec![(start, String::new(), folder.clone())];
-            while let Some((ino, at, held)) = folders.pop() {
-                let children = tree
-                    .readdir(ino)
-                    .ok_or_else(|| format!("{held:?} is no folder of this workspace"))?;
+            listed.clear();
+            for folder in &folders {
+                let Some(children) = tree
+                    .resolve_path_ino(folder)
+                    .and_then(|ino| tree.readdir(ino))
+                else {
+                    continue;
+                };
+                let mut entries = Vec::new();
                 for (child, _, name) in children {
-                    // A name that is not UTF-8 is no path a listing offers, and the tree lists
-                    // its dot entries as any directory does.
-                    let Ok(name) = String::from_utf8(name.as_bytes().to_vec()) else {
+                    // A name is read as the host names it, as the tree's watch names the folders
+                    // that moved; one that is not UTF-8 is no path a listing offers, and the
+                    // tree lists its dot entries as any directory does.
+                    let Some(name) = tilo_fs::node::host_name(name.as_bytes())
+                        .to_str()
+                        .map(str::to_owned)
+                    else {
                         continue;
                     };
                     if name == "." || name == ".." {
                         continue;
                     }
+                    let path = if folder.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{folder}/{name}")
+                    };
+                    if !view.shows(&path) {
+                        continue;
+                    }
                     let Some(attr) = tree.getattr(child) else {
                         continue;
                     };
-                    let path = if at.is_empty() {
-                        name
-                    } else {
-                        format!("{at}/{name}")
-                    };
                     let is_folder = attr.kind == tilo_fs::node::FileType::Directory;
                     entries.push(FolderEntry {
+                        name,
                         folder: is_folder,
                         size: if is_folder { 0 } else { attr.size },
                         modified_ms: attr
@@ -236,23 +246,14 @@ impl Puts {
                             .map_or(0, |since| {
                                 u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
                             }),
-                        path: path.clone(),
                     });
-                    if is_folder {
-                        let below = if folder.is_empty() {
-                            path.clone()
-                        } else {
-                            format!("{folder}/{path}")
-                        };
-                        folders.push((child, path, below));
-                    }
                 }
+                listed.insert(folder.clone(), entries);
             }
             Ok(serde_json::Value::Null)
         })
         .await?;
-        entries.sort_by(|one, other| one.path.cmp(&other.path));
-        Ok(entries)
+        Ok(listed)
     }
 
     /// The tree `workspace`'s files are changed and read through, holding the workspace here,

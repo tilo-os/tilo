@@ -1728,11 +1728,11 @@ impl Runner {
         let changes: Vec<FolderChange> = self.folders.changes(&self.workspaces).await;
         let mut firings = Vec::new();
         for change in &changes {
-            for armed in self
-                .armed
-                .iter()
-                .filter(|armed| armed.workspace == change.workspace && !armed.shortcut.paused)
-            {
+            for armed in self.armed.iter().filter(|armed| {
+                armed.workspace == change.workspace
+                    && armed.saver == change.saver
+                    && !armed.shortcut.paused
+            }) {
                 for trigger in &armed.shortcut.triggers {
                     if matches!(trigger, TriggerSpec::FileChanged { capability } if *capability == change.capability)
                     {

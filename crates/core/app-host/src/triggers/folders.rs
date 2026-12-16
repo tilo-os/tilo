@@ -6,6 +6,9 @@
 //! A shortcut's folder is a path of its workspace's tree, watched where this device holds that
 //! tree: no mount of the workspace's files is needed, and a device that serves none of them still
 //! fires the shortcut.
+//! A folder holds what the shortcut's saver sees of it, as a files mount serving them shows it:
+//! a file they cannot see is no change of theirs. The tree's watch names the folders that moved,
+//! and only those are read again, so a change costs the folder it is in, not the whole tree.
 //! A file is reported once, and only after it has stopped changing: dropping one file into a folder
 //! makes the tree move the same folder several times on the way, so a shortcut watching the folder
 //! would otherwise run again and again on a file it already has. A first sighting of a file
@@ -14,10 +17,8 @@
 //! file settles keeps it settling.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path};
 use std::time::{Duration, Instant};
 
-use tilo_automation::TriggerSpec;
 use tilo_workspace_service::workspaces::Workspaces;
 
 use super::Armed;
@@ -25,7 +26,13 @@ use super::Armed;
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 use std::collections::BTreeSet;
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+use std::path::Path;
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+use std::sync::Arc;
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 use tilo_server_protocol::WorkspaceId;
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+use tilo_workspace_service::files::access::FilesView;
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 use tilo_workspace_service::files::{FilesWatch, FolderEntry};
 
@@ -48,20 +55,23 @@ impl FileChange {
     }
 }
 
-/// A folder a file-changed trigger watches: the folder the capability `capability` of `workspace`
-/// shares with the shortcut's saver, as a path in that workspace's tree, the root being empty.
+/// A folder a file-changed trigger watches for `saver`, whose shortcut it is: the folder the
+/// capability `capability` of `workspace` shares with them, as a path in that workspace's tree,
+/// the root being empty. What is in it is what `saver` sees of it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WatchedFolder {
     pub workspace: String,
     pub capability: String,
+    pub saver: String,
     pub folder: String,
 }
 
-/// One file that changed inside a watched folder.
+/// One file that changed inside a watched folder, as its saver sees the folder.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FolderChange {
     pub workspace: String,
     pub capability: String,
+    pub saver: String,
     /// The file's path inside the folder.
     pub file: String,
     pub change: FileChange,
@@ -71,8 +81,13 @@ impl FolderChange {
     /// Whether `other` is about the same file, so one file settling is one change however many
     /// kinds of change it made.
     fn same_file(&self, other: &Self) -> bool {
-        (&self.workspace, &self.capability, &self.file)
-            == (&other.workspace, &other.capability, &other.file)
+        (&self.workspace, &self.capability, &self.saver, &self.file)
+            == (
+                &other.workspace,
+                &other.capability,
+                &other.saver,
+                &other.file,
+            )
     }
 }
 
@@ -80,8 +95,11 @@ impl FolderChange {
 /// shortcut's workspace; it watches that capability's folder only while the capability is a
 /// filesystem grant the saver may still read through, so a revoked or narrowed grant stops the
 /// watch.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 #[must_use]
 pub fn watched_folders(armed: &[Armed]) -> Vec<WatchedFolder> {
+    use tilo_automation::TriggerSpec;
+
     let mut folders = Vec::new();
     for armed in armed {
         let saver = tilo_actions::Actor::from(tilo_actions::MemberId::person(armed.saver.clone()));
@@ -93,18 +111,25 @@ pub fn watched_folders(armed: &[Armed]) -> Vec<WatchedFolder> {
             else {
                 continue;
             };
-            match tree_folder(&path, &armed.workspace) {
-                Ok(folder) => folders.push(WatchedFolder {
-                    workspace: armed.workspace.clone(),
-                    capability: capability.clone(),
-                    folder,
-                }),
-                Err(why) => tracing::warn!(
-                    %why,
+            // The folder is read as the access list reads the mount's paths: a workspace's own
+            // files are at `.workspaces/<id>` of the mount, and the device's folders beside them
+            // are in no tree.
+            let Some(folder) =
+                tilo_workspace_service::files::access::tree_path(&path, &armed.workspace)
+            else {
+                tracing::warn!(
                     path = %path.display(),
-                    "a shortcut folder is not in its workspace's tree"
-                ),
-            }
+                    workspace = %armed.workspace,
+                    "a shortcut folder is not in its workspace's tree: it is not watched"
+                );
+                continue;
+            };
+            folders.push(WatchedFolder {
+                workspace: armed.workspace.clone(),
+                capability: capability.clone(),
+                saver: armed.saver.clone(),
+                folder,
+            });
         }
     }
     folders.sort();
@@ -112,58 +137,60 @@ pub fn watched_folders(armed: &[Armed]) -> Vec<WatchedFolder> {
     folders
 }
 
-/// The folder `path`, as a mount of the workspace's files names it, within `workspace`'s tree:
-/// the root is empty and every other path has no leading or trailing slash. A path outside the
-/// mount, or one in another workspace's part of it, is no folder this workspace's tree holds.
-fn tree_folder(path: &Path, workspace: &str) -> Result<String, String> {
-    let outside = || format!("{:?} is outside the workspace mount", path.display());
-    let rest = path
-        .strip_prefix(tilo_paths::WORKSPACE_MOUNT)
-        .map_err(|_| outside())?;
-    let mut parts = Vec::new();
-    for component in rest.components() {
-        match component {
-            Component::Normal(name) => parts.push(name.to_string_lossy().into_owned()),
-            Component::CurDir => {}
-            _ => return Err(outside()),
-        }
-    }
-    if parts
-        .first()
-        .is_some_and(|first| first == tilo_paths::WORKSPACE_TREES_DIR)
-    {
-        let id = parts
-            .get(1)
-            .ok_or_else(|| format!("{:?} names no workspace's part", path.display()))?;
-        if id != workspace {
-            return Err(format!(
-                "{:?} is a folder of another workspace's part",
-                path.display()
-            ));
-        }
-        parts.drain(..2);
-    }
-    Ok(parts.join("/"))
+/// A build without the workspace's trees watches no folder: triggers run where one is.
+#[cfg(not(all(feature = "files", not(target_arch = "wasm32"))))]
+#[must_use]
+pub fn watched_folders(_armed: &[Armed]) -> Vec<WatchedFolder> {
+    Vec::new()
 }
 
 /// How long a file must go untouched before the change is reported, so one write of a file is one
 /// change.
 pub const SETTLE: Duration = Duration::from_millis(1500);
 
+/// The folders of a workspace's tree its watch said moved, by the workspace's id.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+type Moved = (String, Vec<String>);
+
+/// What a watched folder held at the last look.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+#[derive(Debug)]
+enum Look {
+    /// Not read yet: this device does not hold the workspace's tree, or did not when it last
+    /// asked. What the folder holds once it is read is where changes start from.
+    Unread,
+    /// The folder is not in the tree: what it holds once it is there appeared in it.
+    Absent,
+    /// What the folder and each folder beneath it held, by its path below the watched folder
+    /// (the folder itself being empty), each entry by its name.
+    Held(BTreeMap<String, BTreeMap<String, Shape>>),
+}
+
 /// A watcher over the folders file-changed triggers name.
 #[derive(Default)]
 pub struct FolderWatch {
     folders: Vec<WatchedFolder>,
-    /// What each watched folder held at the last look, by workspace and the folder's path in its
-    /// tree.
+    /// What each watched folder held at the last look.
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-    seen: BTreeMap<(String, String), BTreeMap<String, Shape>>,
-    /// The folders each workspace's tree said moved, as its watch reports them.
+    looks: BTreeMap<WatchedFolder, Look>,
+    /// What each saver sees of each workspace's files, by workspace and saver, with the
+    /// announcement of a policy change it was read after.
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-    moved: Option<tokio::sync::mpsc::UnboundedReceiver<(String, Vec<String>)>>,
+    views: BTreeMap<(String, String), (u64, Arc<FilesView>)>,
+    /// Where each workspace's tree watch tells which of its folders moved, and where it is read.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    moved: Option<(
+        tokio::sync::mpsc::UnboundedSender<Moved>,
+        tokio::sync::mpsc::UnboundedReceiver<Moved>,
+    )>,
     /// The tree watches of the workspaces the folders are in: they stop when these are dropped.
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-    watches: Vec<FilesWatch>,
+    watches: BTreeMap<String, FilesWatch>,
+    /// The workspaces whose tree watch did not start, already said: each look asks again.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    unwatched: BTreeSet<String>,
+    /// How many entries the last look listed.
+    listed: usize,
     /// Changes seen but not yet reported, and when each file was last seen changing.
     settling: BTreeMap<FolderChange, Instant>,
 }
@@ -179,134 +206,330 @@ impl std::fmt::Debug for FolderWatch {
 
 impl FolderWatch {
     /// Watch exactly `folders` from now on, through the trees of the workspaces this device
-    /// holds. A folder whose workspace this device does not hold is not watched.
+    /// holds. A folder whose workspace this device does not hold yet is watched once it does.
     pub async fn watch(&mut self, workspaces: &Workspaces, folders: Vec<WatchedFolder>) {
         if folders == self.folders {
             return;
         }
         self.folders = folders;
         self.settling.clear();
+        self.listed = 0;
         #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-        self.watch_trees(workspaces).await;
+        {
+            self.watches.clear();
+            self.unwatched.clear();
+            self.views.clear();
+            self.moved = None;
+            self.looks = self
+                .folders
+                .iter()
+                .map(|folder| (folder.clone(), Look::Unread))
+                .collect();
+            if !self.folders.is_empty() {
+                self.moved = Some(tokio::sync::mpsc::unbounded_channel());
+            }
+            // What the folders hold now is where their changes start from: nothing is reported.
+            let _ = self.catch_up(workspaces).await;
+        }
         #[cfg(not(all(feature = "files", not(target_arch = "wasm32"))))]
         let _ = workspaces;
     }
 
-    /// Watch each workspace's tree, and remember what the folders hold now: what a change of the
-    /// tree is compared with from then on.
+    /// How many entries the last look at the folders listed: what reading the changes cost,
+    /// which follows the folders that moved and not the size of the folders watched.
+    #[must_use]
+    pub const fn listed(&self) -> usize {
+        self.listed
+    }
+
+    /// Start the tree watch of each workspace that has none yet, and read each folder not read
+    /// yet: a watch that did not start, or a folder that could not be read or was not there, is
+    /// asked for again at every look, so none is lost. A folder that comes into the tree reports
+    /// what it holds as appeared there.
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-    async fn watch_trees(&mut self, workspaces: &Workspaces) {
-        self.watches.clear();
-        self.seen.clear();
-        self.moved = None;
-        if self.folders.is_empty() {
-            return;
-        }
-        let (sender, moved) = tokio::sync::mpsc::unbounded_channel();
-        self.moved = Some(moved);
-        let mut watching: BTreeSet<&str> = BTreeSet::new();
-        for folder in &self.folders {
-            if !watching.insert(folder.workspace.as_str()) {
+    async fn catch_up(&mut self, workspaces: &Workspaces) -> Vec<FolderChange> {
+        let Some((sender, _)) = self.moved.as_ref() else {
+            return Vec::new();
+        };
+        let sender = sender.clone();
+        let wanted: BTreeSet<String> = self
+            .folders
+            .iter()
+            .map(|folder| folder.workspace.clone())
+            .collect();
+        for workspace in wanted {
+            if self.watches.contains_key(&workspace) {
                 continue;
             }
-            let Some(id) = WorkspaceId::parse(&folder.workspace) else {
-                tracing::warn!(
-                    workspace = %folder.workspace,
-                    "a shortcut folder is not watched: no workspace has that id"
-                );
-                continue;
+            let started = match WorkspaceId::parse(&workspace) {
+                Some(id) => {
+                    let sender = sender.clone();
+                    let told = workspace.clone();
+                    workspaces
+                        .puts()
+                        .watch(id, move |moved| {
+                            let _ = sender.send((told.clone(), moved));
+                        })
+                        .await
+                }
+                None => Err(format!("{workspace:?} is no workspace's id")),
             };
-            let sender = sender.clone();
-            let workspace = folder.workspace.clone();
-            let started = workspaces
-                .puts()
-                .watch(id, move |moved| {
-                    let _ = sender.send((workspace.clone(), moved));
-                })
-                .await;
             match started {
-                Ok(watch) => self.watches.push(watch),
+                Ok(watch) => {
+                    self.unwatched.remove(&workspace);
+                    self.watches.insert(workspace, watch);
+                }
+                Err(why) => {
+                    if self.unwatched.insert(workspace.clone()) {
+                        tracing::warn!(
+                            %why,
+                            %workspace,
+                            "a shortcut folder is not watched yet: the workspace's tree is not \
+                             held here; it is asked for again at every look"
+                        );
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        let folders = self.folders.clone();
+        for folder in &folders {
+            let came = match self.looks.get(folder) {
+                Some(Look::Unread) => false,
+                Some(Look::Absent) => true,
+                _ => continue,
+            };
+            // A folder read before its tree's watch starts would miss what moved in between.
+            if !self.watches.contains_key(&folder.workspace) {
+                continue;
+            }
+            match self.read_whole(workspaces, folder).await {
+                Ok(Some(held)) => {
+                    if came {
+                        for (at, entries) in &held {
+                            for name in entries.keys() {
+                                found.push(inside(folder, &joined(at, name), FileChange::Created));
+                            }
+                        }
+                    }
+                    self.looks.insert(folder.clone(), Look::Held(held));
+                }
+                Ok(None) => {
+                    self.looks.insert(folder.clone(), Look::Absent);
+                }
+                // Its tree is watched, so this is a read that failed, not a tree still to come.
                 Err(why) => tracing::warn!(
                     %why,
                     workspace = %folder.workspace,
-                    "a shortcut folder is not watched: this device does not hold the workspace's tree"
+                    folder = %folder.folder,
+                    "a shortcut folder could not be read; it is asked for again at every look"
                 ),
             }
         }
-        let folders = self.folders.clone();
-        for folder in &folders {
-            if let Err(why) = self.remember(workspaces, folder).await {
-                tracing::info!(
-                    %why,
-                    workspace = %folder.workspace,
-                    folder = %folder.folder,
-                    "a shortcut folder is not watched: it is not in the workspace's tree here"
-                );
-            }
-        }
+        found
     }
 
-    /// Read what `folder` of its workspace holds now, answering it and keeping it as the look
-    /// later changes are compared with.
+    /// What `saver` sees of `workspace`'s files, read again whenever a policy may have changed.
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-    async fn remember(
+    async fn view(
+        &mut self,
+        workspaces: &Workspaces,
+        workspace: &str,
+        saver: &str,
+    ) -> Result<Arc<FilesView>, String> {
+        let epoch = tilo_identity::policy_change::epoch();
+        let key = (workspace.to_owned(), saver.to_owned());
+        if let Some((at, view)) = self.views.get(&key)
+            && *at == epoch
+        {
+            return Ok(Arc::clone(view));
+        }
+        let id = WorkspaceId::parse(workspace)
+            .ok_or_else(|| format!("{workspace:?} is no workspace's id"))?;
+        let view = Arc::new(workspaces.files_view(id, saver).await?);
+        self.views.insert(key, (epoch, Arc::clone(&view)));
+        Ok(view)
+    }
+
+    /// What `at`, folders below `folder` by their paths below it, hold now as `folder`'s saver
+    /// sees them, each by its name: a folder that is not there now is absent.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    async fn list(
         &mut self,
         workspaces: &Workspaces,
         folder: &WatchedFolder,
-    ) -> Result<BTreeMap<String, Shape>, String> {
+        at: &[String],
+    ) -> Result<BTreeMap<String, BTreeMap<String, Shape>>, String> {
+        let view = self
+            .view(workspaces, &folder.workspace, &folder.saver)
+            .await?;
         let id = WorkspaceId::parse(&folder.workspace)
             .ok_or_else(|| format!("{:?} is no workspace's id", folder.workspace))?;
-        let now: BTreeMap<String, Shape> = workspaces
-            .puts()
-            .entries_below(id, &folder.folder)
-            .await?
-            .iter()
-            .map(|entry| (entry.path.clone(), Shape::of(entry)))
-            .collect();
-        self.seen.insert(
-            (folder.workspace.clone(), folder.folder.clone()),
-            now.clone(),
-        );
-        Ok(now)
+        let paths: Vec<String> = at.iter().map(|at| joined(&folder.folder, at)).collect();
+        let mut listed = workspaces.puts().entries_in(id, &paths, &view).await?;
+        let mut held = BTreeMap::new();
+        for (below, path) in at.iter().zip(&paths) {
+            let Some(entries) = listed.remove(path) else {
+                continue;
+            };
+            self.listed = self.listed.saturating_add(entries.len());
+            held.insert(
+                below.clone(),
+                entries
+                    .into_iter()
+                    .map(|entry| {
+                        let shape = Shape::of(&entry);
+                        (entry.name, shape)
+                    })
+                    .collect(),
+            );
+        }
+        Ok(held)
+    }
+
+    /// Everything `folder` holds now, each folder beneath it too, as its saver sees it: `None`
+    /// when the folder is not in the tree.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    async fn read_whole(
+        &mut self,
+        workspaces: &Workspaces,
+        folder: &WatchedFolder,
+    ) -> Result<Option<BTreeMap<String, BTreeMap<String, Shape>>>, String> {
+        let mut held = BTreeMap::new();
+        let mut next = vec![String::new()];
+        while !next.is_empty() {
+            let listed = self.list(workspaces, folder, &next).await?;
+            if held.is_empty() && !listed.contains_key("") {
+                return Ok(None);
+            }
+            next = listed
+                .iter()
+                .flat_map(|(at, entries)| {
+                    entries
+                        .iter()
+                        .filter(|(_, shape)| shape.folder)
+                        .map(|(name, _)| joined(at, name))
+                })
+                .collect();
+            held.extend(listed);
+        }
+        Ok(Some(held))
+    }
+
+    /// What changed in `folder` at `moved`, the folders at or below it that its tree's watch
+    /// said moved, by their paths below it: only those are read, and each folder that appeared
+    /// in them, so a change costs what moved and not what the folder holds.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    async fn read_moved(
+        &mut self,
+        workspaces: &Workspaces,
+        folder: &WatchedFolder,
+        moved: BTreeSet<String>,
+    ) -> Vec<FolderChange> {
+        let mut found = Vec::new();
+        let Some(Look::Held(mut held)) = self.looks.remove(folder) else {
+            return found;
+        };
+        let mut next: Vec<String> = moved.into_iter().collect();
+        while !next.is_empty() {
+            let mut listed = match self.list(workspaces, folder, &next).await {
+                Ok(listed) => listed,
+                Err(why) => {
+                    tracing::warn!(
+                        %why,
+                        workspace = %folder.workspace,
+                        folder = %folder.folder,
+                        "a shortcut folder could not be read again"
+                    );
+                    break;
+                }
+            };
+            let mut deeper = Vec::new();
+            for at in next {
+                let Some(now) = listed.remove(&at) else {
+                    if at.is_empty() {
+                        // The watched folder itself went: everything in it went with it, and
+                        // what is there once it is back appeared in it.
+                        gone_below(folder, &mut held, "", &mut found);
+                        self.looks.insert(folder.clone(), Look::Absent);
+                        return found;
+                    }
+                    // A folder below that went is told by the folder holding it.
+                    continue;
+                };
+                let was = held.remove(&at).unwrap_or_default();
+                for (name, shape) in &now {
+                    let path = joined(&at, name);
+                    let change = match was.get(name) {
+                        None => FileChange::Created,
+                        // A name that is another kind of entry than it was is an entry here now:
+                        // the one it was is gone, and this one appeared.
+                        Some(before) if before.folder != shape.folder => {
+                            if before.folder {
+                                gone_below(folder, &mut held, &path, &mut found);
+                            }
+                            FileChange::Created
+                        }
+                        Some(before) if !shape.folder && before != shape => FileChange::Modified,
+                        Some(_) => continue,
+                    };
+                    if change == FileChange::Created && shape.folder {
+                        deeper.push(path.clone());
+                    }
+                    found.push(inside(folder, &path, change));
+                }
+                for (name, shape) in was.iter().filter(|(name, _)| !now.contains_key(*name)) {
+                    let path = joined(&at, name);
+                    if shape.folder {
+                        gone_below(folder, &mut held, &path, &mut found);
+                    }
+                    found.push(inside(folder, &path, FileChange::Removed));
+                }
+                held.insert(at, now);
+            }
+            next = deeper;
+        }
+        self.looks.insert(folder.clone(), Look::Held(held));
+        found
     }
 
     /// What the tree watches reported since the last look, as changes inside the watched folders
-    /// the moved folders lie in.
+    /// the moved folders lie in, and what the folders read for the first time brought.
     #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
     async fn look(&mut self, workspaces: &Workspaces) -> Vec<FolderChange> {
-        let mut moved = Vec::new();
-        if let Some(receiver) = self.moved.as_mut() {
-            while let Ok(report) = receiver.try_recv() {
-                moved.push(report);
+        self.listed = 0;
+        let mut moved: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        if let Some((_, receiver)) = self.moved.as_mut() {
+            while let Ok((workspace, at)) = receiver.try_recv() {
+                moved.entry(workspace).or_default().extend(at);
             }
         }
+        let mut seen = self.catch_up(workspaces).await;
         let folders = self.folders.clone();
-        let mut rereading: BTreeSet<(String, String)> = BTreeSet::new();
-        for (workspace, at) in &moved {
-            for folder in folders
+        for folder in &folders {
+            let Some(at) = moved.get(&folder.workspace) else {
+                continue;
+            };
+            let mut below: BTreeSet<String> = at
                 .iter()
-                .filter(|folder| folder.workspace == *workspace)
-                .filter(|folder| at.iter().any(|moved| holds(&folder.folder, moved)))
-            {
-                rereading.insert((folder.workspace.clone(), folder.folder.clone()));
+                .filter_map(|moved| inside_path(&folder.folder, moved))
+                .collect();
+            // A folder above the watched one moved: the watched folder may have gone or come
+            // back, which only its own listing says.
+            if at.iter().any(|moved| above(moved, &folder.folder)) {
+                below.insert(String::new());
             }
+            if below.is_empty() || !matches!(self.looks.get(folder), Some(Look::Held(_))) {
+                continue;
+            }
+            seen.extend(self.read_moved(workspaces, folder, below).await);
         }
-        let mut seen = Vec::new();
-        for folder in folders
-            .iter()
-            .filter(|folder| rereading.contains(&(folder.workspace.clone(), folder.folder.clone())))
-        {
-            let key = (folder.workspace.clone(), folder.folder.clone());
-            let was = self.seen.get(&key).cloned().unwrap_or_default();
-            match self.remember(workspaces, folder).await {
-                Ok(now) => seen.extend(delta(folder, &was, &now)),
-                Err(why) => tracing::warn!(
-                    %why,
-                    workspace = %folder.workspace,
-                    folder = %folder.folder,
-                    "a shortcut folder could not be read again"
-                ),
-            }
+        if self.listed > 0 {
+            tracing::debug!(
+                listed = self.listed,
+                changes = seen.len(),
+                "shortcut folders read again"
+            );
         }
         seen
     }
@@ -377,7 +600,7 @@ struct Shape {
 
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 impl Shape {
-    fn of(entry: &FolderEntry) -> Self {
+    const fn of(entry: &FolderEntry) -> Self {
         Self {
             folder: entry.folder,
             size: entry.size,
@@ -386,40 +609,55 @@ impl Shape {
     }
 }
 
-/// Whether the folder `folder` of a workspace's tree holds `path`: itself, or anything below it.
-/// The tree's root holds everything.
+/// `path` below `folder`, both paths of a workspace's tree as its watch names them (the root
+/// being empty), compared name by name: `None` when `path` is not `folder` or below it, and empty
+/// when it is `folder` itself.
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-fn holds(folder: &str, path: &str) -> bool {
-    folder.is_empty()
-        || path == folder
-        || path
-            .strip_prefix(folder)
-            .is_some_and(|rest| rest.starts_with('/'))
+fn inside_path(folder: &str, path: &str) -> Option<String> {
+    Path::new(path)
+        .strip_prefix(folder)
+        .ok()
+        .and_then(Path::to_str)
+        .map(str::to_owned)
 }
 
-/// What changed inside `folder` between what it held before (`was`) and what it holds now (`now`).
+/// Whether `path` is a folder above `folder`, both paths of a workspace's tree.
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-fn delta(
+fn above(path: &str, folder: &str) -> bool {
+    path != folder && Path::new(folder).starts_with(path)
+}
+
+/// `name` within `folder`, a path relative to the same place (`folder` empty being that place).
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+fn joined(folder: &str, name: &str) -> String {
+    match (folder.is_empty(), name.is_empty()) {
+        (true, _) => name.to_owned(),
+        (_, true) => folder.to_owned(),
+        _ => format!("{folder}/{name}"),
+    }
+}
+
+/// Forget what `held` kept at and below `at`, a folder below `folder` that went, each entry it
+/// held reported removed.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+fn gone_below(
     folder: &WatchedFolder,
-    was: &BTreeMap<String, Shape>,
-    now: &BTreeMap<String, Shape>,
-) -> Vec<FolderChange> {
-    let mut found = Vec::new();
-    for (path, shape) in now {
-        let change = match was.get(path) {
-            None => FileChange::Created,
-            // A name that is another kind of entry than it was is an entry here now: the one it
-            // was is gone, and this one appeared.
-            Some(before) if before.folder != shape.folder => FileChange::Created,
-            Some(before) if !shape.folder && before != shape => FileChange::Modified,
-            Some(_) => continue,
-        };
-        found.push(inside(folder, path, change));
+    held: &mut BTreeMap<String, BTreeMap<String, Shape>>,
+    at: &str,
+    found: &mut Vec<FolderChange>,
+) {
+    let gone: Vec<String> = held
+        .keys()
+        .filter(|below| inside_path(at, below).is_some())
+        .cloned()
+        .collect();
+    for below in gone {
+        if let Some(entries) = held.remove(&below) {
+            for name in entries.keys() {
+                found.push(inside(folder, &joined(&below, name), FileChange::Removed));
+            }
+        }
     }
-    for path in was.keys().filter(|path| !now.contains_key(*path)) {
-        found.push(inside(folder, path, FileChange::Removed));
-    }
-    found
 }
 
 /// The change `change` of `path`, a path inside `folder`, as a [`FolderChange`].
@@ -428,6 +666,7 @@ fn inside(folder: &WatchedFolder, path: &str, change: FileChange) -> FolderChang
     FolderChange {
         workspace: folder.workspace.clone(),
         capability: folder.capability.clone(),
+        saver: folder.saver.clone(),
         file: path.to_owned(),
         change,
     }
@@ -442,85 +681,43 @@ mod tests {
         WatchedFolder {
             workspace: "workspace".into(),
             capability: "inbox-read".into(),
+            saver: "saver".into(),
             folder: folder.into(),
         }
     }
 
-    fn shape(size: u64, modified_ms: u64) -> Shape {
-        Shape {
-            folder: false,
-            size,
-            modified_ms,
-        }
-    }
-
-    fn directory() -> Shape {
-        Shape {
-            folder: true,
-            size: 0,
-            modified_ms: 1,
-        }
-    }
-
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
     #[test]
-    fn a_folder_holds_itself_and_everything_below_it() {
-        assert!(holds("", "Inbox/scan.pdf"));
-        assert!(holds("Inbox", "Inbox"));
-        assert!(holds("Inbox", "Inbox/scan.pdf"));
-        assert!(holds("Inbox", "Inbox/sub/scan.pdf"));
-        assert!(!holds("Inbox", "Inboxed/scan.pdf"));
-        assert!(!holds("Inbox/sub", "Inbox/scan.pdf"));
-    }
-
-    #[test]
-    fn the_mounts_folder_is_a_path_of_the_workspaces_tree() {
+    fn a_folder_holds_itself_and_everything_below_it_name_by_name() {
         assert_eq!(
-            tree_folder(Path::new("/var/workspace"), "w"),
-            Ok(String::new())
+            inside_path("", "Inbox/scan.pdf").as_deref(),
+            Some("Inbox/scan.pdf")
         );
+        assert_eq!(inside_path("Inbox", "Inbox").as_deref(), Some(""));
         assert_eq!(
-            tree_folder(Path::new("/var/workspace/Inbox"), "w"),
-            Ok("Inbox".into())
+            inside_path("Inbox", "Inbox/sub/scan.pdf").as_deref(),
+            Some("sub/scan.pdf")
         );
-        assert_eq!(
-            tree_folder(Path::new("/var/workspace/.workspaces/w/Inbox/sub"), "w"),
-            Ok("Inbox/sub".into())
-        );
-        assert!(tree_folder(Path::new("/var/workspacex/Inbox"), "w").is_err());
-        assert!(tree_folder(Path::new("/var/workspace/.workspaces/other/Inbox"), "w").is_err());
-        assert!(tree_folder(Path::new("/var/workspace/../etc"), "w").is_err());
-    }
-
-    #[test]
-    fn a_look_reports_what_appeared_moved_and_went_inside_a_watched_folder() {
-        let folder = watching("Inbox");
-        let was = BTreeMap::from([
-            ("scan.pdf".to_owned(), shape(2, 10)),
-            ("gone.pdf".to_owned(), shape(4, 10)),
-            ("photos".to_owned(), directory()),
-        ]);
-        let now = BTreeMap::from([
-            ("scan.pdf".to_owned(), shape(9, 20)),
-            ("new.pdf".to_owned(), shape(1, 30)),
-            ("photos".to_owned(), directory()),
-        ]);
-        let mut seen = delta(&folder, &was, &now);
-        seen.sort();
-        assert_eq!(
-            seen,
-            [
-                inside(&folder, "gone.pdf", FileChange::Removed),
-                inside(&folder, "new.pdf", FileChange::Created),
-                inside(&folder, "scan.pdf", FileChange::Modified),
-            ]
-        );
+        assert_eq!(inside_path("Inbox", "Inboxed/scan.pdf"), None);
+        assert_eq!(inside_path("Inbox/sub", "Inbox"), None);
+        assert!(above("", "Inbox"));
+        assert!(above("Inbox", "Inbox/sub"));
+        assert!(!above("Inbox", "Inbox"));
+        assert!(!above("Inbox/sub", "Inbox"));
+        assert!(!above("Inbox", "Inboxed/sub"));
     }
 
     #[test]
     fn a_file_is_reported_once_it_stops_changing() {
         let folder = watching("Inbox");
         let start = Instant::now();
-        let write = |change| inside(&folder, "Inbox/scan.pdf", change);
+        let write = |change| FolderChange {
+            workspace: folder.workspace.clone(),
+            capability: folder.capability.clone(),
+            saver: folder.saver.clone(),
+            file: "scan.pdf".to_owned(),
+            change,
+        };
         let mut seen = Vec::new();
         let mut watch = FolderWatch::default();
         // A file written, and written again a moment later, settles from the second write: the

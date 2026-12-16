@@ -339,7 +339,9 @@ async fn a_file_in_a_watched_folder_fires_its_shortcut_from_the_workspace_tree()
             WorkspaceMembershipCommand::Settings(SettingsChange::GrantSandbox {
                 capability: tilo_capabilities::CapOverride::grant(
                     tilo_action_policy::Grantee::person(saver.clone()),
-                    tilo_capabilities::Scope::FsPath("/var/workspace/Inbox".into()),
+                    tilo_capabilities::Scope::FsPath(format!(
+                        "/var/workspace/.workspaces/{workspace}/Inbox"
+                    )),
                     tilo_capabilities::Access::Read,
                 )
                 .with_id("inbox"),
@@ -476,43 +478,19 @@ async fn a_file_its_saver_cannot_see_is_no_change_of_a_folder_shortcut() {
                 owner_person.clone(),
             ),
         },
-        WorkspaceMembershipCommand::Settings(SettingsChange::GrantSandbox {
-            capability: tilo_capabilities::CapOverride::grant(
-                Grantee::person(saver.clone()),
-                tilo_capabilities::Scope::FsPath(format!(
-                    "/var/workspace/.workspaces/{workspace}/Inbox"
-                )),
-                tilo_capabilities::Access::Read,
-            )
-            .with_id("inbox"),
-        }),
     ] {
         workspaces
             .commit_own_membership(&workspace, command, None)
             .await
             .unwrap();
     }
-    let described = workspaces
-        .described()
-        .await
-        .into_iter()
-        .find(|described| described.id().to_string() == workspace)
-        .expect("the workspace is held here");
-    let shortcut: Shortcut = serde_json::from_value(json!({
-        "id": "tidy",
-        "name": "Tidy",
-        "steps": [],
-        "triggers": [{"trigger": "file_changed", "capability": "inbox"}],
-    }))
-    .unwrap();
-    let armed = [Armed {
-        workspace: workspace.clone(),
-        shortcut,
-        saver: saver.clone(),
-        agent: None,
-        starter: theirs.device_public_key,
-        described,
-    }];
+    let armed = [armed_on_folder(
+        workspaces,
+        &workspace,
+        (&saver, theirs.device_public_key),
+        "Inbox",
+    )
+    .await];
     let mut watch = folders::FolderWatch::default();
     watch
         .watch(workspaces, folders::watched_folders(&armed))
@@ -521,46 +499,30 @@ async fn a_file_its_saver_cannot_see_is_no_change_of_a_folder_shortcut() {
     // The file the saver cannot see comes first, so it would settle no later than theirs.
     tree_file(&puts, id, "Inbox", "a-secret.pdf").await;
     tree_file(&puts, id, "Inbox/mine", "scan.pdf").await;
-    let mut seen: Vec<String> = Vec::new();
-    tokio::time::timeout(Duration::from_secs(30), async {
-        while !seen.iter().any(|file| file == "mine/scan.pdf") {
-            let settled = std::time::Instant::now() + folders::SETTLE * 2;
-            seen.extend(
-                watch
-                    .changes_at(workspaces, settled)
-                    .await
-                    .into_iter()
-                    .map(|change| change.file),
-            );
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the file in the shared folder is never a change of the shortcut's folder");
+    let (seen, _) = changed_until(&mut watch, workspaces, "mine/scan.pdf").await;
     assert_eq!(
         seen,
-        ["mine/scan.pdf"],
+        [("mine/scan.pdf".to_owned(), "created")],
         "only the file the saver sees is a change of their shortcut's folder"
     );
     host.shutdown().await;
 }
 
-/// The owner's shortcut `tidy` of `workspace`, armed on the folder `folder` of its tree through
-/// the capability `inbox`.
+/// The shortcut `tidy` that `saver` saved from the device `starter` in `workspace`, armed on the
+/// folder `folder` of its tree, which the capability `inbox` shares with them.
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 async fn armed_on_folder(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
     workspace: &str,
-    owner: &tilo_user_identity::DeviceCert,
+    (saver, starter): (&str, [u8; 32]),
     folder: &str,
 ) -> Armed {
-    let saver = hex::encode(owner.user_public_key);
     workspaces
         .commit_own_membership(
             workspace,
             WorkspaceMembershipCommand::Settings(SettingsChange::GrantSandbox {
                 capability: tilo_capabilities::CapOverride::grant(
-                    tilo_action_policy::Grantee::person(saver.clone()),
+                    tilo_action_policy::Grantee::person(saver),
                     tilo_capabilities::Scope::FsPath(format!(
                         "/var/workspace/.workspaces/{workspace}/{folder}"
                     )),
@@ -587,24 +549,28 @@ async fn armed_on_folder(
             "triggers": [{"trigger": "file_changed", "capability": "inbox"}],
         }))
         .unwrap(),
-        saver,
+        saver: saver.to_owned(),
         agent: None,
-        starter: owner.device_public_key,
+        starter,
         described,
     }
 }
 
-/// The files `watch` reports changed, each settled, until one named `until` is among them.
+/// The files `watch` reports changed, each settled, until one named `until` is among them, and
+/// how many entries each look that listed any listed.
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
 async fn changed_until(
     watch: &mut folders::FolderWatch,
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
     until: &str,
-) -> Vec<(String, &'static str)> {
+) -> (Vec<(String, &'static str)>, Vec<usize>) {
     let mut seen = Vec::new();
+    let mut listed = Vec::new();
     tokio::time::timeout(Duration::from_secs(30), async {
         while !seen.iter().any(|(file, _)| file == until) {
-            let settled = std::time::Instant::now() + folders::SETTLE * 2;
+            let settled = std::time::Instant::now()
+                .checked_add(folders::SETTLE.saturating_mul(2))
+                .expect("a moment past the settling");
             seen.extend(
                 watch
                     .changes_at(workspaces, settled)
@@ -612,12 +578,15 @@ async fn changed_until(
                     .into_iter()
                     .map(|change| (change.file, change.change.label())),
             );
+            if watch.listed() > 0 {
+                listed.push(watch.listed());
+            }
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap_or_else(|_| panic!("{until} is never a change of the folder: {seen:?}"));
-    seen
+    (seen, listed)
 }
 
 /// A shortcut's folder that is not in the tree when the shortcut is armed is looked for again
@@ -635,7 +604,13 @@ async fn a_watched_folder_that_comes_later_reports_what_it_brings() {
     let puts = workspaces.puts();
     tree_folder(&puts, id, "Drafts").await;
     tree_file(&puts, id, "Drafts", "scan.pdf").await;
-    let armed = [armed_on_folder(workspaces, &workspace, &owner, "Inbox").await];
+    let armed = [armed_on_folder(
+        workspaces,
+        &workspace,
+        (&hex::encode(owner.user_public_key), owner.device_public_key),
+        "Inbox",
+    )
+    .await];
     let mut watch = folders::FolderWatch::default();
     watch
         .watch(workspaces, folders::watched_folders(&armed))
@@ -652,8 +627,71 @@ async fn a_watched_folder_that_comes_later_reports_what_it_brings() {
     .await
     .expect("the folder is moved into the watched place");
     assert_eq!(
-        changed_until(&mut watch, workspaces, "scan.pdf").await,
+        changed_until(&mut watch, workspaces, "scan.pdf").await.0,
         [("scan.pdf".to_owned(), "created")]
+    );
+    host.shutdown().await;
+}
+
+/// A change in one folder of a large watched folder reads that folder alone: of the ten thousand
+/// files the shortcut's folder holds, a file made in one of its hundred folders lists only the
+/// hundred-odd entries beside it.
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_in_a_large_watched_folder_reads_only_the_folder_it_is_in() {
+    const FOLDERS: usize = 100;
+    const FILES: usize = 100;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let host = test_host(dir.path(), &key, &owner).await;
+    let workspaces = host.workspaces();
+    let workspace = workspaces.create("Home").await.unwrap().workspace;
+    let id = tilo_server_protocol::WorkspaceId::parse(&workspace).unwrap();
+    let puts = workspaces.puts();
+    tree_folder(&puts, id, "Inbox").await;
+    puts.change(id, None, &mut |tree| {
+        let inbox = tree
+            .resolve_path_ino("Inbox")
+            .ok_or_else(|| "the folder is not in the tree".to_owned())?;
+        let now = tilo_clock::unix_now_ms();
+        for folder in 0..FOLDERS {
+            let made = tree
+                .create_dir(inbox, format!("f{folder}"), now)
+                .ok_or_else(|| "a folder was not made".to_owned())?;
+            for file in 0..FILES {
+                tree.create_file(made, format!("{file}.txt"), None, 1, now)
+                    .ok_or_else(|| "a file was not made".to_owned())?;
+            }
+        }
+        Ok(Value::Null)
+    })
+    .await
+    .expect("the folders are in the tree");
+    let armed = [armed_on_folder(
+        workspaces,
+        &workspace,
+        (&hex::encode(owner.user_public_key), owner.device_public_key),
+        "Inbox",
+    )
+    .await];
+    let mut watch = folders::FolderWatch::default();
+    watch
+        .watch(workspaces, folders::watched_folders(&armed))
+        .await;
+    assert_eq!(
+        watch.listed(),
+        FOLDERS * (FILES + 1),
+        "watching reads the whole folder once"
+    );
+
+    tree_file(&puts, id, "Inbox/f7", "new.pdf").await;
+    let (changed, listed) = changed_until(&mut watch, workspaces, "f7/new.pdf").await;
+    assert_eq!(changed, [("f7/new.pdf".to_owned(), "created")]);
+    assert_eq!(
+        listed,
+        [FILES + 1],
+        "the look that found the file read its folder alone"
     );
     host.shutdown().await;
 }

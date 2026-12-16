@@ -933,6 +933,48 @@ fn parties(policy: &WorkspacePolicy) -> Vec<(tilo_action_policy::Grantee, Party<
     parties
 }
 
+/// What one person sees of one workspace's files: what a files mount serving them shows, read
+/// from the access list the mounts enforce ([`list`]) by the rule they apply
+/// ([`tilo_fs::acl::WorkspaceAcl::visible`]), at the place this device lays the workspace out
+/// at. What is outside the view is absent, as it is on a mount.
+#[derive(Clone, Debug)]
+pub struct FilesView {
+    acl: tilo_fs::acl::WorkspaceAcl,
+    person: [u8; 32],
+    layout: tilo_fs::fs::layout::Layout,
+}
+
+impl FilesView {
+    /// Whether the view holds `path`, a path of the workspace's tree with no leading slash.
+    #[must_use]
+    pub fn shows(&self, path: &str) -> bool {
+        self.acl
+            .visible(&self.person, &self.layout.device_path(&format!("/{path}")))
+    }
+}
+
+/// The path within `workspace`'s tree, with no leading slash, of `path` as the workspace files
+/// mount names it, where this device lays each workspace out
+/// ([`tilo_fs::fs::layout::Layout`]): the mount's paths the access list grants
+/// ([`list`]) are read the same way. `None` for a path that is no plain path below the mount,
+/// one of the device's own folders beside the trees, or one in another workspace's tree.
+#[must_use]
+pub fn tree_path(path: &std::path::Path, workspace: &str) -> Option<String> {
+    let below = path.strip_prefix(WORKSPACE_FILES).ok()?;
+    let mut device = String::new();
+    for component in below.components() {
+        let std::path::Component::Normal(name) = component else {
+            return None;
+        };
+        device.push('/');
+        device.push_str(name.to_str()?);
+    }
+    let layout = tilo_fs::fs::layout::Layout::default();
+    layout.serve(workspace).ok()?;
+    let tree = layout.tree_path(if device.is_empty() { "/" } else { &device })?;
+    Some(tree.trim_matches('/').to_owned())
+}
+
 fn person_key(person: &str) -> Option<[u8; 32]> {
     hex::decode(person).ok()?.try_into().ok()
 }
@@ -980,6 +1022,44 @@ impl crate::workspaces::Workspaces {
             }
         }
         list(&held, person, device, &trees)
+    }
+
+    /// What `person` sees of `workspace`'s files now ([`FilesView`]): the view a files mount
+    /// serving them would show, decided by the workspace's policy and grants as this device
+    /// holds them.
+    ///
+    /// # Errors
+    /// This device does not hold the workspace's policy, or `person` is no person's key.
+    pub async fn files_view(
+        &self,
+        workspace: tilo_server_protocol::WorkspaceId,
+        person: &str,
+    ) -> Result<FilesView, String> {
+        let id = workspace.to_string();
+        let key = person_key(person).ok_or_else(|| format!("{person:?} is no person's key"))?;
+        let parsed = tilo_desktop_model::WorkspaceId::parse(&id)
+            .ok_or_else(|| format!("{id:?} is no workspace's id"))?;
+        let policy = self
+            .policy_of(&id)
+            .await
+            .ok_or_else(|| format!("this device does not hold the policy of {id}"))?;
+        let mut held = tilo_desktop_model::Workspace::new(parsed, "");
+        held.policy = policy;
+        held.sandbox = self.sandbox_of(&id).await;
+        let trees = BTreeMap::from([(id.clone(), self.tree_items(workspace))]);
+        let listed = list([&held], person, None, &trees);
+        let layout = tilo_fs::fs::layout::Layout::default();
+        layout.serve(&id)?;
+        Ok(FilesView {
+            acl: tilo_fs::acl::WorkspaceAcl::from_capabilities(
+                key,
+                &listed.authority.capabilities,
+                &[],
+                None,
+            ),
+            person: key,
+            layout,
+        })
     }
 
     /// Every node of `workspace`'s tree as `(id, path, folder)`, the node a share of it is given
@@ -1680,6 +1760,35 @@ mod tests {
         once.dedup();
         assert_eq!(once.len(), seen.len(), "an entry is listed twice");
         assert_eq!(seen.len(), held - 1, "an entry is skipped");
+    }
+
+    /// A path of the files mount is in a workspace's tree only at the place the device lays
+    /// that workspace out: the device's own folders beside it, another workspace's tree and a
+    /// path that climbs out are in none.
+    #[test]
+    fn a_mount_path_is_in_a_tree_only_where_the_device_lays_it_out() {
+        let workspace = tilo_desktop_model::WorkspaceId::new().to_string();
+        let other = tilo_desktop_model::WorkspaceId::new().to_string();
+        let at = |path: String| tree_path(std::path::Path::new(&path), &workspace);
+        let trees = tilo_paths::WORKSPACE_TREES_DIR;
+        assert_eq!(
+            at(format!("{WORKSPACE_FILES}/{trees}/{workspace}")),
+            Some(String::new())
+        );
+        assert_eq!(
+            at(format!("{WORKSPACE_FILES}/{trees}/{workspace}/Inbox/sub")),
+            Some("Inbox/sub".to_owned())
+        );
+        for outside in [
+            WORKSPACE_FILES.to_owned(),
+            format!("{WORKSPACE_FILES}/Inbox"),
+            format!("{WORKSPACE_FILES}/{trees}"),
+            format!("{WORKSPACE_FILES}/{trees}/{other}/Inbox"),
+            format!("{WORKSPACE_FILES}/{trees}/{workspace}/../{other}"),
+            format!("{WORKSPACE_FILES}x/{trees}/{workspace}"),
+        ] {
+            assert_eq!(at(outside.clone()), None, "{outside}");
+        }
     }
 
     /// The list the mounts of the device `device` are told for `tree`'s workspaces, as `person`.
