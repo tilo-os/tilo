@@ -66,14 +66,10 @@ fn show_traditional_chrome(session: &mut Session) {
         .run_shell_action("apply", vec![Value::from("windows_desktop")])
         .unwrap_or_else(|why| panic!("the shell shows the traditional desktop: {why}"));
     until(session, "the traditional desktop", |session| {
-        preset_menu_gone(session)
+        // The person's menu remains available in every style. Only the desktop
+        // pairs its focused Window menu with the dock.
+        on_screen(session, "Window").is_some() && on_screen(session, "Dock").is_some()
     });
-}
-
-/// Whether the shell shows the traditional desktop's chrome: its bar drops the preset switch (its
-/// own bar carries the focused window's commands instead), and the dock rides its foot.
-fn preset_menu_gone(session: &Session) -> bool {
-    crate::common::preset_menu(session).is_none() && on_screen(session, "Dock").is_some()
 }
 
 /// Place `resource` on the canvas through the layout's published `place`, as the canvas's

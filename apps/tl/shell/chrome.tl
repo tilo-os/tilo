@@ -778,7 +778,7 @@ fn bar_lists_actions_for(s: Shell, roomy: Bool, traditional: Bool) -> Bool {
 /// Whether the bar is the traditional desktop's own (`traditional_bar`): its preset, unchanged
 /// in what it is based on.
 fn bar_is_traditional(s: Shell) -> Bool {
-    s.based_on == .windows_desktop and s.preset == .windows_desktop
+    s.based_on == s.preset and (s.preset == .windows_desktop or s.preset == .macos)
 }
 
 /// Whether the dock shows now. Never on the canvas, which is the whole screen (`canvas.md` §7):
