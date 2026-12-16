@@ -3558,6 +3558,7 @@ view book_page(b: Book) {
             chapter_name
         } else { "Ch {chapter + 1}" },
         sidebar_title: "Contents",
+        sidebar_open: false,
         sidebar_collapse: .drawer,
     ) {
         // Refining the query keeps the same starting chapter even after a jump.

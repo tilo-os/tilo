@@ -208,13 +208,12 @@
     },
     {
       "id": "contents",
-      "said": "Return to the first chapter from the contents",
+      "said": "Open Contents and return to the first chapter",
       "ops": [
-        {
-          "press_any": [
-            "The Tide"
-          ]
-        }
+        {"press": "Show sidebar"},
+        {"wait_for": "The Tide"},
+        {"press": "The Tide"},
+        {"wait_for": "Chapter 1 of 2 · 0%"}
       ]
     },
     {
