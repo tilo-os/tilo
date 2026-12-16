@@ -51,6 +51,12 @@ impl QuickFS {
         if attr.ino.0 == KERNEL_ROOT {
             attr.perm &= 0o700;
         }
+        // The person always opens their own: a mode another device set (a `chmod 000` there) is
+        // kept as it is, but never presented so that the kernel would lock them out.
+        attr.perm |= match attr.kind {
+            FileType::Directory => 0o700,
+            _ => 0o600,
+        };
         attr
     }
     /// How long the kernel may keep attributes answered for `ttl`. The kernel keeps one
