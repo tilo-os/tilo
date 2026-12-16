@@ -232,6 +232,9 @@ pub struct VirtualListProps {
     /// beside it does; a click or a tap on a row then activates it, as choosing an entry of an
     /// overview does.
     pub selection_follows_focus: bool,
+    /// A single click or tap activates a row. Arrow keys can still move
+    /// through the list without opening an item, and Enter opens it.
+    pub open_on_press: bool,
     /// The list is a column's whole body: its rows' text starts where the column's header
     /// starts its title.
     pub in_column: bool,
@@ -960,6 +963,7 @@ pub struct DescribedList {
 struct Face {
     name: Option<String>,
     selection_follows_focus: bool,
+    open_on_press: bool,
     in_column: bool,
     /// The window is too narrow to hold an item under its row.
     narrow: bool,
@@ -983,6 +987,7 @@ impl Face {
         Self {
             name: props.name.clone(),
             selection_follows_focus: props.selection_follows_focus,
+            open_on_press: props.open_on_press,
             in_column: props.in_column,
             narrow: props.narrow,
             follow_end: props.follow_end,
@@ -1837,6 +1842,7 @@ impl Described for DescribedList {
         let VirtualListProps {
             name,
             selection_follows_focus,
+            open_on_press,
             in_column,
             follow_end,
             narrow,
@@ -1951,6 +1957,9 @@ impl Described for DescribedList {
             list = list.following_end();
         }
         list = list.in_place(!narrow);
+        if open_on_press {
+            list = list.open_on_press();
+        }
         if selection_follows_focus {
             list = list.selection_follows_focus();
         }

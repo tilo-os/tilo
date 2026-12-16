@@ -4705,6 +4705,11 @@
           "type": "bool"
         },
         {
+          "name": "open_on_press",
+          "doc": "A single click or tap activates a row. Arrow keys can still move through the list without opening an item, and Enter opens it.",
+          "type": "bool"
+        },
+        {
           "name": "in_column",
           "doc": "The list is a column's whole body: its rows' text starts where the column's header starts its title.",
           "type": "bool"
