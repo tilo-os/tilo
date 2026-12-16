@@ -288,7 +288,9 @@ impl ScrollMomentum {
             }
             MouseScrollDelta::PixelDelta(position) => match phase {
                 TouchPhase::Ended => {
-                    let release = self.kinetic.release(crate::time::now());
+                    // One wheel packet gives us distance but no interval
+                    // to estimate a fling. Keep the movement at finger scale.
+                    let release = self.kinetic.release_with_minimum(crate::time::now(), 2);
                     let now = crate::motion::frame_now();
                     if self.band.is_stretched(now) {
                         let velocity = release.map_or(0.0, |(_, velocity)| velocity);
@@ -497,8 +499,15 @@ impl KineticSampler {
     /// End the gesture and return its content-space velocity in logical pixels per
     /// second, or `None` when the fingers had come to rest.
     pub fn release(&mut self, now: Instant) -> Option<(f64, f64)> {
+        self.release_with_minimum(now, 1)
+    }
+
+    fn release_with_minimum(&mut self, now: Instant, minimum: usize) -> Option<(f64, f64)> {
         self.prune(now);
         let samples = std::mem::take(&mut self.samples);
+        if samples.len() < minimum {
+            return None;
+        }
         let first = samples.front()?.0;
         let count = u32::try_from(samples.len()).unwrap_or(u32::MAX);
         let span = now
@@ -1732,6 +1741,13 @@ mod tests {
             let pixel = |y| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, y));
             for reduce_motion in [false, true] {
                 let mut momentum = ScrollMomentum::new();
+                let _ = momentum.wheel(&pixel(-80.0), TouchPhase::Started, reduce_motion);
+                momentum.wheel_applied(80.0, 80.0);
+                let _ = momentum.wheel(&pixel(0.0), TouchPhase::Ended, reduce_motion);
+                assert!(
+                    !momentum.is_active(),
+                    "a single movement ends where it landed"
+                );
                 for phase in [TouchPhase::Started, TouchPhase::Moved, TouchPhase::Moved] {
                     let step = momentum.wheel(&pixel(-20.0), phase, reduce_motion);
                     assert_eq!(step, WheelStep::Scroll(20.0));

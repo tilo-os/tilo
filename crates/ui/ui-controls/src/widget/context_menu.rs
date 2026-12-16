@@ -1235,9 +1235,13 @@ impl ContextMenu {
     }
 
     pub fn focus_first_action(&mut self) {
+        self.focus_edge(1);
+    }
+
+    fn focus_edge(&mut self, direction: i32) {
         self.set_hover(None);
         self.dirty = true;
-        self.move_hover(1);
+        self.move_hover(direction);
     }
 
     /// Remember the theme the geometry was taken from; the rows' bar needs
@@ -2031,6 +2035,14 @@ impl Widget for ContextMenu {
             } => match key {
                 Key::Named(NamedKey::Escape) => {
                     self.close();
+                    *ctx.handled = true;
+                }
+                Key::Named(NamedKey::Home | NamedKey::End) if self.query.is_none() => {
+                    self.focus_edge(if matches!(key, Key::Named(NamedKey::Home)) {
+                        1
+                    } else {
+                        -1
+                    });
                     *ctx.handled = true;
                 }
                 Key::Named(NamedKey::ArrowDown) => {

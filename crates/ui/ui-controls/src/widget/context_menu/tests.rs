@@ -218,9 +218,11 @@ tilo_test_env::scenario! {
         // Motion reads at its end: this test checks the resting frame.
         let _settled = tilo_ui_base::motion::testing::settled();
         let (mut m, fired) = open_menu();
-        dispatch(&mut m, &named_key(NamedKey::ArrowDown));
-        dispatch(&mut m, &named_key(NamedKey::ArrowDown));
+        dispatch(&mut m, &named_key(NamedKey::End));
         assert_eq!(m.hovered(), Some(2));
+        dispatch(&mut m, &named_key(NamedKey::Home));
+        assert_eq!(m.hovered(), Some(0));
+        dispatch(&mut m, &named_key(NamedKey::End));
         dispatch(&mut m, &cursor_at(Point::new(100.0, 100.0)));
         assert_eq!(
             m.hovered(),
