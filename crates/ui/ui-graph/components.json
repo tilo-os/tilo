@@ -7317,6 +7317,13 @@
           }
         },
         {
+          "name": "preview_at",
+          "doc": "Inspect a destination without navigating. A zero-based page (spread in two-up) or a percentage from 0 to 100 in continuous mode. Omit to end the preview.",
+          "type": {
+            "option": "int"
+          }
+        },
+        {
           "name": "reveal",
           "doc": "The block to show, counted from 0: the page it stands on is the page shown. Asking for the same block again after another moved the page shows it again, so a link to a passage lands on it every time.",
           "type": {
@@ -7367,6 +7374,13 @@
         }
       ],
       "events": [
+        {
+          "name": "previewed",
+          "doc": "The measured passage as in `showing`, then the requested destination and section (0 when omitted). Sent again if reflow changes the destination.",
+          "value": {
+            "list": "int"
+          }
+        },
         {
           "name": "pages",
           "doc": "How many pages (or spreads) the text has, each time it changes.",

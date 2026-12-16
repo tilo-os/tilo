@@ -93,6 +93,13 @@ pub struct ReadingProps {
     pub page: Option<i64>,
     /// How far down the column stands in the continuous mode, `0` its top to `1` its foot.
     pub place: Option<f64>,
+    /// Inspect a destination without navigating. A zero-based page (spread in two-up)
+    /// or a percentage from 0 to 100 in continuous mode. Omit to end the preview.
+    pub preview_at: Option<i64>,
+    /// The measured passage as in `showing`, then the requested destination and
+    /// section (0 when omitted). Sent again if reflow changes the destination.
+    #[component(event(value = Vec<i64>))]
+    pub previewed: Event,
     /// The block to show, counted from 0: the page it stands on is the page shown. Asking for
     /// the same block again after another moved the page shows it again, so a link to a passage
     /// lands on it every time.
@@ -175,6 +182,9 @@ pub struct Reading {
     moved: Event,
     at_end: Event,
     reported_end: Option<bool>,
+    preview_at: Option<i64>,
+    previewed: Event,
+    reported_preview: Option<[i64; 6]>,
     selected: Event,
     showing: Event,
     rect: Rect,
@@ -452,6 +462,9 @@ impl Reading {
             self.report_turn();
         }
         self.note_page_start();
+        if reflow || self.reported_preview.is_none() {
+            self.report_preview();
+        }
         // The text anchor can stay fixed while resizing reveals or hides the end.
         // Measure the settled viewport independently of passage notifications.
         if !self.at_end.is_none()
@@ -484,7 +497,9 @@ impl Reading {
             .map_or(b.top, |line| line.y);
         if self.mode == ReadingMode::Continuous {
             let extent = self.scroll_extent(laid);
-            let place = if extent > 0.0 {
+            // The first line has paragraph spacing above it. Restoring the
+            // chapter start must keep that space, including after a resize.
+            let place = if extent > 0.0 && (block, character) != (0, 0) {
                 f64::from(y) / extent
             } else {
                 0.0
@@ -521,8 +536,13 @@ impl Reading {
     }
 
     fn location_of(&self, page: usize) -> Option<(usize, usize)> {
+        self.location_at(page, self.place)
+    }
+
+    fn location_at(&self, page: usize, place: f64) -> Option<(usize, usize)> {
         let laid = self.laid.as_ref()?;
-        let start = laid.layout.pages.get(page).copied().unwrap_or(0.0) + self.offset(laid);
+        let start =
+            laid.layout.pages.get(page).copied().unwrap_or(0.0) + self.offset_at(laid, place);
         let b = laid.layout.blocks.iter().find(|b| b.bottom > start)?;
         let character = b
             .lines
@@ -535,6 +555,52 @@ impl Reading {
 
     fn block_of(&self, page: usize) -> usize {
         self.location_of(page).map_or(0, |(block, _)| block)
+    }
+
+    fn passage_position(laid: &Laid, block: usize, character: usize) -> [i64; 4] {
+        let length = laid.starts.last().copied().unwrap_or_default();
+        let start = laid.starts.get(block).copied().unwrap_or_default();
+        let offset = start.saturating_add(character).min(length);
+        [block, character, offset, length].map(|n| i64::try_from(n).unwrap_or(i64::MAX))
+    }
+
+    // Resolve only the requested window in the existing layout. A preview never
+    // touches the live anchor, emits a turn or starts a transition.
+    fn report_preview(&mut self) {
+        let (Some(target), Some(laid)) = (self.preview_at, &self.laid) else {
+            return;
+        };
+        if self.previewed.is_none() {
+            return;
+        }
+        let (page, place) = if self.mode == ReadingMode::Continuous {
+            (
+                0,
+                tilo_ui_base::num::f64_of_i64(target.clamp(0, 100)) / 100.0,
+            )
+        } else {
+            let page = usize::try_from(target.max(0))
+                .unwrap_or(usize::MAX)
+                .min(self.bound());
+            (self.spread_start(page), 0.0)
+        };
+        let Some((block, character)) = self.location_at(page, place) else {
+            return;
+        };
+        let [block, character, offset, length] = Self::passage_position(laid, block, character);
+        let result = [
+            block,
+            character,
+            offset,
+            length,
+            target,
+            self.section.unwrap_or_default(),
+        ];
+        if self.reported_preview != Some(result) {
+            self.reported_preview = Some(result);
+            self.previewed
+                .fire(Some(Value::List(result.map(Value::Int).into())));
+        }
     }
 
     fn note_page_start(&mut self) {
@@ -550,11 +616,7 @@ impl Reading {
         if !self.showing.is_none()
             && let Some(laid) = &self.laid
         {
-            let length = laid.starts.last().copied().unwrap_or_default();
-            let start = laid.starts.get(block).copied().unwrap_or_default();
-            let offset = start.saturating_add(character).min(length);
-            let position = [block, character, offset, length]
-                .map(|n| Value::Int(i64::try_from(n).unwrap_or(i64::MAX)));
+            let position = Self::passage_position(laid, block, character).map(Value::Int);
             self.showing.fire(Some(Value::List(position.into())));
         }
     }
@@ -785,8 +847,12 @@ impl Reading {
     }
 
     fn offset(&self, laid: &Laid) -> f32 {
+        self.offset_at(laid, self.place)
+    }
+
+    fn offset_at(&self, laid: &Laid, place: f64) -> f32 {
         if self.mode == ReadingMode::Continuous {
-            tilo_ui_base::num::f32_of_f64(self.scroll_extent(laid) * self.place.clamp(0.0, 1.0))
+            tilo_ui_base::num::f32_of_f64(self.scroll_extent(laid) * place.clamp(0.0, 1.0))
         } else {
             0.0
         }
@@ -1084,6 +1150,9 @@ impl Described for Reading {
             moved: Event::None,
             at_end: Event::None,
             reported_end: None,
+            preview_at: None,
+            previewed: Event::None,
+            reported_preview: None,
             selected: Event::None,
             showing: Event::None,
             rect: Rect::ZERO,
@@ -1146,6 +1215,8 @@ impl Described for Reading {
             mode,
             page,
             place,
+            preview_at,
+            previewed,
             reveal,
             reveal_character,
             resume,
@@ -1260,6 +1331,17 @@ impl Described for Reading {
             self.reported_end = None;
         }
         self.at_end = at_end;
+        if self.preview_at != preview_at
+            || self.previewed.is_none()
+            || self.section != section
+            || text_changed
+            || mode_changed
+        {
+            self.reported_preview = None;
+            self.dirty |= preview_at.is_some();
+        }
+        self.preview_at = preview_at;
+        self.previewed = previewed;
         self.selected = selected;
         self.showing = showing;
         let reveal = reveal.and_then(|block| {
@@ -1981,6 +2063,61 @@ mod tests {
             other => panic!("a turn says its page and block, not {other:?}"),
         }
         assert_eq!(reading.page, 1);
+    }
+
+    #[test]
+    fn inspecting_a_destination_follows_reflow_without_turning_or_recording_it() {
+        for (mode, target) in [("paged", 2), ("two_up", 2), ("continuous", 70)] {
+            let (mut book, queue) = reader(&long_text(), None);
+            let value = book.text.clone();
+            let props = |inspect: bool, go: bool| ReadingProps {
+                value: value.clone(),
+                mode: Some(mode.to_owned()),
+                section: Some(3),
+                preview_at: inspect.then_some(target),
+                page: (go && mode != "continuous").then_some(target),
+                place: (go && mode == "continuous").then_some(0.7),
+                previewed: Event::View(Intent::new(&queue, "r", "previewed")),
+                showing: Event::View(Intent::new(&queue, "r", "showing")),
+                turned: Event::View(Intent::new(&queue, "r", "turned")),
+                moved: Event::View(Intent::new(&queue, "r", "moved")),
+                ..ReadingProps::default()
+            };
+            book.set_props(props(false, false));
+            lay_out(&mut book, 480.0, 240.0).unwrap();
+            let before = book.accessibility().unwrap().name;
+            let _ = queue.take();
+            book.set_props(props(true, false));
+            let preview = || {
+                let events = queue.take();
+                assert_eq!(events.len(), 1, "{mode}");
+                assert_eq!(events[0].event, "previewed");
+                let Some(Value::List(view)) = &events[0].value else {
+                    panic!("no passage")
+                };
+                assert_eq!(&view[4..], &[Value::Int(target), Value::Int(3)]);
+                view[..4].to_vec()
+            };
+            lay_out(&mut book, 480.0, 240.0).unwrap();
+            let first = preview();
+            assert_eq!(book.accessibility().unwrap().name, before);
+            lay_out(&mut book, 480.0, 240.0).unwrap();
+            assert!(queue.take().is_empty());
+            lay_out(&mut book, 480.0, 440.0).unwrap();
+            let resized = preview();
+            assert_ne!(first, resized);
+            book.set_props(props(false, false));
+            lay_out(&mut book, 480.0, 440.0).unwrap();
+            assert!(queue.take().is_empty());
+            book.set_props(props(false, true));
+            lay_out(&mut book, 480.0, 440.0).unwrap();
+            let shown = queue
+                .take()
+                .into_iter()
+                .find(|e| e.event == "showing")
+                .unwrap();
+            assert_eq!(shown.value, Some(Value::List(resized)));
+        }
     }
 
     #[test]
