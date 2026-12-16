@@ -611,6 +611,7 @@ struct Inputs {
     /// Area for the window's controls at the trailing end of the row, while
     /// the host merged the window's bar into it (a maximized window).
     window_controls: Option<f64>,
+    controls_leading: bool,
     /// The window's bar shows the sidebar toggle among the app's parts
     /// ([`NavShell::set_sidebar_toggle_in_window_bar`]).
     toggle_in_bar: bool,
@@ -707,6 +708,7 @@ impl Default for Inputs {
             has_controls: false,
             history: None,
             window_controls: None,
+            controls_leading: false,
             toggle_in_bar: false,
             actions_listed: false,
             app_menu: false,
@@ -3158,8 +3160,12 @@ impl NavShell {
                 continue;
             }
             let local = self.column_theme(theme, Some(column));
+            // The rule spans the column, including the controls hosted
+            // before the first application action.
+            let mut band = header;
+            band.x0 = g.column(column).x0;
             tilo_ui_chrome::widget::window_header::header_row::HeaderRowFace::in_row(
-                header,
+                band,
                 self.inputs.borrow().metrics.row,
             )
             .paint_rule(scene, transform, &local);

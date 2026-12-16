@@ -292,6 +292,7 @@ tilo_test_env::scenario! {
         roomy
             .root_mut::<NavShell>()
             .set_window_bar(Some(WindowBar {
+                controls_leading: false,
                 controls_width: 48.0,
                 lists_actions: false,
             }));
@@ -309,6 +310,7 @@ tilo_test_env::scenario! {
         tight
             .root_mut::<NavShell>()
             .set_window_bar(Some(WindowBar {
+                controls_leading: false,
                 controls_width: 48.0,
                 lists_actions: false,
             }));

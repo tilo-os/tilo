@@ -41,7 +41,7 @@ pub struct NavGeometry {
     pub back: Rect,
     pub inspector_toggle: Rect,
     pub history: Rect,
-    /// Where the window's controls stand at the trailing end of the row,
+    /// Where the window's controls stand at the selected end of the row,
     /// while the host merged the window's bar into it; else zero.
     pub window_controls: Rect,
     pub window_row: Rect,
@@ -255,7 +255,9 @@ impl NavGeometry {
     /// sidebar as in a page.
     pub(super) fn lead_end(&self, column: Column, m: &Metrics) -> f64 {
         let header = self.header(column);
-        let mut x = header.x0 + m.row.gutter;
+        // A leading control group already supplies the window inset. The
+        // content gutter belongs to the column, not to the last button.
+        let mut x = (self.column(column).x0 + m.row.gutter).max(header.x0 + m.inset);
         for (button, home) in [
             (self.toggle, self.toggle_column),
             (self.back, self.back_column),
@@ -298,7 +300,11 @@ impl NavGeometry {
             return Rect::ZERO;
         }
         let mut x1 = header.x1;
-        if self.window_controls.width() > 0.0 && header.x1 >= self.window_controls.x1 {
+        if self.window_controls.width() > 0.0
+            && header.y0 < self.window_controls.y1
+            && header.x0 < self.window_controls.x1
+            && header.x1 >= self.window_controls.x1
+        {
             x1 = x1.min(self.window_controls.x0);
         }
         for (button, home) in [
@@ -744,7 +750,27 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     let opening = back_home(inputs, &stack);
     let push_back =
         front > opening || (front < opening && stack.first() == Some(&NavPane::Sidebar));
-    let window_row = Rect::new(0.0, 0.0, w, hh);
+    let mut window_row = Rect::new(0.0, 0.0, w, hh);
+    if let Some(width) = inputs.window_controls
+        && row_h > 0.0
+    {
+        g.window_row = Rect::new(0.0, 0.0, w, row_h);
+        if inputs.controls_leading {
+            // Only the first line belongs to the frame. Never translate the
+            // documents, the drawer below it or the sidebar's resize grip.
+            let end = (m.inset + width).min(w);
+            g.window_controls = Rect::new(m.inset.min(end), 0.0, end, row_h);
+            window_row.x0 = end;
+            for header in &mut g.headers {
+                if header.y0 < row_h && header.x0 < end {
+                    header.x0 = end.min(header.x1);
+                }
+            }
+        } else {
+            let x1 = (w - m.inset).max(0.0);
+            g.window_controls = Rect::new((x1 - width).max(0.0), 0.0, x1, row_h);
+        }
+    }
     let back_column = if push_back {
         Some(front_column)
     } else if inputs.content_back && g.content_column.width() > 0.0 {
@@ -794,15 +820,11 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
         }
         g.back_column = Some(column);
     }
-    if let Some(width) = inputs.window_controls
-        && row_h > 0.0
-    {
-        g.window_row = Rect::new(0.0, 0.0, w, row_h);
-        let x1 = (w - m.inset).max(0.0);
-        g.window_controls = Rect::new((x1 - width).max(0.0), 0.0, x1, row_h);
-    }
     let trailing_row = |g: &NavGeometry, header: Rect| -> Rect {
-        if g.window_controls.width() > 0.0 && header.x1 >= g.window_controls.x1 {
+        if !inputs.controls_leading
+            && g.window_controls.width() > 0.0
+            && header.x1 >= g.window_controls.x1
+        {
             Rect::new(
                 header.x0,
                 header.y0,

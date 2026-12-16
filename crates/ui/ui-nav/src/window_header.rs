@@ -56,10 +56,14 @@ impl WindowHeader for NavShell {
 
     fn set_window_bar(&mut self, bar: Option<tilo_ui_chrome::widget::WindowBar>) -> bool {
         let controls = bar.map(|bar| bar.controls_width);
+        let leading = bar.is_some_and(|bar| bar.controls_leading);
         let listed = bar.is_some_and(|bar| bar.lists_actions);
         let relayout = {
             let mut inputs = self.inputs.borrow_mut();
-            let relayout = inputs.window_controls != controls || inputs.actions_listed != listed;
+            let relayout = inputs.window_controls != controls
+                || inputs.actions_listed != listed
+                || inputs.controls_leading != leading;
+            inputs.controls_leading = leading;
             inputs.window_controls = controls;
             inputs.actions_listed = listed;
             relayout

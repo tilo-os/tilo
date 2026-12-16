@@ -116,7 +116,7 @@ pub trait WindowHeader {
     }
 
     /// Merge the window's bar into this header row, or stop (`None`). The row reserves
-    /// `bar.controls_width` at its trailing end for the window's controls, which the host paints
+    /// `bar.controls_width` at the chosen end for the window's controls, which the host paints
     /// there, so the app's header and the window's controls read as one bar instead of two
     /// stacked ones. The row stands at every time: the window's controls come into the width it
     /// keeps for them, never over the app's title or actions. Returns whether the row took the
@@ -149,6 +149,8 @@ pub struct ColumnFrame {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WindowBar {
+    /// Reserve the leading edge instead of the trailing edge.
+    pub controls_leading: bool,
     pub controls_width: f64,
     /// The system already lists the window's actions where the person reaches
     /// them (the shell bar's window menu, for the window in front): the row's

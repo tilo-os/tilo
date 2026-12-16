@@ -1870,6 +1870,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   height: 44px; flex: none; user-select: none;
 }
 .w-window-bar { border-bottom: 1px solid var(--tilo-border); }
+.controls-leading > .w-window-bar { justify-content: start; }
 .w-window-title { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 6px; }
 /* Each hosted page gets the width of its own window. Keep navigation in
    reach without letting a pinned sidebar squeeze out the whole list. */
@@ -1890,6 +1891,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 @container app-window (width >= 480px) {
   .w-window-bar:has(+ .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead:empty + .w-toolbar) {
     position: absolute; inset: 0 0 auto auto; z-index: 2;
+    .controls-leading > & { inset: 0 auto auto 0; }
     width: 188px; height: 56px; border: none; background: transparent;
     & > .w-window-title {
       position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
@@ -1897,6 +1899,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   }
   .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head:has(> .w-nav-head-lead:empty + .w-toolbar) {
     height: 56px; padding-inline: 10px 188px; justify-content: start; gap: 0;
+    .controls-leading > & { padding-inline: 188px 10px; }
     & > .w-toolbar {
       gap: 2px; padding-inline: 0; flex-wrap: nowrap; overflow-x: auto;
       scrollbar-width: thin; border: none; background: transparent;
@@ -1909,6 +1912,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 @container app-window (500px <= width <= 768px) {
   .w-window-bar.shares-overview {
     position: absolute; inset: 0 0 auto auto; z-index: 2;
+    .controls-leading > & { inset: 0 auto auto 0; }
     width: 188px; height: 52px; border: none; background: transparent;
     & > .w-window-title {
       position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
@@ -1916,6 +1920,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   }
   .w-nav-pane-head.shares-window .w-kbd { display: none; }
   .w-nav-pane-head.shares-window::after { content: ""; flex: 0 0 174px; }
+  .controls-leading > .w-window-body .w-nav-pane-head.shares-window::after { order: -1; }
 }
 .w-place-controls { transition: opacity var(--tilo-fade, 120ms) ease; }
 @media (hover: hover) {
@@ -2273,8 +2278,16 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     stroke-width: 2;
   }
 }
+@media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  .w-btn.window-light.icon-only:enabled > .tilo-glyph {
+    width: 15px; height: 15px; padding: 2px;
+  }
+  .w-btn.window-light.icon-only:enabled:not(:hover,:active,:focus-visible) > .tilo-glyph {
+    color: transparent;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .w-btn.window-light > .tilo-glyph { transition: scale var(--tilo-fade) ease-out; }
+  .w-btn.window-light > .tilo-glyph { transition: scale var(--tilo-fade) ease-out, color var(--tilo-fade) ease-out; }
   .w-btn.window-light:hover:enabled > .tilo-glyph { scale: 1.1; }
   .w-btn.window-light:active:enabled > .tilo-glyph { scale: .88; }
 }

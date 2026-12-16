@@ -229,7 +229,7 @@ view desktop_frame(
     }
 }
 
-/// A place's frame (§4): the window, with the shell's controls for the place at the trailing
+/// A place's frame (§4): the window, with the shell's controls for the place at the chosen
 /// end of its bar. A resource stands drawn through its type's own view, as its app draws it
 /// (`show`): its header names it by its title, which comes from the resource and its type, and
 /// holds its own actions, and the frame puts its controls at that header's end, so a window has
@@ -245,6 +245,7 @@ view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool, floati
         name: place_title(p),
         glyph: window_glyph(.some(p)),
         focused: focused,
+        controls_leading: shell.window_buttons == .macos,
         lists_actions: lists_the_place(p),
         carries: if shell.editing == "" { place_carries(p) } else { "" },
         fill,

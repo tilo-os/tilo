@@ -148,7 +148,12 @@ impl WebRender for TabStrip {
 impl WebRender for WindowFrame {
     fn render_web(props: WindowFrameProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let focused = if props.focused { " focused" } else { "" };
-        let _ = write!(out, "<section class=\"w-window-frame{focused}\"");
+        let edge = if props.controls_leading {
+            " controls-leading"
+        } else {
+            ""
+        };
+        let _ = write!(out, "<section class=\"w-window-frame{focused}{edge}\"");
         ctx.write_key_attr(out);
         if props.leaving {
             out.push_str(" inert");
@@ -176,6 +181,9 @@ impl WebRender for WindowFrame {
                 ctx.write_event_attrs("press", out);
             }
             out.push('>');
+            if props.controls_leading && ctx.has_part("controls") {
+                ctx.render_part("controls", out);
+            }
             if let Some(name) = props.name.as_deref().filter(|s| !s.is_empty()) {
                 let _ = write!(
                     out,
@@ -186,7 +194,7 @@ impl WebRender for WindowFrame {
             if ctx.has_part("tabs") {
                 ctx.render_part("tabs", out);
             }
-            if ctx.has_part("controls") {
+            if !props.controls_leading && ctx.has_part("controls") {
                 ctx.render_part("controls", out);
             }
             out.push_str("</header>");

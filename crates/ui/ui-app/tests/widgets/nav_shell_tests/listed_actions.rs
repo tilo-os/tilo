@@ -28,6 +28,7 @@ fn shows(node: &InspectionNode, id: &str) -> bool {
 
 fn bar(lists_actions: bool) -> Option<tilo_ui_app::widget::WindowBar> {
     Some(tilo_ui_app::widget::WindowBar {
+        controls_leading: false,
         controls_width: 32.0,
         lists_actions,
     })

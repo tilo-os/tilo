@@ -17,7 +17,7 @@
 //! - one such place behind: the bar is the decorations alone, as a shell draws a window nobody
 //!   is typing into.
 //!
-//! The window's own controls stand in a pill of the floating material at the trailing end of the
+//! The window's own controls stand at the chosen end of the
 //! bar in every state, and the app's own parts stay the app's. A view says which window is in
 //! front and what its controls are; the theme decides everything the frame is made of.
 
@@ -77,8 +77,9 @@ pub struct WindowFrameProps {
     /// The surrounding shell hosts the controls for this single window.
     /// A tab strip still takes its own row when a second place appears.
     pub bar_in_shell: bool,
-    /// The frame's controls (close, and what else the shell offers on the window), at the
-    /// trailing end of the window's bar.
+    /// Put the window controls before the title, tabs or app toolbar.
+    pub controls_leading: bool,
+    /// The shell's controls for this window.
     #[component(part)]
     pub controls: Option<Element>,
     /// The places the window shows, as its tabs: the bar is theirs while there are any, and
@@ -159,6 +160,7 @@ impl Default for WindowFrameProps {
             focused: false,
             lists_actions: false,
             bar_in_shell: false,
+            controls_leading: false,
             controls: None,
             tabs: None,
             carries: None,
@@ -198,7 +200,7 @@ enum BarShape {
 }
 
 /// [`WindowFrameProps`] built: layers on the window surface, the content (under the frame's
-/// own bar while it needs one) and the controls over its bar's trailing end.
+/// own bar while it needs one) and the controls at the chosen end of its bar.
 pub struct WindowFrame {
     /// Its key where it stands, as the surface laying it out names it.
     key: String,
@@ -206,6 +208,7 @@ pub struct WindowFrame {
     focused: bool,
     lists_actions: bool,
     bar_in_shell: bool,
+    controls_leading: bool,
     layers: Layers,
     /// The part a host is changing: 0 for the controls, 1 for the tabs, 2 for the content.
     editing: usize,
@@ -326,11 +329,23 @@ const OVERLAY: usize = 1;
 const OWN_BAR: usize = 0;
 const BODY: usize = 1;
 
-/// In the frame's own bar: the window's tabs, its name, then the controls.
-const TABS: usize = 0;
-const NAME: usize = 1;
-const AFTER: usize = 2;
-/// The shell's controls between their leading gap and the edge inset.
+/// The two ends share one mounted control group. Moving it keeps the
+/// middle slots stable, including any selected or dragged tab.
+const BEFORE: usize = 0;
+const TABS: usize = 1;
+const NAME: usize = 2;
+const AFTER: usize = 3;
+
+fn control_end(leading: bool) -> usize {
+    if leading { BEFORE } else { AFTER }
+}
+/// Reverse only the edge slots and keep the intervening widgets in order.
+fn swap_ends(row: &mut Stack, last: usize) {
+    row.move_part(last, 0);
+    row.move_part(1, last);
+}
+
+/// The shell's controls between their gap and the edge inset.
 const ACTIONS: usize = 1;
 
 fn empty() -> Element {
@@ -451,6 +466,7 @@ impl Described for WindowFrame {
             focused,
             lists_actions,
             bar_in_shell,
+            controls_leading,
             controls,
             tabs,
             carries,
@@ -475,14 +491,16 @@ impl Described for WindowFrame {
         use crate::widget::window_controls::{LEAD_GAP, PILL_PAD};
         #[allow(clippy::cast_possible_truncation, reason = "a bar gap fits f32")]
         let gap = Spacer::fixed((LEAD_GAP + PILL_PAD) as f32);
-        let actions: Element = Box::new(
-            Stack::row()
-                .align(Align::Center)
-                .gap(Rhythm::None)
-                .push(Box::new(gap))
-                .push(controls.unwrap_or_else(empty))
-                .push(Box::new(Spacer::token(SpacingStep::S3))),
-        );
+        let mut actions = Stack::row()
+            .align(Align::Center)
+            .gap(Rhythm::None)
+            .push(Box::new(gap))
+            .push(controls.unwrap_or_else(empty))
+            .push(Box::new(Spacer::token(SpacingStep::S3)));
+        if controls_leading {
+            swap_ends(&mut actions, 2);
+        }
+        let actions: Element = Box::new(actions);
         let (inline, overlay) = if tabbed {
             (actions, empty())
         } else {
@@ -490,12 +508,18 @@ impl Described for WindowFrame {
         };
         // A tab or a long page title takes the space left by the actual buttons.
         // A touch target or a live viewer count can be wider than a pointer button.
+        let (before, after) = if controls_leading {
+            (inline, empty())
+        } else {
+            (empty(), inline)
+        };
         let own = Stack::row()
             .align(Align::Center)
             .gap(Rhythm::None)
+            .push_part(part(before, Fit::hug()))
             .push_part(part(tabs.unwrap_or_else(empty), tabs_fit(tabbed)))
             .push_part(part(empty(), name_fit(tabbed)))
-            .push_part(part(inline, Fit::hug()));
+            .push_part(part(after, Fit::hug()));
         let column = Stack::stack()
             .fill_width()
             .fill_height()
@@ -511,6 +535,7 @@ impl Described for WindowFrame {
             focused,
             lists_actions,
             bar_in_shell,
+            controls_leading,
             layers,
             editing: 2,
             tabbed,
@@ -578,6 +603,17 @@ impl Described for WindowFrame {
         // window being dragged is never built again under the person's hand.
         if props.tabs.is_some() && props.tabs.as_deref().is_some_and(holds_tabs) != self.tabbed {
             return false;
+        }
+        if self.controls_leading != props.controls_leading {
+            if let Some(row) = self.controls_row() {
+                swap_ends(row, 2);
+            }
+            if self.shape != BarShape::Merged
+                && let Some(row) = self.own_bar_row()
+            {
+                swap_ends(row, AFTER);
+            }
+            self.controls_leading = props.controls_leading;
         }
         let glyph = props.glyph.as_deref().and_then(Icon::from_name);
         let bar_changed = self.name != props.name
@@ -681,8 +717,9 @@ impl WindowFrame {
         if self.shape == BarShape::Merged {
             return self.stack_at(OVERLAY);
         }
+        let slot = control_end(self.controls_leading);
         self.own_bar_row()?
-            .child_mut(AFTER)?
+            .child_mut(slot)?
             .as_any_mut()?
             .downcast_mut::<Stack>()
     }
@@ -785,6 +822,7 @@ impl WindowFrame {
             .and_then(|row| row.child_mut(ACTIONS))
             .map_or(0, |actions| control_slots(actions.as_ref()));
         let bar = WindowBar {
+            controls_leading: self.controls_leading,
             controls_width: controls_room(m, slots),
             lists_actions: self.lists_actions,
         };
@@ -810,13 +848,14 @@ impl WindowFrame {
     /// header holds the bar, else its name — and never a second bar of the app's under it.
     fn build_bar(&mut self, shape: BarShape, m: &HeaderRowMetrics) {
         let reshaped = self.shape != shape;
+        let slot = control_end(self.controls_leading);
         // Keep the mounted controls when the content takes the bar or gives it
         // back. Only a merged header needs them overlaid on another view.
         if (self.shape == BarShape::Merged) != (shape == BarShape::Merged)
             && let Some(overlay) = self.layers.replace(OVERLAY, empty())
             && let Some(inline) = self
                 .own_bar_row()
-                .and_then(|row| row.replace(AFTER, overlay))
+                .and_then(|row| row.replace(slot, overlay))
         {
             let _ = self.layers.replace(OVERLAY, inline);
         }
@@ -923,7 +962,11 @@ impl WindowFrame {
     /// too.
     fn controls_offset(&self, m: &HeaderRowMetrics, bar: Rect, controls: Rect) -> Vec2 {
         Vec2::new(
-            bar.x1.min(self.rect.x1) - m.inset - controls.x1,
+            if self.controls_leading {
+                bar.x0.max(self.rect.x0) + m.inset - controls.x0
+            } else {
+                bar.x1.min(self.rect.x1) - m.inset - controls.x1
+            },
             tilo_ui_base::widget::layout::snap_to_device_pixels(
                 bar.center().y - controls.height() * 0.5,
             ) - controls.y0,
@@ -1381,8 +1424,16 @@ impl Decorator for WindowFrame {
         let mut fit = Fit::hug();
         fit.height.min = Some(height);
         fit.height.max = Some(height);
-        self.layers
-            .set_placement(OVERLAY, fit, 1, Some(At::TopTrailing));
+        self.layers.set_placement(
+            OVERLAY,
+            fit,
+            1,
+            Some(if self.controls_leading {
+                At::TopLeading
+            } else {
+                At::TopTrailing
+            }),
+        );
         // The frame's own row hugs the controls. On touch their targets are
         // taller than the minimum tab bar and belong wholly inside the bar.
         let tabbed = self.tabbed;
@@ -1670,7 +1721,7 @@ impl WindowFrame {
         // Paint the glass immediately behind the layer that holds the controls.
         let actions = if self.merged { OVERLAY } else { CONTENT };
         for (index, child) in self.layers.children_mut().into_iter().enumerate() {
-            if index == actions {
+            if index == actions && !self.controls_leading {
                 crate::widget::window_controls::paint_pill(scene, transform, self.pill, theme);
             }
             child.draw_child(scene, transform, text, &on, &env);
@@ -2043,7 +2094,7 @@ mod tests {
                 .fill_height()
                 .push_part(part(Box::new(frame), Fit::fill(1.0)));
             let mut text = tilo_ui_base::font_catalog::fixture_renderer();
-            for slot in [NAME, TABS] {
+            for (slot, leading) in [(NAME, false), (NAME, true), (TABS, true), (TABS, false)] {
                 strip.set_interaction_environment(input);
                 tilo_ui_base::widget::layout::lay_out_detached(
                     &mut strip,
@@ -2067,14 +2118,27 @@ mod tests {
                 let label = bar.children()[slot].get_rect();
                 let pill = frame.pill;
                 assert!(
-                    label.width() > 0.0 && label.x1 < pill.x0,
-                    "the title or tabs {label:?} stop before the controls {pill:?}"
+                    label.width() > 0.0
+                        && if leading {
+                            pill.x1 < label.x0
+                        } else {
+                            label.x1 < pill.x0
+                        },
+                    "the title or tabs {label:?} clear the controls {pill:?}, leading={leading}"
                 );
                 assert!(
                     pill.width() >= 3.0 * f64::from(input.minimum_target()) && pill.x1 <= width,
                     "all three controls fit inside the window: {pill:?}"
                 );
-                if slot == NAME {
+                if (slot == NAME && !leading) || (slot == TABS && leading) {
+                    assert!(frame.set_props(WindowFrameProps {
+                        focused: true,
+                        controls_leading: !leading,
+                        name: frame.name.clone(),
+                        glyph: Some("globe".to_owned()),
+                        ..WindowFrameProps::default()
+                    }));
+                } else if slot == NAME {
                     frame.editing = 1;
                     frame.put(two_places());
                 }

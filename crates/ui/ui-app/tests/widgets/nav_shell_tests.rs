@@ -1173,6 +1173,7 @@ tilo_test_env::scenario! {
         assert!(
             h.root_mut::<NavShell>()
                 .set_window_bar(Some(tilo_ui_app::widget::WindowBar {
+                    controls_leading: false,
                     controls_width: width,
                     lists_actions: false,
                 })),
@@ -1800,6 +1801,42 @@ fn the_sidebar_edge_takes_nothing_from_the_rows_beside_it() {
     );
 }
 
+#[test]
+fn moving_the_controls_keeps_the_document_still_and_navigation_reachable() {
+    let mut h = harness(
+        notes_shell().content_kind(ContentKind::Document),
+        480,
+        600,
+        Theme::dark(),
+    );
+    let set_edge = |h: &mut Driver, leading| {
+        h.root_mut::<NavShell>()
+            .set_window_bar(Some(tilo_ui_app::widget::WindowBar {
+                controls_width: 140.0,
+                controls_leading: leading,
+                lists_actions: false,
+            }));
+        settle(h, 480, 600);
+        geometry(h)
+    };
+    let before = set_edge(&mut h, false);
+    let after = set_edge(&mut h, true);
+    assert_eq!(
+        before.test_body(Column::Content),
+        after.test_body(Column::Content)
+    );
+    assert!(before.toggle.x1 < before.window_controls.x0);
+    assert!(after.toggle.x0 >= after.window_controls.x1);
+    let at = after.toggle.center();
+    h.click_at(at.x, at.y);
+    settle(&mut h, 480, 600);
+    assert_eq!(geometry(&h).test_open_drawer(), Some(Column::Sidebar));
+    assert!(geometry(&h).sidebar_column.x0.abs() < 0.5);
+    h.click_at(at.x, at.y);
+    settle(&mut h, 480, 600);
+    assert_eq!(geometry(&h).test_open_drawer(), None);
+}
+
 /// A phone-wide bar keeps the window's own controls at its trailing end and gives the rest to
 /// the app: the app's control stands in the row before them rather than folding into a menu.
 #[test]
@@ -1822,6 +1859,7 @@ fn a_phone_wide_bar_gives_the_app_its_row_before_the_windows_controls() {
     assert!(
         h.root_mut::<NavShell>()
             .set_window_bar(Some(tilo_ui_app::widget::WindowBar {
+                controls_leading: false,
                 controls_width: kept,
                 lists_actions: false,
             }))
@@ -1917,6 +1955,7 @@ fn a_phone_keeps_the_collection_name_when_only_its_count_would_overflow() {
     let mut h = harness(shell, width, 568, Theme::dark());
     h.root_mut::<NavShell>()
         .set_window_bar(Some(tilo_ui_app::widget::WindowBar {
+            controls_leading: false,
             controls_width: 120.0,
             lists_actions: false,
         }));

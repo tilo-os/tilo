@@ -1796,6 +1796,7 @@ fn shortcut_text(shortcut: &tilo_ui_base::platform::Shortcut) -> String {
 /// One button face, painted: the shared body of the retained [`Button`] and
 /// the immediate-mode [`Button::paint`], so the two are pixel-identical.
 struct FacePaint<'a> {
+    supports_hover: bool,
     rect: Rect,
     role: ButtonRole,
     /// A field that opens a list, edged as a dropdown is.
@@ -1899,7 +1900,10 @@ impl FacePaint<'_> {
         };
         let from = active(self.moment.state.was);
         let scale = from + (active(self.moment.state.now) - from) * f64::from(self.moment.progress);
-        let diameter = (self.metrics.icon * 1.12 * scale).min(self.rect.height());
+        // Touch keeps the larger, labelled face. A mouse can reveal the
+        // command on approach without changing the hit target or layout.
+        let size = if self.supports_hover { 0.9 } else { 1.12 };
+        let diameter = (self.metrics.icon * size * scale).min(self.rect.height());
         let disc = vello::kurbo::Circle::new(self.rect.center(), diameter / 2.0);
         let ink = colors.ink_on_any(&[tone], colors.text_primary, ON_FILL_MIN_CONTRAST);
         ctx.scene.fill(
@@ -1909,13 +1913,28 @@ impl FacePaint<'_> {
             None,
             &disc,
         );
-        let side = diameter * 0.7;
-        self.content.draw_icon(
-            ctx,
-            icon,
-            Rect::from_center_size(self.rect.center(), (side, side)),
-            ink,
-        );
+        let reveal = |state: States| {
+            if !self.supports_hover
+                || state.contains(States::HOVERED)
+                || state.contains(States::PRESSED)
+                || state.contains(States::FOCUSED)
+            {
+                1.0
+            } else {
+                0.0
+            }
+        };
+        let start = reveal(self.moment.state.was);
+        let opacity = start + (reveal(self.moment.state.now) - start) * self.moment.progress;
+        if opacity > 0.0 {
+            let side = diameter * 0.7;
+            self.content.draw_icon(
+                ctx,
+                icon,
+                Rect::from_center_size(self.rect.center(), (side, side)),
+                ink.multiply_alpha(opacity),
+            );
+        }
         true
     }
 
@@ -2243,6 +2262,7 @@ impl<'a> ButtonFace<'a> {
 
     fn painter<'b>(&'b self, metrics: &'b FaceMetrics, label: &'b str) -> FacePaint<'b> {
         FacePaint {
+            supports_hover: false,
             palette: None,
             rect: self.rect,
             role: self.role,
@@ -2344,6 +2364,7 @@ impl Button {
         // fill: a filled choice reads as the suggested one, and the keyboard has not suggested it.
         let engaged = interact.hovered && !interact.disabled;
         FacePaint {
+            supports_hover: self.interaction.supports_hover(),
             palette: None,
             rect: self.rect,
             role: if self.primary_on_hover && engaged {

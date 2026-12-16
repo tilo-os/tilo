@@ -687,6 +687,15 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
     );
     assert_eq!(desktop["ok"], true, "{}", desktop["message"]);
     let body = desktop["body"].as_str().expect("a body");
+    let bar = body
+        .split_once("class=\"w-window-bar\"")
+        .expect("the window bar")
+        .1
+        .split_once("</header>")
+        .unwrap()
+        .0;
+    let lights = bar.find("window-light close").expect("a close light");
+    assert!(lights < bar.find("w-window-title").expect("window title"));
     let dock = body.split_once("w-drag-run").expect("a dock").1;
     assert!(dock.matches("w-magnify tiled").count() >= 4);
     assert!(dock.matches("tile-mark").count() >= 4);

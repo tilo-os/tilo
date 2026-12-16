@@ -237,6 +237,7 @@ impl PartBar {
             let bar = crate::widget::WindowBar {
                 // The row the app draws keeps the window's controls, its search and its new-tab
                 // control, which the row itself presses and names.
+                controls_leading: false,
                 controls_width: crate::widget::window_header::merged_row_width_with(
                     size.0,
                     self.controls,

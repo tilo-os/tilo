@@ -905,6 +905,19 @@ fn place_header(
             }
         }
     }
+    // A hosted control can be wider than its compact estimate. Once the
+    // last foldable action has moved into More, reclaim the title before
+    // letting a view switch or another irreplaceable command run offscreen.
+    if wider_than_room(total, room)
+        && let Some((index, width, words, height)) = title
+        && width > 0.0
+    {
+        if let Some(slot) = placed.get_mut(index) {
+            *slot = Some(Rect::ZERO);
+        }
+        title = Some((index, 0.0, words, height));
+        start = lead;
+    }
     let mut x = (trail - total).max(start.min(trail));
     let actions_x0 = if total > 0.0 { x } else { trail };
     // The title was given what the actions must leave it, and the row often keeps fewer of them
