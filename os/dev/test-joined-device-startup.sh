@@ -41,7 +41,6 @@ done
 case "$display" in gl|2d) ;; *) echo '--display must be gl or 2d' >&2; exit 2 ;; esac
 [ -f "$base" ] || { printf 'disk not found: %s\n' "$base" >&2; exit 1; }
 base="$(cd "$(dirname "$base")" && pwd)/$(basename "$base")"
-command -v jq >/dev/null || { echo 'jq is required' >&2; exit 1; }
 
 export TILO_USER="${TILO_USER:-tester}"
 export TILO_PASS="${TILO_PASS:-tilo}"
@@ -78,6 +77,14 @@ vm_b() {
     TILO_VM_LAN_GROUP="$lan_group:$mac_b" "$vm" "$@"
 }
 
+# Check both the account store and the legacy location. A joined computer
+# receives a certificate, never the issuing person's root key.
+no_root_identity() {
+  vm_b ssh "for dir in \"$identity_dir\" \"$identity_dir/accounts/\$(id -u)\"; do
+    test ! -e \"\$dir/primary.json\" && test ! -e \"\$dir/secrets\" || exit 1
+  done"
+}
+
 collect() {
   local label=$1 run=$2 each=$3
   [ ! -f "$run/serial.log" ] || cp -f "$run/serial.log" "$out/$label-serial.log"
@@ -95,6 +102,8 @@ collect() {
   "$each" ssh "ls -la $identity_dir /var/lib/tilo /var/lib/tilo/device /var/lib/tilo/device/certs \
     /var/lib/tilo/device-private /var/lib/tilo/user-identity; id" \
     > "$out/$label-identity-layout.txt" 2>&1 || true
+  # Settings on A can be displaying a one-use code.
+  [ "$label" != a ] || return 0
   "$each" shot "$label-final" >/dev/null 2>&1 \
     && cp -f "$run/$label-final.png" "$out/" 2>/dev/null || true
 }
@@ -165,52 +174,12 @@ vm_a keys ret
 vm_a test native-atspi-smoke.sh oobe-finished
 note "A founded the person at its first use"
 
-# A ticket is the person's own to issue: `tilo device add` asks them, and the
-# person answers on an asking card. The answer is the same invocation the
-# session's sheet resolves, taken here from the session's own action log, so
-# no UI is needed for it.
-: > "$out/ticket-issue.txt"
-vm_a ssh "nohup sh -c 'XDG_RUNTIME_DIR=/run/user/\$(id -u) tilo device add --json --no-wait \
-  > /tmp/joined-ticket.json 2>/tmp/joined-ticket.err </dev/null' >/dev/null 2>&1 &"
-found=""
-for attempt in $(seq 1 180); do
-  listed="$(vm_a ssh 'XDG_RUNTIME_DIR=/run/user/$(id -u) tilo read invocations/workspace --json' 2>>"$out/ticket-issue.txt" || true)"
-  printf '%s\n' "$listed" >> "$out/ticket-issue.txt"
-  found="$(jq -r '[.items // [] | .[]
-      | select(.status == "waiting")
-      | select((.asked.action // .action // "") | endswith("#issue"))][0]
-      | select(.) | "\(.id) \(.asked.workspace)"' <<<"$listed" 2>/dev/null || true)"
-  [ -z "$found" ] || break
-  if [ $((attempt % 15)) -eq 0 ]; then
-    note "still waiting for the asking card (${attempt}s)"
-  fi
-  sleep 1
-done
-[ -n "$found" ] || {
-  tail -40 "$out/ticket-issue.txt" >&2 || true
-  vm_a ssh 'cat /tmp/joined-ticket.err' >&2 || true
-  die "the person was never asked to add a computer"
-}
-read -r issue_invocation issue_workspace <<<"$found"
-note "the person is asked to add a computer: $issue_invocation"
-vm_a ssh "XDG_RUNTIME_DIR=/run/user/\$(id -u) tilo do --in-person \
-  'invocations/workspace/$issue_invocation#resolve' resolution=approve -w '$issue_workspace'" \
-  > "$out/ticket-answer.txt" 2>&1 \
-  || { cat "$out/ticket-answer.txt" >&2; die "the asking card could not be answered"; }
-for attempt in $(seq 1 120); do
-  vm_a ssh 'test -s /tmp/joined-ticket.json' && break
-  [ "$attempt" -lt 120 ] || {
-    vm_a ssh 'cat /tmp/joined-ticket.err' >&2 || true
-    die "adding a computer issued no ticket"
-  }
-  sleep 1
-done
-vm_a ssh 'cat /tmp/joined-ticket.json' > "$out/ticket.json" 2>/dev/null || true
-ticket="$(jq -r '.ticket // empty' "$out/ticket.json" 2>/dev/null || true)"
-if [ -z "$ticket" ]; then
-  vm_a ssh 'cat /tmp/joined-ticket.err' >&2 || true
-  die "the issued ticket could not be read"
-fi
+# A command over SSH has only the device endpoint. Issue the ticket from
+# the signed-in person's Settings and pass it straight to B, outside the
+# saved logs and command lines.
+at "adding a device in Settings"
+ticket="$(TILO_SSH_BOUND=420 vm_a test installed-atspi-apps.sh settings-device-code)" \
+  || die "Settings did not issue a device code"
 case "$ticket" in tilo1*) ;; *) die "the issued ticket is not a Tilo ticket" ;; esac
 note "A issued a ticket for B"
 
@@ -223,7 +192,7 @@ printf '%s\n' "$joined" > "$out/join.txt"
 grep -q 'Logged in' <<<"$joined" || die "B joined without saying it logged in: ${joined: -1200}"
 grep -q 'Entered' <<<"$joined" || die "B logged in but entered no workspace: ${joined: -1200}"
 note "B joined the person with A's ticket"
-vm_b ssh "test ! -e $identity_dir/primary.json && test ! -e $identity_dir/secrets" \
+no_root_identity \
   || die "joining left a root identity on the device"
 # The person reads the device certificate as themselves, as their session
 # does to verify the device: it is public, whatever umask joining ran under.
@@ -258,7 +227,7 @@ if vm_b ssh 'journalctl -b --no-pager -o cat _UID=$(id -u)' \
     | grep -E 'needs recovery|identity secret has an invalid size|pre-enrolled device identity is not usable|refusing authored launch'; then
   die "the session treated the joined identity as one that needs recovery"
 fi
-vm_b ssh "test ! -e $identity_dir/primary.json && test ! -e $identity_dir/secrets" \
+no_root_identity \
   || die "startup minted a root identity on a joined device"
 [ "$(vm_b ssh "$certificates")" = "$cert_before" ] \
   || die "startup replaced the joined device's certificate"

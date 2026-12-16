@@ -50,7 +50,7 @@ set -uo pipefail
 
 RUNNER="${RUNNER:-}"
 APP="${APP:-so.tilo.settings}"
-APP_NAME="${APP_NAME:-Personal Settings}"
+APP_NAME="${APP_NAME:-Settings}"
 STORE_NAME="App Store"
 NEWER="9999.0.0"
 PREVIOUS="9998.0.0"

@@ -89,6 +89,9 @@ cleanup() {
   kill "$sampler" 2>/dev/null || true
   if [ "$rc" -ne 0 ]; then
     TILO_SSH_BOUND=60 "$vm" ssh 'systemctl --failed --no-pager; journalctl -b --no-pager -o short-monotonic -p warning -n 200' || true
+    # A service that restarts can be absent from --failed. The reason a
+    # repair entry was not staged can also be logged below warning priority.
+    TILO_SSH_BOUND=30 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 40 -u fs.service -u tilo-boot-entries.service -u tilo-esp-write@boot-entries.service' || true
     # The session's own account: the compositor logs to its state directory.
     TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 400 _UID=$(id -u)' \
       > "$out/session-journal.txt" 2>&1 || true
@@ -312,6 +315,7 @@ at 'the boot units after the first session'
 # The recovery story on this booted disk: the repair image is on the ESP, its
 # sealed command line names repair mode and this deployment, the boot loader
 # offers it after every deployment and does not make it the default.
+at 'the repair entry on the boot disk'
 "$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/libexec/tilo-recovery-boot-check"
 
 # The compositor presented this login's first-use flow on the presenter its

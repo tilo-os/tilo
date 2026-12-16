@@ -977,7 +977,7 @@ CONNECTIVITY_LABELS = {
     "none": "Offline",
     "unknown": "Connectivity not checked",
 }
-SETTINGS_APP_NAME = "Personal Settings"
+SETTINGS_APP_NAME = "Settings"
 NETWORK_PANE = "Network"
 NETWORK_TIMEOUT_SECONDS = 45
 # Settings words a failed host read "Can't …"; none may appear when nmcli
@@ -1058,6 +1058,33 @@ def network_mismatches(names: list[str], expected: NetworkExpectation) -> list[s
     return problems
 
 
+def select_settings_pane(client: AtspiClient, pane: str) -> None:
+    # The pane's heading can have the same name as its navigation entry.
+    tree = wait_for_reachable(
+        client, (pane,), SETTINGS_APP_NAME, SHELL_TREE_NODE_LIMIT, clickable=True,
+    )
+    client.click(tree, pane)
+
+
+def settings_device_code(address: str) -> str:
+    """Copy a one-use ticket from Settings in the disposable issuing guest."""
+    bus, pid = open_in_session(address, SETTINGS_APP_NAME)
+    try:
+        select_settings_pane(AtspiClient(address, bus), "Devices and access")
+        click_in_app(address, bus, "Add a device", LAUNCH_TIMEOUT_SECONDS)
+        click_in_app(address, bus, "Copy code", LAUNCH_TIMEOUT_SECONDS)
+        display = f"WAYLAND_DISPLAY=tilo-privileged-{shell_pid()}"
+        deadline = time.monotonic() + START_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            code = command("timeout", "3", "env", display, "wl-paste", "--no-newline", check=False)
+            if code.startswith("tilo1") and not any(c.isspace() for c in code):
+                return code
+            time.sleep(POLL_SECONDS * 4)
+        raise CheckError("Copy code did not put a device ticket on the clipboard")
+    finally:
+        close_app(pid)
+
+
 def settings_network(address: str) -> None:
     devices = command("nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device", "status")
     connectivity = command("nmcli", "-t", "networking", "connectivity")
@@ -1065,12 +1092,7 @@ def settings_network(address: str) -> None:
     bus_name, pid = open_in_session(address, SETTINGS_APP_NAME)
     try:
         client = AtspiClient(address, bus_name)
-        # The Network pane's heading is also named "Network"; the category
-        # entry is the one that can be clicked.
-        tree = wait_for_reachable(
-            client, (NETWORK_PANE,), SETTINGS_APP_NAME, SHELL_TREE_NODE_LIMIT, clickable=True,
-        )
-        client.click(tree, NETWORK_PANE)
+        select_settings_pane(client, NETWORK_PANE)
         deadline = time.monotonic() + NETWORK_TIMEOUT_SECONDS
         problems: list[str] = ["the pane was never read"]
         names: list[str] = []
@@ -1568,6 +1590,10 @@ def main() -> int:
     typer.add_argument("bus")
     typer.add_argument("text")
     sub.add_parser(
+        "settings-device-code",
+        help="print the one-use code copied in Settings for a second test guest",
+    )
+    sub.add_parser(
         "settings-network",
         help="require Settings' Network pane to show what nmcli reports on this device",
     )
@@ -1660,6 +1686,9 @@ def main() -> int:
             return 0
         if args.command == "type":
             type_in_app(address, args.bus, args.text)
+            return 0
+        if args.command == "settings-device-code":
+            print(settings_device_code(address))
             return 0
         if args.command == "settings-network":
             settings_network(address)
