@@ -777,6 +777,8 @@ pub(crate) fn describe_folder(workspace: &serde_json::Value) -> String {
     // folder says so rather than show a zero it could not count.
     let held = if field("count_failed") {
         "couldn't count".to_owned()
+    } else if field("counting") {
+        "counting".to_owned()
     } else {
         size(number("local_bytes"))
     };
@@ -841,6 +843,48 @@ mod tests {
         assert!(sync().unwrap().is_none(), "the daemon is still running");
         drop(held);
         assert!(sync().is_err(), "only the profile's host can start it");
+    }
+
+    /// A folder whose first count is still to run says it is counting, rather than show a
+    /// number that is not counted yet.
+    #[test]
+    fn a_folder_still_counting_says_so_instead_of_a_number() {
+        let counting = serde_json::json!({
+            "workspace": "w",
+            "name": "studio",
+            "at": "/home/person/studio",
+            "shown": {},
+            "read_only": false,
+            "local_bytes": 0,
+            "bytes": 4096,
+            "files": 1,
+            "connected": true,
+            "counting": true,
+            "state": "in-sync",
+        });
+        let said = describe_folder(&counting);
+        assert!(
+            said.contains("counting of 4.0 KB on this computer"),
+            "{said}"
+        );
+        let done = serde_json::json!({
+            "workspace": "w",
+            "name": "studio",
+            "at": "/home/person/studio",
+            "shown": {},
+            "read_only": false,
+            "local_bytes": 4096,
+            "bytes": 4096,
+            "files": 1,
+            "connected": true,
+            "counting": false,
+            "state": "in-sync",
+        });
+        assert!(
+            describe_folder(&done).contains("4.0 KB of 4.0 KB on this computer"),
+            "{}",
+            describe_folder(&done)
+        );
     }
 
     /// A folder whose index could not be read says it could not count, rather than show a zero

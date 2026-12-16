@@ -1051,6 +1051,8 @@ fn folder_line(f: device.Folder) -> Text {
         std.say("{name} is waiting for this computer's files service")
     } else if f.state == "count-failed" {
         std.say("{name}: this computer couldn't count what it holds of it")
+    } else if f.state == "counting" {
+        std.say("{name} is counting what this computer holds of it")
     } else if f.state == "paused" {
         std.say("{name} is paused")
     } else if f.state == "waiting-for-workspace" {

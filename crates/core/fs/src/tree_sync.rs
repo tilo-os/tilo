@@ -284,6 +284,11 @@ pub struct Status {
     /// fields still reads the ones it knows off the bytes it wrote.
     #[serde(default)]
     pub count_failed: bool,
+    /// Whether the first count still waits to run: the folder says it is counting rather than
+    /// show a number, and nothing decides on one. Held after the fields a build before this one
+    /// reads, as [`Status::count_failed`] is.
+    #[serde(default)]
+    pub counting: bool,
 }
 
 /// Why changes made in a folder wait, which whoever tells a person words in the person's language.
@@ -642,9 +647,11 @@ impl TreeSync {
             // here: the files already counted are counted against it, and from now on the
             // store's word of content arriving and going keeps them counted.
             if let Some(store) = counted {
-                namespace
-                    .lock_recover()
-                    .hold_content(Arc::new(move |hash| store.holds(hash)));
+                let mut namespace = namespace.lock_recover();
+                // The folder shows at once: the count runs after the pass that publishes it
+                // ([`Sync::count_after_publishing`]), and till then the folder says it counts.
+                namespace.begin_counting();
+                namespace.hold_content(Arc::new(move |hash| store.holds(hash)));
             }
             // Where each record stood at the workspace when this device last merged it. A
             // record file that does not read is no record: the pass reads the record whole
@@ -1167,6 +1174,21 @@ impl Sync {
         // into the folder moves its content with every push the holders keep, and a whole pass
         // for each read the tree's records and held the namespace the copy's requests wait on.
         let mut holders_alone = false;
+        // The first count runs after the pass that publishes the folder, so a person sees their
+        // folder at once: the pass ends, and the store is asked over the tree off the runtime's
+        // workers. The folder says it is counting until the count lands.
+        if self.store.is_some() {
+            let namespace = Arc::clone(&self.namespace);
+            let wake = Arc::clone(&self.wake);
+            let ended = Arc::clone(&self.pass_ended);
+            tokio::spawn(async move {
+                ended.notified().await;
+                let counting = Arc::clone(&namespace);
+                let _ =
+                    tokio::task::spawn_blocking(move || counting.lock_recover().count_now()).await;
+                wake.notify_one();
+            });
+        }
         loop {
             self.take_wakes(&mut session_moved, &mut holders_alone);
             if self.stopping.load(Ordering::Relaxed) {
@@ -2234,10 +2256,16 @@ impl Sync {
                 .store
                 .as_ref()
                 .is_some_and(|store| store.held_read_failed());
+            let counting = namespace.counting() && !failed;
             (
                 files.len(),
                 files.bytes(),
-                if failed { 0 } else { namespace.local_bytes() },
+                if counting || failed {
+                    0
+                } else {
+                    namespace.local_bytes()
+                },
+                counting,
                 failed,
             )
         });
@@ -2245,10 +2273,11 @@ impl Sync {
             && self.peer.pending() == 0;
         let mut status = self.status.lock_recover();
         let opened = status.opened;
-        if let Some((files, bytes, local, failed)) = counted {
+        if let Some((files, bytes, local, counting, failed)) = counted {
             status.files = files;
             status.bytes = bytes;
             status.local_bytes = local;
+            status.counting = counting;
             status.count_failed = failed;
         }
         status.paused = self.paused.load(Ordering::Relaxed);
@@ -3544,6 +3573,36 @@ mod tests {
     /// Content the store starts or stops holding while a batch of this folder's own changes
     /// gathers is taken once a pass, not woken for key by key: a folder copied in writes content
     /// for every file, and a wake for each kept the pass that sends the batch from ever running
+    /// A folder shows before its first count ends: opening returns with the count still to run,
+    /// the folder says it is counting, and the count ends on the pass's own event rather than a
+    /// clock. A person never waits for the bytes to see their folder.
+    #[tokio::test]
+    async fn the_folder_is_published_before_its_first_count_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            crate::ContentStore::open(dir.path().join("content"))
+                .await
+                .expect("a content store"),
+        );
+        let shared = Arc::new(Shared::default());
+        let laptop = member_holding(&shared, dir.path(), 1, Some(store)).await;
+        assert!(
+            laptop.namespace.lock_recover().counting(),
+            "opening returned before the first count ran"
+        );
+        let mut status = laptop.status_changes();
+        loop {
+            let shown = status.borrow().clone();
+            if shown.opened && !shown.counting {
+                break;
+            }
+            tokio::time::timeout(Duration::from_secs(30), status.changed())
+                .await
+                .expect("the count ends and the folder says where it stands")
+                .expect("the folder keeps standing");
+        }
+    }
+
     /// while the copy went. With no batch gathering, a note wakes the sync at once.
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn content_notes_while_a_batch_gathers_are_taken_once_a_pass() {
@@ -4838,6 +4897,7 @@ mod tests {
             path: "/home/ada/Studio".to_owned(),
             bytes: 4096,
             local_bytes: 2048,
+            counting: false,
             count_failed: false,
             paused: false,
             stuck: vec![Waiting::Refused(Refusal::Other(

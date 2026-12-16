@@ -37,9 +37,14 @@ pub(super) struct LocalContent {
     held: HashSet<Hash>,
     /// The bytes of the files whose content is held, and of the text documents.
     bytes: u64,
+    /// The bytes of the text documents, which the tree holds itself and every count includes.
+    documents: u64,
     /// What says whether content is held, once the content store is known: the store's own
     /// answer, so content that arrived before a file named it is counted when the file comes.
     holds: Option<Arc<dyn Fn(Hash) -> bool + Send + Sync>>,
+    /// Whether the first count waits for the store's answer to be read off the pass that opens
+    /// the folder: until it has, nothing is counted and the folder says it is counting.
+    counting: bool,
 }
 
 impl LocalContent {
@@ -60,11 +65,12 @@ impl LocalContent {
     fn add(&mut self, hash: Option<Hash>, size: u64) {
         let Some(hash) = hash else {
             self.bytes = self.bytes.saturating_add(size);
+            self.documents = self.documents.saturating_add(size);
             return;
         };
         let total = self.by_content.entry(hash).or_insert(0);
         *total = total.saturating_add(size);
-        if self.held.contains(&hash) || self.holds(hash) {
+        if self.held.contains(&hash) || (!self.counting && self.holds(hash)) {
             self.held.insert(hash);
             self.bytes = self.bytes.saturating_add(size);
         }
@@ -73,6 +79,7 @@ impl LocalContent {
     fn take(&mut self, hash: Option<Hash>, size: u64) {
         let Some(hash) = hash else {
             self.bytes = self.bytes.saturating_sub(size);
+            self.documents = self.documents.saturating_sub(size);
             return;
         };
         let Some(total) = self.by_content.get_mut(&hash) else {
@@ -93,6 +100,11 @@ impl LocalContent {
 
     /// Content `hash` started being held here, or stopped.
     fn held_changed(&mut self, hash: Hash, held: bool) {
+        // The store's answer while the first count waits for it is not the answer yet: the
+        // count asks every content once it ends.
+        if self.counting {
+            return;
+        }
         let Some(bytes) = self.by_content.get(&hash).copied() else {
             return;
         };
@@ -107,18 +119,39 @@ impl LocalContent {
 
     /// Count every file of `files` again against what this computer holds: what opening a tree,
     /// or learning where its content is, costs, once.
+    /// Count the bytes this computer holds now, without walking the tree again: the files by
+    /// content are already counted, and only the store's answer is asked.
+    fn count(&mut self) {
+        self.held.clear();
+        self.bytes = self.documents;
+        let named: Vec<(Hash, u64)> = self.by_content.iter().map(|(h, s)| (*h, *s)).collect();
+        for (hash, bytes) in named {
+            if self.holds(hash) {
+                self.held.insert(hash);
+                self.bytes = self.bytes.saturating_add(bytes);
+            }
+        }
+    }
+
     fn recount(&mut self, files: &TreeFiles) {
         self.by_content.clear();
         self.held.clear();
         self.bytes = 0;
+        self.documents = 0;
         for &(hash, size) in files.contents() {
             match hash {
-                None => self.bytes = self.bytes.saturating_add(size),
+                None => {
+                    self.bytes = self.bytes.saturating_add(size);
+                    self.documents = self.documents.saturating_add(size);
+                }
                 Some(hash) => {
                     let total = self.by_content.entry(hash).or_insert(0);
                     *total = total.saturating_add(size);
                 }
             }
+        }
+        if self.counting {
+            return;
         }
         let named: Vec<Hash> = self.by_content.keys().copied().collect();
         for hash in named {
@@ -221,7 +254,29 @@ impl Namespace {
     /// Content that arrived before a file named it is counted as a file names it, through this.
     pub fn hold_content(&mut self, holds: Arc<dyn Fn(Hash) -> bool + Send + Sync>) {
         self.content.holds = Some(holds);
-        self.content.recount(&self.files);
+        if !self.content.counting {
+            self.content.recount(&self.files);
+        }
+    }
+
+    /// The first count waits for the pass that publishes the folder: nothing is counted until it
+    /// ends, and the folder says it is counting ([`Self::count_now`]).
+    pub fn begin_counting(&mut self) {
+        self.content.counting = true;
+        self.content.bytes = self.content.documents;
+        self.content.held.clear();
+    }
+
+    /// The pass that publishes the folder is done: count the bytes this computer holds now.
+    pub fn count_now(&mut self) {
+        self.content.counting = false;
+        self.content.count();
+    }
+
+    /// Whether the first count still waits for the pass that publishes the folder.
+    #[must_use]
+    pub const fn counting(&self) -> bool {
+        self.content.counting
     }
 
     /// Content the tree's files name started or stopped being held here, as the content store
@@ -722,6 +777,36 @@ mod tests {
 
     /// A file's bytes are counted the moment it is made: reading what this computer holds right
     /// after a write already includes that write, with no count to run later.
+    /// No count is taken while the first one waits for the pass that publishes the folder: a
+    /// file naming content waits for that count to end, and the folder says it is counting
+    /// rather than show a partial number.
+    #[test]
+    fn a_file_naming_held_content_is_not_counted_while_the_first_count_waits() {
+        let hash = Hash::from([3; 32]);
+        let mut namespace = Namespace::new("here").unwrap();
+        namespace.begin_counting();
+        namespace.hold_content(Arc::new(move |hash| hash == Hash::from([3; 32])));
+        namespace
+            .create_file(ROOT_INO, "named.bin", Some(&hash), 4096, 1)
+            .unwrap();
+        assert!(
+            namespace.counting(),
+            "the count waits for the folder to show"
+        );
+        assert_eq!(
+            namespace.local_bytes(),
+            0,
+            "no count is taken while the folder is published"
+        );
+        namespace.count_now();
+        assert!(!namespace.counting());
+        assert_eq!(
+            namespace.local_bytes(),
+            4096,
+            "the count is complete once the pass that publishes the folder ended"
+        );
+    }
+
     #[test]
     fn a_written_file_is_counted_at_once() {
         let held = Holds::default();

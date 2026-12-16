@@ -564,6 +564,7 @@ d-4xei7g27 = Ordnerzeile
     .w-the-server = den Server
     .w-is-waiting-for-this-computer-s = { $name } wartet auf den Dateidienst dieses Computers
     .w-this-computer-couldn-t-count-what = { $name }: Dieser Computer konnte nicht zählen, was er davon hält
+    .w-is-counting-what-this-computer-holds = { $name } zählt, was dieser Computer davon hält
     .w-is-paused = { $name } ist pausiert
     .w-hasn-t-reached-this-computer-yet = { $name } ist noch nicht auf diesem Computer
     .w-is-waiting-for = { $name } wartet auf { $server }

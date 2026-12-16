@@ -3727,6 +3727,8 @@ fn folder_label(folder: device.Folder) -> Text {
         "Waiting for the files service"
     } else if folder.state == "count-failed" {
         "Couldn't count what this computer holds"
+    } else if folder.state == "counting" {
+        "Counting what this computer holds"
     } else if folder.refused != "" {
         "Sign in again"
     } else if folder.stuck != "" {

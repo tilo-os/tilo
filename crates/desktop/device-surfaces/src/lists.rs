@@ -323,8 +323,8 @@ pub struct Folder {
     pub waiting: bool,
     /// What the folder is doing: `paused`, `waiting-for-workspace`, `opening`, `stuck`,
     /// `sending`, `content-going-out` (every change went out, and the server still lacks some
-    /// files' contents), `in-sync`, or `count-failed` (what this computer holds could not be
-    /// counted).
+    /// files' contents), `in-sync`, `counting` (the first count of what this computer holds is
+    /// still to run), or `count-failed` (what this computer holds could not be counted).
     pub state: String,
     /// Why changes made here wait, while they do, as the reason the person needs to hear first:
     /// `unsaved` (this computer couldn't confirm its last changes are on its disk, and keeps no
@@ -349,6 +349,8 @@ impl From<tilo_workspace_service::files::Folder> for Folder {
         // in sync with a number it does not have.
         let state = if folder.status.count_failed {
             "count-failed".to_owned()
+        } else if folder.status.counting {
+            "counting".to_owned()
         } else {
             serde_json::to_value(&folder.status.state)
                 .ok()
