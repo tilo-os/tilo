@@ -13,6 +13,9 @@ use std::sync::Condvar;
 
 /// How long a thread answering writes waits for another before it ends.
 const IDLE: Duration = Duration::from_secs(60);
+/// The most threads answering at once. Past them, a request waits for the first of them free:
+/// that many processes slow to read at once is a machine already stalled.
+const MOST_THREADS: usize = 256;
 
 /// A [`QuickFS`] served to the kernel ([`QuickFS::serve`]).
 pub struct Served {
@@ -30,6 +33,7 @@ impl QuickFS {
                 fs: Arc::clone(&fs),
                 jobs: Mutex::new(Jobs::default()),
                 more: Condvar::new(),
+                settled: Condvar::new(),
             }),
             fs,
         }
@@ -43,24 +47,31 @@ struct Jobs {
     waiting: VecDeque<Job>,
     /// Threads waiting for a request to answer.
     idle: usize,
+    /// Threads answering, idle or not.
+    threads: usize,
+    /// Requests being answered.
+    running: usize,
 }
 
-/// The threads answering requests that name who writes: one for each request waiting, so no
-/// request waits for another's process.
+/// The threads answering requests that name who writes: one for each request waiting, up to
+/// [`MOST_THREADS`], so no request waits for another's process.
 struct Answering {
     fs: Arc<QuickFS>,
     jobs: Mutex<Jobs>,
     more: Condvar,
+    /// Signalled when nothing is waiting or being answered.
+    settled: Condvar,
 }
 
 impl Answering {
     fn answer(self: &Arc<Self>, job: impl FnOnce(&QuickFS) + Send + 'static) {
         let mut jobs = self.jobs.lock_recover();
         jobs.waiting.push_back(Box::new(job));
-        if jobs.waiting.len() <= jobs.idle {
+        if jobs.waiting.len() <= jobs.idle || jobs.threads >= MOST_THREADS {
             self.more.notify_one();
             return;
         }
+        jobs.threads = jobs.threads.saturating_add(1);
         drop(jobs);
         let answering = Arc::clone(self);
         let started = std::thread::Builder::new()
@@ -69,10 +80,28 @@ impl Answering {
         if let Err(error) = started {
             // No thread to spare: this one answers, as the kernel's thread would have.
             tracing::warn!(%error, "a request that names its writer is answered on the kernel's thread");
-            let job = self.jobs.lock_recover().waiting.pop_front();
+            let job = {
+                let mut jobs = self.jobs.lock_recover();
+                jobs.threads = jobs.threads.saturating_sub(1);
+                let job = jobs.waiting.pop_front();
+                if job.is_some() {
+                    jobs.running = jobs.running.saturating_add(1);
+                }
+                job
+            };
             if let Some(job) = job {
-                job(&self.fs);
+                self.answered(job);
             }
+        }
+    }
+
+    /// Answer `job`, counted as running, and say when nothing is left.
+    fn answered(&self, job: Job) {
+        job(&self.fs);
+        let mut jobs = self.jobs.lock_recover();
+        jobs.running = jobs.running.saturating_sub(1);
+        if jobs.running == 0 && jobs.waiting.is_empty() {
+            self.settled.notify_all();
         }
     }
 
@@ -80,8 +109,9 @@ impl Answering {
         let mut jobs = self.jobs.lock_recover();
         loop {
             if let Some(job) = jobs.waiting.pop_front() {
+                jobs.running = jobs.running.saturating_add(1);
                 drop(jobs);
-                job(&self.fs);
+                self.answered(job);
                 jobs = self.jobs.lock_recover();
                 continue;
             }
@@ -93,9 +123,24 @@ impl Answering {
             jobs = held;
             jobs.idle = jobs.idle.saturating_sub(1);
             if waited.timed_out() && jobs.waiting.is_empty() {
+                jobs.threads = jobs.threads.saturating_sub(1);
+                drop(jobs);
                 return;
             }
         }
+    }
+
+    /// Wait until every request handed over is answered: what they wrote is then the mount's
+    /// to keep as it goes.
+    fn settle(&self) {
+        let mut jobs = self.jobs.lock_recover();
+        while jobs.running > 0 || !jobs.waiting.is_empty() {
+            jobs = self
+                .settled
+                .wait(jobs)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        drop(jobs);
     }
 }
 
@@ -145,6 +190,8 @@ impl Filesystem for Served {
             self.fs.open_as(Asker::from(req), ino, flags, reply);
             return;
         }
+        // Another account is refused here, before anything is queued for it.
+        only_its_account!(self.fs, req, reply);
         let req = Asker::from(req);
         self.answering
             .answer(move |fs| fs.open_as(req, ino, flags, reply));
@@ -175,6 +222,8 @@ impl Filesystem for Served {
         flags: i32,
         reply: ReplyCreate,
     ) {
+        // Another account is refused here, before anything is queued for it.
+        only_its_account!(self.fs, req, reply);
         let req = Asker::from(req);
         let name = name.to_os_string();
         self.answering
@@ -214,6 +263,8 @@ impl Filesystem for Served {
         lock_owner: LockOwner,
         reply: ReplyEmpty,
     ) {
+        // Another account is refused here, before anything is queued for it.
+        only_its_account!(self.fs, req, reply);
         let req = Asker::from(req);
         self.answering
             .answer(move |fs| fs.flush_as(req, ino, fh, lock_owner, reply));
@@ -258,6 +309,7 @@ impl Filesystem for Served {
     }
 
     fn destroy(&mut self) {
+        self.answering.settle();
         self.fs.wind_down();
     }
 
@@ -283,6 +335,8 @@ impl Filesystem for Served {
         flags: Option<BsdFileFlags>,
         reply: ReplyAttr,
     ) {
+        // Another account is refused here, before anything is queued for it.
+        only_its_account!(self.fs, req, reply);
         let req = Asker::from(req);
         self.answering.answer(move |fs| {
             fs.setattr_as(
@@ -301,6 +355,8 @@ impl Filesystem for Served {
         umask: u32,
         reply: ReplyEntry,
     ) {
+        // Another account is refused here, before anything is queued for it.
+        only_its_account!(self.fs, req, reply);
         let req = Asker::from(req);
         let name = name.to_os_string();
         self.answering
@@ -308,6 +364,8 @@ impl Filesystem for Served {
     }
 
     fn unlink(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        // Another account is refused here, before anything is queued for it.
+        only_its_account!(self.fs, req, reply);
         let req = Asker::from(req);
         let name = name.to_os_string();
         self.answering
@@ -315,6 +373,8 @@ impl Filesystem for Served {
     }
 
     fn rmdir(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEmpty) {
+        // Another account is refused here, before anything is queued for it.
+        only_its_account!(self.fs, req, reply);
         let req = Asker::from(req);
         let name = name.to_os_string();
         self.answering
@@ -331,6 +391,8 @@ impl Filesystem for Served {
         flags: RenameFlags,
         reply: ReplyEmpty,
     ) {
+        // Another account is refused here, before anything is queued for it.
+        only_its_account!(self.fs, req, reply);
         let req = Asker::from(req);
         let name = name.to_os_string();
         let newname = newname.to_os_string();

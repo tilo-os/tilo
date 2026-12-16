@@ -626,6 +626,7 @@ impl From<Asker> for Caller {
 pub mod activity;
 mod attributes;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[macro_use]
 mod fuse;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod served;
