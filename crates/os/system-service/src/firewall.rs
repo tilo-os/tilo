@@ -126,9 +126,9 @@ fn query(args: &[&str]) -> Result<String, String> {
 /// # Errors
 /// Why it could not be read.
 fn import(query: impl Fn(&[&str]) -> Result<String, String>) -> Result<Firewall, String> {
-    // This runs at login. The default zone also tells us whether firewalld answers.
+    // The default zone also tells us whether firewalld answers.
     // A separate --state probe reads a D-Bus property that can require configuration
-    // privileges and open an administrator prompt before anyone has opened Firewall.
+    // privileges and open an administrator prompt during import.
     let default_name = query(&["--get-default-zone"])?;
     let default_zone = zone_name(&default_name).map_or_else(|| "public".to_owned(), str::to_owned);
     let panic_mode = query(&["--query-panic"])? == "yes";
@@ -737,7 +737,7 @@ mod tests {
     use super::import;
 
     #[test]
-    fn login_reads_zones_with_only_information_access() {
+    fn import_reads_all_zones_in_one_query() {
         let firewall = import(|args| match args {
             ["--get-default-zone"] => Ok("work".into()),
             ["--query-panic"] => Ok("no".into()),
@@ -747,7 +747,7 @@ mod tests {
                 "work (active)\n  services: ssh",
             )
             .into()),
-            _ => panic!("unexpected request during login: {args:?}"),
+            _ => panic!("unexpected request during import: {args:?}"),
         })
         .unwrap();
         assert!(firewall.serving);

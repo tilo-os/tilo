@@ -743,7 +743,7 @@ fn read_secret_apps() -> SavedSecrets {
 fn read_security() -> Security {
     #[cfg(target_os = "linux")]
     {
-        let (firewall, firewall_error) = firewall_in_force();
+        let (firewall, firewall_error) = firewall_in_force(query);
         Security {
             disk_encryption: disk_encryption(),
             secure_boot: secure_boot(),
@@ -801,19 +801,26 @@ fn secure_boot() -> Protection {
 /// The firewall in force: `firewalld` when it serves, else the kernel's own ruleset, which is off
 /// only when it was read and holds nothing.
 #[cfg(target_os = "linux")]
-fn firewall_in_force() -> (FirewallInForce, Option<String>) {
-    let firewalld = tilo_system_service::firewall::reading();
-    if firewalld.serving {
+fn firewall_in_force(
+    probe: impl Fn(&str, &[&str]) -> Result<String, String>,
+) -> (FirewallInForce, Option<String>) {
+    // Privacy refreshes in the background. Asking firewalld for its zones
+    // can prompt for administrator access. Only Firewall needs those rules.
+    let service = probe(
+        "systemctl",
+        &["--no-ask-password", "is-active", "firewalld.service"],
+    );
+    if service.as_deref() == Ok("active") {
         return (FirewallInForce::Firewalld, None);
     }
-    match query("nft", &["list", "ruleset"]) {
+    match probe("nft", &["list", "ruleset"]) {
         Ok(ruleset) if !ruleset.trim().is_empty() => (FirewallInForce::Nftables, None),
         Ok(_) => (FirewallInForce::Off, None),
         Err(nft_error) => (
             FirewallInForce::Unknown,
-            Some(match firewalld.read_error {
-                Some(firewalld_error) => format!("{firewalld_error}; {nft_error}"),
-                None => nft_error,
+            Some(match service {
+                Err(error) => format!("{error}; {nft_error}"),
+                Ok(_) => nft_error,
             }),
         ),
     }
@@ -922,6 +929,26 @@ const fn capability_name(cap: Capability) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn privacy_checks_the_service_without_requesting_firewall_configuration() {
+        let active = firewall_in_force(|program, args| {
+            assert_eq!(program, "systemctl");
+            assert!(args.contains(&"--no-ask-password"));
+            assert!(args.contains(&"firewalld.service"));
+            Ok("active".into())
+        });
+        assert_eq!(active, (FirewallInForce::Firewalld, None));
+
+        let unavailable = firewall_in_force(|program, _| match program {
+            "systemctl" => Err("inactive".into()),
+            "nft" => Err("denied".into()),
+            _ => panic!("unexpected background probe: {program}"),
+        });
+        assert_eq!(unavailable.0, FirewallInForce::Unknown);
+        assert!(unavailable.1.is_some());
+    }
 
     /// A machine with the person's answers, and what a stand-in says uses them.
     struct Stand {
