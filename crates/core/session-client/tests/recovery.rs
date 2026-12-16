@@ -66,6 +66,9 @@ async fn refresh_asks_the_restarted_host_for_the_workspace_again() {
     })
     .await;
     ready(&[&peer]).await;
+    // A session is ready before its workspaces are admitted: the refreshed session can be
+    // ready while the workspace's re-admission is still in flight, so wait for that too.
+    crate::support::admitted_to(&peer, workspace()).await;
     holds(&peer, &route(), &tree).await;
     let status = peer.status();
     assert!(status.generation > before);
