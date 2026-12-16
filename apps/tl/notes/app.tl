@@ -1688,7 +1688,7 @@ view notes(nb: Notebook) {
         nb.notes.filter(n -> not n.archived)
     } else { nb.notes.matching(narrowed) }
     stack(fill, gap: .none) {
-        row(wrap: true, gap: .tight, padding: .group) {
+        row(wrap: true, gap: .tight, padding: .related) {
             ui.Chip("All notes", selected: narrowed == "") {
                 on press: set(narrowed, "")
             }
