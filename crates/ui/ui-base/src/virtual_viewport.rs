@@ -474,6 +474,21 @@ impl KineticSampler {
             .push_back((now, finite_or_zero(dx), finite_or_zero(dy)));
     }
 
+    /// Record a drag delta measured since the preceding pointer position.
+    /// Without a recent position the interval is unknown. Establish a new
+    /// baseline so the first move after a pause cannot launch a fling.
+    pub fn record_drag(&mut self, dx: f64, dy: f64, now: Instant) {
+        if self
+            .samples
+            .back()
+            .is_some_and(|(at, _, _)| now.saturating_duration_since(*at) <= KINETIC_WINDOW)
+        {
+            self.record(dx, dy, now);
+        } else {
+            self.record(0.0, 0.0, now);
+        }
+    }
+
     /// Forget the gesture, e.g. when the view stopped consuming it.
     pub fn reset(&mut self) {
         self.samples.clear();

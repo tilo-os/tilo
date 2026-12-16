@@ -7,11 +7,11 @@ use vello::kurbo::{Affine, Rect};
 use vello::peniko::Color;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 
+use tilo_ui_base::motion::{Direction, Drill, MotionValue, Pose, Snap};
 use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_base::{
     component::Component, component::Described, component::Event, component::Value,
 };
-use tilo_ui_base::{motion::Drill, motion::Pose, motion::Presence};
 use tilo_ui_base::{text_render::FontChoice, text_render::TextRenderer};
 use tilo_ui_base::{widget::TaffyTreeExt as _, widget::Widget};
 use ui::ColorCompat as _;
@@ -278,7 +278,9 @@ struct Previous {
 }
 
 struct Turn {
-    anim: Presence,
+    anim: MotionValue<f64>,
+    /// Signed finger speed in spreads per second, before the first frame.
+    release: Option<f64>,
     from_page: usize,
     previous: Option<Previous>,
     /// Remaining signed distance to the destination, in spreads.
@@ -727,16 +729,24 @@ impl Reading {
         // At a chapter boundary the app supplies the next layout asynchronously.
         // Carry over the remaining pull while the outgoing page is settling.
         let mut offset = -direction;
+        let mut release = None;
         if previous.is_some()
             && let Some(turn) = &self.turn
             && turn.previous.is_none()
             && turn.from_page == from_page
             && turn.offset * direction > 0.0
         {
-            offset += turn.offset * (1.0 - turn.anim.progress(tilo_ui_base::motion::frame_now()));
+            offset += turn.offset
+                * (1.0
+                    - turn
+                        .anim
+                        .get(tilo_ui_base::motion::frame_now())
+                        .clamp(0.0, 1.0));
+            release = turn.release;
         }
         self.turn = Some(Turn {
-            anim: Presence::closed(),
+            anim: MotionValue::new(0.0),
+            release,
             offset,
             from_page,
             previous,
@@ -938,8 +948,27 @@ impl Reading {
             } else {
                 tilo_ui_base::motion::PanelSlide::SPEC
             };
-            turn.anim
-                .show(true, spec, motion, MotionSource::Pointer, now);
+            if let Some(speed) = turn.release.take() {
+                // Animation progress runs from zero to one over the remaining
+                // distance. Only carry momentum toward the chosen resting page.
+                let velocity = if turn.offset.abs() > f64::EPSILON {
+                    (-speed / turn.offset).clamp(0.0, 10.0)
+                } else {
+                    0.0
+                };
+                turn.anim.release(
+                    1.0,
+                    velocity,
+                    Snap::SPEC.timing(Direction::Enter, motion, MotionSource::Gesture),
+                    now,
+                );
+            } else if turn.anim.target() < 1.0 {
+                turn.anim.set(
+                    1.0,
+                    spec.timing(Direction::Enter, motion, MotionSource::Pointer),
+                    now,
+                );
+            }
             if !turn.anim.is_moving(now) {
                 self.turn = None;
             }
@@ -1033,7 +1062,7 @@ impl Reading {
         let progress = self
             .turn
             .as_ref()
-            .map_or(0.0, |turn| turn.anim.progress(now));
+            .map_or(0.0, |turn| turn.anim.get(now).clamp(0.0, 1.0));
         if self.mode == ReadingMode::Continuous
             && let Some(turn) = &self.turn
         {
@@ -1636,7 +1665,7 @@ impl Widget for Reading {
     fn needs_animation_frame(&self) -> bool {
         self.ribbon.is_moving()
             || self.turn.as_ref().is_some_and(|turn| {
-                !turn.anim.is_open() || turn.anim.is_moving(tilo_ui_base::motion::frame_now())
+                turn.anim.target() < 1.0 || turn.anim.is_moving(tilo_ui_base::motion::frame_now())
             })
     }
 

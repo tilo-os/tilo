@@ -1,6 +1,11 @@
 //! A finger and a precision trackpad both send phased pixel deltas. Keep the
 //! spread under the finger until release. Only a committed turn moves the bookmark.
 use super::{Affine, Pose, Reading, ReadingMode, Spread, TextRenderer};
+use tilo_ui_base::{
+    motion::{Snap, frame_now},
+    tokens::EffectiveMotion,
+    virtual_viewport::KineticSampler,
+};
 use vello::kurbo::{Line, Rect, Stroke};
 use vello::peniko::{Brush, Color, Fill, Gradient};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -17,7 +22,10 @@ pub(super) enum Gesture {
         y: f64,
     },
     Vertical(f64),
-    Across(f64),
+    Across {
+        distance: f64,
+        samples: KineticSampler,
+    },
     Consumed,
 }
 
@@ -44,8 +52,9 @@ impl Reading {
                 return false;
             }
             let gesture = std::mem::take(&mut self.gesture);
-            if let Gesture::Across(distance) = gesture {
-                self.release_swipe(distance, phase == TouchPhase::Ended);
+            if let Gesture::Across { distance, samples } = gesture {
+                self.release_swipe(distance, samples, phase == TouchPhase::Ended);
+                return true;
             }
             return !matches!(gesture, Gesture::Idle);
         }
@@ -58,7 +67,7 @@ impl Reading {
         // the sheet, even when the preview has more text than it can show.
         if self.sample
             && (matches!(self.gesture, Gesture::Vertical(_))
-                || (!matches!(self.gesture, Gesture::Across(_)) && dy.abs() >= dx.abs()))
+                || (!matches!(self.gesture, Gesture::Across { .. }) && dy.abs() >= dx.abs()))
         {
             if dy != 0.0 {
                 self.gesture = Gesture::Vertical(dy);
@@ -79,15 +88,13 @@ impl Reading {
         // Lock the axis after the initial slop. A diagonal swipe must never
         // change from a preview into a vertical page step halfway through.
         let (x, y) = match self.gesture {
-            Gesture::Across(x) => (x + dx, 0.0),
+            Gesture::Across { distance, .. } => (distance + dx, 0.0),
             Gesture::Vertical(y) => (0.0, y + dy),
             Gesture::Deciding { x, y } => (x + dx, y + dy),
             Gesture::Idle | Gesture::Consumed => (dx, dy),
         };
-        if matches!(self.gesture, Gesture::Across(_)) || x.abs() > y.abs() && x.abs() >= 6.0 {
-            self.gesture = Gesture::Across(x);
-            self.turn = None;
-            self.dirty = true;
+        if matches!(self.gesture, Gesture::Across { .. }) || x.abs() > y.abs() && x.abs() >= 6.0 {
+            self.drag_across(x);
         } else if y.abs() >= line {
             self.gesture = Gesture::Consumed;
             return self.advance(y);
@@ -100,7 +107,7 @@ impl Reading {
     }
 
     pub(super) fn cancel_gesture(&mut self) {
-        self.dirty |= matches!(self.gesture, Gesture::Across(_));
+        self.dirty |= matches!(self.gesture, Gesture::Across { .. });
         self.gesture = Gesture::Idle;
     }
 
@@ -159,23 +166,58 @@ impl Reading {
         }
     }
 
-    pub(super) fn release_swipe(&mut self, distance: f64, released: bool) {
+    pub(super) fn drag_across(&mut self, x: f64) {
+        let now = frame_now();
+        if let Gesture::Across { distance, samples } = &mut self.gesture {
+            samples.record_drag(x - *distance, 0.0, now);
+            *distance = x;
+        } else {
+            // The first event establishes a position. It may represent a long,
+            // slow pull, so never infer a flick from that event alone.
+            let mut samples = KineticSampler::new();
+            samples.record(0.0, 0.0, now);
+            self.gesture = Gesture::Across {
+                distance: x,
+                samples,
+            };
+            self.turn = None;
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn release_swipe(
+        &mut self,
+        distance: f64,
+        mut samples: KineticSampler,
+        released: bool,
+    ) {
+        let velocity = samples.release(frame_now()).map_or(0.0, |(x, _)| x);
+        let projected = Snap::rest_for(distance, velocity, EffectiveMotion::default());
         let threshold = (self.rect.width() * 0.18).clamp(36.0, 108.0);
+        // Require deliberate travel even when two events arrive very close
+        // together. A flick back can withdraw a turn but never turn the other way.
+        let commit =
+            released && distance.abs() >= 18.0 && projected * distance.signum() >= threshold;
         let mut offset = self.offset_for(distance);
         self.dirty = true;
-        if released && distance.abs() >= threshold && self.neighbour(distance).is_some() {
+        if commit && self.neighbour(distance).is_some() {
             self.advance(distance);
             // The destination is now the current page. Start it exactly where
             // the drag left it, the old page just beside it.
             offset -= distance.signum();
         } else {
-            if released && distance.abs() >= threshold {
+            if commit {
                 self.advance(distance);
             }
             self.begin_turn(self.first_page(), distance > 0.0, None);
         }
         if let Some(turn) = &mut self.turn {
             turn.offset = offset;
+            turn.release = Some(if released {
+                velocity / self.rect.width().max(1.0)
+            } else {
+                0.0
+            });
         }
     }
 
@@ -183,7 +225,7 @@ impl Reading {
         if !self.animate_turns {
             return None;
         }
-        if let Gesture::Across(distance) = self.gesture {
+        if let Gesture::Across { distance, .. } = self.gesture {
             return Some(self.offset_for(distance));
         }
         Some(self.turn.as_ref()?.offset * (1.0 - progress))

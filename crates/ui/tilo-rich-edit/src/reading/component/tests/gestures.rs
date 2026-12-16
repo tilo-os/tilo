@@ -45,6 +45,48 @@ fn a_swipe_follows_the_finger_and_only_lifting_commits_a_spread() {
 }
 
 #[test]
+fn short_flicks_turn_but_holds_and_pulling_back_keep_the_passage() {
+    use TouchPhase::{Cancelled, Ended, Moved, Started};
+    use std::time::Duration;
+    use tilo_ui_base::motion::{frame_now, pin_frame_at};
+    let (mut book, queue) = reader(&long_text(), None);
+    lay_out(&mut book, 480.0, 360.0).unwrap();
+    let _ = queue.take();
+    let mut hand = TouchPointerEmulator::default();
+    let start = frame_now();
+    let mut touch = |ms, phase, x| {
+        let _frame = pin_frame_at(start + Duration::from_millis(ms));
+        finger(&mut book, &mut hand, phase, Point::new(x, 120.0));
+    };
+    for (begin, second, end, phase) in [
+        (0, 24, 200, Ended),    // hold
+        (300, 460, 466, Ended), // isolated move after a pause
+        (500, 524, 528, Cancelled),
+    ] {
+        touch(begin, Started, 320.0);
+        touch(begin + 12, Moved, 300.0);
+        touch(second, Moved, 275.0);
+        touch(end, phase, 275.0);
+        assert!(queue.take().is_empty());
+    }
+    // Still beyond the distance threshold, but moving decisively back.
+    touch(600, Started, 320.0);
+    touch(620, Moved, 135.0);
+    touch(636, Moved, 165.0);
+    touch(652, Moved, 198.0);
+    touch(656, Ended, 198.0);
+    assert!(queue.take().is_empty());
+    for (begin, sign) in [(700, -1.0), (800, 1.0)] {
+        touch(begin, Started, 320.0);
+        touch(begin + 12, Moved, 320.0 + sign * 20.0);
+        touch(begin + 24, Moved, 320.0 + sign * 45.0);
+        touch(begin + 28, Ended, 320.0 + sign * 45.0);
+        assert_eq!(queue.take().len(), 1);
+    }
+    assert_eq!(book.page, 0);
+}
+
+#[test]
 fn reversing_or_cancelling_a_swipe_keeps_the_same_passage() {
     use TouchPhase::{Cancelled, Ended, Moved, Started};
     let (mut book, queue) = reader(&long_text(), None);
