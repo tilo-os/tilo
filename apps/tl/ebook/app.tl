@@ -3051,17 +3051,23 @@ fn reading_excerpt(b: Book, chapter: Int, block: Int, character: Int) -> Text {
     passage_preview(if (here == "" or line.trim() == heading) and next != "" { next } else { here })
 }
 
-// A drag back to the open chapter reveals the very passage the slider left
-// there. Other chapters always open at their first words.
-fn location_sample(b: Book, index: Int, live: Int, passage: List<Int>) -> List<Text> {
+// Keep both sides of a swipe at their last inspected passage.
+fn location_sample(
+    b: Book,
+    index: Int,
+    live: Int,
+    passage: List<Int>,
+    other: List<Int>,
+) -> List<Text> {
     if index < 0 or index >= b.chapters.len() {
         []
     } else {
         let heading = b.chapters.at(index)?.title ?? ""
-        let words = if index != live {
-            reading_excerpt(b, index, 0, 0)
-        } else if let block = passage.at(0) {
-            reading_excerpt(b, index, block, passage.at(1) ?? 0)
+        let position = if index == live {
+            passage
+        } else if other.at(5) == .some(index) { other } else { [0, 0] }
+        let words = if let block = position.at(0) {
+            reading_excerpt(b, index, block, position.at(1) ?? 0)
         } else { "" }
         [heading, if words == heading { "" } else { words }]
     }
@@ -3439,6 +3445,10 @@ view book_page(b: Book) {
     state draft_page: Int = 0
     state draft_place: Float = 0.0
     state inspected: List<Int> = []
+    // Keep a separate draft for the chapter being explored. Swiping back
+    // restores the open chapter's slider without moving the live bookmark.
+    state away: List<Int> = []
+    state other: List<Int> = []
     // In-reader quick settings and annotations panels.
     state show_settings: Bool = false
     state show_marks: Bool = false
@@ -3496,11 +3506,24 @@ view book_page(b: Book) {
     let same = target == chapter
     let scrolling = mode == "continuous"
     let draft = draft_page.clamp(0, pages.max(1) - 1)
-    let target_page = if same and not scrolling { draft } else { 0 }
-    let target_place = if same and scrolling { draft_place } else { 0.0 }
+    let extent = if other.at(5) == .some(target) { other.at(6) ?? 0 } else { 0 }
+    let target_pages = if same { pages } else { extent.max(1) }
+    let away_at = if away.at(0) == .some(target) { away.at(1) ?? 0 } else { 0 }
+    let target_page = if scrolling {
+        0
+    } else if same { draft } else { away_at.clamp(0, target_pages - 1) }
+    let target_place = if not scrolling {
+        0.0
+    } else if same {
+        draft_place
+    } else {
+        away_at.clamp(0, extent).to_float() / 100.0
+    }
     let unchanged = if scrolling { draft_place == place } else { draft == page }
     let current = same and unchanged
-    let requested = if scrolling { (draft_place * 100.0 + 0.5).to_int() } else { draft }
+    let requested = if not same {
+        away_at
+    } else if scrolling { (draft_place * 100.0 + 0.5).to_int() } else { draft }
     ui.NavShell(
         content_kind: .reading,
         title: b.title,
@@ -3716,7 +3739,9 @@ view book_page(b: Book) {
                             and find.trim() == "",
                         page: page,
                         place: place,
-                        preview_at: if seeking and same and not current { requested },
+                        preview_at: if seeking and not current { requested },
+                        preview_section: if seeking and not same { target },
+                        preview_value: if seeking and not same { b.chapters.at(target)?.body },
                         reveal: reveal.at(0),
                         reveal_character: reveal.at(1),
                         active_match: if found.at(3) == .some(chapter) {
@@ -3765,7 +3790,18 @@ view book_page(b: Book) {
                         on moved(p: Float): show_place(b, chapter, block_here, page, p)
                             .then(set(place, p))
                             .then(set(reveal, []))
-                        on previewed(position: List<Int>): set(inspected, position)
+                        on previewed(position: List<Int>): set(
+                                inspected,
+                                if position.at(5) == .some(chapter) { position } else { inspected },
+                            )
+                            .then(
+                                set(
+                                    other,
+                                    if position.at(5) == .some(target) and not same {
+                                        position
+                                    } else { other },
+                                ),
+                            )
                         on showing(seeing: List<Int>): set(visible, seeing)
                             .then(set(visible_chapter, chapter))
                             .then(saw_blocks(b, seeing, chapter))
@@ -3848,6 +3884,8 @@ view book_page(b: Book) {
                             description: "Go to location",
                         ) {
                             on press: set(inspected, [])
+                                .then(set(away, []))
+                                .then(set(other, []))
                                 .then(set(destination, chapter))
                                 .then(set(draft_page, page.max(0)))
                                 .then(set(draft_place, place))
@@ -3922,22 +3960,27 @@ view book_page(b: Book) {
     }
     if seeking {
         // A slider can move again before the previous measurement arrives.
-        let measured = not unchanged
-            and inspected.at(4) == .some(requested)
-            and inspected.at(5) == .some(chapter)
+        let position = if same { inspected } else { other }
+        let measured = not current
+            and position.at(4) == .some(requested)
+            and position.at(5) == .some(target)
         let preview = if current {
             book_share
-        } else if not same {
-            book_progress(b, target, 0.0)
         } else if measured {
-            book_progress(b, target, passage_fraction(inspected))
+            book_progress(b, target, passage_fraction(position))
         } else if scrolling {
             book_progress(b, target, target_place)
         } else {
-            book_progress(b, target, target_page.to_float() / pages.max(1).to_float())
+            book_progress(b, target, target_page.to_float() / target_pages.max(1).to_float())
         }
         let percent = if current { book_pct } else { (preview * 100.0).to_int().min(99) }
-        ui.ModalDialog(title: "Go to location", open: true, primary: "Go", secondary: "Cancel") {
+        ui.ModalDialog(
+            title: "Go to location",
+            open: true,
+            primary: "Go",
+            secondary: "Cancel",
+            primary_enabled: same or requested == 0 or other.at(5) == .some(target),
+        ) {
             on dismiss: set(seeking, false)
             on act_secondary: set(seeking, false)
             on act_primary: if current {
@@ -3954,8 +3997,8 @@ view book_page(b: Book) {
             stack(gap: .related) {
                 let passage = if unchanged {
                     [block_here, character]
-                } else if measured { inspected } else if requested == 0 { [0, 0] } else { [] }
-                let sample = location_sample(b, target, chapter, passage)
+                } else if inspected.at(5) == .some(chapter) { inspected } else { [0, 0] }
+                let sample = location_sample(b, target, chapter, passage, other)
                 if total_chapters > 1 {
                     row(align: .center, gap: .none) {
                         ui.Button(
@@ -4000,8 +4043,8 @@ view book_page(b: Book) {
                 ui.Reading(
                     sample: sample.at(1) ?? "",
                     sample_heading: sample.at(0),
-                    sample_before: location_sample(b, target - 1, chapter, passage),
-                    sample_after: location_sample(b, target + 1, chapter, passage),
+                    sample_before: location_sample(b, target - 1, chapter, passage, other),
+                    sample_after: location_sample(b, target + 1, chapter, passage, other),
                     section: target,
                     section_count: total_chapters,
                     paper: paper_of(lib, invoker),
@@ -4021,47 +4064,82 @@ view book_page(b: Book) {
                 stack(gap: .none, padding: .related) {
                     row(align: .center, gap: .related, wrap: true) {
                         text(
-                            if same and scrolling {
+                            if scrolling and (same or extent > 0) {
                                 "{(target_place * 100.0 + 0.5).to_int()}% through chapter"
-                            } else if same and pages > 1 {
-                                "Page {target_page + 1} of {pages}"
+                            } else if not scrolling and target_pages > 1 {
+                                "Page {target_page + 1} of {target_pages}"
                             } else { "Start of chapter" },
                             role: .caption,
                             secondary: true,
                         )
                         spacer()
                         text(
-                            if same and not current and not measured {
+                            if not current and not measured and requested > 0 {
                                 "≈{percent}% of book"
                             } else { "{percent}% of book" },
                             role: .caption,
                         )
                     }
-                    if not same {
-                        ui.Button("Current chapter", icon: .undo_2, role: .plain) {
-                            on press: set(destination, chapter)
-                                .then(set(draft_page, page.max(0)))
-                                .then(set(draft_place, place))
-                        }
-                    } else if scrolling {
-                        ui.Slider(
-                            value: target_place * 100.0,
-                            label: "Position in chapter",
-                            min: 0.0,
-                            max: 100.0,
-                            step: 1.0,
-                        ) {
-                            on change(percent): set(draft_place, percent / 100.0)
-                        }
-                    } else if pages > 1 {
-                        ui.Slider(
-                            value: (target_page + 1).to_float(),
-                            label: "Page in chapter",
-                            min: 1.0,
-                            max: pages.to_float(),
-                            step: 1.0,
-                        ) {
-                            on change(n): set(draft_page, n.to_int() - 1)
+                    let adjustable = if scrolling { same or extent > 0 } else { target_pages > 1 }
+                    if adjustable or not same {
+                        row(align: .center, gap: .related) {
+                            if adjustable {
+                                stack(fill, gap: .none) {
+                                    ui.Slider(
+                                        value: if scrolling {
+                                            target_place * 100.0
+                                        } else { (target_page + 1).to_float() },
+                                        label: if scrolling {
+                                            "Position in chapter"
+                                        } else { "Page in chapter" },
+                                        min: if scrolling { 0.0 } else { 1.0 },
+                                        max: if scrolling {
+                                            100.0
+                                        } else { target_pages.to_float() },
+                                        step: 1.0,
+                                    ) {
+                                        on change(n): set(
+                                                draft_page,
+                                                if same and not scrolling {
+                                                    n.to_int() - 1
+                                                } else { draft_page },
+                                            )
+                                            .then(
+                                                set(
+                                                    draft_place,
+                                                    if same and scrolling {
+                                                        n / 100.0
+                                                    } else { draft_place },
+                                                ),
+                                            )
+                                            .then(
+                                                set(
+                                                    away,
+                                                    if same {
+                                                        away
+                                                    } else {
+                                                        [
+                                                            target,
+                                                            if scrolling {
+                                                                n.to_int()
+                                                            } else { n.to_int() - 1 },
+                                                        ]
+                                                    },
+                                                ),
+                                            )
+                                    }
+                                }
+                            }
+                            if not same {
+                                ui.Button(
+                                    "Current chapter",
+                                    icon: .undo_2,
+                                    icon_only: adjustable,
+                                    role: .plain,
+                                ) {
+                                    on press: set(destination, chapter)
+                                }
+                            }
                         }
                     }
                 }
