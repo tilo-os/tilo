@@ -83,6 +83,7 @@ impl NetworkGrant {
     };
 
     /// The grant a launch's egress decision amounts to.
+    #[cfg(unix)]
     #[must_use]
     pub fn of(decision: &crate::egress_proxy::EgressDecision) -> Self {
         match decision {

@@ -452,11 +452,11 @@ fn agent_mcp(
 /// An app's connection a shell handed over and vouched for by the ticket of a launch the daemon
 /// recorded ([`ShellCall::Vouch`]), with the process it pinned: served as that launch, as one the
 /// daemon started itself would be.
-pub(super) struct Handed {
-    pub(super) ticket: u64,
-    pub(super) launch: crate::shell::AdmittedLaunch,
+struct Handed {
+    ticket: u64,
+    launch: crate::shell::AdmittedLaunch,
     question_window: Option<u64>,
-    pub(super) process: super::app_process::PeerProcess,
+    process: super::app_process::PeerProcess,
 }
 
 impl Handed {
@@ -501,7 +501,7 @@ impl Handed {
 
     /// What the daemon's record of the launch establishes about the connection: the app's
     /// process, and the launch its open is tied back to.
-    pub(super) fn admitted(self) -> Result<super::socket::AuthenticatedHandoff, String> {
+    fn admitted(self) -> Result<super::socket::AuthenticatedHandoff, String> {
         let Self {
             ticket,
             launch: recorded,
@@ -734,6 +734,7 @@ fn vouch_for(
     tokio::task::spawn_local(super::load::named(
         super::load::Running::Connection,
         async move {
+            let handed = handed.map(Handed::admitted);
             if let Err(error) =
                 super::session::drive_connection(stream, state, directories, peer_id, None, handed)
                     .await

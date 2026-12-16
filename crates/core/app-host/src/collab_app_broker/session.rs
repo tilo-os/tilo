@@ -917,7 +917,7 @@ pub(super) async fn drive_connection(
     directories: Rc<LocalActionDirectoryRegistry>,
     peer_id: u64,
     worker: Option<WorkerBinding>,
-    handed: Option<super::shell::Handed>,
+    handed: Option<Result<AuthenticatedHandoff, String>>,
 ) -> Result<(), BrokerError> {
     let _exit = ConnectionExit {
         state: Arc::clone(&state),
@@ -930,12 +930,13 @@ pub(super) async fn drive_connection(
         // connection the shell handed over was admitted by the shell's vouch; any other is an app
         // the launcher started, or a client admitted by what it presents.
         let admitted = if let Some(handed) = handed {
-            handed.admitted().map_err(|error| LaunchRefusal {
+            handed.map_err(|error| LaunchRefusal {
                 error: BrokerError::failed(error),
                 peer: "an app the shell vouched for".to_owned(),
                 answerable: true,
             })
         } else {
+            #[cfg(unix)]
             if let Some(shell) = state.services.shell.clone() {
                 let marker = super::socket::peeked_marker(&mut stream).await?;
                 if marker == *runtime_collab::wire::shell::SHELL_MAGIC {

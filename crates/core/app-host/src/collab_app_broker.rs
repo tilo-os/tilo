@@ -37,7 +37,10 @@ use journal_commit::*;
 use routing::*;
 mod app_asks;
 mod session;
+// The desktop shell link hands file descriptors over a Unix socket.
+#[cfg(unix)]
 mod shell;
+#[cfg(unix)]
 mod shell_served;
 use session::*;
 use socket::*;
@@ -112,7 +115,7 @@ mod route_holds;
 /// A desktop session's app socket, which only a Unix session has.
 #[cfg(unix)]
 pub mod seat;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod shell_tests;
 mod shortcut_approval;
 #[cfg_attr(
