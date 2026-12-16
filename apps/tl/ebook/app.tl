@@ -1301,6 +1301,31 @@ action count_matches(chapters: List<Chapter>, words: Text) -> List<Int> (
     }
 }
 
+// Begin at the reading position, including a match that overlaps it.
+// Refinements reuse the same position even if a shorter query jumped ahead.
+fn first_hit(
+    chapters: List<Chapter>,
+    words: Text,
+    counts: List<Int>,
+    section: Int,
+    block: Int,
+    character: Int,
+) -> Int {
+    let index = counts.take(section).sum()
+    if (counts.at(section) ?? 0) > 0 and (block > 0 or character > 0) {
+        if let c = chapters.at(section) {
+            for span in chapter_matches(c, words) {
+                let paragraph = span.at(0) ?? 0
+                if paragraph > block or paragraph == block and (span.at(2) ?? 0) > character {
+                    return index
+                }
+                index = index + 1
+            }
+        }
+    }
+    if index < counts.sum() { index } else { 0 }
+}
+
 // The reading surface takes block, start and end. Keep the chapter beside them so
 // paging away cannot highlight unrelated text at the same offset.
 fn match_at(chapters: List<Chapter>, words: Text, counts: List<Int>, hit: Int) -> List<Int> {
@@ -3087,7 +3112,7 @@ template view find_line(
             ui.Button("Previous match", icon: .arrow_up, icon_only: true, role: .plain) {
                 on press: {
                     let target = match_at(chapters, words, counts, previous)
-                    set(origin, departure)
+                    set(origin, if target.at(3) != .some(section) { departure } else { origin })
                         .then(set(hit, previous))
                         .then(set(found, target))
                         .then(set(section, target.at(3) ?? section))
@@ -3097,7 +3122,7 @@ template view find_line(
             ui.Button("Next match", icon: .arrow_down, icon_only: true, role: .plain) {
                 on press: {
                     let target = match_at(chapters, words, counts, following)
-                    set(origin, departure)
+                    set(origin, if target.at(3) != .some(section) { departure } else { origin })
                         .then(set(hit, following))
                         .then(set(found, target))
                         .then(set(section, target.at(3) ?? section))
@@ -3539,6 +3564,7 @@ view book_page(b: Book) {
     // The words the window's search holds, and which of the passages they were found in the
     // person stands at.
     state find: Text = "" kept
+    state find_start: List<Int> = [] kept
     state hit: Int = 0 kept
     state counts: List<Int> = [] kept
     state found: List<Int> = [] kept
@@ -3572,6 +3598,13 @@ view book_page(b: Book) {
     let character = location.at(1) ?? 0
     let departure = if origin.is_empty() and not location.is_empty() {
         [chapter, block_here, character]
+    } else { origin }
+    // Reading resolves a match against the measured page. A highlight on
+    // this page should neither create a return button nor replace a detour.
+    let after_match = if origin.is_empty()
+        and found.at(3) == .some(chapter)
+        and reveal == found.take(2) {
+        find_start
     } else { origin }
     let marked = bookmark_at(b, chapter, block_here, character) != .none
     let notes = b.marks.filter(m -> m.kind == "note" or m.kind == "comment")
@@ -3619,21 +3652,30 @@ view book_page(b: Book) {
         sidebar_open: false,
         sidebar_collapse: .drawer,
     ) {
-        // Refining the query keeps the same starting chapter even after a jump.
         on search(words: Text): {
-            let start = if departure.is_empty() {
+            let start = if find_start.is_empty() {
                 [chapter, block_here, character]
-            } else { departure }
+            } else { find_start }
             let totals = count_matches(b.chapters, words)
-            let before = totals.take(departure.at(0) ?? chapter).sum()
-            let first = if before < totals.sum() { before } else { 0 }
+            let first = first_hit(
+                b.chapters,
+                words,
+                totals,
+                start.at(0) ?? chapter,
+                start.at(1) ?? 0,
+                start.at(2) ?? 0,
+            )
             let target = match_at(b.chapters, words, totals, first)
-            set(origin, if target.is_empty() { origin } else { start })
+            let next = target.at(3) ?? chapter
+            set(find_start, if words.trim() == "" { [] } else { start })
+                .then(
+                    set(origin, if next != chapter and origin.is_empty() { start } else { origin }),
+                )
                 .then(set(find, words))
                 .then(set(counts, totals))
                 .then(set(hit, first))
                 .then(set(found, target))
-                .then(set(chapter, target.at(3) ?? chapter))
+                .then(set(chapter, next))
                 .then(set(reveal, target.take(2)))
         }
         actions: {
@@ -3805,7 +3847,7 @@ view book_page(b: Book) {
                             hit,
                             reveal,
                             origin,
-                            departure,
+                            if origin.is_empty() { find_start } else { origin },
                         )
                     }
                     ui.Reading(
@@ -3883,7 +3925,11 @@ view book_page(b: Book) {
                             )
                         // Accept navigation during input. A later layout can update the
                         // bookmark, but must never send the window back to an older page.
-                        on turned(p: Int, top: Int): set(page, p)
+                        on turned(p: Int, top: Int): set(
+                                origin,
+                                if p != page { after_match } else { origin },
+                            )
+                            .then(set(page, p))
                             .then(set(reveal, []))
                             .then(
                                 set(
@@ -3891,7 +3937,9 @@ view book_page(b: Book) {
                                     if visible.at(0) == .some(top) { visible } else { [top] },
                                 ),
                             )
-                        on moved(at: Float): set(place, at).then(set(reveal, []))
+                        on moved(at: Float): set(origin, after_match)
+                            .then(set(place, at))
+                            .then(set(reveal, []))
                         on pages(n: Int): set(pages, n.max(1))
                         on showing(seeing: List<Int>): set(visible, seeing)
                             .then(set(visible_chapter, chapter))
@@ -4581,6 +4629,7 @@ view mark_line(
 view chapter_page(c: Chapter) {
     let lib = root Library
     state find: Text = "" kept
+    state find_start: List<Int> = [] kept
     state hit: Int = 0 kept
     state counts: List<Int> = [] kept
     state found: List<Int> = [] kept
@@ -4590,7 +4639,7 @@ view chapter_page(c: Chapter) {
     state origin: List<Int> = [] kept
     state section: Int = 0 kept
     let location = if reveal.is_empty() { visible } else { reveal }
-    let departure = if origin.is_empty() { visible } else { origin }
+    let start = if find_start.is_empty() { visible } else { find_start }
     let chapter = match c.book {
         .some(b) => b.chapters.index_of(c) ?? 0,
         .none => 0,
@@ -4598,11 +4647,12 @@ view chapter_page(c: Chapter) {
     ui.NavShell(content_kind: .reading, title: c.title, title_short: "Ch {chapter + 1}") {
         on search(words: Text): {
             let totals = count_matches([c], words)
-            let target = match_at([c], words, totals, 0)
-            set(origin, if target.is_empty() { origin } else { departure })
+            let first = first_hit([c], words, totals, 0, start.at(0) ?? 0, start.at(1) ?? 0)
+            let target = match_at([c], words, totals, first)
+            set(find_start, if words.trim() == "" { [] } else { start })
                 .then(set(find, words))
                 .then(set(counts, totals))
-                .then(set(hit, 0))
+                .then(set(hit, first))
                 .then(set(found, target))
                 .then(set(reveal, target.take(2)))
         }
@@ -4612,7 +4662,7 @@ view chapter_page(c: Chapter) {
         content: {
             stack(fill, gap: .none, padding: .none) {
                 if find.trim() != "" {
-                    find_line([c], find, counts, section, found, hit, reveal, origin, departure)
+                    find_line([c], find, counts, section, found, hit, reveal, origin, start)
                 }
                 ui.Reading(
                     value: c.body,
@@ -4639,7 +4689,16 @@ view chapter_page(c: Chapter) {
                     },
                     fill,
                 ) {
-                    on moved(p: Float): set(place, p).then(set(reveal, []))
+                    on moved(p: Float): set(
+                            origin,
+                            if origin.is_empty()
+                                and not found.is_empty()
+                                and reveal == found.take(2) {
+                                find_start
+                            } else { origin },
+                        )
+                        .then(set(place, p))
+                        .then(set(reveal, []))
                     on showing(seeing: List<Int>): set(visible, seeing.take(2))
                 }
                 if c.book != .none or not origin.is_empty() {

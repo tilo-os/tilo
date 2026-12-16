@@ -1730,11 +1730,13 @@ action open_window(resource: host.Resource) {
             let here = Value::List(vec![Value::Int(1), Value::Int(4)]);
             window.fire_with(&key, "showing", Some(&here)).unwrap();
             window.poll_patches().unwrap();
-            window.fire_with(&shell_key, "search", Some(&Value::text("Tide"))).unwrap();
+            window.fire_with(&shell_key, "search", Some(&Value::text("fog"))).unwrap();
             window.poll_patches().unwrap();
             let page = of_kind(window.tree(), "ui.Reading")[0];
-            assert_eq!(number_prop(page, "reveal"), Some(0));
-            assert_eq!(number_prop(page, "reveal_character"), Some(4));
+            assert_eq!(number_prop(page, "reveal"), Some(1));
+            assert_eq!(number_prop(page, "reveal_character"), Some(27));
+            window.fire_with(&key, "moved", Some(&Value::Float(0.25))).unwrap();
+            window.poll_patches().unwrap();
             let press = |window: &mut ViewInstance, label: &str| {
                 let key = of_kind(window.tree(), "ui.Button").into_iter()
                     .find(|button| prop(button, "label") == label ||
@@ -2505,6 +2507,19 @@ action open_window(resource: host.Resource) {
                     Value::Int(block), Value::Int(start), Value::Int(start.saturating_add(3)),
                 ])));
             };
+            let reading = of_kind(window.tree(), "ui.Reading")[0].key.clone();
+            let show = |window: &mut ViewInstance, block, character| {
+                let position = Value::List(vec![Value::Int(block), Value::Int(character)]);
+                window.fire_with(&reading, "showing", Some(&position)).unwrap();
+                window.poll_patches().unwrap();
+            };
+            show(&mut window, 1, 4);
+            search(&mut window, "the");
+            at(&window, 0, 1, 24);
+            assert!(of_kind(window.tree(), "ui.Button").into_iter()
+                .all(|button| prop(button, "label") != "Return to passage"));
+            search(&mut window, "");
+            show(&mut window, 0, 0);
             search(&mut window, " THE ");
             at(&window, 0, 0, 0);
             assert!(of_kind(window.tree(), "ui.Text").into_iter()
