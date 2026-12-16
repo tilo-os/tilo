@@ -1304,6 +1304,8 @@ fn files_folder(workspace: Option<&str>) -> Option<String> {
 fn authentication(details: Value) -> Kind {
     let asked: AuthenticateDetails = serde_json::from_value(details).ok()?;
     let mut facts = asking(asked.message.clone(), Some(t("portal-auth-heading")));
+    facts.verb = t("portal-auth-approve");
+    facts.decline = Some(t("portal-auth-cancel"));
     facts
         .facts
         .push(fact(t("portal-auth-action"), asked.action_id.clone()));
@@ -1315,9 +1317,11 @@ fn authentication(details: Value) -> Kind {
         Notice::Message { key } => t(key),
         Notice::Verbatim(text) => text.clone(),
     });
+    // PAM separates the prompt from inline input. Here it labels a separate field.
+    let prompt = asked.prompt.trim_end().trim_end_matches(':').trim_end();
     facts.takes = vec![Take {
         shown: asked.echo,
-        ..take(asked.prompt.clone(), true)
+        ..take(prompt.to_owned(), true)
     }];
     // More than one identity may authorise it: picking one is the choice, the one asked for first.
     let mut order: Vec<usize> = (0..asked.identities.len()).collect();

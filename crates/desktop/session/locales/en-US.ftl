@@ -1376,6 +1376,8 @@ portal-remote-devices = It asks to control: { $devices }
 
 ## Administrator authentication
 portal-auth-heading = Administrator access
+portal-auth-approve = Authenticate
+portal-auth-cancel = Cancel
 portal-auth-ended = Authentication ended unexpectedly.
 portal-auth-rejected = That password was not accepted.
 

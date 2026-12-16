@@ -1385,6 +1385,8 @@ portal-remote-devices = Es möchte steuern: { $devices }
 
 ## Anmeldung als Administrator
 portal-auth-heading = Administratorzugriff
+portal-auth-approve = Authentifizieren
+portal-auth-cancel = Abbrechen
 portal-auth-ended = Die Anmeldung endete unerwartet.
 portal-auth-rejected = Dieses Passwort wurde nicht angenommen.
 

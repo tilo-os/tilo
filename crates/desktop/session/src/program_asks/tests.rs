@@ -466,7 +466,7 @@ fn polkit_prompt() -> tilo_polkit_agent::PromptView {
         action_id: "org.freedesktop.packagekit.package-install".into(),
         identities: vec!["ada".into()],
         identity: 0,
-        prompt: "Password:".into(),
+        prompt: "Password: ".into(),
         echo: false,
         notice: None,
     }
@@ -483,6 +483,9 @@ async fn a_polkit_password_reaches_the_agent_and_nowhere_else() {
     let answer = sheets.ask("polkit-1", polkit_prompt());
     let asked = device.asked().await;
     assert_eq!(asked.facts.takes.len(), 1, "{asked:?}");
+    assert_eq!(asked.facts.name, "Authenticate");
+    assert_eq!(asked.facts.decline.as_deref(), Some("Cancel"));
+    assert_eq!(asked.facts.takes[0].label, "Password");
     assert!(asked.facts.takes[0].secret, "the password is a secret");
     assert_eq!(
         asked.record.device.as_deref(),
