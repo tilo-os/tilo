@@ -1241,15 +1241,40 @@ fn find_target(w: device.Window) -> Text {
     "{w.app_key}/{w.resource}"
 }
 
-/// What the window's find found, from the person's record where its app kept it.
-fn find_state(w: device.Window) -> Option<json.Value> {
-    // A page handles Find through the window that owns it. Looking up a
-    // document's remembered query here could transfer a search between devices.
+/// The window offers Find as soon as its content is visible. Only a search
+/// the person actually ran has matches and options in their own record.
+fn find_state(w: device.Window) -> Option<device.Find> {
+    // A page handles Find through its own window, including on another device.
     if w.as_page {
         return .none
     }
     if let raw = state_shown(find_address(w), "find") {
-        return .some(raw)
+        let kind = find_text(raw, "acts_on")
+        if kind != "" {
+            let options = find_options(raw)
+            return .some(
+                device.Find(
+                    acts_on: kind,
+                    current: find_number(raw, "current"),
+                    total: find_number(raw, "total"),
+                    replaces: find_bool(raw, "replaces"),
+                    regex: find_bool(raw, "regex"),
+                    hex: find_bool(raw, "hex"),
+                    match_case: find_bool(options, "case"),
+                    match_whole_word: find_bool(options, "whole"),
+                    query: find_text(raw, "query"),
+                ),
+            )
+        }
+    }
+    // A tilolang frame contributes its query or editor actions on the resource.
+    // A widget's local filter alone does not publish those actions.
+    if w.resource.starts_with("tl:{w.app_key}:") {
+        if let offer = w.find {
+            if offer.acts_on == "query" or offer.acts_on == "document" {
+                return .some(offer)
+            }
+        }
     }
     return .none
 }
@@ -1281,23 +1306,23 @@ type ReplaceAsk {
 /// is. The widening steps hand the query to the system search, first over what the app holds and
 /// then everywhere.
 view bar_search(w: device.Window, compact: Bool) {
-    state query: Text = if let f = find_state(w) { find_text(f, "query") } else { "" } kept
+    state query: Text = if let f = find_state(w) { f.query } else { "" } kept
     if let f = find_state(w) {
         ui.FindControls(
             bind: query,
             placeholder: if w.bar_field == "replace" {
                 "Search this window and replace"
             } else { "Search this window" },
-            acts_on: find_text(f, "acts_on"),
-            current: find_number(f, "current"),
-            total: find_number(f, "total"),
-            replaces: find_bool(f, "replaces"),
-            regex: find_bool(f, "regex"),
-            hex: find_bool(f, "hex"),
-            match_case: find_bool(find_options(f), "case"),
-            match_whole_word: find_bool(find_options(f), "whole"),
-            match_regex: find_bool(f, "regex"),
-            match_hex: find_bool(f, "hex"),
+            acts_on: f.acts_on,
+            current: f.current,
+            total: f.total,
+            replaces: f.replaces,
+            regex: f.regex,
+            hex: f.hex,
+            match_case: f.match_case,
+            match_whole_word: f.match_whole_word,
+            match_regex: f.match_regex,
+            match_hex: f.match_hex,
             window: w.title,
             app: w.origin_app,
             replacing: w.bar_field == "replace",
@@ -1307,18 +1332,12 @@ view bar_search(w: device.Window, compact: Bool) {
             on changed(text): find_call(
                 w,
                 query: text,
-                case: find_bool(find_options(f), "case"),
-                whole: find_bool(find_options(f), "whole"),
+                case: f.match_case,
+                whole: f.match_whole_word,
             )
             on submit(text): find_submit(w, text: text)
             on step(forward): find_step_call(w, forward: forward)
-            on option(chosen): find_option(
-                w,
-                chosen,
-                query,
-                find_bool(find_options(f), "case"),
-                find_bool(find_options(f), "whole"),
-            )
+            on option(chosen): find_option(w, chosen, query, f.match_case, f.match_whole_word)
             // The replacement opens where the content allows one, as the bar's own Ctrl+H asks.
             on replace_open: session.bar_find(tab: w.key, replace: true)
             on replace(text): find_replace(w, with: text, all: false)
@@ -1440,7 +1459,7 @@ action find_close(w: device.Window) {
 /// own search over what is typed.
 action find_submit(w: device.Window, text: Text) {
     if let f = find_state(w) {
-        if find_text(f, "acts_on") == "document" and find_number(f, "total") > 0 {
+        if f.acts_on == "document" and f.total > 0 {
             find_step_call(w, forward: true)
         } else { find_widen(w, reach: "app", text: text) }
     } else { find_widen(w, reach: "app", text: text) }
@@ -1469,7 +1488,7 @@ action find_widen(w: device.Window, reach: Text, text: Text) {
 /// The window bar's search control: the window's own find expands the bar's field where its app
 /// has something to find in place, and elsewhere it opens the system search narrowed to the app.
 action find_in_window(w: device.Window) {
-    let finds = if let f = find_state(w) { find_text(f, "acts_on") != "nothing" } else { false }
+    let finds = if let f = find_state(w) { f.acts_on != "nothing" } else { false }
     if w.as_page or finds {
         session.bar_find(tab: w.key)
     } else {

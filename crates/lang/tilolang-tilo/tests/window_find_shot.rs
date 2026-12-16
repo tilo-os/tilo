@@ -65,7 +65,7 @@ fn staged_as(scenario: &str, only: &str, state: Json) -> StagedWindow {
 /// The shell staged as `scenario`, its window's find answered as that scenario's app answers it.
 fn staged(scenario: &str) -> StagedWindow {
     let only = match scenario {
-        "a list found in" => "tasks:root",
+        "a list found in" => "tl:so.tilo.tasks:root",
         _ => "notes:note-3",
     };
     staged_as(scenario, only, answer_of(scenario))

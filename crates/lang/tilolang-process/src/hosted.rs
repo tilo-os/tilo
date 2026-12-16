@@ -2186,9 +2186,6 @@ pub struct Hosted {
     /// Where a question the window's calls wait for is answered ([`Self::answer_elsewhere`]): a
     /// device that proves no press at the window (a phone's own) asks it on the person's computer.
     asked_on: AskedOn,
-    /// The documents this window put an empty find for in the person's record, by published id,
-    /// so its bar draws the find before the person typed in it.
-    find_seeded: std::collections::BTreeSet<String>,
     /// The list find a window asked for whose lists its app has not narrowed yet: what the next
     /// frame counts once the views ran.
     pending_list_find: Option<PendingListFind>,
@@ -2888,7 +2885,6 @@ impl Hosted {
             jobs_told: RefCell::default(),
             sending: false,
             asked_on: AskedOn::Here,
-            find_seeded: std::collections::BTreeSet::new(),
             pending_list_find: None,
             list_totals: BTreeMap::new(),
             left_runs_ended: false,
@@ -3724,7 +3720,6 @@ impl Hosted {
             }
             self.sending = true;
         }
-        self.seed_find();
         self.settle_list_find();
         self.follow_shown();
     }

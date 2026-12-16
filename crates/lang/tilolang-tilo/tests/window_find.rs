@@ -45,6 +45,7 @@ type Calls = Rc<RefCell<Vec<(String, Json)>>>;
 /// bar makes of the app's own find.
 #[derive(Clone)]
 struct AppLine {
+    saved: Option<Json>,
     calls: Calls,
 }
 
@@ -64,14 +65,19 @@ impl Invoker for AppLine {
     }
 
     fn state_shown(&self, _: &str, _: &str) -> Result<Option<Json>, String> {
-        Ok(Some(found()))
+        Ok(self.saved.clone())
     }
 }
 
 fn shell() -> (Host, Calls) {
-    let (host, _) = staged("a window found in");
+    with_find("a window found in", Some(found()))
+}
+
+fn with_find(scenario: &str, saved: Option<Json>) -> (Host, Calls) {
+    let (host, _) = staged(scenario);
     let calls = Rc::new(RefCell::new(Vec::new()));
     host.runtime().set_foreign_invoker(AppLine {
+        saved,
         calls: Rc::clone(&calls),
     });
     (host, calls)
@@ -99,6 +105,20 @@ fn calls(calls: &Calls) -> Vec<(String, Json)> {
 
 tilo_test_env::scenario! {
     fn a_windows_find_in_the_bar_reads_the_state_and_calls_the_apps_find;
+
+    phase a_first_query_reaches_the_list_before_any_search_has_been_saved;
+    {
+        let (host, called) = with_find("a list found in", None);
+        let shown = desktop(&host);
+        let key = controls(&shown).key.clone();
+        shown
+            .fire_with(&key, "changed", Some(&Value::Text("plan".into())))
+            .expect("search this list");
+        let sent = calls(&called);
+        assert_eq!(sent[0].0, "find");
+        assert_eq!(sent[0].1["query"], "plan");
+        assert_eq!(sent[0].1["window"], "p1");
+    }
 
     phase the_field_shows_the_match_of_how_many_the_app_found;
     {
