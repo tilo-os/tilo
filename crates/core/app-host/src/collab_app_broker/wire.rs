@@ -87,6 +87,7 @@ impl ChannelSession {
     }
 
     fn settings(&self) -> Result<Rc<super::session::AppSettings>, String> {
+        self.speaks_for_route().map_err(Refusal::refusal)?;
         let route = self.route();
         self.state
             .revalidate_admission(&route, &self.verified_identity)
@@ -103,6 +104,7 @@ impl ChannelSession {
     }
 
     fn live_activity(&self) -> Result<Rc<super::session::AppLiveActivity>, String> {
+        self.speaks_for_route().map_err(Refusal::refusal)?;
         let route = self.route();
         self.state
             .revalidate_admission(&route, &self.verified_identity)
@@ -380,6 +382,7 @@ impl JoinedChannel {
     /// Keep content the record references, which the app stored.
     pub(super) fn offer_content(&self, hash: &str, bytes: &[u8]) -> Result<(), BrokerError> {
         self.writable()?;
+        self.launch_lives()?;
         let (route, content) = self.document_content()?;
         content
             .offer(&route, hash, bytes)
@@ -426,6 +429,7 @@ impl JoinedChannel {
             Report::SearchIndex(_) => "publishSearchIndex",
         };
         self.writable()?;
+        self.speaks_for_route()?;
         let route = self.route();
         self.state
             .revalidate_admission(&route, &self.verified_identity)?;
@@ -490,6 +494,7 @@ impl JoinedChannel {
     ) -> Result<Recording, BrokerError> {
         // No app changes another app's route: a channel held to read refuses.
         self.writable()?;
+        self.speaks_for_route()?;
         let current = self
             .state
             .revalidate_admission(&self.route(), &self.verified_identity)?;
@@ -632,6 +637,7 @@ impl JoinedChannel {
         if self.verified_identity.agent_id.is_some() {
             return Err(refused());
         }
+        self.speaks_for_route()?;
         let read = self.document_read_context().map_err(|_| refused())?;
         let asker = self.vault_asker(&read)?;
         let context = crate::services::BrowserServiceSessionRequestContext::authenticated(
@@ -715,6 +721,7 @@ impl JoinedChannel {
         frame: &[u8],
     ) -> Result<Answer<tilo_actions::remote::RemoteActionMessage>, BrokerError> {
         use tilo_actions::remote::RemoteActionFrame;
+        self.speaks_for_route()?;
         let original_time = self
             .state
             .registered_policy_time()
@@ -1146,6 +1153,7 @@ impl JoinedChannel {
         &self,
         stable: bool,
     ) -> Result<(InvocationStreamServer, InvocationFeedEnd), BrokerError> {
+        self.speaks_for_route()?;
         self.state
             .revalidate_admission(&self.route(), &self.verified_identity)?;
         // Stream replacement and resolved dispatch share the admission boundary:
@@ -1218,6 +1226,9 @@ impl JoinedChannel {
 
     /// What the app says, or asks, of the invocation `id` it was handed.
     pub(super) fn invocation_call(&self, id: u64, call: InvocationCall) -> Answer<Reply> {
+        if let Err(refused) = self.speaks_for_route() {
+            return Box::pin(std::future::ready(Err(refused)));
+        }
         match call {
             InvocationCall::Complete { code, message } => {
                 self.complete_invocation(id, code, message)
@@ -1391,6 +1402,7 @@ impl JoinedChannel {
     ) -> Result<(), BrokerError> {
         // No app changes another app's route: a channel held to read refuses.
         self.writable()?;
+        self.speaks_for_route()?;
         let route = self.route();
         self.state
             .revalidate_admission(&route, &self.verified_identity)?;
@@ -1467,6 +1479,7 @@ impl JoinedChannel {
     ) -> Result<(), BrokerError> {
         // No app changes another app's route: a channel held to read refuses.
         self.writable()?;
+        self.speaks_for_route()?;
         let route = self.route();
         self.state
             .revalidate_admission(&route, &self.verified_identity)?;

@@ -4,6 +4,7 @@
 //! together with live launcher/host-worker ownership.
 
 use super::{AppReach, Arc, CrdtRoute, JoinedChannel};
+use crate::BrokerError;
 
 /// No public constructor. The route and original caller are retained from the
 /// admitted channel, together with live launcher/host-worker ownership.
@@ -104,6 +105,39 @@ impl JoinedChannel {
                     snapshot,
                 ))
             }
+        }
+    }
+
+    /// Refuse a write from a connection whose launch has ended: what a launcher attested speaks
+    /// only while the process it released still runs and its connection still stands. A
+    /// connection no launcher attested is held by its admission alone.
+    pub(super) fn launch_lives(&self) -> Result<(), BrokerError> {
+        match self
+            .lease
+            .as_ref()
+            .and_then(|lease| lease.local_media.as_ref())
+        {
+            Some(local) if !local.current() => Err(BrokerError::failed(format!(
+                "{} has ended, so its connection speaks for it no more",
+                local.app_id
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuse what only the route's own app may do (answer or publish its actions, call as it,
+    /// report for it, reach its settings or secrets) unless the launch this connection was
+    /// handed to is that app's and still lives: an app holding another app's record, to read it
+    /// or as one every app of the workspace opens, never speaks as that app.
+    pub(super) fn speaks_for_route(&self) -> Result<(), BrokerError> {
+        self.launch_lives()?;
+        let route = self.route();
+        match self.launched_app() {
+            Some(app) if app != route.app_id => Err(BrokerError::failed(format!(
+                "{app} speaks only for its own records, never for {}'s",
+                route.app_id
+            ))),
+            _ => Ok(()),
         }
     }
 

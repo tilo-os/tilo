@@ -1315,3 +1315,305 @@ async fn a_slow_reading_leaves_the_store_answering_every_other_call() {
         })
         .await;
 }
+
+impl Workspace {
+    /// A connection the launcher attested as `app`, acting as `seed`'s person, served to an
+    /// endpoint naming `route`'s record, which it opens on its first call; with the launch it
+    /// speaks for and the peer id its first record is held as.
+    fn launched_endpoint(
+        &self,
+        seed: u8,
+        app: &str,
+        route: &CrdtRoute,
+    ) -> (Endpoint, Arc<app_process::LocalAppConnection>, u64) {
+        let peer_id = self.fanout.next_peer_id();
+        let (host, _app) = tokio::net::UnixStream::pair().unwrap();
+        let launch = app_process::LocalAppConnection::attested(
+            app.to_owned(),
+            route.cluster_id.clone(),
+            app_process::PeerProcess::from_socket(&host).unwrap(),
+            crate::services::AuthenticatedApplicationLaunch {
+                continuation_instance: None,
+                launch_ticket: None,
+                windowless: false,
+                opened_for: None,
+                opened_with: None,
+            },
+        )
+        .unwrap();
+        let service = Rc::new(AppConnection {
+            worker: None,
+            app_worker: None,
+            identity: Some(session::ConnectionIdentity::certified(
+                crate::collab_app_broker::tests::device_certificate(
+                    &SigningKey::from_bytes(&[seed; 32]),
+                    &device(seed),
+                ),
+                None,
+            )),
+            state: self.state.clone(),
+            directories: self.directories.clone(),
+            peer_id,
+            lease: Rc::new(ConnectionLease {
+                local_media: Some(Arc::clone(&launch)),
+                state: self.state.clone(),
+                directories: self.directories.clone(),
+                peer_id,
+            }),
+            holds: route_holds::ConnectionHolds::default(),
+        });
+        let (connection, outgoing) = WireConnection::new(Some(service));
+        let endpoint = Endpoint::serve(connection, outgoing, Record::new(route.channel_key(), ""));
+        (endpoint, launch, peer_id)
+    }
+}
+
+/// One action on `resource`, of `kind`, as an app's window publishes it.
+fn one_action(resource: &str, kind: &str) -> String {
+    use runtime_collab::{SHAPE_ID_BYTES, SurfaceDelta, SurfaceResource};
+    let action = ActionDescriptor {
+        did: None,
+        state: tilo_actions::ActionState::default(),
+        semantic_identity: None,
+        address: tilo_actions::ActionAddress::new(resource, "open"),
+        resource_kind: kind.into(),
+        resource_label: "Accounts".into(),
+        action_label: "Open".into(),
+        keywords: Vec::new(),
+        icon: None,
+        description: None,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: tilo_actions::OperationKind::View,
+        params: Vec::new(),
+        contract: tilo_actions::ActionContract {
+            kind: tilo_actions::ActionKind::Undoable,
+            ..Default::default()
+        },
+        view: None,
+        input: InputSpec::None,
+    };
+    let (shape, template) = ([1; SHAPE_ID_BYTES], [2; SHAPE_ID_BYTES]);
+    serde_json::to_string(&SurfaceDelta {
+        reset: true,
+        shapes: vec![(shape, action.shape())],
+        templates: vec![(template, vec![shape])],
+        resources: vec![SurfaceResource {
+            resource: resource.into(),
+            fields: action.resource_fields(),
+            template,
+            unavailable: Vec::new(),
+        }],
+        removed: Vec::new(),
+    })
+    .unwrap()
+}
+
+impl Endpoint {
+    /// Take the invocations of what this endpoint's app publishes.
+    async fn take_invocations(&mut self) -> u64 {
+        let record = self.channel.clone();
+        let subscription = self
+            .send(Operation::Subscribe {
+                record,
+                topic: Topic::Invocations { stable_ids: true },
+            })
+            .await;
+        assert_eq!(
+            self.frame().await,
+            HostFrame::Reply {
+                id: subscription,
+                result: Ok(Reply::Subscribed),
+            }
+        );
+        subscription
+    }
+
+    /// The id of the next invocation the broker hands this endpoint's app.
+    async fn handed(&mut self, subscription: u64) -> u64 {
+        match self.frame().await {
+            HostFrame::Event {
+                subscription: delivered,
+                event: Event::Invocation(invocation),
+            } if delivered == subscription => invocation.id,
+            other => panic!("expected an invocation, got {other:?}"),
+        }
+    }
+
+    /// Answer the invocation `id` as done.
+    async fn complete(&mut self, id: u64) -> Result<Reply, String> {
+        let record = self.channel.clone();
+        self.call(Operation::Invocation {
+            record,
+            id,
+            call: InvocationCall::Complete {
+                code: String::new(),
+                message: String::new(),
+            },
+        })
+        .await
+    }
+
+    /// Ask the broker for the actions this endpoint's channel may call.
+    async fn catalogue(&mut self) -> Result<Reply, String> {
+        let record = self.channel.clone();
+        let ask = tilo_actions::remote::RemoteActionMessage::CatalogueRequest {
+            correlation: 1,
+            query: tilo_actions::remote::CatalogueQuery::default(),
+        };
+        self.call(Operation::Command {
+            record,
+            service: Service::RemoteAction,
+            body: tilo_actions::remote::RemoteActionFrame::new(ask)
+                .encode()
+                .unwrap(),
+            on_behalf_of: Vec::new(),
+        })
+        .await
+    }
+}
+
+/// Start the person `seed`'s call of `open` on `resource`, which the broker routes to the
+/// connection `peer` that publishes it.
+fn call_published(
+    workspace: &Workspace,
+    peer: u64,
+    resource: &str,
+    seed: u8,
+) -> std::sync::mpsc::Receiver<InvocationCompletion> {
+    workspace
+        .state
+        .start_invocation_confirmed_for_origin(
+            peer,
+            resource,
+            "open",
+            InvocationInputs {
+                original_request: None,
+                requested: None,
+                caller: None,
+                execution: None,
+                argument: None,
+                actor: &BrokerActor::person(actor(seed).as_str()),
+                confirmation_token: None,
+                context: None,
+            },
+            None,
+        )
+        .map_err(|refused| refused.to_string())
+        .unwrap()
+        .start_blocking(&workspace.state)
+        .unwrap()
+        .completion
+}
+
+/// An app holding a record Settings keeps for the whole workspace, which any app of the
+/// workspace opens, speaks only for itself there: it publishes no action as Settings, so no call
+/// of Settings' actions is routed to it and answered by it, and its own calls on that record are
+/// never decided as Settings'.
+#[tokio::test(flavor = "current_thread")]
+async fn an_app_on_another_apps_record_never_answers_or_calls_as_that_app() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = Workspace::new(&[9]);
+            let accounts = CrdtRoute::record(
+                "so.tilo.settings",
+                workspace.route.cluster_id.clone(),
+                "derived:tilo.accounts@tab:0000000000000000",
+            );
+            let (mut other, _launch, peer) =
+                workspace.launched_endpoint(9, "com.example.other", &accounts);
+
+            let published = other
+                .call(Operation::Publish {
+                    record: other.channel.clone(),
+                    publication: Publication::Surface(one_action("accounts:1", "tilo.accounts")),
+                })
+                .await;
+            // Where the surface went up, Settings' action is routed to the other app's
+            // connection: what it answers is what the person's call hears.
+            let resolved = if published.is_ok() {
+                let invocations = other.take_invocations().await;
+                let completion = call_published(&workspace, peer, "accounts:1", 9);
+                let id = other.handed(invocations).await;
+                let completed = other.complete(id).await;
+                Some((
+                    completed,
+                    completion.recv_timeout(tilo_test_env::hang_bound()),
+                ))
+            } else {
+                None
+            };
+            assert_eq!(
+                resolved, None,
+                "com.example.other published Settings' action, and its answer resolved the \
+                 person's call of it"
+            );
+            let refused = published.expect_err("the surface is refused");
+            assert!(
+                refused.contains("com.example.other speaks only for its own records"),
+                "the refusal says why: {refused}"
+            );
+            let called = other.catalogue().await;
+            assert!(
+                called
+                    .as_ref()
+                    .is_err_and(|refused| refused.contains("never for so.tilo.settings's")),
+                "the other app's call on Settings' record is not decided as Settings': {called:?}"
+            );
+        })
+        .await;
+}
+
+/// An app's answer to a call routed to it lands only while the launch it was handed to lives:
+/// once its process is gone, a connection left behind answers nothing, publishes nothing and
+/// calls nothing as it.
+#[tokio::test(flavor = "current_thread")]
+async fn an_answer_lands_only_while_the_launch_that_took_the_call_lives() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = Workspace::new(&[9]);
+            let route = workspace.route.clone();
+            let (mut notes, launch, peer) = workspace.launched_endpoint(9, "so.tilo.notes", &route);
+            assert_eq!(
+                notes
+                    .call(Operation::Publish {
+                        record: notes.channel.clone(),
+                        publication: Publication::Surface(one_action("note:1", "notes.note")),
+                    })
+                    .await,
+                Ok(Reply::Done),
+                "an app publishes its own actions on its own record"
+            );
+            let invocations = notes.take_invocations().await;
+            let completion = call_published(&workspace, peer, "note:1", 9);
+            let id = notes.handed(invocations).await;
+
+            // The process the launcher released ends, as its monitor sees it.
+            launch.stop();
+            let completed = notes.complete(id).await;
+            let heard = completion.try_recv();
+            assert!(
+                heard.is_err(),
+                "an answer from a launch that ended resolved the person's call: {completed:?}, \
+                 {heard:?}"
+            );
+            assert!(
+                completed
+                    .as_ref()
+                    .is_err_and(|refused| refused.contains("so.tilo.notes has ended")),
+                "the answer is refused, saying why: {completed:?}"
+            );
+            let republished = notes
+                .call(Operation::Publish {
+                    record: notes.channel.clone(),
+                    publication: Publication::Surface(one_action("note:2", "notes.note")),
+                })
+                .await;
+            assert!(
+                republished.is_err(),
+                "an ended launch publishes nothing: {republished:?}"
+            );
+            let called = notes.catalogue().await;
+            assert!(called.is_err(), "an ended launch calls nothing: {called:?}");
+        })
+        .await;
+}

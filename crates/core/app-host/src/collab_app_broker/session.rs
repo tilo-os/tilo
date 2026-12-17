@@ -274,6 +274,9 @@ impl JoinedChannel {
         }
         let command: collab_types::store::wire::Command = serde_json::from_slice(body)
             .map_err(|error| BrokerError::failed(format!("no resource command: {error}")))?;
+        if command.writes() {
+            self.launch_lives()?;
+        }
         let opened = self.route();
         let current = self
             .state
