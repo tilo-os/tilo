@@ -2096,6 +2096,11 @@ reason = "boots two overlays of the guarded dev disk in VMs: one founds the pers
 check = "os-acceptance-{arch}"
 
 [[unrequired]]
+suite = "os/tests/orangepi_boot.sh"
+reason = "checks the Orange Pi SD export with an ARM64 EFI application, GPT and FAT tools in the OS VM image"
+check = "os-orangepi-boot"
+
+[[unrequired]]
 suite = "os/tests/raspberry_pi_boot.sh"
 reason = "checks both Pi firmware sets with the pinned ARM64 EFI loader and offline board assets"
 check = "os-raspberry-pi-boot"
