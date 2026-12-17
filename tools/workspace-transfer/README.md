@@ -45,8 +45,8 @@ commands below in the separate destination. Omit `--native-source` for the histo
 Issues and Pages interfaces. There is no automatic fallback between formats.
 
 The native reader uses the app listing, record fields and each note's Markdown action.
-It accepts plain backlog and done tasks and uniquely titled notes in tree order. Keep
-pinned or archived notes, rich embeds, task details, projects, tags and unfamiliar fields
+It accepts backlog and done tasks with priority and uniquely titled notes in tree order
+with their pins. Keep archived notes, rich embeds, other task details, projects, tags and unfamiliar fields
 on the source. Review empty, multiline, padded or title-prefixed note bodies manually
 because the Markdown action can trim text or omit a repeated heading. Check the exported
 Markdown against the original before importing. Discussions and inbound relationships
@@ -81,6 +81,22 @@ python3 transfer.py import tasks "$DESTINATION" tasks --confirm-destination "$CO
 python3 transfer.py import notes "$DESTINATION" notes --confirm-destination "$CONFIRMED_UUID"
 python3 transfer.py import files "$DESTINATION" files --confirm-destination "$CONFIRMED_UUID"
 ```
+
+Native version 1 archives can include a boolean `pinned` or a task `priority` of
+`none`, `low`, `medium`, `high` or `urgent`. Older rows without these fields match only
+unpinned notes and tasks with no priority. Unknown values or fields stop the copy.
+
+For pins or nondefault priorities, append `--writers-paused` to the import command only
+after isolating the destination and pausing every other writer, including sync. This flag
+expresses your confirmation only. It neither pauses writers nor acquires a lock. Creation
+and the metadata action are separate. The CLI offers no conditional write or atomic
+transaction. An edit after the last read could be overwritten. If exclusive access is
+unavailable, keep the collection on the source.
+
+Only a record just created by this invocation can receive a metadata action. If interrupted
+between actions, retry stops on the mismatch. Inspect the new record against the archive.
+If you can establish it is your unfinished copy, set its pin or priority in Notes or Tasks
+and retry. Otherwise keep the original and use a fresh destination.
 
 Retry the same archive in the same workspace. Existing tasks and notes must match an ordered
 prefix, and existing file paths must match their text. A mismatch stops the import. Successful
@@ -133,4 +149,6 @@ task reference and title matching cannot establish the identity of a linked issu
 For a reader-only check without a historical service, pass `--fixture --interrupt` to
 check.py with a new directory and a fresh disposable destination. Restart the daemon and
 repeat without either flag. This creates fictional input with a nested note and exercises
-the reader only. It does not establish historical export compatibility.
+the reader only. Add `--details` when creating the fixture to exercise a pinned child,
+an urgent completed task and conflicting older archives. This check does not establish
+historical export compatibility.

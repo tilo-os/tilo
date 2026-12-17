@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import transfer
 
 
-def fixture(directory):
+def fixture(directory, details=False):
     directory.mkdir(mode=0o700)
     source = str(uuid4())
     collections = {
@@ -21,16 +21,19 @@ def fixture(directory):
         "files": [{"path": f"{folder}/Oak.txt", "text": f"{folder} woodland 🍁\n"}
                   for folder in ("North", "South")],
     }
+    if details:
+        collections["notes"][1]["pinned"] = True
+        collections["tasks"][1]["priority"] = "urgent"
     for kind, rows in collections.items():
         with (directory / kind).open("x", encoding="utf-8") as out:
             json.dump({"version": 1, "source": source, "kind": kind, "rows": rows}, out)
 
 
-def check_source(workspace, directory):
+def check_source(workspace, directory, details):
     """Compare a reopened fictional source with both its archives and the expected content."""
     with tempfile.TemporaryDirectory() as scratch:
         expected = Path(scratch) / "expected"
-        fixture(expected)
+        fixture(expected, details)
         for kind in ("tasks", "notes", "files"):
             output = Path(scratch) / kind
             subprocess.run([sys.executable, str(Path(transfer.__file__)), "export", kind,
@@ -50,7 +53,7 @@ def check(workspace, directory, interrupt):
         rows = json.loads(archive.read_bytes())["rows"]
         transfer.require(len(rows) == 2, "Use the documented two-record fixture")
         command = [sys.executable, str(Path(transfer.__file__)), "import", kind,
-                   str(workspace), str(archive), "--confirm-destination", str(workspace)]
+                   str(workspace), str(archive), "--writers-paused", "--confirm-destination", str(workspace)]
         refused = subprocess.run(command[:-2], capture_output=True)
         transfer.require(refused.returncode and b"Confirm the exact destination" in refused.stderr,
                          "Missing confirmation was not refused")
@@ -93,9 +96,24 @@ def check(workspace, directory, interrupt):
         else:
             actual = transfer.records(workspace, "so.tilo." + kind,
                                       "items" if kind == "tasks" else "notes")
+            if kind == "tasks":
+                for item in actual:
+                    item["priority"] = item["priority"]["variant"]
             transfer.require(len(actual) == 2 and all(
                 row.items() <= item.items() for row, item in zip(rows, actual)
             ), "Unexpected records after conflict")
+            field = "priority" if kind == "tasks" else "pinned"
+            if field in rows[1]:
+                with tempfile.TemporaryDirectory() as scratch:
+                    legacy = json.loads(archive.read_bytes())
+                    del legacy["rows"][1][field]
+                    copy = Path(scratch) / "legacy"
+                    copy.write_text(json.dumps(legacy))
+                    refused = subprocess.run([*command[:5], str(copy), *command[6:]],
+                                             capture_output=True)
+                    transfer.require(refused.returncode and b"Destination" in refused.stderr,
+                                     "Missing metadata should conflict with destination")
+                    subprocess.run(command, check=True)
 
 
 if __name__ == "__main__":
@@ -103,14 +121,15 @@ if __name__ == "__main__":
     parser.add_argument("workspace", type=UUID)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--interrupt", action="store_true")
+    parser.add_argument("--details", action="store_true")
     parser.add_argument("--fixture", action="store_true")
     parser.add_argument("--check-source", action="store_true")
     args = parser.parse_args()
     if args.check_source:
         if args.fixture or args.interrupt:
             parser.error("--check-source reads an existing fixture only")
-        check_source(args.workspace, args.directory)
+        check_source(args.workspace, args.directory, args.details)
         sys.exit(0)
     if args.fixture:
-        fixture(args.directory)
+        fixture(args.directory, args.details)
     check(args.workspace, args.directory, args.interrupt)

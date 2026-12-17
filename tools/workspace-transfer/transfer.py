@@ -189,17 +189,22 @@ def native_record(kind, row):
         result["body"] = data.pop("body")
         if "parent" in data:
             result["parent"] = data.pop("parent")
-        defaults = dict(images=empty, pinned=False, archived=False, tags=empty,
+        result["pinned"] = data.pop("pinned")
+        defaults = dict(images=empty, archived=False, tags=empty,
                         reactions=empty, reacted="", source="", origin="", by="", service="",
                         page="", created="", updated="", chosen="", chosen_count=0)
     else:
         done = data.pop("done")
         result["done"] = done
         data.pop("number")
+        priority = data.pop("priority")
+        require(isinstance(priority, dict) and set(priority) == {"variant"},
+                "Unexpected native task priority")
+        result["priority"] = priority["variant"]
         defaults = dict(notes="", status={"variant": "done" if done else "backlog"},
                         due=None, at=None, remind=None, assignee=None, contact=None,
                         assigned_by=None, assigned_at=None, assignment_generation=None,
-                        resume_after_run=None, labels=empty, project=None, priority={"variant": "none"},
+                        resume_after_run=None, labels=empty, project=None,
                         estimate=None, parent=None, attachments={"count": 0, "items": []},
                         origin=None, url=None, work=None, handoff=None, attempts=empty,
                         waiting_for="", waiting_until=None, waiting_on="", related=empty)
@@ -277,6 +282,10 @@ def simple(kind, rows):
         require(isinstance(value, str if kind == "notes" else bool), "Unexpected value")
         record = {"title": title, field: value}
         if kind == "notes":
+            pinned = data.pop("pinned", False)
+            require(type(pinned) is bool, "Invalid note pin")
+            if pinned:
+                record["pinned"] = True
             require(not any(x in value for x in ("[", "]", "tilo:", "://")),
                     "Linked content requires manual export")
             if "parent" in data:
@@ -287,6 +296,12 @@ def simple(kind, rows):
             else:
                 ancestors = []
             ancestors.append(index)
+        else:
+            priority = data.pop("priority", "none")
+            require(priority in ("none", "low", "medium", "high", "urgent"),
+                    "Invalid task priority")
+            if priority != "none":
+                record["priority"] = priority
         unsupported = sorted(data)
         require(not unsupported, f"{kind} record {index + 1} needs review: {unsupported}")
         result.append(record)
@@ -295,36 +310,62 @@ def simple(kind, rows):
     return result
 
 
-def restore(workspace, kind, rows):
+def restore(workspace, kind, rows, *, writers_paused=False):
     app = "so.tilo." + kind
     notes = kind == "notes"
     collection = "notes" if notes else "items"
 
     addresses = []
 
-    def progress():
+    def progress(pending=None):
         addresses.clear()
         current = records(workspace, app, collection, addresses)
-        require(len(current) <= len(rows) and all(
-            actual.get("parent") == expected.get("parent") and
-            all(actual.get(key) == value for key, value in expected.items())
-            for actual, expected in zip(current, rows)
-        ), f"Destination {kind} differ. Stopped without replacing anything.")
+        actual = simple(kind, [native_record(kind, row) for row in current])
+        expected = rows[:len(actual)]
+        if pending is not None:
+            require(len(actual) == offset + 1, "Destination changed during creation")
+            expected[-1] = pending
+        require(actual == expected, f"Destination {kind} differ. Check content, pins and priorities "
+                "against the archive. Retry only after reviewing the mismatch.")
         return len(current)
 
     offset = progress()
+    if any("pinned" in row or "priority" in row for row in rows[offset:]):
+        require(writers_paused, "Pins and priorities require two separate actions. Isolate the "
+                "destination, pause all other writers and confirm with --writers-paused.")
     while offset < len(rows):
         end = offset + 1
-        args = dict(rows[offset])
+        initial = dict(rows[offset])
+        detail = initial.pop("pinned" if notes else "priority", None)
+        args = dict(initial)
         if "parent" in args:
             args["parent"] = addresses[args["parent"]]
         if not notes:
-            while end < len(rows) and rows[end]["done"] == args["done"]:
+            while (not detail and end < len(rows) and "priority" not in rows[end]
+                   and rows[end]["done"] == args["done"]):
                 end += 1
             args = {"titles": [row["title"] for row in rows[offset:end]], "done": args["done"]}
         path = app + ("#new_note" if notes else "#new_tasks")
         reply = cli(workspace, "do", "-", calls=[{"path": path, "args": args}])
-        require(reply["status"] == "ok" and progress() == end, "Readback differs. Inspect destination.")
+        require(reply["status"] == "ok" and progress(initial if detail else None) == end,
+                "Readback differs. Inspect destination.")
+        if detail:
+            # Only this creation reply authorizes a second write. A default on retry
+            # could be a deliberate edit, indistinguishable from an interrupted copy.
+            made = reply["steps"][0]["result"]
+            if not notes:
+                made, = made
+            address = addresses[offset]
+            require(address == f"tl:{app}:" + made["id"], "Created record differs")
+            action = "pin" if notes else "set_priority_" + detail
+            call = {"path": f"{app}/{made['id']}#{action}",
+                    "args": {"pinned": True} if notes else {}}
+            created = addresses.copy()
+            progress(initial)
+            require(addresses == created, "Destination records changed before metadata update")
+            reply = cli(workspace, "do", "-", calls=[call])
+            require(reply["status"] == "ok" and progress() == end and addresses == created,
+                    "Metadata readback differs. Inspect destination.")
         offset = end
     print(f"Verified {offset} {kind}")
 
@@ -362,6 +403,8 @@ def main():
     parser.add_argument("workspace", type=UUID)
     parser.add_argument("file", type=Path)
     parser.add_argument("--confirm-destination", type=UUID)
+    parser.add_argument("--writers-paused", action="store_true",
+                        help="Confirm exclusive offline access for non-atomic pin and priority writes")
     parser.add_argument("--native-source", action="store_true",
                         help="Read native Notes, Tasks or Files from a local workspace you own")
     args = parser.parse_args()
@@ -411,7 +454,8 @@ def main():
         if kind == "files":
             restore_files(args.workspace, archive["rows"])
         else:
-            restore(args.workspace, kind, simple(kind, archive["rows"]))
+            restore(args.workspace, kind, simple(kind, archive["rows"]),
+                    writers_paused=args.writers_paused)
 
 
 if __name__ == "__main__":
