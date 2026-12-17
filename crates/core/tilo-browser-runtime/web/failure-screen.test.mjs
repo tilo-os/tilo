@@ -234,6 +234,16 @@ test('while the failure screen shows, nothing else of the page shows beside or o
   assert.match(html, /\[data-arrival=stopped\] #status \{ top: auto; bottom: calc\(50% - 64px\); \}/);
 });
 
+test('a malformed link error reports its own refusal reason instead of a generic load failure', () => {
+  for (const code of ['non-canonical', 'bad-scope', 'bad-workspace', 'no-route']) {
+    const error = Object.assign(new Error(`invalid link (${code})`), {code});
+    assert.equal(failureCause(error), 'refused', code);
+    const screen = failureScreen('refused', {error});
+    assert.equal(screen.retry, false);
+    assert.equal(screen.body, `invalid link (${code})`);
+  }
+});
+
 test('a host that refused the tab is said to have refused it, with its reason', () => {
   const error = Object.assign(new Error('the host did not let this tab in: device not in workspace membership'),
     {code: 'not-let-in', phase: 'admitting', sessionError: 'device not in workspace membership',

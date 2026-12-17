@@ -277,8 +277,13 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(colors.intent.value_track),
         rgba(colors.surfaces.raised),
     );
+    let tok_props = if look == "dark" {
+        "--tilo-tok-kw:#c4b5fd;--tilo-tok-str:#6ee7b7;--tilo-tok-com:#8b95a8;--tilo-tok-num:#fbbf24;--tilo-tok-ty:#5eead4;--tilo-tok-fn:#93c5fd;--tilo-tok-attr:#f0abfc;"
+    } else {
+        "--tilo-tok-kw:#6d28d9;--tilo-tok-str:#047857;--tilo-tok-com:#64748b;--tilo-tok-num:#b45309;--tilo-tok-ty:#0f766e;--tilo-tok-fn:#1d4ed8;--tilo-tok-attr:#9333ea;"
+    };
     let menu_props = format!(
-        "{floating}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};{semantic_props}{presence_props}",
+        "{floating}{tok_props}--tilo-face-edge:{};--tilo-field-edge:{};--tilo-held:{};--tilo-secondary-hover:{};--tilo-secondary-press:{};--tilo-menu-row:{}px;--tilo-menu-inset:{inset}px;--tilo-menu-pad:{}px;--tilo-menu-icon:{}px;--tilo-menu-gap:{}px;--tilo-floating-edge:{};{semantic_props}{presence_props}",
         face_edge.map_or_else(|| "transparent".to_owned(), rgba),
         rgba(field_edge),
         rgba(held),

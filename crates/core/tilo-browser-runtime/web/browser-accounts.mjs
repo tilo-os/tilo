@@ -11,7 +11,7 @@ export const BROWSER_ACCOUNTS_FILE = 'state/page/browser-accounts';
  * (`peer.mjs` `profileDevice`), only the namespace a profile's peer keeps its
  * state in now counts: one a host set up again left behind is never offered
  * for that host. */
-export async function readBrowserAccounts({origin, runtime, indexedDB = globalThis.indexedDB, IDBKeyRange = globalThis.IDBKeyRange, currentDevice}) {
+export async function readBrowserAccounts({origin, runtime = null, loadRuntime = null, indexedDB = globalThis.indexedDB, IDBKeyRange = globalThis.IDBKeyRange, currentDevice}) {
   if (typeof indexedDB?.databases !== 'function') return [];
   let host;
   try { host = new URL(origin).host; } catch { return []; }
@@ -38,7 +38,9 @@ export async function readBrowserAccounts({origin, runtime, indexedDB = globalTh
       if (bytes) rows.push({profile, device, root: match[1], bytes});
     } finally { db.close(); }
   }
-  return projectBrowserAccounts(rows, runtime, origin);
+  if (!rows.length) return [];
+  const activeRuntime = runtime ?? (loadRuntime ? await loadRuntime() : null);
+  return projectBrowserAccounts(rows, activeRuntime, origin);
 }
 
 /** The runtime reads the same typed AccountList model Settings owns. */

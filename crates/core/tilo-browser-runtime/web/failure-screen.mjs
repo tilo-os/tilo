@@ -37,6 +37,27 @@ function answeredWithError(error) {
   return Number.isInteger(error?.status) && error.status >= 400 || /\bHTTP [45]\d\d\b/.test(String(error?.message ?? ''));
 }
 
+/** Link grammar error codes emitted by `tilo_reference::link::LinkError`. */
+const LINK_ERROR_CODES = new Set([
+  'non-canonical',
+  'bad-scope',
+  'bad-workspace',
+  'missing-scope',
+  'no-route',
+  'unknown-path',
+  'too-long',
+  'bad-param',
+  'unknown-param',
+  'bad-app',
+  'bad-record',
+  'bad-resource',
+  'bad-span',
+  'bad-secret',
+  'not-an-entry',
+  'empty-segment',
+  'too-many-segments',
+]);
+
 /** The case a session the host stopped says, by its code (`whenReady` in peer.mjs). */
 const SESSION_CAUSES = {
   'host-changed': 'gone',
@@ -87,6 +108,7 @@ export function failureCause(error, {settled = null, admitted = false, drawn = f
   // there is no such workspace): the same as no access, never which it was.
   if (error?.name === 'HostAdmissionError' && code === 'refused' && !answeredWithError(error)) return 'no-access';
   if (error?.name === 'AdmissionError') return code === 'no-access' ? 'no-access' : 'refused';
+  if (LINK_ERROR_CODES.has(code)) return 'refused';
   if (error?.name === 'DeviceKeyError' && code === 'device-key-busy') return 'device-key-busy';
   if (drawn) return 'stopped';
   // Connected, and the host said no, with its reason.

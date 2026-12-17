@@ -464,3 +464,35 @@ test('a peer whose whenReady fails is disposed before admission reports the fail
   await assert.rejects(admit({scope: target, runtime: rules(['reconnect']).runtime, deps}), error => error === revoked);
   assert.equal(disposed, 1);
 });
+
+test('a bare home visit without an entry URL queries the host directory and surfaces unreachable hosts instead of no-access', async () => {
+  const bareHome = {kind: 'workspace', host: 'http://127.0.0.1:24196', workspace: null};
+  const homeWithoutEntry = {name: 'Local', host: {origin: bareHome.host}};
+  const entry = `${bareHome.host}/peer/v1/directory/${target.workspace}/`;
+
+  // Reachable host with an open workspace: discovers its entry and admits cleanly.
+  const {calls, deps} = entries({
+    workspaceAt: () => homeWithoutEntry,
+    listings: async () => [{workspace: target.workspace, name: 'Tilo', entry, invitationOnly: false, waitList: null}],
+  });
+  const open = rules(['accounts', 'entry']);
+  await admit({scope: bareHome, runtime: open.runtime, deps});
+  assert.equal(open.asked[0][2].entry, true);
+  assert.equal(open.asked[0][2].listed, true);
+  assert.deepEqual(calls.at(-1), ['enterViaHost', {workspace: {...homeWithoutEntry, workspace: target.workspace, admission: entry, name: 'Tilo'}}]);
+
+  // Unreachable host: propagates the network error so the UI shows reconnect/unreachable, never no-access.
+  const networkError = new TypeError('Failed to fetch');
+  const unreachable = entries({
+    workspaceAt: () => homeWithoutEntry,
+    listings: async () => { throw networkError; },
+  });
+  await assert.rejects(admit({scope: bareHome, runtime: rules(['no-access']).runtime, deps: unreachable.deps}), error => error === networkError);
+
+  // Reachable host with zero listed workspaces: explains that clearly instead of saying "you're not in it".
+  const empty = entries({
+    workspaceAt: () => homeWithoutEntry,
+    listings: async () => [],
+  });
+  await assert.rejects(admit({scope: bareHome, runtime: rules(['no-access']).runtime, deps: empty.deps}), {name: 'AdmissionError', code: 'no-open-workspace'});
+});

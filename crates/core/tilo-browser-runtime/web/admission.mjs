@@ -239,11 +239,30 @@ export async function admit({scope, deep = false, secrets = {}, tickets, home = 
   const id = scope.kind === 'workspace' ? scope.workspace : null;
   let listed = origin ? deps.workspaceAt?.(origin) ?? null : null;
   const pairing = secrets.pair ? parsePairSecret(secrets.pair) : null;
-  // The link names the listed workspace, whose entry lets anyone in.
-  const siteListed = Boolean(listed?.admission) && (!id || listedWorkspace(listed) === id);
   // Someone is signed in here: the page comes back as them where no entry lets a stranger in.
   const person = Boolean(await deps.holdsPerson?.({origin}));
   const entered = Boolean(origin && id && deps.entered?.({origin, workspace: id}));
+  // A bare home visit whose entry.json omitted an admission URL (for example when
+  // the host was restarting or unreachable while entry.json was built): query the
+  // host's public directory directly so an open workspace still admits, and an
+  // unreachable host surfaces as unreachable rather than a misleading no-access.
+  if (!id && origin && !listed?.admission && !entered
+    && !secrets.invite && !secrets.ticket && !secrets.pair && typeof deps.listings === 'function') {
+    const all = await deps.listings(origin);
+    const first = Array.isArray(all)
+      ? (all.find(item => !item.invitationOnly) ?? all[0] ?? null)
+      : null;
+    if (first) {
+      listed = {...(listed ?? {host: {origin}}), workspace: first.workspace, admission: first.entry, name: first.name ?? listed?.name ?? null};
+    } else {
+      throw new AdmissionError(
+        'no-open-workspace',
+        `The host at ${origin} answered, but has no open workspace listed. Ask its administrator for an invite link.`,
+      );
+    }
+  }
+  // The link names the listed workspace, whose entry lets anyone in.
+  const siteListed = Boolean(listed?.admission) && (!id || listedWorkspace(listed) === id);
   // Nobody here, at a workspace the site does not list: its own server's
   // directory says whether its entry lets anyone in, before anything joins.
   // Read only where that decides the way.

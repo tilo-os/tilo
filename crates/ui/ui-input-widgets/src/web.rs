@@ -207,10 +207,19 @@ impl WebRender for NumberInput {
             .binding_float()
             .unwrap_or_else(|| props.value.state.get());
         let compact = if props.compact { " compact" } else { "" };
-        let _ = write!(out, "<div class=\"w-number-wrap{compact}\"");
+        let label_opt = props.label.as_deref().filter(|s| !s.is_empty());
+        let has_lbl = if label_opt.is_some() {
+            " has-label"
+        } else {
+            ""
+        };
+        let _ = write!(out, "<div class=\"w-number-wrap{compact}{has_lbl}\"");
         ctx.write_key_attr(out);
         out.push('>');
-        out.push_str("<input type=\"number\" class=\"w-input numeric\" data-a=\"edit\"");
+        if let Some(l) = label_opt {
+            let _ = write!(out, "<span class=\"w-number-label\">{}</span>", escape(l));
+        }
+        out.push_str("<div class=\"w-number-field\"><input type=\"number\" class=\"w-input numeric\" data-a=\"edit\"");
         ctx.write_key_attr(out);
         let _ = write!(out, " value=\"{val}\"");
         if let Some(min) = props.min {
@@ -222,7 +231,7 @@ impl WebRender for NumberInput {
         if let Some(step) = props.step {
             let _ = write!(out, " step=\"{step}\"");
         }
-        if let Some(l) = props.label.as_deref() {
+        if let Some(l) = label_opt {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
         if !props.enabled {
@@ -232,7 +241,7 @@ impl WebRender for NumberInput {
         if let Some(sfx) = props.suffix.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(out, "<span class=\"w-input-suffix\">{}</span>", escape(sfx));
         }
-        out.push_str("</div>");
+        out.push_str("</div></div>");
     }
 }
 
