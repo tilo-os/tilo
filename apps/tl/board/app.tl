@@ -103,6 +103,22 @@ view board(b: Board) {
                     // in that column.
                     ui.BoardList(col, title: col_title, count: col.cards.len()) {
                         on drop(moved: Card): move_to(moved, col)
+                        tools: {
+                            ui.MenuButton(
+                                "Options for {col_title}",
+                                icon: .more_horizontal,
+                                icon_only: true,
+                                role: .plain,
+                                size: .small,
+                            ) {
+                                ui.MenuItem("Rename", icon: .pencil) {
+                                    on choose: set(renaming, .some(col))
+                                }
+                                ui.MenuItem("Delete column", icon: .trash, destructive: true) {
+                                    on choose: delete_column(b, col)
+                                }
+                            }
+                        }
                         foot: {
                             stack(gap: .tight) {
                                 std.add_entry("New card", new_card(col))
@@ -111,6 +127,7 @@ view board(b: Board) {
                                         ui.TextInput(
                                             bind: col.title,
                                             placeholder: "Column name",
+                                            autofocus: true,
                                             fill,
                                         ) {
                                             on submit: set(renaming, .none)
@@ -122,27 +139,6 @@ view board(b: Board) {
                                             role: .primary,
                                         ) {
                                             on press: set(renaming, .none)
-                                        }
-                                    }
-                                } else {
-                                    row(gap: .tight, align: .center) {
-                                        ui.Button(
-                                            "Rename",
-                                            icon: .pencil,
-                                            role: .plain,
-                                            size: .small,
-                                        ) {
-                                            on press: set(renaming, .some(col))
-                                        }
-                                        spacer
-                                        ui.Button(
-                                            "Delete column",
-                                            icon: .trash,
-                                            role: .plain,
-                                            size: .small,
-                                            icon_only: true,
-                                        ) {
-                                            on press: delete_column(b, col)
                                         }
                                     }
                                 }

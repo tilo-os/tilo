@@ -92,6 +92,7 @@ d-eos3jq22 = Startspalten erstellen~present
 d-t5kjcxjq = Board
     .w-create-starter-columns = Startspalten erstellen
     .w-untitled = Ohne Titel
+    .w-options-for = Optionen für { $col_title }
     .w-new-card = Neue Karte
     .w-column-name = Spaltenname
     .w-done = Fertig
