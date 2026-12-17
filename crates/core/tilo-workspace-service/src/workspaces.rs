@@ -4168,7 +4168,7 @@ impl Workspaces {
     ///
     /// # Errors
     /// As [`Self::absorb`].
-    #[cfg(feature = "test-support")]
+    #[cfg(any(feature = "test-support", all(test, feature = "apps")))]
     pub async fn absorb_member_write(
         &self,
         workspace: &str,
@@ -4836,7 +4836,7 @@ pub(crate) mod replays {
     }
 
     /// The writes each replay of `workspace` read so far, in order.
-    #[cfg(feature = "apps")]
+    #[cfg(any(feature = "apps", all(unix, feature = "test-support")))]
     pub(crate) fn of(workspace: &str) -> Vec<usize> {
         READ.lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
