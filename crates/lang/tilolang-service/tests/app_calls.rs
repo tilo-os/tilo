@@ -195,6 +195,61 @@ tilo_test_env::scenario! {
         assert_eq!(plays(&service, &field), 1, "the stream was asked for once");
     }
 
+    phase a_retry_of_another_invocation_does_not_run_on_the_press;
+    {
+        let (mut service, sent, root, field) = player();
+        let holding = Rc::new(crate::kept_in_workspace::Holding(
+            crate::kept_in_workspace::Store::ada_alone(),
+            std::cell::Cell::new(false),
+        ));
+        let store: Rc<dyn tilo_service::WorkspaceStore> = holding.clone();
+        service
+            .keep_in_workspace(&store)
+            .expect("the workspace takes the player's resources");
+        let _ = service.poll();
+        holding.1.set(true);
+        // The person presses Play; it reads what the store has not answered yet and waits.
+        let pressed = tilolang_tilo::page::answering((None, true), || {
+            service.invoke(&root, "play", &serde_json::Map::new())
+        })
+        .expect("the press is taken");
+        let tilo_service::Started::Later(mut pressed_answer) = pressed else {
+            panic!("the press waits for the store: {pressed:?}");
+        };
+        // Another step, that nobody admitted, reads the same store and waits on it too.
+        let other = tilolang_tilo::page::unadmitted(|| {
+            service.invoke(&root, "publish", &serde_json::Map::new())
+        })
+        .expect("the call is taken");
+        let tilo_service::Started::Later(mut other_answer) = other else {
+            panic!("the other call waits for the store: {other:?}");
+        };
+        assert!(
+            sent.borrow().is_empty(),
+            "neither first pass asked anybody: both stopped on the store"
+        );
+        holding.1.set(false);
+        service.store_answered(APP);
+        let _ = service.poll();
+        // The pressed invocation's retry runs on its yes: nothing asks again for it.
+        assert!(
+            matches!(pressed_answer.poll_ready(), PendingPoll::Ready(Ok(_))),
+            "the pressed invocation is done on its own yes"
+        );
+        // The other invocation's retry is not the one pressed: what it reaches asks.
+        assert!(
+            matches!(other_answer.poll_ready(), PendingPoll::Waiting),
+            "the other invocation waits for the person's yes"
+        );
+        let asked: Vec<String> = sent
+            .borrow()
+            .iter()
+            .map(|(request, _)| request.target.address.action.clone())
+            .collect();
+        assert_eq!(asked, ["publish"], "only the step nobody pressed asks");
+        assert_eq!(plays(&service, &field), 1, "only the pressed play ran");
+    }
+
     phase a_press_that_outlived_its_bound_is_refused;
     {
         let (mut service, sent, root, field) = player();
