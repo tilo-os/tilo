@@ -7,6 +7,8 @@ use std::cell::Cell;
 use winit::event::{ElementState, WindowEvent};
 
 thread_local! {
+    // Moving the mouse transfers hover feedback without hiding the focus ring.
+    static NAVIGATING: Cell<bool> = const { Cell::new(false) };
     static POINTER_LAST: Cell<bool> = const { Cell::new(false) };
     /// The built-in screen reader is on: it draws no cursor of its own, so the ring is where a
     /// person who also sees the screen follows it, whatever input moved the focus.
@@ -46,8 +48,15 @@ pub fn note(event: &WindowEvent) {
             ..
         }
         | WindowEvent::Touch(_) => true,
+        WindowEvent::CursorMoved { .. }
+        | WindowEvent::MouseWheel { .. }
+        | WindowEvent::Focused(false) => {
+            NAVIGATING.set(false);
+            return;
+        }
         _ => return,
     };
+    NAVIGATING.set(!pointer);
     POINTER_LAST.with(|last| last.set(pointer));
 }
 
@@ -55,6 +64,7 @@ pub fn note(event: &WindowEvent) {
 /// focus from a touch, never rings on the first focus it places itself. Like [`note`], it holds
 /// for every window this thread hosts (a shell's embedded parts with it), not one window alone.
 pub fn hide() {
+    NAVIGATING.set(false);
     POINTER_LAST.with(|last| last.set(true));
 }
 
@@ -63,6 +73,13 @@ pub fn hide() {
 /// its own. Like [`note`], it holds for every window this thread hosts.
 pub fn reader(on: bool) {
     READER_ON.with(|reader| reader.set(on));
+}
+
+/// Whether hover effects should follow keyboard focus. Moving the pointer
+/// takes them back even while the focused control still shows its ring.
+#[must_use]
+pub fn navigating() -> bool {
+    NAVIGATING.get()
 }
 
 /// Whether a focus ring should show now: the screen reader is on, or the last focusing input was

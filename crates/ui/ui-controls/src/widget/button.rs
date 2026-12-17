@@ -2082,6 +2082,33 @@ impl FacePaint<'_> {
                 );
                 return Some(hit.clone());
             }
+            // The tile's artwork lifts inside the scrolling lane. Its full
+            // hit box can reach beyond the clip, so trace the actual face.
+            // Separate the ring from artwork of any app colour.
+            if self.role == ButtonRole::Tile {
+                let gap = f64::from(theme.tokens.metrics.chrome_rule_px);
+                let contour = |outset: f64| {
+                    RoundedRect::from_rect(
+                        shape.rect().inset(outset),
+                        shape.radii().top_left + outset,
+                    )
+                };
+                ctx.scene.stroke(
+                    &vello::kurbo::Stroke::new(gap),
+                    ctx.transform,
+                    theme.tokens.colors.surfaces.content,
+                    None,
+                    &contour(gap / 2.0),
+                );
+                ctx.scene.stroke(
+                    &vello::kurbo::Stroke::new(FOCUS_RING_WIDTH),
+                    ctx.transform,
+                    ring,
+                    None,
+                    &contour(gap + FOCUS_RING_WIDTH / 2.0),
+                );
+                return hit;
+            }
             ctx.scene.stroke(
                 &vello::kurbo::Stroke::new(FOCUS_RING_WIDTH),
                 ctx.transform,

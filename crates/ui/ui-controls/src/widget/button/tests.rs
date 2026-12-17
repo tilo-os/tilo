@@ -1086,6 +1086,37 @@ fn a_button_that_opens_later_counts_down_and_opens_by_itself() {
 }
 
 #[test]
+fn the_raised_tile_keeps_its_focus_ring_inside_the_visible_lane() {
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST;
+    // The top three pixels of a raised 96px button are outside the strip.
+    // Its focus cue must still be distinct from both the shelf and the app.
+    let rect = Rect::new(0.0, -3.0, 96.0, 93.0);
+    for theme in [Theme::light(), Theme::dark(), Theme::high_contrast()] {
+        let mut scene = Scene::new();
+        let face = ButtonFace::icon_only(rect, tilo_ui_base::icons::Icon::Mail, "Mail")
+            .role(ButtonRole::Tile)
+            .focused(true);
+        Button::paint(
+            &mut scene,
+            Affine::IDENTITY,
+            &mut TextRenderer::new(),
+            &theme,
+            &face,
+        );
+        let ground = theme.tokens.colors.surfaces.content;
+        let rgba = OffscreenRenderer::new(96, 96).render(&scene, ground);
+        let pixel = |y| {
+            let (r, g, b, a) = OffscreenRenderer::sample(&rgba, 96, 48, y);
+            vello::peniko::Color::from_rgba8(r, g, b, a)
+        };
+        let contrast = tilo_ui_base::a11y::contrast_ratio;
+        assert!(contrast(pixel(1), ground) >= NON_TEXT_MIN_CONTRAST);
+        assert!(contrast(pixel(1), pixel(2)) >= NON_TEXT_MIN_CONTRAST);
+    }
+}
+
+#[test]
 fn the_focus_ring_stands_apart_from_every_face() {
     use tilo_ui_base::offscreen::OffscreenRenderer;
     use tilo_ui_base::tokens::PresenceHue;

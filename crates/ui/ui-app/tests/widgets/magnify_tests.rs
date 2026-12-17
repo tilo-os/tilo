@@ -146,8 +146,7 @@ fn the_item_under_the_pointer_grows_more_than_its_neighbours() {
     }
 }
 
-#[test]
-fn pressing_during_a_sweep_holds_the_whole_shelf_until_release() {
+fn shelf_driver(theme: Theme) -> Driver {
     let chrome = ChromeBody::from_props(
         "dock",
         ChromeProps {
@@ -164,9 +163,53 @@ fn pressing_during_a_sweep_holds_the_whole_shelf_until_release() {
         tilo_ui_app::State::new(),
         Box::new(chrome),
         (600, 140),
-        Theme::dark().with_reduce_motion(false),
+        theme,
     );
     driver.relayout();
+    driver
+}
+
+#[test]
+fn keyboard_focus_moves_the_wave_until_the_pointer_moves_again() {
+    for reduced in [false, true] {
+        let theme = if reduced {
+            Theme::light()
+        } else {
+            Theme::dark()
+        };
+        let mut driver = shelf_driver(theme.with_reduce_motion(reduced));
+        let rest = driver.targets()["t2"];
+        let parked = driver.targets()["t4"].center();
+        driver.hover_at(parked.x, parked.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        for _ in 0..3 {
+            assert!(driver.tab(false).is_some());
+        }
+        let mut heights = Vec::new();
+        assert!(settle(&mut driver, &mut heights));
+        let tiles = driver.targets();
+        if reduced {
+            assert_eq!(tiles["t2"], rest);
+        } else {
+            assert!(tiles["t2"].height() > tiles["t1"].height(), "{tiles:?}");
+            assert!(tiles["t1"].height() > tiles["t0"].height());
+            assert!(tiles["t3"].height() > tiles["t4"].height());
+            assert!(heights.len() > 1, "the wave should animate");
+        }
+        let focus = driver.focused();
+        driver.hover_at(parked.x - 1.0, parked.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(driver.focused(), focus);
+        assert!(tilo_ui_base::focus_visible::shown());
+        if !reduced {
+            assert!(driver.targets()["t4"].height() > driver.targets()["t2"].height());
+        }
+    }
+}
+
+#[test]
+fn pressing_during_a_sweep_holds_the_whole_shelf_until_release() {
+    let mut driver = shelf_driver(Theme::dark().with_reduce_motion(false));
     let first = driver.targets()["t0"].center();
     driver.hover_at(first.x, first.y);
     assert!(settle(&mut driver, &mut Vec::new()));

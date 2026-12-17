@@ -26,6 +26,7 @@ pub(crate) struct RunLayout {
     pub shift: Vec2,
     pub spare: f64,
     pub held: bool,
+    pub focus: Option<Point>,
 }
 
 thread_local! {
@@ -37,6 +38,7 @@ thread_local! {
         shift: Vec2::ZERO,
         spare: f64::INFINITY,
         held: false,
+        focus: None,
     }) };
 }
 
@@ -52,10 +54,42 @@ pub(crate) fn layout_run<T>(run: RunLayout, layout: impl FnOnce() -> T) -> T {
     layout()
 }
 
-/// Keep the press scoped to this shelf. A click on one dock need not
-/// interrupt a different dock returning to rest.
-pub(crate) fn with_press<T>(held: bool, f: impl FnOnce() -> T) -> T {
-    layout_run(RunLayout { held, ..RUN.get() }, f)
+// Use the resting centre, never the shifting button bounds. The button
+// can sit inside multiple view wrappers, badges and overlays.
+fn focused_anchor(widget: &dyn Widget, anchor: Option<Point>) -> Option<Point> {
+    let anchor = widget
+        .as_any()
+        .and_then(|v| v.downcast_ref::<Magnify>())
+        .filter(|tile| !tile.rest.is_zero_area())
+        .map(|tile| tile.rest.center())
+        .or(anchor);
+    if widget.is_focused() {
+        return anchor;
+    }
+    let mut found = None;
+    widget.for_each_child(&mut |child| {
+        if found.is_none() {
+            found = focused_anchor(child, anchor);
+        }
+    });
+    found
+}
+
+impl RunLayout {
+    /// Resolve the input once per shelf, so the pressed tile and all
+    /// neighbours share the same hold and keyboard anchor.
+    pub(crate) fn input(shelf: &dyn Widget, reserve: bool) -> Self {
+        let focus = if reserve && tilo_ui_base::focus_visible::navigating() {
+            focused_anchor(shelf, None)
+        } else {
+            None
+        };
+        Self {
+            held: reserve && shelf.has_held_press(),
+            focus,
+            ..RUN.get()
+        }
+    }
 }
 
 /// How far past an item's own box the pointer may stand and still grow it: the gap to the next
@@ -150,6 +184,7 @@ pub struct Magnify {
     /// Where the item rests: the pointer's distance is measured to this, not to the grown item,
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
+    focus: Option<Point>,
     /// Largest growth in this shelf at its last layout, zero at rest.
     run_growth: f64,
     /// Space left for the wave along a floating shelf, in logical pixels.
@@ -190,6 +225,7 @@ impl Magnify {
             painted_compression: 0.0,
             applied: 0.0,
             rest: Rect::ZERO,
+            focus: None,
             run_growth: 0.0,
             spare: f64::INFINITY,
             scroll: Vec2::ZERO,
@@ -203,7 +239,12 @@ impl Magnify {
         }
     }
 
-    fn pointer(&self) -> Option<Point> {
+    fn anchor(&self) -> Option<Point> {
+        if tilo_ui_base::focus_visible::navigating() {
+            return self
+                .focus
+                .filter(|p| self.clip.is_none_or(|clip| clip.contains(*p)));
+        }
         if self.away || !self.interaction.supports_hover() {
             return None;
         }
@@ -219,7 +260,7 @@ impl Magnify {
             || self.spare == 0.0
             || self.motion.reduced())
             && self.tile.is_some()
-            && self.pointer().is_some_and(|p| self.rect.contains(p))
+            && self.anchor().is_some_and(|p| self.rect.contains(p))
         {
             1.0
         } else {
@@ -237,7 +278,7 @@ impl Magnify {
         {
             return self.light_at;
         }
-        let Some(p) = self.pointer() else {
+        let Some(p) = self.anchor() else {
             return self.light_at;
         };
         let along = |delta: f64, extent: f64| (delta / extent).clamp(-0.5, 0.5);
@@ -258,7 +299,7 @@ impl Magnify {
         if self.zoom <= 0.0 || self.motion.reduced() {
             return 0.0;
         }
-        let Some(pointer) = self.pointer() else {
+        let Some(pointer) = self.anchor() else {
             return 0.0;
         };
         let rest = if self.rest.width() > 0.0 && self.rest.height() > 0.0 {
@@ -383,6 +424,7 @@ impl Magnify {
     /// Follow the pointer: set the growth's target and lay the child at what that is now.
     fn follow(&mut self, now: tilo_clock::time::Instant) -> bool {
         self.retarget = false;
+        self.focus = RUN.get().focus;
         // Every neighbour contributes to the position of the pressed face.
         // Hold the last applied sizes, including on a partial spring frame.
         // Compression and release are paint effects and continue independently.
@@ -605,6 +647,7 @@ impl Widget for Magnify {
         let movement = shift + (scroll - self.scroll);
         if !self.rest.is_zero_area() {
             self.rest = self.rest + movement;
+            self.focus = self.focus.map(|at| at + movement);
         }
         self.scroll = scroll;
         if rect != self.rect || edge != self.edge {
