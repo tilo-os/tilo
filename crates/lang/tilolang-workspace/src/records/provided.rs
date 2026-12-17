@@ -403,7 +403,7 @@ mod tests {
     use tilo_action_types::KindSet;
     use tilo_actions::remote::ReceiptStatus;
     use tilo_workspace_service::workspaces::fixtures::{
-        hosting_device, record_grants, revoke_grants, test_host,
+        guest_device, hosting_device, record_grants, release, revoke_grants, signed_by, test_host,
     };
 
     const CHAT: &str = "so.tilo.chat";
@@ -777,8 +777,8 @@ mod tests {
     /// governance, naming the surface this build's package of it carries: what the install makes
     /// of the app's whole is there from the install on, its writes judged by that surface.
     async fn install(workspaces: &Workspaces, caller: &Caller, app: &str) {
-        let surface =
-            collab_types::app_surface::hash_of(app).expect("the app's surface is declared");
+        let package = release(app).expect("a release of the built-in app");
+        assert!(!package.surface.is_empty(), "the app's surface is declared");
         let installed = workspaces
             .device_actions()
             .invoke(
@@ -791,17 +791,11 @@ mod tests {
                         "install-app",
                     ),
                     argument: InvokeArgument::Json(
-                        serde_json::json!({
-                            "app": app,
-                            "version": "0.1.0",
-                            "surface": hex::encode(surface),
-                            "package": "00".repeat(32),
-                            "publisher": "00".repeat(32),
-                            "dev": true,
-                        })
-                        .as_object()
-                        .unwrap()
-                        .clone(),
+                        serde_json::to_value(package)
+                            .unwrap()
+                            .as_object()
+                            .unwrap()
+                            .clone(),
                     ),
                     context: None,
                     confirmation: None,
@@ -1577,6 +1571,11 @@ action ran(b: Bridge, at: Text) {
     #[tokio::test]
     #[expect(clippy::too_many_lines, reason = "one flow")]
     async fn search_finds_nothing_of_another_apps_record_for_a_person_outside_the_workspace() {
+        use tilo_action_policy::{
+            Change,
+            roles::{governance, governance_action},
+        };
+
         const TASKS: &str = "so.tilo.tasks";
         let dir = tempfile::tempdir().unwrap();
         let (key, owner) = hosting_device();
@@ -1610,14 +1609,15 @@ action ran(b: Bridge, at: Text) {
 
         // `new_tasks` targets no resource, and the caller's grants still decide it: a viewer of
         // the workspace adds no task.
-        let cy_root = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let (cy_signer, cy_device) = guest_device();
+        let cy_key = cy_device.user_public_key;
         workspaces
             .add_member(
                 &workspace,
                 &owner,
                 tilo_workspace_service::workspaces::AddMemberRequest {
                     request_id: [9; 32],
-                    user_public_key: cy_root.verifying_key().to_bytes(),
+                    user_public_key: cy_key,
                     place: tilo_workspace_service::workspaces::MemberPlace::Role(
                         tilo_action_policy::Role::Viewer,
                     ),
@@ -1634,7 +1634,11 @@ action ran(b: Bridge, at: Text) {
             .filter_map(|row| row.action)
             .find(|action| action.address.action == "new_tasks")
             .expect("Tasks offers new_tasks");
-        let cy = Caller::authenticated(cy_root.verifying_key().to_bytes(), [4; 32])
+        workspaces
+            .enter(&workspace, (&cy_device, &cy_signer))
+            .await
+            .expect("Cy enters from their device");
+        let cy = Caller::authenticated(cy_key, cy_device.device_public_key)
             .in_workspace(workspace.clone());
         let outsider = Caller::authenticated(stranger_key.to_bytes(), [6; 32]);
         let outsider = outsider.in_workspace(workspace.clone());
@@ -1690,21 +1694,41 @@ action ran(b: Bridge, at: Text) {
             );
         }
         // Cy's agent granted Tasks alone reads it, until the grant is taken back or Cy leaves.
-        let cy_key = cy_root.verifying_key().to_bytes();
         let cy_person = hex::encode(cy_key);
+        // A viewer cannot issue grants. The owner gives Cy just the two actions
+        // needed here. Only Cy can sign a grant to Cy's own agent.
+        let permissions = [governance::GRANT, governance::REVOKE].map(|verb| {
+            Grant::new(
+                verb,
+                Grantee::person(cy_person.clone()),
+                governance_action(&workspace, verb),
+                KindSet::OUTSIDE,
+                Answer::Allow,
+                Grantee::person(ada_person.clone()),
+            )
+        });
+        record_grants(&workspaces, &workspace, &permissions).await;
+        let as_cy = async |change: Change| {
+            let command = change.into();
+            signed_by(&cy_device, &cy_signer, |ask| {
+                workspaces.govern(&workspace, ask, &command)
+            })
+            .await
+            .expect("Cy decides their agent's access");
+        };
         let (agent, by) = (
             Grantee::agent("scout", cy_person.clone()),
             Grantee::person(cy_person),
         );
         let path = TreePath::workspace(&workspace).app(TASKS);
         let grant = Grant::new("t", agent, path, KindSet::READ, Answer::Allow, by);
-        record_grants(&workspaces, &workspace, std::slice::from_ref(&grant)).await;
+        as_cy(Change::Grant(grant.clone())).await;
         let scout = Caller::delegated_agent("scout", cy_key, [7; 32]).in_workspace(&workspace);
         let read = |app| workspaces.may_read_record(&scout, &workspace, app, "");
         assert!(read(TASKS).await.is_ok() && read(CHAT).await.is_err());
-        revoke_grants(&workspaces, &workspace, std::slice::from_ref(&grant.id)).await;
+        as_cy(Change::Revoke(grant.id.clone())).await;
         assert!(read(TASKS).await.is_err(), "its grant was taken back");
-        record_grants(&workspaces, &workspace, &[grant]).await;
+        as_cy(Change::Grant(grant)).await;
         let leaves = tilo_action_policy::Change::RemoveMember {
             person: hex::encode(cy_key),
         };
