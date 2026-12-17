@@ -800,6 +800,72 @@ enum DraftKind {
     MissingFact,
 }
 
+/// A clock in a draft needs both a valid reading and matching evidence.
+/// Keep opaque tokens intact (URLs, ticket keys) and distinguish labelled
+/// scores and ratios from times before checking the hour and minute.
+fn draft_clocks(text: &str) -> impl Iterator<Item = Result<i32, ()>> + '_ {
+    let mut tokens = text.split_whitespace().peekable();
+    let mut non_time = false;
+    let mut time = false;
+    std::iter::from_fn(move || {
+        while let Some(raw) = tokens.next() {
+            let token = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != ':');
+            let labelled = non_time;
+            let explicit = time;
+            let word = token.trim_end_matches(':');
+            non_time = matches!(
+                word,
+                "ratio" | "score" | "id" | "odds" | "scale" | "won" | "lost" | "tied"
+            ) || (labelled && matches!(word, "is" | "was" | "of" | "at" | "the"));
+            time = matches!(word, "at" | "by" | "until" | "around" | "time" | "from");
+            let Some((hour, rest)) = token.split_once(':') else {
+                continue;
+            };
+            if labelled || hour.is_empty() || !hour.bytes().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            let following = tokens
+                .peek()
+                .map(|s| s.trim_end_matches(['.', ',', ';', '!', '?', ')']));
+            let (minute, period) = if let Some(m) =
+                rest.strip_suffix("am").or_else(|| rest.strip_suffix("a.m"))
+            {
+                (m, Some("am"))
+            } else if let Some(m) = rest.strip_suffix("pm").or_else(|| rest.strip_suffix("p.m")) {
+                (m, Some("pm"))
+            } else {
+                (
+                    rest,
+                    match following {
+                        Some("am" | "a.m") => Some("am"),
+                        Some("pm" | "p.m") => Some("pm"),
+                        _ => None,
+                    },
+                )
+            };
+            if !explicit
+                && period.is_none()
+                && (minute.len() != 2 || !minute.bytes().all(|c| c.is_ascii_digit()))
+            {
+                continue;
+            }
+            if hour.len() > 2 || minute.len() != 2 || !minute.bytes().all(|c| c.is_ascii_digit()) {
+                return Some(Err(()));
+            }
+            let Some(minutes) = Correction::minutes(&format!("{hour}:{minute}")) else {
+                return Some(Err(()));
+            };
+            return Some(match period {
+                None => Ok(minutes),
+                Some(_) if !(1..=12).contains(&(minutes / 60)) => Err(()),
+                Some("pm") => Ok(minutes % 720 + 720),
+                Some(_) => Ok(minutes % 720),
+            });
+        }
+        None
+    })
+}
+
 /// A suggestion, task title or earlier draft cannot authorize a new
 /// promise or prove an outcome. Keep questionable text out of Tasks.
 fn unsupported_claim(draft: &str, sources: &str) -> bool {
@@ -851,9 +917,15 @@ fn unsupported_claim(draft: &str, sources: &str) -> bool {
     }
     // Calculation results can legitimately be new numbers. A new clock time
     // or a price, however, requires explicit evidence.
+    if draft_clocks(&words).any(|clock| match clock {
+        Err(()) => true,
+        Ok(at) => !draft_clocks(&source).any(|candidate| candidate == Ok(at)),
+    }) {
+        return true;
+    }
     words.split_whitespace().any(|part| {
         let token = part.trim_matches(['.', ',', ';', '(', ')']);
-        (token.starts_with(['$', '€', '£']) || Correction::minutes(token).is_some())
+        token.starts_with(['$', '€', '£'])
             && !source
                 .split_whitespace()
                 .any(|w| w.trim_matches(['.', ',', ';', '(', ')']) == token)
@@ -1724,6 +1796,35 @@ mod tests {
         assert!(!log.iter().any(|n| draft.pending(n)));
         assert_eq!(services.told_after(&other, 0).told, [theirs]);
         host.shutdown().await;
+    }
+
+    #[test]
+    fn drafts_require_valid_supported_clocks_without_treating_ratios_as_times() {
+        let source = "Pickup is at 16:30. Doors open at 9:05 am.";
+        for draft in [
+            "The pickup is at 29:91.",
+            "Try by (24:00), please.",
+            "Meet at “16:60”!",
+            "Meet at 9:5.",
+            "Pickup at 4:30 am.",
+            "Pickup at 16:30pm.",
+            "Doors open at 09:05, pickup at 16:31.",
+        ] {
+            assert!(unsupported_claim(draft, source), "{draft}");
+        }
+        assert!(unsupported_claim("Arrive at 29:91.", "Arrive at 29:91."));
+        assert!(unsupported_claim("Meet at 12:30.", "The score was 12:30."));
+        for draft in [
+            "Pickup at (16:30), please.",
+            "Doors open at 09:05. Pickup at 4:30 pM!",
+            "See https://example.org:8080/item/12:30 or ticket ABC-29:91.",
+            "The score was 12:30. ID: 29:91. The ratio is 16:10.",
+            "Use a 3:2 mix or 1:1.",
+            "The visitors won 24:18.",
+            "Pickup at 4:30 p.m., please.",
+        ] {
+            assert!(!unsupported_claim(draft, source), "{draft}");
+        }
     }
 
     #[test]
