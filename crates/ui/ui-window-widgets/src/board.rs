@@ -235,6 +235,12 @@ impl Board {
             .fit_content_height()
             .with_child(body);
         let heading = header.is_some();
+        // A board with its own heading and footer controls can sit flush
+        // against the window. Inset the whole run so columns stay aligned.
+        if heading && foot.is_some() {
+            self.row = std::mem::take(&mut self.row)
+                .with_padding_rhythm(Some(Rhythm::Group), Some(Rhythm::Sibling));
+        }
         let mut stack = Column::new().with_no_padding().with_rhythm(Rhythm::Related);
         if let Some(header) = header {
             stack = stack.push(header);
@@ -446,10 +452,11 @@ impl Board {
         let fitted = (spare - gap * (count - 1.0)) / count;
         let list = if lists > 1 && fitted < comfortable && fitted >= least {
             fitted
-        } else if spare >= comfortable {
-            comfortable
         } else {
-            spare.max(least)
+            // The minimum decides how many columns fit side by side. A
+            // single column must still fit between both gutters, including
+            // at large text sizes, so its actions stay on the same page.
+            spare.min(comfortable)
         };
         #[allow(clippy::cast_possible_truncation, reason = "a list width fits f32")]
         {

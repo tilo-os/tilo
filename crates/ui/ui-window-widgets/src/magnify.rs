@@ -79,6 +79,9 @@ pub struct MagnifyProps {
     pub scale: Option<f64>,
     /// Icon name or app identity for a themed square behind a dock icon. Omit for a bare control.
     pub tile: Option<String>,
+    /// Name this item for the surrounding scroll view's `keep` request.
+    #[component(data)]
+    pub keep: Option<String>,
     /// Link a window flight to the measured centre of this item.
     pub destination: Option<String>,
     /// A minimized window's live picture, when the session offers one.
@@ -97,6 +100,7 @@ pub struct Magnify {
     zoom: f64,
     scale: f64,
     tile: Option<String>,
+    keep: Option<String>,
     destination: Option<tilo_ui_base::motion::Destination>,
     preview: Option<Box<DockPicture>>,
     axis: MagnifyAxis,
@@ -139,6 +143,7 @@ impl Magnify {
             edge: ChromeEdge::Bottom,
             scale: 1.0,
             tile: None,
+            keep: None,
             destination: None,
             preview: None,
             child,
@@ -273,6 +278,7 @@ impl Described for Magnify {
             body,
             scale,
             tile,
+            keep,
             destination,
             preview,
         } = props;
@@ -283,6 +289,7 @@ impl Described for Magnify {
         magnify.axis = axis.unwrap_or_default();
         magnify.scale = scale.unwrap_or(1.0).clamp(0.75, 2.5);
         magnify.tile = tile;
+        magnify.keep = keep;
         magnify.preview = preview.map(|key| Box::new(DockPicture::new(key)));
         magnify.destination = destination.map(tilo_ui_base::motion::Destination::new);
         magnify
@@ -296,6 +303,10 @@ impl Described for Magnify {
             != props.destination.as_deref()
         {
             return false;
+        }
+        if self.keep != props.keep {
+            self.keep = props.keep;
+            tilo_ui_base::widget::note_layout_moved();
         }
         if self.preview.as_ref().map(|p| p.key()) != props.preview.as_deref() {
             self.preview = props.preview.map(|key| Box::new(DockPicture::new(key)));
@@ -542,6 +553,10 @@ impl Widget for Magnify {
             _ => {}
         }
         self.child.handle_event(event, ctx);
+    }
+
+    fn kept_in_view(&self) -> Option<&str> {
+        self.keep.as_deref()
     }
 
     fn magnification(&self) -> f64 {

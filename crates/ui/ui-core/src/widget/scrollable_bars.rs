@@ -228,6 +228,22 @@ impl Scrollable {
         edges
     }
 
+    fn fade_band(&self, area: Rect, edge: tilo_ui_base::surface::ContentEdge) -> Rect {
+        use tilo_ui_base::surface::{ContentEdge, content_edge_fade_band};
+        let mut band = content_edge_fade_band(area, edge);
+        if self.strip {
+            // Only the outer spacing of a fully visible control should fade.
+            let inset = self.bar_thickness.max(1.0);
+            match edge {
+                ContentEdge::Top => band.y1 = band.y1.min(band.y0 + inset),
+                ContentEdge::Bottom => band.y0 = band.y0.max(band.y1 - inset),
+                ContentEdge::Leading => band.x1 = band.x1.min(band.x0 + inset),
+                ContentEdge::Trailing => band.x0 = band.x0.max(band.x1 - inset),
+            }
+        }
+        band
+    }
+
     /// What this view paints over its content inside `clip` that does not
     /// move with it: its bars' tracks and the bands its edge fades cover.
     pub(super) fn copy_overlays(&self, clip: Rect) -> Vec<Rect> {
@@ -236,14 +252,14 @@ impl Scrollable {
             .flatten()
             .collect();
         if self.edge_fade {
-            let reach = tilo_ui_base::surface::CONTENT_FADE_PX;
+            use tilo_ui_base::surface::ContentEdge;
             if self.axis_has_vertical() {
-                overlays.push(Rect::new(clip.x0, clip.y0, clip.x1, clip.y0 + reach));
-                overlays.push(Rect::new(clip.x0, clip.y1 - reach, clip.x1, clip.y1));
+                overlays.push(self.fade_band(clip, ContentEdge::Top));
+                overlays.push(self.fade_band(clip, ContentEdge::Bottom));
             }
             if self.axis_has_horizontal() {
-                overlays.push(Rect::new(clip.x0, clip.y0, clip.x0 + reach, clip.y1));
-                overlays.push(Rect::new(clip.x1 - reach, clip.y0, clip.x1, clip.y1));
+                overlays.push(self.fade_band(clip, ContentEdge::Leading));
+                overlays.push(self.fade_band(clip, ContentEdge::Trailing));
             }
         }
         overlays
@@ -263,7 +279,13 @@ impl Scrollable {
         }
         let ground = theme.tokens.colors.surfaces.content;
         for edge in edges {
-            tilo_ui_base::surface::content_edge_fade(scene, transform, area, edge, ground);
+            tilo_ui_base::surface::paint_content_edge_fade(
+                scene,
+                transform,
+                self.fade_band(area, edge),
+                edge,
+                ground,
+            );
         }
     }
 

@@ -999,15 +999,32 @@ pub fn content_edge_fade(
     edge: ContentEdge,
     ground: Color,
 ) {
-    let band = content_edge_fade_band(rect, edge);
+    paint_content_edge_fade(
+        scene,
+        transform,
+        content_edge_fade_band(rect, edge),
+        edge,
+        ground,
+    );
+}
+
+/// Paint a fade within a measured band. Compact controls use a shorter
+/// transition than a page so an entire icon stays readable at the edge.
+pub fn paint_content_edge_fade(
+    scene: &mut Scene,
+    transform: Affine,
+    band: Rect,
+    edge: ContentEdge,
+    ground: Color,
+) {
     if band.width() <= 0.0 || band.height() <= 0.0 {
         return;
     }
     let (strong, clear) = match edge {
-        ContentEdge::Top => ((rect.x0, rect.y0), (rect.x0, band.y1)),
-        ContentEdge::Bottom => ((rect.x0, rect.y1), (rect.x0, band.y0)),
-        ContentEdge::Leading => ((rect.x0, rect.y0), (band.x1, rect.y0)),
-        ContentEdge::Trailing => ((rect.x1, rect.y0), (band.x0, rect.y0)),
+        ContentEdge::Top => ((band.x0, band.y0), (band.x0, band.y1)),
+        ContentEdge::Bottom => ((band.x0, band.y1), (band.x0, band.y0)),
+        ContentEdge::Leading => ((band.x0, band.y0), (band.x1, band.y0)),
+        ContentEdge::Trailing => ((band.x1, band.y0), (band.x0, band.y0)),
     };
     const STOPS: usize = 7;
     let stops: [vello::peniko::ColorStop; STOPS] = std::array::from_fn(|i| {

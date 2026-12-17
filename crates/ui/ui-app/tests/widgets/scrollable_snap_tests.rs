@@ -10,7 +10,6 @@ use automerge::AutoCommit;
 use tilo_process_services::time::testing::with_monotonic_time;
 use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_app::app::driver::Framed;
-use tilo_ui_app::testing::dispatch;
 use tilo_ui_app::widget::Scrollable;
 use tilo_ui_app::widget::{Container, Text};
 use tilo_ui_window_widgets::Board;
@@ -193,19 +192,16 @@ tilo_test_env::scenario! {
     // view lands on the next list rather than a line further on.
     {
         let mut view = board_on_a_pane(lists(3), 390);
-        let at = tilo_process_services::time::now();
-        view.set_focus(true);
         let next = view.test_snap_x()[1];
-        with_monotonic_time(at, || {
-            assert!(
-                dispatch(
-                    &mut *view,
-                    &tilo_ui_base::synthetic_input::named_key(NamedKey::ArrowRight)
-                ),
-                "the view takes the key"
-            );
-        });
-        let rest = run_out(&mut view, at);
+        let host = Framed::harness_mut(&mut view);
+        host.key("Tab");
+        assert!(host.root::<Scrollable>().is_focused(), "Tab reaches the board");
+        assert!(
+            host.send_handled(&tilo_ui_base::synthetic_input::named_key(NamedKey::ArrowRight)),
+            "the view takes the key"
+        );
+        assert!(host.wait_until(Duration::from_secs(3), |host| host.next_frame().is_none()));
+        let rest = view.offset_x();
         assert!(
             (f64::from(rest) - f64::from(next)).abs() < 0.5,
             "the key landed on the next list's edge {next}: {rest}"

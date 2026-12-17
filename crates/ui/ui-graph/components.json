@@ -11759,6 +11759,14 @@
           }
         },
         {
+          "name": "keep",
+          "doc": "Name this item for the surrounding scroll view's `keep` request.",
+          "type": {
+            "option": "text"
+          },
+          "data": true
+        },
+        {
           "name": "destination",
           "doc": "Link a window flight to the measured centre of this item.",
           "type": {

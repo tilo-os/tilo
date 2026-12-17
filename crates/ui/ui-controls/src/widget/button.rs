@@ -2540,7 +2540,10 @@ impl Button {
         // through is padded to the pointer's own, as a mouse's is. Bar controls stand a cluster
         // gap apart, so a padded target reaches at most into that gap.
         let rect = if self.interaction.supports_hover() {
-            if self.role.flush() && !self.label.is_empty() {
+            // A menu includes its disclosure control in its measured width.
+            // Keep its reported target on the same rect that opens the menu,
+            // including beside a scrolling strip or at the screen edge.
+            if self.role.flush() && !self.label.is_empty() && !self.opens_menu {
                 self.rect.inflate(self.metrics_now().pad_x, 0.0)
             } else {
                 self.rect

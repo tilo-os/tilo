@@ -2123,8 +2123,14 @@ impl Widget for Scrollable {
             }
         }
         self.reveal_asked(taffy);
-        self.keep_asked(taffy);
         let scrollable_now = self.vbar_active() || self.hbar_active();
+        if self.strip && self.show_scrollbar && !scrollable_now {
+            // A fitting strip has nothing to reveal. Defer the lookup until
+            // it overflows, including when the viewport shrinks around it.
+            self.kept = None;
+        } else {
+            self.keep_asked(taffy);
+        }
         // Content that has just begun to overflow is something to scroll, not
         // something the person did: an overlay bar appears when they scroll
         // (or reach for it), never because a window was opened at a size its

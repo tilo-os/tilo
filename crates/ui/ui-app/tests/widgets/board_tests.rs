@@ -107,6 +107,26 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_board_in_a_phone_page_keeps_both_edges_of_the_first_column;
+    {
+        // The board extends beyond its viewport. Measure against the
+        // pane, not the content width of the row containing both lists.
+        let pane = 272u32;
+        let host = Driver::for_root(
+            tilo_ui_app::State::new(),
+            board(&Rc::new(RefCell::new(Vec::new()))),
+            (pane, 480),
+            Theme::light(),
+        );
+        let root = host.root::<Board>();
+        let first = root.list_rects_for_tests()[0];
+        let area = Rect::new(0., 0., f64::from(pane), 480.);
+        assert!(first.width() >= 200. && first.x0 > area.x0 && first.x1 < area.x1,
+            "a whole column and both margins: {first:?} inside {area:?}");
+        assert!((first.x0 - area.x0 - (area.x1 - first.x1)).abs() < 1.0,
+            "the column sits between equal margins: {first:?} inside {area:?}");
+    }
+
     phase a_board_keeps_a_gutter_at_both_ends_of_its_lists;
     // The lists stand left-aligned at their comfortable measure: the first a gutter in from
     // the leading edge, each the sibling gap from the last, and the width a wider pane leaves
