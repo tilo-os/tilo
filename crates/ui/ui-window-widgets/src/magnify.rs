@@ -25,6 +25,7 @@ pub(crate) struct RunLayout {
     pub edge: ChromeEdge,
     pub shift: Vec2,
     pub spare: f64,
+    pub held: bool,
 }
 
 thread_local! {
@@ -35,11 +36,12 @@ thread_local! {
         edge: ChromeEdge::Bottom,
         shift: Vec2::ZERO,
         spare: f64::INFINITY,
+        held: false,
     }) };
 }
 
 /// Scope the dock's layout pass, restoring the enclosing dock even on unwind.
-pub(crate) fn layout_run(run: RunLayout, layout: impl FnOnce()) {
+pub(crate) fn layout_run<T>(run: RunLayout, layout: impl FnOnce() -> T) -> T {
     struct Restore(RunLayout);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -47,7 +49,13 @@ pub(crate) fn layout_run(run: RunLayout, layout: impl FnOnce()) {
         }
     }
     let _restore = Restore(RUN.replace(run));
-    layout();
+    layout()
+}
+
+/// Keep the press scoped to this shelf. A click on one dock need not
+/// interrupt a different dock returning to rest.
+pub(crate) fn with_press<T>(held: bool, f: impl FnOnce() -> T) -> T {
+    layout_run(RunLayout { held, ..RUN.get() }, f)
 }
 
 /// How far past an item's own box the pointer may stand and still grow it: the gap to the next
@@ -375,6 +383,13 @@ impl Magnify {
     /// Follow the pointer: set the growth's target and lay the child at what that is now.
     fn follow(&mut self, now: tilo_clock::time::Instant) -> bool {
         self.retarget = false;
+        // Every neighbour contributes to the position of the pressed face.
+        // Hold the last applied sizes, including on a partial spring frame.
+        // Compression and release are paint effects and continue independently.
+        if RUN.get().held && !self.motion.reduced() {
+            self.extra.snap(self.applied);
+            return false;
+        }
         let target = self.target();
         let timing = ControlChange::magnify(self.motion);
         let previous = self.extra.target();
@@ -555,6 +570,7 @@ impl Widget for Magnify {
             edge,
             shift,
             spare,
+            ..
         } = RUN.get();
         let resized = (self.spare - spare).abs() > 1e-4;
         self.spare = spare;

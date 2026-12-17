@@ -459,13 +459,26 @@ impl Decorator for ChromeBody {
         &mut self.container
     }
 
+    fn update(
+        &mut self,
+        state: &tilo_ui_base::widget::AppModel,
+        path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        crate::magnify::with_press(self.reserve && self.container.has_held_press(), || {
+            self.container.update(state, path)
+        })
+    }
+
     fn build_layout(
         &mut self,
         taffy: &mut TaffyTree<()>,
         theme: &Theme,
         node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        let node = self.inner_mut().build_layout(taffy, theme, node_map);
+        let node =
+            crate::magnify::with_press(self.reserve && self.container.has_held_press(), || {
+                self.container.build_layout(taffy, theme, node_map)
+            });
         // The node is this body's: the hooks it overrides (the band it reserves) are reached
         // through the node map, where the inner body would otherwise stand.
         tilo_ui_base::widget::register_node(node_map, node, self);
@@ -517,6 +530,7 @@ impl Decorator for ChromeBody {
             edge: self.edge,
             shift,
             spare,
+            held: false,
         };
         crate::magnify::layout_run(run, || {
             self.container.apply_layout(taffy, node, origin);

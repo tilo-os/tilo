@@ -147,6 +147,45 @@ fn the_item_under_the_pointer_grows_more_than_its_neighbours() {
 }
 
 #[test]
+fn pressing_during_a_sweep_holds_the_whole_shelf_until_release() {
+    let chrome = ChromeBody::from_props(
+        "dock",
+        ChromeProps {
+            name: Some("Dock".to_owned()),
+            shape: Some(ChromeShape::Rounded),
+            edge: Some(ChromeEdge::Bottom),
+            material: None,
+            over: None,
+            reserve: true,
+            body: Some(Box::new(scaled_dock(0.65, 5, Some(1.2)))),
+        },
+    );
+    let mut driver = Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(chrome),
+        (600, 140),
+        Theme::dark().with_reduce_motion(false),
+    );
+    driver.relayout();
+    let first = driver.targets()["t0"].center();
+    driver.hover_at(first.x, first.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let next = driver.targets()["t2"].center();
+    driver.press_and_hold_at(next.x, next.y);
+    assert!(driver.root_widget().has_held_press());
+    let positions = |driver: &Driver| {
+        let tiles = driver.targets();
+        ["t0", "t1", "t2", "t3", "t4"].map(|id| tiles[id])
+    };
+    let held = positions(&driver);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert_eq!(positions(&driver), held);
+    driver.release_here();
+    assert!(settle(&mut driver, &mut Vec::new()));
+    assert_ne!(positions(&driver), held);
+}
+
+#[test]
 fn sweeping_toward_the_next_tile_moves_it_on_the_input_frame() {
     let mut driver = driver_with(0.65, Theme::light().with_reduce_motion(false));
     let rest = driver.targets().clone();

@@ -1130,7 +1130,7 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await tab.evaluate('pane.dispose()');
 });
 
-test('dock hover follows distance on both axes without moving its layout or swallowing the press', async t => {
+async function dockFixture(t) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
     '<div class="w-scroll strip' + (vertical ? '' : ' across') + '"><div class="w-drag-run">' +
@@ -1143,6 +1143,10 @@ test('dock hover follows distance on both axes without moving its layout or swal
     export default function init() {}
     export function web_open_app() {
       return JSON.stringify({ok: true, handle: 1, body: ${JSON.stringify(run(false) + run(true))}});
+    }
+    export function web_act(handle, raw) {
+      (window.dockClicks ??= []).push(JSON.parse(raw).key);
+      return '{"ok":true}';
     }
     export function web_close_app() {}
   `);
@@ -1160,6 +1164,45 @@ test('dock hover follows distance on both axes without moving its layout or swal
     window.sizes = vertical => [...document.querySelectorAll('.w-drag-run')[+vertical].querySelectorAll('.w-magnify')]
       .map(el => el.getBoundingClientRect()[vertical ? 'height' : 'width']);
   })()`);
+  return tab;
+}
+
+test('a press during a dock sweep keeps the same target until release', async t => {
+  const tab = await dockFixture(t);
+  const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',
+    {type, ...point, buttons, ...(type === 'mouseMoved' ? {} : {button:'left', clickCount:1})});
+  for (const vertical of [false, true]) {
+    const face = index => tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const r = lane.children[${index}].querySelector('button').getBoundingClientRect();
+      const along = ${index} === 0 ? .5 : .83;
+      return {x:r.x + r.width * (${vertical} ? .5 : along), y:r.y + r.height * (${vertical} ? along : .5)};
+    })()`);
+    const widths = () => tab.evaluate(`(async () => {
+      await new Promise(resolve => setTimeout(resolve, 320));
+      return sizes(${vertical});
+    })()`);
+    await mouse('mouseMoved', await face(0), 0);
+    const lifted = await widths();
+    assert.ok(lifted[0] > lifted[2]);
+    const hit = await face(2);
+    await mouse('mousePressed', hit, 1);
+    await mouse('mouseMoved', {...hit, x:hit.x+1}, 1);
+    assert.deepEqual(await widths(), lifted);
+    await mouse('mouseReleased', hit, 0);
+    assert.notDeepEqual(await widths(), lifted);
+    assert.deepEqual(await tab.evaluate('window.dockClicks.splice(0)'), ['app2']);
+    // A real drag off the shelf must still cancel the click.
+    await mouse('mousePressed', await face(2), 1);
+    await mouse('mouseMoved', {x:2,y:2}, 1);
+    await mouse('mouseReleased', {x:2,y:2}, 0);
+    assert.equal(new Set(await widths()).size, 1);
+    assert.deepEqual(await tab.evaluate('window.dockClicks'), []);
+  }
+});
+
+test('dock hover follows distance on both axes without moving its layout or swallowing the press', async t => {
+  const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
     const point = await tab.evaluate(`(() => {
       const el = document.querySelectorAll('.w-drag-run')[+${vertical}].children[2];

@@ -1700,13 +1700,13 @@ function dockMotion(surface) {
   });
   win.addEventListener('blur', hideHint);
   win.addEventListener('resize', hideHint);
-  let run = null, pointer, frame, fixed = false;
+  let run = null, pointer, frame, pressed, fixed = false;
   let geometry, lastTime, axis, strength = 0, leaving = false;
   // The wave transforms the children. The resting layers never move with it.
   // Remeasure only when layout, scroll or a shell update changes their anchors.
   const observer = new win.ResizeObserver(invalidate);
   function schedule() {
-    if (frame) return;
+    if (frame || pressed != null) return;
     lastTime ??= win.performance.now();
     frame = win.requestAnimationFrame(paint);
   }
@@ -1736,7 +1736,7 @@ function dockMotion(surface) {
   }
   function stop() {
     resetWave();
-    run = pointer = null;
+    run = pointer = pressed = null;
     fixed = false;
   }
   function leave() {
@@ -1898,6 +1898,28 @@ function dockMotion(surface) {
     if (entered) refresh();
     else if (!fixed) schedule();
   }
+  // The next frame can move a different icon under a stationary pointer.
+  // Hold the entire lane where it was hit. Keep native click cancellation
+  // and let the reorder gesture take over if the pointer actually moves.
+  function hold(event) {
+    if (!run || fixed || event.button !== 0 || !event.isPrimary ||
+        !event.target.closest?.(shortcut) || !run.contains(event.target)) return;
+    pressed = event.pointerId;
+    if (frame) win.cancelAnimationFrame(frame);
+    frame = lastTime = null;
+  }
+  function release(event) {
+    if (pressed == null || pressed !== event.pointerId || event.button !== 0) return;
+    pressed = null;
+    if (!event.composedPath().includes(run)) leave();
+    else move(event);
+  }
+  function cancel(event) {
+    if (pressed === event.pointerId || event.composedPath().includes(surface)) stop();
+  }
+  surface.addEventListener('pointerdown', hold);
+  win.addEventListener('pointerup', release, true);
+  win.addEventListener('pointercancel', cancel, true);
   // Use individual scale so the release composes with the pointer wave.
   surface.addEventListener('click', event => {
     const tile = event.target.closest?.('.w-magnify.tiled > button:enabled')?.parentElement;
@@ -1911,7 +1933,6 @@ function dockMotion(surface) {
   surface.addEventListener('pointerout', event => {
     if (run && !run.contains(event.relatedTarget)) leave();
   });
-  surface.addEventListener('pointercancel', stop);
   reduced.addEventListener('change', stop);
   win.addEventListener('blur', stop);
   return {
@@ -1920,6 +1941,9 @@ function dockMotion(surface) {
     dispose() {
       stop();
       hideHint();
+      surface.removeEventListener('pointerdown', hold);
+      win.removeEventListener('pointerup', release, true);
+      win.removeEventListener('pointercancel', cancel, true);
       win.removeEventListener('blur', hideHint);
       win.removeEventListener('resize', hideHint);
       reduced.removeEventListener('change', stop);
