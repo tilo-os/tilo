@@ -252,6 +252,20 @@ impl DaemonPlace {
         }
     }
 
+    /// Ask the service manager to start this daemon only if the device is free. A missed
+    /// reply does not mean the daemon let go of its lock. A profile named apart is always
+    /// started by the host that named it.
+    ///
+    /// # Errors
+    /// The service manager could not start the missing daemon.
+    pub fn start_if_absent(&self) -> Result<bool, String> {
+        if !self.starts || self.alive() {
+            return Ok(false);
+        }
+        service::start()?;
+        Ok(true)
+    }
+
     /// A connection to the daemon's native endpoint ([`Self::native`]), starting the service
     /// ([`service::start`]) when none answers and waiting up to `within` for it: what a command
     /// calling actions as the device makes before its first call. A daemon serving a profile
@@ -397,9 +411,8 @@ impl DaemonPlace {
                     }
                 }
             }
-            if self.starts && !started && !self.alive() {
-                started = true;
-                service::start()?;
+            if !started {
+                started = self.start_if_absent()?;
             }
             if Instant::now() >= deadline {
                 return Err(format!(
@@ -726,6 +739,14 @@ mod tests {
             place.status(Duration::from_millis(200)).is_none(),
             "no daemon answers here"
         );
+        let held = advisory_lock::FileLock::exclusive(std::fs::File::create(place.lock()).unwrap())
+            .unwrap();
+        assert!(
+            !place.start_if_absent().unwrap(),
+            "the daemon still holds the device while it cannot answer"
+        );
+        drop(held);
+        assert!(!place.alive(), "an abandoned lock file is no live daemon");
         assert!(
             !asked.exists(),
             "a status call asked no service manager: {}",
@@ -752,6 +773,7 @@ mod tests {
             .remove("TILO_IDENTITY_ROOT");
         let place = this_computer().unwrap();
         assert!(!place.starts, "a profile named apart starts no service");
+        assert!(!place.start_if_absent().unwrap());
         let asked = Instant::now();
         let why = place
             .wait_for_native(Duration::from_millis(300))

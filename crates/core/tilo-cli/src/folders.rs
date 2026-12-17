@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
@@ -176,8 +176,7 @@ fn say(json: bool, value: &Value, text: &str) {
     }
 }
 
-/// Start the peer when none is there; one that is there is waited for, never replaced for being
-/// slow.
+/// Enable the service for this login, including at the next login.
 fn start() -> Result<()> {
     if !crate::login::logged_in() {
         bail!("{}", crate::login::NOT_LOGGED_IN);
@@ -185,33 +184,46 @@ fn start() -> Result<()> {
     tilo_api::daemon::service::start().map_err(anyhow::Error::msg)
 }
 
-/// What keeps the folders in sync, started when nothing does: `tilo status`
-/// and `tilo folders` start it themselves and say how it stands, rather
-/// than asking the person to.
+pub(crate) const UNANSWERED: &str =
+    "Tilo's background sync is running but didn't answer. Try again in a moment.";
+
+/// The daemon's status, or `None` when a live daemon did not answer in time.
+/// Only a missing daemon of this login is started.
 ///
 /// # Errors
-/// This computer is not logged in, or its background sync did not start or
-/// did not answer.
-pub(crate) fn sync() -> Result<Value> {
+/// This computer is not logged in, or no daemon could be started.
+pub(crate) fn sync() -> Result<Option<Value>> {
     if let Some(status) = crate::mcp::ask_peer() {
-        return Ok(status);
+        return Ok(Some(status));
     }
-    start()?;
-    crate::mcp::ask_peer().ok_or_else(|| {
-        anyhow!(
-            "Tilo's background sync started but isn't answering yet: run `tilo status` again in \
-             a minute."
-        )
-    })
+    if !crate::login::logged_in() {
+        bail!("{}", crate::login::NOT_LOGGED_IN);
+    }
+    let place = tilo_api::daemon::this_computer().map_err(anyhow::Error::msg)?;
+    if place.start_if_absent().map_err(anyhow::Error::msg)?
+        && let Some(status) = crate::mcp::ask_peer()
+    {
+        return Ok(Some(status));
+    }
+    if !place.alive() {
+        bail!("Tilo's background sync isn't running yet. Try again in a minute.");
+    }
+    Ok(None)
 }
 
 /// The folders, as the peer shows them and as kept here.
 fn list(dir: &Path, json: bool) -> ExitCode {
     let folders = Folders::load(dir).unwrap_or_default();
-    // Nothing running is started here: a person reading their folders gets
-    // them kept in sync, not a command to run first.
     let peer = match sync() {
-        Ok(status) => Some(status),
+        Ok(Some(status)) => Some(status),
+        Ok(None) => {
+            say(
+                json,
+                &json!({"running": true, "answering": false, "peer": null, "folders": folders}),
+                UNANSWERED,
+            );
+            return ExitCode::from(1);
+        }
         Err(error) => {
             if !json {
                 eprintln!("{error:#}");
@@ -765,6 +777,36 @@ pub(crate) fn describe_folder(workspace: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signed_in_computer_distinguishes_a_silent_daemon_from_a_stopped_one() {
+        use ed25519_dalek::SigningKey;
+        use tilo_device_identity::{login, persist};
+
+        let mut home = tilo_test_env::TestHome::new().unwrap();
+        let profile = home.root().join("profile");
+        let identity = home.root().join("identity");
+        home.env()
+            .set("TILO_RUNTIME_PROFILE", &profile)
+            .set("TILO_IDENTITY_ROOT", &identity);
+        let daemon = tilo_api::daemon::this_computer().unwrap();
+        let held =
+            advisory_lock::FileLock::exclusive(std::fs::File::create(daemon.lock()).unwrap())
+                .unwrap();
+        assert!(sync().is_err(), "a live daemon is no login");
+
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let root = SigningKey::from_bytes(&[3; 32]);
+        let cert = crate::login::certified_for_test(&root, &key, "Laptop");
+        let place = login::Place::here(crate::identity::paths()).unwrap();
+        persist::adopt_device_key(place.keys(), &key.to_bytes()).unwrap();
+        let _key = persist::take_device_key(place.keys()).unwrap();
+        login::file_certificate(&place, &cert).unwrap();
+        assert!(sync().unwrap().is_none(), "the daemon is still running");
+        drop(held);
+        assert!(sync().is_err(), "only the profile's host can start it");
+    }
 
     /// `tilo status` on a computer that is no device of the person's says why, and names no
     /// device or server it does not have; one that is says which it is and what it goes through.

@@ -127,8 +127,8 @@ pub(crate) fn answering(mut answer: impl FnMut(&str) -> Option<String>) -> Resul
 /// it: an answer comes in milliseconds, and a command that only reads waits no longer.
 const PEER_ANSWERING: Duration = Duration::from_secs(5);
 
-/// Ask this computer's daemon for its [`tilo_api::daemon::PEER_STATUS`]; `None` when none runs
-/// (it is not started for asking).
+/// Ask for [`tilo_api::daemon::PEER_STATUS`] without starting anything. No answer may also
+/// mean the daemon is busy.
 pub(crate) fn ask_peer() -> Option<Value> {
     let login = crate::login::Place::here(crate::identity::paths()).ok()?;
     crate::login::served_device_key(login.keys())?;

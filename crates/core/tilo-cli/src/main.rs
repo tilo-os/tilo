@@ -1865,7 +1865,18 @@ fn daemon_status(json: bool) -> Result<ExitCode> {
 /// who it is, which workspaces it shows where, and whether they are in sync.
 fn peer_status(json: bool) -> ExitCode {
     let status = match folders::sync() {
-        Ok(status) => status,
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"running": true, "answering": false})
+                );
+            } else {
+                eprintln!("{}", folders::UNANSWERED);
+            }
+            return ExitCode::from(1);
+        }
         Err(error) => {
             if json {
                 println!("{}", serde_json::json!({"running": false}));
