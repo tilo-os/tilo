@@ -307,13 +307,13 @@ impl PersonServices {
             .await
     }
 
-    pub fn bind_review_consent(&self, consent: std::sync::Arc<dyn super::ReviewConsent>) {
+    pub fn bind_review_consent(&self, consent: std::sync::Weak<dyn super::ReviewConsent>) {
         use tilo_lock::MutexRecover as _;
         *self
             .inner
             .device_context_runtime
             .review_consent
-            .lock_recover() = Some(std::sync::Arc::downgrade(&consent));
+            .lock_recover() = Some(consent);
     }
 
     pub(super) async fn current_review_consent(
@@ -501,10 +501,8 @@ impl PersonServices {
                     .ok_or(ERR_STALE_ANALYSIS)?;
                 let mut next = Attempt::new(Some(workspace));
                 next.legacy = state.attempt(device).is_some_and(|a| a.legacy);
-                if next.legacy {
-                    if !state.proves_scope(self, person, workspace, device)? {
-                        return Err(ERR_STALE_ANALYSIS.to_owned());
-                    }
+                if next.legacy && !state.proves_scope(self, person, workspace, device)? {
+                    return Err(ERR_STALE_ANALYSIS.to_owned());
                 }
                 next.eligibility = eligibility;
                 next.state = State::Requested;

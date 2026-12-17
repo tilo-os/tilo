@@ -43,7 +43,8 @@ impl Initiative {
             Some(actions),
             None,
         ));
-        PersonServices::of(workspaces).bind_review_consent(service.clone());
+        let consent = Arc::downgrade(&service);
+        PersonServices::of(workspaces).bind_review_consent(consent);
         let decisions = Arc::new(Decisions {
             service: Arc::downgrade(&service.inner),
             certify: Box::new(certify),

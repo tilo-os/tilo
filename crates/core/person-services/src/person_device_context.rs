@@ -1271,20 +1271,7 @@ impl PersonServices {
         let lock = person_sections_lock(person);
         let _guard = lock.lock().await;
         let state = self.load_device_context_store(person).ok()?;
-        let chosen = state
-            .devices
-            .values()
-            .filter(|d| {
-                !d.distillation_pending
-                    || state.attempt(d).is_some_and(|a| {
-                        a.reviewed.is_some()
-                            && a.workspace.as_deref() == workspace
-                            && workspace.is_some()
-                            && !a.legacy
-                            && a.state != initial::State::Paused
-                    })
-            })
-            .max_by_key(|d| (!d.distillation_pending, d.updated_at_ms))?;
+        let chosen = Self::live_review_device(&state, workspace)?;
         let now_ms = DeviceContextRuntime::now_ms();
         let active = self
             .read_device_open_loops(person)
@@ -1336,32 +1323,7 @@ impl PersonServices {
         }
         let claimed_ms =
             runtime.claim_live_reconcile_slot(person, workspace, gap, due.is_some())?;
-        let sections = if chosen.distillation_pending {
-            // Do not combine a failed upload with an independent obligation.
-            // Only the exact earlier completed input may be reviewed again.
-            let (hash, sources) = state.attempt(chosen)?.reviewed.as_ref()?;
-            let mut original = self
-                .committed_sections(person, &state, &chosen.device_id)
-                .ok()?;
-            for source in ContextSource::ALL {
-                if !sources.contains(&source) {
-                    clear_section_field(&mut original, source);
-                }
-            }
-            if blake3::hash(&serde_json::to_vec(&original).ok()?)
-                .to_hex()
-                .as_str()
-                != hash
-            {
-                return None;
-            }
-            original
-        } else {
-            self.merged_sections_for_distillation(person, &state, &chosen.device_id)?
-        };
-        if sections.present_sources().is_empty() {
-            return None;
-        }
+        let sections = self.live_review_sections(person, &state, chosen)?;
         let bucket = claimed_ms
             .checked_div(min_interval_ms.max(60_000))
             .unwrap_or(0);
@@ -1386,6 +1348,61 @@ impl PersonServices {
             is_live_reconcile: true,
             sections,
         })
+    }
+
+    fn live_review_device<'a>(
+        state: &'a DeviceContextStore,
+        workspace: Option<&str>,
+    ) -> Option<&'a DeviceSummary> {
+        state
+            .devices
+            .values()
+            .filter(|d| {
+                !d.distillation_pending
+                    || state.attempt(d).is_some_and(|a| {
+                        a.reviewed.is_some()
+                            && a.workspace.as_deref() == workspace
+                            && workspace.is_some()
+                            && !a.legacy
+                            && a.state != initial::State::Paused
+                    })
+            })
+            .max_by_key(|d| (!d.distillation_pending, d.updated_at_ms))
+    }
+
+    fn live_review_sections(
+        &self,
+        person: &[u8; 32],
+        state: &DeviceContextStore,
+        chosen: &DeviceSummary,
+    ) -> Option<DeviceContextSections> {
+        let sections = if chosen.distillation_pending {
+            // Do not combine a failed upload with an independent obligation.
+            // Only the exact earlier completed input may be reviewed again.
+            let (hash, sources) = state.attempt(chosen)?.reviewed.as_ref()?;
+            let mut original = self
+                .committed_sections(person, state, &chosen.device_id)
+                .ok()?;
+            for source in ContextSource::ALL {
+                if !sources.contains(&source) {
+                    clear_section_field(&mut original, source);
+                }
+            }
+            if blake3::hash(&serde_json::to_vec(&original).ok()?)
+                .to_hex()
+                .as_str()
+                != hash
+            {
+                return None;
+            }
+            original
+        } else {
+            self.merged_sections_for_distillation(person, state, &chosen.device_id)?
+        };
+        if sections.present_sources().is_empty() {
+            return None;
+        }
+        Some(sections)
     }
 
     fn merged_sections_for_distillation(
@@ -1769,6 +1786,24 @@ impl PersonServices {
         hits
     }
 
+    fn review_input_changed(current: &DeviceContextStore, next: &DeviceContextStore) -> bool {
+        let evidence_changed = current.devices.len() != next.devices.len()
+            || current.devices.iter().any(|(id, old)| {
+                next.devices.get(id).is_none_or(|new| {
+                    old.content_hash != new.content_hash
+                        || old.present_sources != new.present_sources
+                })
+            });
+        evidence_changed
+            || current.devices.iter().any(|(id, old)| {
+                next.devices.get(id).is_some_and(|new| {
+                    ContextSource::ALL.into_iter().any(|s| {
+                        old.enabled_sources.contains(&s) != new.enabled_sources.contains(&s)
+                    })
+                })
+            })
+    }
+
     /// The private metadata file is the commit point for every prepared slot.
     /// Replaying an upload changes neither the generation nor the analysis queue.
     fn publish_context(
@@ -1785,21 +1820,7 @@ impl PersonServices {
         // Persist presentation changes without losing dispatch history.
         // A new source, a removal or a consent change still invalidates all
         // outstanding work, even when the same bytes remain on disk.
-        let evidence_changed = current.devices.len() != next.devices.len()
-            || current.devices.iter().any(|(id, old)| {
-                next.devices.get(id).is_none_or(|new| {
-                    old.content_hash != new.content_hash
-                        || old.present_sources != new.present_sources
-                })
-            });
-        let changed = evidence_changed
-            || current.devices.iter().any(|(id, old)| {
-                next.devices.get(id).is_some_and(|new| {
-                    ContextSource::ALL.into_iter().any(|s| {
-                        old.enabled_sources.contains(&s) != new.enabled_sources.contains(&s)
-                    })
-                })
-            });
+        let changed = Self::review_input_changed(current, &next);
         if changed {
             next.generation = current.generation.saturating_add(1);
             next.review_attempts.clear();
@@ -2005,7 +2026,7 @@ impl PersonServices {
 
     pub async fn clear_device_context(
         &self,
-        (person, _workspace): (&[u8; 32], Option<&str>),
+        (person, workspace): (&[u8; 32], Option<&str>),
         args: ClearDeviceContext,
     ) -> Result<DeviceContextStatus, String> {
         if let Some(dev_id) = args.device_id.as_deref()
@@ -2052,7 +2073,7 @@ impl PersonServices {
                 next.forget(id);
             }
         }
-        self.publish_context(person, &current, next, _workspace, None)?;
+        self.publish_context(person, &current, next, workspace, None)?;
         if args.source.is_none() {
             for slot in [false, true] {
                 if let Some(id) = &args.device_id {
@@ -2074,6 +2095,41 @@ impl PersonServices {
         }
         drop(guard);
         self.device_status(person)
+    }
+
+    async fn request_device_review(
+        &self,
+        person: &[u8; 32],
+        retry_owner: Option<&str>,
+        request: &InvokeRequest,
+    ) -> Result<Value, ActionCallError> {
+        let args: DistillDeviceContext = argument_or_default(
+            request,
+            "an onboarding hold flag or a failed analysis retry ID",
+        )?;
+        if request
+            .argument
+            .as_object()
+            .is_some_and(|obj| obj.contains_key("retryId"))
+        {
+            let Some((id, scope)) = args.retry_id.zip(retry_owner) else {
+                return Err(ActionCallError::NotPermitted);
+            };
+            if args.hold_intro.is_some() {
+                return Err(ActionCallError::InvalidRequest {
+                    reason: "Retry an analysis separately from onboarding.".into(),
+                });
+            }
+            return answer(&self.retry_upload(person, scope, &id).await);
+        }
+        answer(&self.load_device_context_store(person).map(|state| {
+            if let Some(held) = args.hold_intro {
+                self.set_device_onboarding_hold(person, held);
+            } else {
+                self.inner.device_context.notify();
+            }
+            self.context_status(person, &state, None)
+        }))
     }
 
     async fn invoke_device_context_action(
@@ -2134,33 +2190,8 @@ impl PersonServices {
                     .await,
             ),
             person_device_context::DISTILL => {
-                let args: DistillDeviceContext = argument_or_default(
-                    request,
-                    "an onboarding hold flag or a failed analysis retry ID",
-                )?;
-                if request
-                    .argument
-                    .as_object()
-                    .is_some_and(|obj| obj.contains_key("retryId"))
-                {
-                    let Some((id, scope)) = args.retry_id.zip(retry_owner) else {
-                        return Err(ActionCallError::NotPermitted);
-                    };
-                    if args.hold_intro.is_some() {
-                        return Err(ActionCallError::InvalidRequest {
-                            reason: "Retry an analysis separately from onboarding.".into(),
-                        });
-                    }
-                    return answer(&self.retry_upload(person, scope, &id).await);
-                }
-                answer(&self.load_device_context_store(person).map(|state| {
-                    if let Some(held) = args.hold_intro {
-                        self.set_device_onboarding_hold(person, held);
-                    } else {
-                        self.inner.device_context.notify();
-                    }
-                    self.context_status(person, &state, None)
-                }))
+                self.request_device_review(person, retry_owner, request)
+                    .await
             }
             person_device_context::OPEN_LOOPS => {
                 let args: OpenLoopsQuery =

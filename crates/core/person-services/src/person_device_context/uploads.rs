@@ -31,7 +31,7 @@ pub(super) struct Receipt {
 /// Restore the sender's single canonical shape for this comparison only.
 fn mac_scan_defaults(fields: &mut serde_json::Map<String, serde_json::Value>) {
     use serde_json::{Value, json};
-    fn fill(value: &mut Value, names: &[&str], default: Value) {
+    fn fill(value: &mut Value, names: &[&str], default: &Value) {
         if let Some(object) = value.as_object_mut() {
             for &name in names {
                 object.entry(name).or_insert_with(|| default.clone());
@@ -39,22 +39,22 @@ fn mac_scan_defaults(fields: &mut serde_json::Map<String, serde_json::Value>) {
         }
     }
     if let Some(profile) = fields.get_mut("profile") {
-        fill(profile, &["walletSignals", "devAuth"], json!([]));
+        fill(profile, &["walletSignals", "devAuth"], &json!([]));
         fill(
             profile,
             &["longitudinalReport", "companySignals"],
-            json!(""),
+            &json!(""),
         );
         if let Some(bindings) = profile.get_mut("devAuth").and_then(Value::as_array_mut) {
             for binding in bindings {
-                fill(binding, &["places"], json!([]));
-                fill(binding, &["vaultRef"], json!(""));
+                fill(binding, &["places"], &json!([]));
+                fill(binding, &["vaultRef"], &json!(""));
             }
         }
     }
     if let Some(mail) = fields.get_mut("mail").and_then(Value::as_array_mut) {
         for item in mail {
-            fill(item, &["snippet", "direction", "body"], json!(""));
+            fill(item, &["snippet", "direction", "body"], &json!(""));
         }
     }
     if let Some(files) = fields.get_mut("files").and_then(Value::as_array_mut) {
@@ -62,9 +62,9 @@ fn mac_scan_defaults(fields: &mut serde_json::Map<String, serde_json::Value>) {
             fill(
                 item,
                 &["branch", "remoteUrl", "readmeExcerpt", "localPath"],
-                json!(""),
+                &json!(""),
             );
-            fill(item, &["stack", "recentCommits"], json!([]));
+            fill(item, &["stack", "recentCommits"], &json!([]));
             fill(
                 item,
                 &[
@@ -73,7 +73,7 @@ fn mac_scan_defaults(fields: &mut serde_json::Map<String, serde_json::Value>) {
                     "cleanFileCount",
                     "cleanBytes",
                 ],
-                json!(0),
+                &json!(0),
             );
         }
     }
@@ -100,8 +100,7 @@ impl Receipt {
             || device.platform != "macos"
             || !device
                 .enabled_sources
-                .windows(2)
-                .all(|s| s[0].as_str() < s[1].as_str())
+                .is_sorted_by(|left, right| left.as_str() < right.as_str())
             || device
                 .present_sources
                 .iter()
@@ -153,28 +152,30 @@ impl Receipt {
             transfer: Some(DeviceContextTransfer {
                 id: self.id.clone(),
                 index: 0,
-                count: count as u32,
+                count: u32::try_from(count).map_err(|_| CONFLICT)?,
             }),
         };
         // The sender packs whole sections in declaration order. Advance only
         // on an exact original partial digest. At most eleven prefixes.
-        let mut index = 0;
+        let mut remaining = partial;
         macro_rules! prefix {
             ($($field:ident),+) => {$(
                 if let Some(value) = sections.$field {
                     batch.sections.$field = Some(value);
-                    if index < partial.len() && digest(Some(workspace), &batch)? == partial[index] {
-                        index += 1;
+                    if let Some((expected, rest)) = remaining.split_first()
+                        && digest(Some(workspace), &batch)? == *expected {
+                        remaining = rest;
                         batch.sections = DeviceContextSections::default();
                         batch.clear_disabled = false;
-                        batch.transfer.as_mut().unwrap().index = index as u32;
+                        let transfer = batch.transfer.as_mut().ok_or(CONFLICT)?;
+                        transfer.index = transfer.index.checked_add(1).ok_or(CONFLICT)?;
                     }
                 }
             )+};
         }
         for_section_fields!(prefix);
         batch.content_hash = final_hash;
-        Ok(index == partial.len()
+        Ok(remaining.is_empty()
             && batch.sections != DeviceContextSections::default()
             && digest(Some(workspace), &batch)? == *last)
     }
@@ -295,9 +296,6 @@ pub(super) fn retains_section(first: &DeviceContextSections, next: &DeviceContex
                 && first.$field == next.$field)||+
         };
     }
-    if for_section_fields!(same) {
-        return true;
-    }
     // A scan can append to or reorder a held list. Compare individual
     // records too, including lists nested inside a section such as calendar.
     fn records(value: &serde_json::Value, visit: &mut impl FnMut(blake3::Hash) -> bool) -> bool {
@@ -310,14 +308,19 @@ pub(super) fn retains_section(first: &DeviceContextSections, next: &DeviceContex
             _ => false,
         }
     }
+    if for_section_fields!(same) {
+        return true;
+    }
+    let (Ok(first), Ok(next)) = (serde_json::to_value(first), serde_json::to_value(next)) else {
+        // If the comparison is uncertain, keep the input isolated.
+        return true;
+    };
     let mut held = std::collections::HashSet::new();
-    records(&serde_json::to_value(first).unwrap(), &mut |key| {
+    records(&first, &mut |key| {
         held.insert(key);
         false
     });
-    records(&serde_json::to_value(next).unwrap(), &mut |key| {
-        held.contains(&key)
-    })
+    records(&next, &mut |key| held.contains(&key))
 }
 
 fn overlap(first: &DeviceContextSections, next: &DeviceContextSections) -> bool {
