@@ -263,6 +263,13 @@ build and skips disk assembly and installation.
   and checks the contents of a locally served page.
 - `t test app-walk/apps/terminal` checks keyboard input and shell output.
 
+For installer layout changes, run
+`t test imager-journey-screenshots --input screens=compact`. It checks the controls
+and renders six guided pages at 480×800 in light, dark and high contrast
+without building an OS disk. Retrieve that run’s PNGs with
+`t outputs imager-journey-screenshots --run RUN_ID --to /tmp/installer-shots`.
+Omit the input for the full journey and scaling checks.
+
 For installation and boot, choose the smallest check that exercises the
 change. Replace `aarch64` with `x86_64` for an Intel or AMD guest. Each
 check runs on a native KVM worker.

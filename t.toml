@@ -4618,17 +4618,26 @@ needs = ["font-seed", "imager-tests-build-x86_64"]
 requires = ["arch=x86_64"]
 isolation = "vm"
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_UI_SCREENSHOT_DIR = "/target/imager-journey-screenshots" }
+dispatch_inputs = { screens = "all" }
 run = """
 set -eu
-mkdir -p /target/imager-journey-screenshots
+case "${T_INPUT_SCREENS:-all}" in
+  compact) tests='test(setup::journey::visual_tests::guided_pages_at_compact_width)' ;;
+  all) tests='test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/) | test(usb_images_with_the_same_version_keep_the_target_through_review)' ;;
+  *) echo 'screens must be compact or all' >&2; exit 2 ;;
+esac
+mkdir -p "$TILO_UI_SCREENSHOT_DIR"
 printf '[store]\\ndir = "/var/tmp/nextest"\\n' > /var/tmp/nextest-store.toml
 bash tools/test-env.sh cargo nextest run --profile ci --no-fail-fast \\
   --tool-config-file t:/var/tmp/nextest-store.toml \\
   --archive-file /target/vm/imager-tests-x86_64.tar.zst --workspace-remap /src \\
-  -E 'test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/) | test(usb_images_with_the_same_version_keep_the_target_through_review)'
+  -E "$tests"
 for theme in light dark; do
-  test -s "/target/imager-journey-screenshots/usb-target-$theme.png"
-  test -s "/target/imager-journey-screenshots/installer-journey/installer-migrate-$theme-logical-size-1-1180x820.png"
+  test -s "$TILO_UI_SCREENSHOT_DIR/installer-journey/installer-storage-$theme-480x800.png"
+  if [ "${T_INPUT_SCREENS:-all}" = all ]; then
+    test -s "$TILO_UI_SCREENSHOT_DIR/usb-target-$theme.png"
+    test -s "$TILO_UI_SCREENSHOT_DIR/installer-journey/installer-migrate-$theme-logical-size-1-1180x820.png"
+  fi
 done
 """
 outputs = ["/target/imager-journey-screenshots/**"]

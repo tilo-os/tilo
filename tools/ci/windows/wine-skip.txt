@@ -63,7 +63,8 @@ setup::journey::demo::tests::the_demo_walks_every_route_and_touches_nothing	its 
 setup::journey::machine_tests::the_plan_screens_paint_at_desktop_and_narrow_widths	its capture launches the app, whose state store is refused by Wine's volume evidence
 setup::journey::machine_tests::the_review_names_what_the_plan_decides_and_what_the_computer_answers	its capture launches the app, whose state store is refused by Wine's volume evidence
 setup::journey::visual_tests::a_blocked_preparation_still_lets_the_person_go_back	its capture launches the app, whose state store is refused by Wine's volume evidence
-setup::journey::visual_tests::guided_pages_paint_at_small_normal_and_large_host_scales_in_both_themes	its capture launches the app, whose state store is refused by Wine's volume evidence
+setup::journey::visual_tests::guided_pages_at_compact_width	its capture launches the app, whose state store is refused by Wine's volume evidence
+setup::journey::visual_tests::guided_pages_at_desktop_sizes_and_scales	its capture launches the app, whose state store is refused by Wine's volume evidence
 setup::journey::visual_tests::guided_scenario_gallery_renders_and_closes_every_actual_component	its capture launches the app, whose state store is refused by Wine's volume evidence
 setup::journey::visual_tests::image_writer_progress_capture_closes_through_the_canonical_lifecycle	its capture launches the app, whose state store is refused by Wine's volume evidence
 setup::journey::visual_tests::migration_route_consequences_are_present_in_the_semantic_choice	its capture launches the app, whose state store is refused by Wine's volume evidence

@@ -178,8 +178,7 @@ fn destination_review_edit_exposes_cancel_and_restores_choices_through_public_ac
     }
 }
 
-#[test]
-fn guided_pages_paint_at_small_normal_and_large_host_scales_in_both_themes() {
+fn paint_guided_pages(viewport: (u32, u32), scale: f32) {
     let screens: &[(&str, &[&str])] = &[
         (
             "installer-destination",
@@ -224,23 +223,23 @@ fn guided_pages_paint_at_small_normal_and_large_host_scales_in_both_themes() {
         ("light", Theme::light()),
         ("high-contrast", Theme::high_contrast()),
     ] {
-        for (viewport, scale) in [
-            ((480, 800), 1.0),
-            ((800, 600), 1.0),
-            ((1180, 820), 1.0),
-            ((2560, 1440), 2.0),
-        ] {
-            for (scenario, ids) in screens {
-                paint_screen(
-                    scenario,
-                    ids,
-                    viewport,
-                    theme.clone().with_ui_scale(scale),
-                    name,
-                );
-            }
+        let theme = theme.with_ui_scale(scale);
+        for (scenario, ids) in screens {
+            paint_screen(scenario, ids, viewport, theme.clone(), name);
         }
     }
+}
+
+#[test]
+fn guided_pages_at_compact_width() {
+    paint_guided_pages((480, 800), 1.0);
+}
+
+#[test]
+fn guided_pages_at_desktop_sizes_and_scales() {
+    paint_guided_pages((800, 600), 1.0);
+    paint_guided_pages((1180, 820), 1.0);
+    paint_guided_pages((2560, 1440), 2.0);
 }
 
 #[test]
