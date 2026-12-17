@@ -760,6 +760,10 @@ pub fn web_act(handle: u32, cmd_json: &str) -> String {
         Err(error) => return refused(format!("bad command JSON: {error}")),
     };
     with_web_page(handle, |page| {
+        if cmd.get("kind").and_then(Json::as_str) == Some("edit") && cmd.get("note").is_some() {
+            let pressed = page.edit_note(&cmd)?;
+            return Ok(json!({ "body": page.render(), "pressed": pressed }));
+        }
         let body = page.act(&cmd)?;
         let pressed = page.take_pressed();
         Ok(json!({ "body": body, "pressed": pressed }))
@@ -855,6 +859,22 @@ pub fn web_set_reading(handle: u32, resource: &str, reading_json: &str) -> Strin
     with_web_page(handle, |page| {
         let body = page.set_reading(resource, reading_json)?;
         Ok(json!({ "body": body }))
+    })
+}
+
+/// Bounded, scoped caption requests from the current Assistant view.
+#[wasm_bindgen]
+pub fn web_reply_model_reads(handle: u32) -> String {
+    with_web_page(handle, |page| {
+        Ok(json!({ "records": page.reply_model_reads() }))
+    })
+}
+
+/// Apply a batch of reply captions, or `null` when the session lost access.
+#[wasm_bindgen]
+pub fn web_set_reply_models(handle: u32, workspace: &str, raw: &str) -> String {
+    with_web_page(handle, |page| {
+        Ok(json!({ "body": page.set_reply_models(workspace, raw) }))
     })
 }
 

@@ -254,6 +254,13 @@ impl ModelRefusal {
                 args.set("model", model.as_str());
                 "model-cannot-take-picture"
             }
+            Self::CannotTake {
+                model,
+                what: Input::Tools,
+            } => {
+                args.set("model", model.as_str());
+                "model-cannot-take-tools"
+            }
             Self::WorkspaceRefuses {
                 provider,
                 destination,
@@ -408,6 +415,8 @@ impl std::error::Error for ModelRefusal {}
 pub enum Input {
     /// A picture: a photo, a page of a document, what a window shows.
     Picture,
+    /// Tool definitions or an exchange with a tool.
+    Tools,
 }
 
 /// What answers one kind of a person's work now: the provider as they named
@@ -2238,6 +2247,22 @@ struct Resolved {
 impl Resolved {
     /// Whether the model takes everything `request` carries.
     fn takes(&self, request: &ModelRequest) -> Result<(), ModelRefusal> {
+        // The person's choice can change between preparing the turn and
+        // sending it, including between two calls in the same turn.
+        if !self.model.tool_calling
+            && (!request.tools.is_empty()
+                || request.tool_choice == ToolChoice::Required
+                || request
+                    .messages
+                    .iter()
+                    .flat_map(|m| &m.content)
+                    .any(|part| matches!(part, Content::ToolCall(_) | Content::ToolResult(_))))
+        {
+            return Err(ModelRefusal::CannotTake {
+                model: self.model.display_label().to_owned(),
+                what: Input::Tools,
+            });
+        }
         let pictured = request
             .messages
             .iter()

@@ -1,0 +1,122 @@
+//! Plain-text gestures over a range of top-level rich paragraphs.
+use tilo_ui_graph::rich::Block;
+use tilolang_runtime::textdiff::diff;
+
+const CONFLICT: &str = "This passage changed. Copy your edit before reopening the note.";
+
+/// Apply a textarea change to the current paragraphs, keeping their marks.
+/// Independent splices use offsets in the common, displayed text.
+///
+/// # Errors
+/// Refuses overlapping replacements and changes to incompatible block kinds.
+pub fn splice(blocks: &[Block], before: &str, written: &str) -> Result<Vec<Block>, &'static str> {
+    let mut block = blocks.first().cloned().unwrap_or_else(|| Block {
+        kind: "paragraph".to_owned(),
+        ..Block::default()
+    });
+    for next in blocks.iter().skip(1) {
+        if next.kind != block.kind || next.attrs != block.attrs {
+            return Err(CONFLICT);
+        }
+        let offset = block.text.chars().count() + 1;
+        block.text.push('\n');
+        block.text.push_str(&next.text);
+        block.marks.extend(next.marks.iter().cloned().map(|mut m| {
+            m.start += offset;
+            m.end += offset;
+            m
+        }));
+    }
+    let remote = diff(before, &block.text);
+    for change in diff(before, written).iter().rev() {
+        let mut at = change.at;
+        for other in &remote {
+            if other.at + other.delete <= change.at {
+                at = at + other.insert.chars().count() - other.delete;
+            } else if other.at < change.at + change.delete {
+                return Err(CONFLICT);
+            }
+        }
+        let end = at + change.delete;
+        let count = change.insert.chars().count();
+        block.marks.retain_mut(|mark| {
+            if mark.end <= at {
+                return true;
+            }
+            if mark.start >= end {
+                mark.start = mark.start - change.delete + count;
+            } else {
+                mark.start = mark.start.min(at);
+            }
+            mark.end = mark.end.max(end) - change.delete + count;
+            mark.start < mark.end
+        });
+        let byte = |i| {
+            block
+                .text
+                .char_indices()
+                .nth(i)
+                .map_or(block.text.len(), |(n, _)| n)
+        };
+        block
+            .text
+            .replace_range(byte(at)..byte(end), &change.insert);
+    }
+    let mut offset = 0;
+    Ok(block
+        .text
+        .split('\n')
+        .map(|line| {
+            let end = offset + line.chars().count();
+            let mut part = Block {
+                kind: block.kind.clone(),
+                attrs: block.attrs.clone(),
+                text: line.to_owned(),
+                ..Block::default()
+            };
+            for mark in &block.marks {
+                if mark.start.max(offset) < mark.end.min(end) {
+                    let mut m = mark.clone();
+                    m.start = m.start.saturating_sub(offset);
+                    m.end = m.end.min(end) - offset;
+                    part.marks.push(m);
+                }
+            }
+            offset = end + 1;
+            part
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_ui_graph::rich::RichText;
+    use tilolang_runtime::rich::{RichValue, value_of, wire_of};
+
+    #[test]
+    fn split_join_and_concurrent_typing_preserve_the_marked_words() {
+        let original = wire_of(&RichValue::from_markdown("**Blue🌲tree**").unwrap());
+        let lines = splice(&original.blocks, "Blue🌲tree", "Blue🌲\ntree").unwrap();
+        assert_eq!(lines[0].marks[0].end, 5);
+        assert_eq!(lines[1].marks[0].end, 4);
+        let mut joined = splice(&lines, "Blue🌲\ntree", "Blue🌲tree").unwrap();
+        joined[0].text.push_str(" east");
+        let merged = splice(&joined, "Blue🌲tree", "A Blue🌲tree").unwrap();
+        assert_eq!(merged[0].text, "A Blue🌲tree east");
+        assert_eq!(merged[0].marks[0].start, 2);
+        let out = value_of(&RichText {
+            blocks: merged,
+            ..Default::default()
+        });
+        assert!(out.markdown().contains(" east"));
+    }
+
+    #[test]
+    fn empty_lines_survive_and_overlapping_replacements_are_refused() {
+        let lines = splice(&[], "", "\n").unwrap();
+        assert_eq!(lines.len(), 2);
+        let remote = splice(&lines, "\n", "Lake\n").unwrap();
+        assert!(splice(&remote[..1], "Hill", "Pond").is_err());
+    }
+}

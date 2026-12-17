@@ -45,7 +45,7 @@ use tilo_workspace_records::models::{
 use crate::model_answers::Models;
 use crate::person_settings::{
     ProviderKeys, add_provider, answer, argument, inspect_model_request_limits,
-    keep_local_models_shown, provider_config, providers, remove_key, remove_provider,
+    keep_local_models_shown, provider_config, providers, providers_of, remove_key, remove_provider,
     save_provider_config, set_assignment, set_enabled, set_key, set_model_capabilities,
     set_model_request_limits, update_provider, view_of,
 };
@@ -88,7 +88,18 @@ impl crate::PersonServices {
     /// serves: the same list [`model_providers::LIST`] answers, and no key in it.
     #[must_use]
     pub fn models_reading(&self, workspace: &str) -> Value {
-        serde_json::to_value(providers(&self.workspace_root(workspace))).unwrap_or(Value::Null)
+        let root = self.workspace_root(workspace);
+        serde_json::to_value(self.providers_on_host(&root, &provider_config(&root)))
+            .unwrap_or(Value::Null)
+    }
+
+    fn providers_on_host(&self, root: &Path, config: &ProviderConfig) -> ModelProviders {
+        let host = &self.inner.models;
+        providers_of(
+            root,
+            config,
+            host.on_a_computer() && host.private_addresses(),
+        )
     }
 
     /// What this host keeps and asks for its workspaces' providers: https
@@ -220,8 +231,8 @@ impl crate::PersonServices {
     /// it is signed in as: the name kept beside its grant, read without releasing the secret.
     async fn models_listing(&self, here: &str) -> model_providers::ModelProviders {
         let root = self.workspace_root(here);
-        let mut shown = providers(&root);
         let config = provider_config(&root);
+        let mut shown = self.providers_on_host(&root, &config);
         let names = ProviderKeys::of(self.vault_at(here), "");
         for provider in &mut shown.providers {
             // A device that serves a model says whether this host reaches it now: a model on

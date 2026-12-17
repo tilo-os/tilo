@@ -2019,6 +2019,57 @@ fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_bli
     );
 }
 
+#[test]
+fn the_assistant_offers_only_the_hosts_enabled_keyless_local_models() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    agents(&ada, true);
+    let local = json!({
+        "id": "local", "name": "Local", "protocol": "open-ai-compatible",
+        "endpoint": "http://127.0.0.1:1/v1", "configured": false, "enabled": true,
+        "models": [{"id": "small", "label": "Small"}, {"id": "large", "label": "Large"}],
+        "defaultModel": "small", "headers": [],
+    });
+    let publish = |provider: &Json| {
+        reading(
+            &ada,
+            "models",
+            "tilo.models#ModelProviders",
+            &json!({"providers": [provider], "defaultProvider": "local", "assignments": [], "presets": []}),
+        );
+    };
+    publish(&local);
+    let mut open = window(&ada);
+    let asks_for_key = |view: &ViewInstance| {
+        view.tree()
+            .of_kind("ui.TextInput")
+            .into_iter()
+            .any(|node| node.props.get("placeholder") == Some(&Value::text("Your Local API key")))
+    };
+    assert!(asks_for_key(&open));
+
+    let mut offered = local;
+    offered["keylessLocal"] = json!(true);
+    offered["enabled"] = json!(false);
+    publish(&offered);
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Choose the AI your assistant uses");
+    assert!(!asks_for_key(&open));
+
+    offered["enabled"] = json!(true);
+    let models = offered["models"].take();
+    offered["models"] = json!([]);
+    publish(&offered);
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Choose the AI your assistant uses");
+
+    offered["models"] = models;
+    publish(&offered);
+    open.poll_patches().unwrap();
+    select(&mut open, "Ask a question");
+    assert_shows(&mut open, "Small");
+    assert_shows(&mut open, "Large");
+}
+
 /// Model picker + effort picker in the main conversation composer, model handoff banners when the
 /// model changes between assistant turns, live "Reasoning…" streaming that folds once the answer
 /// arrives, and zero trace-row slop on plain-text replies with no tool calls.
@@ -2124,6 +2175,8 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
 
     answer(&ada, &answering, "Hello! How can I help?", "turn-plain");
     let runtime = ada.host.runtime();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Model unavailable");
     runtime.set_invoked(
         "turn-plain",
         Some(&Invoked {
@@ -2141,6 +2194,7 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     );
     open.poll_patches().unwrap();
     assert_shows(&mut open, "Hello! How can I help?");
+    assert_shows(&mut open, "Answered by gpt-5");
     let disclosures_after_plain: Vec<UiNode> = drawn_all(&mut open)
         .iter()
         .flat_map(|t| t.of_kind("ui.DisclosureRow"))
@@ -2280,6 +2334,8 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     );
     open.poll_patches().unwrap();
     assert_shows(&mut open, "You are free after 3pm.");
+    assert_shows(&mut open, "Answered by gpt-5");
+    assert_shows(&mut open, "Answered by claude-sonnet-4");
     let folded_reasoning = drawn_all(&mut open)
         .iter()
         .flat_map(|t| t.of_kind("ui.DisclosureRow"))

@@ -291,6 +291,18 @@ impl Answer {
     }
 }
 
+/// What a turn can use to answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnMode {
+    /// A conversation or job with the tools the caller offers.
+    WithTools,
+    /// A conversation with history and follow-ups on a model without tools.
+    Conversation,
+    /// Only the supplied input, without history, follow-ups or tools. An
+    /// independent finding must be complete even if silent replies are allowed.
+    InputOnly,
+}
+
 /// What a turn is asked to do, and its bounds.
 #[derive(Clone, Debug)]
 pub struct Asked {
@@ -302,10 +314,8 @@ pub struct Asked {
     pub history: Vec<Message>,
     /// The caller's own tools beside the workspace's, answered by [`Doing::own`].
     pub own_tools: Vec<ToolDefinition>,
-    /// An independent assessment of the supplied request alone, with no history or
-    /// follow-ups. No tools are listed or executed. Only a complete, nonempty answer
-    /// counts as a finding, even when `allow_silent` is set.
-    pub input_only: bool,
+    /// Whether the turn has tools, only conversation, or only its input.
+    pub mode: TurnMode,
     /// Whether the model is shown the pictures a tool answers with.
     pub sees: bool,
     /// What the turn may spend, in millionths of the currency; `None` for no limit.
@@ -339,7 +349,7 @@ impl Asked {
             request: request.into(),
             history: Vec::new(),
             own_tools: Vec::new(),
-            input_only: false,
+            mode: TurnMode::WithTools,
             sees: false,
             budget: None,
             most_rounds: Some(40),
@@ -359,9 +369,13 @@ impl Asked {
             .unwrap_or_else(|| compact::default_low_mark(self.context_chars))
     }
 
+    fn input_only(&self) -> bool {
+        self.mode == TurnMode::InputOnly
+    }
+
     fn initial_messages(&self) -> Vec<Message> {
         let mut messages = vec![Message::text(Role::System, self.system.clone())];
-        if !self.input_only {
+        if !self.input_only() {
             messages.extend(self.history.iter().cloned());
         }
         messages.push(Message::text(Role::User, self.request.clone()));
@@ -457,17 +471,20 @@ impl OutputLimitBudget {
         messages: &mut [Message],
         tools: &[ToolDefinition],
     ) -> Result<ModelRequest, Outcome> {
-        let tool_choice = if asked.input_only {
+        if asked.input_only() {
             // A review needs the full selection. There is no tool to recover missing evidence.
             if messages.iter().map(compact::size).sum::<usize>() > asked.context_chars {
                 return Err(Outcome::Stopped(
                     "The selected material exceeds this model's context limit.".to_owned(),
                 ));
             }
-            ToolChoice::None
         } else {
             compact::compact_to(messages, asked.context_chars, asked.compact_low_mark());
+        }
+        let tool_choice = if asked.mode == TurnMode::WithTools {
             ToolChoice::Auto
+        } else {
+            ToolChoice::None
         };
         Ok(ModelRequest {
             messages: messages.to_vec(),
@@ -502,12 +519,12 @@ fn on_no_calls<T>(
     if doing.stopped() {
         return Some(Outcome::Cancelled);
     }
-    if !asked.input_only && doing.waiting() {
+    if !asked.input_only() && doing.waiting() {
         // Its person wrote while it answered: it goes on with that, not past it.
         return None;
     }
     let mut words = words_of(response);
-    if asked.input_only {
+    if asked.input_only() {
         // Some local models put a reasoning block into the text channel.
         // Neither an unfinished block nor its contents belong in a receipt.
         if let Some(reasoning) = words.strip_prefix("<think>") {
@@ -520,10 +537,10 @@ fn on_no_calls<T>(
             return Some(Outcome::Stopped(REVIEW_TRUNCATED.to_owned()));
         }
     }
-    if words.is_empty() && asked.input_only && *asked_for_words {
+    if words.is_empty() && asked.input_only() && *asked_for_words {
         return Some(Outcome::Stopped(REVIEW_EMPTY.to_owned()));
     }
-    if words.is_empty() && (asked.input_only || !asked.allow_silent) && !*asked_for_words {
+    if words.is_empty() && (asked.input_only() || !asked.allow_silent) && !*asked_for_words {
         *asked_for_words = true;
         messages.push(Message::text(Role::User, SAY_WHAT_YOU_DID.to_owned()));
         return None;
@@ -562,7 +579,7 @@ where
         if doing.stopped() {
             return (Outcome::Cancelled, cost);
         }
-        if !asked.input_only
+        if !asked.input_only()
             && let Err(why) = take_went_on(doing, &mut messages, &mut moved).await
         {
             return (Outcome::Failed(why), cost);
@@ -585,10 +602,10 @@ where
             cost = cost.saturating_add(response.cost_micros);
             doing.spent(cost);
         }
-        if asked.input_only && doing.stopped() {
+        if asked.input_only() && doing.stopped() {
             return (Outcome::Cancelled, cost);
         }
-        let calls = match read(&response, unusable, asked.input_only) {
+        let calls = match read(&response, unusable, asked.mode) {
             Read::Calls(calls) => calls,
             Read::OutputLimitEmpty if output_limit.retry_after_empty() => {
                 messages.push(Message::text(Role::User, OUTPUT_LIMIT_RETRY));
@@ -629,7 +646,7 @@ where
         }
     }
     // A summary of work so far is not a finding. Do not spend another round on one.
-    if asked.input_only {
+    if asked.input_only() {
         return (Outcome::Stopped(REVIEW_EMPTY.to_owned()), cost);
     }
     said_where_it_got(
@@ -646,7 +663,7 @@ where
 
 /// The tools the model is offered: `answering`'s and the caller's own, or why there are none.
 async fn listed<T: Tools>(answering: &T, asked: &Asked) -> Result<Vec<ToolDefinition>, String> {
-    if asked.input_only {
+    if asked.mode != TurnMode::WithTools {
         return Ok(Vec::new());
     }
     // Boxed: where the tools are answered is the caller's, and its futures stay out of the turn's.
@@ -731,10 +748,11 @@ enum Read {
 }
 
 /// Read `response`, the `unusable`th answer in a row that could not be used before it.
-fn read(response: &ModelResponse, unusable: usize, input_only: bool) -> Read {
+fn read(response: &ModelResponse, unusable: usize, mode: TurnMode) -> Read {
+    let input_only = mode == TurnMode::InputOnly;
     // Refuse even malformed or truncated calls before the ordinary retry prompt can
     // encourage another one. Some providers send tool blocks with an EndTurn marker.
-    if input_only
+    if mode != TurnMode::WithTools
         && (response.stop_reason == StopReason::ToolCalls
             || response
                 .message
@@ -742,9 +760,12 @@ fn read(response: &ModelResponse, unusable: usize, input_only: bool) -> Read {
                 .iter()
                 .any(|block| matches!(block, Content::ToolCall(_) | Content::ToolResult(_))))
     {
-        return Read::Ended(Outcome::Failed(
-            "An independent review cannot call tools.".to_owned(),
-        ));
+        let why = if input_only {
+            "An independent review cannot call tools."
+        } else {
+            "The selected model cannot call tools."
+        };
+        return Read::Ended(Outcome::Failed(why.to_owned()));
     }
     if response.stop_reason == StopReason::OutputLimit && !has_calls(response) {
         let words = words_of(response);
@@ -989,7 +1010,7 @@ mod silent_and_output_limit_tests {
     use super::{
         Answer, Asked, Doing, MIN_RETRY_OUTPUT_TOKENS, Model, OUTPUT_LIMIT_EMPTY,
         OUTPUT_LIMIT_RETRY, Outcome, REVIEW_EMPTY, REVIEW_TRUNCATED, STOPPED_UNFINISHED, Tools,
-        compact, work,
+        TurnMode, compact, work,
     };
 
     struct StubTools(String);
@@ -1093,6 +1114,41 @@ mod silent_and_output_limit_tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_text_only_conversation_keeps_history_but_cannot_call_tools() {
+        let previous = Message::text(Role::Assistant, "You chose the green one.");
+        let turn = Asked {
+            mode: TurnMode::Conversation,
+            history: vec![previous.clone()],
+            own_tools: vec![ToolDefinition {
+                name: "other".into(),
+                description: "A tool supplied by the caller".into(),
+                input_schema: json!({"type":"object"}),
+            }],
+            ..Asked::new("A conversation", "Which colour did I choose?")
+        };
+        let (out, _, requests) = run_turn("", [text_resp("Green.")], &turn).await;
+        assert_eq!(out, Outcome::Answered("Green.".into()));
+        let [request] = requests.as_slice() else {
+            panic!("one answer needs just one call");
+        };
+        assert_eq!(request.tool_choice, ToolChoice::None);
+        assert!(request.tools.is_empty());
+        assert_eq!(request.messages[1], previous);
+
+        let mut disguised = call_resp("2");
+        disguised.stop_reason = StopReason::EndTurn;
+        disguised.message.content.push(Content::Text {
+            text: "Done.".into(),
+        });
+        for response in [call_resp("1"), disguised, call_resp("")] {
+            let (out, cost, requests) = run_turn("", [response], &turn).await;
+            assert!(matches!(out, Outcome::Failed(ref why) if why.contains("cannot call tools")));
+            assert_eq!(cost, 10);
+            assert_eq!(requests.len(), 1);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_independent_review_refuses_an_unoffered_call() {
         struct Guarded;
         impl Tools for Guarded {
@@ -1118,7 +1174,7 @@ mod silent_and_output_limit_tests {
             }
         }
         let review = Asked {
-            input_only: true,
+            mode: TurnMode::InputOnly,
             history: vec![Message::text(
                 Role::Assistant,
                 "Another reviewer's conclusion",
@@ -1168,7 +1224,7 @@ mod silent_and_output_limit_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_independent_finding_needs_a_complete_visible_answer() {
         let review = Asked {
-            input_only: true,
+            mode: TurnMode::InputOnly,
             allow_silent: true,
             ..Asked::new("Independent review", "Check the evidence")
         };
@@ -1216,7 +1272,7 @@ mod silent_and_output_limit_tests {
         }
         let mut missing_call = text_resp("A call will follow");
         let narrow = Asked {
-            input_only: true,
+            mode: TurnMode::InputOnly,
             context_chars: 12,
             ..Asked::new("Independent review", "More than will fit")
         };

@@ -953,9 +953,7 @@ async fn account_with_secret(
 }
 
 pub(super) fn providers(root: &Path) -> ModelProviders {
-    let mut shown = providers_of(&provider_config(root));
-    shown.local = local_models_shown(root);
-    shown
+    providers_of(root, &provider_config(root), false)
 }
 
 /// The file under the workspace's own root where the host keeps what this computer's model
@@ -982,10 +980,23 @@ pub(super) fn keep_local_models_shown(
     std::fs::write(root.join(LOCAL_MODELS_CACHE), kept).map_err(|error| error.to_string())
 }
 
-/// `config`'s providers as the pane reads them, each saying whether it names a key.
-fn providers_of(config: &agent_provider_config::ProviderConfig) -> ModelProviders {
+/// Only the listing host can say whether it permits a keyless local call.
+pub(super) fn providers_of(
+    root: &Path,
+    config: &agent_provider_config::ProviderConfig,
+    permits_local: bool,
+) -> ModelProviders {
     ModelProviders {
-        providers: config.profiles.iter().map(view_of).collect(),
+        providers: config
+            .profiles
+            .iter()
+            .map(|profile| ProviderView {
+                keyless_local: permits_local
+                    && profile.device.is_none()
+                    && agent_provider_config::is_unauthenticated_local(profile),
+                ..view_of(profile)
+            })
+            .collect(),
         default_provider: config.default_profile.clone(),
         assignments: config
             .interaction_models
@@ -1014,7 +1025,7 @@ fn providers_of(config: &agent_provider_config::ProviderConfig) -> ModelProvider
                 },
             })
             .collect(),
-        local: None,
+        local: local_models_shown(root),
     }
 }
 
@@ -1033,6 +1044,7 @@ pub(super) fn view_of(profile: &agent_provider_config::ProviderProfile) -> Provi
         },
         endpoint: profile.endpoint.clone(),
         configured: key_kept(profile),
+        keyless_local: false,
         enabled: profile.enabled,
         signs_in: profile.sign_in.is_some(),
         account: None,

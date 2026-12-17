@@ -1301,7 +1301,11 @@ agents action send(
     // What the person chose for the message waits on their draft; what a program sends with it
     // comes as an argument.
     let carried = if let writing = draft {
-        [attachments, writing.files].flat_map(x -> x)
+        if attachments == writing.files {
+            attachments
+        } else {
+            [attachments, writing.files].flat_map(x -> x)
+        }
     } else { attachments }
     let m = Message(body: words, reply_to: reply_to, turn: turn)
     let sent = match to {
@@ -4099,7 +4103,15 @@ view composer(
                         and reads_as_call(draft.body.text) {
                         run_line(to, draft.body.text).then(clear_line(draft))
                     } else {
-                        send(to, draft: .some(draft), reply_to: replying)
+                        // Carry what the person submitted. A host answering this press may
+                        // have the conversation but no copy of this device's private draft.
+                        send(
+                                to,
+                                body: draft.body,
+                                reply_to: replying,
+                                attachments: draft.files,
+                                draft: .some(draft),
+                            )
                             .then(set(replying, .none))
                     },
                     speakers: speakers(said),

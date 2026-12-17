@@ -3006,6 +3006,7 @@ pub fn edit_action(
             kind: &meta.kind_of(type_name),
             at: &at,
             mutation: &mutation,
+            passage: None,
             action_id,
             args,
             invoker,
@@ -3020,6 +3021,7 @@ struct EditChange<'a> {
     kind: &'a str,
     at: &'a ResourceRef,
     mutation: &'a Mutation,
+    passage: Option<crate::resources::Passage>,
     action_id: &'a str,
     args: Json,
     invoker: Option<&'a Actor>,
@@ -3036,6 +3038,7 @@ fn commit_edit(
         kind,
         at,
         mutation,
+        passage,
         action_id,
         args,
         invoker,
@@ -3045,7 +3048,10 @@ fn commit_edit(
     }
     let mut store = store.clone();
     let txn = store.begin().map_err(|error| error.to_string())?;
-    if let Err(error) = store.apply(txn, at, mutation) {
+    if let Err(error) = store.apply(txn, at, mutation).and_then(|_| match passage {
+        Some(range) => store.narrow_passage(txn, at, range),
+        None => Ok(()),
+    }) {
         store.rollback(txn);
         return Err(error.to_string());
     }
@@ -3354,17 +3360,60 @@ pub fn edit_block_action(
         }
         tilolang_runtime::rich::RichValue::from_markdown(text).map(|rich| rich.blocks)
     };
-    let change = match edit.kind {
-        BlockEditKind::Replace => tilolang_runtime::rich::BlockChange::Replace(said()?),
-        BlockEditKind::Insert => tilolang_runtime::rich::BlockChange::Insert(said()?),
-        BlockEditKind::Delete => tilolang_runtime::rich::BlockChange::Delete,
+    let before = args.get("before").and_then(Json::as_str);
+    let mut passage = None;
+    let value = if let Some(before) = before {
+        use tilolang_runtime::rich::{value_of, wire_of};
+        if edit.kind != BlockEditKind::Replace
+            || rich
+                .blocks
+                .iter()
+                .any(|b| !b.children.is_empty() || b.text.contains('\n'))
+        {
+            return Err("The passage is no longer a flat paragraph range.".to_owned());
+        }
+        let count = before.split('\n').count();
+        let end = if rich.blocks.is_empty() && before.is_empty() {
+            place
+        } else {
+            place.saturating_add(count)
+        };
+        let wire = wire_of(&rich);
+        let affected = wire.blocks.get(place..end).ok_or("The passage moved.")?;
+        let blocks = crate::paragraph::splice(affected, before, text)?;
+        let mut replacement = value_of(&tilo_ui_graph::rich::RichText {
+            blocks,
+            ..Default::default()
+        })
+        .blocks;
+        let mut value = rich.clone();
+        if let Some(first) = value.blocks.get(place) {
+            replacement[0].id.clone_from(&first.id);
+        }
+        passage = Some(crate::resources::Passage {
+            total: rich.blocks.len(),
+            start: place,
+            before: affected.iter().map(|b| b.text.clone()).collect(),
+            inserted: replacement.len(),
+        });
+        value.blocks.splice(place..end, replacement);
+        value
+    } else {
+        let change = match edit.kind {
+            BlockEditKind::Replace => tilolang_runtime::rich::BlockChange::Replace(said()?),
+            BlockEditKind::Insert => tilolang_runtime::rich::BlockChange::Insert(said()?),
+            BlockEditKind::Delete => tilolang_runtime::rich::BlockChange::Delete,
+        };
+        rich.with_block(place, &change)?
     };
-    let value = rich.with_block(place, &change)?;
     let mutation = Mutation::SetRich {
         field: field_id,
         value,
     };
     let mut recorded = serde_json::Map::new();
+    if let Some(before) = before {
+        recorded.insert("before".to_owned(), Json::String(before.to_owned()));
+    }
     recorded.insert("block".to_owned(), Json::String(address.to_owned()));
     if edit.text {
         recorded.insert("text".to_owned(), Json::String(text.to_owned()));
@@ -3376,6 +3425,7 @@ pub fn edit_block_action(
             kind: &meta.kind_of(type_name),
             at: &at,
             mutation: &mutation,
+            passage,
             action_id: edit.id,
             args: Json::Object(recorded),
             invoker,
@@ -3535,7 +3585,14 @@ fn block_edit_type(
         params.push(ActionParam::required(
             "text",
             ParamType::Text,
-            "What the paragraph says, as Markdown",
+            "Markdown, or plain lines when before is supplied",
+        ));
+    }
+    if edit.kind == BlockEditKind::Replace {
+        params.push(ActionParam::optional_owned(
+            "before".to_owned(),
+            ParamType::Text,
+            "Displayed plain lines to splice, starting at block".to_owned(),
         ));
     }
     let spec = ActionSpec::typed_on(

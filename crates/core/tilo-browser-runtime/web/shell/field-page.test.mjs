@@ -155,6 +155,132 @@ test('a focused edit stays with its note when another note reuses the control', 
   assert.deepEqual(results, Array(2).fill({kept: true, value: 'Second', oldFocus: false}));
 });
 
+test('peer paragraphs follow a live note without moving the selection to other words', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_set_reading(_, id, words) {
+      return JSON.stringify({ok:true, handle:1, body:'<textarea class="w-block-editor" data-k="words"'
+        + ' data-field="body" data-record="tl:so.tilo.notes:root-book/one">' + words + '</textarea>'});
+    }
+    export function web_open_app() { return web_set_reading(1, 'body', 'Oak\\nGreen lake'); }
+    export function web_close_app() {}
+  `);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const ready = Promise.withResolvers();
+    const pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady:ready.resolve,
+    });
+    await ready.promise;
+    const field = pane.surface.querySelector('textarea');
+    field.focus();
+    field.setSelectionRange(10, 14, 'backward');
+    pane.setReading('body', 'Oak tree 🌳\\nGreen lake');
+    const other = [field.value, field.value.slice(field.selectionStart, field.selectionEnd),
+      field.selectionDirection, field === document.activeElement];
+    pane.setReading('body', 'Oak tree 🌳\\nBlue stream');
+    const held = field.value;
+    field.blur();
+    const left = field.value;
+    pane.dispose();
+    return {other, held, left};
+  })()`);
+  assert.deepEqual(result, {
+    other: ['Oak tree 🌳\nGreen lake', 'lake', 'backward', true],
+    held: 'Oak tree 🌳\nGreen lake', left: 'Oak tree 🌳\nBlue stream',
+  });
+});
+
+test('a paragraph offer that arrives after a workspace switch cannot write the note', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const resource = 'tl:so.tilo.notes:root-book/one';
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:'<textarea class="w-block-editor" data-a="edit"'
+        + ' data-k="words" data-field="body" data-record="' + resource + '"></textarea>'});
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      return JSON.stringify({ok:true, pressed:cmd.note ? [{
+        resource, action:'edit-block', argument:{block:'body.0', text:cmd.text},
+      }] : []});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.sent = [];
+    const lookup = Promise.withResolvers();
+    const refusal = Promise.withResolvers();
+    window.checked = lookup.promise;
+    window.refused = refusal.promise;
+    const client = {
+      workspace:'garden', peer:{workspace:'garden', userPublicKey:'editor', resourceScope:{workspace:'garden'}},
+      onChanges() { return () => {}; },
+      resolveTarget(provider, action, {resource}) {
+        return new Promise(resolve => {
+          window.switchWorkspace = () => {
+            client.workspace = 'workshop';
+            resolve({provider, address:{resource, action}});
+          };
+          lookup.resolve(true);
+        });
+      },
+      async invoke(target) { window.sent.push(target); },
+    };
+    window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/notes', appId:'so.tilo.notes', client,
+      onToast:refusal.resolve,
+    });
+  })()`);
+  await tab.waitFor('!!document.querySelector("textarea")');
+  await tab.evaluate('document.querySelector("textarea").focus()');
+  await tab.send('Input.insertText', {text: 'Oak'});
+  await tab.waitFor('window.checked', {timeout: 5000});
+  await tab.evaluate('window.switchWorkspace()');
+  await tab.waitFor('window.refused', {timeout: 5000});
+  assert.deepEqual(await tab.evaluate('window.sent'), []);
+  await tab.evaluate('window.pane.dispose()');
+});
+
+test('removing progress above the composer preserves a live caret without pulling it back', async t => {
+  const tab = await fixture(t);
+  const rows = await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const other = document.body.appendChild(document.createElement('input'));
+    return [true, false].map(atomic => {
+      const surface = document.body.appendChild(document.createElement('div'));
+      if (!atomic) surface.moveBefore = undefined;
+      const render = keys => {
+        const next = document.createElement('div');
+        for (const key of keys) {
+          const row = next.appendChild(document.createElement('div'));
+          row.dataset.k = key;
+          if (key === 'composer') row.innerHTML = '<textarea data-k="ask">Prior</textarea>';
+        }
+        morphChildren(surface, next, document.activeElement, true);
+      };
+      render(['progress', 'status', 'composer', 'tools']);
+      const field = surface.querySelector('textarea');
+      let blurred = 0;
+      field.onblur = () => { blurred++; };
+      field.focus();
+      field.value = 'Next draft';
+      field.setSelectionRange(3, 5);
+      render(['composer', 'status', 'tools']);
+      const result = [document.activeElement === field, field.value, field.selectionStart, field.selectionEnd,
+        blurred, [...surface.children].map(row => row.dataset.k)];
+      other.focus();
+      render(['tools', 'composer']);
+      result.push(document.activeElement === other);
+      return result;
+    });
+  })()`);
+  for (const row of rows) {
+    assert.deepEqual(row, [true, 'Next draft', 3, 5, 0, ['composer', 'status', 'tools'], true]);
+  }
+});
+
 test('a focused composer draft never crosses channel, thread, or state-field switches', async t => {
   const tab = await fixture(t);
   const results = await tab.evaluate(`(async () => {
@@ -217,6 +343,257 @@ test('a focused composer draft never crosses channel, thread, or state-field swi
   });
 });
 
+test('the launcher takes the first key, keeps app drafts private and returns the caret on Escape', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let next = 0;
+    export function web_open_app(_, path) {
+      const body = path === 'apps/tl/shell' ? '<nav></nav>'
+        : '<textarea data-k="chat" data-submit="1">Harbor</textarea>';
+      return JSON.stringify({ok:true, handle:++next, body});
+    }
+    export function web_set_reading(_, name, json) {
+      if (name !== 'desktop:overlays') return '{"ok":true}';
+      const body = JSON.parse(json).here === 'launcher'
+        ? '<div class="w-autocomplete"><input data-input-event="change" role="combobox" data-k="search" autofocus></div>'
+        : '<nav></nav>';
+      return JSON.stringify({ok:true, body});
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      window.events.push([cmd.key, cmd.event, cmd.value]);
+      if (cmd.event === 'change') {
+        // The rail resized before the search answered with the new query.
+        const body = '<div class="w-autocomplete"><input data-input-event="change" role="combobox" data-k="search" autofocus value=""></div>';
+        return JSON.stringify({ok:true, body});
+      }
+      return '{"ok":true}';
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.events = [];
+    window.shell = mountWebShell({peer:{workspace:'test'}});
+  })()`);
+  await tab.waitFor('document.documentElement.dataset.entry === "open"');
+  await tab.evaluate(`{
+    const draft = document.querySelector('.w-split-primary textarea');
+    draft.focus();
+    draft.setSelectionRange(2, 4);
+  }`);
+  const press = (key, modifiers = 0) => tab.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key, modifiers});
+  await press('k', 2);
+  await tab.send('Input.insertText', {text: 'Tasks'});
+  assert.equal(await tab.evaluate('document.activeElement.value'), 'Tasks');
+  await tab.evaluate("document.querySelector('.w-split-primary textarea').focus()");
+  await press('Enter');
+  await press('Escape');
+  assert.deepEqual(await tab.evaluate(`(() => {
+    const draft = document.activeElement;
+    const result = [draft.value, draft.selectionStart, draft.selectionEnd, window.events];
+    window.shell.dispose();
+    return result;
+  })()`), ['Harbor', 2, 4, [['search', 'change', 'Tasks'], ['search', 'accept', 'Tasks']]]);
+});
+
+test('submitting through a list entry again keeps its receiver and recovers a refused title', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const root = 'tl:so.tilo.tasks:root-tasks';
+    function draw(text, pressed = []) {
+      const body = '<input class="entry" type="text" data-record="' + root
+        + '" data-a="edit" data-k="entry" data-submit="1" value="' + text + '">';
+      return JSON.stringify({ok:true, handle:1, body, pressed});
+    }
+    export function web_open_app() { return draw(''); }
+    export function web_close_app() {}
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'edit') return draw(cmd.text);
+      if (cmd.event !== 'submit') return '{"ok":true}';
+      return draw('', [{resource:root, action:'new_task', argument:{title:cmd.value}, opens:true}]);
+    }
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.sent = [];
+    window.pane = mountTilolangApp({
+      container: document.body, appDir:'apps/tl/tasks', appId:'so.tilo.tasks',
+      client: {
+        onChanges() { return () => {}; },
+        async invoke(app, action, args, {resource}) {
+          sent.push([resource, args.title]);
+          if (sent.length === 1) return {resources:['tl:so.tilo.tasks:root-tasks/first']};
+          return new Promise((_, reject) => { window.refuse = () => reject(Error('Access denied')); });
+        },
+      },
+      onToast() { window.refused = true; },
+    });
+  })()`);
+  await tab.waitFor('!!document.querySelector("input.entry")');
+  await tab.evaluate('document.querySelector("input.entry").focus()');
+  const submit = async text => {
+    await tab.send('Input.insertText', {text});
+    await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Enter'});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter'});
+  };
+  await submit('Paper');
+  await submit('Linen');
+  await tab.waitFor('!!window.refuse');
+  await tab.evaluate('refuse()');
+  await tab.waitFor('!!window.refused');
+  assert.equal(await tab.evaluate('document.activeElement.value'), 'Linen');
+  await tab.evaluate('window.refuse = null; window.refused = false');
+  await submit(' roll');
+  await tab.waitFor('!!window.refuse');
+  await tab.send('Input.insertText', {text:'New draft'});
+  await tab.evaluate('refuse()');
+  await tab.waitFor('!!window.refused');
+  assert.equal(await tab.evaluate('document.activeElement.value'), 'New draft');
+  assert.deepEqual(await tab.evaluate('sent'), ['Paper', 'Linen', 'Linen roll']
+    .map(title => ['tl:so.tilo.tasks:root-tasks', title]));
+  await tab.evaluate('pane.dispose()');
+});
+
+test('a direct question follows its signed result without consuming later input', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let draft = '';
+    function draw(pressed = []) {
+      return JSON.stringify({ok:true, handle:1, pressed,
+        body:'<div><textarea class="w-rich-input" data-submit="1" data-a="edit" data-k="ask"'
+          + ' data-record="root-assistant">' + draft + '</textarea>'
+          + '<button class="primary" data-record="root-assistant" data-k="send" data-ev="press">Send</button></div>'});
+    }
+    export function web_open_app() { return draw(); }
+    export function web_close_app() {}
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'edit') { draft = cmd.text; return draw(); }
+      if (cmd.kind !== 'fire') return draw();
+      const argument = {body:draft};
+      // The window can't place a new private conversation for the agent.
+      // For an existing one it can clear its local field optimistically.
+      if (window.existing) draft = '';
+      return draw([{resource:'tl:so.tilo.chat:root-chat', argument,
+        action:window.existing ? 'send_with_files' : 'write_to'}]);
+    }
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.other = document.body.appendChild(document.createElement('input'));
+    window.sent = [];
+    window.notices = [];
+    window.peer = {workspace:'studio', userPublicKey:'ada', resourceScope:{workspace:'studio'}};
+    window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/assistant', appId:'so.tilo.assistant',
+      client:{peer, workspace:peer.workspace, onChanges() { return () => {}; },
+        invoke(app, action, args) {
+          sent.push([app, action, args.body]);
+          return new Promise((resolve, reject) => {
+            window.settle = ok => ok ? resolve({resources:['tl:so.tilo.chat:root-chat/new']})
+              : reject(Error('Access denied'));
+          });
+        },
+      },
+      onToast:message => notices.push(message),
+    });
+  })()`);
+  await tab.waitFor('!!document.querySelector("textarea")');
+  await tab.evaluate('window.field = document.querySelector("textarea"); field.focus()');
+  const type = text => tab.send('Input.insertText', {text});
+  const enter = async () => {
+    await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Enter'});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter'});
+  };
+  await type('First');
+  await enter();
+  await tab.waitFor('sent.length === 1');
+  await enter();
+  await tab.evaluate('other.focus()');
+  await type('Elsewhere');
+  await tab.evaluate('settle(true)');
+  await tab.waitFor('field.value === ""');
+  assert.deepEqual(await tab.evaluate('[sent, other.value, other === document.activeElement]'),
+    [[['so.tilo.chat', 'write_to', 'First']], 'Elsewhere', true]);
+
+  await tab.evaluate('field.focus()');
+  await type('Next');
+  await tab.evaluate('document.querySelector("button").click()');
+  await tab.waitFor('sent.length === 2');
+  await tab.evaluate('field.select()');
+  await type('Next');
+  await tab.evaluate('settle(true); window.existing = true');
+  await enter();
+  await tab.waitFor('sent.length === 3 && !field.value');
+  assert.deepEqual(await tab.evaluate('sent.slice(1)'), [
+    ['so.tilo.chat', 'write_to', 'Next'], ['so.tilo.chat', 'send_with_files', 'Next'],
+  ]);
+  await tab.evaluate('settle(false)');
+  await tab.waitFor('notices.length === 1');
+  assert.equal(await tab.evaluate('field.value'), 'Next');
+  await tab.evaluate('peer.resourceScope = undefined');
+  await enter();
+  assert.deepEqual(await tab.evaluate('[field.value, sent.length, notices.length]'), ['Next', 3, 2]);
+  await tab.evaluate('pane.dispose()');
+});
+
+test('a private composer waits for its own offer and keeps the draft when a send fails', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const resource = 'tl:so.tilo.chat:root-chat/channel';
+    let draft = '';
+    function draw(pressed = []) {
+      return JSON.stringify({ok:true, handle:1, pressed,
+        body:'<div><textarea class="w-rich-input" data-submit="1" data-a="edit" data-k="write"'
+          + ' data-record="tl:so.tilo.chat:root-chat/private" data-field="words">' + draft + '</textarea>'
+          + '<button class="primary" data-record="root-chat/channel" data-k="post" data-ev="press">Send</button></div>'});
+    }
+    export function web_open_app() { return draw(); }
+    export function web_close_app() {}
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'edit') { draft = cmd.text; return draw(); }
+      const argument = {body:draft, draft:{app:'so.tilo.chat', kind:'tl.so.tilo.chat.Draft', id:'root-chat/private'}};
+      draft = '';
+      return draw([{action:'send', resource, argument}]);
+    }
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.sent = [];
+    window.notices = [];
+    const client = {
+      onChanges() { return () => {}; },
+      async resolveTarget(provider, action, {resource}) {
+        if (!window.allowed) return null;
+        return {provider, address:{resource, action}};
+      },
+      async invoke(target, argument) {
+        window.sent.push([target.address, argument]);
+        throw new Error('Permission denied');
+      },
+    };
+    window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/chat', appId:'so.tilo.chat', client,
+      onToast:message => window.notices.push(message),
+    });
+  })()`);
+  await tab.waitFor('!!document.querySelector("textarea")');
+  await tab.evaluate('document.querySelector("textarea").focus()');
+  await tab.send('Input.insertText', {text: 'Picnic'});
+  await tab.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key: 'Enter'});
+  await tab.waitFor('window.notices.length === 1');
+  assert.deepEqual(await tab.evaluate('[window.sent, document.activeElement.value]'), [[], 'Picnic']);
+  await tab.evaluate('window.allowed = true; document.querySelector("button").click()');
+  await tab.waitFor('window.notices.length === 2');
+  assert.deepEqual(await tab.evaluate('[window.sent, document.querySelector("textarea").value]'), [
+    [[{resource: 'tl:so.tilo.chat:root-chat/channel', action: 'send'}, {body: 'Picnic', draft: null}]], 'Picnic',
+  ]);
+  await tab.evaluate('window.pane.dispose()');
+});
+
 test('a resumed workspace call finishes before the next press', async t => {
   const tab = await fixture(t);
   const result = await tab.evaluate(`(async () => {
@@ -250,7 +627,9 @@ test('slow channel creation retains in-progress draft, routes early first send o
     function renderBody() {
       return '<button data-ev="press" data-k="new-channel">New text channel</button>'
         + '<button data-a="open" data-open="tl:so.tilo.chat:chan-existing-1" data-k="open-existing">Existing</button>'
-        + '<textarea data-a="edit" data-k="composer" data-record="' + activeChannel + '">' + draft + '</textarea>'
+        + '<input type="checkbox" data-k="flag" data-record="' + activeChannel + '">'
+        + '<input data-field="title" data-k="title" data-record="' + activeChannel + '">'
+        + '<textarea data-a="edit" data-field="body" data-k="composer" data-record="' + activeChannel + '">' + draft + '</textarea>'
         + '<button data-ev="press" data-k="send">Send</button>'
         + '<button data-ev="press" data-k="add-origin">Add origin</button>';
     }
@@ -349,6 +728,9 @@ test('slow channel creation retains in-progress draft, routes early first send o
       let createStarted;
       const createInFlight = new Promise(r => { createStarted = r; });
       const createBarrier = new Promise(r => { releaseCreate = r; });
+      let reading, releaseRead;
+      const readStarted = new Promise(r => { reading = r; });
+      const readBarrier = new Promise(r => { releaseRead = r; });
       let sendDone;
       const sendSettled = new Promise(r => { sendDone = r; });
       let ready;
@@ -362,6 +744,8 @@ test('slow channel creation retains in-progress draft, routes early first send o
           async read(provider, key, opts) {
             if (!daemonCreated) return {records: []};
             if (provider === 'store:so.tilo.chat' && opts?.answer === 'listing') {
+              reading();
+              await readBarrier;
               return {records: [{record: 'chat-root-doc'}]};
             }
             if (provider === 'so.tilo.chat' && key === 'chat-root-doc') {
@@ -392,10 +776,14 @@ test('slow channel creation retains in-progress draft, routes early first send o
         await within(createInFlight, 'createInFlight');
         const provComposer = pane.surface.querySelector('[data-k="composer"]');
         provComposer.focus();
-        provComposer.value = 'Draft typed during create';
-        provComposer.setSelectionRange(11, 11);
+        provComposer.value = 'Draft';
         provComposer.dispatchEvent(new Event('input', {bubbles: true}));
         releaseCreate();
+        await within(readStarted, 'waiting for the new record');
+        provComposer.value += ' typed during create';
+        provComposer.setSelectionRange(11, 11);
+        provComposer.dispatchEvent(new Event('input', {bubbles: true}));
+        releaseRead();
         const deadline = Date.now() + 3000;
         while (pane.surface.querySelector('[data-k="composer"]')?.dataset?.record !== 'tl:so.tilo.chat:chan-daemon-42') {
           if (Date.now() > deadline) {
@@ -462,7 +850,13 @@ test('slow channel creation retains in-progress draft, routes early first send o
               createStarted();
               await createBarrier;
               daemonCreated = true;
-              return {value: null, resources: ['tl:so.tilo.chat:chan-daemon-42']};
+              const address = 'tl:so.tilo.chat:chan-daemon-42';
+              const root = 'tl:so.tilo.chat:root-chat';
+              return {
+                resources: [root, address],
+                value: {app:'so.tilo.chat', kind:'tl.so.tilo.chat.TextChannel', id:'chan-daemon-42',
+                  made:[{id:'chan-daemon-42', address}, {id:'root-chat', address:root}]},
+              };
             }
             if (action === 'send') {
               sendDone();
@@ -499,7 +893,14 @@ test('slow channel creation retains in-progress draft, routes early first send o
     assert.equal(resB.finalRecord, 'tl:so.tilo.chat:chan-daemon-42');
   });
 
-  await t.test('failed create suppresses provisional resource calls without blocking text params', async sub => {
+  for (const [reason, resources, value = null] of [
+    ['denied', null], ['empty', []], ['ambiguous', ['tl:so.tilo.chat:a', 'tl:so.tilo.chat:b']],
+    ['another provider', ['tl:so.tilo.notes:other']],
+    ['mismatched return', ['tl:so.tilo.chat:a', 'tl:so.tilo.chat:b'], {
+      app:'so.tilo.chat', kind:'tl.so.tilo.chat.TextChannel', id:'a',
+      made:[{id:'a', address:'tl:so.tilo.chat:b'}],
+    }],
+  ]) await t.test(`${reason} create suppresses provisional calls without blocking text params`, async sub => {
     const tabD = await fixture(sub, channelEngine);
     const resD = await tabD.evaluate(`(async () => {
       const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
@@ -508,10 +909,10 @@ test('slow channel creation retains in-progress draft, routes early first send o
         new Promise((_, reject) => setTimeout(() => reject(new Error('timeout waiting for ' + label)), 3000)),
       ]);
       const invocations = [];
-      let rejectCreate;
+      let settleCreate;
       let createStarted;
       const createInFlight = new Promise(r => { createStarted = r; });
-      const createBarrier = new Promise((_, rej) => { rejectCreate = rej; });
+      const createBarrier = new Promise(resolve => { settleCreate = resolve; });
       let originDone;
       const originSettled = new Promise(r => { originDone = r; });
       let ready;
@@ -527,7 +928,9 @@ test('slow channel creation retains in-progress draft, routes early first send o
             invocations.push({app, action, arg, resource: opts?.resource ?? null});
             if (action === 'new-channel') {
               createStarted();
-              await createBarrier;
+              const resources = await createBarrier;
+              if (!resources) throw new Error('permission denied');
+              return {value: ${JSON.stringify(value)}, resources};
             }
             if (action === 'add-origin') {
               originDone();
@@ -547,7 +950,7 @@ test('slow channel creation retains in-progress draft, routes early first send o
         provComposer.dispatchEvent(new Event('input', {bubbles: true}));
         pane.surface.querySelector('[data-k="send"]').click();
         pane.surface.querySelector('[data-k="add-origin"]').click();
-        rejectCreate(new Error('permission denied'));
+        settleCreate(${JSON.stringify(resources)});
         await within(originSettled, 'originSettled');
         return invocations;
       } finally { pane.dispose(); }
@@ -2925,4 +3328,39 @@ test('Undo targets the exact invocation and late reads cannot follow a workspace
   })()`);
   const call = [{provider:'tilo.invocations',address:{resource:'turn',action:'undo'}},{}];
   assert.deepEqual(result, {calls:[call,call],batches:[{turn:{status:'ended'}},null,{turn:{status:'ended'}}]});
+});
+
+test('Browser keeps the trusted focused address through submit dispatch', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const field = '<input data-submit="1" data-k="url" class="entry" type="text" data-record="browser" value="' + location.origin + '/index.html">';
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:field}); }
+    export function web_close_app() {}
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.event !== 'submit') return '{"ok":true}';
+      window.submissions++;
+      const frame = '<div class="w-webview"><iframe class="w-webview-frame" sandbox src="' + cmd.value + '"></iframe></div>';
+      return JSON.stringify({ok:true, body:field + frame, pressed:[]});
+    }
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.submissions = 0;
+    window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/browser', appId:'so.tilo.browser',
+      client:{onChanges() { return () => {}; }},
+    });
+  })()`);
+  await tab.waitFor('!!document.querySelector("input.entry")');
+  await tab.evaluate(`(() => {
+    const field = document.querySelector('input.entry');
+    field.focus();
+    field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+  })()`);
+  assert.deepEqual(await tab.evaluate('[submissions, document.querySelectorAll("iframe").length]'), [1, 0]);
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Enter'});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter'});
+  await tab.waitFor('!!document.querySelector("iframe[src]")');
+  assert.deepEqual(await tab.evaluate('[submissions, document.querySelector("iframe").src === location.origin + "/index.html"]'), [2, true]);
 });

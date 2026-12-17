@@ -51,6 +51,46 @@ pub const MOST: usize = 200;
 /// The resource type of one invocation in the published tree.
 pub const INVOCATION_TYPE: &str = "invocation";
 
+/// A request for the attribution of a single answer in a direct conversation.
+/// It is a reading of the invocation, never a request for the invocation listing.
+pub const REPLY_MODEL_PREFIX: &str = "reply-model/";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyModelRequest<'a> {
+    pub turn: tilo_actions::InvocationId,
+    pub agent: &'a str,
+    pub conversation: &'a str,
+}
+
+impl<'a> ReplyModelRequest<'a> {
+    /// The conversation is the last component because a record id can
+    /// include its parent's path. Never interpret a malformed key as a list.
+    #[must_use]
+    pub fn parse(record: &'a str) -> Option<Self> {
+        let (id, rest) = record.strip_prefix(REPLY_MODEL_PREFIX)?.split_once('/')?;
+        let (agent, conversation) = rest.split_once('/')?;
+        let turn = id.parse::<tilo_actions::InvocationId>().ok()?;
+        (turn.0.to_string() == id
+            && !agent.is_empty()
+            && !conversation.is_empty()
+            && !rest.chars().any(char::is_control))
+        .then_some(Self {
+            turn,
+            agent,
+            conversation,
+        })
+    }
+}
+
+/// The only fields a reply's model caption can receive. Neither a turn's
+/// output nor the prompt, steps, approval details or spend are part of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyModel {
+    pub provider: String,
+    pub model: String,
+}
+
 /// The publisher a host lists the invocations of `workspace` under, beside its apps: browsed,
 /// it is the app [`WORKSPACE_INVOCATIONS_PROVIDER`] (`invocations`, by its last part), whose records the record API
 /// reads them as.
@@ -477,6 +517,31 @@ pub struct Invocation {
 }
 
 impl Invocation {
+    /// An answer records its provider and model in the result. An individual
+    /// model call records them with its spend. The picker has no part in either.
+    #[must_use]
+    pub fn reply_model(&self) -> ReplyModel {
+        let field = |name: &str, fallback: Option<&str>| {
+            self.output
+                .as_ref()
+                .and_then(|output| output.get(name))
+                .and_then(serde_json::Value::as_str)
+                .or(fallback)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        ReplyModel {
+            provider: field(
+                "provider",
+                self.spend.as_ref().and_then(|s| s.provider.as_deref()),
+            ),
+            model: field(
+                "model",
+                self.spend.as_ref().and_then(|s| s.model.as_deref()),
+            ),
+        }
+    }
+
     /// Whether it waits for its person's answer: waiting, and for no device
     /// ([`Self::waiting_reason`]).
     #[must_use]

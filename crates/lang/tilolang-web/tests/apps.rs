@@ -636,6 +636,74 @@ fn a_page_opened_with_a_file_shows_what_the_app_made_of_it() {
     tilolang_web::app_close(handle(&answer));
 }
 
+#[test]
+fn typing_in_a_note_offers_only_the_edited_paragraph_of_its_bound_body() {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD.encode("# Plan\n\n**First**\n\nSecond");
+    let options = serde_json::json!({"scenario":"", "open":{"name":"plan.md", "bytes":bytes}});
+    let answer = open(
+        &files_json(&app_files()),
+        "apps/tl/notes",
+        &options.to_string(),
+    );
+    let page = handle(&answer);
+    let editor = answer["body"]
+        .as_str()
+        .expect("a note")
+        .split_once(r#"<textarea class="w-block-editor""#)
+        .expect("body editor")
+        .1
+        .split_once('>')
+        .expect("open tag")
+        .0;
+    let attr = |name: &str| {
+        editor
+            .split_once(&format!("{name}=\""))
+            .expect("attribute")
+            .1
+            .split_once('"')
+            .expect("value")
+            .0
+    };
+    let field = attr("data-field");
+    let record = attr("data-record");
+    let edit = |record: &str, before: &str, text: &str| {
+        let cmd = serde_json::json!({"kind":"edit", "key":attr("data-k"), "text":text,
+            "note":{"record":record, "field":field, "before":before}});
+        serde_json::from_str::<Json>(&tilolang_web::web_act(page, &cmd.to_string())).expect("edit")
+    };
+    let stale = edit(
+        "tl:so.tilo.notes:root-other/other",
+        "First\nSecond",
+        "First!\nSecond",
+    );
+    assert_eq!(stale["ok"], false);
+    let result = edit(record, "First\nSecond", "First!\nSecond");
+    assert_eq!(result["ok"], true, "{}", result["message"]);
+    assert_eq!(
+        result["pressed"],
+        serde_json::json!([{
+            "resource":record, "action":"edit-block",
+            "argument":{"block":format!("{field}.0"),"text":"First!", "before":"First"}
+        }])
+    );
+    let result = edit(record, "First!\nSecond", "First!\nSecond!");
+    assert_eq!(result["pressed"][0]["argument"]["text"], "Second!");
+    assert_eq!(
+        result["pressed"][0]["argument"]["block"],
+        format!("{field}.1")
+    );
+    let result = edit(record, "First!\nSecond!", "A First!\nSecond!");
+    assert_eq!(result["pressed"][0]["argument"]["text"], "A First!");
+    let result = edit(record, "A First!\nSecond!", "A fine First!\nSecond!");
+    assert_eq!(result["pressed"][0]["argument"]["text"], "A fine First!");
+    let split = edit(record, "A fine First!\nSecond!", "A fine Fi\nrst!\nSecond!");
+    assert_eq!(split["pressed"][0]["argument"]["text"], "A fine Fi\nrst!");
+    let join = edit(record, "A fine Fi\nrst!\nSecond!", "A fine First!\nSecond!");
+    assert_eq!(join["pressed"][0]["argument"]["before"], "A fine Fi\nrst!");
+    tilolang_web::app_close(page);
+}
+
 /// A page opened with a link runs the app's `open-link`: a link the app holds nothing for shows
 /// the app itself rather than a window that took nothing.
 #[test]

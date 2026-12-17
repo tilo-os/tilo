@@ -897,6 +897,22 @@ impl Invocations {
         listed
     }
 
+    /// One workspace-visible record, with the same visibility checks as
+    /// [`Self::listed`] before and after refreshing its provider. The reader
+    /// must still apply the caller's current grants to the record.
+    #[must_use]
+    pub fn listed_one(&self, workspace: &str, id: &InvocationId) -> Option<Recorded> {
+        let visible = || {
+            self.kept().record(id).filter(|recorded| {
+                recorded.visibility == Visibility::Workspace
+                    && recorded.workspace.as_deref() == Some(workspace)
+            })
+        };
+        visible()?;
+        self.refresh(&[*id]);
+        visible().map(|recorded| self.copied(&recorded))
+    }
+
     /// `recorded` copied, past the device's lock: what a listing answers with, a batch of
     /// records taken under the lock and their copies made once it is back.
     fn copied(&self, recorded: &Recorded) -> Recorded {

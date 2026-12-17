@@ -207,10 +207,18 @@ action open_permissions_settings(a: Assistant) (
     session.open_settings(link: "settings://permissions")
 }
 
-/// Whether the workspace has a model its agents can answer with: a provider it offers them that
-/// has its key or its sign-in.
+/// Only the host knows whether this computer can use a provider without a key.
+fn offers_models(p: models.ProviderView) -> Bool {
+    p.enabled and (p.configured or p.keyless_local and not p.models.is_empty())
+}
+
+fn needs_key(p: models.ProviderView) -> Bool {
+    not p.signs_in and not p.configured and not p.keyless_local
+}
+
+/// Whether the workspace offers its agents a provider to answer with.
 fn has_model(p: models.ModelProviders) -> Bool {
-    p.providers.any(x -> x.enabled and x.configured)
+    p.providers.any(x -> offers_models(x))
 }
 
 /// The workspace's main assistant, whether active or paused (never retired).
@@ -2427,6 +2435,31 @@ view answer(
     }
     chat.attachments(m)
     if m.turn != "" and not same_next {
+        // The answer identifies its own model. A browser may read only the
+        // caption for this person's direct conversation with this agent.
+        if who.kind() == .agent and chat.writer_of(m) == .some(who) {
+            let conversation_id = if let th = thread {
+                th.id()
+            } else if let d = held { d.id() } else { "" }
+            let answer_record = invoked(m.turn)
+            let attribution = if answer_record != .none or conversation_id == "" {
+                answer_record
+            } else {
+                invoked("reply-model/{m.turn}/{who.agent()}/{conversation_id}")
+            }
+            if let t = attribution {
+                if t.state == "ended" {
+                    let model = t.model.trim()
+                    if model == "" {
+                        ui.Text("Model unavailable", role: .caption, secondary: true)
+                    } else if t.calls.is_empty() and t.output == "" {
+                        ui.Text(std.say("Answered by {model}"), role: .caption, secondary: true)
+                    }
+                }
+            } else {
+                ui.Text("Model unavailable", role: .caption, secondary: true)
+            }
+        }
         turn_trace(m, held, thread, place, composer_turn)
         let non_field = linked(m).filter(l -> l.how != .field)
         if not non_field.is_empty() {
@@ -2983,7 +3016,7 @@ fn model_subtitle(m: models.OfferedModel) -> Text {
 /// Resolves the friendly display name of the model currently active for `ag`.
 fn active_model_display(ag: workspace.Agent) -> Text {
     let p = models.models
-    let offered = p.providers.filter(x -> x.enabled and x.configured)
+    let offered = p.providers.filter(x -> offers_models(x))
     let pinned = (ag.model ?? "").trim()
     let prefix = pinned.split("/").first() ?? ""
     let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
@@ -3013,7 +3046,7 @@ fn active_model_display(ag: workspace.Agent) -> Text {
 view model_controls(ag: workspace.Agent, place: State<Text>) {
     state refresh_note: Text = ""
     let p = models.models
-    let offered = p.providers.filter(x -> x.enabled and x.configured)
+    let offered = p.providers.filter(x -> offers_models(x))
     let pinned = (ag.model ?? "").trim()
     let prefix = pinned.split("/").first() ?? ""
     let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
@@ -3354,7 +3387,7 @@ fn last_assistant_model_label(said: List<chat.Message>) -> Text {
 /// Friendly model label currently selected for `ag` (pinned agent override or workspace default).
 fn active_agent_model_label(ag: workspace.Agent) -> Text {
     let p = models.models
-    let offered = p.providers.filter(x -> x.enabled and x.configured)
+    let offered = p.providers.filter(x -> offers_models(x))
     let pinned = (ag.model ?? "").trim()
     let prefix = pinned.split("/").first() ?? ""
     let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
@@ -3571,7 +3604,8 @@ view model_management(a: Assistant, p: models.ModelProviders) {
                     for provider in p.providers {
                         let acct = (provider.account ?? "").trim()
                         let def = (provider.default_model ?? "").trim()
-                        let prov_secondary = if not provider.configured {
+                        let prov_secondary = if not provider.configured
+                            and not provider.keyless_local {
                             std.say("Not connected")
                         } else if acct != "" and def != "" {
                             "{acct} · {def}"
@@ -3641,7 +3675,7 @@ view model_management(a: Assistant, p: models.ModelProviders) {
                             }
                         }
                         if not provider.signs_in
-                            and (key_for == provider.id or not provider.configured and key_for == "") {
+                            and (key_for == provider.id or needs_key(provider) and key_for == "") {
                             if key_for == provider.id {
                                 provider_key(provider, key, key_for)
                             } else {
@@ -3703,11 +3737,11 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
     state sign_in_page: Text = ""
     state key: Text = ""
     state note: Text = ""
-    let keyless = p.providers.find(x -> onboarding and not x.signs_in and not x.configured)
+    let missing_key = p.providers.find(x -> onboarding and needs_key(x))
     stack(gap: .group, padding: .group, align: .center, fill: 1.0) {
         if onboarding {
             spacer()
-            if let provider = keyless {
+            if let provider = missing_key {
                 ui.EmptyState(
                     "Connect {provider.name}",
                     icon: .key,
@@ -3779,7 +3813,7 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                     }
                 }
             }
-        } else if let provider = keyless {
+        } else if let provider = missing_key {
             let save = models
                 .set_key(provider: provider.id, key: key)
                 .then(set(key, ""))

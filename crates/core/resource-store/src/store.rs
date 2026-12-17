@@ -392,6 +392,7 @@ fn edit_field(edit: &collab_types::store::wire::Edit) -> &str {
         | Edit::MapPut { field, .. }
         | Edit::MapDelete { field, .. }
         | Edit::Remove { field }
+        | Edit::SpliceBlocks { field, .. }
         | Edit::Merge { field, .. } => field,
     }
 }

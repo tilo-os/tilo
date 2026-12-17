@@ -24,6 +24,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use collaboration::{CollabEvent, CollabRequest};
 use serde_json::{Value, json};
+use tilo_action_services::workspace_invocations::REPLY_MODEL_PREFIX;
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, InvocationReceipt, InvokeArgument, InvokeRequest, ReceiptStatus,
@@ -320,6 +321,9 @@ impl Invocations {
         self.link_ready = ready;
         self.follow_jobs();
         for read in instance.invoked_read() {
+            if read.starts_with(REPLY_MODEL_PREFIX) {
+                continue;
+            }
             self.followed
                 .entry(read.clone())
                 .or_insert_with(|| Followed {

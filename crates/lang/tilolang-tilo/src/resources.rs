@@ -181,6 +181,14 @@ struct Look {
     content: Option<Json>,
 }
 
+/// A checked range in the exact rich field read by the action.
+pub(crate) struct Passage {
+    pub total: usize,
+    pub start: usize,
+    pub before: Vec<String>,
+    pub inserted: usize,
+}
+
 /// What a transaction did to one resource, in the order it first touched them.
 #[derive(Clone, Debug, Default)]
 struct Dirty {
@@ -3209,6 +3217,41 @@ impl ResourceStore {
         }
     }
 
+    /// Narrow the one direct rich write after the usual field checks and local
+    /// update. Never send the planner's whole snapshot when a range was intended.
+    pub(crate) fn narrow_passage(
+        &self,
+        txn: Txn,
+        at: &ResourceRef,
+        passage: Passage,
+    ) -> Result<(), StoreError> {
+        self.txn_mut(txn, |state| {
+            let moved = || StoreError::Invalid("The passage moved.".into());
+            let dirty = state.dirty.get_mut(&id_of(at)).ok_or_else(moved)?;
+            let [edit] = dirty.edits.as_mut_slice() else {
+                return Err(moved());
+            };
+            let Edit::Merge { field, value, .. } = edit else {
+                return Err(moved());
+            };
+            let start = passage.start;
+            let after = value
+                .get("blocks")
+                .and_then(Json::as_array)
+                .and_then(|blocks| blocks.get(start..start.saturating_add(passage.inserted)))
+                .ok_or_else(moved)?
+                .to_vec();
+            *edit = Edit::SpliceBlocks {
+                field: field.clone(),
+                total: passage.total,
+                start,
+                before: passage.before,
+                after,
+            };
+            Ok(())
+        })?
+    }
+
     /// Writes `held` as `id` in the open transaction, noting what changed.
     fn write(
         &self,
@@ -6131,6 +6174,7 @@ fn for_each_block(json: &mut Json, each: &mut EachBlock<'_>) -> Result<(), Strin
 /// Makes `edit` in a resource's `content` as read here.
 fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) {
     match edit {
+        Edit::SpliceBlocks { .. } => unreachable!("only narrowed after applying locally"),
         Edit::Set { field, value } | Edit::Merge { field, value, .. } => {
             content.insert(field.clone(), value.clone());
         }

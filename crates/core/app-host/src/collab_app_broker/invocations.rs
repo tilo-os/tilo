@@ -33,6 +33,64 @@ use super::AppBrokerState;
 use tilo_workspace_service::workspaces::app_invocations::with_questions;
 
 impl AppBrokerState {
+    /// A chat caption never needs the rest of the invocation. Check the
+    /// original direct participants and the live grant before projecting it.
+    #[cfg(feature = "agents")]
+    fn reply_model(
+        &self,
+        caller: &Caller,
+        workspace: &str,
+        record: &str,
+    ) -> Option<tilo_action_services::workspace_invocations::ReplyModel> {
+        use crate::agents::triggered;
+        use tilo_action_services::workspace_invocations::ReplyModelRequest;
+        use tilo_workspace_service::agent_shortcuts::{CHAT, PROVIDER, answer_address};
+
+        let request = ReplyModelRequest::parse(record)?;
+        let actor = tilo_broker_core::BrokerActor::for_caller(caller);
+        let person = actor.direct_person()?;
+        if caller.key().is_some() || caller.acting().direct_person() != Some(person) {
+            return None;
+        }
+        let recorded = self
+            .invocations
+            .get()?
+            .listed_one(workspace, &request.turn)?;
+        if recorded.secret
+            || recorded.waiting
+            || recorded.undone
+            || recorded.waiting_reason.is_some()
+            || recorded.request.target.provider != PROVIDER
+            || recorded.request.target.address != answer_address(request.agent)
+            || !self.reads_invocation(caller, workspace, &recorded)
+        {
+            return None;
+        }
+        let (place, event) = triggered::answered(&recorded.request)?;
+        if event.workspace != workspace
+            || place.app != CHAT
+            || place.record != request.conversation
+            // A reminder or a different agent may act for this person.
+            // Only their own message counts as a direct question.
+            || event.actor.person_id() != Some(person)
+        {
+            return None;
+        }
+        if triggered::direct_partner(&event, person)?.agent_id() != Some(request.agent) {
+            return None;
+        }
+        self.may_read_resource(caller, workspace, (CHAT, &place.kind, &place.item))
+            .ok()?;
+        let invocation = described(&recorded, String::new(), &[]);
+        if invocation.status != InvocationStatus::Ended
+            || invocation.output.as_ref()?.get("taken")?.as_bool() != Some(true)
+        {
+            return None;
+        }
+        let caption = invocation.reply_model();
+        (!caption.model.trim().is_empty()).then_some(caption)
+    }
+
     /// Share `records`, the device's record of the invocations it was asked for, with this
     /// dispatch: what a listing of `workspace`'s invocations reads from now on, through this
     /// dispatch and through the device's own reader of its workspaces alike, which the person's
@@ -661,6 +719,16 @@ impl tilo_workspace_service::workspaces::app_invocations::AppInvocations for App
         asked: Vec<tilo_remote_actions::asked::Waiting>,
     ) -> Result<tilo_actions::remote::ResourceCopy, ActionCallError> {
         super::action_provider::check_execution(caller)?;
+        if record.starts_with(tilo_action_services::workspace_invocations::REPLY_MODEL_PREFIX) {
+            use tilo_actions::remote::ResourceCopy;
+            #[cfg(feature = "agents")]
+            if let Some(model) = self.reply_model(caller, workspace, record) {
+                return Ok(ResourceCopy::reading(serde_json::json!(model), None));
+            }
+            // Malformed, private, missing and incomplete records are
+            // indistinguishable. Never join a question or a listing here.
+            return Ok(ResourceCopy::Absent);
+        }
         let one = (!record.is_empty()).then(|| record.to_owned());
         let mut page = self.invocations_of(
             workspace,

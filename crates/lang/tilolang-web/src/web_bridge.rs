@@ -20,6 +20,8 @@ use tilolang_tilo::call::Callees;
 use tilolang_tilo::task::Answered;
 use tilolang_window::{EXCHANGES, OpenedFile, Opening, Packages, ProtocolWindow};
 
+mod note;
+
 /// How a web app's window is staged.
 pub struct Staging<'a> {
     /// The scenario that fills its workspace first; `None` opens it empty, as a first launch does.
@@ -209,6 +211,8 @@ pub struct WebUiPage {
     foreign_calls: Rc<RefCell<Vec<Json>>>,
     pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>>,
     callees: Rc<Callees>,
+    reply_reads: BTreeSet<String>,
+    shown_models: BTreeSet<String>,
 }
 
 impl WebUiPage {
@@ -283,6 +287,8 @@ impl WebUiPage {
             foreign_calls,
             pending_calls,
             callees,
+            reply_reads: BTreeSet::new(),
+            shown_models: BTreeSet::new(),
         };
         page.offer_viewport();
         let _ = page.protocol.instance.take_pressed();
@@ -616,6 +622,43 @@ impl WebUiPage {
         Ok(self.render())
     }
 
+    pub(crate) fn reply_model_reads(&mut self) -> &BTreeSet<String> {
+        let reads = self.protocol.instance.take_reply_model_reads();
+        if !reads.is_empty() {
+            self.reply_reads = reads;
+        }
+        &self.reply_reads
+    }
+
+    /// A missing batch clears every label on losing access. Never accept a
+    /// reading for a key the app did not ask for.
+    pub(crate) fn set_reply_models(&mut self, workspace: &str, raw: &str) -> String {
+        let values = serde_json::from_str::<BTreeMap<String, Json>>(raw).ok();
+        if let Some(batch) = values {
+            for key in &self.reply_reads {
+                let value = batch.get(key);
+                self.protocol
+                    .instance
+                    .set_reply_model(workspace, key, value);
+                if value.is_some() {
+                    self.shown_models.insert(key.clone());
+                } else {
+                    self.shown_models.remove(key);
+                }
+            }
+        } else {
+            for key in std::mem::take(&mut self.shown_models) {
+                self.protocol
+                    .instance
+                    .set_reply_model(workspace, &key, None);
+            }
+            self.reply_reads.clear();
+        }
+        self.protocol.instance.sync();
+        self.exchange();
+        self.render()
+    }
+
     pub fn take_pressed(&mut self) -> Vec<Json> {
         let foreign: Vec<Json> = self.foreign_calls.borrow_mut().drain(..).collect();
         let local = self.protocol.instance.take_pressed();
@@ -626,11 +669,6 @@ impl WebUiPage {
             return foreign;
         }
         let host = self.protocol.instance.host();
-        let detail_target = self
-            .window
-            .target_for(Level::Detail)
-            .map(|r| r.id.as_str())
-            .filter(|id| !id.is_empty());
         local
             .into_iter()
             .map(|pressed| {
@@ -676,14 +714,14 @@ impl WebUiPage {
                     "opens": opens,
                     "resource_params": resource_params,
                 });
+                // The list's entry and even an open detail can still name older
+                // records. Only the item returned by this press can be remapped.
                 if opens
-                    && let Some(provisional) = detail_target
+                    && let Some(made) = pressed.outcome.made_resource()
+                    && made.item.is_some()
                     && let Json::Object(ref mut map) = entry
                 {
-                    map.insert(
-                        "provisional".to_owned(),
-                        Json::String(provisional.to_owned()),
-                    );
+                    map.insert("provisional".to_owned(), Json::String(made.id_string()));
                 }
                 entry
             })

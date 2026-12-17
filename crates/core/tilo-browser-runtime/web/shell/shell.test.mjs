@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {workspaceCommands} from './workspace-commands.mjs';
+import {followReplyModels} from './reply-models.mjs';
 
 import {
   createWorkspaceClient,
@@ -64,6 +65,17 @@ test('mergePendingEdits coalesces same target and keeps distinct targets', () =>
   assert.equal(merged[0].resource, 'r2');
   assert.equal(merged[1].resource, 'r1');
   assert.equal(merged[1].argument.text, 'hello');
+});
+
+test('one note can have several changed paragraphs and a title in the same save', () => {
+  const resource = 'tl:so.tilo.notes:root-notes/page';
+  const edit = (block, text) => ({resource, _note: {}, action: text ? 'edit-block' : 'delete-block',
+    argument: {block, text}});
+  const first = edit('body.0', 'Fir');
+  const other = edit('body.1', 'Birch');
+  const title = {resource, action: 'edit-text', argument: {field: 'title', value: 'Trees'}};
+  const last = edit('body.0', 'First');
+  assert.deepEqual(mergePendingEdits([first, other, title], [edit('body.0'), last]), [other, title, last]);
 });
 
 test('createWorkspaceClient deduplicates concurrent in-flight reads and per-provider catalogues', async () => {
@@ -297,6 +309,90 @@ test('createWorkspaceClient forwards signed invocations and propagates refusal e
     /Viewer may not delete/,
   );
   client.dispose();
+});
+
+test('reply captions carry only authorized model identity and discard late reads after a workspace switch', async () => {
+  const key = 'reply-model/00000000-0000-4000-8000-000000000001/scout/root-chat/direct';
+  const other = key.replace('scout', 'other');
+  const peer = {workspace: 'studio', userPublicKey: 'member', resourceScope: {workspace: 'studio'}};
+  const model = {provider: 'local', model: 'maple'};
+  let reply = {record: key, value: model};
+  const calls = [], shown = [];
+  const client = {
+    workspace: 'studio', peer,
+    async read(provider, record) {
+      calls.push([provider, record]);
+      return {records: [await reply]};
+    },
+  };
+  const mod = {
+    web_reply_model_reads() { return JSON.stringify({records: [key, 'workspace', 'approval']}); },
+    web_set_reply_models(_, workspace, raw) {
+      assert.equal(workspace, 'studio');
+      shown.push(JSON.parse(raw));
+      return '{"ok":true}';
+    },
+  };
+  const captions = followReplyModels(client, mod, 1, () => {});
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  try {
+    captions.changed();
+    await settle();
+    assert.deepEqual(shown, [{[key]: model}]);
+    for (reply of [
+      {record: other, value: model},
+      {record: key, value: {...model, asked: {prompt: 'private'}}},
+      {record: key, value: {output: {...model, summary: 'private'}}},
+      {record: key, value: {...model, model: ''}},
+    ]) {
+      captions.clear();
+      captions.changed();
+      await settle();
+      assert.deepEqual(shown.at(-1), {});
+    }
+    let resolveRead;
+    reply = new Promise(resolve => { resolveRead = resolve; });
+    captions.clear();
+    captions.changed();
+    await settle();
+    peer.workspace = 'elsewhere';
+    resolveRead({record: key, value: model});
+    await settle();
+    assert.equal(shown.at(-1), null);
+    assert.equal(calls.length, 6);
+    for (const call of calls) assert.deepEqual(call, ['tilo.invocations', key]);
+  } finally {
+    captions.dispose();
+  }
+});
+
+test('a channel sends to its own published receiver, never a package or another channel after denial', async () => {
+  const provider = 'so.tilo.chat';
+  const channel = 'tl:so.tilo.chat:root-chat/channel';
+  const sent = [];
+  let offered = channel;
+  const client = createWorkspaceClient({
+    actions: {
+      async catalogue(query) {
+        const resource = query.target ? offered : 'tl:so.tilo.chat';
+        return {rows: resource ? [{provider, action: {address: {resource, action: 'send'}}}] : []};
+      },
+      async once(target, argument) {
+        sent.push([target.address.resource, argument]);
+        return {state: 'succeeded'};
+      },
+    },
+  });
+  try {
+    const post = () => client.invoke(provider, 'send', {body: 'Picnic'}, {resource: channel});
+    await post();
+    for (offered of [null, 'tl:so.tilo.chat', 'tl:so.tilo.chat:root-chat/elsewhere']) {
+      await assert.rejects(post, /not offered/);
+    }
+    assert.deepEqual(sent, [[channel, {body: 'Picnic'}]]);
+  } finally {
+    client.dispose();
+  }
 });
 
 test('createWorkspaceClient dispatches failed mutations strictly ONCE on "Unknown assignee" and "Model not found" and never replays', async () => {
@@ -1127,4 +1223,13 @@ test('live clocks wake at the next visible change and stop when the last timer e
   timer.dataset.total = '0';
   assert.equal(refreshTimeWidgets(surface, 'en', 3815250), 750);
   assert.equal(reading.textContent, '1:02:05');
+});
+
+test('Enter and typing in the new line form a single signed passage edit', () => {
+  const edit = (index, before, text) => ({resource: 'note', action: 'edit-block', _note: {field:'body'},
+    argument: {block: 'body.' + index, before, text}});
+  const split = edit(0, 'Elm', 'Elm\n');
+  const typed = mergePendingEdits([split], [edit(1, '', 'Oak')]);
+  assert.deepEqual(typed, [edit(0, 'Elm', 'Elm\nOak')]);
+  assert.deepEqual(mergePendingEdits(typed, [edit(0, 'Elm\nOak', 'ElmOak')]), [edit(0, 'Elm', 'ElmOak')]);
 });

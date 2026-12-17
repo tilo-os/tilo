@@ -2,7 +2,6 @@
 
 use crate::runtime::Invoked;
 use serde_json::Value;
-use tilo_action_services::workspace_invocations;
 pub use tilo_action_services::workspace_invocations::Invocation;
 use tilo_actions::InvocationId;
 
@@ -10,6 +9,9 @@ use tilo_actions::InvocationId;
 /// is kept at (`<workspace>/<id>`, `tilo.invocations:<id>`, `…#answer:<id>`).
 #[must_use]
 pub fn invocation_in(read: &str) -> Option<InvocationId> {
+    if read.starts_with(tilo_action_services::workspace_invocations::REPLY_MODEL_PREFIX) {
+        return None;
+    }
     read.rsplit(['/', ':', '#'])
         .find_map(|part| match part.trim().parse::<InvocationId>() {
             Ok(id) => Some(id),
@@ -23,6 +25,7 @@ pub fn invocation_in(read: &str) -> Option<InvocationId> {
 /// `item`, the record of the invocation `id`, as a view reads it.
 #[must_use]
 pub fn invoked(workspace: &str, id: &str, item: &Invocation) -> Invoked {
+    let answered = item.reply_model();
     let state = serde_json::to_value(item.status)
         .ok()
         .and_then(|status| status.as_str().map(str::to_owned))
@@ -74,8 +77,8 @@ pub fn invoked(workspace: &str, id: &str, item: &Invocation) -> Invoked {
             .filter(|call| call.as_str() != id)
             .cloned()
             .collect(),
-        provider: answered(item, "provider", |spend| spend.provider.as_deref()),
-        model: answered(item, "model", |spend| spend.model.as_deref()),
+        provider: answered.provider,
+        model: answered.model,
         cost: cost_of(item),
         made: item.made.clone(),
         duration_ms,
@@ -128,22 +131,6 @@ fn format_output(output: Option<&Value>) -> String {
         out.push(ch);
     }
     out
-}
-
-/// What answered the model calls of `item` under `key` (`provider`, `model`): what an agent's
-/// turn answered with keeps them (`provider`, `model`), and a model call keeps its spend.
-fn answered(
-    item: &Invocation,
-    key: &str,
-    spent: impl Fn(&workspace_invocations::Spend) -> Option<&str>,
-) -> String {
-    item.output
-        .as_ref()
-        .and_then(|output| output.get(key))
-        .and_then(Value::as_str)
-        .or_else(|| item.spend.as_ref().and_then(spent))
-        .unwrap_or_default()
-        .to_owned()
 }
 
 /// What the model calls of `item` cost, in US dollars: a turn's whole cost as it answered it

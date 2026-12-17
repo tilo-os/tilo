@@ -2114,6 +2114,17 @@ impl Runtime {
         self.core.invoked_read.borrow().iter().cloned().collect()
     }
 
+    /// A page follows the reads of the rows it just rendered. Older,
+    /// offscreen rows must not turn into a growing history query.
+    #[must_use]
+    pub fn take_invoked_reads(&self, prefix: &str) -> std::collections::BTreeSet<String> {
+        self.core
+            .invoked_read
+            .borrow_mut()
+            .extract_if(.., |key| key.starts_with(prefix))
+            .collect()
+    }
+
     /// How the invocation views read by `id` stands, as the host last read its record: what
     /// `invoked(id)` reads. `None` for one whose record names nothing. A view that read it runs
     /// again when it moves.

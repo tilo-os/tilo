@@ -2810,6 +2810,89 @@ mod store {
         }
     }
 
+    #[test]
+    fn two_plans_on_one_store_rebase_in_either_order_and_refuse_overlap() {
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        let paragraph = |words: &str, start: usize| {
+            json!({
+                "kind":"paragraph","text":words,
+                "marks":[{"name":"bold","value":true,"start":start,"end":start+4}]
+            })
+        };
+        let edit = |before: &str, after, invocation: &str| Command::Edit {
+            kind: ISSUE.to_owned(),
+            id: "a".to_owned(),
+            stamp: stamp("edit", invocation),
+            edits: vec![Edit::SpliceBlocks {
+                field: "body".to_owned(),
+                total: 1,
+                start: 0,
+                before: vec![before.to_owned()],
+                after: vec![after],
+            }],
+        };
+        for reverse in [false, true] {
+            let mut here = issues();
+            write(
+                &mut here,
+                Command::Put {
+                    kind: ISSUE.to_owned(),
+                    id: "a".to_owned(),
+                    resource: resource("board", "a0", "Draft", "open"),
+                    stamp: stamp("make", "i1"),
+                },
+            )
+            .unwrap();
+            write(
+                &mut here,
+                Command::Edit {
+                    kind: ISSUE.to_owned(),
+                    id: "a".to_owned(),
+                    stamp: stamp("edit", "i2"),
+                    edits: vec![Edit::Merge {
+                        field: "body".to_owned(),
+                        texts: vec!["text".to_owned()],
+                        value: json!({"blocks":[paragraph("Lake",0)]}),
+                    }],
+                },
+            )
+            .unwrap();
+            let mut plans = [
+                edit("Lake", paragraph("Blue Lake", 5), "i3"),
+                edit("Lake", paragraph("Lake shore", 0), "i4"),
+            ];
+            if reverse {
+                plans.reverse();
+            }
+            for plan in plans {
+                write(&mut here, plan).unwrap();
+            }
+            assert_eq!(
+                content_of(&here).unwrap()["body"]["blocks"][0],
+                paragraph("Blue Lake shore", 5)
+            );
+            write(
+                &mut here,
+                edit("Blue Lake shore", paragraph("Blue Pond shore", 5), "i5"),
+            )
+            .unwrap();
+            assert!(
+                write(
+                    &mut here,
+                    edit("Blue Lake shore", paragraph("Blue Hill shore", 5), "i6")
+                )
+                .is_err()
+            );
+            assert_eq!(
+                content_of(&here).unwrap()["body"]["blocks"][0],
+                paragraph("Blue Pond shore", 5)
+            );
+        }
+    }
+
     /// Two copies of a note made with a counter at zero and a rich body, each counting once and
     /// typing in the body's one paragraph before either hears of the other: once they sync, both
     /// read both counts and both people's words.

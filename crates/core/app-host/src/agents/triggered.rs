@@ -209,13 +209,21 @@ pub fn alone_with(
     agent: &tilo_member_types::MemberId,
     person: &str,
 ) -> bool {
+    direct_partner(event, person).as_ref() == Some(agent)
+}
+
+/// The other participant in a private message or a thread of that direct.
+pub(crate) fn direct_partner(
+    event: &DocumentEvent,
+    person: &str,
+) -> Option<tilo_member_types::MemberId> {
     // Assistant can post into Chat's records from its own package.
     if !matches!(event.app.as_str(), CHAT | tilo_app_id::apps::ASSISTANT)
         || event.kind != tilo_workspace_service::agent_shortcuts::MESSAGE
     {
-        return false;
+        return None;
     }
-    let Some(people) = event
+    let people = event
         .after
         .as_ref()
         .and_then(|after| {
@@ -223,20 +231,19 @@ pub fn alone_with(
                 .pointer("/$in/people")
                 .or_else(|| after.pointer("/$in/$in/people"))
         })
-        .and_then(Value::as_array)
-    else {
-        return false;
-    };
+        .and_then(Value::as_array)?;
     let [first, second] = people.as_slice() else {
-        return false;
+        return None;
     };
-    let Some(person) = tilo_member_types::MemberId::parsed_person(person) else {
-        return false;
-    };
-    let (Some(first), Some(second)) = (participant(first), participant(second)) else {
-        return false;
-    };
-    (first == person && &second == agent) || (second == person && &first == agent)
+    let person = tilo_member_types::MemberId::parsed_person(person)?;
+    let (first, second) = (participant(first)?, participant(second)?);
+    if first == person {
+        Some(second)
+    } else if second == person {
+        Some(first)
+    } else {
+        None
+    }
 }
 
 /// Chat stores set entries as JSON text. A materialized event can also carry the

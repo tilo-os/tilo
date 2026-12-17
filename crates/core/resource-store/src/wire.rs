@@ -503,6 +503,13 @@ fn apply(
     before: Option<&Json>,
 ) -> Result<(), automerge::AutomergeError> {
     match edit {
+        Edit::SpliceBlocks {
+            field,
+            total,
+            start,
+            before,
+            after,
+        } => splice_blocks(tx, root, field, *total, *start, before, after),
         Edit::Set { field, value } => put_json(tx, root, field, value),
         Edit::Splice {
             field,
@@ -561,6 +568,97 @@ fn apply(
             before,
         ),
     }
+}
+
+/// Resolve a gesture only after entering the document's write transaction.
+/// The app may have planned another edit against exactly the same old text.
+fn splice_blocks(
+    tx: &mut Transaction<'_>,
+    root: &ObjId,
+    field: &str,
+    total: usize,
+    start: usize,
+    before: &[String],
+    after: &[Json],
+) -> Result<(), automerge::AutomergeError> {
+    use automerge::AutomergeError::Fail;
+    let map = match tx.get(root, field)? {
+        Some((automerge::Value::Object(ObjType::Map), id)) => id,
+        None if total == 0 => tx.put_object(root, field, ObjType::Map)?,
+        _ => return Err(Fail),
+    };
+    let list = match tx.get(&map, "blocks")? {
+        Some((automerge::Value::Object(ObjType::List), id)) => id,
+        None if total == 0 => tx.put_object(&map, "blocks", ObjType::List)?,
+        _ => return Err(Fail),
+    };
+    if tx.length(&list) != total || after.is_empty() {
+        return Err(Fail);
+    }
+    let end = start.checked_add(before.len()).ok_or(Fail)?;
+    let look = Look {
+        doc: &*tx,
+        heads: None,
+    };
+    let Json::Array(live) = look.json(&list) else {
+        return Err(Fail);
+    };
+    let range = live.get(start..end).ok_or(Fail)?;
+    let mut replacement = after.to_vec();
+    for (block, was) in range.iter().zip(before) {
+        if block.get("text").and_then(Json::as_str) != Some(was) {
+            // A concurrent structural change has no unique alignment.
+            let ([one], [_]) = (replacement.as_mut_slice(), range) else {
+                return Err(Fail);
+            };
+            *one = rebase_words(block, was, one).ok_or(Fail)?;
+        }
+    }
+    let mut wanted = live.clone();
+    wanted.splice(start..end, replacement);
+    Merge {
+        texts: &["text".to_owned()],
+    }
+    .list(tx, &list, &wanted, false, Some(&live))
+}
+
+/// Keep the latest paragraph and its marks. Move only the incoming splice.
+/// Refuse destructive overlap instead of reporting a write that erases a peer.
+fn rebase_words(live: &Json, was: &str, after: &Json) -> Option<Json> {
+    let now = live.get("text")?.as_str()?;
+    let written = after.get("text")?.as_str()?;
+    let ours = tilo_actions::splice_between(was, written)?;
+    let theirs = tilo_actions::splice_between(was, now)?;
+    if ours.at < theirs.at + theirs.delete && theirs.at < ours.at + ours.delete {
+        return None;
+    }
+    let mut block = live.clone();
+    let changes = tilo_actions::rebased(&ours, &theirs);
+    let [change] = changes.as_slice() else {
+        return None;
+    };
+    let start = change.at;
+    let end = start + change.delete;
+    let count = change.insert.chars().count();
+    if let Some(marks) = block.get_mut("marks").and_then(Json::as_array_mut) {
+        for mark in marks.iter_mut() {
+            let from = usize::try_from(mark.get("start")?.as_u64()?).ok()?;
+            let to = usize::try_from(mark.get("end")?.as_u64()?).ok()?;
+            if to <= start {
+                continue;
+            }
+            let from = if from >= end {
+                from - change.delete + count
+            } else {
+                from.min(start)
+            };
+            mark["start"] = Json::from(from);
+            mark["end"] = Json::from(to.max(end) - change.delete + count);
+        }
+        marks.retain(|m| m["start"] != m["end"]);
+    }
+    block["text"] = Json::String(tilo_actions::merged(was, now, written));
+    Some(block)
 }
 
 /// The key beside a text, in a map an [`Edit::Merge`] writes, whose list is that text's marks;

@@ -507,6 +507,10 @@ pub struct OfferedModel {
 }
 
 /// One provider, as [`LIST`] and the changing actions answer it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the host's support for local calls is independent of the provider's settings"
+)]
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
 )]
@@ -520,6 +524,10 @@ pub struct ProviderView {
     /// Whether the person's vault keeps an API key for it, or the grant of
     /// the account it signs in with.
     pub configured: bool,
+    /// The listing host is this person's computer and permits this loopback
+    /// provider without a key. A missing indication never implies permission.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keyless_local: bool,
     /// Whether agents may use it. A provider the person stopped offering keeps
     /// its key and its models, and no kind of work is assigned to it.
     #[serde(default)]
@@ -1081,6 +1089,7 @@ mod tests {
             protocol: Protocol::OpenAiCompatible,
             endpoint: "https://api.openai.com/v1".into(),
             configured: true,
+            keyless_local: false,
             enabled: true,
             models: vec![OfferedModel {
                 id: "gpt".into(),

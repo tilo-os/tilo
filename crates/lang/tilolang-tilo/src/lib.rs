@@ -54,6 +54,7 @@ pub mod naming;
 pub mod native;
 pub mod origin;
 pub mod page;
+pub mod paragraph;
 pub mod personal;
 pub mod platform;
 pub mod platform_apps;

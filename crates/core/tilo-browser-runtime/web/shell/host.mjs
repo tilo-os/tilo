@@ -482,6 +482,7 @@ export function mountWebShell({
   let dark = resolveDarkForMode(themeMode);
   let locale = (globalThis.navigator?.language || 'en-US').trim() || 'en-US';
   let overlayHere = 'none';
+  let returnFocus = null;
   let cachedMayInvite = false;
   let unsubPresence = null;
   let unsubNotifChanges = null;
@@ -992,13 +993,21 @@ export function mountWebShell({
     });
   }
 
-  function setOverlay(surface) {
-    overlayHere = overlayHere === surface ? 'none' : surface;
+  function setOverlay(surface, restoreFocus = false) {
+    if (overlayHere === 'none' && surface !== 'none') returnFocus = doc.activeElement;
+    overlayHere = surface;
+    // The rail covers both panes. Neither may take the keyboard while the
+    // launcher is visible, even if a pending edit finishes underneath it.
+    appSlot.inert = surface !== 'none';
     updateRailWidth();
     shellHandle?.setReading('desktop:overlays', {here: overlayHere, spotlight: ''});
     // The browser only honours autofocus on the first insertion in a document.
     if (overlayHere === 'launcher') {
       railSlot.querySelector('.w-autocomplete input[autofocus]')?.focus({preventScroll: true});
+    } else if (overlayHere === 'none') {
+      const previous = returnFocus;
+      returnFocus = null;
+      if (restoreFocus && previous?.isConnected) previous.focus({preventScroll: true});
     }
   }
 
@@ -1111,10 +1120,7 @@ export function mountWebShell({
     const slug = appDir.replace(/^apps\/tl\//, '');
     if (!slug) return;
     const requestedSection = String(section || page || '').trim();
-    if (overlayHere !== 'none') {
-      overlayHere = 'none';
-      shellHandle?.setReading('desktop:overlays', {here: 'none', spotlight: ''});
-    }
+    if (overlayHere !== 'none') setOverlay('none');
     const activeAppId = slug === 'files' ? 'so.tilo.file-explorer' : `so.tilo.${slug}`;
     shellHandle?.setReading('session:windows', {
       all: [{
@@ -1446,13 +1452,11 @@ export function mountWebShell({
         void openRecoveryWords();
         return true;
       }
-      setOverlay(surface);
+      setOverlay(overlayHere === surface ? 'none' : surface, true);
       return true;
     }
     if (action === 'hide-surface' || action === 'close-surface') {
-      overlayHere = 'none';
-      updateRailWidth();
-      shellHandle?.setReading('desktop:overlays', {here: 'none', spotlight: ''});
+      setOverlay('none', true);
       return true;
     }
     if (action === 'learn-control-hint') {
@@ -1521,7 +1525,7 @@ export function mountWebShell({
       const active = installed.find(a => resolveAppDir(a.key) === resolveAppDir(activeSlug));
       if (active) workbench.current(client.workspaceName || entry?.workspaceName || 'Tilo', active.name, false);
       setReading('session:apps', {installed});
-      setReading('desktop:overlays', {here: overlayHere, spotlight: ''});
+      setOverlay(overlayHere);
       const wsKey = client.workspace || 'current';
       const wsName = client.workspaceName || 'Workspace';
       setReading('session:devices', {
@@ -1572,24 +1576,22 @@ export function mountWebShell({
   railSlot.addEventListener('click', ev => {
     if (overlayHere === 'launcher') {
       if (!ev.target?.closest?.('[data-surface="floating"], [data-w="FloatingPanel"], [data-w="Autocomplete"], input, button, dialog, [role="menu"], [role="listbox"]')) {
-        overlayHere = 'none';
-        updateRailWidth();
-        shellHandle?.setReading('desktop:overlays', {here: 'none', spotlight: ''});
+        setOverlay('none', true);
       }
     }
   }, true);
 
   // Global Ctrl+K / Cmd+K opens real `apps/tl/shell/launcher.tl`
   const onKeyDown = ev => {
-    if (commandDialog?.open) return;
+    if (commandDialog?.open || ev.isComposing) return;
     if ((ev.metaKey || ev.ctrlKey) && String(ev.key || '').toLowerCase() === 'k') {
       ev.preventDefault();
-      setOverlay('launcher');
+      ev.stopPropagation();
+      if (!ev.repeat) setOverlay(overlayHere === 'launcher' ? 'none' : 'launcher', true);
     } else if (ev.key === 'Escape' && overlayHere !== 'none') {
       ev.preventDefault();
-      overlayHere = 'none';
-      updateRailWidth();
-      shellHandle?.setReading('desktop:overlays', {here: 'none', spotlight: ''});
+      ev.stopPropagation();
+      setOverlay('none', true);
     } else if (ev.key === 'Escape' && pageViewer?.watching) {
       ev.preventDefault();
       pageViewer.leave();

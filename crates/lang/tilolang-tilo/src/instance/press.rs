@@ -55,6 +55,18 @@ pub enum PressOutcome {
 }
 
 impl PressOutcome {
+    /// The sole resource returned by this press. A batch cannot identify one draft's receiver.
+    #[must_use]
+    pub fn made_resource(&self) -> Option<&crate::runtime::value::ResourceRef> {
+        match self {
+            Self::Done(value) => match super::made_resources(value).as_slice() {
+                [only] => Some(*only),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// What `outcome`, a pressed action's run, came to.
     pub(super) fn of(outcome: &Result<InvokeOutcome, RuntimeError>) -> Self {
         match outcome {
@@ -352,6 +364,30 @@ pub(super) fn own_record_call(
 #[cfg(test)]
 mod tests {
     use crate::runtime::meta::{EnumMeta, Meta, VariantMeta, parse_ty};
+
+    #[test]
+    fn a_provisional_receiver_requires_one_returned_resource() {
+        use super::{PressOutcome, Value};
+        use crate::runtime::value::ResourceRef;
+        let root = ResourceRef::root("root-chats", "Chats");
+        let first = root.item("a", "Channel");
+        let second = root.item("b", "Channel");
+        let made = |value| PressOutcome::Done(value).made_resource().cloned();
+        assert_eq!(made(Value::none()), None);
+        assert_eq!(made(Value::List(vec![])), None);
+        assert_eq!(made(Value::resource(&first)), Some(first.clone()));
+        assert_eq!(
+            made(Value::some(Value::List(vec![Value::resource(&second)]))),
+            Some(second.clone())
+        );
+        assert_eq!(
+            made(Value::List(vec![
+                Value::resource(&first),
+                Value::some(Value::resource(&second))
+            ])),
+            None
+        );
+    }
 
     /// A press of an action on one of the app's own roots names the root's document, whichever
     /// form of the root the view passed the action: the dispatch publishes the action there.

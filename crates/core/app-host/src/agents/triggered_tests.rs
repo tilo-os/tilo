@@ -44,6 +44,143 @@ fn posted(actor: Acting) -> DocumentEvent {
     }
 }
 
+fn reply_request(question: &DocumentEvent) -> tilo_actions::remote::InvokeRequest {
+    use tilo_actions::remote::{InvokeRequest, RemoteActionTarget};
+    use tilo_workspace_service::agent_shortcuts::{PROVIDER, answer_address};
+
+    InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: PROVIDER.into(),
+            address: answer_address("scout"),
+        },
+        Map::from_iter([
+            ("event".into(), json!(question)),
+            (
+                "cause".into(),
+                json!({"app":CHAT,"kind":MESSAGE,"resource":question.record,"change":question.change}),
+            ),
+            ("secret".into(), json!("never display an argument")),
+        ]),
+    )
+}
+
+fn completed_reply(
+    invocation: tilo_actions::InvocationId,
+    value: serde_json::Value,
+) -> tilo_actions::remote::InvocationState {
+    use tilo_actions::{ActionOutput, InvocationUpdate};
+
+    tilo_actions::remote::InvocationState::new(
+        invocation,
+        InvocationUpdate::Succeeded {
+            invocation,
+            output: ActionOutput {
+                value: Some(value),
+                resources: vec!["private-resource".into()],
+            },
+        },
+    )
+}
+
+#[test]
+fn reply_model_is_only_the_completed_answer_in_the_askers_direct_conversation() {
+    use std::sync::Arc;
+
+    use crate::collab_app_broker::AppBrokerState;
+    use crate::test_support::{Workspace, WorkspaceId, WorkspaceTree};
+    use tilo_actions::remote::ResourceCopy;
+    use tilo_invocations::Invocations;
+    use tilo_member_types::MemberId;
+    use tilo_workspace_service::workspaces::app_invocations::AppInvocations;
+
+    let person = hex::encode([7; 32]);
+    let mut workspace = Workspace::new(WorkspaceId::from_u128(46), "Studio");
+    workspace.policy.set_owner(&person);
+    let id = workspace.id().to_string();
+    let mut tree = WorkspaceTree::default();
+    tree.workspaces.push(workspace);
+    let members = tree.shared();
+    let state = AppBrokerState::test_state_only(Some(members.authority()), members.services());
+    let records = Arc::new(Invocations::default());
+    state.serve_invocations(Arc::clone(&records));
+    let reader = Caller::local_person(&person).in_workspace(&id);
+    let actor = MemberId::person(&person);
+    let agent = MemberId::agent("scout", &person);
+    let mut event = posted(Acting::person(&person));
+    event.workspace.clone_from(&id);
+    event.record = "root-chat/question".into();
+    event.item = Some(tilo_automation::dispatch::ItemRef {
+        kind: MESSAGE.into(),
+        id: event.record.clone(),
+        label: "Private prompt".into(),
+    });
+    event.after = Some(json!({"$in":{"$id":"root-chat/direct", "people":[actor, agent]}}));
+    let start = |question: &DocumentEvent| {
+        let request = reply_request(question);
+        records.record_elsewhere(&reader, &request, Some(&id), [8; 32]);
+        let turn = request.invocation;
+        (
+            turn,
+            format!("reply-model/{}/scout/root-chat/direct", turn.0),
+        )
+    };
+    let read = |who: &Caller, record: &str| state.read_invocations(who, &id, record, Vec::new());
+    let (turn, key) = start(&event);
+    assert_eq!(read(&reader, &key).unwrap(), ResourceCopy::Absent);
+    records.note_waiting(&turn);
+    assert_eq!(read(&reader, &key).unwrap(), ResourceCopy::Absent);
+    let answer = json!({
+        "taken":true, "provider":"local", "model":"first-model",
+        "summary":"private transcript", "approval":"private card",
+        "tokens":500, "cost_usd":2.0, "output":"private tool result"
+    });
+    records.answered(completed_reply(turn, answer.clone()));
+    assert_eq!(
+        read(&reader, &key).unwrap(),
+        ResourceCopy::reading(json!({"provider":"local", "model":"first-model"}), None),
+    );
+    for other in [
+        key.replace("scout", "sibling"),
+        key.replace("/direct", "/elsewhere"),
+        key.replace(&turn.0.to_string(), "workspace"),
+    ] {
+        assert_eq!(read(&reader, &other).unwrap(), ResourceCopy::Absent);
+    }
+    let delegated = reader.clone().delegated_to("other").in_new_execution();
+    assert_eq!(read(&delegated, &key).unwrap(), ResourceCopy::Absent);
+    let stranger = Caller::local_person(hex::encode([9; 32])).in_workspace(&id);
+    assert_eq!(read(&stranger, &key).unwrap(), ResourceCopy::Absent);
+    records.keep_on_device(&id, &turn);
+    assert_eq!(read(&reader, &key).unwrap(), ResourceCopy::Absent);
+
+    for value in [
+        json!({"taken":false, "model":"other-model"}),
+        json!({"taken":true, "model":"", "summary":"no proof"}),
+        json!({"model":"other-model", "approval":"pending"}),
+    ] {
+        let (other, record) = start(&event);
+        records.answered(completed_reply(other, value));
+        assert_eq!(read(&reader, &record).unwrap(), ResourceCopy::Absent);
+    }
+    let (secret, record) = start(&event);
+    records.keep_secret(&secret);
+    records.answered(completed_reply(secret, answer.clone()));
+    assert_eq!(read(&reader, &record).unwrap(), ResourceCopy::Absent);
+
+    let sibling = MemberId::agent("helper", &person);
+    let mut delegated = event.clone();
+    delegated.actor = Acting::agent("helper", &person).acting_for(Acting::person(&person));
+    let mut another = event.clone();
+    another.after = Some(json!({"$in":{"$id":"root-chat/direct","people":[actor,sibling]}}));
+    let mut group = event;
+    group.after = Some(json!({"$in":{"$id":"root-chat/direct","people":[actor,agent,sibling]}}));
+    for question in [delegated, another, group] {
+        let (other, record) = start(&question);
+        records.answered(completed_reply(other, answer.clone()));
+        assert_eq!(read(&reader, &record).unwrap(), ResourceCopy::Absent);
+    }
+}
+
 #[test]
 fn private_context_requires_the_person_and_the_exact_agent() {
     use tilo_member_types::{Actor, MemberId};

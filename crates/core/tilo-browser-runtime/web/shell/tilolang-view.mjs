@@ -10,6 +10,7 @@
 
 import {keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
+import {followReplyModels} from './reply-models.mjs';
 
 export const EXTRA_EMBED_PACKAGES = Object.freeze([
   'tasks',
@@ -210,7 +211,17 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
         if (match.nodeType === 1 && match.closest('[data-tl-dir="apps/tl/browser"]')) {
           match.querySelectorAll('iframe.w-webview-frame').forEach(frame => frame.remove());
         }
-        parent.insertBefore(match, ref);
+        // Removing a working hint can move a whole composer row. Detaching
+        // that row, even briefly, blurs the editor and ends an IME session.
+        if (!activeEl || !match.contains(activeEl)) parent.insertBefore(match, ref);
+        else if (parent.moveBefore) parent.moveBefore(match, ref);
+        else {
+          // Older browsers can leave the focused row in place and move
+          // the intervening siblings to its other side, in order.
+          const after = match.nextSibling;
+          const siblings = [...parent.childNodes];
+          for (const node of siblings.slice(i, siblings.indexOf(match))) parent.insertBefore(node, after);
+        }
       }
       morphNode(match, nextChild, activeEl, preserveInputValue);
     } else {
@@ -272,7 +283,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
         ? existing._tiloAppVal
         : (existing.getAttribute('value') ?? '');
       existing._tiloAppVal = nextVal;
-      const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue;
+      const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue && !existing.dataset.inputEvent;
       if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
         if (existing.value !== nextVal) existing.value = nextVal;
       }
@@ -355,19 +366,27 @@ function unwrapActionOutput(out) {
   return out.output ?? out.value ?? out.result ?? out;
 }
 
-function normalizeProvisionalKey(id) {
-  const s = String(id ?? '').trim();
-  if (!s) return '';
-  const m = s.match(/^tl:[^:]+:(.+)$/);
-  return m ? m[1] : s;
-}
-
 function toPublishedResourceAddress(appId, id) {
   const s = String(id ?? '').trim();
   if (!s) return '';
   if (/^tl:[^:]+:.+$/.test(s)) return s;
   const app = String(appId ?? '').trim();
   return app ? `tl:${app}:${s}` : '';
+}
+
+// A first write can also initialize the root. Only the action's singular
+// return value identifies the item to open among those writes. Neither list
+// has a meaningful order, and both must attest the same published address.
+function createdReceiver(app, resources, value) {
+  if (!Array.isArray(resources) || !resources.length
+      || !resources.every(r => typeof r === 'string' && r.startsWith(`tl:${app}:`) && r.length > app.length + 4)) return null;
+  if (!value?.id) return resources.length === 1 ? resources[0] : null;
+  if (value.app !== app || typeof value.id !== 'string' || !value.kind?.startsWith?.(`tl.${app}.`)
+      || !Array.isArray(value.made)) return null;
+  const address = toPublishedResourceAddress(app, value.id);
+  const matches = value.made.filter(item => item?.id === value.id || item?.address === address);
+  return matches.length === 1 && matches[0].id === value.id && matches[0].address === address
+    && resources.filter(r => r === address).length === 1 ? address : null;
 }
 
 function remapResourceRef(val, provisionalMap) {
@@ -2309,6 +2328,7 @@ export function mountTilolangApp({
   let hydrateQueued = false;
   let hydratePromise = null;
   let lastRenderedHtml = '';
+  let replyModels = null;
   let navEpoch = 0;
   let documentReady = false, initialized = false;
   const provisionalMap = new Map();
@@ -2325,19 +2345,202 @@ export function mountTilolangApp({
     documentView.changed(current);
   }
 
+  const recordEditor = 'textarea[data-record], input[data-record]:is(:not([type]), [type=text], [type=search], [type=tel], [type=url], [type=email])';
+  let lastEditorKey = null;
+
   function activeRecordControl() {
-    return surface.querySelector('textarea[data-record], input[data-record]');
+    return surface.querySelector(recordEditor);
   }
 
-  function findRecordControl(recordId) {
-    const raw = String(recordId ?? '').trim();
-    if (!raw) return null;
-    const bare = normalizeProvisionalKey(raw);
-    for (const el of surface.querySelectorAll('textarea[data-record], input[data-record]')) {
-      const r = el.dataset?.record ?? '';
-      if (r === raw || (bare && normalizeProvisionalKey(r) === bare)) return el;
+  function findRecordControl(recordId, previous = null) {
+    const address = toPublishedResourceAddress(resolvedAppId, recordId);
+    if (!address) return null;
+    let first = null;
+    for (const el of surface.querySelectorAll(recordEditor)) {
+      // Chat binds the text to a private draft inside the conversation.
+      // Both addresses are explicit, including across a provisional open.
+      const conversation = resolvedAppId === 'so.tilo.chat' && el.matches('textarea.w-rich-input[data-submit]')
+        ? el.closest('.w-docked[data-record]')?.dataset.record : null;
+      if (toPublishedResourceAddress(resolvedAppId, el.dataset.record) !== address
+          && toPublishedResourceAddress(resolvedAppId, conversation) !== address) continue;
+      if (previous && (el.type !== previous.type || el.dataset.field !== previous.dataset.field
+          || (!el.dataset.field && el.dataset.k !== previous.dataset.k))) continue;
+      if (doc.activeElement === el) return el;
+      if (!first || el.dataset.k === lastEditorKey) first = el;
     }
-    return null;
+    return first;
+  }
+
+  // The person can still type while the host's new documents arrive.
+  // Follow just this provisional editor until the rendered record changes.
+  async function hydrateCreated(editor) {
+    let draft = null;
+    const remember = () => {
+      draft = {
+        control: editor,
+        value: editor.value,
+        focused: doc.activeElement === editor,
+        selStart: editor.selectionStart,
+        selEnd: editor.selectionEnd,
+      };
+    };
+    if (editor) {
+      remember();
+      editor.addEventListener('input', remember);
+      editor.addEventListener('focus', remember);
+    }
+    try {
+      await hydrateFromWorkspace({force: true});
+      if (editor && doc.activeElement === editor) remember();
+      return draft;
+    } finally {
+      editor?.removeEventListener('input', remember);
+      editor?.removeEventListener('focus', remember);
+    }
+  }
+
+  // A window cannot decide whether the agent may read a new private
+  // conversation. Its local write_to can roll back (including the composer's
+  // clear) even when the signed workspace accepts the same press.
+  const pendingQuestions = new WeakMap();
+  function sameSession({peer, person, workspace}) {
+    return !disposed && client.peer === peer && peer.userPublicKey === person
+      && client.workspace === workspace && peer.workspace === workspace;
+  }
+
+  // Keep an unconfirmed edit only in its original control. Never replay it
+  // when a document is reopened or the workspace connection changes.
+  let noteDraft = null;
+  const unsavedNote = 'The note couldn’t be saved. Copy your changes before leaving.';
+  function refuseNote(draft) {
+    draft.sequence.refused = true;
+    onToast(unsavedNote);
+  }
+  const noteEditor = 'textarea.w-block-editor[data-record][data-field]';
+  const deferredParagraphs = new WeakMap();
+
+  // Morphing normally leaves a focused textarea alone. Let other paragraphs
+  // catch up without moving the selection within the person's own paragraph.
+  // A change to the selection itself waits until the person leaves the field.
+  function refreshParagraphs(control, next) {
+    deferredParagraphs.delete(control);
+    if (control.value === next) return;
+    const {value, selectionStart: start, selectionEnd: end, selectionDirection} = control;
+    const lines = value.split('\n');
+    const incoming = next.split('\n');
+    const row = value.slice(0, start).split('\n').length - 1;
+    if (lines.length !== incoming.length || lines[row] !== incoming[row]
+        || value.slice(start, end).includes('\n')) {
+      deferredParagraphs.set(control, next);
+      return;
+    }
+    const shift = incoming.slice(0, row).join('\n').length - lines.slice(0, row).join('\n').length;
+    control.value = next;
+    control.setSelectionRange(start + shift, end + shift, selectionDirection);
+  }
+
+  async function invokeParagraph(p, resource) {
+    const draft = p._note;
+    if (draft.sequence.refused) throw new Error(unsavedNote);
+    const connected = () => draft.person && draft.workspace && sameSession(draft)
+      && draft.peer.resourceScope?.workspace === draft.workspace;
+    if (!connected()) throw new Error('Notes is disconnected. Copy your edit before leaving.');
+    if (!resource.startsWith('tl:so.tilo.notes:') || !resource.includes('/')) {
+      throw new Error('The note changed. Copy your edit before reopening it.');
+    }
+    const target = await client.resolveTarget('so.tilo.notes', p.action, {resource});
+    if (!connected() || target?.provider !== 'so.tilo.notes'
+        || target.address?.resource !== resource || target.address.action !== p.action) {
+      throw new Error('You can’t save this note here. Copy your edit before leaving.');
+    }
+    // Creation can promote a provisional id. Qualify the paragraph only after
+    // resolving the final receiver, without rewriting any of its words.
+    return client.invoke(target, {...p.argument, block: `${resource}#${p.argument.block}`});
+  }
+
+  function finishQuestion(draft, sent) {
+    const {field, record, key, text} = draft;
+    if (pendingQuestions.get(field) !== draft) return;
+    pendingQuestions.delete(field);
+    if (!sameSession(draft) || !surface.contains(field)
+        || field.dataset.k !== key || field.dataset.record !== record
+        || field.value !== (sent ? text : '')) return;
+    // Edit the original state slot too, so the next render can't bring it
+    // back. A subsequent input, even an identical draft, owns its own slot.
+    field.value = sent ? '' : text;
+    sendWebCmd({kind: 'edit', key, level: field.dataset.lvl || 'root', text: field.value, mode: 'edit'});
+  }
+
+  // Check the conversation's offer before Chat makes an optimistic message
+  // and consumes the private draft. Typing never sends a draft to the host.
+  const checkingSend = new WeakSet();
+  async function activate(control, cmd, {submitted = null} = {}) {
+    if (cmd.event === 'submit' && control.matches('input.entry[type=text][data-record]')) {
+      const entry = {control, record: control.dataset.record, text: control.value};
+      sendWebCmd(cmd, {entry, submitted});
+      return;
+    }
+    const assistant = resolvedAppId === 'so.tilo.assistant' && !!client?.peer;
+    const chat = resolvedAppId === 'so.tilo.chat' && !!client?.resolveTarget;
+    const row = (assistant || chat) && control.parentElement;
+    const field = row && row.querySelector(assistant
+      ? ':scope > textarea.w-rich-input[data-submit][data-record][data-a="edit"]:not([data-field])'
+      : ':scope > textarea.w-rich-input[data-submit][data-field]');
+    const button = field && row.querySelector(':scope > button.primary[data-record]');
+    if (!button || (control !== field && control !== button)) {
+      sendWebCmd(cmd, {submitted});
+      return;
+    }
+    if (checkingSend.has(field) || pendingQuestions.has(field)) return;
+    if (client.peer && 'resourceScope' in client.peer && !client.peer.resourceScope) {
+      onToast('Chat is disconnected. Your draft is still here.');
+      return;
+    }
+    const text = field.value;
+    if (assistant) {
+      const {peer, workspace} = client;
+      const question = {field, record: field.dataset.record, key: field.dataset.k,
+        text, peer, person: peer.userPublicKey, workspace};
+      sendWebCmd(cmd, {question});
+      return;
+    }
+    checkingSend.add(field);
+    const resource = toPublishedResourceAddress(resolvedAppId, button.dataset.record);
+    try {
+      // A channel created just before this press must first obtain its
+      // published address. Never ask to send to the provisional address.
+      await forwardChain;
+      if (disposed || failedProvisionals.has(resource)) return;
+      const published = provisionalMap.get(resource) ?? resource;
+      const target = await client.resolveTarget(resolvedAppId, 'send', {resource: published});
+      const current = published === resource ? field : findRecordControl(published, field);
+      const submit = current?.parentElement?.querySelector(':scope > button.primary[data-record]');
+      if (disposed || !current || !surface.contains(current) || !submit || current.value !== text
+          || toPublishedResourceAddress(resolvedAppId, submit.dataset.record) !== published) return;
+      if (!target) {
+        onToast('You can’t send messages in this conversation. Your draft is still here.');
+        return;
+      }
+      const source = control === field ? current : submit;
+      const composer = {control: current, record: current.dataset.record, text, target};
+      sendWebCmd({...cmd, key: source.dataset.k}, {composer});
+    } catch (error) {
+      if (!disposed) onToast(formatFriendlyError('send', error?.message ?? error));
+    } finally {
+      checkingSend.delete(field);
+    }
+  }
+
+  // If a refusal races the offer, recover only into the same empty editor.
+  function restoreSubmission(draft) {
+    if (!draft?.text || disposed) return;
+    const field = findRecordControl(draft.record, draft.control);
+    if (!field || field.value) return;
+    field.value = draft.text;
+    sendWebCmd({
+      kind: 'edit', key: field.dataset.k, level: field.dataset.lvl || 'root',
+      text: draft.text, mode: field.dataset.bind || field.dataset.a || 'edit',
+    });
   }
 
   const host = doc.createElement('div');
@@ -2777,8 +2980,8 @@ export function mountTilolangApp({
         continue;
       }
 
-      const provisionalAddr = p._provisional
-        ? toPublishedResourceAddress(targetApp, p._provisional)
+      const provisionalAddr = p.opens && p.provisional
+        ? toPublishedResourceAddress(targetApp, p.provisional)
         : '';
       const resourceParams = Array.isArray(p.resource_params) ? p.resource_params : [];
       if (
@@ -2801,69 +3004,85 @@ export function mountTilolangApp({
         if (invocation && (!p.workspace || p.workspace !== client.workspace || !p.resource)) {
           throw new Error('Open this conversation in its original workspace.');
         }
+        // Only this instance can consume the private draft made on open.
+        // The host gets the typed action's words and files on its exact
+        // receiver, never text taken from whichever editor has focus.
+        const target = p._composer?.target;
+        if (p._question && !sameSession(p._question)) {
+          finishQuestion(p._question, false);
+          continue;
+        }
+        if (target) {
+          const draft = invokeArg.draft;
+          if (target.provider !== targetApp || target.address.resource !== invokeResource
+              || target.address.action !== p.action || draft?.app !== targetApp
+              || draft.kind !== 'tl.so.tilo.chat.Draft' || !draft.id
+              || toPublishedResourceAddress(targetApp, draft.id) !== p._composer.record) {
+            throw new Error('The conversation changed. Check your draft.');
+          }
+        }
         const out = invocation
           ? await client.invoke({provider:p.provider, address:{resource:p.resource, action:p.action}}, invokeArg)
-          : await client.invoke(targetApp, p.action, invokeArg, invokeResource ? {resource:invokeResource} : {});
+          : p._note
+          ? await invokeParagraph(p, invokeResource)
+          : target
+            ? await client.invoke(target, {...invokeArg, draft: null})
+            : await client.invoke(targetApp, p.action, invokeArg, invokeResource ? {resource: invokeResource} : {});
         if (invocation && !disposed) activity?.changed([{app:p.provider, record:p.resource}]);
         invokedWorkspace = true;
         if (disposed) return;
+        if (p._note && p._note === noteDraft) {
+          noteDraft = null;
+          // A peer's edit may have rendered behind the unconfirmed draft.
+          lastRenderedHtml = '';
+        }
+        if (p._question) finishQuestion(p._question, true);
         const createdResources = Array.isArray(out?.resources)
           ? out.resources.filter(r => typeof r === 'string' && r.trim())
           : [];
-        if (provisionalAddr && createdResources[0]) {
-          provisionalMap.set(provisionalAddr, createdResources[0]);
-        }
         const data = unwrapActionOutput(out);
+        const receiver = provisionalAddr ? createdReceiver(targetApp, out?.resources, data) : null;
+        if (receiver) provisionalMap.set(provisionalAddr, receiver);
+        else if (provisionalAddr) {
+          failedProvisionals.add(provisionalAddr);
+          onToast('The new item couldn’t be identified. Copy your draft before leaving.');
+        }
         const callOutput = createdResources.length > 0
           ? {value: data, resources: createdResources}
           : data;
         await answerPendingCall(p.call_id, {ok: true, output: callOutput});
-        if (!p.call_id && createdResources.length > 0 && !disposed && engine && handle != null) {
+        if (!p.call_id && (!provisionalAddr || receiver) && createdResources.length > 0 && !disposed && engine && handle != null) {
           const stillOnCreated = p._navEpoch == null || navEpoch === p._navEpoch;
-          let savedDraft = null;
-          if (stillOnCreated && p.opens && p._provisional) {
-            const provEl = findRecordControl(p._provisional);
-            if (provEl) {
-              savedDraft = {
-                value: String(provEl.value ?? ''),
-                focused: doc.activeElement === provEl,
-                selStart: typeof provEl.selectionStart === 'number' ? provEl.selectionStart : null,
-                selEnd: typeof provEl.selectionEnd === 'number' ? provEl.selectionEnd : null,
-              };
-            }
-          }
-          await hydrateFromWorkspace({force: true});
+          const savedDraft = await hydrateCreated(stillOnCreated && receiver
+            ? findRecordControl(provisionalAddr) : null);
           if (disposed) return;
           const canOpenMade = !p.opens || p._navEpoch == null || navEpoch === p._navEpoch;
           if (canOpenMade && typeof engine.mod.web_act === 'function') {
             try {
               const shown = JSON.parse(engine.mod.web_act(handle, JSON.stringify({
                 kind: 'show_made',
-                resources: createdResources,
+                resources: receiver ? [receiver] : createdResources,
                 opens: Boolean(p.opens),
               })));
               if (disposed) return;
               if (shown.ok) {
                 if (typeof shown.body === 'string') applyWebBody(shown.body);
-                if (savedDraft && p.opens && (savedDraft.value || savedDraft.focused)) {
-                  const nextEl = findRecordControl(createdResources[0]);
+                if (savedDraft && receiver && p.opens && (savedDraft.value || savedDraft.focused)) {
+                  const nextEl = findRecordControl(receiver, savedDraft.control);
                   if (nextEl) {
                     if (savedDraft.value && nextEl.value !== savedDraft.value) {
                       nextEl.value = savedDraft.value;
-                      if (nextEl.dataset?.k) {
-                        try {
-                          engine.mod.web_act(handle, JSON.stringify({
-                            kind: 'edit',
-                            level: nextEl.dataset.lvl || 'root',
-                            key: nextEl.dataset.k,
-                            text: savedDraft.value,
-                            mode: nextEl.dataset.bind || nextEl.dataset.a || 'edit',
-                          }));
-                        } catch {}
-                      }
+                      if (nextEl.dataset.k) sendWebCmd({
+                        kind: 'edit',
+                        level: nextEl.dataset.lvl || 'root',
+                        key: nextEl.dataset.k,
+                        text: savedDraft.value,
+                        mode: nextEl.dataset.bind || nextEl.dataset.a || 'edit',
+                      });
                     }
-                    if (savedDraft.focused) {
-                      nextEl.focus?.();
+                    if (savedDraft.focused && (doc.activeElement === savedDraft.control
+                        || (doc.activeElement === doc.body && !savedDraft.control.isConnected))) {
+                      nextEl.focus({preventScroll: true});
                       if (
                         savedDraft.selStart != null
                         && savedDraft.selEnd != null
@@ -2888,7 +3107,13 @@ export function mountTilolangApp({
           failedProvisionals.add(provisionalAddr);
         }
         if (disposed) return;
-        console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
+        if (p._question) finishQuestion(p._question, false);
+        restoreSubmission(p._composer ?? p._entry);
+        if (!p._note) console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
+        if (p._note) {
+          refuseNote(p._note);
+          continue;
+        }
         const friendly = formatFriendlyError(p.action, err?.message ?? err);
         await answerPendingCall(p.call_id, {ok: false, error: friendly});
         if (!surface.querySelector('.w-notice')) onToast(friendly);
@@ -2957,6 +3182,7 @@ export function mountTilolangApp({
           documentView?.changed(null);
           return;
         }
+        if (forget.length) replyModels?.clear();
         const docsPairs = [...byId.values()].map(rec => [rec.id, rec.document]);
         const payload = forget.length > 0 ? {documents: docsPairs, forget} : docsPairs;
         const res = JSON.parse(
@@ -2971,6 +3197,7 @@ export function mountTilolangApp({
           if (typeof res.body === 'string') {
             applyWebBody(res.body);
           }
+          replyModels?.hydrated();
         }
       } catch (err) {
         console.warn(`tilolang-web hydrate ${appDir} failed:`, err);
@@ -3217,8 +3444,21 @@ export function mountTilolangApp({
       if (reorder) prepareRuns(tpl.content);
       if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
       if (html.includes('data-opens-item')) composeOverview(tpl.content);
+      if (resolvedAppId === 'so.tilo.notes' && !noteDraft && active?.matches?.(noteEditor)
+          && surface.contains(active)) {
+        const next = tpl.content.querySelector(noteEditor);
+        if (next && next.dataset.record === active.dataset.record && next.dataset.field === active.dataset.field
+            && next.dataset.k === active.dataset.k) refreshParagraphs(active, next.value);
+      }
       flights?.before(tpl.content);
       morphChildren(surface, tpl.content, active, preserveInputValue);
+      if (noteDraft) {
+        const {control, record, field, text} = noteDraft;
+        if (surface.contains(control) && control.dataset.record === record
+            && control.dataset.field === field && sameSession(noteDraft)) {
+          if (control.value !== text) control.value = text;
+        } else noteDraft = null;
+      }
     }
     if (!tools && html.includes('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);
     tools?.refresh();
@@ -3271,15 +3511,40 @@ export function mountTilolangApp({
     }
     onNoticesChanged?.();
     reportDocument();
+    replyModels?.changed();
   }
 
-  function sendWebCmd(cmd, {debounceForward = false, submitted = null} = {}) {
+  function sendWebCmd(cmd, {debounceForward = false, composer = null, entry = null, question = null, note = null, submitted = null} = {}) {
     if (!engine || handle == null || disposed) return null;
     try {
       const beforeRecord = activeRecordControl()?.dataset?.record ?? '';
       const res = JSON.parse(engine.mod.web_act(handle, JSON.stringify(cmd)));
       if (res.ok) {
         const pressed = Array.isArray(res.pressed) ? res.pressed : [];
+        if (cmd.note && pressed.length) {
+          const [p] = pressed;
+          if (!note || pressed.length !== 1 || p.resource !== note.record
+              || !['edit-block', 'delete-block'].includes(p.action)
+              || !p.argument?.block?.startsWith(note.field + '.')) {
+            onToast('The note changed. Copy your edit before reopening it.');
+            return null;
+          }
+          p._note = note;
+        }
+        if (entry && pressed.length === 1) pressed[0]._entry = entry;
+        if (question && pressed.length === 1) {
+          const [p] = pressed;
+          if (!p.call_id && parseTargetApp(p, resolvedAppId) === 'so.tilo.chat'
+              && (p.action === 'write_to' || p.action === 'send_with_files')
+              && question.text && p.argument?.body === question.text) {
+            pendingQuestions.set(question.field, question);
+            p._question = question;
+          }
+        }
+        if (composer) {
+          const send = pressed.find(p => p.action === 'send');
+          if (send) send._composer = composer;
+        }
         if (documentView && pressed.length) {
           // A provisional resource has no stable workspace identity yet.
           documentReady = false;
@@ -3299,7 +3564,6 @@ export function mountTilolangApp({
           for (const p of pressed) {
             if (p && !p.call_id && p.opens) {
               p._navEpoch = navEpoch;
-              p._provisional = p.provisional || afterRecord || '';
             }
           }
         }
@@ -3310,13 +3574,16 @@ export function mountTilolangApp({
             void forwardPressed(pressed);
           }
         }
+      } else if (note) {
+        refuseNote(note);
       } else if (res.message) {
         console.error('tilolang-web web_act refused:', res.message);
         onToast(formatFriendlyError('', res.message));
       }
       return res;
     } catch (err) {
-      console.error('tilolang-web web_act error:', err);
+      if (note) refuseNote(note);
+      else console.error('tilolang-web web_act error:', err);
       return null;
     }
   }
@@ -3697,7 +3964,7 @@ export function mountTilolangApp({
       if (evEl.classList.contains('w-nav-item')) {
         if (drawer?.shell.contains(evEl)) closeDrawer();
       }
-      sendWebCmd(cmd);
+      void activate(evEl, cmd);
       return;
     }
 
@@ -4064,8 +4331,17 @@ export function mountTilolangApp({
   });
 
   // Input & change handling for `<input>`, `<textarea>`, `<select>`, `<input type="range">`
+  const noteBefore = new WeakMap();
+  surface.addEventListener('beforeinput', ({target}) => {
+    if (resolvedAppId === 'so.tilo.notes' && target.matches?.(noteEditor)) {
+      deferredParagraphs.delete(target);
+      noteBefore.set(target, {record: target.dataset.record, field: target.dataset.field, before: target.value});
+    }
+  });
   surface.addEventListener('input', ev => {
     const el = ev.target;
+    pendingQuestions.delete(el);
+    if (el?.matches?.(recordEditor)) lastEditorKey = el.dataset.k;
     if (el?.tagName === 'TEXTAREA' && (el.hasAttribute?.('data-autogrow') || el.closest?.('.w-docked-foot'))) {
       autogrowTextarea(el);
     }
@@ -4107,13 +4383,26 @@ export function mountTilolangApp({
     }
     const bind = el.dataset.bind || el.dataset.a;
     if (bind === 'splice' || bind === 'edit') {
+      const origin = noteBefore.get(el);
+      noteBefore.delete(el);
+      let note = null;
+      if (origin && client?.peer) {
+        const {peer, workspace} = client;
+        const sequence = noteDraft?.control === el && noteDraft.record === origin.record
+          && noteDraft.field === origin.field ? noteDraft.sequence : {refused: false};
+        note = {control: el, record: origin.record, field: origin.field, sequence,
+          text: el.value, peer, person: peer.userPublicKey, workspace};
+        noteDraft = note;
+        if (sequence.refused) return refuseNote(note);
+      }
       sendWebCmd({
         kind: 'edit',
         level: el.dataset.lvl || 'root',
         key: el.dataset.k,
         text: el.value,
         mode: bind,
-      }, {debounceForward: true});
+        note: note ? origin : undefined,
+      }, {debounceForward: true, note});
     } else if (el.dataset.inputEvent || el.dataset.ev) {
       sendWebCmd({
         kind: 'fire',
@@ -4137,8 +4426,10 @@ export function mountTilolangApp({
     });
   });
 
-  surface.addEventListener('focusout', () => {
+  surface.addEventListener('focusout', ({target}) => {
     flushPendingEditPressed();
+    if (!noteDraft && deferredParagraphs.has(target)) target.value = deferredParagraphs.get(target);
+    deferredParagraphs.delete(target);
   });
 
   surface.addEventListener('keydown', ev => {
@@ -4200,6 +4491,18 @@ export function mountTilolangApp({
         return;
       }
     }
+    if (ev.key === 'Enter' && !ev.isComposing
+        && ev.target?.matches?.('.w-autocomplete > input[role=combobox][data-input-event]')) {
+      ev.preventDefault();
+      if (ev.repeat) return;
+      flushPendingEditPressed();
+      const selected = ev.target.closest('.w-autocomplete').querySelector('.w-ac-item.selected');
+      sendWebCmd({
+        kind: 'fire', key: ev.target.dataset.k, event: 'accept',
+        value: selected?.dataset.val ?? ev.target.value,
+      });
+      return;
+    }
     if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && ev.target?.closest?.('.w-autocomplete')) {
       const opts = [...ev.target.closest('.w-autocomplete').querySelectorAll('.w-ac-item')];
       if (opts.length > 0) {
@@ -4223,11 +4526,11 @@ export function mountTilolangApp({
       return;
     }
     const submitsOnEnter = ev.target?.dataset?.submit === '1' || ev.target?.dataset?.submit === 'true';
-    if (ev.key === 'Enter' && submitsOnEnter && (!ev.shiftKey || ev.ctrlKey || ev.metaKey)) {
+    if (ev.key === 'Enter' && !ev.isComposing && submitsOnEnter && (!ev.shiftKey || ev.ctrlKey || ev.metaKey)) {
       ev.preventDefault();
       if (ev.repeat) return;
       flushPendingEditPressed();
-      sendWebCmd({
+      void activate(ev.target, {
         kind: 'fire',
         level: ev.target.dataset.lvl || 'root',
         key: ev.target.dataset.k,
@@ -4409,6 +4712,10 @@ export function mountTilolangApp({
       styleEl.textContent = opened.css || '';
       host.innerHTML = '';
       host.append(styleEl, surface);
+      if (resolvedAppId === 'so.tilo.assistant' && !documentView && client) {
+        replyModels = followReplyModels(client, engine.mod, handle, applyWebBody);
+        replyModels?.setVisible(host.style.display !== 'none');
+      }
       applyWebBody(opened.body || '');
 
       // Hydrate immediately with live workspace CRDT documents (app + all `use`d deps)
@@ -4438,6 +4745,7 @@ export function mountTilolangApp({
         unsubChanges = client.onChanges(changed => {
           activity?.changed(changed);
           const hit = changed.some(c => isHydrationRelevantApp(c?.app, watchedApps));
+          if (changed.some(c => isHydrationRelevantApp(c?.app, null))) replyModels?.clear();
           if (hit) scheduleHydrate(80);
         });
       }
@@ -4445,6 +4753,7 @@ export function mountTilolangApp({
         unsubDurable = client.onDurable(ev => {
           activity?.changed([ev?.record]);
           const app = ev?.record?.app;
+          if (!app || isHydrationRelevantApp(app, null)) replyModels?.clear();
           if (!app || isHydrationRelevantApp(app, watchedApps)) scheduleHydrate(80);
         });
       }
@@ -4516,6 +4825,7 @@ export function mountTilolangApp({
     refresh() { void hydrateFromWorkspace(); },
     setVisible(visible) {
       host.style.display = visible ? 'flex' : 'none';
+      replyModels?.setVisible(visible);
       if (visible && engine && handle != null && !disposed) {
         const r = host.getBoundingClientRect();
         if (r.width > 0 && r.height > 0) {
@@ -4545,6 +4855,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      replyModels?.dispose();
       activity?.dispose();
       closeDrawer(false);
       for (const state of following.values()) state.dispose();
@@ -4899,14 +5210,38 @@ export async function hydratePlatformReadings({
 
 /**
  * Merge newly pressed edit actions into the pending batch, keeping one entry per
- * `(app, resource, action)`: a later edit to the same target replaces the earlier
+ * field or paragraph: a later edit to the same target replaces the earlier
  * one, while edits to other targets in the same debounce window are kept.
  */
 export function mergePendingEdits(pending, incoming) {
   const merged = new Map();
-  const keyOf = p => `${p?.app ?? ''}\u0000${p?.resource ?? ''}\u0000${p?.action ?? ''}`;
-  for (const p of pending ?? []) merged.set(keyOf(p), p);
-  for (const p of incoming ?? []) {
+  const keyOf = p => {
+    const key = p?._note ? ['paragraph', p.argument.block] : [p?.action];
+    return JSON.stringify([p?.app, p?.resource, ...key]);
+  };
+  for (const p of [...(pending ?? []), ...(incoming ?? [])]) {
+    if (p?._note && typeof p.argument.before === 'string') {
+      // A split changes the ordinals of later edits. Compose only against
+      // the preceding output, otherwise preserve the signed action order.
+      const entries = [...merged.entries()];
+      const [key, prior] = entries.at(-1) ?? [];
+      const arg = prior?.argument;
+      if (prior?._note && prior.resource === p.resource && typeof arg.before === 'string'
+          && prior._note.peer === p._note.peer && prior._note.person === p._note.person
+          && prior._note.workspace === p._note.workspace && prior._note.field === p._note.field) {
+        const offset = Number(p.argument.block.split('.').at(-1)) - Number(arg.block.split('.').at(-1));
+        const lines = arg.text.split('\n');
+        const count = p.argument.before.split('\n').length;
+        if (offset >= 0 && offset + count <= lines.length
+            && lines.slice(offset, offset + count).join('\n') === p.argument.before) {
+          lines.splice(offset, count, p.argument.text);
+          merged.set(key, {...p, argument: {...arg, text: lines.join('\n')}});
+          continue;
+        }
+      }
+      merged.set(Symbol(), p);
+      continue;
+    }
     const key = keyOf(p);
     merged.delete(key);
     merged.set(key, p);

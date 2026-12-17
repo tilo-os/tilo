@@ -801,6 +801,59 @@ async fn each_workspace_links_a_provider_and_chooses_its_own_models() {
     server.shutdown().await;
 }
 
+/// A loopback URL alone never tells a page that it can skip setup. Both
+/// readings follow changes in the host's policy without changing the profile.
+#[tokio::test]
+async fn only_a_personal_host_permitting_loopback_lists_a_keyless_local_provider() {
+    use tilo_workspace_records::models::{ADD_PROVIDER, LIST};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let services = &crate::PersonServices::of(server.workspaces());
+    let (workspace, workspace_id, host) = hosted(services).await;
+    let ada = admit(services, &workspace, &owner, 1).await;
+    services.call_private_model_addresses(true);
+    for (name, endpoint) in [
+        ("Local", "http://127.0.0.1:1/v1"),
+        ("Named", "http://localhost:1/v1"),
+        ("Hosted", "https://models.example/v1"),
+    ] {
+        ask_own(
+            &host,
+            workspace_id,
+            &ada,
+            ADD_PROVIDER,
+            json!({"name": name, "protocol": "open-ai-compatible", "endpoint": endpoint}),
+        )
+        .await
+        .expect("the provider is kept without calling it");
+    }
+    for (personal, allowed) in [(false, true), (true, true), (true, false)] {
+        if personal {
+            services.on_a_computer();
+        }
+        services.call_private_model_addresses(allowed);
+        let listing = ask_own(&host, workspace_id, &ada, LIST, json!({}))
+            .await
+            .unwrap();
+        for seen in [listing, services.models_reading(&workspace)] {
+            let providers = seen["providers"].as_array().unwrap();
+            assert_eq!(providers.len(), 3);
+            for provider in providers {
+                assert_eq!(provider["configured"], false);
+                assert_eq!(
+                    provider.get("keylessLocal"),
+                    (personal && allowed && provider["name"] == "Local")
+                        .then_some(&Value::Bool(true)),
+                    "{provider}"
+                );
+            }
+        }
+    }
+    server.shutdown().await;
+}
+
 /// A host calls a provider on its own network only with its operator's
 /// leave: without it no provider is kept there, and one kept while it had
 /// the leave is no longer asked.

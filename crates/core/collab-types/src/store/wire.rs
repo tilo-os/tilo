@@ -284,6 +284,16 @@ pub enum Edit {
         value: Json,
         texts: Vec<String>,
     },
+    /// A plain-text gesture in a rich field. The range is relative to the
+    /// paragraphs the writer read. Resolve it against the live transaction,
+    /// never by diffing a stale copy of the rest of the document.
+    SpliceBlocks {
+        field: String,
+        total: usize,
+        start: usize,
+        before: Vec<String>,
+        after: Vec<Json>,
+    },
 }
 
 /// What the store answered.

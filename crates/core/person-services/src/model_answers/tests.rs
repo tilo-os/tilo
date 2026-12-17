@@ -689,6 +689,72 @@ async fn a_plain_question_is_answered_in_words() {
     );
 }
 
+#[tokio::test]
+async fn a_model_that_stopped_taking_tools_only_receives_plain_messages() {
+    use agent_provider_config::protocol::{ToolCall, ToolDefinition};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    server
+        .workspaces()
+        .create_workspace("Ada", Some(&ADA.to_string()))
+        .await
+        .unwrap();
+    let workspaces = crate::PersonServices::of(server.workspaces());
+    let scripted = ScriptedProvider::answering([Reply::text("Green.")]);
+    workspaces.answer_models_with(scripted.clone());
+    let provider = workspaces
+        .link_model_for(&ADA.to_string(), &GOOGLE, true)
+        .await
+        .unwrap();
+    let model = workspaces.workspace_model(ADA, Interaction::Request);
+    let mut offered = asking("Which colour?");
+    offered.tools.push(ToolDefinition {
+        name: "colour".into(),
+        description: "The colour".into(),
+        input_schema: serde_json::json!({"type":"object"}),
+    });
+    let mut required = asking("Which colour?");
+    required.tool_choice = ToolChoice::Required;
+    let mut earlier = asking("Which colour?");
+    earlier.messages.push(Message {
+        role: Role::Assistant,
+        content: vec![Content::ToolCall(ToolCall {
+            id: "1".into(),
+            name: "colour".into(),
+            input: serde_json::json!({}),
+            extra_content: None,
+        })],
+    });
+
+    crate::person_settings::set_model_capabilities(
+        &workspaces.workspace_root(&ADA.to_string()),
+        &provider,
+        "gemini-main",
+        (None, Some(false)),
+    )
+    .unwrap();
+    for request in [offered, required, earlier] {
+        let refusal = model
+            .answer(&request, soon(), &mut |_| {})
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refusal,
+            ModelRefusal::CannotTake {
+                model: "gemini-main".into(),
+                what: Input::Tools,
+            }
+        );
+    }
+    assert!(scripted.asked().is_empty());
+    let plain = asking("Which colour?");
+    let answer = model.answer(&plain, soon(), &mut |_| {}).await.unwrap();
+    assert_eq!(answer.text(), "Green.");
+    assert_eq!(scripted.asked()[0].request, plain);
+}
+
 /// A picture goes only to a model that reads pictures: one that does not is
 /// never asked, and members are told which model it is.
 #[tokio::test]

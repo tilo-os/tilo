@@ -88,6 +88,7 @@ model-address-refused = { $provider } is at an address that cannot be reached fr
 model-device-offline = { $device } is offline, so its model cannot answer. Choose another model in Settings, under Agent models.
 model-settings-unreadable = Your model settings could not be read. Try again in a moment.
 model-cannot-take-picture = { $model } does not read pictures. Choose a model that does in Settings.
+model-cannot-take-tools = { $model } cannot use tools. Choose a model that supports tools in Settings.
 model-workspace-refuses = This workspace does not let its content go to { $provider }.
 model-day-limit = { $agent } has used today's { $limit }. Raise its limit to let it go on.
 model-timed-out = The model didn't answer in time.

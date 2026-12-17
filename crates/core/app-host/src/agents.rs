@@ -47,6 +47,7 @@ use tilo_actions::remote::{
 };
 use tilo_actions::{InvocationId, InvocationUpdate, api::ActionAddress};
 use tilo_agent_session::model::{Answered as ModelAnswered, PlanTurns};
+use tilo_agent_turn::TurnMode;
 use tilo_lock::MutexRecover as _;
 use tilo_mcp::McpServer;
 use tilo_model_gateway::host_backend::protocol::{
@@ -668,6 +669,12 @@ pub type Language = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 /// What carries one turn's model calls, made fresh for each turn on its own thread: a test's
 /// script, standing where a workspace's model would ([`ServerAgents::scripted`]).
 pub type Model = Arc<dyn Fn() -> Option<Box<dyn PlanTurns>> + Send + Sync>;
+
+/// The choice used to prepare a turn. Only an actual answer attributes a reply.
+struct TurnPlan {
+    line: String,
+    tool_calling: bool,
+}
 
 /// Something a person asked an agent, and where its answer goes.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -2118,11 +2125,6 @@ impl ServerAgents {
             (day, task) => day.or(task),
         };
         let turn_budget = budget.map(TurnBudget::new);
-        if !input_only {
-            self.attach_tools(&mut scope, &turn, going.stop_flag(), turn_budget.clone())
-                .await;
-            reply.provider = scope.provider.clone();
-        }
         scope.provider.active_assignment = task
             .as_ref()
             .and_then(task_work::Session::active_assignment);
@@ -2138,11 +2140,6 @@ impl ServerAgents {
                 draft_only,
             )
             .await;
-        let keeping = if input_only {
-            None
-        } else {
-            learned::Keeping::of(&self.workspaces, workspace, &turn)
-        };
         let (outcome, cost, usage, failure_retryable) = match (asked, limit) {
             (_, Some(limit)) if spent_before >= limit => (
                 Outcome::Stopped(format!(
@@ -2159,14 +2156,29 @@ impl ServerAgents {
                 TurnUsage::default(),
                 failure.retryable,
             ),
-            (Ok((model, planning)), _) => {
-                say_planning(&reply, workspace, &planning).await;
+            (Ok((model, plan)), _) => {
+                say_planning(&reply, workspace, &plan.line).await;
+                let mode = if input_only {
+                    TurnMode::InputOnly
+                } else if plan.tool_calling {
+                    TurnMode::WithTools
+                } else {
+                    TurnMode::Conversation
+                };
+                let keeping = if mode == TurnMode::WithTools {
+                    self.attach_tools(&mut scope, &turn, going.stop_flag(), turn_budget.clone())
+                        .await;
+                    reply.provider = scope.provider.clone();
+                    learned::Keeping::of(&self.workspaces, workspace, &turn)
+                } else {
+                    None
+                };
                 let keeping = keeping.as_ref();
                 progress.began();
                 let web = self.web(workspace);
                 let (told, live_request) = if let Some(person) = draft_person {
                     self.draft_context(workspace, &turn, person).await
-                } else if input_only {
+                } else if mode != TurnMode::WithTools {
                     (None, None)
                 } else {
                     self.turn_context(workspace, &turn).await
@@ -2182,7 +2194,7 @@ impl ServerAgents {
                     &mut reply,
                     going,
                     Beside {
-                        input_only,
+                        mode,
                         told,
                         live_request,
                         web,
@@ -2686,7 +2698,7 @@ impl ServerAgents {
         budget: Option<TurnBudget>,
         stop: Arc<AtomicBool>,
         json_object: bool,
-    ) -> Result<(Model, String), tilo_workspace_service::work::TurnFailure> {
+    ) -> Result<(Model, TurnPlan), tilo_workspace_service::work::TurnFailure> {
         use tilo_workspace_service::work::TurnFailure;
         let theirs = {
             // Every call is counted on the agent's day as it is answered, so turns of
@@ -2714,10 +2726,26 @@ impl ServerAgents {
         let linked = tokio::task::spawn_blocking(move || asked.linked())
             .await
             .map_err(|error| TurnFailure::retryable(error.to_string()))?
-            .map(|linked| {
+            .and_then(|linked| {
+                let tool_calling = linked.model.tool_calling;
+                // Chat can answer in words. A job requiring actions must not
+                // report success from a model that cannot take those actions.
+                if !tool_calling
+                    && !json_object
+                    && !turn.ask.incoming_mail()
+                    && (turn.ask.message().is_none() || turn.agent.is_sub())
+                {
+                    return Err(ModelRefusal::CannotTake {
+                        model: linked.model.display_label().to_owned(),
+                        what: tilo_person_services::model_answers::Input::Tools,
+                    });
+                }
                 let context_chars = linked.model.context_chars();
-                let planning = planning_line(language.as_deref(), &linked);
-                (theirs, linked.model.id, context_chars, planning)
+                let plan = TurnPlan {
+                    line: planning_line(language.as_deref(), &linked),
+                    tool_calling,
+                };
+                Ok((theirs, linked.model.id, context_chars, plan))
             });
         match linked {
             Ok((theirs, name, context_chars, planning)) => Ok((
@@ -2736,7 +2764,15 @@ impl ServerAgents {
             Err(refused @ ModelRefusal::NoModelLinked { .. }) => self
                 .model
                 .clone()
-                .map(|model| (model, String::new()))
+                .map(|model| {
+                    (
+                        model,
+                        TurnPlan {
+                            line: String::new(),
+                            tool_calling: true,
+                        },
+                    )
+                })
                 .ok_or_else(|| TurnFailure::permanent(refused.words(language.as_deref()))),
             Err(refused) => Err(TurnFailure {
                 message: refused.words(language.as_deref()),
@@ -3988,7 +4024,7 @@ async fn invoke_request(
 /// web it may look up, what it keeps of what it learns, supervision, loop configuration, and
 /// how far it tells its follower it got.
 struct Beside<'a> {
-    input_only: bool,
+    mode: TurnMode,
     told: Option<String>,
     live_request: Option<String>,
     web: web_search::Web,
@@ -4106,7 +4142,7 @@ async fn work(
     beside: Beside<'_>,
 ) -> (Outcome, u64, TurnUsage, bool) {
     let Beside {
-        input_only,
+        mode,
         told,
         live_request,
         web,
@@ -4143,10 +4179,10 @@ async fn work(
             );
         }
     };
-    let reads = if input_only {
-        std::collections::HashSet::default()
-    } else {
+    let reads = if mode == TurnMode::WithTools {
         steps::reads(&server).await
+    } else {
+        std::collections::HashSet::default()
     };
     let loop_state = turn_loop::TurnLoopState::new(reads);
     let offered = offered::Offered::for_agent(Arc::new(server))
@@ -4160,7 +4196,7 @@ async fn work(
             Vec::new(),
             turn.request.clone(),
         )
-    } else if input_only {
+    } else if mode == TurnMode::InputOnly {
         // A first draft may have background from the primary assistant. A second
         // opinion gets the selection alone. Neither can act outside the draft.
         let request = live_request.unwrap_or_else(|| turn.request.clone());
@@ -4190,6 +4226,13 @@ async fn work(
             Vec::new(),
             request,
         )
+    } else if mode == TurnMode::Conversation {
+        (
+            instructions::conversation(turn),
+            Vec::new(),
+            instructions::history(&turn.history),
+            turn.request.clone(),
+        )
     } else {
         let mut own_tools = turn_tools::definitions(turn, keeping.is_some());
         own_tools.extend(web_search::definitions());
@@ -4209,7 +4252,7 @@ async fn work(
     let asked = tilo_agent_turn::Asked {
         history,
         own_tools,
-        input_only,
+        mode,
         sees: turns.sees(),
         budget,
         most_rounds: loop_config.most_rounds,

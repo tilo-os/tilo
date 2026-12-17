@@ -4,17 +4,34 @@ use tilo_model_gateway::host_backend::protocol::{Content, Message, Role};
 
 use super::{Recalled, Turn, sub_agents};
 
+/// A reply in the current conversation without access to workspace tools.
+pub(super) fn conversation(turn: &Turn) -> String {
+    format!(
+        "You are {}. Answer the latest request directly in this conversation. \
+         Use previous messages as context. You have no tools. If a request needs \
+         access to an app or an action, explain the limitation. Never claim you \
+         performed an action.{}{}",
+        turn.agent.name,
+        clock(),
+        guidance(turn),
+    )
+}
+
+fn guidance(turn: &Turn) -> String {
+    turn.agent.told().map_or_else(String::new, |told| {
+        format!(
+            "\n\nWhat the person who keeps you told you about how to work for them. It holds \
+             beside everything above:\n{told}"
+        )
+    })
+}
+
 /// What the agent is told before every ask: what every agent a host runs is told, and after it
 /// what its person told it about how to work for them ([`super::Agent::told`]), when they told it
 /// anything. Workspace Skills are reached through the turn's ordinary action
 /// tools.
 pub(super) fn for_turn(turn: &Turn) -> String {
-    let told = turn.agent.told().map_or_else(String::new, |told| {
-        format!(
-            "\n\nWhat the person who keeps you told you about how to work for them. It holds \
-             beside everything above:\n{told}"
-        )
-    });
+    let told = guidance(turn);
     let every = format!(
         "You are {name}, an agent working in a Tilo workspace for its people. You run on the \
          workspace's server and act only through the tools you are given: they list, read and \

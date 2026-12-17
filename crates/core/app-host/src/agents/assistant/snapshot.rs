@@ -45,7 +45,10 @@ fn refused(reason: &str) -> ActionCallError {
 // Provider diagnostics can quote arbitrary parts of the input or response.
 fn refusal(error: &ModelRefusal) -> &'static str {
     match error {
-        ModelRefusal::CannotTake { .. } => NO_VISION,
+        ModelRefusal::CannotTake {
+            what: tilo_person_services::model_answers::Input::Picture,
+            ..
+        } => NO_VISION,
         ModelRefusal::DayLimitReached { .. } | ModelRefusal::InsufficientBudget { .. } => {
             "The assistant has too little budget left for this assessment."
         }

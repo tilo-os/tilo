@@ -398,6 +398,19 @@ impl RecordReads {
     ) -> Result<ResourceCopy, ActionCallError> {
         self.may_read_invocations(caller, &address.workspace)?;
         let broker = self.kept_invocations(&address.workspace).await;
+        if address
+            .record
+            .starts_with(tilo_action_services::workspace_invocations::REPLY_MODEL_PREFIX)
+        {
+            // A caption never asks for a list or joins an approval, even on
+            // a device which only holds the person's pending questions.
+            return match broker {
+                Some(broker) => {
+                    broker.read_invocations(caller, &address.workspace, &address.record, Vec::new())
+                }
+                None => Ok(ResourceCopy::Absent),
+            };
+        }
         // An app may act for a person, but the prompts for resources held only by this
         // device are for that person and their shell alone.
         let asked = self

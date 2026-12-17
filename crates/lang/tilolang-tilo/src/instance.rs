@@ -1747,6 +1747,64 @@ impl Instance {
             .unwrap_or_default()
     }
 
+    /// The browser may ask for the model of a displayed direct reply, never
+    /// for a general invocation or the approvals a native process follows.
+    #[must_use]
+    pub fn take_reply_model_reads(&self) -> BTreeSet<String> {
+        use tilo_action_services::workspace_invocations::ReplyModelRequest;
+        if self.app() != tilo_app_id::apps::ASSISTANT {
+            return BTreeSet::new();
+        }
+        self.host()
+            .map(|host| {
+                host.runtime().take_invoked_reads(
+                    tilo_action_services::workspace_invocations::REPLY_MODEL_PREFIX,
+                )
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|read| ReplyModelRequest::parse(read).is_some())
+            .take(64)
+            .collect()
+    }
+
+    /// Install only the model caption into a scoped read. A missing,
+    /// withdrawn, or malformed record withdraws a previously shown label.
+    pub fn set_reply_model(
+        &mut self,
+        workspace: &str,
+        read: &str,
+        value: Option<&serde_json::Value>,
+    ) {
+        use tilo_action_services::workspace_invocations::{ReplyModel, ReplyModelRequest};
+        if self.app() != tilo_app_id::apps::ASSISTANT {
+            return;
+        }
+        let Some(request) = ReplyModelRequest::parse(read) else {
+            return;
+        };
+        let caption = value
+            .and_then(|value| {
+                if let Ok(model) = serde_json::from_value::<ReplyModel>(value.clone()) {
+                    Some(model)
+                } else {
+                    // The decoder's error can quote the untrusted value.
+                    tracing::warn!("withdrawing a malformed reply model caption");
+                    None
+                }
+            })
+            .filter(|v| !workspace.is_empty() && !v.model.trim().is_empty())
+            .map(|v| crate::runtime::Invoked {
+                workspace: workspace.to_owned(),
+                id: request.turn.0.to_string(),
+                state: "ended".to_owned(),
+                provider: v.provider,
+                model: v.model,
+                ..crate::runtime::Invoked::default()
+            });
+        self.set_invoked(read, caption.as_ref());
+    }
+
     /// How each invocation the views read stands, as the host read its record: `None` for one
     /// whose record names nothing.
     pub fn set_invoked(&mut self, id: &str, invoked: Option<&crate::runtime::Invoked>) {

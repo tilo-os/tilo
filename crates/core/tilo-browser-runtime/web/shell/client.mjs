@@ -181,6 +181,23 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
     const rawApp = String(appId ?? '').trim();
     const canonicalApp = normalizeAppId(rawApp);
     const normAction = normalizeActionName(actionName);
+    // A child record (a channel, note, task, …) need not appear in the
+    // top-level catalogue. Its action already has a receiver. A package
+    // action with the same name can require a different argument or target.
+    if (typeof resource === 'string' && resource.startsWith('tl:') && resource.includes('/')) {
+      if (!resource.startsWith(`tl:${canonicalApp}:`)) return null;
+      const page = await actions()?.catalogue({
+        provider: canonicalApp, target: {resource, action: actionName}, max_results: 1,
+      });
+      for (const row of page?.rows ?? []) {
+        const provider = row.target?.provider ?? row.provider;
+        const address = row.target?.address ?? row.action?.address ?? row.address;
+        if (provider === canonicalApp && address?.resource === resource && address.action === actionName) {
+          return {provider, address};
+        }
+      }
+      return null;
+    }
     const cat = await catalogue();
     let list = cat.rows ?? cat.actions ?? [];
     if (canonicalApp) {
