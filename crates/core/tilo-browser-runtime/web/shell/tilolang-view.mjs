@@ -1983,6 +1983,53 @@ function dockMotion(surface) {
     exitHint(event);
     if (pointer?.layer?.contains(event.target)) leave();
   });
+  // A wheel takes over from keyboard focus even when the mouse hasn't
+  // moved. Keep DOM focus, but never tether a label to an offscreen icon.
+  let rolling;
+  function interrupt() {
+    if (!rolling) return;
+    const {lane, smooth} = rolling;
+    rolling = null;
+    if (smooth) lane.scrollBy({left:0, top:0, behavior:'instant'});
+  }
+  function wheel(event, lane) {
+    const vertical = !lane.classList.contains('across');
+    const span = vertical ? lane.clientHeight : lane.clientWidth;
+    const range = (vertical ? lane.scrollHeight : lane.scrollWidth) - span;
+    if (range <= 0) return;
+    const sign = !vertical && lane.matches(':dir(rtl)') ? -1 : 1;
+    const at = sign * (vertical ? lane.scrollTop : lane.scrollLeft);
+    const step = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? span : 1;
+    const delta = (vertical ? event.deltaY : event.deltaX * sign || event.deltaY) * step;
+    if (!delta) return;
+    // Preserve native trackpad momentum. Ease coarse wheel detents and
+    // accumulate against their destination so a fast spin loses no steps.
+    const smooth = !reduced.matches && !event.deltaX && Math.abs(delta) >= 48;
+    if (rolling && (rolling.lane !== lane || !smooth)) interrupt();
+    const from = smooth && rolling?.smooth ? rolling.to : at;
+    const to = Math.min(range, Math.max(0, from + delta));
+    if (to === from) {
+      if (from !== at) event.preventDefault();
+      return;
+    }
+    hideHint();
+    if (pointer?.layer) move(event);
+    rolling = {lane, smooth, to, x:event.clientX, y:event.clientY};
+    if (event.deltaX || (vertical && !smooth)) return;
+    lane.scrollTo({[vertical ? 'top' : 'left']:sign * to, behavior:smooth ? 'smooth' : 'instant'});
+    event.preventDefault();
+  }
+  surface.addEventListener('scrollend', event => {
+    if (rolling?.lane !== event.target) return;
+    const {lane, x, y} = rolling;
+    rolling = null;
+    const hit = surface.ownerDocument.elementFromPoint(x, y);
+    if (hit && lane.contains(hit) && hit.matches(':hover')) offerHint({target:hit});
+  }, true);
+  win.addEventListener('blur', interrupt);
+  surface.addEventListener('pointerdown', interrupt, true);
+  surface.addEventListener('keydown', interrupt, true);
+  reduced.addEventListener('change', interrupt);
   surface.addEventListener('pointerdown', hideHint);
   surface.addEventListener('pointercancel', hideHint);
   // Scrolling a document (including follow-end during a streamed reply)
@@ -2301,11 +2348,14 @@ function dockMotion(surface) {
   reduced.addEventListener('change', stop);
   win.addEventListener('blur', stop);
   return {
-    refresh,
-    rest() { stop(); hideHint(); },
+    refresh, wheel,
+    rest() { interrupt(); stop(); hideHint(); },
     dispose() {
       stop();
       hideHint();
+      interrupt();
+      win.removeEventListener('blur', interrupt);
+      reduced.removeEventListener('change', interrupt);
       surface.removeEventListener('pointerdown', hold);
       win.removeEventListener('pointerup', release, true);
       win.removeEventListener('pointercancel', cancel, true);
@@ -4493,8 +4543,10 @@ export function mountTilolangApp({
   // An ordinary wheel can traverse a single row of controls. Keep native
   // horizontal gestures, zoom, and scrolling the surrounding page at a stop.
   surface.addEventListener('wheel', ev => {
-    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.deltaX || !ev.deltaY) return;
+    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const strip = ev.target.closest?.('.w-scroll, .w-nav-head.shares-document > .w-toolbar');
+    if (dock && strip?.matches('.w-chrome-body .strip:has(.w-magnify)')) return dock.wheel(ev, strip);
+    if (ev.deltaX || !ev.deltaY) return;
     if (!strip?.matches('.strip.across, .w-toolbar') || strip.scrollWidth <= strip.clientWidth) return;
     const before = strip.scrollLeft;
     const step = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? strip.clientWidth : 1;

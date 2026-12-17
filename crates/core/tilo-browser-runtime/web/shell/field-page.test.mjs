@@ -2206,8 +2206,26 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved',x:start.x,y:start.y});
     await tab.waitFor("strip.querySelector('.w-magnify') && [...strip.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width>46)");
     assert.equal(await tab.evaluate('range()'), start.range, edge);
-    await tab.send('Input.dispatchMouseEvent', {type:'mouseWheel',x:start.x,y:start.y,deltaX:0,deltaY:100});
-    await tab.waitFor('at()>0');
+    // Focus an app, then spin the wheel without moving the pointer. The
+    // label must leave that app even though it keeps keyboard focus.
+    await tab.evaluate("strip.querySelector('button').focus()");
+    const key = side ? 'ArrowDown' : 'ArrowRight';
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:side?40:39});
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 1'");
+    await tab.evaluate(`window.offsets = []; strip.addEventListener('scroll', () => offsets.push(at()))`);
+    const wheel = () => tab.send('Input.dispatchMouseEvent', {type:'mouseWheel',x:start.x,y:start.y,deltaX:0,deltaY:100});
+    await wheel();
+    await wheel();
+    await tab.waitFor('offsets.includes(200)');
+    assert.ok(await tab.evaluate('offsets.some(x=>x>0 && x<200)'), edge);
+    assert.deepEqual(await tab.evaluate(`[document.activeElement.textContent,
+      document.querySelector('.w-dock-label')?.textContent === 'App 1']`), ['1',false], edge);
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+    await tab.evaluate('offsets.length = 0');
+    await wheel();
+    await tab.waitFor('offsets.includes(300)');
+    assert.deepEqual(await tab.evaluate('offsets'), [300], edge);
+    await tab.send('Emulation.setEmulatedMedia', {features:[]});
     await tab.evaluate("strip.querySelector('button').focus()");
     await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35});
     await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:2,y:2});
