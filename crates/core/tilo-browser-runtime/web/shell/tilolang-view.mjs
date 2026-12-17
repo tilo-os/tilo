@@ -274,6 +274,52 @@ function formatDraft(field, command) {
   });
 }
 
+// A tab list or segmented control dispatches one action with a different
+// value per button. Preserve the individual buttons (and keyboard focus).
+function controlKey(node) {
+  const key = node.tagName + ':' + node.dataset.k;
+  return node.dataset.val !== undefined && node.classList.contains('w-seg')
+    ? key + ':' + node.dataset.val : key;
+}
+
+// Enter the group once with Tab. Arrow navigation uses the same buttons
+// and typed change actions as a pointer, including individually bound items.
+function prepareSegments(root) {
+  for (const group of root.querySelectorAll('.w-seg-group:is([role="tablist"],[role="radiogroup"])')) {
+    const buttons = [...group.querySelectorAll(':scope > button.w-seg:enabled')];
+    const entry = buttons.find(b => b.classList.contains('active')) ?? buttons[0];
+    for (const button of buttons) button.tabIndex = button === entry ? 0 : -1;
+  }
+}
+
+// Only read geometry when selection actually changes. The highlight is
+// behind the labels and moves independently of their size and hit targets.
+function moveSelection(group, previous) {
+  if (previous.parentElement !== group || previous.classList.contains('active')) return;
+  const current = group.querySelector(':scope > .w-seg.active');
+  const win = group.ownerDocument.defaultView;
+  if (!current || !win?.KeyframeEffect || !('pseudoElement' in win.KeyframeEffect.prototype) ||
+      win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const width = current.offsetWidth;
+  if (!width || !previous.offsetWidth || current.offsetTop !== previous.offsetTop) return;
+  let left = previous.offsetLeft, span = previous.offsetWidth;
+  const prior = group.selectionMotion;
+  if (prior?.target === previous && prior.animation.playState !== 'finished') {
+    const progress = prior.animation.effect.getComputedTiming().progress ?? 1;
+    left += (prior.left - left) * (1 - progress);
+    span += (prior.span - span) * (1 - progress);
+    prior.animation.cancel();
+  }
+  const animation = current.animate([
+    {transform:'translateX(' + (left - current.offsetLeft) + 'px) scaleX(' + span / width + ')'},
+    {transform:'none'},
+  ], {pseudoElement:'::before', duration:180, easing:'cubic-bezier(.2,.75,.25,1)'});
+  group.selectionMotion = {animation, target:current, left, span};
+  animation.onfinish = animation.oncancel = () => {
+    if (group.selectionMotion?.animation === animation) delete group.selectionMotion;
+  };
+}
+
 /**
  * Lightweight, zero-dependency DOM morpher for `applyWebBody`.
  * Reuses live DOM nodes (preserving focus, caret, `<select>` popups, scroll, and CSS transitions)
@@ -285,7 +331,7 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
   const keyedOld = new Map();
   for (const child of oldChildren) {
     if (child.nodeType === 1 && child.dataset?.k) {
-      keyedOld.set(`${child.tagName}:${child.dataset.k}`, child);
+      keyedOld.set(controlKey(child), child);
     }
   }
 
@@ -295,7 +341,7 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
     let match = null;
 
     if (nextChild.nodeType === 1 && nextChild.dataset?.k) {
-      const k = `${nextChild.tagName}:${nextChild.dataset.k}`;
+      const k = controlKey(nextChild);
       match = keyedOld.get(k) || null;
       if (match) keyedOld.delete(k);
     }
@@ -450,7 +496,9 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     }
     return;
   }
+  const selected = existing.classList.contains('w-seg-group') && existing.querySelector(':scope > .w-seg.active');
   morphChildren(existing, next, activeEl, preserveInputValue);
+  if (selected) moveSelection(existing, selected);
 }
 
 // Use the same signed workspace action as desktop. A display name does not bind a recipient.
@@ -802,7 +850,7 @@ function composeOverview(root) {
 }
 
 // Move focus in visual order without taking the modified keys used to reorder items.
-function navigateStrip(event, lane, shortcut, vertical = false) {
+function navigateStrip(event, lane, shortcut, vertical = false, select = false) {
   if (event.defaultPrevented || event.isComposing || event.shiftKey || event.ctrlKey ||
       event.altKey || event.metaKey) return;
   const direction = vertical ? {ArrowUp:-1, ArrowDown:1} : {ArrowLeft:-1, ArrowRight:1};
@@ -813,9 +861,11 @@ function navigateStrip(event, lane, shortcut, vertical = false) {
   if (index < 0) return;
   const rtl = !vertical && lane.matches(':dir(rtl)');
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+    select ? (index + (rtl ? -step : step) + buttons.length) % buttons.length :
     Math.max(0, Math.min(buttons.length - 1, index + (rtl ? -step : step)));
   event.preventDefault();
   buttons[next].focus();
+  if (select && !buttons[next].classList.contains('active')) buttons[next].click();
 }
 
 // Keep a single strip of real commands, including their selection state and menus.
@@ -891,6 +941,8 @@ function composePageHeaders(root) {
     if (head?.querySelector('.w-sidebar-toggle') && head.querySelector('.w-view-tabs')) {
       bar.classList.add('shares-overview');
       head.classList.add('shares-window');
+      const title = head.querySelector(':scope > .w-nav-pane-title-wrap');
+      if (bar.dataset.carries && title) title.dataset.carries = bar.dataset.carries;
     }
   }
   for (const header of root.querySelectorAll('.w-nav-head')) {
@@ -3940,7 +3992,8 @@ export function mountTilolangApp({
       surface.innerHTML = html;
       if (html.includes('w-block-editor')) prepareProse(surface);
       if (reorder) prepareRuns(surface);
-      if (html.includes('w-nav-head')) composePageHeaders(surface);
+      if (html.includes('w-nav-head') || html.includes('w-view-tabs')) composePageHeaders(surface);
+      if (html.includes('w-seg-group')) prepareSegments(surface);
       if (html.includes('data-opens-item')) composeOverview(surface);
       if (html.includes('w-history-jump')) composeHistory(surface);
     } else {
@@ -3949,7 +4002,8 @@ export function mountTilolangApp({
       if (html.includes('w-block-editor')) prepareProse(tpl.content);
       if (isBrowser()) prepareBrowserPage(surface, tpl.content, submitted);
       if (reorder) prepareRuns(tpl.content);
-      if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
+      if (html.includes('w-nav-head') || html.includes('w-view-tabs')) composePageHeaders(tpl.content);
+      if (html.includes('w-seg-group')) prepareSegments(tpl.content);
       if (html.includes('data-opens-item')) composeOverview(tpl.content);
       if (html.includes('w-history-jump')) composeHistory(tpl.content);
       if (resolvedAppId === 'so.tilo.notes' && !noteDraft && active?.matches?.(noteEditor)
@@ -4948,6 +5002,12 @@ export function mountTilolangApp({
     // The IME owns Enter and Escape while a candidate is being chosen.
     // Some browsers finish composition before dispatching the final keydown.
     if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
+    if (ev.target.matches?.('.w-seg-group > button.w-seg')) {
+      const group = ev.target.parentElement;
+      const vertical = group.matches('[role="radiogroup"]') && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown');
+      navigateStrip(ev, group, ':scope > button.w-seg', vertical, true);
+      if (ev.defaultPrevented) return;
+    }
     if (ev.key === 'Escape') {
       const openOverflow = surface.querySelector('details.w-overflow-menu[open]');
       const nested = openOverflow?.querySelector('.w-menu-wrap.open > button');

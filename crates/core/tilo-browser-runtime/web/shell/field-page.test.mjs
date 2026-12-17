@@ -1664,6 +1664,120 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await tab.evaluate('pane.dispose()');
 });
 
+test('an overview shares its title row with window controls and leaves every action reachable', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const buttons = ['Close','Minimize','Maximize','Menu'].map(label =>
+    '<button class="w-btn plain icon-only" aria-label="' + label + '"></button>').join('');
+  const views = ['Home','Board','Threads'].map(label => '<button class="w-seg"><span>' + label + '</span></button>').join('');
+  const body = '<section class="w-window-frame controls-leading" style="height:400px;width:320px;flex:none">' +
+    '<header class="w-window-bar" data-carries="tasks"><div class="w-row" style="gap:6px">' + buttons +
+    '</div><span class="w-window-title">Tasks</span></header><div class="w-window-body"><div class="w-layer">' +
+    '<div class="w-nav-shell has-sidebar has-overview overview-only"><div class="w-nav-columns">' +
+    '<div class="w-nav-sidebar"><div class="w-nav-pane-head">Tasks</div></div><div class="w-nav-overview">' +
+    '<div class="w-nav-pane-head"><div class="w-nav-pane-title-wrap"><button class="w-btn icon-only w-sidebar-toggle"></button>' +
+    '<span class="w-nav-pane-title">Today</span><span class="w-badge">11</span></div><div class="w-nav-pane-actions">' +
+    '<button class="w-btn primary"><svg class="tilo-glyph"></svg><span>New task</span></button>' +
+    '<div class="w-seg-group w-view-tabs">' + views + '</div><button class="w-btn icon-only">⌕</button>' +
+    '<details class="w-overflow-menu"><summary class="w-btn icon-only">…</summary></details>' +
+    '</div></div></div></div></div></div></div></section>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, css:${JSON.stringify(css)}, body:${JSON.stringify(body)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1024,height:720,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const failures = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',onReady}));
+    const frame = pane.surface.querySelector('section');
+    const label = frame.querySelector('.w-nav-pane-title');
+    const bar = frame.querySelector('header');
+    const controls = [...frame.querySelectorAll('button,summary')];
+    const failed = [];
+    for (const leading of [true,false]) {
+      frame.classList.toggle('controls-leading',leading);
+      for (const width of [320,390,528,700,920]) {
+        frame.style.width = width + 'px';
+        const r = label.getBoundingClientRect();
+        const top = bar.getBoundingClientRect();
+        if (r.top < top.top || r.bottom > top.bottom || label.scrollWidth > label.clientWidth ||
+            label.closest('[data-carries]')?.dataset.carries !== 'tasks') failed.push([leading,width,'title']);
+        for (const b of controls) {
+          const box = b.getBoundingClientRect();
+          if (!box.width || !b.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))) {
+            failed.push([leading,width,b.getAttribute('aria-label') || b.textContent]);
+          }
+        }
+      }
+    }
+    return failed;
+  })()`);
+  assert.deepEqual(failures,[]);
+});
+
+test('view tabs keep focus and reverse the moving highlight without shifting the buttons', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    function page(active) {
+      const options = ['Home','Board','Unavailable','Threads'].map((title, index) =>
+        '<button role="tab" class="w-seg' + (active === index ? ' active' : '') +
+        '" aria-selected="' + (active === index) + '" data-k="views" data-val="' + index +
+        '" data-a="fire" data-ev="change"' + (index === 2 ? ' disabled' : '') + '>' + title + '</button>');
+      return JSON.stringify({ok:true, handle:1, css:${JSON.stringify(css)},
+        body:'<div role="tablist" class="w-seg-group w-view-tabs" data-k="views">' + options.join('') + '</div>'});
+    }
+    export function web_open_app() { window.sent = []; return page(0); }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      sent.push([cmd.key,cmd.event,cmd.value]);
+      return page(Number(cmd.value));
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/tasks',appId:'so.tilo.tasks',onReady}));
+    window.buttons = [...pane.surface.querySelectorAll('button')];
+    window.press = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown',
+      {key,bubbles:true,cancelable:true}));
+    window.highlight = button => button.getAnimations({subtree:true}).find(a => a.effect.pseudoElement === '::before');
+    buttons[0].focus();
+  })()`);
+  const moved = await tab.evaluate(`(() => {
+    const positions = () => buttons.map(b => [b.offsetLeft,b.offsetWidth]);
+    const pose = b => b.offsetLeft + new DOMMatrix(getComputedStyle(b,'::before').transform).m41;
+    const initial = JSON.stringify(positions());
+    press('ArrowRight');
+    const first = highlight(buttons[1]);
+    first.pause();
+    first.currentTime = 40;
+    const mid = pose(buttons[1]);
+    press('ArrowLeft');
+    const back = highlight(buttons[0]);
+    back.pause();
+    back.currentTime = 0;
+    const continuous = Math.abs(mid - pose(buttons[0])) < .1;
+    back.finish();
+    return [continuous, first.playState, mid > buttons[0].offsetLeft && mid < buttons[1].offsetLeft,
+      JSON.stringify(positions()) === initial, buttons[0] === document.activeElement];
+  })()`);
+  assert.deepEqual(moved,[true,'idle',true,true,true]);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.deepEqual(await tab.evaluate(`(() => {
+    pane.surface.dir = 'rtl';
+    press('ArrowRight');
+    const still = !highlight(buttons[3]) && document.activeElement === buttons[3];
+    press('ArrowRight');
+    return [still, document.activeElement === buttons[1], buttons.filter(b => !b.disabled && !b.tabIndex).length, sent];
+  })()`), [true,true,1,['1','0','3','1'].map(value => ['views','change',value])]);
+});
+
 test('window controls share a reveal within one window and remain legible on touch', async t => {
   const tab = await fixture(t, null, {}, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],

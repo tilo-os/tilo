@@ -1511,6 +1511,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 
 /* ── Segmented Controls & ViewTabs ── */
 .w-seg-group {
+  position: relative; isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1522,6 +1523,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-seg-group.fill { display: flex; width: 100%; }
 .w-seg-group.fill .w-seg { flex: 1 1 0%; }
 .w-seg {
+  position: relative;
   appearance: none;
   border: 0;
   background: transparent;
@@ -1538,9 +1540,16 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   cursor: pointer;
 }
 .w-seg:hover:not(:disabled) { color: var(--tilo-text); }
-.w-seg.active {
-  background: var(--tilo-selected);
-  color: var(--tilo-text);
+.w-seg.active { color: var(--tilo-text); }
+.w-seg.active::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  transform-origin: left center; border-radius: inherit; background: var(--tilo-selected);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-seg { transition: color var(--tilo-fade, 120ms) ease; }
+}
+@media (forced-colors: active) {
+  .w-seg.active { outline: 1px solid Highlight; outline-offset: -2px; }
 }
 
 /* ── Badges, Chips, Avatars ── */
@@ -3319,19 +3328,56 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 /* With the sidebar folded, the overview title and actions are the
    window header. Reserve space on the first line only so tabs still span
    the entire pane. A window tab strip always keeps its own band. */
-@container app-window (500px <= width <= 768px) {
+@container app-window (width >= 320px) {
   .w-window-bar.shares-overview {
-    position: absolute; inset: 0 0 auto auto; z-index: 2;
-    .controls-leading > & { inset: 0 auto auto 0; }
-    width: 188px; height: 52px; border: none; background: transparent;
+    position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: 2;
+    .controls-leading > & { inset-inline: 0 auto; }
+    width: var(--window-controls); height: 52px; border: none; background: transparent;
     & > .w-window-title {
       position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
     }
   }
   .w-nav-pane-head.shares-window { gap: 6px; padding-inline: 10px; }
   .w-nav-pane-head.shares-window .w-kbd { display: none; }
-  .w-nav-pane-head.shares-window::after { content: ""; flex: 0 0 174px; }
+  .w-nav-pane-head.shares-window::after { content: ""; flex: 0 0 calc(var(--window-controls) - 14px); }
   .controls-leading > .w-window-body .w-nav-pane-head.shares-window::after { order: -1; }
+}
+@container app-window (width > 768px) {
+  .controls-leading > .w-window-body .w-nav-shell.has-sidebar:not([data-sidebar-collapsed="1"]):has(> .w-nav-columns > .w-nav-overview > .w-nav-pane-head.shares-window) {
+    & > .w-nav-columns > .w-nav-sidebar > .w-nav-pane-head {
+      padding-inline-start: var(--window-controls); min-height: 52px;
+    }
+    & > .w-nav-columns > .w-nav-overview > .w-nav-pane-head.shares-window::after { display: none; }
+  }
+}
+/* Keep the window controls and the current list on one line. Use the
+   full second line for the view picker and its most frequent actions. */
+@container app-window (320px <= width < 544px) {
+  .w-nav-pane-head.shares-window:has(.w-view-tabs) {
+    padding: 4px 8px 8px; gap: 4px;
+    & > .w-nav-pane-title-wrap { min-height: 44px; gap: 4px; }
+    & > .w-nav-pane-actions > .w-view-tabs {
+      order: 1; flex: 1 0 calc(100% - 100px); min-width: 0;
+    }
+    & > .w-nav-pane-actions > button:is(.icon-only,.primary:has(> .tilo-glyph)) {
+      order: 2; width: 44px; height: 44px; padding: 0; flex: none;
+    }
+    & > .w-nav-pane-actions > button.primary:has(> .tilo-glyph) > span {
+      position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden;
+    }
+    & > .w-nav-pane-actions > .w-view-tabs .w-seg { padding-inline: 4px; min-height: 36px; }
+    & :is(.w-sidebar-toggle, .w-overflow-menu > summary) { width: 44px; height: 44px; }
+  }
+}
+@container app-window (320px <= width < 410px) {
+  .w-nav-pane-head.shares-window .w-view-tabs .w-seg:has(> span) > .tilo-glyph { display: none; }
+}
+@container app-window (320px <= width < 380px) {
+  .w-window-frame:has(> .w-window-bar > .w-row > :nth-child(4)) .w-nav-pane-head.shares-window {
+    & .w-overflow-menu { order: 3; }
+    & .w-view-tabs { flex-basis: calc(100% - 148px); }
+    & .w-view-tabs .w-seg { padding-inline: 2px; }
+  }
 }
 .w-place-controls { transition: opacity var(--tilo-fade, 120ms) ease; }
 @media (hover: hover) {
