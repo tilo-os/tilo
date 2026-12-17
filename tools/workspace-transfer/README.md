@@ -29,6 +29,39 @@ Keep the plaintext archives private. Only use archives you made and reviewed you
   review on the old system. The tool only inspects the requested collection. Review inbound
   references and any associations outside these views before using the copies.
 
+## Native content from a recent workspace
+
+With the original matching CLI and daemon running on their own storage, choose the local
+workspace you own from `tilo --json do account/workspaces#list`. Select one collection
+at a time. For example, review Notes first, then export to a new file.
+
+```sh
+python3 transfer.py inspect notes "$SOURCE" notes-review.json --native-source
+python3 transfer.py export notes "$SOURCE" notes --native-source
+```
+
+Repeat with `tasks` or `files` and separate filenames as needed. Use the ordinary import
+commands below in the separate destination. Omit `--native-source` for the historical
+Issues and Pages interfaces. There is no automatic fallback between formats.
+
+The native reader uses the app listing, record fields and each note's Markdown action.
+It accepts plain backlog and done tasks and uniquely titled notes in tree order. Keep
+pinned or archived notes, rich embeds, task details, projects, tags and unfamiliar fields
+on the source. Review empty, multiline, padded or title-prefixed note bodies manually
+because the Markdown action can trim text or omit a repeated heading. Check the exported
+Markdown against the original before importing. Discussions and inbound relationships
+outside these views cannot be inventoried. Files use the same complete text reads as below.
+
+The fictional native check used 477e1436bbd8 with a separate d6fc96f9bca development
+destination. This covers those interfaces only. To check the two-record sample in
+`check.py`, create its tasks and nested notes with `so.tilo.tasks#new_tasks` and
+`so.tilo.notes#new_note`, passing the first note's item address as the second note's
+parent. Create the files as below. Export all three collections into a new directory
+as `tasks`, `notes` and `files`. Restart the source and run
+`python3 check.py "$SOURCE" "$ARCHIVE_DIRECTORY" --check-source` to compare fresh
+exports with both the original bytes and the expected sample. Then follow the destination
+interruption and restart check below.
+
 ## Run
 
 On the historical side use the workspace UUID and a new output filename. Each command exports

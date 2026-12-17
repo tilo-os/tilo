@@ -180,7 +180,36 @@ def historical(workspace, kind):
     return rows
 
 
-def records(workspace, app, collection, addresses=None):
+def native_record(kind, row):
+    # Only the defaults exposed by the native record reader can be discarded.
+    data = dict(row)
+    result = {"title": data.pop("title")}
+    empty = {"count": 0}
+    if kind == "notes":
+        result["body"] = data.pop("body")
+        if "parent" in data:
+            result["parent"] = data.pop("parent")
+        defaults = dict(images=empty, pinned=False, archived=False, tags=empty,
+                        reactions=empty, reacted="", source="", origin="", by="", service="",
+                        page="", created="", updated="", chosen="", chosen_count=0)
+    else:
+        done = data.pop("done")
+        result["done"] = done
+        data.pop("number")
+        defaults = dict(notes="", status={"variant": "done" if done else "backlog"},
+                        due=None, at=None, remind=None, assignee=None, contact=None,
+                        assigned_by=None, assigned_at=None, assignment_generation=None,
+                        resume_after_run=None, labels=empty, project=None, priority={"variant": "none"},
+                        estimate=None, parent=None, attachments={"count": 0, "items": []},
+                        origin=None, url=None, work=None, handoff=None, attempts=empty,
+                        waiting_for="", waiting_until=None, waiting_on="", related=empty)
+    changed = sorted(k for k in data.keys() | defaults.keys()
+                     if k not in data or k not in defaults or data[k] != defaults[k])
+    require(not changed, f"Native {kind} require manual review: {changed}")
+    return result
+
+
+def records(workspace, app, collection, addresses=None, *, source=False):
     listing = cli(workspace, "ls", app)
     require(not listing.get("cursor"), "Incomplete app listing")
     root = "Notebook" if collection == "notes" else "Tasks"
@@ -193,6 +222,13 @@ def records(workspace, app, collection, addresses=None):
     page = cli(workspace, "read", roots[0]["path"])
     require(not page.get("cursor"), "Incomplete read")
     fields = page["fields"]["fields"]
+    if source:
+        if collection == "notes":
+            require(set(fields) == {"notes", "tags", "notice"} and not fields["notice"]
+                    and fields["tags"]["count"] == 0, "Review notebook metadata or tags")
+        else:
+            require(set(fields) == {"items", "projects", "origins", "numbers"}
+                    and fields["origins"]["count"] == 0, "Review task origins or metadata")
     group = fields[collection]
     items = group.get("items", [])
     require(len(items) == group["count"], "Truncated collection")
@@ -203,16 +239,22 @@ def records(workspace, app, collection, addresses=None):
     positions = {}
     for item in items:
         address = item["item"]
-        require(address not in positions, "Duplicate destination record")
+        require(address not in positions, "Duplicate native record")
         if addresses is not None:
             addresses.append(address)
         row = item["fields"]
         if collection == "notes":
+            if source:
+                # The native exporter trims the body and elides a matching first heading.
+                plain = row["body"]
+                require(plain and plain.strip() == plain and not plain.startswith(row["title"])
+                        and "\n" not in plain and "\r" not in plain,
+                        "Review empty, multiline, padded or title-prefixed note bodies")
             parent = row.pop("parent")
             if parent is not None:
                 row["parent"] = positions["tl:" + app + ":" + parent["id"]]
             paths = [r["path"] for r in listing["rows"] if r["id"] == item["item"]]
-            require(len(paths) == 1, "Cannot locate imported note")
+            require(len(paths) == 1, "Cannot locate native note")
             markdown = cli(workspace, "do", paths[0] + "#export_markdown")["result"]
             heading = "# " + row["title"] + "\n\n"
             require(markdown.startswith(heading), "Note title differs")
@@ -293,12 +335,24 @@ def unique_object(pairs):
     return result
 
 
-def snapshot(workspace, kind):
+def snapshot(workspace, kind, native=False):
     if kind == "files":
         rows = export_files(workspace)
         files_by_path(rows)
         return rows
+    if native:
+        rows = records(workspace, "so.tilo." + kind, "notes" if kind == "notes" else "items",
+                       source=True)
+        return simple(kind, [native_record(kind, row) for row in rows])
     return simple(kind, historical(workspace, kind))
+
+
+def require_owner(workspace):
+    account = subprocess.run(["tilo", "--json", "do", "account/workspaces#list"],
+                             check=True, stdout=subprocess.PIPE)
+    workspaces = json.loads(account.stdout)["result"]["workspaces"]
+    require(any(w["id"] == str(workspace) and w["role"] == "owner" and w["kept_here"]
+                for w in workspaces), "Choose a local workspace you own")
 
 
 def main():
@@ -308,9 +362,15 @@ def main():
     parser.add_argument("workspace", type=UUID)
     parser.add_argument("file", type=Path)
     parser.add_argument("--confirm-destination", type=UUID)
+    parser.add_argument("--native-source", action="store_true",
+                        help="Read native Notes, Tasks or Files from a local workspace you own")
     args = parser.parse_args()
+    if args.native_source and args.operation == "import":
+        parser.error("--native-source is only for inspect and export")
     kind = args.kind
     os.umask(0o077)
+    if args.native_source:
+        require_owner(args.workspace)
     if args.operation == "inspect":
         report = {"kind": kind, "outside_scope": [
             "Other collections and inbound references", "Identity, membership and grants",
@@ -324,7 +384,7 @@ def main():
                 if report["unsupported"]:
                     report["retain_entire_collection"] = True
             else:
-                rows = snapshot(args.workspace, kind)
+                rows = snapshot(args.workspace, kind, args.native_source)
             report["readable_records"] = len(rows)
         except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
             report["retain_entire_collection"] = True
@@ -333,9 +393,9 @@ def main():
             json.dump(report, out, indent=2)
         require("retain_entire_collection" not in report, "Review the collection manifest")
     elif args.operation == "export":
-        rows = snapshot(args.workspace, kind)
+        rows = snapshot(args.workspace, kind, args.native_source)
         require(rows, "No records found. No archive written.")
-        data = snapshot(args.workspace, kind)
+        data = snapshot(args.workspace, kind, args.native_source)
         require(data == rows, "Source changed during export")
         with args.file.open("x", encoding="utf-8") as out:
             json.dump({"version": 1, "source": str(args.workspace), "kind": kind, "rows": data}, out)
@@ -347,11 +407,7 @@ def main():
                 and isinstance(archive["rows"], list), "Unexpected archive fields")
         require(type(archive["version"]) is int and archive["version"] == 1 and archive["kind"] == kind and archive["rows"]
                 and UUID(archive["source"]) != args.workspace, "Invalid archive or same workspace")
-        account = subprocess.run(["tilo", "--json", "do", "account/workspaces#list"],
-                                 check=True, stdout=subprocess.PIPE)
-        workspaces = json.loads(account.stdout)["result"]["workspaces"]
-        require(any(w["id"] == str(args.workspace) and w["role"] == "owner" and w["kept_here"]
-                    for w in workspaces), "Choose a local workspace you own")
+        require_owner(args.workspace)
         if kind == "files":
             restore_files(args.workspace, archive["rows"])
         else:

@@ -26,6 +26,24 @@ def fixture(directory):
             json.dump({"version": 1, "source": source, "kind": kind, "rows": rows}, out)
 
 
+def check_source(workspace, directory):
+    """Compare a reopened fictional source with both its archives and the expected content."""
+    with tempfile.TemporaryDirectory() as scratch:
+        expected = Path(scratch) / "expected"
+        fixture(expected)
+        for kind in ("tasks", "notes", "files"):
+            output = Path(scratch) / kind
+            subprocess.run([sys.executable, str(Path(transfer.__file__)), "export", kind,
+                            str(workspace), str(output), "--native-source"], check=True)
+            transfer.require(output.read_bytes() == (directory / kind).read_bytes(),
+                             f"{kind} changed on reopen")
+            rows = json.loads(output.read_bytes())["rows"]
+            wanted = json.loads((expected / kind).read_bytes())["rows"]
+            if kind == "files":
+                rows.sort(key=lambda row: row["path"])
+            transfer.require(rows == wanted, f"Unexpected {kind} content")
+
+
 def check(workspace, directory, interrupt):
     for kind in ("tasks", "notes", "files"):
         archive = directory / kind
@@ -86,7 +104,13 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--interrupt", action="store_true")
     parser.add_argument("--fixture", action="store_true")
+    parser.add_argument("--check-source", action="store_true")
     args = parser.parse_args()
+    if args.check_source:
+        if args.fixture or args.interrupt:
+            parser.error("--check-source reads an existing fixture only")
+        check_source(args.workspace, args.directory)
+        sys.exit(0)
     if args.fixture:
         fixture(args.directory)
     check(args.workspace, args.directory, args.interrupt)
