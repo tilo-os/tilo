@@ -140,9 +140,17 @@ impl Default for DrawingProps {
 impl Described for Drawing {
     type Props = DrawingProps;
 
-    fn from_props(_key: &str, props: DrawingProps) -> Self {
+    fn from_props(key: &str, props: DrawingProps) -> Self {
         let mut drawing = Self::default();
         drawing.set_props(props);
+        if !key.is_empty()
+            && (drawing.on_drag.is_some()
+                || drawing.on_drag_end.is_some()
+                || drawing.on_drag_at.is_some()
+                || drawing.on_release_at.is_some())
+        {
+            drawing.drag.key = Some(key.to_owned());
+        }
         drawing
     }
 

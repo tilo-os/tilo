@@ -509,6 +509,27 @@ impl Shape {
     }
 }
 
+/// A preview can rebuild a drawing and move its bounds on every pointer
+/// event. Keep only the pointer, never callbacks from the old view.
+#[derive(Default)]
+struct DrawingDrag {
+    key: Option<String>,
+    cursor: Point,
+    held: bool,
+}
+
+struct HeldPointer(Point);
+
+impl Drop for DrawingDrag {
+    fn drop(&mut self) {
+        if self.held
+            && let Some(key) = self.key.take()
+        {
+            tilo_ui_base::motion::keep(key, None, HeldPointer(self.cursor));
+        }
+    }
+}
+
 /// Shapes drawn with the design system over a box of their own.
 #[expect(
     clippy::struct_excessive_bools,
@@ -532,7 +553,7 @@ pub struct Drawing {
     /// theme other than the running one. `None` draws them in the running theme.
     pub(crate) theme: Option<Theme>,
     rect: Rect,
-    last_cursor: Point,
+    drag: DrawingDrag,
     /// Each number of [`Self::shapes`] on its way from the reading before, while one moves: empty
     /// at rest, when the shapes are drawn as they are.
     moving: Vec<MotionValue<f64>>,
@@ -573,8 +594,6 @@ pub struct Drawing {
     pub(crate) on_pan_start: Option<Box<dyn FnMut(f64, f64)>>,
     pub(crate) on_pan_at: Option<Box<dyn FnMut(f64, f64)>>,
     pub(crate) on_pan_end: Option<Box<dyn FnMut(f64, f64)>>,
-    /// Whether a drag is under way: the pointer moves it until the button comes up.
-    dragging: bool,
     /// Whether the middle button is holding the drawing while it is panned.
     panning: bool,
     /// A radius, in logical pixels, its shapes are clipped to, so what a view zooms past its box
@@ -944,20 +963,20 @@ impl Drawing {
     /// drag from press to release, a wheel turn, a pinch. Answers whether it is one this drawing
     /// takes, so a window can stop the event there instead of scrolling or panning under it.
     pub(crate) fn gesture(&mut self, event: &WindowEvent, scale_factor: f64) -> bool {
-        if self.dragging
+        if self.drag.held
             && let Some(cancel) = self.on_drag_cancel.as_mut()
             && (matches!(event, WindowEvent::Focused(false))
                 || matches!(event, WindowEvent::KeyboardInput {event,..} if event.state == ElementState::Pressed && event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)))
         {
-            self.dragging = false;
+            self.drag.held = false;
             cancel();
             return true;
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                self.last_cursor = Point::new(position.x / scale_factor, position.y / scale_factor);
-                let (x, y) = self.fraction(self.last_cursor);
-                if self.rect.contains(self.last_cursor)
+                self.drag.cursor = Point::new(position.x / scale_factor, position.y / scale_factor);
+                let (x, y) = self.fraction(self.drag.cursor);
+                if self.rect.contains(self.drag.cursor)
                     && let Some(pointer) = self.on_pointer.as_mut()
                 {
                     pointer(x, y);
@@ -970,7 +989,7 @@ impl Drawing {
                     }
                     return true;
                 }
-                if self.dragging {
+                if self.drag.held {
                     if let Some(drag) = self.on_drag.as_mut() {
                         drag(x, y);
                     }
@@ -990,9 +1009,9 @@ impl Drawing {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } if self.rect.contains(self.last_cursor) => {
-                self.dragging = true;
-                let (x, y) = self.fraction(self.last_cursor);
+            } if self.rect.contains(self.drag.cursor) => {
+                self.drag.held = true;
+                let (x, y) = self.fraction(self.drag.cursor);
                 if let Some(pressure) = tilo_ui_base::pen::current().map(|pen| pen.pressure)
                     && let Some(pen) = self.on_pen.as_mut()
                 {
@@ -1011,9 +1030,9 @@ impl Drawing {
                 state: ElementState::Pressed,
                 button: MouseButton::Middle,
                 ..
-            } if self.rect.contains(self.last_cursor) => {
+            } if self.rect.contains(self.drag.cursor) => {
                 self.panning = true;
-                let (x, y) = self.fraction(self.last_cursor);
+                let (x, y) = self.fraction(self.drag.cursor);
                 if let Some(start) = self.on_pan_start.as_mut() {
                     start(x, y);
                 }
@@ -1028,7 +1047,7 @@ impl Drawing {
                     return false;
                 }
                 self.panning = false;
-                let (x, y) = self.fraction(self.last_cursor);
+                let (x, y) = self.fraction(self.drag.cursor);
                 if let Some(end) = self.on_pan_end.as_mut() {
                     end(x, y);
                 }
@@ -1039,11 +1058,11 @@ impl Drawing {
                 button: MouseButton::Left,
                 ..
             } => {
-                if !self.dragging {
+                if !self.drag.held {
                     return false;
                 }
-                self.dragging = false;
-                let (x, y) = self.fraction(self.last_cursor);
+                self.drag.held = false;
+                let (x, y) = self.fraction(self.drag.cursor);
                 if let Some(end) = self.on_drag_end.as_mut() {
                     end(x, y);
                 }
@@ -1052,7 +1071,7 @@ impl Drawing {
                 }
                 true
             }
-            WindowEvent::MouseWheel { delta, .. } if self.rect.contains(self.last_cursor) => {
+            WindowEvent::MouseWheel { delta, .. } if self.rect.contains(self.drag.cursor) => {
                 let (across, down) = match delta {
                     winit::event::MouseScrollDelta::LineDelta(x, y) => {
                         (f64::from(*x) * WHEEL_LINE, f64::from(*y) * WHEEL_LINE)
@@ -1065,7 +1084,7 @@ impl Drawing {
                 wheel(across, down);
                 true
             }
-            WindowEvent::PinchGesture { delta, .. } if self.rect.contains(self.last_cursor) => {
+            WindowEvent::PinchGesture { delta, .. } if self.rect.contains(self.drag.cursor) => {
                 let Some(pinch) = self.on_pinch.as_mut() else {
                     return false;
                 };
@@ -1086,6 +1105,13 @@ impl Widget for Drawing {
         _theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
+        if let Some(key) = &self.drag.key
+            && !self.drag.held
+            && let Some(HeldPointer(cursor)) = tilo_ui_base::motion::take_kept(key)
+        {
+            self.drag.cursor = cursor;
+            self.drag.held = true;
+        }
         self.layout_dirty = false;
         let size = if self.fills_width {
             Size {
@@ -1154,7 +1180,7 @@ impl Widget for Drawing {
     }
 
     fn wants_pointer_capture(&self) -> bool {
-        self.dragging
+        self.drag.held
             && (self.on_drag.is_some()
                 || self.on_drag_end.is_some()
                 || self.on_drag_at.is_some()
@@ -1173,8 +1199,8 @@ impl Widget for Drawing {
             // under it.
             WindowEvent::CursorMoved { .. } => {
                 if self.on_hover.is_some() {
-                    let under = if self.rect.contains(self.last_cursor) {
-                        self.shape_at(self.last_cursor, 1.0)
+                    let under = if self.rect.contains(self.drag.cursor) {
+                        self.shape_at(self.drag.cursor, 1.0)
                     } else {
                         None
                     };
@@ -1186,8 +1212,8 @@ impl Widget for Drawing {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } if self.rect.contains(self.last_cursor) => {
-                if let Some(index) = self.shape_at(self.last_cursor, 1.0)
+            } if self.rect.contains(self.drag.cursor) => {
+                if let Some(index) = self.shape_at(self.drag.cursor, 1.0)
                     && let Some(press) = self.on_press.as_mut()
                 {
                     press(index);
