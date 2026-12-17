@@ -35,7 +35,7 @@ case " $* " in
   *' -fP '*) printf '/dev/loop-test\n' ;;
 esac
 EOF
-cp "$repo/os/tests/disk-image-python-stub.sh" "$work/bin/python3"
+cp "$repo/os/tests/fixtures/disk-image-python-stub.sh" "$work/bin/python3"
 cat >"$work/bin/mount" <<EOF
 #!/bin/sh
 printf 'mount %s\n' "\$*" >>'$work/storage-order'
