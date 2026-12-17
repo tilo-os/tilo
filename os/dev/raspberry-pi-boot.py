@@ -68,7 +68,7 @@ def verified_files(board, stage):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"expected regular boot file {name}")
         with path.open("rb") as source:
-            data = source.read(4 * 1024 * 1024)
+            data = source.read(4 * 1024 * 1024 + 1)
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"checksum mismatch for {name}")
         files[name] = data
@@ -77,9 +77,7 @@ def verified_files(board, stage):
     return files
 
 
-def install(board, stage, esp):
-    files = verified_files(board, stage)
-    loader = esp / "EFI/BOOT/BOOTAA64.EFI"
+def verify_loader(loader):
     if not loader.is_file() or loader.is_symlink() or not 0 < loader.stat().st_size <= 9 * 1024 * 1024:
         raise ValueError("the ESP lacks the ARM64 fallback loader EFI/BOOT/BOOTAA64.EFI")
     spec = importlib.util.spec_from_file_location("loader", DEV / "verify-development-loader.py")
@@ -87,6 +85,33 @@ def install(board, stage, esp):
     spec.loader.exec_module(verifier)
     data, _ = verifier.envelope.normalized_image(loader, require_certificate=False)
     verifier.require_native_application(data, "aarch64")
+
+
+def verify_disk(board, stage, disk):
+    """Check the actual SD image without a loop device or a mounted filesystem."""
+    table = json.loads(subprocess.check_output(["sfdisk", "--json", disk]))["partitiontable"]
+    esps = [part for part in table["partitions"]
+            if part["type"].lower() == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"]
+    if table["label"] != "gpt" or table["unit"] != "sectors" or len(esps) != 1:
+        raise ValueError("expected one EFI system partition on a GPT disk")
+    image = f"{disk}@@{esps[0]['start'] * table['sectorsize']}"
+    # Extract every root-level tree to catch a leftover for a different Pi.
+    subprocess.run(["mcopy", "-i", image, "::/*.dtb", stage], check=True)
+    trees = {path.name.casefold() for path in stage.iterdir()}
+    if trees != {name for name in BOARD_FILES[board] if name.endswith(".dtb")}:
+        raise ValueError(f"unexpected device trees for {board}: {sorted(trees)}")
+    for name in (*firmware(board), *UBOOT, "config.txt", "EFI/BOOT/BOOTAA64.EFI"):
+        if not name.endswith(".dtb"):
+            subprocess.run(["mcopy", "-i", image, f"::/{name}", stage / Path(name).name], check=True)
+    verify_loader(stage / "BOOTAA64.EFI")
+    files = verified_files(board, stage)
+    if (stage / "config.txt").read_bytes() != files["config.txt"]:
+        raise ValueError("unexpected SD boot configuration")
+
+
+def install(board, stage, esp):
+    files = verified_files(board, stage)
+    verify_loader(esp / "EFI/BOOT/BOOTAA64.EFI")
     existing = {entry.name.casefold() for entry in esp.iterdir()}
     # A second Pi tree could start U-Boot on a different board from the
     # one the kernel image was sealed for. Check before writing any files.
@@ -112,6 +137,7 @@ def main():
     parser.add_argument("board", choices=BOARD_FILES)
     parser.add_argument("stage", type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify-disk", type=Path, metavar="RAW")
     mode.add_argument("--install", type=Path, metavar="ESP")
     mode.add_argument("--check-profile", action="store_true", help="check the image profile on stdin before staging")
     args = parser.parse_args()
@@ -120,7 +146,9 @@ def main():
         if (not isinstance(profile, dict) or profile.get("schema_version") != 1
                 or profile.get("architecture") != "aarch64" or profile.get("id") != args.board):
             raise ValueError(f"the image is not built for {args.board}")
-    if args.install is None:
+    if args.verify_disk is not None:
+        verify_disk(args.board, args.stage, args.verify_disk)
+    elif args.install is None:
         prepare(args.board, args.stage)
     else:
         install(args.board, args.stage, args.install)

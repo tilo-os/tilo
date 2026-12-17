@@ -91,5 +91,33 @@ PY
     test ! -e "$esp/start4.elf"
     test ! -e "$esp/fixup4.dat"
   fi
+  # Exercise the same conversion and readback as the real SD export,
+  # including a nonzero GPT offset. No host block device is involved.
+  disk="$dir/disk.img"
+  truncate -s 100M "$disk"
+  printf 'label: gpt\nstart=2048, size=196608, type=U\n' | sfdisk "$disk" >/dev/null
+  dd if="$dir/fat.img" of="$disk" bs=1M seek=1 conv=notrunc,sparse status=none
+  mkdir "$dir/disk"
+  qemu-img convert -f raw -O qcow2 "$disk" "$dir/disk/disk.qcow2"
+  printf '%s\n' "$board" > "$dir/board"
+  printf 'test revision\n' > "$dir/revision"
+  printf 'test digest\n' > "$dir/digest"
+  (cd "$repo" && bash tools/ci/publish/board-sd.sh "$board" "$dir" "$dir/export")
+  (cd "$dir/export" && sha256sum -c SHA256SUMS && test -s uboot-tools-*.src.rpm)
+  zstd -dc "$dir/export/tilo-dev-$board.img.zst" | cmp "$disk" -
+  mkdir "$dir/bad"
+  if python3 -I "$helper" "$other" "$dir/bad" --verify-disk "$disk" 2>"$dir/log"; then
+    echo "accepted a $board disk as $other" >&2
+    exit 1
+  fi
+  grep -Fq 'unexpected device trees' "$dir/log"
+  mkdir "$dir/damaged"
+  printf 'broken' > "$dir/broken"
+  mcopy -o -i "$disk@@1048576" "$dir/broken" ::/u-boot.bin
+  if python3 -I "$helper" "$board" "$dir/damaged" --verify-disk "$disk" 2>"$dir/log"; then
+    echo "accepted a corrupt bootloader on $board" >&2
+    exit 1
+  fi
+  grep -Fq 'checksum mismatch for u-boot.bin' "$dir/log"
   echo "ok    $board boot files survived FAT32 readback"
 done

@@ -8021,6 +8021,21 @@ default = false
 [check.matrix]
 board = ["lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
 
+# An SD card holds the installed development system, not a live installer.
+# Keep the model-specific disk and its matching bootloader source together.
+[[check]]
+name = "os-board-sd-{board}"
+run = "bash tools/ci/publish/board-sd.sh {board} /target/publish/os-board/{board} /target/publish/os-board-sd/{board}"
+needs = ["os-board-{board}", "os-board-size-{board}", "os-assets-boards"]
+image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+requires = ["arch=x86_64", "disk-100g"]
+env = { TILO_ASSET_OFFLINE = "1" }
+outputs = ["/target/publish/os-board-sd/{board}/**"]
+timeout_secs = 1800
+default = false
+[check.matrix]
+board = ["raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
+
 [[check]]
 name = "sign-dev-os-board-{board}"
 # Takes an identity token from t (at its deployment's own address) to registries and AWS STS/KMS: no fixed host list.

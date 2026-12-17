@@ -729,18 +729,37 @@ line makes a stuck CPU panic.
 
 ### Development SD images
 
-Run `t test os-raspberry-pi-boot` for a quick check of all listed boards. It stages
-the pinned boot files with an ARM64 EFI test application, rejects mismatched
-models and architectures, and reads the files back from a disposable FAT32
-image. It does not boot the board.
+Choose the exact profile from the table above. Use a spare card of at least
+32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
+development system that runs from the card. It has no signed update channel.
 
-To build a development system and check its size, use the profile from the
-table, for example `t test os-board-size-raspberry-pi-400`.
-The matching `os-board-<model>` job produces a compressed QCOW2 disk under
-`target/publish/os-board/<model>/disk/disk.qcow2`. Convert it to a raw file
-with `qemu-img convert -f qcow2 -O raw disk.qcow2 disk.raw` before writing
-it to a spare card. A 32 GB or larger card accommodates the 16 GiB disk.
-These jobs do not publish images or provide a signed update channel.
+For example, to prepare a Raspberry Pi 400 image, run
+
+```sh
+board=raspberry-pi-400
+t outputs "os-board-sd-$board" --to ./pi-build
+cd "pi-build/target/publish/os-board-sd/$board"
+sha256sum --check SHA256SUMS
+zstd -d "tilo-dev-$board.img.zst"
+sha256sum --check "tilo-dev-$board.img.sha256"
+```
+
+Stop if either check fails. In your disk image writer, choose the resulting
+`.img` file and confirm the model and capacity of the spare card before
+writing. Keep the original boot media available for recovery.
+
+The export comes from the same QCOW2 disk as `os-board-<profile>`. It checks
+the EFI partition on the converted disk for the profile’s firmware, device
+tree, U-Boot, configuration and ARM64 loader. It also checks that the
+compressed image expands to the same bytes. The directory includes the
+source revision, OS image digest, firmware licence, U-Boot licence and matching
+Fedora U-Boot source RPM. The checksums detect damage. They do not establish
+who produced the disk.
+
+For a quick packaging check across all five profiles, run
+`t test os-raspberry-pi-boot`. It uses an ARM64 EFI test application on
+disposable GPT disks, checks the full conversion and rejects mismatched
+boards and damaged firmware. It does not boot a Pi.
 
 On an ARM64 builder, set `TILO_HARDWARE_PROFILE` to the profile from the
 table when running `./os/build.sh`. Set `TILO_DISK_RAW=1` to keep the raw disk. The host needs
@@ -756,12 +775,12 @@ remains separate. The script verifies the staged files again before writing
 and refuses to replace existing firmware.
 
 Run `bash os/tests/raspberry_pi_boot.sh /path/to/systemd-bootaa64.efi` with
-mtools to exercise each firmware set on disposable FAT32 images. The test
+mtools, sfdisk, qemu-img, rpm and zstd to exercise each firmware set on
+disposable FAT32 images. The test
 also rejects damaged firmware, a conflicting configuration and a loader
 for another CPU. It needs no physical disk.
 
-These are development images. Before distribution, cover the firmware
-files in signed full-disk provenance, include the matching U-Boot source
-(`uboot-tools-2026.04-2.fc44.src.rpm`) and verify cold boot, update,
-rollback, display, networking and input on each physical board. The FAT32
+These are development images. Before distribution, include the firmware
+in signed full-disk provenance and verify cold boot, update, rollback,
+display, networking and input on each physical board. The FAT32
 test cannot establish any of those device results.
