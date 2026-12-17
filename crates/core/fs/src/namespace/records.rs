@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use automerge::{AutoCommit, ObjId};
+use automerge::{AutoCommit, ObjId, ReadDoc as _};
 use fs_protocol::TreeChunk;
 use tilo_automerge::ApplyIncoming as _;
 
@@ -530,15 +530,22 @@ impl Namespace {
             let held = self.doc.chunk_or_new(chunk, false)?;
             let nodes = held.nodes.clone();
             held.doc.commit_named();
-            held.doc.arm_patches();
-            if let Err(error) = held.doc.load_incoming(&bytes) {
+            // When the chunk arrives for the first time every node in it is
+            // new here. Enumerate those keys once instead of building a patch
+            // and its path for every field of every version of each file.
+            let ids = if held.doc.keys(&nodes).next().is_none() {
+                held.doc.load_incoming(&bytes)?;
+                held.doc.keys(&nodes).collect()
+            } else {
+                held.doc.arm_patches();
+                if let Err(error) = held.doc.load_incoming(&bytes) {
+                    held.doc.disarm_patches();
+                    return Err(error);
+                }
+                let patches = held.doc.take_patches();
                 held.doc.disarm_patches();
-                return Err(error);
-            }
-            let patches = held.doc.take_patches();
-            held.doc.disarm_patches();
-            let ids = patched_nodes(&nodes, &patches);
-            drop(patches);
+                patched_nodes(&nodes, &patches)
+            };
             for id in ids {
                 self.doc.locate(chunk, &id);
                 touched.insert(id);
