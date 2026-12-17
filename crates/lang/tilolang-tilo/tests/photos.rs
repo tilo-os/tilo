@@ -2511,3 +2511,79 @@ mod cases {
         }
     }
 }
+
+/// The analysis page in Photos' window, as the window draws it: the model that read the pictures
+/// and its revision, in words a person reads.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_window_draws_the_model_that_read_the_pictures() {
+    use tilo_render_protocol::patch::ResourceRef as Shown;
+    use tilolang_runtime::ResourceRef;
+
+    const APP: &str = "so.tilo.photos";
+    const SIZE: (u32, u32) = (1280, 800);
+    let (mut instance, mut harness) = crate::common::opened_window(
+        APP,
+        |host| {
+            host.load_builtin(
+                include_str!("../../../../apps/tl/photos/app.tl"),
+                include_str!("../../../../apps/tl/photos/app.ids"),
+            )
+            .expect("the Photos package");
+            0
+        },
+        SIZE,
+    );
+    let host = instance.host().expect("the host");
+    let reading = |id: &str, ty: &str, json: serde_json::Value| {
+        host.runtime()
+            .set_reading(
+                &ResourceRef::parse_id(id, ty.to_owned()).expect("a resource id"),
+                &json.to_string(),
+            )
+            .expect("the reading is set");
+    };
+    reading(
+        "vision:vision.image-model",
+        "so.tilo.vision#ImageModel",
+        serde_json::json!({"available": true, "detail": ""}),
+    );
+    reading(
+        "vision:vision.analysis",
+        "so.tilo.vision#Analysis",
+        serde_json::json!({
+            "phase": "complete", "total": 3, "completed": 3, "succeeded": 3, "failed": 0,
+            "remaining": 0, "current": "", "model": "florence-2",
+            "revision": "0123456789abcdef", "progress": 1.0, "failures": [],
+        }),
+    );
+    let package = host.package(APP).expect("Photos is loaded");
+    let library = host.root_of(APP).expect("the library");
+    let page = package
+        .meta
+        .views
+        .iter()
+        .find(|view| view.name == "analysis_page")
+        .expect("the analysis page is declared")
+        .id
+        .clone();
+    instance.update();
+    instance.open_with(
+        &Shown {
+            id: library.id_string(),
+            ty: library.ty,
+        },
+        &page,
+    );
+    crate::common::exchange_driver(&mut instance, &mut harness, 24);
+    let drawn = crate::common::drawn_names(&harness);
+    for (label, value) in [("Model", "florence-2"), ("Revision", "0123456789")] {
+        assert!(
+            drawn
+                .iter()
+                .any(|(drawn, said)| drawn == label && said.as_deref() == Some(value)),
+            "the page draws the {label}: {drawn:?}"
+        );
+    }
+    crate::common::window_shots(&mut instance, &mut harness, SIZE, "photos-analysis");
+}

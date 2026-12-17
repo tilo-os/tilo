@@ -1220,7 +1220,7 @@ impl Checker<'_> {
         }
         let outer = self.st.ui.in_card;
         self.st.ui.in_card |= d.name == "Card";
-        self.check_part(n);
+        self.check_part(n, part);
         self.child_block("part", &content, n);
         let check = self.uncheck_part();
         self.part_accepts_children(d, part, check);
@@ -1665,12 +1665,15 @@ impl Checker<'_> {
         self.part_accepts(d, part, body);
         let key = self.stmt_key(node);
         let s = self.new_node("part", key);
+        self.st
+            .node_places
+            .insert(s, format!("{}'s `{}`", shown(d), part.name));
         let s_ex = Ex::local(s, Ty::View);
         self.emit(host(
             Imp::UiPropH,
             vec![s_ex.clone(), Ex::str("name"), Ex::str(&part.name)],
         ));
-        self.check_part(s);
+        self.check_part(s, part);
         if part.when_open {
             // The document a row opens into is the row's only while it stands open: a list of rows costs
             // the rows, not a page each.
@@ -1693,8 +1696,76 @@ impl Checker<'_> {
 
     /// Record what `node`'s children lower to: a typed part takes the components written directly
     /// under it, templates expanded, so its check runs once they are lowered.
-    fn check_part(&mut self, node: LocalId) {
-        self.st.part_checks.push(super::PartCheck::new(node));
+    fn check_part(&mut self, node: LocalId, part: &tilo_ui_graph::component::Part) {
+        self.st.part_checks.push(super::PartCheck {
+            reads: part.accepts.reads_components(),
+            ..super::PartCheck::new(node)
+        });
+    }
+
+    /// Refuses `made`, built under `parent` (as all the app's view `view` draws, when one makes
+    /// it), when it is an item of another component and lands anywhere but a part that reads it:
+    /// the window builds no widget from an item alone, so it would show nothing there. The
+    /// message names the place it lands in.
+    pub(super) fn item_stands_in_its_part(
+        &mut self,
+        made: &str,
+        view: Option<&str>,
+        parent: Option<LocalId>,
+        span: Span,
+    ) {
+        let Some(toolkit) = self.env.toolkit else {
+            return;
+        };
+        if !toolkit.get(made).is_some_and(|d| d.semantics.item) {
+            return;
+        }
+        let Some(place) = self.item_misplaced_in(parent) else {
+            return;
+        };
+        let takers: Vec<String> = toolkit
+            .takers(made)
+            .map(|owner| format!("`ui.{owner}`"))
+            .collect();
+        let takers = match takers.split_last() {
+            Some((last, first)) if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+            _ => takers.concat(),
+        };
+        let drawn = view
+            .map(|view| format!(" (all `{view}` draws)"))
+            .unwrap_or_default();
+        self.err(
+            "E063",
+            span,
+            format!(
+                "`ui.{made}`{drawn} stands only inside {takers}, and here it stands in {place}: place it in one, as the window shows nothing of it anywhere else"
+            ),
+        );
+    }
+
+    /// Where an item under `parent` (`None` at the view's top) lands when that is no part that
+    /// reads it; `None` when it may stand there. A view's top lands where the view is placed,
+    /// which is checked there, unless the view is a loop's row whose loop stands elsewhere.
+    pub(super) fn item_misplaced_in(&self, parent: Option<LocalId>) -> Option<String> {
+        if let Some(p) = parent
+            && self
+                .st
+                .part_checks
+                .last()
+                .is_some_and(|check| check.node == p && check.reads)
+        {
+            return None;
+        }
+        match parent {
+            Some(p) if !self.st.view_tops.contains(&p) => Some(
+                self.st
+                    .node_places
+                    .get(&p)
+                    .cloned()
+                    .unwrap_or_else(|| "a node of its own".to_owned()),
+            ),
+            _ => self.st.top_stands_in.clone(),
+        }
     }
 
     /// The part `node`'s children were lowered for.
@@ -1744,26 +1815,28 @@ impl Checker<'_> {
                     if !part.accepts.reads_components() {
                         continue;
                     }
-                    let (own_view, from_caller, template) = match &c.call.kind {
-                        ExprKind::Call { callee, .. } => match &callee.kind {
-                            ExprKind::Ident(v) => {
-                                let own_view = self
-                                    .env
-                                    .view_makes
-                                    .get(v)
-                                    .is_some_and(|made| part.accepts.takes(made));
-                                let from_caller = self.macro_part(d, part, v, calls);
-                                let template = self.lookup(v).is_none()
-                                    && prims::prim(v).is_none()
-                                    && self.template_named(v).is_some();
-                                (own_view, from_caller, template)
-                            }
-                            ExprKind::Field { base, name } => {
-                                let template = self.template_at(base, &name.name).is_some();
-                                (false, false, template)
-                            }
-                            _ => (false, false, false),
-                        },
+                    // A bare name (`content`) is a call of its own, as `content()` is.
+                    let callee = match &c.call.kind {
+                        ExprKind::Call { callee, .. } => &**callee,
+                        _ => &c.call,
+                    };
+                    let (own_view, from_caller, template) = match &callee.kind {
+                        ExprKind::Ident(v) => {
+                            let own_view = self
+                                .env
+                                .view_makes
+                                .get(v)
+                                .is_some_and(|made| part.accepts.takes(made));
+                            let from_caller = self.macro_part(d, part, v, calls);
+                            let template = self.lookup(v).is_none()
+                                && prims::prim(v).is_none()
+                                && self.template_named(v).is_some();
+                            (own_view, from_caller, template)
+                        }
+                        ExprKind::Field { base, name } => {
+                            let template = self.template_at(base, &name.name).is_some();
+                            (false, false, template)
+                        }
                         _ => (false, false, false),
                     };
                     if template {

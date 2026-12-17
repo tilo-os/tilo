@@ -9,6 +9,7 @@ use tilolang_tilo::host::Host;
 use tilolang_tilo::runtime::{Actor, ResourceRef, Value, ViewInstance};
 
 const SOURCE: &str = include_str!("../../../../apps/tl/remote/app.tl");
+const IDS: &str = include_str!("../../../../apps/tl/remote/app.ids");
 const APP: &str = "so.tilo.remote";
 /// The other device, by its key.
 const DESKTOP: &str = "0202020202020202020202020202020202020202020202020202020202020202";
@@ -62,8 +63,7 @@ fn remote(drives: serde_json::Value) -> (Host, ResourceRef, Sent) {
             .load_foreign(meta.clone())
             .expect("the platform is loaded");
     }
-    let ids = IdsLock::parse(include_str!("../../../../apps/tl/remote/app.ids"))
-        .expect("the app's ids parse");
+    let ids = IdsLock::parse(IDS).expect("the app's ids parse");
     let compiled = tilolang::compile_package(SOURCE, &ids, &metas)
         .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
     let package = host.load_compiled(&compiled).expect("the app loads");
@@ -71,6 +71,16 @@ fn remote(drives: serde_json::Value) -> (Host, ResourceRef, Sent) {
         .runtime()
         .create_root("Remote")
         .expect("the app's root");
+    publish(&host, drives);
+    let saved = save_desktop(&host, &package.meta, &root);
+    let sent = Sent::default();
+    host.runtime().set_foreign_invoker(sent.clone());
+    (host, saved, sent)
+}
+
+/// What the session publishes to `host`: the person's devices, and the workspace's access with
+/// `drives` its device grants.
+fn publish(host: &Host, drives: serde_json::Value) {
     let reading = |id: &str, ty: &str, json: String| {
         host.runtime()
             .set_reading(
@@ -81,32 +91,33 @@ fn remote(drives: serde_json::Value) -> (Host, ResourceRef, Sent) {
     };
     reading("session:devices", "so.tilo.device#Devices", devices());
     reading("workspace/access", "tilo.workspace#Access", access(drives));
-    let add = package
-        .meta
+}
+
+/// The person's desktop, saved in Remote's root `root` as a connection to another of their Tilo
+/// devices, through Remote's own action.
+fn save_desktop(host: &Host, meta: &tilolang::PackageMeta, root: &ResourceRef) -> ResourceRef {
+    let add = meta
         .actions
         .iter()
         .find(|action| action.name == "add_connection")
         .expect("Remote saves connections")
         .id
         .clone();
-    let saved = match host.runtime().invoke_action(
+    match host.runtime().invoke_action(
         &me(),
         (
             add.as_str(),
             vec![
-                Value::resource(&root),
+                Value::resource(root),
                 Value::text("Desktop"),
                 Value::text(DESKTOP),
-                Value::Enum(tilo_kind(&package.meta)),
+                Value::Enum(tilo_kind(meta)),
             ],
         ),
     ) {
         Ok(tilolang_runtime::InvokeOutcome::Done(Value::Ref(saved))) => (*saved.target).clone(),
         other => panic!("the desktop is saved: {other:?}"),
-    };
-    let sent = Sent::default();
-    host.runtime().set_foreign_invoker(sent.clone());
-    (host, saved, sent)
+    }
 }
 
 /// The connection kind of another of the person's Tilo devices, as Remote declares it.
@@ -211,4 +222,59 @@ fn a_granted_device_says_what_remote_may_do_there() {
         "nothing to ask once it may: {said}"
     );
     assert!(sent.all().is_empty());
+}
+
+/// Remote's window on a device it may use, as the window draws it: the page says what Remote may
+/// do there in words a person reads, not an empty line where they should stand.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_window_draws_what_remote_may_do_on_a_granted_device() {
+    use tilo_render_protocol::patch::ResourceRef as Shown;
+
+    const SIZE: (u32, u32) = (1280, 800);
+    let (mut instance, mut harness) = crate::common::opened_window(
+        APP,
+        |host| {
+            host.load_builtin(SOURCE, IDS).expect("the Remote package");
+            0
+        },
+        SIZE,
+    );
+    let host = instance.host().expect("the host");
+    publish(
+        &host,
+        serde_json::json!([{
+            "id": format!("device-drive:{APP}:{DESKTOP}"), "workspace": "w1",
+            "workspace_name": "Studio", "app": APP, "name": "Remote Desktop", "device": DESKTOP,
+            "kinds": "all", "can_change": true,
+        }]),
+    );
+    let package = host.package(APP).expect("Remote is loaded");
+    let root = host.root_of(APP).expect("Remote's root");
+    let desktop = save_desktop(&host, &package.meta, &root);
+    let page = package
+        .meta
+        .views
+        .iter()
+        .find(|view| view.name == "connection_page")
+        .expect("a connection's page is declared")
+        .id
+        .clone();
+    instance.update();
+    instance.open_with(
+        &Shown {
+            id: desktop.id_string(),
+            ty: desktop.ty,
+        },
+        &page,
+    );
+    crate::common::exchange_driver(&mut instance, &mut harness, 24);
+    let drawn = crate::common::drawn_names(&harness);
+    assert!(
+        drawn
+            .iter()
+            .any(|(label, value)| label == "Remote may" && value.as_deref() == Some("Use its apps")),
+        "the page draws what Remote may do there: {drawn:?}"
+    );
+    crate::common::window_shots(&mut instance, &mut harness, SIZE, "remote-device-granted");
 }

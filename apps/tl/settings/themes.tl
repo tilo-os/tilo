@@ -153,8 +153,10 @@ template view theme_editor(t: settings.ThemeRecord) {
                 role: .caption,
                 secondary: true,
             )
-            for finding in t.findings {
-                ui.Fact(finding, icon: .triangle_alert)
+            ui.Facts {
+                for finding in t.findings {
+                    ui.Fact(finding, icon: .triangle_alert)
+                }
             }
         }
     }

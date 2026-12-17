@@ -1574,10 +1574,12 @@ fn drive_of(c: Connection) -> Option<workspace.DriveAccess> {
 view drive_section(c: Connection) {
     ui.Section("From here") {
         if let granted = drive_of(c) {
-            ui.Property(
-                "Remote may",
-                if granted.kinds == "read" { "Read its apps" } else { "Use its apps" },
-            )
+            ui.PropertyList {
+                ui.Property(
+                    "Remote may",
+                    if granted.kinds == "read" { "Read its apps" } else { "Use its apps" },
+                )
+            }
         } else if let g = workspace.access.governance {
             ui.Text(
                 "Remote uses this device's apps only once you allow it. Your answer is kept in Settings, under Access, where you can take it back.",

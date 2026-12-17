@@ -161,13 +161,14 @@ view catalogue_actions(s: Store, page: State<Text>) {
 /// The places a person browses: what is new, what updates, what runs here, the bots, and each
 /// category the catalogue names.
 view catalogue_sidebar(s: Store, places: List<Filter<App>>, chosen: State<Text>) {
-    std.places(chosen, places, "All apps", icon: "package")
     let categories = categories_of(browsable(s))
-    if not categories.is_empty() {
-        ui.NavSection("Categories") {
-            for c in categories {
-                ui.NavItem("category:{c}", category_words(c), icon: .layout_grid) {
-                    on select: set(chosen, "category:{c}")
+    std.places(chosen, places, "All apps", icon: "package") {
+        if not categories.is_empty() {
+            ui.NavSection("Categories") {
+                for c in categories {
+                    ui.NavItem("category:{c}", category_words(c), icon: .layout_grid) {
+                        on select: set(chosen, "category:{c}")
+                    }
                 }
             }
         }
@@ -533,18 +534,25 @@ view permissions_section(a: App) {
                 role: .body,
             )
             if not a.permissions.is_empty() {
+                ui.Facts {
+                    for p in a.permissions {
+                        ui.Fact(
+                            permission_words(p),
+                            icon: if p.broad { .triangle_alert } else { .check },
+                        )
+                    }
+                }
+            }
+        } else if a.permissions.is_empty() {
+            text("Its source has not said what this app can do.", role: .body)
+        } else {
+            ui.Facts {
                 for p in a.permissions {
                     ui.Fact(
                         permission_words(p),
                         icon: if p.broad { .triangle_alert } else { .check },
                     )
                 }
-            }
-        } else if a.permissions.is_empty() {
-            text("Its source has not said what this app can do.", role: .body)
-        } else {
-            for p in a.permissions {
-                ui.Fact(permission_words(p), icon: if p.broad { .triangle_alert } else { .check })
             }
         }
     }
@@ -604,19 +612,24 @@ view facts_section(a: App, technical: Bool) {
 /// What a directory bot does, what it may reach, and where it is added.
 view bot_section(a: App) {
     ui.Section("What it does") {
-        for kind in a.bot_triggers.sort_by(x -> x) {
-            ui.Fact(bot_trigger_words(kind), icon: .zap)
+        ui.Facts {
+            for kind in a.bot_triggers.sort_by(x -> x) {
+                ui.Fact(bot_trigger_words(kind), icon: .zap)
+            }
         }
     }
     ui.Section("What it can reach") {
         if a.bot_apps.is_empty() and a.bot_connectors.is_empty() {
             text("Nothing beyond the workspace it runs in.", role: .body)
-        }
-        for other in a.bot_apps.sort_by(x -> x) {
-            ui.Fact("Uses {other}'s actions and watches its changes", icon: .package)
-        }
-        for connector in a.bot_connectors.sort_by(x -> x) {
-            ui.Fact("Connector, version {connector} or newer", icon: .plug)
+        } else {
+            ui.Facts {
+                for other in a.bot_apps.sort_by(x -> x) {
+                    ui.Fact("Uses {other}'s actions and watches its changes", icon: .package)
+                }
+                for connector in a.bot_connectors.sort_by(x -> x) {
+                    ui.Fact("Connector, version {connector} or newer", icon: .plug)
+                }
+            }
         }
         if a.bot_appearance {
             text("May post under other names and avatars. Always tagged as a bot.", role: .body)
@@ -719,9 +732,11 @@ view remotes_page(s: Store) {
             if s.remotes.is_empty() {
                 ui.EmptyState("No repositories configured", icon: .server, inline: true)
             } else {
-                for r in s.remotes {
-                    ui.ListItem(item: r) {
-                        remote_row(s, r)
+                ui.VirtualList(in_column: false) {
+                    for r in s.remotes {
+                        ui.ListItem(item: r) {
+                            remote_row(s, r)
+                        }
                     }
                 }
             }
@@ -790,9 +805,11 @@ view remote_page(r: Remote) {
             )
         } else {
             ui.Text("{parts_words(mine.len(), "app", "apps")} from {r.title}", role: .caption)
-            for a in mine.sort_by(x -> x.name.lower()) {
-                ui.ListItem(item: a) {
-                    app_row(a)
+            ui.VirtualList(in_column: false) {
+                for a in mine.sort_by(x -> x.name.lower()) {
+                    ui.ListItem(item: a) {
+                        app_row(a)
+                    }
                 }
             }
         }
@@ -845,9 +862,11 @@ view trust_page(s: Store) {
                     inline: true,
                 )
             } else {
-                for r in s.reports.sort_by(x -> x.identity) {
-                    ui.ListItem(item: r) {
-                        report_row(s, r)
+                ui.VirtualList(in_column: false) {
+                    for r in s.reports.sort_by(x -> x.identity) {
+                        ui.ListItem(item: r) {
+                            report_row(s, r)
+                        }
                     }
                 }
             }

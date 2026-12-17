@@ -1523,18 +1523,19 @@ view taste_page(lib: Library) {
                     }
                 }
                 for d in lib.devices {
-                    ui.ListItem(item: d) {
-                        ui.ListRow(
-                            title: d.name,
-                            secondary: device_line(d),
-                            icon: if d.active { .speaker } else { .monitor },
-                        )
-                    }
-                    ui.Button(
-                        if d.active { "Playing here" } else { "Play here" },
-                        toggled: d.active,
+                    ui.ListRow(
+                        title: d.name,
+                        secondary: device_line(d),
+                        icon: if d.active { .speaker } else { .monitor },
                     ) {
-                        on press: transfer_playback(lib, d)
+                        trailing: {
+                            ui.Button(
+                                if d.active { "Playing here" } else { "Play here" },
+                                toggled: d.active,
+                            ) {
+                                on press: transfer_playback(lib, d)
+                            }
+                        }
                     }
                 }
             } else if lib.spotify_state == "expired" {

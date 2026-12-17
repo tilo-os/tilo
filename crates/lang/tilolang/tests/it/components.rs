@@ -1312,3 +1312,110 @@ tilo_test_env::scenario! {
         }
     }
 }
+
+/// The one error of `body`, which must be an item refused where it stands: its message.
+fn refused_item(body: &str) -> String {
+    let (code, message) = one_error(body);
+    assert_eq!(code, "E063", "{message}");
+    message
+}
+
+tilo_test_env::scenario! {
+    /// An item of another component's part (a property list's fact, a toggle group's segment, an
+    /// enum field's case) has no widget of its own: written anywhere but that part, the window
+    /// would draw nothing where it stands, so the checker refuses it and names where it stands.
+    fn an_item_written_outside_its_component_is_refused;
+
+    phase a_fact_straight_in_a_section_is_refused;
+    {
+        // As Remote's "Remote may" was.
+        let message = refused_item(
+            "view v() {\n    ui.Section(\"From here\") {\n        ui.Property(\"Remote may\", \"Use its apps\")\n    }\n}",
+        );
+        assert!(
+            message.contains(
+                "`ui.Property` stands only inside `ui.PropertyList`, and here it stands in `ui.Section`"
+            ),
+            "{message}"
+        );
+    }
+
+    phase a_fact_under_a_layout_and_a_condition_is_refused;
+    {
+        // As Photos' model and revision were.
+        let message = refused_item(
+            "view v(shown: Bool) {\n    stack {\n        if shown {\n            ui.Property(\"Model\", \"m\")\n        }\n    }\n}",
+        );
+        assert!(message.contains("here it stands in `stack`"), "{message}");
+    }
+
+    phase the_other_items_are_refused_by_the_same_rule;
+    {
+        let message =
+            refused_item("view v() {\n    ui.Section(\"Size\") {\n        ui.Segment(\"Small\")\n    }\n}");
+        assert!(
+            message.contains("`ui.Segment` stands only inside `ui.ToggleGroup` or `ui.ViewTabs`, and here it stands in `ui.Section`"),
+            "{message}"
+        );
+        let message = refused_item(
+            "view v() {\n    stack {\n        ui.EnumOption(name: \"small\", label: \"Small\")\n    }\n}",
+        );
+        assert!(
+            message.contains("`ui.EnumOption` stands only inside `ui.EnumField`, and here it stands in `stack`"),
+            "{message}"
+        );
+    }
+
+    phase a_loops_rows_stand_where_the_loop_does;
+    {
+        let message = refused_item(
+            "view v(shown: Bool) {\n    ui.Section(\"About\") {\n        for x in [\"a\", \"b\"] {\n            if shown {\n                ui.Property(x, x)\n            }\n        }\n    }\n}",
+        );
+        assert!(message.contains("here it stands in `ui.Section`"), "{message}");
+    }
+}
+
+tilo_test_env::scenario! {
+    /// A view whose whole body is one item stands where it is placed: in a stack, its item is
+    /// refused, named by the stack it lands in.
+    fn a_view_of_one_item_placed_outside_its_component_is_refused;
+
+    phase in_a_stack;
+    {
+        let message = refused_item(
+            "view fact() {\n    ui.Property(\"Model\", \"m\")\n}\nview v() {\n    stack {\n        fact()\n    }\n}",
+        );
+        assert!(
+            message.contains(
+                "`ui.Property` (all `fact` draws) stands only inside `ui.PropertyList`, and here it stands in `stack`"
+            ),
+            "{message}"
+        );
+    }
+
+    phase in_a_section;
+    {
+        let message = refused_item(
+            "view fact() {\n    ui.Property(\"Model\", \"m\")\n}\nview v() {\n    ui.Section(\"About\") {\n        fact()\n    }\n}",
+        );
+        assert!(message.contains("here it stands in `ui.Section`"), "{message}");
+    }
+}
+
+tilo_test_env::scenario! {
+    /// An item in the part that reads it stands, through conditions, loops and a view whose body
+    /// is the item.
+    fn an_item_in_the_component_that_reads_it_stands;
+
+    phase each_place_an_item_is_read;
+    {
+        for fine in [
+            "view v(shown: Bool) {\n    ui.Section(\"About\") {\n        ui.PropertyList {\n            if shown {\n                ui.Property(\"Model\", \"m\")\n            }\n            for x in [\"a\", \"b\"] {\n                ui.Property(x, x)\n            }\n        }\n    }\n}",
+            "view fact() {\n    ui.Property(\"Model\", \"m\")\n}\nview v() {\n    ui.PropertyList {\n        fact()\n    }\n}",
+            "view v(shown: Bool) {\n    ui.PropertyList {\n        for x in [\"a\", \"b\"] {\n            if shown {\n                ui.Property(x, x)\n            }\n        }\n    }\n}",
+            "view v() {\n    ui.ToggleGroup(caption: \"Size\") {\n        ui.Segment(\"Small\")\n    }\n}",
+        ] {
+            assert!(errors(fine).is_empty(), "{fine}: {:#?}", errors(fine));
+        }
+    }
+}

@@ -1794,19 +1794,7 @@ impl Registry {
         if description.semantics.attaches && LAYOUT_RUNS.contains(&name) {
             places.push("a layout".to_owned());
         }
-        places.extend(
-            catalogue
-                .components
-                .iter()
-                .filter(|owner| {
-                    owner.parts.iter().any(|part| {
-                        // A part that takes views takes every component of a view; only the parts
-                        // that read a component's props are places it may stand.
-                        part.accepts.reads_components() && part.accepts.takes(name)
-                    })
-                })
-                .map(|owner| format!("`ui.{}`", owner.name)),
-        );
+        places.extend(catalogue.takers(name).map(|owner| format!("`ui.{owner}`")));
         let inside = match places.split_last() {
             None => "in a part of another component".to_owned(),
             Some((last, [])) => format!("inside {last}"),
@@ -1883,11 +1871,15 @@ impl Registry {
                 .entries
                 .iter()
                 .map(|entry| (entry.describe)())
-                .chain(
-                    self.sets
-                        .iter()
-                        .flat_map(|set| set.parts.iter().map(|describe| describe())),
-                )
+                .chain(self.sets.iter().flat_map(|set| {
+                    set.parts.iter().map(|describe| {
+                        // No widget is built from a part's component: one stands only where a
+                        // part reads it, unless it attaches to whatever it stands in.
+                        let mut description = describe();
+                        description.semantics.item = !description.semantics.attaches;
+                        description
+                    })
+                }))
                 .collect(),
             enums: self.sets.iter().flat_map(|set| (set.enums)()).collect(),
             icons: crate::icons::Icon::ALL

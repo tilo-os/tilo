@@ -1142,6 +1142,7 @@ impl Checker<'_> {
         }
         let key = self.keyed(&format!("{}.{}body", self.st.view_id, self.st.prefix));
         let root = self.new_node("fragment", key);
+        self.st.view_tops.push(root);
         self.ui_stmts(body, root);
         root
     }
@@ -1161,7 +1162,9 @@ impl Checker<'_> {
             Some(p) => p,
             None => {
                 let key = self.node_key(c);
-                self.new_node("fragment", key)
+                let top = self.new_node("fragment", key);
+                self.st.view_tops.push(top);
+                top
             }
         };
         match m {

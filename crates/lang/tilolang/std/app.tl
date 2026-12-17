@@ -85,12 +85,13 @@ template view list<T>(
 /// each of the filters the app names as one, the place chosen naming the window's `chosen` query
 /// as people type it in search (`is:done`), and every one of them naming itself the same way.
 /// What a window offers is what its app declares, never every filter its item type could be
-/// found by.
+/// found by. The block given (`more`) adds the window's own sections under them, in the same list.
 template view places<T>(
     chosen: State<Text>,
     of: List<Filter<T>>,
     everything: Text,
     icon: Option<Text>,
+    more: View,
 ) {
     ui.NavList(selected: if chosen == "" { "all" } else { chosen }) {
         ui.NavItem("all", everything, icon: icon) {
@@ -101,6 +102,7 @@ template view places<T>(
                 on select: set(chosen, p.query)
             }
         }
+        more
     }
 }
 

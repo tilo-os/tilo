@@ -234,7 +234,9 @@ view devices_pane() {
                         }
                     }
                     if show_code {
-                        ui.Property("Code", device.invite.ticket)
+                        ui.PropertyList {
+                            ui.Property("Code", device.invite.ticket)
+                        }
                     }
                 }
             }
@@ -763,16 +765,18 @@ view about_pane() {
             }
         }
         ui.Section("This device") {
-            ui.Property("Name", host.hostname)
-            if host.pretty_name != "unknown" {
-                ui.Property("System", host.pretty_name)
-            }
-            if host.kernel != "unknown" {
-                ui.Property("Kernel", host.kernel)
-            }
-            ui.Property("Architecture", host.arch)
-            if host.uptime != "unknown" {
-                ui.Property("Up for", host.uptime)
+            ui.PropertyList {
+                ui.Property("Name", host.hostname)
+                if host.pretty_name != "unknown" {
+                    ui.Property("System", host.pretty_name)
+                }
+                if host.kernel != "unknown" {
+                    ui.Property("Kernel", host.kernel)
+                }
+                ui.Property("Architecture", host.arch)
+                if host.uptime != "unknown" {
+                    ui.Property("Up for", host.uptime)
+                }
             }
             ui.Button("Read these facts again", icon: .rotate_cw, size: .small) {
                 on press: device.refresh(device.host_info)
@@ -780,18 +784,20 @@ view about_pane() {
         }
         ui.Section("Hardware") {
             let model = host.model
-            if model != "" {
-                ui.Property("Model", model)
-            }
-            if host.cpu != "unknown" {
-                ui.Property("Processor", host.cpu)
-            }
-            if host.memory_bytes != 0 {
-                ui.Property("Memory", std.size(host.memory_bytes, true))
-            }
             let firmware = host.firmware
-            if firmware != "" {
-                ui.Property("Firmware", firmware)
+            ui.PropertyList {
+                if model != "" {
+                    ui.Property("Model", model)
+                }
+                if host.cpu != "unknown" {
+                    ui.Property("Processor", host.cpu)
+                }
+                if host.memory_bytes != 0 {
+                    ui.Property("Memory", std.size(host.memory_bytes, true))
+                }
+                if firmware != "" {
+                    ui.Property("Firmware", firmware)
+                }
             }
             // What the installation checked, part by part: the same report the installer read.
             for part in host.components {

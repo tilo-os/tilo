@@ -148,6 +148,15 @@ struct FnState {
     /// The typed parts whose children are being lowered, innermost last: a part takes the nodes
     /// written directly under it, templates expanded, and every branch of an `if` or a `for`.
     part_checks: Vec<PartCheck>,
+    /// The fragments made at the view's top: what stands in one stands wherever the view is
+    /// placed, which the place's own check reads.
+    view_tops: Vec<LocalId>,
+    /// Where a loop's rows stand, for a row view made of its body, when no part there reads an
+    /// item: a row's item would land in it.
+    top_stands_in: Option<String>,
+    /// What each node made here is, as a message names the place something stands in: `stack`,
+    /// `ui.Section`, or a component's named part.
+    node_places: HashMap<LocalId, String>,
     /// The arms of the branches the view being lowered stands in, innermost last: a key in one arm
     /// of an `if` or a `match` is not drawn beside a key in another.
     arms: Vec<(u32, usize)>,
@@ -341,6 +350,9 @@ pub(crate) struct PartCheck {
     pub kinds: HashMap<LocalId, PartChild>,
     /// The template call whose body is lowering now, when it is a direct child of the part.
     pub origin: Option<String>,
+    /// Whether the part reads the props of the components under it (a property list's facts),
+    /// the one place an item stands.
+    pub reads: bool,
 }
 
 impl PartCheck {

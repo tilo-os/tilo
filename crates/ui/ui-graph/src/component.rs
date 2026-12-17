@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 /// The version of the description format: a change to the shape of [`Description`] bumps it.
-pub const FORMAT_VERSION: u32 = 11;
+pub const FORMAT_VERSION: u32 = 12;
 
 /// The prop a component carries when its block gives such a part: the row offers to open into its
 /// document, which comes once it is open.
@@ -78,6 +78,20 @@ impl Catalogue {
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&Description> {
         self.components.iter().find(|c| c.name == name)
+    }
+
+    /// The components `name` stands in: those with a part that reads its props, as a property
+    /// list reads its facts. A part that takes views takes any component, and is none of these.
+    pub fn takers<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.components
+            .iter()
+            .filter(move |owner| {
+                owner
+                    .parts
+                    .iter()
+                    .any(|part| part.accepts.reads_components() && part.accepts.takes(name))
+            })
+            .map(|owner| owner.name.as_str())
     }
 
     /// The names of every component, for messages.
@@ -448,6 +462,11 @@ pub struct Semantics {
     /// layout runs the menu a view places in it, and a list item holds its row's.
     #[serde(default, skip_serializing_if = "is_false")]
     pub attaches: bool,
+    /// The component stands only in a part of another that reads its props ([`Catalogue::takers`]),
+    /// as a property list's facts do: no widget is built from it alone, so a view that places it
+    /// anywhere else shows nothing of it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub item: bool,
     /// Why the gallery cannot show it (`#[component(not_in_gallery = "…")]` at the component's
     /// declaration): a component that only means something in a live session, such as a place's
     /// window well, is left out by its own declaration rather than by a name list in a check.

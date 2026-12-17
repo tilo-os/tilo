@@ -335,6 +335,7 @@ impl Checker<'_> {
                     root,
                     Ex::host(Imp::UiNode, vec![Ex::str("fragment"), key], Ty::View),
                 ));
+                self.st.view_tops.push(root);
                 self.ui_stmts(body, root);
                 root
             }
@@ -665,6 +666,20 @@ impl Checker<'_> {
         {
             return self.presence_statement(args, span);
         }
+        // The toolkit's component the call builds, written or as the root of a view of the app's.
+        let made = match &callee.kind {
+            ExprKind::Field { base, name } if self.names_toolkit(base) => {
+                Some((name.name.as_str(), None))
+            }
+            ExprKind::Ident(name)
+                if self.lookup(name).is_none() && self.own_callable(name).is_some() =>
+            {
+                env.view_makes
+                    .get(name)
+                    .map(|made| (made.as_str(), Some(name.as_str())))
+            }
+            _ => None,
+        };
         let node = match &callee.kind {
             ExprKind::Ident(name) => {
                 if let Some((id, ty)) = self.lookup(name) {
@@ -807,6 +822,9 @@ impl Checker<'_> {
                 Ty::Unit,
             )));
         }
+        if let Some((made, view)) = made {
+            self.item_stands_in_its_part(made, view, parent, span);
+        }
         if let Some(p) = parent {
             self.part_child(p, node, span);
             self.emit(Stmt::Eval(Ex::host(
@@ -844,6 +862,7 @@ impl Checker<'_> {
 
     pub(super) fn new_node(&mut self, kind: &str, key: Ex) -> LocalId {
         let n = self.fresh(Ty::View);
+        self.st.node_places.insert(n, format!("`{kind}`"));
         // What a typed part's child is, for the check once its children are lowered: the toolkit
         // component it builds, or a node of its own the part cannot take.
         if let Some(check) = self.st.part_checks.last_mut() {

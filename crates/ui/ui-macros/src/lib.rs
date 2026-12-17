@@ -452,6 +452,7 @@ fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
                         label: #label,
                         presents: #presents,
                         attaches: #attaches,
+                        item: false,
                         not_in_gallery: #not_in_gallery,
                     },
                 }

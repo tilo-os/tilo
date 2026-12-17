@@ -3254,8 +3254,10 @@ view analysis_page(lib: Library) {
             }
         }
         if run.model != "" {
-            ui.Property("Model", run.model)
-            ui.Property("Revision", run.revision.slice(0, 10), copyable: true)
+            ui.PropertyList {
+                ui.Property("Model", run.model)
+                ui.Property("Revision", run.revision.slice(0, 10), copyable: true)
+            }
         }
         if not run.failures.is_empty() {
             ui.Text("Needs attention", role: .subheading)

@@ -110,6 +110,7 @@ impl Checker<'_> {
             types: self.st.types.clone(),
             prefix: self.st.prefix.clone(),
             ui: self.st.ui,
+            top_stands_in: self.item_misplaced_in(Some(parent)),
             macros,
             remap,
         };
@@ -146,7 +147,9 @@ impl Checker<'_> {
             ui,
             macros,
             remap,
+            top_stands_in,
         } = inherited;
+        self.st.top_stands_in = top_stands_in;
         self.st.ns = ns;
         self.st.types = types;
         self.st.prefix = prefix;
@@ -578,6 +581,8 @@ struct Inherited {
     macros: Vec<(String, Macro)>,
     /// Each local they read, and the row view's parameter that holds it.
     remap: Vec<(LocalId, String)>,
+    /// Where the loop stands when no part there reads an item.
+    top_stands_in: Option<String>,
 }
 
 /// Every local a lambda or block of a template's caller reads, its nested ones included.

@@ -548,6 +548,76 @@ pub fn exchange_driver(
     harness.relayout();
 }
 
+/// `app` opened live by the person `"ada"` over a fresh store, its packages loaded by `loader`,
+/// with its window drawn headlessly at `size` in the light theme, at rest: the app's real path
+/// from its instance to the widgets a person sees.
+#[cfg(target_os = "linux")]
+pub fn opened_window(
+    app: &str,
+    loader: impl Fn(&Host) -> u64 + 'static,
+    size: (u32, u32),
+) -> (Instance, ui::headless::Driver) {
+    let (app_end, window_end) = pair();
+    let mut instance = Instance::new(
+        Config {
+            app: app.to_owned(),
+            me: "ada".into(),
+            mode: Mode::Live,
+            device: None,
+            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            root: RootView::default(),
+            sink: None,
+            link_home: None,
+        },
+        Rc::new(StaticPlatform::with_loader(loader)),
+        Rc::new(tilolang_tilo::names::Installed),
+        Box::new(app_end),
+    );
+    instance.sync();
+    let window = tilo_app_window::AppWindow::new(Box::new(window_end), Vec::new());
+    let mut theme = tilo_ui_base::Theme::light();
+    theme.reduce_motion = true;
+    let harness =
+        ui::headless::Driver::new_with_theme(ui::State::new(), Box::new(window), size, theme);
+    (instance, harness)
+}
+
+/// Every name the window gives assistive technology, with the value it reads beside it.
+#[cfg(target_os = "linux")]
+pub fn drawn_names(harness: &ui::headless::Driver) -> Vec<(String, Option<String>)> {
+    harness
+        .a11y_nodes()
+        .into_iter()
+        .filter_map(|(_, node)| Some((node.label()?.to_owned(), node.value().map(str::to_owned))))
+        .collect()
+}
+
+/// The window as it stands, as `{name}-light.png` and `{name}-dark.png` in the directory
+/// `TILO_WINDOW_SHOTS` names; nothing when it names none.
+#[cfg(target_os = "linux")]
+pub fn window_shots(
+    instance: &mut Instance,
+    harness: &mut ui::headless::Driver,
+    size: (u32, u32),
+    name: &str,
+) {
+    let Some(dir) = std::env::var_os("TILO_WINDOW_SHOTS").map(std::path::PathBuf::from) else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).expect("the shots' directory");
+    for (theme, mut drawn) in [
+        ("light", tilo_ui_base::Theme::light()),
+        ("dark", tilo_ui_base::Theme::dark()),
+    ] {
+        drawn.reduce_motion = true;
+        harness
+            .relayout_themed(size, drawn)
+            .expect("the window lays out in the theme");
+        exchange_driver(instance, harness, 24);
+        harness.render_png(&dir.join(format!("{name}-{theme}.png")));
+    }
+}
+
 /// A simple in-memory `BlobHost` storing blobs by synthetic hash; `choose` and `save` return `Err`.
 #[derive(Clone, Default)]
 pub struct MemoryBlobs(pub Rc<std::cell::RefCell<std::collections::HashMap<String, Vec<u8>>>>);
