@@ -865,6 +865,7 @@ impl App {
     fn connect_with_wake(&mut self, vm: &Resolved, wake: bool) -> Result<Remote, CliError> {
         let mut route = vm.entry.device.clone().ok_or_else(|| CliError::NotJoined {
             vm: vm.name.clone(),
+            physical: vm.entry.hypervisor == hypervisor::DEVICE,
         })?;
         for address in self.daemon_addresses(vm) {
             if !route.addresses.contains(&address) {
@@ -5890,6 +5891,15 @@ pub fn connect_failure(
                 vec![format!("tilo-vm vm status {vm}   (once woken by hand)")]
             },
         ),
+        CliError::NotJoined { physical: true, .. } => fail(
+            "not-joined",
+            "this machine is registered without a device key".into(),
+            false,
+            vec![
+                "tilo device ls --json".into(),
+                "tilo-vm guide devices".into(),
+            ],
+        ),
         CliError::NotJoined { .. } => fail(
             "not-joined",
             "not known as a device yet: it joins this machine's person at its next start".into(),
@@ -6715,7 +6725,7 @@ mod tests {
                 let unknown = connect_failure("dev", None, &debug, &unreachable);
                 assert!(unknown.next[0].starts_with("tilo-vm vm start dev"));
 
-                let unjoined = CliError::NotJoined { vm: "dev".into() };
+                let unjoined = CliError::NotJoined { vm: "dev".into(), physical: false };
                 let fresh = connect_failure("dev", Some(true), &debug, &unjoined);
                 assert_eq!(fresh.state, "not-joined");
                 assert_eq!(fresh.next, ["tilo-vm vm start dev"]);
@@ -7059,6 +7069,18 @@ mod tests {
 
     tilo_test_env::scenario! {
         fn targets_accounts_and_generations_are_resolved_and_shown;
+
+        phase a_board_registered_without_a_key_needs_its_device_identity;
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = app_with_empty_registry(dir.path());
+            std::fs::write(&app.registry_path, "[vms.opi]\nhypervisor = 'device'\n").unwrap();
+            let status = app.vm_status(Some("opi")).unwrap();
+            assert!(status.failed);
+            assert!(status.text.contains("vm add opi --device"), "{}", status.text);
+            assert!(status.next.iter().any(|step| step == "tilo device ls --json"));
+            assert!(!status.text.contains("vm start"));
+        }
 
         phase explicit_target_refuses_unknown_and_conflicting_targets;
         {

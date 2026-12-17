@@ -414,7 +414,7 @@ impl Hypervisor for Device {
         Err(CliError::Unsupported {
             what: format!("creating device {}", vm.name),
             alternative: format!(
-                "register a running device instead: tilo-vm vm add {} --ssh root@<address>",
+                "register a running device with tilo-vm vm add {} --device <key> --address <address>",
                 vm.name
             ),
         })

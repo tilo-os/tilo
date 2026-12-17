@@ -1066,7 +1066,7 @@ pub enum VmCommand {
 pub struct AddArgs {
     /// The name to register the device under.
     pub name: String,
-    /// The device's key, as `tilo device list` shows it.
+    /// The device's key, as `tilo device ls --json` shows it.
     #[arg(long)]
     pub device: String,
     /// Its address on this network (an IP or host name, with `:<port>` when its daemon does not
@@ -1197,7 +1197,7 @@ pub struct CreateArgs {
 pub enum ImageCommand {
     /// Build this worktree's dev image (with --disk its dev disk too) on t and download it.
     #[command(
-        after_help = "Examples:\n  tilo-vm image build                  # target/tilo-vm/target/publish/os-dev/<arch>, the dev image\n  tilo-vm image build --disk           # and .../os-dev-disk/<arch>/disk/disk.qcow2\n  tilo-vm image build --arch aarch64   # for an ARM VM or board, from any host\n  tilo-vm image build --disk --lean    # the development loop's: no model runtimes, faster\n  tilo-vm vm upgrade --image target/tilo-vm/target/publish/os-dev/x86_64\n  tilo-vm vm create dev --image target/tilo-vm/target/publish/os-dev-disk/x86_64/disk/disk.qcow2\n\nThe build is t's os-dev-image-<arch> (and os-dev-disk-<arch>) check on this\nworktree's state, edits included, on a build server of that architecture: the\nsame build main's published images come from. t reuses an answer whose inputs\nare unchanged, so only what changed builds again. Nothing compiles here and\nno podman, sudo or loop device is needed. tilo-vm guide images."
+        after_help = "Examples:\n  tilo-vm image build                  # target/tilo-vm/target/publish/os-dev/<arch>, the dev image\n  tilo-vm image build --disk           # and .../os-dev-disk/<arch>/disk/disk.qcow2\n  tilo-vm image build --arch aarch64   # for an ARM VM (board disks: tilo-vm guide devices)\n  tilo-vm image build --disk --lean    # the development loop's: no model runtimes, faster\n  tilo-vm vm upgrade --image target/tilo-vm/target/publish/os-dev/x86_64\n  tilo-vm vm create dev --image target/tilo-vm/target/publish/os-dev-disk/x86_64/disk/disk.qcow2\n\nThe build is t's os-dev-image-<arch> (and os-dev-disk-<arch>) check on this\nworktree's state, edits included, on a build server of that architecture: the\nsame build main's published images come from. t reuses an answer whose inputs\nare unchanged, so only what changed builds again. Nothing compiles here and\nno podman, sudo or loop device is needed. tilo-vm guide images."
     )]
     Build(ImageBuildArgs),
 }

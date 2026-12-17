@@ -9,6 +9,15 @@ checks. Never hot-fix a device by hand (`git archive | ssh`,
 `bootc usr-overlay`, `install` into `/usr/bin`): nothing can roll that back,
 and the next boot loses it.
 
+## Start from a spare microSD card
+
+The architecture alone does not select a board’s firmware. For an Orange Pi
+3B marked **v2.1**, build and download the development disk with
+`t outputs os-board-sd-orangepi-3b-v2-1 --to ./pi-build`. For a Raspberry Pi,
+choose the exact model and revision in `os/hardware/README.md` first.
+The same guide explains how to verify both checksums before writing the
+image. Writing it erases the destination card. Keep the original for recovery.
+
 ## How tilo-vm reaches a device
 
 Every machine and VM tilo-vm drives is one of your devices. tilo-vm sends its
@@ -38,7 +47,7 @@ registered like a real machine (below).
 ## Register a real machine
 
 ```sh
-tilo device list                                   # on any device of yours: the machine's device key
+tilo device ls --json                             # copy the full device field for this machine
 tilo-vm vm add opi --device 3f2a...e1 --address 10.0.0.108
 tilo-vm vm add yoga --device 9c41...07 --ssh me@10.0.0.223 --key ~/.ssh/yoga_ed25519   # vm ssh opens a shell there
 tilo-vm vm add pi --device 761c...78 --relay https://relay.example.org/
@@ -51,8 +60,10 @@ of the relay it uses. You can supply both a LAN address and a relay. The
 device key still identifies the machine and your workspace grants still
 control access. The registry is updated only after the device answers.
 
-The machine must already run a board dev image and be one of your devices
-(`tilo device add` on it, or `tilo login` there). `vm add` asks its daemon
+The machine must already run a board dev image and be one of your devices.
+If it has not joined yet, run `tilo device add` on an existing device and
+`tilo login <ticket>` on the new machine. Use the full 64-digit hexadecimal
+key from `tilo device ls --json` above. Plain `tilo device ls` shows a prefix. `vm add` asks its daemon
 as this computer and prints each check with its fix:
 
 | Check | Needed for | Fix when it fails |

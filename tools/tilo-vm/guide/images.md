@@ -77,7 +77,7 @@ tilo-vm vm upgrade --from local      # build the image for the VM's architecture
 tilo-vm image build                  # just build it: target/tilo-vm/target/publish/os-dev/<arch>
 tilo-vm image build --disk           # and a disk of it, for a new VM:
 tilo-vm vm create dev --image target/tilo-vm/target/publish/os-dev-disk/x86_64/disk/disk.qcow2 --gl
-tilo-vm image build --arch aarch64   # for an ARM VM or board, from any host
+tilo-vm image build --arch aarch64   # for an ARM VM (board disks: tilo-vm guide devices)
 tilo-vm vm upgrade --image target/tilo-vm/target/publish/os-dev/x86_64   # one image build left
 ```
 

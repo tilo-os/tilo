@@ -54,7 +54,7 @@ pub enum CliError {
     #[error(
         "'{vm}' has not answered as a Tilo device yet, so tilo-vm does not know which device it is"
     )]
-    NotJoined { vm: String },
+    NotJoined { vm: String, physical: bool },
     #[error("'{vm}' does not let this machine act on {resource}")]
     NotGranted { vm: String, resource: String },
     #[error("'{vm}' runs an image that predates the {action} step")]
@@ -266,7 +266,10 @@ impl CliError {
             Self::NotLoggedIn { .. } => {
                 "log this machine in as one of your devices: on a device of yours run tilo device add, then here tilo login <the ticket it prints>   |   a machine of its own: tilo login --new-identity   (tilo-vm guide devices)".into()
             }
-            Self::NotJoined { vm } => format!(
+            Self::NotJoined { vm, physical: true } => format!(
+                "find its full key with tilo device ls --json, then register the running machine with tilo-vm vm add {vm} --device <key> --address <address>   (tilo-vm guide devices)"
+            ),
+            Self::NotJoined { vm, .. } => format!(
                 "start it and let it answer once: tilo-vm vm start {vm}   |   a machine you set up yourself: tilo-vm vm add {vm} --device <its device key>   (tilo-vm guide devices)"
             ),
             Self::NotGranted { resource, .. } => format!(
@@ -733,7 +736,7 @@ mod tests {
             CliError::NotLoggedIn {
                 detail: "no device key".into(),
             },
-            CliError::NotJoined { vm: "dev".into() },
+            CliError::NotJoined { vm: "dev".into(), physical: false },
             CliError::NotGranted {
                 vm: "yoga".into(),
                 resource: "devices/ab/vm".into(),

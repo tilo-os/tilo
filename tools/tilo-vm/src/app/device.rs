@@ -77,7 +77,7 @@ fn validate_registration(args: &AddArgs) -> Result<(), CliError> {
     let device = &args.device;
     if device.len() != 64 || !device.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(CliError::InvalidInput(format!(
-            "--device {}: a device key is 64 hex digits, as tilo device list shows it",
+            "--device {}: a device key is 64 hex digits, as tilo device ls --json shows it",
             args.device
         )));
     }
