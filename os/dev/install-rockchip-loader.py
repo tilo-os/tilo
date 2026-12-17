@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Install a Rockchip idbloader and U-Boot into a GPT disk's leading gap.
 
-The mask ROM reads idbloader.img at LBA 64 and U-Boot at LBA 16384. The first
-partition must start at or after LBA 32768 so those images stay outside it.
+The mask ROM reads idbloader.img at LBA 64 and U-Boot at LBA 16384. Only the
+reserved rockchip-loader partition may precede the ESP at LBA 32768.
 """
 
 from __future__ import annotations
 
 import argparse
 import struct
-import sys
 from pathlib import Path
+from uuid import UUID
 
 
 SECTOR = 512
@@ -18,10 +18,12 @@ IDBLOADER_LBA = 64
 UBOOT_LBA = 16384
 MINIMUM_PARTITION_LBA = 32768
 GPT_SIGNATURE = b"EFI PART"
+LINUX_GENERIC = UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le
+LOADER_LABEL = "rockchip-loader".encode("utf-16-le").ljust(72, b"\0")
 
 
-def partition_ranges(image: Path) -> list[tuple[int, int]]:
-    """Return each GPT partition as an inclusive ``(start, end)`` LBA pair."""
+def check_layout(image: Path) -> None:
+    """Only the labelled 15 MiB reservation from disk-image.sh can contain U-Boot."""
     with image.open("rb") as handle:
         header = handle.read(2 * SECTOR)[SECTOR:2 * SECTOR]
     if len(header) != SECTOR or not header.startswith(GPT_SIGNATURE):
@@ -29,13 +31,16 @@ def partition_ranges(image: Path) -> list[tuple[int, int]]:
     entry_lba, num_entries, entry_size = struct.unpack_from("<QII", header, 72)
     if entry_lba < 2 or not 128 <= entry_size <= 4096 or not 1 <= num_entries <= 128:
         raise ValueError("GPT partition entry array is not a supported layout")
+    if entry_lba * SECTOR + num_entries * entry_size > IDBLOADER_LBA * SECTOR:
+        raise ValueError("GPT partition entries overlap idbloader.img")
     with image.open("rb") as handle:
         handle.seek(entry_lba * SECTOR)
         table = handle.read(num_entries * entry_size)
     if len(table) != num_entries * entry_size:
         raise ValueError("GPT partition entry array is truncated")
     unused = bytes(16)
-    ranges = []
+    reserved = False
+    has_partition = False
     for index in range(num_entries):
         entry = table[index * entry_size:(index + 1) * entry_size]
         if entry[:16] == unused:
@@ -43,47 +48,40 @@ def partition_ranges(image: Path) -> list[tuple[int, int]]:
         start, end = struct.unpack_from("<QQ", entry, 32)
         if end < start:
             raise ValueError("GPT partition end is before its start")
-        ranges.append((start, end))
-    return ranges
+        if start >= MINIMUM_PARTITION_LBA:
+            has_partition = True
+        elif end >= MINIMUM_PARTITION_LBA:
+            raise ValueError(f"the ESP and root must start at or after LBA {MINIMUM_PARTITION_LBA}")
+        elif (not reserved and (start, end) == (2048, MINIMUM_PARTITION_LBA - 1)
+              and entry[:16] == LINUX_GENERIC and entry[56:128] == LOADER_LABEL):
+            reserved = True
+        else:
+            raise ValueError("unexpected partition in the Rockchip loader gap")
+    if not has_partition:
+        raise ValueError("Rockchip loader requires a GPT disk with a partition after the gap")
 
 
-def overlaps(start: int, end: int, ranges: list[tuple[int, int]]) -> list[tuple[int, int]]:
-    """Inclusive LBA ranges that intersect ``[start, end]``."""
-    return [span for span in ranges if not (end < span[0] or start > span[1])]
-
-
-def install(image: Path, idbloader: Path, uboot: Path) -> None:
+def install(image: Path, idbloader: Path, uboot: Path, *, verify_only: bool = False) -> None:
     for path in (image, idbloader, uboot):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Rockchip loader input must be a regular file: {path}")
-    ranges = partition_ranges(image)
-    if not ranges:
-        raise ValueError("Rockchip loader requires a GPT disk with a partition")
-    real = [span for span in ranges if span[0] >= MINIMUM_PARTITION_LBA or span[1] >= MINIMUM_PARTITION_LBA]
-    if not real or min(span[0] for span in real) < MINIMUM_PARTITION_LBA:
-        raise ValueError(
-            "the ESP and root must start at or after "
-            f"LBA {MINIMUM_PARTITION_LBA}; found {ranges}")
+    check_layout(image)
     loader = idbloader.read_bytes()
     fit = uboot.read_bytes()
     if not loader or not fit:
         raise ValueError("Rockchip loader images are empty")
-    loader_end = IDBLOADER_LBA + (len(loader) + SECTOR - 1) // SECTOR - 1
-    fit_end = UBOOT_LBA + (len(fit) + SECTOR - 1) // SECTOR - 1
-    if loader_end >= UBOOT_LBA:
+    if len(loader) > (UBOOT_LBA - IDBLOADER_LBA) * SECTOR:
         raise ValueError("idbloader.img overlaps the U-Boot image")
-    if fit_end >= MINIMUM_PARTITION_LBA:
+    if len(fit) > (MINIMUM_PARTITION_LBA - UBOOT_LBA) * SECTOR:
         raise ValueError("u-boot.itb extends into the ESP")
-    if overlaps(IDBLOADER_LBA, loader_end, ranges):
-        raise ValueError("idbloader.img overlaps a GPT partition")
-    for span in overlaps(UBOOT_LBA, fit_end, ranges):
-        if span[1] >= MINIMUM_PARTITION_LBA:
-            raise ValueError("u-boot.itb overlaps the ESP or root")
-    with image.open("r+b") as handle:
-        handle.seek(IDBLOADER_LBA * SECTOR)
-        handle.write(loader)
-        handle.seek(UBOOT_LBA * SECTOR)
-        handle.write(fit)
+    with image.open("rb" if verify_only else "r+b") as handle:
+        for lba, data, source in ((IDBLOADER_LBA, loader, idbloader), (UBOOT_LBA, fit, uboot)):
+            if not verify_only:
+                handle.seek(lba * SECTOR)
+                handle.write(data)
+            handle.seek(lba * SECTOR)
+            if handle.read(len(data)) != data:
+                raise ValueError(f"{source.name} mismatch at LBA {lba}")
 
 
 def main() -> None:
@@ -91,9 +89,10 @@ def main() -> None:
     parser.add_argument("image", type=Path)
     parser.add_argument("idbloader", type=Path)
     parser.add_argument("uboot", type=Path)
+    parser.add_argument("--verify-only", action="store_true", help="compare the converted disk without writing")
     args = parser.parse_args()
     try:
-        install(args.image, args.idbloader, args.uboot)
+        install(args.image, args.idbloader, args.uboot, verify_only=args.verify_only)
     except (OSError, ValueError) as error:
         parser.exit(1, f"rockchip loader rejected: {error}\n")
 

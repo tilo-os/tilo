@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare Raspberry Pi SD boot files without privileges, then verify them on the ESP."""
+"""Stage Raspberry Pi firmware and verify ARM64 SD disks without mounting them."""
 
 import argparse
 import hashlib
@@ -95,15 +95,21 @@ def verify_disk(board, stage, disk):
     if table["label"] != "gpt" or table["unit"] != "sectors" or len(esps) != 1:
         raise ValueError("expected one EFI system partition on a GPT disk")
     image = f"{disk}@@{esps[0]['start'] * table['sectorsize']}"
+    loader = stage / "BOOTAA64.EFI"
+    subprocess.run(["mcopy", "-i", image, "::/EFI/BOOT/BOOTAA64.EFI", loader], check=True)
+    verify_loader(loader)
+    if board == "orangepi-3b-v2-1":
+        if table["sectorsize"] != 512 or esps[0]["start"] != 32768:
+            raise ValueError("Orange Pi requires the EFI system partition at 16 MiB")
+        return
     # Extract every root-level tree to catch a leftover for a different Pi.
     subprocess.run(["mcopy", "-i", image, "::/*.dtb", stage], check=True)
-    trees = {path.name.casefold() for path in stage.iterdir()}
+    trees = {path.name.casefold() for path in stage.iterdir() if path != loader}
     if trees != {name for name in BOARD_FILES[board] if name.endswith(".dtb")}:
         raise ValueError(f"unexpected device trees for {board}: {sorted(trees)}")
-    for name in (*firmware(board), *UBOOT, "config.txt", "EFI/BOOT/BOOTAA64.EFI"):
+    for name in (*firmware(board), *UBOOT, "config.txt"):
         if not name.endswith(".dtb"):
             subprocess.run(["mcopy", "-i", image, f"::/{name}", stage / Path(name).name], check=True)
-    verify_loader(stage / "BOOTAA64.EFI")
     files = verified_files(board, stage)
     if (stage / "config.txt").read_bytes() != files["config.txt"]:
         raise ValueError("unexpected SD boot configuration")
@@ -134,13 +140,15 @@ def install(board, stage, esp):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("board", choices=BOARD_FILES)
+    parser.add_argument("board", choices=[*BOARD_FILES, "orangepi-3b-v2-1"])
     parser.add_argument("stage", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify-disk", type=Path, metavar="RAW")
     mode.add_argument("--install", type=Path, metavar="ESP")
     mode.add_argument("--check-profile", action="store_true", help="check the image profile on stdin before staging")
     args = parser.parse_args()
+    if args.board not in BOARD_FILES and args.verify_disk is None:
+        parser.error("only Raspberry Pi firmware is staged on the ESP")
     if args.check_profile:
         profile = json.load(sys.stdin)
         if (not isinstance(profile, dict) or profile.get("schema_version") != 1
@@ -158,4 +166,4 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        sys.exit(f"Raspberry Pi boot files: {error}")
+        sys.exit(f"SD boot files: {error}")

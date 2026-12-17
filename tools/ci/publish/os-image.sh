@@ -188,6 +188,12 @@ install_board_disk() {
   [[ $(podman image inspect --format '{{.Id}}' "$name") == "$id" ]] \
     || die "$board: install computed another composefs digest than the build sealed"
   mv "$scratch/board-disk/qcow2/disk.qcow2" "$dir/disk.qcow2"
+  if [[ -n $loader ]]; then
+    # Keep the exact loader pair for independent readback after conversion.
+    mkdir "$dir/rockchip"
+    cp "$loader"/{idbloader.img,u-boot.itb,pins.sha256} "$dir/rockchip/"
+    cp "$loader"/src/{u-boot-*.tar.gz,arm-trusted-firmware-*.tar.gz} "$dir/rockchip/"
+  fi
 }
 
 # How long each part took, for finding what a build spends its time on.

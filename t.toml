@@ -8055,6 +8055,15 @@ requires = ["arch=x86_64"]
 timeout_secs = 180
 default = false
 
+[[check]]
+name = "os-orangepi-boot"
+run = "python3 -I os/tests/rockchip_loader_test.py && bash os/tests/orangepi_boot.sh /target/installer-efi/linux.efi"
+needs = ["installer-efi-aarch64"]
+image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+requires = ["arch=x86_64"]
+timeout_secs = 180
+default = false
+
 # The hardware images share the dev toolchain without VM test clients.
 [[check]]
 name = "os-board-packages-aarch64"
@@ -8097,7 +8106,7 @@ env = { TILO_BOOTC_RESEAL = "/target/bootc-reseal/aarch64/bootc" }
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
-outputs = ["/target/publish/os-board/{board}/oci/**", "/target/publish/os-board/{board}/digest", "/target/publish/os-board/{board}/revision", "/target/publish/os-board/{board}/board", "/target/publish/os-board/{board}/disk/disk.qcow2"]
+outputs = ["/target/publish/os-board/{board}/oci/**", "/target/publish/os-board/{board}/digest", "/target/publish/os-board/{board}/revision", "/target/publish/os-board/{board}/board", "/target/publish/os-board/{board}/disk/**"]
 git = true
 timeout_secs = 10800
 default = false
@@ -8130,7 +8139,7 @@ outputs = ["/target/publish/os-board-sd/{board}/**"]
 timeout_secs = 1800
 default = false
 [check.matrix]
-board = ["raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
+board = ["orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
 
 [[check]]
 name = "sign-dev-os-board-{board}"

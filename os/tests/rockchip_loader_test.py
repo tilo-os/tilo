@@ -29,6 +29,9 @@ def gpt_disk(path: Path, ranges: list[tuple[int, int]]) -> None:
         for index, (start, end) in enumerate(ranges):
             entry = bytearray(128)
             entry[:16] = bytes([index + 1]) * 16
+            if (start, end) == (2048, 32767):
+                entry[:16] = loader.LINUX_GENERIC
+                entry[56:128] = loader.LOADER_LABEL
             struct.pack_into("<QQ", entry, 32, start, end)
             handle.seek(1024 + index * 128)
             handle.write(entry)
@@ -54,6 +57,25 @@ class RockchipLoaderTest(unittest.TestCase):
             self.assertEqual(handle.read(len(self.idb.read_bytes())), self.idb.read_bytes())
             handle.seek(loader.UBOOT_LBA * loader.SECTOR)
             self.assertEqual(handle.read(len(self.uboot.read_bytes())), self.uboot.read_bytes())
+
+    def test_unrelated_partition_in_the_gap_is_untouched(self):
+        gpt_disk(self.image, [(2048, 32767), (32768, 36863)])
+        with self.image.open("r+b") as handle:
+            handle.seek(1024 + 56)
+            handle.write("personal-data".encode("utf-16-le"))
+        with self.assertRaisesRegex(ValueError, "unexpected partition"):
+            loader.install(self.image, self.idb, self.uboot)
+        with self.image.open("rb") as handle:
+            handle.seek(64 * 512)
+            self.assertEqual(handle.read(3), bytes(3))
+
+    def test_partition_table_cannot_extend_into_the_loader(self):
+        gpt_disk(self.image, [(32768, 36863)])
+        with self.image.open("r+b") as handle:
+            handle.seek(512 + 84)
+            handle.write(struct.pack("<I", 256))
+        with self.assertRaisesRegex(ValueError, "entries overlap"):
+            loader.install(self.image, self.idb, self.uboot)
 
     def test_partition_inside_the_gap_is_rejected(self):
         gpt_disk(self.image, [(2048, loader.MINIMUM_PARTITION_LBA + 4096)])

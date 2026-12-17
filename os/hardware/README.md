@@ -394,52 +394,37 @@ The board's debug UART is `ttyS2` at 1500000 baud (the device tree's
 path, so the profile names it in `kernel_args` as `console=ttyS2,1500000n8`,
 with `earlycon` so output starts before the UART driver binds.
 
-The disk puts a 15 MiB unformatted hole at the 1 MiB alignment so the ESP starts at LBA 32768. `idbloader.img` sits in the unpartitioned sectors before that hole, and `u-boot.itb` sits inside the hole. `os/dev/build-orangepi-uboot.sh`
-builds mainline U-Boot for `orangepi-3b-rk3566` and
-`os/dev/install-rockchip-loader.py` writes `idbloader.img` at LBA 64 and
-`u-boot.itb` at LBA 16384. The mask ROM loads that U-Boot, which EFI-boots the
-UKI. The first partition must start at or after LBA 32768; a closer partition
-is refused before any loader byte is written.
+### Prepare an Orange Pi 3B v2.1 development card
 
-The main development ARM job builds an unsigned, unvalidated Orange Pi disk
-candidate. It is not a release or an accepted device update.
+Check the revision printed on the board. This disk targets **v2.1 only**.
+Use a spare microSD card of at least 32 GB. Keep your working card for
+recovery. **Writing the disk image erases the entire destination card.**
 
-A signed source-pinned board image uses Build / OS's explicit main-branch
-`workflow_dispatch` with `release=true` and `hardware_profile=orangepi-3b-v2-1`.
-Leave Lenovo firmware inputs empty: Orange Pi firmware and loader inputs are
-checksum-pinned in the repository. The native release ARM job independently
-rebuilds, seals and disk-installs the board image, then uses the existing release
-signer, SBOM, freshness and provenance checks. Promotion verifies the exact
-source, aarch64 profile and hardware-definition hash before publishing
-`code.tilo.so/tilo/tilo:orangepi-3b-v2-1-<full-source-commit>` by preserved digest.
-Registry/signing access failures stop the job; no development trust is accepted.
-Orange Pi uses the ordinary public Tilo image repository with repository-pinned
-firmware. The owner-visibility restriction applies to independently imported Lenovo
-firmware; selecting Orange Pi cannot admit those Lenovo firmware inputs.
+With access to the Tilo build service, follow the
+[SD image instructions](#development-sd-images) with
+`board=orangepi-3b-v2-1`. This is an unsigned development disk. The
+development image signer covers the container image separately. The SD
+disk has no release signature or physical boot qualification.
 
-This is a generation-1 immutable board reference, outside generic `latest` /
-`genN`. It neither changes the generic rollback floor nor automatically updates
-an installed board. A board DTB cannot boot QEMU virt: disk-install/reproduction
-checks are not physical boot qualification. Before activating it on hardware,
-verify the existing device's profile/DTB, authenticated update route, runtime
-cohort, retained previous deployment and recovery path, then physically test
-cold boot, display/input and update/rollback. Preserve device identity and data.
-No flash or device update is performed by promotion.
+Before a full build, `t test os-orangepi-boot` checks the loader layout and
+SD export on a disposable disk. The real board build uses
+`os/dev/build-orangepi-uboot.sh` to build U-Boot and Trusted Firmware-A
+from pinned sources. The export includes both source archives and
+`pins.sha256`, which records their digests and the digest of the Rockchip
+DDR initialization blob.
 
-```sh
-TILO_BUILD_ARCH=aarch64 TILO_HARDWARE_PROFILE=orangepi-3b-v2-1 \
-  TILO_TARGET_IMGREF=registry.tilo.so/tilo/tilo:orangepi-3b-v2-1-<commit> \
-  ./os/build.sh --local
-```
+The mask ROM reads `idbloader.img` at sector 64. U-Boot’s second stage
+(`u-boot.itb`) starts at sector 16384 inside the 15 MiB partition labelled
+`rockchip-loader`. The EFI system partition begins at sector 32768.
+`os/dev/install-rockchip-loader.py` checks the reserved space before
+writing. After conversion to raw format, the exporter compares both boot
+stages byte for byte and checks the ARM64 fallback loader on the EFI partition.
 
-`TILO_BUILD_ARCH` is only for an x86 builder that emulates aarch64. A native
-ARM builder leaves it unset. Local builds do not publish; use the explicit protected release dispatch above
-for a signed image.
-
-The update-reference binding covers image construction and initial installation.
-It does not prove that a later image published at that reference preserves the
-profile. A check of staged updates against the installed hardware profile and
-physical update/rollback acceptance remain separate work.
+For first boot, connect the debug UART before power-on. A blank monitor
+during U-Boot is expected. Verify HDMI, keyboard input, Ethernet, Wi-Fi
+and recovery with the original card. Before using this disk for ongoing
+work, qualify cold boot and an authenticated update and rollback on the
+board, checking that the hardware profile, identity and data survive.
 
 ## Lenovo wireless verification
 
@@ -748,11 +733,15 @@ line makes a stuck CPU panic.
 
 ### Development SD images
 
-Choose the exact profile from the table above. Use a spare card of at least
+Choose the exact profile from the Raspberry Pi table above or use
+`orangepi-3b-v2-1` for the [Orange Pi 3B v2.1](#orange-pi-3b-v21).
+Use a spare card of at least
 32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
 development system that runs from the card. It has no signed update channel.
 
-For example, to prepare a Raspberry Pi 400 image, run
+Set `board` to your profile. This example uses a Raspberry Pi 400.
+`t outputs` starts the build for this checkout and downloads the result.
+If you already ran the check, add `--run RUN_ID` to download that exact build.
 
 ```sh
 board=raspberry-pi-400
@@ -767,13 +756,16 @@ Stop if either check fails. In your disk image writer, choose the resulting
 `.img` file and confirm the model and capacity of the spare card before
 writing. Keep the original boot media available for recovery.
 
-The export comes from the same QCOW2 disk as `os-board-<profile>`. It checks
-the EFI partition on the converted disk for the profile’s firmware, device
-tree, U-Boot, configuration and ARM64 loader. It also checks that the
-compressed image expands to the same bytes. The directory includes the
-source revision, OS image digest, firmware licence, U-Boot licence and matching
-Fedora U-Boot source RPM. The checksums detect damage. They do not establish
-who produced the disk.
+The export comes from the QCOW2 disk built by `os-board-<profile>`.
+It checks that decompressing the image reproduces the raw disk. The
+checksums detect damage. They do not establish who produced the disk.
+
+### Raspberry Pi boot files
+
+For Raspberry Pi, the exporter reads the EFI partition on the converted
+disk to verify the firmware, device tree, U-Boot, configuration and ARM64
+loader. The directory includes the source revision, OS image digest,
+firmware licence, U-Boot licence and matching Fedora U-Boot source RPM.
 
 For a quick packaging check across all five profiles, run
 `t test os-raspberry-pi-boot`. It uses an ARM64 EFI test application on

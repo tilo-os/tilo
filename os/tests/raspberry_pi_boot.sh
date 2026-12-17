@@ -3,7 +3,7 @@
 # No mounts, sudo or block devices. The shared asset cache can be read-only.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-helper="$repo/os/dev/raspberry-pi-boot.py"
+helper="$repo/os/dev/sd-boot.py"
 loader="${1:?supply an ARM64 EFI application}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
