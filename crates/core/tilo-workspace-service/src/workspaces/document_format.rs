@@ -46,10 +46,16 @@ struct Version5 {
 /// went from the host. Each member's change is kept in the workspace's state and its store as its
 /// member's device signed it, and a host sends only what its own device wrote.
 fn without_what_it_sent(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-    let (_, rest) = postcard::take_from_bytes::<u32>(&bytes).map_err(|error| error.to_string())?;
-    let kept: Version5 = postcard::from_bytes(rest).map_err(|error| error.to_string())?;
+    let stored = read_version_five(&bytes)?;
     drop(bytes);
-    postcard::to_stdvec(&StoredResource {
+    postcard::to_stdvec(&stored).map_err(|error| error.to_string())
+}
+
+/// Decode the old record for read-only inspection and for the backed-up opening step.
+pub(super) fn read_version_five(bytes: &[u8]) -> Result<StoredResource, String> {
+    let (_, rest) = postcard::take_from_bytes::<u32>(bytes).map_err(|error| error.to_string())?;
+    let kept: Version5 = postcard::from_bytes(rest).map_err(|error| error.to_string())?;
+    Ok(StoredResource {
         version: 6,
         workspace: kept.workspace,
         workspace_id: kept.workspace_id,
@@ -58,7 +64,6 @@ fn without_what_it_sent(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         collaboration: kept.collaboration,
         filed_receipts: kept.filed_receipts,
     })
-    .map_err(|error| error.to_string())
 }
 
 /// The record as it is written.

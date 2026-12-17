@@ -612,28 +612,27 @@ fn read_record(
             "a workspace record names its version first: {error}"
         ))
     })?;
-    let bytes = if matches!(mode, ReadMode::Open) {
-        document_format::FORMAT
-            .bring_up(path, bytes, version)
-            .map_err(|error| error.to_string())?
-    } else if matches!(mode, ReadMode::Preflight) {
-        document_format::FORMAT
-            .migrate(bytes, version)
-            .map_err(|error| at(error.to_string()))?
-    } else if version == DOCUMENT_VERSION {
-        bytes
+    let stored = if matches!(mode, ReadMode::Preflight) && version == 5 {
+        document_format::read_version_five(&bytes).map_err(at)?
     } else {
-        return Err(at(format!(
-            "a workspace record of version {version}, which this build opens by writing it"
-        )));
-    };
-    let stored: document_format::StoredResource =
+        let bytes = if matches!(mode, ReadMode::Open) {
+            document_format::FORMAT
+                .bring_up(path, bytes, version)
+                .map_err(|error| error.to_string())?
+        } else if version == DOCUMENT_VERSION {
+            bytes
+        } else {
+            return Err(at(format!(
+                "a workspace record of version {version}, which this build opens by writing it"
+            )));
+        };
         postcard::from_bytes(&bytes).map_err(|error| {
             at(format!(
                 "{} version {version}: {error}",
                 document_format::FORMAT.name
             ))
-        })?;
+        })?
+    };
     // Once the record names no receipts in the file beside it, nothing reads that file: an
     // opening removes what an earlier build left of it.
     if matches!(mode, ReadMode::Open) && stored.filed_receipts == 0 {

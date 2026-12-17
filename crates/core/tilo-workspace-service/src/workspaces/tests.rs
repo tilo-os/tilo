@@ -2854,6 +2854,58 @@ fn preflight_leaves_a_signed_compacted_workspace_readable() {
     assert!(reopened.is_member(&member));
 }
 
+#[test]
+fn preflight_leaves_version_five_intact_until_open() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let (key, cert) = hosting_device();
+    let path = HostedWorkspace::create(
+        dir,
+        "Tulips",
+        &cert,
+        &key,
+        Some(&crate::workspaces::fixtures::founding_device()),
+        (&[], &[]),
+        SystemTime::now(),
+    )
+    .unwrap()
+    .path;
+    let (stored, _) = kept_peer_state(&path);
+    let old = postcard::to_stdvec(&(
+        5_u32,
+        stored.workspace,
+        stored.workspace_id,
+        stored.owner,
+        stored.peer,
+        1_u64,
+        vec![(vec![1_u8], true)],
+        1_usize,
+        stored.collaboration,
+        0_u64,
+        stored.filed_receipts,
+    ))
+    .unwrap();
+    for damaged in [&old[..0], &old[..old.len() - 1]] {
+        std::fs::write(&path, damaged).unwrap();
+        let before = state_tree(dir);
+        assert!(preflight_workspaces(dir).is_err());
+        assert_eq!(before, state_tree(dir));
+    }
+    std::fs::write(&path, &old).unwrap();
+    let before = state_tree(dir);
+    preflight_workspaces(dir).unwrap();
+    assert_eq!(before, state_tree(dir));
+    let reopened = HostedWorkspace::open(path.clone(), None).unwrap();
+    assert_eq!(reopened.summary().name, "Tulips");
+    let (current, _) = kept_peer_state(&path);
+    assert_eq!(current.version, DOCUMENT_VERSION);
+    assert!(
+        state_tree(dir)
+            .iter()
+            .any(|entry| { entry.path != path && entry.bytes.as_deref() == Some(old.as_slice()) })
+    );
+}
+
 /// The first incompatible record must stop the entire startup before cleanup or
 /// migration. A retry sees the same evidence, including an interrupted write.
 #[test]
