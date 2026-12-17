@@ -211,6 +211,21 @@ pub(crate) fn sync() -> Result<Option<Value>> {
     Ok(None)
 }
 
+fn list_stopped(folders: &Folders) {
+    println!("Your folders aren't in sync on this computer right now.");
+    for (id, folder) in folders
+        .workspaces
+        .iter()
+        .filter(|(_, folder)| !folder.removed)
+    {
+        println!(
+            "  {}: {} (not running) [{id}]",
+            folder.name,
+            folder.path.display()
+        );
+    }
+}
+
 /// The folders, as the peer shows them and as kept here.
 fn list(dir: &Path, json: bool) -> ExitCode {
     let folders = Folders::load(dir).unwrap_or_default();
@@ -243,18 +258,7 @@ fn list(dir: &Path, json: bool) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let Some(peer) = peer else {
-        println!("Your folders aren't in sync on this computer right now.");
-        for (id, folder) in folders
-            .workspaces
-            .iter()
-            .filter(|(_, folder)| !folder.removed)
-        {
-            println!(
-                "  {}: {} (not running) [{id}]",
-                folder.name,
-                folder.path.display()
-            );
-        }
+        list_stopped(&folders);
         return ExitCode::from(1);
     };
     let mounted = peer
