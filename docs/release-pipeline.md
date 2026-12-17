@@ -426,8 +426,12 @@ keyboard check types a new note on the second computer and checks that
 Notes reports it saved. Use
 `tracks=desktop` for the installed session, or omit the input to run both.
 For a change to the desktop CLI, `--input tracks=admin` runs just the
-sign-in, first use and device admin actions. Run it alone. The desktop
-track already covers these actions.
+sign-in, first use and device admin actions. To check the first edit, run
+`t test os-acceptance-lean-aarch64 --input tracks=notes`. It continues
+from the admin actions, creates a note, checks the app host’s account and
+types through the VM keyboard. It reads back the sentence and checks that
+Notes reports it saved. Run either focused track alone. The full desktop
+track includes both and also exercises the other installed apps.
 The same checks run on x86 with `os-acceptance-lean-x86_64`. Each run
 boots fresh overlays. The underlying disk can be reused across commits
 when its inputs are unchanged. It keeps the base image's model catalog.

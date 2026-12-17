@@ -9,8 +9,9 @@
 # test-only minting or bypass enters the image.
 #
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
-#                                         [--base-digest sha256:...] [--admin-only]
-# --admin-only runs the device admin actions after first use, then stops the guest.
+#                                         [--base-digest sha256:...] [--admin-only|--notes-only]
+# --admin-only stops after first use and the device admin actions.
+# --notes-only also creates a note and verifies its text and save state.
 #
 # DISK_QCOW2 is never booted or modified. --base-digest is the OS image the dev
 # image was built on, which the device's status step must report. The live system update is
@@ -25,10 +26,10 @@ shift
 out="$PWD/installed-desktop-artifacts"
 display="${TILO_VM_DISPLAY:-gl}"
 base_digest=""
-admin_only=false
+focus=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --admin-only) admin_only=true; shift ;;
+    --admin-only|--notes-only) focus=$1; shift ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --display) display="${2:?--display needs gl or 2d}"; shift 2 ;;
     --base-digest) base_digest="${2:?--base-digest needs a digest}"; shift 2 ;;
@@ -317,9 +318,31 @@ admin_actions() {
   at "the device admin's actions"
   "$vm" test installed-admin-actions.sh
 }
-if "$admin_only"; then
+create_and_save_note() {
+  local typed_sentence packet_version
+  # Typing in a note is a keyboard's job: the sentence reaches Notes as key
+  # presses, and the document reads back exactly what was typed, saved.
+  at 'creating a note'
+  typed_sentence='The quick brown fox jumps over the lazy dog, twice!'
+  "$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-typing'
+  # Check ownership while the window is known to be open. A second launch
+  # can outlive its cleanup and intercept the next keyboard test.
+  at "the app host's account"
+  packet_version=$(sed -n 's/^pub const VERSION: u8 = \([0-9]*\);$/\1/p' \
+    "$repo/crates/core/runtime-portal/src/packet.rs")
+  [[ $packet_version =~ ^[0-9]+$ ]] || die "could not read the runtime portal packet version"
+  "$vm" test booted-app-host.sh "$TILO_PASS" "$packet_version"
+
+  at 'typing into Notes'
+  "$vm" type "$typed_sentence"
+  "$vm" test installed-atspi-apps.sh "typed '$typed_sentence' --state /tmp/notes-typing --status Saved"
+}
+if [[ -n $focus ]]; then
   admin_actions
-  note "the installed device admin actions passed"
+  if [[ $focus == --notes-only ]]; then
+    create_and_save_note
+  fi
+  note "the installed desktop check passed ($focus)"
   exit 0
 fi
 
@@ -448,22 +471,7 @@ at "the session's context"
 "$vm" test session-context-check.sh
 admin_actions
 
-# Typing in a note is a keyboard's job: the sentence reaches Notes as key
-# presses, and the document reads back exactly what was typed, saved.
-at 'creating a note'
-typed_sentence='The quick brown fox jumps over the lazy dog, twice!'
-"$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-typing'
-# Check ownership while the window is known to be open. A second launch
-# can outlive its cleanup and intercept the next keyboard test.
-at "the app host's account"
-packet_version=$(sed -n 's/^pub const VERSION: u8 = \([0-9]*\);$/\1/p' \
-  "$repo/crates/core/runtime-portal/src/packet.rs")
-[[ $packet_version =~ ^[0-9]+$ ]] || die "could not read the runtime portal packet version"
-"$vm" test booted-app-host.sh "$TILO_PASS" "$packet_version"
-
-at 'typing into Notes'
-"$vm" type "$typed_sentence"
-"$vm" test installed-atspi-apps.sh "typed '$typed_sentence' --state /tmp/notes-typing --status Saved"
+create_and_save_note
 
 # Tab in a note nests the line under the one above instead of moving focus.
 "$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-nesting'

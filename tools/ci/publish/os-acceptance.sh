@@ -78,6 +78,9 @@ splash() {
 admin() {
   bash os/dev/test-installed-desktop.sh "$disk" --out "$out/admin" --admin-only
 }
+notes() {
+  bash os/dev/test-installed-desktop.sh "$disk" --out "$out/notes" --notes-only
+}
 
 tracks=(devices desktop splash)
 # A run asked for some of the tracks boots those (`--input tracks=desktop`); the default boots all.
@@ -87,7 +90,7 @@ fi
 for track in "${tracks[@]}"; do
   case $track in
     devices|desktop|splash) ;;
-    admin) (( ${#tracks[@]} == 1 )) || die "run tracks=admin alone; desktop includes it" ;;
+    admin|notes) (( ${#tracks[@]} == 1 )) || die "run tracks=$track alone; desktop includes it" ;;
     *) die "unknown track: $track" ;;
   esac
 done
@@ -134,7 +137,7 @@ if ((status != 0)); then
   for track in "${failed[@]}"; do
     case $track in
       devices) failure="$out/joined-device/failure.txt" ;;
-      admin) failure="$out/admin/failure.txt" ;;
+      admin|notes) failure="$out/$track/failure.txt" ;;
       desktop) failure="$out/installed-desktop/failure.txt" ;;
       *) continue ;;
     esac
