@@ -1,0 +1,27 @@
+composefs: read the staged installer's BLS entries on the booted ESP
+
+The firmware starts the live UKI directly, so the usual LoaderInfo hint
+from systemd-boot is absent. Looking for boot entries in /boot then falls
+back to GRUB and fails opening user.cfg. The handoff is published only
+after checking LoaderDevicePartUUID against the staging ESP. Use that ESP
+for the live installer. Preserve normal detection on installed systems,
+including the first boot after a staged install.
+
+--- a/crates/lib/src/bootc_composefs/status.rs
++++ b/crates/lib/src/bootc_composefs/status.rs
+@@ -528,4 +528,15 @@
+     let efi_result = read_uefi_var(EFI_LOADER_INFO);
++
++    // Tilo's staged installer starts its UKI directly from BootNext. No
++    // boot manager runs to set LoaderInfo, and /boot need not be the ESP.
++    // The staged ESP has systemd-boot entries, just like the original medium.
++    if matches!(&efi_result, Err(EfiError::MissingVar))
++        && std::path::Path::new("/run/tilo-installer/handoff.json").is_file()
++        && Cmdline::from_proc()?.find("tilo.install").is_some()
++    {
++        return Ok(*BOOTLOADER.get_or_init(|| Bootloader::Systemd));
++    }
++
+     let non_efi = matches!(
+         &efi_result,
+         Err(EfiError::SystemNotUEFI) | Err(EfiError::MissingVar),

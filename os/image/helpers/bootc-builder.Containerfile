@@ -53,7 +53,8 @@ COPY os/external-assets/bootc-runtime/0001-select-booted-esp.patch \
     os/external-assets/bootc-runtime/0007-install-the-booted-image.patch \
     os/external-assets/bootc-runtime/0008-label-a-composefs-repositorys-objects-at-once.patch \
     os/external-assets/bootc-runtime/0009-boot-entries-survive-a-power-cut.patch \
-    os/external-assets/bootc-runtime/0010-an-installs-import-syncs-once.patch /patches/
+    os/external-assets/bootc-runtime/0010-an-installs-import-syncs-once.patch \
+    os/external-assets/bootc-runtime/0011-staged-installer-boot-entries.patch /patches/
 # composefs-rs's own patches: a layer's objects are stored in parallel (0001), a
 # copy between two repositories on one machine, as the install from the booted
 # repository is, takes the layers as their stored objects (0002), without writing
