@@ -67,6 +67,7 @@ const DRAWN = `(() => {
     rows,
     danger: resolved('color', token('--tilo-danger')),
     edge: resolved('color', token('--tilo-floating-edge')),
+    hover: resolved('backgroundColor', token('--tilo-secondary-hover')),
     held: resolved('backgroundColor', token('--tilo-held')),
     panel: (({width, height}) => [width, height])(menu.getBoundingClientRect()),
     trigger: trigger && getComputedStyle(trigger).backgroundColor,
@@ -86,12 +87,29 @@ const browser = await launch();
 const failures = [];
 try {
   for (const scheme of ['light', 'dark', 'contrast']) {
-    for (const {menu, rows: items, panel, patches} of menus) {
-      const tab = await browser.tab({});
-      await tab.send('Emulation.setDeviceMetricsOverride', {width: 720, height: 480, deviceScaleFactor: 1, mobile: false});
-      await tab.navigate(`${server.url}/${scheme}.html`);
-      await tab.waitFor(`document.readyState === 'complete'`, {timeout: 20000});
-      await tab.evaluate(`document.fonts.ready.then(() => true)`);
+    const tab = await browser.tab({});
+    await tab.send('Emulation.setDeviceMetricsOverride', {width: 720, height: 480, deviceScaleFactor: 1, mobile: false});
+    await tab.navigate(`${server.url}/${scheme}.html`);
+    await tab.waitFor(`document.readyState === 'complete'`, {timeout: 20000});
+    await tab.evaluate(`document.fonts.ready.then(() => true)`);
+    // Use one page through the whole sequence. A dismissed menu must
+    // release its button before another one opens.
+    for (const {menu, rows: items, panel, patches, dismiss} of menus) {
+      const fail = words => failures.push(`${scheme} ${menu}: ${words}`);
+      const trigger = `[...document.querySelectorAll('button[aria-expanded]')].find(b => b.textContent.trim() === ${JSON.stringify(menu)})`;
+      const point = await tab.evaluate(`(() => {
+        const r = (${trigger}).getBoundingClientRect();
+        return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+      })()`);
+      const fill = () => tab.evaluate(`getComputedStyle(${trigger}).backgroundColor`);
+      const rest = await fill();
+      const mouse = (type, position, button = 'none') =>
+        tab.send('Input.dispatchMouseEvent', {type, ...position, button, clickCount: button === 'none' ? 0 : 1});
+      await mouse('mouseMoved', point);
+      const hover = await fill();
+      await mouse('mousePressed', point, 'left');
+      const press = await fill();
+      await mouse('mouseReleased', point, 'left');
       await tab.evaluate(`(${APPLY})(${JSON.stringify(patches)})`);
       // The menu as it rests: every motion it arrived by run to its end.
       await tab.evaluate(`document.fonts.ready.then(() => { document.getAnimations().forEach(a => a.finish()); return true; })`);
@@ -111,7 +129,8 @@ try {
         if (row.label !== `${row.name}\u2026`) failures.push(`${scheme} ${menu}: an ask-first row shows "${row.label}", not "${row.name}…"`);
       }
       const drawn = await tab.evaluate(DRAWN);
-      const fail = words => failures.push(`${scheme} ${menu}: ${words}`);
+      if (hover !== drawn.hover) fail(`hover uses ${hover}, expected ${drawn.hover}`);
+      if (press !== drawn.held) fail(`press uses ${press}, expected ${drawn.held}`);
       if (drawn.rows.length !== items.length) {
         fail(`draws ${drawn.rows.length} rows and rules where the app has ${items.length}`);
       }
@@ -157,8 +176,17 @@ try {
       if (drawn.panel.some((length, axis) => Math.abs(length - panel[axis]) > 0.5)) {
         fail(`the panel is ${drawn.panel.join('×')} px where the app's is ${panel.join('×')} px`);
       }
-      await tab.close();
+      await mouse('mouseMoved', {x: 700, y: 460});
+      await tab.evaluate('document.getAnimations().forEach(a => a.finish())');
+      if (await fill() !== drawn.held) fail('moving off the open button lost its highlight');
+      await tab.evaluate(`(${APPLY})(${JSON.stringify(dismiss)})`);
+      await tab.evaluate('document.getAnimations().forEach(a => a.finish())');
+      if (await tab.evaluate('!!document.querySelector("[data-layer] > [role=menu],button[aria-expanded=true]")')) {
+        fail('the menu or its expanded state survived dismissal');
+      }
+      if (await fill() !== rest) fail('the button did not return to its resting color');
     }
+    await tab.close();
   }
 } finally {
   await browser.close();

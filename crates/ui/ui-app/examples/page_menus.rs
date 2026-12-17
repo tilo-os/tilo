@@ -144,11 +144,17 @@ fn main() {
             .collect();
         // The panel as the app lays it out, for the page's to match.
         let [_, _, panel_width, panel_height] = open.layers.first().expect("the menu's layer").rect;
+        let patches = page.patch(&open);
+        driver.key("Escape");
+        driver.settle();
+        let dismissed = driver.composition();
+        assert!(dismissed.layers.is_empty(), "Escape closes {name}");
         opened.push(serde_json::json!({
             "menu": name,
             "rows": rows,
             "panel": [panel_width, panel_height],
-            "patches": page.patch(&open),
+            "patches": patches,
+            "dismiss": page.patch(&dismissed),
         }));
         body.get_or_insert(shown);
     }
