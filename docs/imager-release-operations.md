@@ -306,7 +306,15 @@ full install followed by a cold boot of the retained Fedora system. Compare
 `package.sha256` and each scenario’s `evidence/01-inputs.json` with the
 candidate tarball, executable and manifest.
 
-For iteration, run `t test internal-install-cycle-aarch64` or
+For a change to the space picker or review page, run
+`t test imager-journey-screenshots --input screens=compact`. This checks the
+disk plan and renders the guided pages from the same test build. Use
+`t outputs imager-journey-screenshots --run RUN_ID --to target/preview`
+with the run ID printed by t. Compare the total on the picker with the
+review, and look at the narrow version with enlarged text. The position
+checks alone cannot tell you whether the disk change is easy to understand.
+
+For a full installation, run `t test internal-install-cycle-aarch64` or
 `t test internal-install-cycle-x86_64`. These use development media and the
 local runtime. They can run before the signed offline runtime is published.
 The prepared Fedora disk is shared with the server install test on x86-64.

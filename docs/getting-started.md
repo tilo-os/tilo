@@ -129,7 +129,7 @@ Boot the USB in UEFI mode and test the hardware. The live installer offers:
   Existing partitions are not resized, moved, deleted, or formatted. The expert
   path can instead use a prepared empty Linux root and healthy 2 GiB FAT ESP.
 
-Tilo does not shrink NTFS or another Linux filesystem. On Windows, save the
+The live USB installer does not shrink existing partitions. On Windows, save the
 BitLocker recovery key, disable Fast Startup, and shrink Windows with Windows
 Disk Management, leaving at least 34 GiB unallocated. The Tilo installer safely
 creates its own partitions there after showing the exact plan.
@@ -137,6 +137,17 @@ creates its own partitions there after showing the exact plan.
 The final review names the disk and every partition that will change. Create a
 fresh startup secret on the target computer, save the generated recovery key
 somewhere else, remove the USB after installation, and restart.
+
+### Reading the USB-free installation preview
+
+This route is still in development. In **Space for Tilo**, choose how much
+space Tilo starts with. For example, choosing 64 GiB can require up to
+106 GiB on the disk. That includes up to 42 GiB for the installer. After
+your first sign-in, that temporary space becomes part of Tilo’s storage.
+
+Check the partition change on the review screen. If Tilo can fit between
+existing partitions, their sizes stay the same. If the plan would shrink
+your current system’s partition, review both sizes before you proceed.
 
 ## First login
 
@@ -166,10 +177,12 @@ your data to live. Choose the browser source if it’s available.
 Review **People and access** before importing saved sign-ins, especially in a
 shared workspace. Choose what to copy, then select **Bring in**.
 
-When the import finishes, **Open Browser** takes you to your bookmarks.
+When the import finishes, the counts show what arrived. **Open Browser**
+opens Tilo’s browser, where you can find your imported bookmarks.
 **Import details** shows the source and any recorded runs you can undo.
 
-You can stop there. To add mail, select a suggested mailbox, check the address
+You can stop there. A browser sign-in doesn’t grant access to mail.
+To add mail under **Continue in Tilo**, select a suggested mailbox, check the address
 and workspace, and sign in on the provider’s page. Granting access lets the
 workspace read, send and delete mail. You can cancel a pending sign-in or add
 accounts later in **Settings → Accounts**.

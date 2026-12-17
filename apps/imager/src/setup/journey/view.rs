@@ -307,6 +307,31 @@ impl InstallerPreview {
                         t(&format!("installer-preview-purpose-{}-body", j.purpose)),
                     )));
                 }
+                if destination == Destination::Computer && self.direct_route_enabled() {
+                    let impact = self.review_storage_summary();
+                    let allocation = if impact.is_some() {
+                        t_args(
+                            "installer-review-allocation",
+                            &[("size", self.storage.selected().into())],
+                        )
+                    } else {
+                        t("installer-review-storage-pending")
+                    };
+                    setup = setup.push(Box::new(
+                        self.review_row(
+                            "storage",
+                            t("installer-preview-storage-size-label"),
+                            allocation,
+                        )
+                        .icon(Icon::HardDrive),
+                    ));
+                    // A list row can elide its secondary text. Always show the full disk change.
+                    if let Some(impact) = impact {
+                        setup = setup.push(Box::new(
+                            Text::new(&impact).with_id("installer.review.impact"),
+                        ));
+                    }
+                }
                 if destination != Destination::Desktop && self.sensitive_handoff_deferred() {
                     setup = setup.push(Box::new(
                         Text::new(&t(if plan_server {
@@ -316,13 +341,6 @@ impl InstallerPreview {
                         }))
                         .with_id("installer.review.handoff"),
                     ));
-                }
-                if destination == Destination::Computer && self.direct_route_enabled() {
-                    setup = setup.push(Box::new(self.review_row(
-                        "storage",
-                        t("installer-preview-storage-size-label"),
-                        self.review_storage_summary(),
-                    )));
                 }
                 body = body.with_rhythm(Rhythm::Group).push(Box::new(setup));
             }

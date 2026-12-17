@@ -4627,10 +4627,12 @@ env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = 
 dispatch_inputs = { screens = "all" }
 run = """
 set -eu
+# Reuse the same test archive to check the disk plan behind the rendered sizes.
+storage='test(setup::journey::visual_tests::storage_at_compact_widths) | test(setup::journey::direct::)'
 case "${T_INPUT_SCREENS:-all}" in
-  storage) tests='test(setup::journey::visual_tests::storage_at_compact_widths)' ;;
-  compact) tests='test(setup::journey::visual_tests::guided_pages_at_compact_width) | test(setup::journey::visual_tests::storage_at_compact_widths)' ;;
-  all) tests='test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/) | test(usb_images_with_the_same_version_keep_the_target_through_review)' ;;
+  storage) tests="$storage" ;;
+  compact) tests="$storage | test(setup::journey::visual_tests::guided_pages_at_compact_width)" ;;
+  all) tests='test(/setup::journey::(direct::|visual_tests|visual_review_tests|tests::existing_backup_recovery)/) | test(usb_images_with_the_same_version_keep_the_target_through_review)' ;;
   *) echo 'screens must be storage, compact or all' >&2; exit 2 ;;
 esac
 mkdir -p "$TILO_UI_SCREENSHOT_DIR"

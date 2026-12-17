@@ -520,32 +520,12 @@ impl InstallerPreview {
                                 .push(Box::new(endpoint(max))),
                         ));
                 }
+                picker = picker.push(Box::new(
+                    Text::new(&direct::space_needed(plan)).with_id("installer.storage.impact"),
+                ));
                 content = content.push(Box::new(picker));
             }
 
-            let disk = &plan.basis.disk;
-            let mut summary = ListRow::new(
-                "installer.storage.capacity",
-                t_args(
-                    "installer-preview-storage-capacity",
-                    &[("capacity", sized(disk.size_bytes, Units::Binary).into())],
-                ),
-            )
-            .icon(Icon::HardDrive)
-            .secondary_lines(3);
-            // A resize already has a before/after explanation above. Otherwise
-            // report allocated partitions, not the free space inside them.
-            if plan.shrink.is_none() {
-                let existing: u64 = disk
-                    .partitions
-                    .iter()
-                    .map(|p| (p.last_lba - p.first_lba + 1) * disk.sector_bytes)
-                    .sum();
-                summary = summary.secondary(t_args(
-                    "installer-preview-storage-existing",
-                    &[("size", sized(existing, Units::Binary).into())],
-                ));
-            }
             let details = self
                 .button(
                     "installer.storage.details",
@@ -556,20 +536,41 @@ impl InstallerPreview {
                     },
                     InstallerPreviewEffect::ToggleStorageDetails,
                 )
+                .with_icon(if self.storage.details {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                })
                 .role(ButtonRole::Plain);
-            content = content.push(Box::new(summary.trailing(Box::new(details))));
+            content = content.push(Box::new(details));
             if self.storage.details {
+                let disk = &plan.basis.disk;
+                let mut summary = ListRow::new(
+                    "installer.storage.capacity",
+                    t_args(
+                        "installer-preview-storage-capacity",
+                        &[("capacity", sized(disk.size_bytes, Units::Binary).into())],
+                    ),
+                )
+                .icon(Icon::HardDrive)
+                .secondary_lines(3);
+                // A resize already has a before/after explanation above. Otherwise
+                // report allocated partitions, not the free space inside them.
+                if plan.shrink.is_none() {
+                    let existing: u64 = disk
+                        .partitions
+                        .iter()
+                        .map(|p| (p.last_lba - p.first_lba + 1) * disk.sector_bytes)
+                        .sum();
+                    summary = summary.secondary(t_args(
+                        "installer-preview-storage-existing",
+                        &[("size", sized(existing, Units::Binary).into())],
+                    ));
+                }
+                content = content.push(Box::new(summary));
                 content = content.push(Box::new(
-                    ListRow::new(
-                        "installer.storage.temporary",
-                        t("installer-preview-storage-temporary"),
-                    )
-                    .secondary(sized(
-                        (plan.staging_esp.extent().lbas() + plan.staging_root.extent().lbas())
-                            * plan.basis.disk.sector_bytes,
-                        Units::Binary,
-                    ))
-                    .icon(Icon::Download),
+                    Text::new(&t("installer-storage-reclaim"))
+                        .with_id("installer.storage.temporary"),
                 ));
                 if let (Some(volume), Some(shrink)) = (&plan.basis.linux_btrfs_volume, &plan.shrink)
                 {

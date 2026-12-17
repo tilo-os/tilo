@@ -19,6 +19,21 @@ pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
     }
 }
 
+/// The verified download may need less staging space. The review sets the
+/// upper bound on what the installer can take from the disk.
+pub(super) fn space_needed(plan: &crate::backend::plan::Plan) -> String {
+    let sector = plan.basis.disk.sector_bytes;
+    let temporary = (plan.staging_esp.extent().lbas() + plan.staging_root.extent().lbas()) * sector;
+    let total = plan.target_extent.lbas() * sector + temporary;
+    crate::setup::strings::t_args(
+        "installer-storage-total",
+        &[
+            ("total", sized(total, Units::Binary).into()),
+            ("temporary", sized(temporary, Units::Binary).into()),
+        ],
+    )
+}
+
 impl InstallerPreview {
     /// The reviewed, secret-free installation preferences: the person's
     /// choices on top of the imager's own profile, without any password.
@@ -107,28 +122,10 @@ impl InstallerPreview {
         Some(t(key))
     }
 
-    pub(super) fn review_storage_summary(&self) -> String {
-        use crate::setup::strings::{t, t_args};
-        let Some(basis) = self
-            .storage
-            .facts
-            .as_ref()
-            .and_then(|facts| facts.basis.as_ref())
-        else {
-            return t("installer-review-storage-pending");
-        };
-        let Ok(plan) = crate::backend::plan::compute(
-            basis,
-            super::storage::requirements(self.storage.selected() << 30),
-        ) else {
-            return t("installer-review-storage-pending");
-        };
-        let allocation = t_args(
-            "installer-review-allocation",
-            &[("size", self.storage.selected().into())],
-        );
-        let effect = partition_effect(&plan);
-        format!("{allocation} {effect}")
+    pub(super) fn review_storage_summary(&self) -> Option<String> {
+        self.storage.admit().ok()?;
+        let plan = self.storage.plan.as_ref()?.as_ref().ok()?;
+        Some(format!("{} {}", space_needed(plan), partition_effect(plan)))
     }
 
     /// Hand the reviewed installation to the native Full Tilo setup. The
@@ -181,10 +178,7 @@ mod tests {
                 preview.direct_storage_blocker(),
                 Some(t("installer-review-storage-pending"))
             );
-            assert_eq!(
-                preview.review_storage_summary(),
-                t("installer-review-storage-pending")
-            );
+            assert!(preview.review_storage_summary().is_none());
             preview.storage.stage();
             for size in [80, 120] {
                 preview.storage.set_size(size).unwrap();
@@ -192,11 +186,9 @@ mod tests {
                 let row =
                     super::super::harness::control(&body, "installer.review.storage").unwrap();
                 let node = row.accessibility().unwrap();
-                let summary = preview.review_storage_summary();
-                assert!(summary.contains(&t_args(
-                    "installer-review-allocation",
-                    &[("size", size.into())]
-                )));
+                let impact = super::super::harness::control(&body, "installer.review.impact").unwrap();
+                let summary = impact.accessibility().unwrap().name.unwrap();
+                assert!(summary.contains(&sized((size + 42) << 30, Units::Binary)));
                 assert!(summary.contains(&t("installer-review-unallocated")));
                 assert!(format!("{node:?}").contains(&size.to_string()));
             }
@@ -224,7 +216,7 @@ mod tests {
                     ("after", sized(shrink.to_bytes, Units::Binary).into()),
                 ]
             );
-            assert!(preview.review_storage_summary().contains(&resize));
+            assert!(preview.review_storage_summary().unwrap().contains(&resize));
             preview.journey.page = Page::Storage;
             let body = preview.body(&Theme::default());
             let intro = super::super::harness::control(&body, "installer.intro").unwrap();
@@ -240,6 +232,7 @@ mod tests {
                 .target_extent
                 .first_lba += 2048;
             assert!(preview.storage.admit().is_err());
+            assert!(preview.review_storage_summary().is_none());
             assert_eq!(
                 preview.direct_storage_blocker(),
                 Some(t("installer-review-storage-pending"))

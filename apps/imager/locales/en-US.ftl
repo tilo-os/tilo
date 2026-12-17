@@ -805,7 +805,7 @@ installer-preview-password-invalid = Choose a different password.
 
 installer-preview-password-mismatch = The passwords don't match.
 
-installer-preview-deferred-handoff = Your identity, sign-ins and files finish on the destination after its first-boot login password is set.
+installer-preview-deferred-handoff = When Tilo starts, set a password. Then you can sign in or create an identity, connect accounts and bring over files.
 
 installer-preview-deferred-handoff-server = Your identity and sign-ins finish on the server after it installs. A server has no login password.
 
@@ -828,7 +828,7 @@ installer-preview-storage-capacity = { $capacity } disk
 
 installer-preview-storage-size-label = Installation size
 installer-review-allocation = { $size } GiB for Tilo.
-installer-review-unallocated = Tilo will use unallocated space. Your current partition stays the same size.
+installer-review-unallocated = Tilo will use free space outside your existing partitions.
 installer-review-resize = Your current system’s partition will shrink from { $before } to { $after }. Its files stay in place.
 installer-review-not-ready = Finish your setup choices before reviewing installation.
 installer-review-storage-pending = Storage is not ready. Edit Space for Tilo and check capacity again.
@@ -836,7 +836,8 @@ installer-review-storage-shortfall = Tilo needs { $needed }; { $available } is a
 
 installer-preview-storage-existing = { $size } in existing partitions
 
-installer-preview-storage-temporary = Temporary installer space
+installer-storage-reclaim = After you first sign in, Tilo adds the installer’s space to your storage.
+installer-storage-total = Up to { $total } total, including { $temporary } for setup.
 
 installer-preview-storage-shortfall = This installation needs { $needed }; { $available } is available. Choose a smaller Tilo size, or install from USB onto another disk. If you move files to other storage first, check the copy before freeing space. Nothing has been changed.
 
@@ -902,7 +903,7 @@ imager-write-cancelled = Stopped before finishing. The drive may be incomplete; 
 
 installer-review-setup = Your setup
 
-installer-review-device-body = This device in Tilo
+installer-review-device-body = Device name
 
 installer-review-usb-fallback = Direct installation isn’t enabled in this build. Make a USB installer, then restart this computer from it.
 
