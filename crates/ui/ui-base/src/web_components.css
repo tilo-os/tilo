@@ -330,6 +330,13 @@ html, body {
     & > .w-btn.icon-only { width: 44px; }
   }
 }
+@container draft-pane (width < 350px) {
+  .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row > .w-menu-wrap > .w-btn {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
+
 /* Preserve the model label when controls compete with session usage.
    Additional tools keep their icons, accessible names and touch area. */
 @container draft-pane (width < 500px) {
@@ -1031,20 +1038,22 @@ html, body {
 /* In a roomy conversation, keep the first draft next to the question.
    Leave the editor mounted when the first message arrives or the keyboard
    shrinks the pane. Narrow and short panes retain the pinned footer. */
-@container draft-pane (width >= 680px) and (height >= 580px) {
+@container draft-pane (width >= 520px) and (height >= 580px) {
   .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn[data-fill]) {
     &, & > .w-col, & > .w-col > .w-col { display: contents; }
     & .w-spacer { display: none; }
     & .w-empty.inline {
       flex: none;
       margin-block-start: auto;
-      & .w-empty-title { font-size: 30px; letter-spacing: -.03em; line-height: 1.2; }
+      & .w-empty-title { font-size: clamp(24px, 4cqw, 30px); letter-spacing: -.03em; line-height: 1.2; }
       & .w-empty-msg { display: none; }
     }
     & .w-empty.inline + .w-col {
       order: 1;
       margin: 0 auto auto;
+      /* The grid includes 4px on either side for focus rings. */
       width: calc(100% - 32px) !important;
+      @media (max-width: 768px) { width: calc(100% - 16px) !important; }
       max-width: 728px !important;
       overflow-y: auto;
       display: grid;
@@ -1131,15 +1140,22 @@ html, body {
   .w-empty.inline + .w-col > .w-btn[data-fill] { min-height: 68px; padding-block: 12px; }
 }
 
-@container welcome (height < 200px) and (width >= 550px) {
+/* A short pane can still hold four two-line choices above the keyboard.
+   Keep a scrollable list for additional reviews and longer translations. */
+@container welcome (height < 300px) {
   .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) {
     padding-block: 6px !important;
     gap: 6px !important;
+    justify-content: safe center;
   }
   .w-empty.inline + .w-col:has(> .w-btn[data-fill]) { row-gap: 6px !important; }
-  .w-empty.inline + .w-col > .w-btn[data-fill] { padding: 4px 12px; gap: 8px; }
+  .w-empty.inline + .w-col > .w-btn[data-fill] { padding: 4px 12px; gap: 8px; line-height: 1.35; }
 }
-
+@container welcome (height < 160px) {
+  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
 .w-row > .w-btn[data-fill] {
   flex: var(--button-fill) 1 0px; min-width: 0; padding-inline: 4px; container-type: inline-size;
 }

@@ -3012,20 +3012,25 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         const y = node => node.getBoundingClientRect().top;
         const centered = y(app.surface.querySelector('.w-empty')) < y(field) &&
           y(field) < y(app.surface.querySelector('button'));
+        // Opening a navigation rail reduces the conversation width without
+        // changing the viewport. Keep typing in place until the first reply.
+        foot.parentElement.parentElement.style.width = '560px';
+        const besideRail = y(app.surface.querySelector('.w-empty')) < y(field) &&
+          y(field) < y(app.surface.querySelector('button'));
         const transcript = '<div class="w-vlist" data-follow-end="true"><div class="w-msg">Hello</div></div>';
         show(transcript);
         const move = foot.getAnimations()[0];
         show(transcript.replace('Hello', 'Hello again'));
         const once = ${reduced} ? !move : !!move && foot.getAnimations()[0] === move;
         move?.finish();
-        return {centered, once, focused:document.activeElement === field && field.selectionStart === 1 &&
+        return {centered, besideRail, once, focused:document.activeElement === field && field.selectionStart === 1 &&
           field.selectionEnd === 3, pinned:y(foot) > y(foot.parentElement) + 500};
       } finally {
         app.dispose();
         style.remove();
       }
     })()`);
-    assert.deepEqual(result, {centered:true, once:true, focused:true, pinned:true});
+    assert.deepEqual(result, {centered:true, besideRail:true, once:true, focused:true, pinned:true});
   }
 });
 
@@ -3436,6 +3441,38 @@ test('a shorter Assistant pane keeps suggested actions above the focused compose
     return {single, paired, visible, focused: document.activeElement === input};
   })()`);
   assert.deepEqual(result, {single:true, paired:true, visible:true, focused:true});
+});
+
+test('short touch panes keep wrapped Assistant starters clear of the draft in both orientations', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const prompts = ['Plan my day', 'Write a note with my ideas for this week',
+      'What changed in the workspace lately?', 'Summarize my unread mail and messages'];
+    document.body.innerHTML = '<main class="w-nav-main" style="flex:none"><div class="w-docked">' +
+      '<div class="w-docked-content"><div class="w-col"><div class="w-col" style="flex:1;gap:16px;padding:16px">' +
+      '<div class="w-empty inline"><div class="w-empty-title">What can I do for you?</div></div>' +
+      '<div class="w-col" style="gap:10px">' + prompts.map(label =>
+        '<button class="w-btn secondary" data-fill><svg class="tilo-glyph"></svg>' + label + '</button>'
+      ).join('') + '</div></div></div></div>' +
+      '<div class="w-docked-foot" style="height:134px"><textarea class="w-input w-rich-input"></textarea></div></div></main>';
+    const main = document.querySelector('main'), field = main.querySelector('textarea');
+    field.focus();
+    return [[320,411],[568,271]].map(([width,height]) => {
+      main.style.width = width + 'px';
+      main.style.height = height + 'px';
+      const pane = main.querySelector('.w-docked-content');
+      return document.activeElement === field && pane.scrollHeight <= pane.clientHeight &&
+        [...main.querySelectorAll('button')].every(button => {
+          const r = button.getBoundingClientRect();
+          return r.height >= 44 && r.bottom <= field.getBoundingClientRect().top &&
+            button.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 5));
+        });
+    });
+  })()`);
+  assert.deepEqual(result, [true, true]);
 });
 
 test('Assistant keeps message actions clear of both authors when a mouse pane narrows', async t => {
