@@ -41,6 +41,7 @@ public final class AssistantModel {
     public internal(set) var automations: [Automation] = []
     public internal(set) var supervision = Supervision()
     public internal(set) var macContext: MacContextState = .unsupported
+    var retryingMacReview = false
     public internal(set) var conversations: [Chat: Conversation] = [:]
     public internal(set) var threads: [AssistantThread.ID: AssistantThread] = [:]
     public internal(set) var models: [ModelChoice] = []

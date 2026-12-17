@@ -454,11 +454,21 @@ final class Recording: AssistantSource, @unchecked Sendable {
     private var secrets: [String] = []
 
     private let mail: (@MainActor @Sendable (String, Secret) async throws -> Void)?
+    private let review: (@MainActor @Sendable (MacReviewRetry) async throws -> Void)?
 
-    init(_ inner: MemorySource, mail: (@MainActor @Sendable (String, Secret) async throws -> Void)? = nil) {
+    init(_ inner: MemorySource, mail: (@MainActor @Sendable (String, Secret) async throws -> Void)? = nil,
+         review: (@MainActor @Sendable (MacReviewRetry) async throws -> Void)? = nil) {
         self.inner = inner
+        self.review = review
         self.mail = mail
     }
+
+    func retryMacReview(_ attempt: MacReviewRetry) async throws {
+        note("retryMacReview()")
+        try await review?(attempt)
+    }
+
+    func scanMacContextNow() async throws { note("scanMacContextNow()") }
 
     func connectMacMail(_ address: String, password: Secret) async throws {
         note("connectMacMail(\(password))")

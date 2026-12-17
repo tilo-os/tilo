@@ -537,11 +537,16 @@ public enum EngineScript {
         // One of the person's own providers on their host, asked for the app's own code alone:
         // with this engine's pass, and of the providers the engine names. `hidden` is a field
         // of the argument and what the person typed into a protected field for it.
-        async person(given, provider, resource, action, argument, hidden, scope) {
+        async person(given, provider, resource, action, argument, hidden, scope, owner) {
           if (!holds(given) || !providers.has(provider)) return unknown(provider, action);
           if (!device) return noDevice();
           const secret = hidden && typeof hidden.value === 'string' ? hidden.value : '';
           const accounts = provider === 'tilo.accounts';
+          const review = provider === 'so.tilo.assistant' && resource === 'assistant.context';
+          if (review && action === 'distill' && (owner || argument?.retryId !== undefined) &&
+              (!owner || typeof argument?.retryId !== 'string' || !argument.retryId.trim() ||
+               Object.keys(argument).length !== 1 || hidden)) return unknown(provider, action);
+          if (owner && (!review || !sameSession(owner))) return JSON.stringify({error: {code: 'session_changed'}});
           if (accounts && (resource !== 'accounts' || !mailSetup.has(action) ||
               (action === 'add-mail' ? hidden?.field !== 'password' || !secret : hidden != null))) {
             return unknown(provider, action);
@@ -560,12 +565,12 @@ public enum EngineScript {
           }
           try {
             const plain = snapshot || (argument && Object.keys(argument).length) ? argument : null;
-            const sender = device, person = accounts && sender.person, workspace = accounts && sender.workspace;
+            const sender = device, person = sender.person, workspace = sender.workspace;
             let answer = await sender.invoke({provider, address: {resource, action}},
               hidden ? {...(argument ?? {}), [hidden.field]: secret} : plain,
               controller ? {signal: controller.signal} : undefined);
-            if (accounts) {
-              // Checking a login may outlast the first reply. Follow that receipt only.
+            if (accounts || owner) {
+              // A login or a review can outlast the first reply. Follow that receipt only.
               const id = answer?.invocation;
               const current = reply => device === sender && sender.person === person && sender.workspace === workspace && reply?.invocation === id;
               answer = await settled(answer, current);

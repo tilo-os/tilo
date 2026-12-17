@@ -196,10 +196,14 @@ extension TiloEngine {
 
     func ask<Value: Decodable>(_ provider: PersonProvider, _ action: String, of resource: String,
                                _ arguments: [String: JSON] = [:], protected: (field: String, value: Protected)? = nil,
-                               snapshot: SnapshotScope? = nil, as type: Value.Type) async throws -> Value {
+                               snapshot: SnapshotScope? = nil, reviewOwner: (person: String, workspace: String)? = nil,
+                               as type: Value.Type) async throws -> Value {
         let secret = protected?.value.handOver()
         var passed: [String: Any] = ["given": pass, "provider": provider.rawValue, "resource": resource, "action": action,
-                                     "argument": JSON.object(arguments).any, "hidden": NSNull(), "scope": NSNull()]
+                                     "argument": JSON.object(arguments).any, "hidden": NSNull(), "scope": NSNull(), "owner": NSNull()]
+        if let reviewOwner {
+            passed["owner"] = ["person": reviewOwner.person, "workspace": reviewOwner.workspace]
+        }
         if let protected, let secret { passed["hidden"] = ["field": protected.field, "value": secret] }
         var abort: (@MainActor @Sendable () -> Void)?
         if let snapshot {
@@ -207,8 +211,8 @@ extension TiloEngine {
             abort = { [weak self, token = snapshot.token] in self?.abortSnapshot(token) }
         }
         // The browser follows the original receipt for up to 85 seconds after acceptance.
-        let patience: Duration? = provider == .accounts || (snapshot != nil && action == "assess") ? .seconds(105) : nil
-        let answer = try await ask("return globalThis.__tiloLive.person(given, provider, resource, action, argument, hidden, scope)",
+        let patience: Duration? = provider == .accounts || reviewOwner != nil || (snapshot != nil && action == "assess") ? .seconds(105) : nil
+        let answer = try await ask("return globalThis.__tiloLive.person(given, provider, resource, action, argument, hidden, scope, owner)",
                                    patience: patience, passed, hiding: secret, abort: abort, beforeDispatch: snapshot?.beforeDispatch)
         return try unwrapEnvelope(answer, as: type)
     }

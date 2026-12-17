@@ -85,7 +85,14 @@ struct MacProgressCard: View {
                     Text(AssistantWords.macFailedTitle.said).font(.tilo(15, .semibold)).foregroundStyle(Token.ink).accessibilityAddTraits(.isHeader)
                     if let why = MacAnalysis.detail(state) ?? state.lastError, !why.isEmpty { Text(why).font(.small125).foregroundStyle(Token.you).fixedSize(horizontal: false, vertical: true) }
                 }
-                presses { scanButton(.macScanAgain) }
+                if mode == .onboarding || state.reviewRetry != nil {
+                    presses {
+                        if let attempt = state.reviewRetry {
+                            Button(AssistantWords.tryAgain.said) { model.retryMacReview(attempt) }
+                                .buttonStyle(BoxButtonStyle(isMain: true)).disabled(model.retryingMacReview)
+                        }
+                    }
+                }
             case .kept:
                 VStack(alignment: .leading, spacing: 2) { Text(MacSnapshot.said(state, wording)).font(.tilo(15, .semibold)).foregroundStyle(Token.ink); Fine(words: (mode == .onboarding ? AssistantWords.macNoBriefingYet : AssistantWords.snapshotNote).said) }
                 if mode == .onboarding { presses { scanButton(.macScanAgain) } }

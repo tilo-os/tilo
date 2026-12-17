@@ -61,6 +61,15 @@ extension AssistantModel {
     public func openMacContextSettings(_ kind: MacContextPermissionKind) { fire { await self.source.openMacContextSettings(kind) } }
     public func setMacContextSource(_ source: MacContextSource, enabled: Bool) { perform { try await self.source.setMacContextSource(source, enabled: enabled) } }
     public func scanMacContextNow() { perform { try await self.source.scanMacContextNow() } }
+    func retryMacReview(_ attempt: MacReviewRetry) {
+        guard !retryingMacReview, MacAnalysis.stopped(macContext), macContext.reviewRetry == attempt else { return }
+        retryingMacReview = true
+        perform {
+            defer { self.retryingMacReview = false }
+            guard self.macContext.reviewRetry == attempt else { return }
+            try await self.source.retryMacReview(attempt)
+        }
+    }
     public func scanMacContextAndContinue() { scanMacContextNow() }
     public func completeMacContextOnboarding() { setupBackStep = nil; fire { await self.source.completeMacContextOnboarding() } }
     public func clearMacContext(source: MacContextSource?) { perform { try await self.source.clearMacContext(source: source) } }

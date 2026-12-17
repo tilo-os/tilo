@@ -28,10 +28,10 @@ public struct DeviceContextStatusDTO: Sendable, Equatable, Decodable {
     public let devices: [DeviceContextSummaryDTO]
     public let hasContext, distillationPending, briefingReady, introHeld: Bool
     public let lifeSummary: String
-    public let distillationStage, distillationDetail: String?
+    public let distillationStage, distillationDetail, retryId: String?
 
     private enum CodingKeys: String, CodingKey {
-        case devices, hasContext, lifeSummary, distillationPending, distillationStage, distillationDetail, briefingReady, introHeld
+        case devices, hasContext, lifeSummary, distillationPending, distillationStage, distillationDetail, retryId, briefingReady, introHeld
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -39,6 +39,7 @@ public struct DeviceContextStatusDTO: Sendable, Equatable, Decodable {
         lifeSummary = try c.value(.lifeSummary, or: ""); distillationPending = try c.value(.distillationPending, or: false)
         distillationStage = try c.decodeIfPresent(String.self, forKey: .distillationStage)
         distillationDetail = try c.decodeIfPresent(String.self, forKey: .distillationDetail)
+        retryId = try c.decodeIfPresent(String.self, forKey: .retryId)
         briefingReady = try c.value(.briefingReady, or: false); introHeld = try c.value(.introHeld, or: false)
     }
 }
@@ -301,6 +302,17 @@ extension TiloEngine {
 
     public func distillDeviceContext() async throws -> DeviceContextStatusDTO {
         try await ask(.assistant, "distill", of: "assistant.context", as: DeviceContextStatusDTO.self)
+    }
+
+    package func distillDeviceContext(retryId: String, person: String, workspace: String) async throws -> DeviceContextStatusDTO {
+        guard !retryId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Problem.noAnswer }
+        return try await ask(.assistant, "distill", of: "assistant.context", ["retryId": .string(retryId)],
+                             reviewOwner: (person, workspace), as: DeviceContextStatusDTO.self)
+    }
+
+    package func deviceContextStatus(person: String, workspace: String) async throws -> DeviceContextStatusDTO {
+        try await ask(.assistant, "status", of: "assistant.context",
+                      reviewOwner: (person, workspace), as: DeviceContextStatusDTO.self)
     }
 
     @discardableResult

@@ -25,7 +25,7 @@ enum MacAnalysis: Int, CaseIterable, Identifiable {
         }
     }
     static func waits(_ s: MacContextState) -> Bool { !s.isScanning && s.isAnalyzing && (s.distillationStage == nil || s.distillationStage == "queued") }
-    static func stopped(_ s: MacContextState) -> Bool { !s.isScanning && !s.isAnalyzing && s.distillationStage == "failed" }
+    static func stopped(_ s: MacContextState) -> Bool { !s.isScanning && s.analysisFailed }
     static func detail(_ s: MacContextState) -> String? { let t = s.distillationDetail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""; return t.isEmpty ? nil : t }
 }
 

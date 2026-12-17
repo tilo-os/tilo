@@ -12,6 +12,7 @@ import TiloLive
 struct MacContextScope: Equatable {
     private let session = UUID()
     private let route: TiloEngine.State
+    private let person: String
     private let workspace: String
     private let deviceID: String
     private let preference: String
@@ -21,6 +22,7 @@ struct MacContextScope: Equatable {
         let person = personID.trimmingCharacters(in: .whitespacesAndNewlines)
         let workspace = workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !person.isEmpty, !workspace.isEmpty, !deviceID.isEmpty else { return nil }
+        self.person = person
         self.workspace = workspace
         self.deviceID = deviceID
         self.route = route
@@ -31,6 +33,34 @@ struct MacContextScope: Equatable {
     func matches(_ state: TiloEngine.State) -> Bool {
         guard route == state, case .open(let path) = state, let here = EngineAddress.workspace(of: path) else { return false }
         return here == "/me" || here.split(separator: "/").last == workspace.split(separator: "/").last
+    }
+
+    func retryOffer(for status: DeviceContextStatusDTO) -> MacReviewRetry? {
+        guard status.distillationPending, status.distillationStage == "failed",
+              let id = status.retryId, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return MacReviewRetry(id: id, session: session)
+    }
+
+    /// Only a new press can spend a new offer. A refused or interrupted request may
+    /// already have changed the review, so read back the same owner's status once.
+    @MainActor
+    func retryReview(_ attempt: MacReviewRetry, using engine: TiloEngine, isCurrent: () -> Bool,
+                     update: (DeviceContextStatusDTO) -> Void) async throws {
+        guard session == attempt.session, isCurrent(), matches(engine.state) else { return }
+        let reply: DeviceContextStatusDTO
+        do {
+            reply = try await engine.distillDeviceContext(retryId: attempt.id, person: person, workspace: workspace)
+        } catch {
+            guard isCurrent() else { return }
+            let latest = try? await engine.deviceContextStatus(person: person, workspace: workspace)
+            guard isCurrent() else { return }
+            if let latest { update(latest) }
+            throw error
+        }
+        guard isCurrent() else { return }
+        let latest = try? await engine.deviceContextStatus(person: person, workspace: workspace)
+        guard isCurrent() else { return }
+        update(latest ?? reply)
     }
 
     func selected(in defaults: UserDefaults) -> Set<MacContextSource> {
@@ -115,6 +145,8 @@ public final class MacContextCoordinator {
     }
     private var scanTask: Task<Void, Error>?
     private var scanID: UUID?
+    private var retryingReview: MacReviewRetry?
+    private var statusRevision = 0
     private var lastSyncedHash = "", lastGitEmail = "", lastDisplayName = ""
     private var lastSyncedSectionHashes: [MacContextSource: String] = [:]
     private var lastAutoScanAt: Date?
@@ -256,7 +288,7 @@ public final class MacContextCoordinator {
     }
 
     public func handleSignedOut() {
-        session = nil; cancelBackgroundTasks()
+        session = nil; retryingReview = nil; cancelBackgroundTasks()
         projectSyncTasks.values.forEach { $0.cancel() }
         projectSyncTasks.removeAll(); projectBlobCaches.removeAll()
         lastSyncedHash = ""; lastSyncedSectionHashes = [:]; lastAutoScanAt = nil
@@ -486,7 +518,7 @@ public final class MacContextCoordinator {
             lastSyncedHash = result.payload.contentHash; lastSyncedSectionHashes = curHashes; setLastSyncedHash(lastSyncedHash); lastAutoScanAt = Date()
             applyRemoteStatus(status)
             if explicit { updateSourceWatchers() }
-            if status.distillationPending || state.isAnalyzing { pollDistillationCompletion() }
+            if state.isAnalyzing { pollDistillationCompletion() }
         } catch {
             guard current == scope else { throw CancellationError() }
             publish { $0.lastError = error.localizedDescription }; throw error
@@ -933,11 +965,30 @@ public final class MacContextCoordinator {
     // MARK: Remote status, polling & live observers
 
     public func refreshRemoteStatus() async {
-        guard let scope = current, let status = try? await engine.deviceContextStatus(), current == scope else { return }
+        let revision = statusRevision
+        guard let scope = current, retryingReview == nil, let status = try? await engine.deviceContextStatus(),
+              current == scope, statusRevision == revision else { return }
         applyRemoteStatus(status)
     }
 
+    public func retryReview(_ attempt: MacReviewRetry) async throws {
+        guard let scope = current, !state.isScanning, state.analysisFailed, state.distillationPending,
+              state.reviewRetry == attempt, retryingReview == nil else { return }
+        retryingReview = attempt
+        statusRevision += 1
+        let revision = statusRevision
+        defer { if retryingReview == attempt { retryingReview = nil } }
+        try await scope.retryReview(attempt, using: engine, isCurrent: {
+            current == scope && statusRevision == revision && !state.isScanning
+        }) { status in
+            applyRemoteStatus(status)
+            if state.isAnalyzing { pollDistillationCompletion() }
+        }
+    }
+
     private func applyRemoteStatus(_ status: DeviceContextStatusDTO) {
+        statusRevision += 1
+        let offer = current?.retryOffer(for: status)
         let own = status.devices.first { $0.deviceId == deviceId }
         if let scope = current, !state.isScanning, let base = scope.baseHash(in: defaults), own?.contentHash != base {
             // A remote deletion or replacement must not be reversed by an
@@ -949,6 +1000,7 @@ public final class MacContextCoordinator {
         let counts = Dictionary(uniqueKeysWithValues: (own?.itemCounts ?? [:]).compactMap { k, v in MacContextSource(rawValue: k).map { ($0, v) } })
         publish {
             $0.distillationPending = status.distillationPending; $0.distillationStage = status.distillationStage
+            $0.reviewRetry = offer
             $0.distillationDetail = status.distillationDetail; $0.briefingReady = status.briefingReady; $0.lifeSummary = status.lifeSummary
             if let own {
                 if own.updatedAtMs > 0 { $0.lastSyncedAt = Date(timeIntervalSince1970: Double(own.updatedAtMs) / 1000.0) }
@@ -970,7 +1022,10 @@ public final class MacContextCoordinator {
                 let wait = elapsed < 30 ? 3 : 5; try? await Task.sleep(for: .seconds(wait)); elapsed += wait
                 guard let self, self.current == scope else { return }
                 await self.refreshRemoteStatus()
-                if self.current == scope, !self.state.isAnalyzing { await self.onDistillationCompleted?(); return }
+                if self.current == scope, !self.state.isAnalyzing {
+                    if !self.state.analysisFailed { await self.onDistillationCompleted?() }
+                    return
+                }
             }
         }
     }
@@ -983,7 +1038,7 @@ public final class MacContextCoordinator {
             me.refreshPermissions(); await me.refreshMCPConnectionStates()
             if let scope = me.current, me.state.isAnalyzing || me.state.distillationPending {
                 await me.refreshRemoteStatus()
-                if me.current == scope, !me.state.isAnalyzing { await me.onDistillationCompleted?() }
+                if me.current == scope, !me.state.isAnalyzing, !me.state.analysisFailed { await me.onDistillationCompleted?() }
             }
         }
         observe(.default, .EKEventStoreChanged) { await $0.autoScanIfDue(forceIfEmpty: false) }

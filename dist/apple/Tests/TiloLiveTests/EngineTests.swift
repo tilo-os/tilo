@@ -493,6 +493,72 @@ final class EngineTests: XCTestCase {
                                                   contentWorld: .page) as? String ?? ""
     }
 
+    func testMacReviewOnlyRetriesTheDisplayedOwnersAttemptAndRereadsOnRefusal() async throws {
+        try await run(#"""
+        location.hash = '#/w/ws-1/so.tilo.chat';
+        window.calls = [];
+        window.failed = {distillationPending:true,distillationStage:'failed',
+          distillationDetail:"I couldn't read the model's answer to this update."};
+        window.review = {...failed};
+        const ok = value => ({state:'succeeded',invocation:'review',output:{value}});
+        tiloNativeHost.device({person:'owner',workspace:'ws-1',async invoke({provider,address:{resource,action}}, args) {
+          calls.push(action);
+          if (provider !== 'so.tilo.assistant' || resource !== 'assistant.context') throw new Error('wrong target');
+          if (action === 'status' && !args) return ok(review);
+          if (action !== 'distill' || Object.keys(args).join() !== 'retryId') throw new Error('wrong arguments');
+          if (args.retryId === 'fixture-A') {
+            window.review = {...failed,retryId:'fixture-B'};
+            return {state:'failed',invocation:'review',error:{code:'stale',reason:'This review changed.'}};
+          }
+          if (args.retryId !== 'fixture-B') throw new Error('wrong attempt');
+          return {state:'accepted',invocation:'review'};
+        }, async status(id) {
+          calls.push('receipt');
+          if (id !== 'review') throw new Error('wrong receipt');
+          window.review = {distillationStage:'review',distillationPending:true,distillationDetail:'Checking what changed…'};
+          return ok(review);
+        }});
+        enter()
+        """#)
+        try await until("signed in") { if case .open = self.engine.state { true } else { false } }
+        func scope(_ person: String = "owner") throws -> MacContextScope {
+            try XCTUnwrap(MacContextScope(personID: person, workspaceID: "ws-1", deviceID: "test",
+                                          site: Self.site, route: engine.state))
+        }
+        let owner = try scope()
+        let legacy = try await engine.deviceContextStatus()
+        XCTAssertNil(owner.retryOffer(for: legacy))
+        try await run("window.review = {...failed,retryId:'fixture-A'}")
+        var status = try await engine.deviceContextStatus()
+        let first = try XCTUnwrap(owner.retryOffer(for: status))
+        // A new sign-in, even on the same route, cannot use the old button.
+        try await scope().retryReview(first, using: engine, isCurrent: { true }) { _ in XCTFail("Session changed") }
+        try await owner.retryReview(first, using: engine, isCurrent: { false }) { _ in XCTFail("Cancelled") }
+        do {
+            try await engine.ask(.assistant, "distill", of: "assistant.context",
+                                 ["retryId": .string(first.id), "holdIntro": .bool(false)])
+            XCTFail("An unscoped retry must never be combined with setup")
+        } catch TiloEngine.Problem.refused(let code, _) { XCTAssertEqual(code, "unknown_action") }
+        do {
+            try await owner.retryReview(first, using: engine, isCurrent: { true }) { status = $0 }
+            XCTFail("A stale attempt must be refused")
+        } catch TiloEngine.Problem.refused(let code, _) { XCTAssertEqual(code, "stale") }
+        let next = try XCTUnwrap(owner.retryOffer(for: status))
+        XCTAssertNotEqual(first, next)
+        let other = try scope("other")
+        let mismatch = try XCTUnwrap(other.retryOffer(for: status))
+        do {
+            try await other.retryReview(mismatch, using: engine, isCurrent: { true }) { _ in XCTFail("Wrong owner") }
+            XCTFail("A different owner must not send a retry")
+        } catch TiloEngine.Problem.refused(let code, _) { XCTAssertEqual(code, "session_changed") }
+        try await owner.retryReview(next, using: engine, isCurrent: { true }) { status = $0 }
+        XCTAssertNil(owner.retryOffer(for: status))
+        XCTAssertEqual(status.distillationStage, "review")
+        XCTAssertTrue(status.distillationPending)
+        let calls = try await said("return calls.join(',')")
+        XCTAssertEqual(calls, "status,status,distill,status,distill,receipt,status")
+    }
+
     func testMailSetupUsesTheAccountsServiceAndFollowsTheOriginalReceipt() async throws {
         try await run(#"""
         location.hash = '#/w/ws-1/so.tilo.chat';

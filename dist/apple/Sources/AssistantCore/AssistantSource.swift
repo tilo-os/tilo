@@ -265,6 +265,7 @@ public protocol AssistantSource: Sendable {
     func macContext() -> AsyncStream<MacContextState>; func refreshMacContextPermissions() async; func refreshMacContextStatus() async
     func requestMacContextPermission(_ kind: MacContextPermissionKind) async; func openMacContextSettings(_ kind: MacContextPermissionKind) async
     func setMacContextSource(_ source: MacContextSource, enabled: Bool) async throws; func scanMacContextNow() async throws
+    func retryMacReview(_ attempt: MacReviewRetry) async throws
     func clearMacContext(source: MacContextSource?) async throws; func completeMacContextOnboarding() async; func autoConnectMacServices() async throws
     func authorizeMacMCP(_ id: String) async throws; func connectMacMCPWithToken(_ id: String, token: Secret) async throws
     func authorizeMacMCP(_ id: String, clientId: String, clientSecret: Secret?) async throws; func authorizeAllMacMCPs() async throws
@@ -594,6 +595,7 @@ extension AssistantSource {
     public func refreshMacContextPermissions() async {}; public func requestMacContextPermission(_ kind: MacContextPermissionKind) async {}
     public func openMacContextSettings(_ kind: MacContextPermissionKind) async {}; public func setMacContextSource(_ source: MacContextSource, enabled: Bool) async throws {}
     public func scanMacContextNow() async throws {}; public func clearMacContext(source: MacContextSource?) async throws {}; public func completeMacContextOnboarding() async {}
+    public func retryMacReview(_ attempt: MacReviewRetry) async throws { throw SourceProblem.unreachable }
 }
 
 /// Why a call did not go through.
