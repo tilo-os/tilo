@@ -1,7 +1,9 @@
 //! The content a resource's own content names: every `tilo-blob://` link and `tilo.content:`
 //! address in its rich text (its words, its marks and its blocks), its lists and its maps (their
 //! keys too), read from its content document as each write leaves it, so whoever reads the
-//! resource reads what it names by its address ([`crate::Index::naming_content`]).
+//! resource reads what it names by its address ([`crate::Index::naming_content`]). A files tree
+//! chunk names none: its nodes name their files by hash, and what a chunk's readers read by an
+//! address they read through the tree.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +34,12 @@ impl Store {
         let Some((kind, id)) = super::content_resource(doc_id) else {
             return;
         };
+        // A files tree chunk's nodes name their files by hash as the tree protocol writes them,
+        // and what its readers read by address they read through the tree: nothing reads a chunk
+        // as naming content, so none of it is read here, whole or from a change.
+        if kind == collab_types::FILES_TREE_KIND {
+            return;
+        }
         let Some(doc) = self.docs.get(doc_id) else {
             return;
         };
@@ -362,11 +370,6 @@ mod tests {
         named_by(store, &hash(7))
     }
 
-    /// The chunk, by its kind and id, as what names an address.
-    fn named() -> Vec<(String, String)> {
-        vec![(TREE.to_owned(), "chunk.1".to_owned())]
-    }
-
     /// The names the index holds for the chunk's document, each with its places, against what a
     /// read of the whole document says it names.
     fn whole_read_agrees(store: &mut Store, what: &str) {
@@ -493,11 +496,10 @@ mod tests {
     }
 
     /// A file's overwrite reads what it wrote, not its chunk, whatever another file of the chunk
-    /// is named. A member's device writes the tree's chunks as content, which the store admits
-    /// by who may write the tree and not by what each value holds, and every reader of the tree
-    /// takes a name kept as text (as older devices kept it) as the file's name: a name kept that
-    /// way that reads as a content address must not make every later write of the chunk read
-    /// everything the chunk names again.
+    /// holds. A member's device writes the tree's chunks as content, which the store admits by who
+    /// may write the tree and not by what each value holds: a name kept as text (as older devices
+    /// kept it) that reads as a content address names nothing, and every overwrite reads the node
+    /// it wrote, never everything the chunk holds.
     #[test]
     fn a_files_overwrite_reads_one_node_whatever_its_chunk_names() {
         let address = format!("tilo.content:{}", hash(7));
@@ -518,10 +520,9 @@ mod tests {
             format!("see tilo.content:{} here", hash(7)),
         ] {
             let mut holding = chunk(&ScalarValue::Str(name.clone().into()));
-            assert_eq!(
-                naming_the_chunk(&holding),
-                named(),
-                "a file named {name:?} makes its chunk name the address"
+            assert!(
+                naming_the_chunk(&holding).is_empty(),
+                "a file named {name:?} makes its chunk name nothing"
             );
             for node in ["node-500", "node-1"] {
                 let whole = whole_reads(&mut holding, node);
@@ -538,16 +539,15 @@ mod tests {
         }
     }
 
-    /// A name written back as bytes takes its address with it, and written as text again names
-    /// it: a write that replaces a name puts its names back, read wherever the name was held.
+    /// A chunk names nothing, however a node's name is kept or replaced: a name kept as text that
+    /// reads as a content address is not noted, and kept as bytes again changes nothing.
     #[test]
-    fn a_name_kept_as_bytes_again_un_names_the_hash() {
+    fn a_name_kept_as_text_names_nothing() {
         let address = format!("tilo.content:{}", hash(7));
         let mut store = chunk(&ScalarValue::Str(address.clone().into()));
-        assert_eq!(
-            naming_the_chunk(&store),
-            named(),
-            "the chunk names the address of the name it holds as text"
+        assert!(
+            naming_the_chunk(&store).is_empty(),
+            "a chunk names nothing of the address its name reads as"
         );
         let rename = |store: &mut Store, name: ScalarValue| {
             store
@@ -562,23 +562,22 @@ mod tests {
         rename(&mut store, ScalarValue::Bytes(b"file 1.txt".to_vec()));
         assert!(
             naming_the_chunk(&store).is_empty(),
-            "a name kept as bytes again no longer names the hash"
+            "a name kept as bytes again names nothing either"
         );
         whole_read_agrees(&mut store, "a name kept as bytes again");
         rename(&mut store, ScalarValue::Str(address.into()));
-        assert_eq!(
-            naming_the_chunk(&store),
-            named(),
-            "the name kept as text again names the hash"
+        assert!(
+            naming_the_chunk(&store).is_empty(),
+            "the name kept as text again names nothing"
         );
         whole_read_agrees(&mut store, "a name kept as text again");
     }
 
-    /// A name held in many places stays named when a write replaces one of them: a member whose
-    /// text reads as an address in many nodes cannot make an honest write of any of them read the
-    /// whole chunk, and the address goes when its last place does.
+    /// A name held in many places is named nowhere: a member whose text reads as an address in
+    /// many nodes makes no write of any of them read the whole chunk, and replacing one place with
+    /// another leaves nothing noted.
     #[test]
-    fn a_name_in_many_places_goes_when_its_last_place_does() {
+    fn a_name_in_many_places_is_named_nowhere() {
         let address = format!("tilo.content:{}", hash(7));
         let mut store = chunk(&ScalarValue::Str(address.clone().into()));
         let whole = writing(&mut store, |tx| {
@@ -599,12 +598,11 @@ mod tests {
         });
         assert_eq!(
             whole, 0,
-            "replacing a name another place still holds read the whole chunk"
+            "replacing a name another place holds read the whole chunk"
         );
-        assert_eq!(
-            naming_the_chunk(&store),
-            named(),
-            "the address another place names stays named"
+        assert!(
+            naming_the_chunk(&store).is_empty(),
+            "neither place names the address"
         );
         whole_read_agrees(&mut store, "a name replaced where another place holds it");
         writing(&mut store, |tx| {
@@ -615,15 +613,15 @@ mod tests {
         });
         assert!(
             naming_the_chunk(&store).is_empty(),
-            "the address goes with its last place"
+            "the address is named with no place left"
         );
         whole_read_agrees(&mut store, "a name replaced where no other place holds it");
     }
 
-    /// A key's own text names what it names, and deleting the key takes that name back: the
-    /// index follows the key out of the document.
+    /// A key's own text names nothing in a chunk: a key that reads as a content address is not
+    /// noted while it is held, and deleting it takes nothing back.
     #[test]
-    fn a_deleted_key_takes_back_the_name_its_text_holds() {
+    fn a_key_whose_text_names_content_is_named_nowhere() {
         let key = format!("tilo.content:{}", hash(9));
         let mut store = chunk(&ScalarValue::Str(
             format!("tilo.content:{}", hash(7)).into(),
@@ -638,10 +636,9 @@ mod tests {
             whole, 0,
             "a key whose text names an address read the whole chunk"
         );
-        assert_eq!(
-            named_by(&store, &hash(9)),
-            named(),
-            "a key's text names what it names"
+        assert!(
+            named_by(&store, &hash(9)).is_empty(),
+            "a key's text names nothing"
         );
         whole_read_agrees(&mut store, "a key added whose text names an address");
         let whole = writing(&mut store, |tx| {
@@ -656,7 +653,7 @@ mod tests {
         );
         assert!(
             named_by(&store, &hash(9)).is_empty(),
-            "a deleted key's name goes with it"
+            "a deleted key's name is not noted either"
         );
         whole_read_agrees(&mut store, "a key deleted whose text named an address");
     }
@@ -754,10 +751,9 @@ mod tests {
             whole, 0,
             "a text written into a node read what the chunk names whole"
         );
-        assert_eq!(
-            named_by(&store, &hash(7)),
-            named(),
-            "the text's words name the address"
+        assert!(
+            named_by(&store, &hash(7)).is_empty(),
+            "the text's words name nothing"
         );
         whole_read_agrees(&mut store, "a text written into a node");
         let whole = writing(&mut store, |tx| {
@@ -771,10 +767,9 @@ mod tests {
             whole, 0,
             "a write to a text a chunk holds read what the chunk names whole"
         );
-        assert_eq!(
-            named_by(&store, &hash(7)),
-            named(),
-            "the text still names the address"
+        assert!(
+            named_by(&store, &hash(7)).is_empty(),
+            "the text still names nothing"
         );
         whole_read_agrees(&mut store, "a write to a text a chunk holds");
     }
@@ -796,10 +791,9 @@ mod tests {
             whole, 0,
             "a list written into a node read what the chunk names whole"
         );
-        assert_eq!(
-            named_by(&store, &hash(7)),
-            named(),
-            "the link the list holds names the address"
+        assert!(
+            named_by(&store, &hash(7)).is_empty(),
+            "the link the list holds names nothing"
         );
         whole_read_agrees(&mut store, "a list written into a node");
         let whole = writing(&mut store, |tx| {
@@ -813,10 +807,9 @@ mod tests {
             whole, 0,
             "adding to a list a chunk holds read what the chunk names whole"
         );
-        assert_eq!(
-            named_by(&store, &hash(7)),
-            named(),
-            "the link the list still holds names the address"
+        assert!(
+            named_by(&store, &hash(7)).is_empty(),
+            "the link the list still holds names nothing"
         );
         whole_read_agrees(&mut store, "a note added to a list");
         let whole = writing(&mut store, |tx| {
@@ -837,10 +830,11 @@ mod tests {
         whole_read_agrees(&mut store, "a link taken out of a list");
     }
 
-    /// A snapshot keeps how many places name an address, so a start from it takes one place back
-    /// without losing an address another place still names.
+    /// A snapshot of a chunk names nothing, and a start from it names nothing: what a chunk's
+    /// writes leave no names of, a snapshot and a start leave none of either, whatever its nodes
+    /// hold.
     #[test]
-    fn a_snapshots_names_keep_their_places() {
+    fn a_snapshot_of_a_chunk_names_nothing() {
         let address = format!("tilo.content:{}", hash(7));
         let mut store = chunk(&ScalarValue::Str(address.clone().into()));
         writing(&mut store, |tx| {
@@ -903,12 +897,11 @@ mod tests {
             started.restore(&doc, &snapshot, &heads),
             "the content document starts from its snapshot"
         );
-        assert_eq!(
-            named_by(&started, &hash(7)),
-            named(),
-            "the snapshots keep the address the document names"
+        assert!(
+            named_by(&started, &hash(7)).is_empty(),
+            "the snapshots name nothing the chunk named"
         );
-        // A place of the address replaced, the other still names it.
+        // A place of the address replaced, nothing is named of it either.
         let whole = writing(&mut started, |tx| {
             let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
             let (_, node) = tx.get(&nodes, "node-1")?.unwrap();
@@ -919,10 +912,9 @@ mod tests {
             whole, 0,
             "a write over a start from snapshots read what the chunk names whole"
         );
-        assert_eq!(
-            named_by(&started, &hash(7)),
-            named(),
-            "the address another place names survives the snapshots"
+        assert!(
+            named_by(&started, &hash(7)).is_empty(),
+            "the address another place holds is named nowhere over the snapshots"
         );
         whole_read_agrees(&mut started, "a write over a start from snapshots");
         writing(&mut started, |tx| {
@@ -933,7 +925,7 @@ mod tests {
         });
         assert!(
             naming_the_chunk(&started).is_empty(),
-            "the address goes with its last place"
+            "the address is named with its last place replaced"
         );
     }
 
@@ -975,13 +967,14 @@ mod tests {
 
     /// A device rolled back to the build before the place counts reads no snapshot this build
     /// saves, and starts its document instead: the document names what the snapshot named, so
-    /// the discard costs the read of it and no state.
+    /// the discard costs the read of it and no state. A chunk names nothing, so what both hold
+    /// is nothing.
     #[test]
     fn a_snapshot_of_this_build_is_discarded_by_the_build_before_it() {
         let address = format!("tilo.content:{}", hash(7));
         let mut store = chunk(&ScalarValue::Str(address.clone().into()));
-        // A second place names the same address, so what the snapshot holds is the counts this
-        // layout added, not the plain set the one before it held.
+        // A second place holds the same text, so a chunk that named it would hold counts, not
+        // the plain set the layout before this one held.
         writing(&mut store, |tx| {
             let (_, nodes) = tx.get(ROOT, "nodes")?.unwrap();
             let (_, node) = tx.get(&nodes, "node-2")?.unwrap();
@@ -992,10 +985,9 @@ mod tests {
             .content_doc(TREE, "chunk.1")
             .expect("the chunk has a content document");
         let places = store.index().names_in(&doc);
-        assert_eq!(
-            places.get(&hash(7)),
-            Some(&2),
-            "the snapshot holds how many places name the address"
+        assert!(
+            !places.contains_key(&hash(7)),
+            "a chunk names nothing for the snapshot to count"
         );
         let snapshot = store
             .snapshot(&doc)
@@ -1004,7 +996,8 @@ mod tests {
             before_this_build(&snapshot).is_none(),
             "a build before the place counts reads no snapshot of this layout"
         );
-        // What that build starts instead: its document, read whole, names what the snapshot did.
+        // What that build starts instead: its document, read whole, names what the snapshot did,
+        // which is nothing.
         let bytes = store
             .document(&doc)
             .expect("the content document is in memory")
@@ -1014,7 +1007,7 @@ mod tests {
         assert_eq!(
             restarted.index().names_in(&doc),
             places,
-            "the document names what the snapshot named, each address with its places"
+            "the document names what the snapshot named"
         );
     }
 

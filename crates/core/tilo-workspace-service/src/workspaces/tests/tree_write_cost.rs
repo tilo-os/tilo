@@ -15,7 +15,7 @@ use tilo_fs::namespace::{MountAuthor, Namespace};
 
 use crate::workspaces::fixtures::{
     DEVICE_WRITERS, decide_as_a_daemon, founding_apps_written, group_keys, hosting_device,
-    install_app, invited, laptop, test_host_holding,
+    install_app, invited, laptop, shared, test_host_holding,
 };
 use crate::workspaces::resources::write_work::{self, Work};
 
@@ -320,5 +320,81 @@ async fn a_tree_write_costs_its_changes_not_the_tree() {
         "per change: {} bytes, the write itself: {} bytes",
         (of(small, many).encoded_bytes - of(small, few).encoded_bytes) / (many - few),
         of(small, few).encoded_bytes
+    );
+}
+
+/// The frames a kept write is also taken in as carry the changes it kept: a receive of changes
+/// the document holds applies none, and is no work of the write.
+#[tokio::test]
+async fn a_change_the_document_holds_is_no_work_taken_in() {
+    if !tilo_test_env::in_own_process_here(
+        module_path!(),
+        "a_change_the_document_holds_is_no_work_taken_in",
+    ) {
+        return;
+    }
+    decide_as_a_daemon();
+    let dir = tempfile::tempdir().unwrap();
+    let (serving, _, created, _) = shared(dir.path(), "Tree", 61).await;
+    let workspace = created.workspace.clone();
+    let workspaces = serving.workspaces().clone();
+    for (app, _) in DEVICE_WRITERS {
+        install_app(&workspaces, &workspace, app)
+            .await
+            .expect("the workspace runs the app");
+    }
+    let person = hex::encode(workspaces.signing_device().cert.user_public_key);
+    let mut tree = Namespace::new(MountAuthor::person(
+        workspace.clone(),
+        "laptop",
+        tilo_actions::MemberId::person(person),
+    ))
+    .unwrap();
+    tree.create_file(tilo_fs::ROOT_INO, "f000000", None, 1, 1)
+        .unwrap();
+    let last = *tree.records().last().unwrap();
+    let write = tree
+        .document_write(last, &[], usize::MAX)
+        .expect("the chunk changed");
+    let document = tilo_fs::tree_sync::document_for(last);
+    let content =
+        tilo_resource_store::store::content_id(collab_types::EVERY_MEMBER, TREE_KIND, &document);
+    workspaces
+        .own_record_write(
+            &workspace,
+            (FILES_APP, Some(TREE_KIND), &document),
+            &write.changes,
+            None,
+        )
+        .await
+        .expect("the workspace takes the write");
+    // The same changes again, as the frames of the kept write are taken in: the document holds
+    // them, so the receive applies none of them.
+    let changes = tilo_automerge_isolate::parse_changes(&write.changes).unwrap();
+    let state = workspaces.workspace(&workspace).await.unwrap();
+    let mut hosted = state.lock().await;
+    write_work::reset();
+    let received: Vec<_> = changes
+        .into_iter()
+        .map(|change| tilo_resource_store::Received {
+            change,
+            author: [9; 32],
+            claimed: None,
+        })
+        .collect();
+    hosted
+        .resources
+        .receive(
+            &content,
+            collab_types::EVERY_MEMBER,
+            (received, false),
+            &|_: &tilo_resource_store::Proposal<'_>| true,
+        )
+        .unwrap();
+    let work = write_work::snapshot();
+    assert_eq!(
+        (work.applied, work.holds_checks, work.admitted),
+        (0, 0, 0),
+        "a change the document holds is no work taken in"
     );
 }

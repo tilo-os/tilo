@@ -1321,6 +1321,28 @@ mod store {
         store
     }
 
+    /// A store that declares the files tree's type, as a workspace that holds files declares it:
+    /// its chunks are content of the tree's record, and keep their nodes as the tree protocol
+    /// writes them.
+    fn files_tree() -> Store {
+        let mut store = Store::new(crate::WORKSPACE);
+        store
+            .declare(Schema {
+                types: vec![tilo_resource_store::Type {
+                    name: collab_types::FILES_TREE_KIND.to_owned(),
+                    fields: Vec::new(),
+                    nested: Vec::new(),
+                    live: None,
+                    founding: Vec::new(),
+                    origin: None,
+                    version: 1,
+                }],
+                ..Schema::default()
+            })
+            .unwrap();
+        store
+    }
+
     /// [`issues`], with one verb declared: what makes a change's verb checked at all, as every
     /// workspace store that declares any verb does.
     fn verbed() -> Store {
@@ -7305,6 +7327,115 @@ mod store {
         assert!(
             here.naming_content(&kept, &ada).is_empty(),
             "a removed document"
+        );
+    }
+
+    /// A files tree chunk keeps each node's name as bytes and each file's content by hash, which
+    /// names content by no address: what a chunk says is read through the tree, so no write of one
+    /// is noted as naming content, on the writer, a peer, a start from its snapshot or a load, and
+    /// what a chunk holds is kept all the same.
+    #[test]
+    fn a_files_tree_chunk_names_no_content() {
+        use automerge::transaction::Transactable as _;
+        use automerge::{ObjType, ReadDoc as _, ScalarValue};
+
+        const TREE: &str = collab_types::FILES_TREE_KIND;
+        // A file's content hash as the protocol writes it, and an address in a text, which the
+        // protocol never writes: if a chunk named content, that text is what would name it.
+        let hash = "a".repeat(64);
+        let address = "e".repeat(64);
+        let named = format!("tilo.content:{address}");
+        let mut here = files_tree();
+        let mut there = files_tree();
+        let made = here
+            .put(
+                TREE,
+                "chunk.0",
+                Resource {
+                    readers: MEMBERS.to_owned(),
+                    parent: Some("files".to_owned()),
+                    order: None,
+                    fields: BTreeMap::new(),
+                    read: None,
+                },
+                &stamp("make", "i1"),
+            )
+            .unwrap();
+        send(&made, &mut there);
+        // A node as the protocol writes it: its name as bytes, its file's hash as text.
+        let node = |hash: &str| {
+            let hash = hash.to_owned();
+            move |tx: &mut automerge::transaction::Transaction<'_>, root: &automerge::ObjId| {
+                let nodes = tx.put_object(root, "nodes", ObjType::Map)?;
+                let node = tx.put_object(&nodes, "n1", ObjType::Map)?;
+                tx.put(&node, "name", ScalarValue::Bytes(b"plan.md".to_vec()))?;
+                tx.put(&node, "parent", "ROOT")?;
+                tx.put(&node, "kind", "file")?;
+                tx.put(&node, "hash", hash.as_str())?;
+                tx.put(&node, "size", 12_u64)?;
+                tx.put(&node, "mtime", 7_u64)?;
+                tx.put(&node, "author", "ada")?;
+                Ok(())
+            }
+        };
+        let ((), written) = here
+            .edit_content(TREE, "chunk.0", &stamp("write", "i2"), node(&hash))
+            .unwrap();
+        send(&[written.expect("the write is a change")], &mut there);
+        // The hash a node keeps replaces the node's, and the chunk holds what was written.
+        let held = |store: &mut Store| {
+            let doc = store.content_document(TREE, "chunk.0").unwrap().unwrap();
+            let (_, nodes) = doc.get(automerge::ROOT, "nodes").unwrap().unwrap();
+            let (_, node) = doc.get(&nodes, "n1").unwrap().unwrap();
+            match doc.get(&node, "hash").unwrap().unwrap().0 {
+                automerge::Value::Scalar(value) => match value.as_ref() {
+                    ScalarValue::Str(text) => text.to_string(),
+                    other => panic!("the hash reads as a string: {other:?}"),
+                },
+                other @ automerge::Value::Object(_) => {
+                    panic!("the hash reads as a value: {other:?}")
+                }
+            }
+        };
+        for (store, whose) in [(&mut here, "the writer's"), (&mut there, "a peer's")] {
+            assert_eq!(held(store), hash, "{whose} chunk keeps what it wrote");
+            assert!(
+                store.naming_content(&hash, &anyone).is_empty(),
+                "{whose}: a chunk's hash names no content"
+            );
+        }
+        // A text naming content, which the tree protocol never writes, is noted by no one.
+        let ((), written) = here
+            .edit_content(TREE, "chunk.0", &stamp("write", "i3"), node(&named))
+            .unwrap();
+        assert!(written.is_some(), "the write is a change");
+        assert_eq!(held(&mut here), named, "the chunk keeps the text it wrote");
+        assert!(
+            here.naming_content(&address, &anyone).is_empty(),
+            "the writer notes no content"
+        );
+        // A start from the chunk's snapshot names nothing, and neither does a load of it.
+        let content = here.content_doc(TREE, "chunk.0").unwrap();
+        let snapshot = here.snapshot(&content).unwrap();
+        let heads = here.document(&content).unwrap().get_heads();
+        let mut started = files_tree();
+        send(&made, &mut started);
+        assert!(
+            started.restore(&content, &snapshot, &heads),
+            "the snapshot is taken"
+        );
+        assert!(
+            started.naming_content(&address, &anyone).is_empty(),
+            "a snapshot names nothing"
+        );
+        let bytes = here.document(&content).unwrap().save();
+        let mut loaded = files_tree();
+        send(&made, &mut loaded);
+        loaded.load(&content, &bytes).unwrap();
+        assert_eq!(held(&mut loaded), named, "a load keeps the chunk's text");
+        assert!(
+            loaded.naming_content(&address, &anyone).is_empty(),
+            "a load names nothing"
         );
     }
 

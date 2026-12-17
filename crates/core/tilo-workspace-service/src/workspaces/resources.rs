@@ -772,7 +772,9 @@ impl Resources {
 
     /// Takes a member's `changes` to `doc`, read by `readers`, into the store: each is applied
     /// when `admit` lets its author make it, and kept beside the document without effect when
-    /// not. What was applied is kept before this returns. Answers the changes refused, with why.
+    /// not. What was applied is kept before this returns, and answers the changes refused, with
+    /// why. A change the document already holds is dropped before the store is asked: it is no
+    /// change this receive brings.
     ///
     /// `whole` takes this device's own changes, drafted against the store, all or none of them
     /// ([`tilo_resource_store::Store::receive_whole`]): the first refused is the one answered.
@@ -787,6 +789,24 @@ impl Resources {
         admit: &dyn Admit,
     ) -> Result<Vec<(ChangeHash, Refusal)>, String> {
         let before = self.heads(doc);
+        // A change the document holds is one this receive does not bring: the frames a kept write
+        // is also taken in as carry the changes it kept, and handing them to the store again would
+        // judge, apply and index none of them. What is left is what the store does not hold.
+        let changes = {
+            let store = self.store_mut();
+            match store.document(doc) {
+                Some(held) => changes
+                    .into_iter()
+                    .filter(|change| !held.has_change(&change.change.hash()))
+                    .collect(),
+                None => changes,
+            }
+        };
+        // A document that stays on its device is refused by the store whether or not it holds
+        // what was offered, so the offer still reaches it.
+        if changes.is_empty() && !collab_types::stays_on_device(doc) {
+            return Ok(Vec::new());
+        }
         let arrived = Arrived::of(self.store_mut().document(doc), &changes);
         // A document the store does not hold in memory is read whole from its file as this
         // write takes it: a test counts the changes that read walks.

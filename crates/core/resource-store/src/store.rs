@@ -136,6 +136,15 @@ pub fn content_resource(doc: &str) -> Option<(&str, &str)> {
     rest.split_once('/')
 }
 
+/// Whether the document `doc_id` holds content that names no content of an app's, by any address:
+/// content of a record whose id its own says, and a files tree chunk, whose nodes name their files
+/// by hash as the tree protocol writes them and whose readers read what it names through the tree.
+/// A change of one is applied without the patches that would read back what it names.
+fn names_no_content(doc_id: &str) -> bool {
+    collab_types::touch::content_of(doc_id).is_some()
+        && content_resource(doc_id).is_none_or(|(kind, _)| kind == collab_types::FILES_TREE_KIND)
+}
+
 /// A resource one change wrote ([`Store::wrote`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wrote {
@@ -2328,10 +2337,14 @@ impl Store {
         };
         let doc = self.doc(&doc_id)?;
         let before = doc.get_heads();
-        // What the edit did is logged, so what the content names is read from it alone.
-        let mut tx = doc
-            .transaction_log_patches(PatchLog::active())
-            .map_err(|_| StoreError::Document(automerge::AutomergeError::Fail))?;
+        // What the edit did is logged, so what the content names is read from it alone. A files
+        // tree chunk names no content by address: its edits are not logged, so nothing reads them.
+        let mut tx = if kind == collab_types::FILES_TREE_KIND {
+            doc.transaction()
+        } else {
+            doc.transaction_log_patches(PatchLog::active())
+                .map_err(|_| StoreError::Document(automerge::AutomergeError::Fail))?
+        };
         let answer = edit(&mut tx, &ROOT);
         let answer = match answer {
             Ok(answer) => answer,
@@ -4230,8 +4243,9 @@ impl Store {
         let before = doc.get_heads();
         // A document of one record's content holds no resources of the store's and names no
         // content of one: what it indexes is the document alone, so its changes are applied
-        // without reading back every patch of them.
-        if collab_types::touch::content_of(doc_id).is_some() && content_resource(doc_id).is_none() {
+        // without reading back every patch of them. A files tree chunk is content whose nodes
+        // name their files by hash, which names no content by address, so it is applied the same.
+        if names_no_content(doc_id) {
             doc.apply_changes(vec![change])?;
             return self.index_resources(doc_id, readers, Some((BTreeSet::new(), &[], &before)));
         }
