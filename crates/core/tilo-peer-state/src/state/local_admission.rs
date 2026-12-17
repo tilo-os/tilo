@@ -636,27 +636,9 @@ impl StatePeer {
             .chain(super::change_hashes::change_hashes(&envelope.payload))
             .map(automerge::ChangeHash)
             .collect();
-        let mut doc = (*document.doc).clone();
-        if !withdrawn
-            .iter()
-            .any(|hash| doc.get_change_meta_by_hash(hash).is_some())
+        if let Some(rebuilt) = super::uncovered::without(&document.doc, &mut withdrawn)?
+            && let Some(document) = self.core.documents.get_mut(&route)
         {
-            return Ok(());
-        }
-        let mut kept = Vec::new();
-        for change in doc.get_changes(&[]) {
-            if withdrawn.contains(&change.hash())
-                || change.deps().iter().any(|dep| withdrawn.contains(dep))
-            {
-                withdrawn.insert(change.hash());
-            } else {
-                kept.push(change);
-            }
-        }
-        let mut rebuilt = automerge::AutoCommit::new();
-        tilo_automerge::ApplyIncoming::apply_incoming(&mut rebuilt, kept)
-            .map_err(|error| error.to_string())?;
-        if let Some(document) = self.core.documents.get_mut(&route) {
             document.doc = rebuilt.into();
         }
         Ok(())

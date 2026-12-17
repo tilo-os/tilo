@@ -849,6 +849,7 @@ impl StatePeer {
                     checkpoint_writes: std::sync::Arc::default(),
                     beside: backend::Beside::default(),
                     quarantine: None,
+                    uncovered: super::uncovered::UncoveredWrites::default(),
                 }
                 .into(),
             );

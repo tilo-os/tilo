@@ -5,6 +5,9 @@
 use super::*;
 use crate::fixture::at;
 
+#[path = "checkpoint_cut_tests.rs"]
+mod checkpoint_cut;
+
 /// `message`, a write signed by `key`, naming `heads` as the governance it was
 /// written under, as its writer's page drafts it.
 fn under(mut message: NeighbourMsg, heads: &[[u8; 32]], key: &SigningKey) -> NeighbourMsg {

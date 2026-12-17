@@ -882,14 +882,22 @@ impl StatePeer {
             }
         };
         self.core.receipts = receipts;
+        let cuts_before = self
+            .cuts_before()
+            .map_err(crate::AdmissionError::malformed)?;
         self.core.workspace_doc = Some(candidate);
+        // A cut the change wrote decides again what this copy took in from whom it cut and no
+        // checkpoint covers yet, before any checkpoint of this device's carries it.
+        let decided = self
+            .decide_uncovered_again(cuts_before)
+            .map_err(crate::AdmissionError::malformed)?;
         // The governance may name a record this replica holds nothing of and
         // that no one can send it: an empty one. Held before the writes
         // waiting on it are tried, so the first one builds on the record.
         covered_documents::hold_covered_empty_documents(self, checkpoints_only.as_ref())
             .map_err(crate::AdmissionError::malformed)?;
         let mut report = AdmissionReport::metadata(ReceiveOutcome {
-            changed,
+            changed: changed || decided.taken_out > 0,
             metadata_changed,
             lacks_history,
             ..Default::default()

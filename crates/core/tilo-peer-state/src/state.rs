@@ -120,6 +120,7 @@ mod decided_records;
 mod quarantine;
 mod sealed_compaction;
 mod sealed_history;
+mod uncovered;
 mod unsent_bases;
 #[cfg(test)]
 pub use sealed_compaction::MergedDocument;

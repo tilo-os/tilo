@@ -301,6 +301,7 @@ impl StatePeer {
                 checkpoint_writes: std::sync::Arc::default(),
                 beside: backend::Beside::default(),
                 quarantine: None,
+                uncovered: super::uncovered::UncoveredWrites::default(),
             }
             .into()
         });
@@ -722,6 +723,22 @@ impl StatePeer {
                     .or_default();
                 *floor = (*floor).max(*sequence);
             }
+            // What the checkpoint covers is the checkpoint's to carry: a write of it is decided
+            // again no more ([`super::uncovered`]).
+            let covered: Vec<([u8; 32], u64)> = candidate
+                .uncovered
+                .keys()
+                .filter(|(author, seq)| {
+                    coverage
+                        .watermarks
+                        .get(&hex::encode(author))
+                        .is_some_and(|mark| seq <= mark)
+                })
+                .copied()
+                .collect();
+            for key in &covered {
+                candidate.uncovered.remove(key);
+            }
         } else if !route_existed && !genesis && !owner_snapshot {
             return self.defer(
                 source,
@@ -747,6 +764,12 @@ impl StatePeer {
                 &route.record,
             ))
         .then(|| candidate.doc.base_heads());
+        // A write another device made in the clear is kept until a checkpoint covers it
+        // ([`super::uncovered`]), with the changes it brings, read before it lands.
+        let brought = (!local_app && !covering_checkpoint && envelope.encryption.is_none())
+            .then(|| super::uncovered::brought(&candidate.doc, &mutation))
+            .transpose()
+            .map_err(crate::AdmissionError::malformed)?;
         let changed = match document::merge_committed_with_status(&mut candidate.doc, &mutation)
             .map_err(AdmissionError::from)?
         {
@@ -783,6 +806,15 @@ impl StatePeer {
         }
         if let Some(before) = &desktop_before {
             self.check_shared_desktop(&candidate.doc, before, &member, authorization_time)?;
+        }
+        if let Some(brought) = brought.filter(|brought| changed && !brought.is_empty()) {
+            candidate.uncovered.insert(
+                (*envelope.author.as_bytes(), envelope.seq),
+                std::sync::Arc::new(super::uncovered::Uncovered {
+                    write: (*envelope).clone(),
+                    brought,
+                }),
+            );
         }
         let primary = if self.core.exact_selected {
             let admitted = DocumentAdmission::from_op(

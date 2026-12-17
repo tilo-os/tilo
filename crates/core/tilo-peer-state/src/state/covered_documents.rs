@@ -90,6 +90,7 @@ pub(super) fn hold_covered_empty_documents(
                 checkpoint_writes: std::sync::Arc::default(),
                 beside: backend::Beside::default(),
                 quarantine: None,
+                uncovered: super::uncovered::UncoveredWrites::default(),
             }
             .into(),
         );

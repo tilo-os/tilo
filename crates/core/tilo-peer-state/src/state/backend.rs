@@ -63,6 +63,10 @@ pub(super) struct PeerDocument {
     /// stored and never read ([`super::quarantine`]); `None` for every record whose history
     /// restored.
     pub(super) quarantine: Option<Arc<super::quarantine::Quarantine>>,
+    /// The writes this record took in the clear from other devices that no checkpoint of it
+    /// covers yet, each as its author signed it: decided again when the governance cuts their
+    /// author ([`super::uncovered`]). Never stored.
+    pub(super) uncovered: super::uncovered::UncoveredWrites,
 }
 
 impl PeerDocument {
@@ -450,6 +454,7 @@ impl Clone for PeerDocument {
             checkpoint_writes: std::sync::Arc::clone(&self.checkpoint_writes),
             beside: self.beside.clone(),
             quarantine: self.quarantine.clone(),
+            uncovered: self.uncovered.clone(),
         }
     }
 }

@@ -438,15 +438,36 @@ fn rows(doc: &AutoCommit) -> Result<BTreeMap<String, Vec<Stored>>, String> {
 ///
 /// Either map does not read.
 pub fn subjects_cut(before: &AutoCommit, after: &AutoCommit) -> Result<BTreeSet<[u8; 32]>, String> {
-    let held = rows(before)?;
-    Ok(rows(after)?
-        .into_keys()
-        .filter(|key| !held.contains_key(key))
+    let held = written(before)?;
+    Ok(subjects(written(after)?.difference(&held)))
+}
+
+/// The keys of the cuts `doc` holds: two governances tell the cuts one holds and the other does
+/// not by them, without reading what either cut took.
+///
+/// # Errors
+///
+/// The map does not read.
+pub(crate) fn written(doc: &AutoCommit) -> Result<BTreeSet<String>, String> {
+    let prefix = "m\0";
+    Ok(maps(doc)?
+        .iter()
+        .flat_map(|map| {
+            doc.map_range(map, prefix.to_owned()..)
+                .map(|item| item.key.into_owned())
+                .take_while(|key| key.starts_with(prefix))
+        })
+        .collect())
+}
+
+/// Whom the cuts keyed `keys` are of ([`written`]).
+pub(crate) fn subjects<'a>(keys: impl IntoIterator<Item = &'a String>) -> BTreeSet<[u8; 32]> {
+    keys.into_iter()
         .filter_map(|key| {
             let (subject, _) = key.strip_prefix("m\0")?.split_once('\0')?;
             hex::decode(subject).ok()?.try_into().ok()
         })
-        .collect())
+        .collect()
 }
 
 /// The agents whose delegation the change from `before` to `after` withdraws:
