@@ -1838,6 +1838,47 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   flex-basis: 20px;
   stroke-width: 1.8;
 }
+/* Navigation gets a separate row above the draft. Only standalone
+   lists outside a dock need the floating return arrow. */
+.w-conversation {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+  & > .w-history-jump {
+    position: static;
+    height: auto;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    max-width: 760px;
+    width: 100%;
+    margin-inline: auto;
+    &:not([data-show="latest"], [data-show="unread"]) { display: none; }
+    &::before, &::after {
+      content: "";
+      height: 1px;
+      flex: 1;
+      background: var(--tilo-border);
+    }
+    & > .w-btn {
+      width: auto;
+      height: auto;
+      min-height: var(--jump-size);
+      font-size: 13px;
+      gap: 6px;
+      padding: 4px 12px;
+      border: 0;
+      box-shadow: none;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      max-width: 100%;
+    }
+    & > [data-jump="unread"] { color: var(--tilo-focus); }
+    & > [data-jump="latest"] .tilo-glyph { width: 16px; height: 16px; flex-basis: 16px; }
+  }
+}
 .w-history-jump > .w-btn:hover {
   background: color-mix(in srgb, var(--tilo-text) 5%, var(--tilo-ground));
 }
@@ -2184,7 +2225,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     overflow-wrap: anywhere;
     &::before, &::after { display: none; }
   }
-  & .w-history-jump + .w-section-divider {
+  & :is(.w-history-jump, .w-vlist[data-follow-end]) + .w-section-divider {
     margin: 8px 12px 4px;
     padding-inline: 8px;
     gap: 8px;

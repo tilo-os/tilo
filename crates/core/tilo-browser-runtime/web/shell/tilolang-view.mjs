@@ -743,6 +743,21 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
   return cadence ? cadence - nowMs % cadence : null;
 }
 
+// Give the transcript and its navigation separate hit areas. Compose the
+// detached tree before reconciliation so the live scroller, draft and
+// focused controls stay mounted while a reply streams.
+function composeHistory(root) {
+  for (const jump of root.querySelectorAll('.w-vlist[data-follow-end] + .w-history-jump')) {
+    const pane = jump.closest('.w-docked-content, .w-scroll, .w-nav-content');
+    if (!pane?.matches('.w-docked > .w-docked-content')) continue;
+    const history = pane.ownerDocument.createElement('div');
+    history.className = 'w-conversation';
+    pane.replaceWith(history);
+    history.append(pane, jump);
+    pane.tabIndex = -1;
+  }
+}
+
 // A standard list owns the open item. Its title is a native button so
 // checkboxes and trailing controls remain independent keyboard stops.
 function composeOverview(root) {
@@ -3482,7 +3497,8 @@ export function mountTilolangApp({
       if (state?.list !== list) {
         state?.dispose();
         let frame;
-        const jump = list.parentElement.querySelector(':scope > .w-history-jump');
+        const history = pane.parentElement?.matches('.w-conversation') ? pane.parentElement : list.parentElement;
+        const jump = history.querySelector(':scope > .w-history-jump');
         const refresh = () => {
           state.marker = list.querySelector(':scope > [data-unread]');
           state.earlier = Number(list.dataset.rowStart) > 0;
@@ -3494,7 +3510,13 @@ export function mountTilolangApp({
             const above = state.marker && state.marker.getBoundingClientRect().bottom <= pane.getBoundingClientRect().top;
             const beforePage = !state.marker && state.earlier && !state.later && list.hasAttribute('data-has-unread');
             const target = above || beforePage ? 'unread' : state.pinned ? '' : 'latest';
-            if (jump.dataset.show !== target) jump.dataset.show = target;
+            if (jump.dataset.show === target) return;
+            const focused = jump.contains(doc.activeElement);
+            jump.dataset.show = target;
+            if (focused) {
+              const button = target && jump.querySelector('[data-jump="' + target + '"]');
+              (button || pane).focus({preventScroll:true});
+            }
           }
         };
         const track = () => {
@@ -3502,7 +3524,12 @@ export function mountTilolangApp({
           // grown the reply, before ResizeObserver sees the new height.
           // Only leave the end if the reader moved off the last pinned offset.
           const atPin = state.pinned && pane.scrollTop === state.pinTop;
-          state.pinned = !state.later && (atPin || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2);
+          // The latest button gives its row back to the transcript at
+          // the end. Count that space when a disclosure collapses too.
+          const released = jump?.dataset.show === 'latest' && jump.parentElement === pane.parentElement
+            ? jump.offsetHeight : 0;
+          state.pinned = !state.later &&
+            (atPin || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= released + 2);
           showJump();
           if (!frame && !state.pinned && (state.earlier || state.later)) {
             frame = doc.defaultView.requestAnimationFrame(() => {
@@ -3668,6 +3695,7 @@ export function mountTilolangApp({
       if (reorder) prepareRuns(surface);
       if (html.includes('w-nav-head')) composePageHeaders(surface);
       if (html.includes('data-opens-item')) composeOverview(surface);
+      if (html.includes('w-history-jump')) composeHistory(surface);
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
@@ -3675,6 +3703,7 @@ export function mountTilolangApp({
       if (reorder) prepareRuns(tpl.content);
       if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
       if (html.includes('data-opens-item')) composeOverview(tpl.content);
+      if (html.includes('w-history-jump')) composeHistory(tpl.content);
       if (resolvedAppId === 'so.tilo.notes' && !noteDraft && active?.matches?.(noteEditor)
           && surface.contains(active)) {
         const next = tpl.content.querySelector(noteEditor);

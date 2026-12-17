@@ -2906,20 +2906,28 @@ test('conversation history keeps the reading position and offers unread and late
     const row = n => pane.querySelector('[data-k="m' + n + '"]');
     const offset = el => box(el).top - box(pane).top;
     const visible = el => offset(el) >= 0 && offset(el) < pane.clientHeight;
-    const jump = () => pane.querySelector('.w-history-jump').dataset.show;
+    const jump = () => app.surface.querySelector('.w-history-jump').dataset.show;
     const wait = async () => {
       for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
     };
     try {
       await wait();
-      const unread = pane.querySelector('[data-jump=unread]');
-      const first = jump() === 'unread' && visible(unread);
+      const unread = app.surface.querySelector('[data-jump=unread]');
+      const first = jump() === 'unread' && box(unread).bottom <= box(app.surface.querySelector('textarea')).top;
       const undo = row(99).querySelector('button');
       const action = box(undo);
       const clear = action.height >= 44 && box(unread).height >= 44 && action.bottom <= box(unread).top &&
         document.elementFromPoint(action.x + action.width/2, action.y + action.height/2) === undo;
+      // Scroll until Undo would sit directly under a floating button.
+      pane.scrollTop -= 24;
+      await wait();
+      const moved = box(undo);
+      const separate = box(unread).top >= box(pane).bottom &&
+        document.elementFromPoint(moved.right - 12, moved.top + 6) === undo;
+      unread.focus({preventScroll:true});
       unread.click();
       await wait();
+      const focus = document.activeElement.dataset.jump;
       const reached = visible(row(70)) && jump() === 'latest';
       const anchor = row(60);
       pane.scrollTop += offset(anchor);
@@ -2928,7 +2936,7 @@ test('conversation history keeps the reading position and offers unread and late
       pane.scrollTop = 0;
       await wait();
       const earliest = visible(row(0)) && !row(99);
-      const latest = pane.querySelector('[data-jump=latest]');
+      const latest = app.surface.querySelector('[data-jump=latest]');
       const target = box(latest);
       const clickable = document.elementFromPoint(target.x + target.width/2, target.y + target.height/2) === latest;
       latest.click();
@@ -2940,11 +2948,11 @@ test('conversation history keeps the reading position and offers unread and late
         Math.abs(offset(pane.querySelector('[data-unread]')) - 12) <= 1 && jump() === 'latest';
       latest.click();
       await wait();
-      return {first, clear, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
+      return {first, clear, separate, focus, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
         pages:requests.length, still:latest.getAnimations().length === 0};
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result, {first:true, clear:true, reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
+  assert.deepEqual(result, {first:true, clear:true, separate:true, focus:"latest", reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
 });
 
 async function assistantReadingFixture(t) {
@@ -3074,7 +3082,7 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
         render(26, draft, ' more words'.repeat(60));
         await frame();
         const held = pane.scrollTop === top && !pane.firstElementChild.lastElementChild.getAnimations().length;
-        pane.querySelector('[data-jump=latest]').click();
+        app.surface.querySelector('[data-jump=latest]').click();
         await frame();
         const tail = pane.firstElementChild.lastElementChild;
         tail.append(' still streaming'.repeat(16));
