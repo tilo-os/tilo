@@ -620,6 +620,10 @@ suite = "crates/core/tilo-browser-runtime/web/voice-video-page.test.mjs"
 check = "web-page-tests"
 
 [[covered]]
+suite = "crates/core/tilo-browser-runtime/web/shell/browser-page.test.mjs"
+check = "web-page-tests"
+
+[[covered]]
 suite = "crates/core/tilo-browser-runtime/web/shell/field-page.test.mjs"
 check = "web-page-tests"
 
