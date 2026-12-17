@@ -1031,7 +1031,7 @@ doc = false
 "tilo-advisory-lock" = { path = "../../crates/platform/advisory-lock", default-features = false, features = [] }
 "tilo-agent-provider-config" = { path = "../../crates/integrations/provider-config", default-features = false, features = ["model"] }
 "tilo-agent-session" = { path = "../../crates/core/agent-session", default-features = false, features = [] }
-"tilo-agent-turn" = { path = "../../crates/integrations/agent-turn", default-features = false, features = [] }
+"tilo-agent-turn" = { path = "../../crates/integrations/agent-turn", default-features = false, features = ["written-views"] }
 "tilo-api" = { path = "../../crates/core/tilo-api", default-features = false, features = ["test-support"] }
 "tilo-app" = { path = "../../crates/sdk/tilo-app", default-features = false, features = ["broker-transport", "default", "mpris", "native", "test-support"] }
 "tilo-app-builder" = { path = "../../crates/lang/tilo-app-builder", default-features = false, features = [] }
@@ -3535,7 +3535,7 @@ doc = false
 "tilo-advisory-lock" = { path = "../../crates/platform/advisory-lock", default-features = false, features = [] }
 "tilo-agent-provider-config" = { path = "../../crates/integrations/provider-config", default-features = false, features = ["model"] }
 "tilo-agent-session" = { path = "../../crates/core/agent-session", default-features = false, features = [] }
-"tilo-agent-turn" = { path = "../../crates/integrations/agent-turn", default-features = false, features = [] }
+"tilo-agent-turn" = { path = "../../crates/integrations/agent-turn", default-features = false, features = ["written-views"] }
 "tilo-api" = { path = "../../crates/core/tilo-api", default-features = false, features = ["test-support"] }
 "tilo-app" = { path = "../../crates/sdk/tilo-app", default-features = false, features = ["broker-transport", "default", "mpris", "native", "test-support"] }
 "tilo-app-builder" = { path = "../../crates/lang/tilo-app-builder", default-features = false, features = [] }

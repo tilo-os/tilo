@@ -36,6 +36,25 @@ pub use hearing::Hearing;
 pub use session_tools::SessionTools;
 pub use tilo_session_actions::SessionActions;
 
+/// Validate a view before a turn sends or rewrites it. Each reader resolves app names
+/// under their own grants.
+///
+/// # Errors
+/// Returns the first syntax diagnostic for the model to correct on its next call.
+#[cfg(feature = "written-views")]
+pub fn check_written_view(source: &str) -> Result<(), String> {
+    if let Err(diagnostics) = tilolang::written::check_view_ui(source) {
+        let Some(first) = diagnostics.first() else {
+            return Err("Check the view syntax and try again.".to_owned());
+        };
+        return Err(format!(
+            "Fix the view at line {}, column {} ({}): {}",
+            first.line, first.col, first.code, first.message
+        ));
+    }
+    Ok(())
+}
+
 /// How long the tools may take to say what they are or to answer one call.
 pub const TOOL_TIME: Duration = Duration::from_secs(120);
 /// The most bytes of one tool's words the model is handed; past it the answer says to ask for less.

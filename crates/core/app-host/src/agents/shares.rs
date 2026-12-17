@@ -52,16 +52,7 @@ fn view_asked(title: &str, source: &str) -> Result<(String, String), String> {
             source.len()
         ));
     }
-    // Check syntax before sending. Each reader resolves app names under their own grants.
-    if let Err(diagnostics) = tilolang::written::check_view_ui(source) {
-        let Some(first) = diagnostics.first() else {
-            return Err("Check the view syntax and try again.".to_owned());
-        };
-        return Err(format!(
-            "Fix the view at line {}, column {} ({}): {}",
-            first.line, first.col, first.code, first.message
-        ));
-    }
+    tilo_agent_turn::check_written_view(source)?;
     Ok((one_line(Some(title)).unwrap_or_default(), source.to_owned()))
 }
 
