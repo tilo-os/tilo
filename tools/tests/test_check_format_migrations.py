@@ -710,6 +710,33 @@ class FormatMigrationTests(unittest.TestCase):
         (other / "inner.rs").write_text("pub struct Inner {\n    pub elsewhere: u16,\n}\n")
         self.assertEqual(formats.check(root), [])
 
+    def test_resolving_an_ambiguous_name_can_only_add_unchanged_coverage(self):
+        inner = "pub struct Inner { count: u64 }\n"
+        outer = "pub struct Root { inner: Inner }\n"
+        root = self.stored({"root.rs": outer, "inner.rs": inner, "other.rs": inner}, "")
+        entry = "crates/x/src/root.rs:Root"
+        file = root / "tools/policy/stored_layouts.toml"
+        file.write_text(self.pinned(root, entry))
+        self.git(root, "init", "-q", "-b", "main")
+        self.git(root, "add", ".")
+        self.git(root, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "base")
+        src = root / "crates/x/src"
+        (src / "other.rs").unlink()
+        self.assertTrue(formats.check(root))
+        file.write_text(self.pinned(root, entry) + 'newly_resolved = ["crates/x/src/inner.rs:Inner"]\n')
+        self.assertEqual(formats.check(root), [])
+        self.assertEqual(formats.against("main", root), [])
+        for path, original, changed in [
+            ("inner.rs", inner, inner.replace("u64", "u32")),
+            ("root.rs", outer, outer.replace("inner:", "renamed:")),
+        ]:
+            (src / path).write_text(changed)
+            self.assertTrue(formats.check(root))
+            self.assertEqual(formats.pin(root), [])
+            self.assertTrue(formats.against("main", root))
+            (src / path).write_text(original)
+            self.assertEqual(formats.pin(root), [])
+
     def test_an_ambiguous_name_reaches_no_definition(self):
         # A name two crates use is no type the root means; a field added to
         # either is not a change of the root's bytes.

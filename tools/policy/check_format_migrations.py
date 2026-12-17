@@ -80,7 +80,9 @@ for the format's current version: a layout that changed is a new version of its
 format, with the step that brings up what the version before wrote. ``pin``
 writes the digest of the current version once that version is declared.
 ``against BASE`` fails when the digest a still-declared version had at BASE
-changed.
+changed. When a formerly ambiguous name becomes unique, a layout can
+list the newly resolved definition in ``newly_resolved``. Its form must match
+BASE and the remaining definitions must still give exactly BASE's digest.
 
 A format is not always one ``migration::Format``. One that keeps its version
 in a plain constant, and opens a state of another version by refusing it, is
@@ -907,7 +909,11 @@ def layout_digest(entries: list[str], definitions: Definitions) -> tuple[str | N
     # What each definition stores, not the files that hold it or the paths its types are
     # named by: moving a type to another file, module or crate changes no byte it writes.
     parts = sorted(f"{name}={definitions.form(path, name)}" for (path, name) in found)
-    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16], []
+    return digest_parts(parts), []
+
+
+def digest_parts(parts: list[str]) -> str:
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
 def layouts(text: str) -> list[dict]:
@@ -1244,6 +1250,31 @@ def pin(root: Path = ROOT) -> list[str]:
     return []
 
 
+def extended_coverage(root: Path, base: str, before: dict, after: dict) -> bool:
+    """Prove a pin gained unchanged definitions and lost or altered none."""
+    added = after.get("newly_resolved", [])
+    if not added or before["types"] != after["types"]:
+        return False
+    definitions = definitions_for(root)
+    found, missing = reached_definitions(after["types"], definitions)
+    if missing:
+        return False
+    parts = {key: f"{key[1]}={definitions.form(*key)}" for key in found}
+    if digest_parts(sorted(parts.values())) != after["digest"]:
+        return False
+    for entry in added:
+        path, _, name = tree_path(entry, root).partition(":")
+        if (path, name) not in parts:
+            return False
+        old = subprocess.run(
+            ["git", "show", f"{base}:{path}"], cwd=root, capture_output=True, text=True
+        )
+        if old.returncode or definition_form(old.stdout, name) != definitions.form(path, name):
+            return False
+        del parts[path, name]
+    return digest_parts(sorted(parts.values())) == before["digest"]
+
+
 def changed_layouts(root: Path, base: str, now_texts: dict[str, str]) -> list[str]:
     """Each digest `base` recorded for a version still declared that is
     another now: what a version wrote never changes. Digests BASE recorded
@@ -1288,7 +1319,10 @@ def changed_layouts(root: Path, base: str, now_texts: dict[str, str]) -> list[st
             continue
         if version is not None and name in versions and version > versions[name]:
             continue
-        if key not in now or now[key]["digest"] != layout["digest"]:
+        if key not in now or (
+            now[key]["digest"] != layout["digest"]
+            and not extended_coverage(root, base, layout, now[key])
+        ):
             problems.append(
                 f"{LAYOUTS}: the layout format {name!r} version {version} stored changed; "
                 "what a version wrote never changes, so a layout change is a new version"
