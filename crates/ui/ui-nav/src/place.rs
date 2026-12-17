@@ -173,7 +173,7 @@ fn place_header(
     if header == Rect::ZERO || header.width() <= 0.0 {
         return Ok(());
     }
-    let m = &inputs.metrics;
+    let m = &inputs.header_metrics(f64::from(ctx.available().width));
     // A row whose view switch stands on the line under it is twice the row's height: the title
     // and the actions stand in the first line, the switch in the second.
     let line = header.height().min(m.header);

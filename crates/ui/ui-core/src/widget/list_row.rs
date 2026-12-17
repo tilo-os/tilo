@@ -447,6 +447,8 @@ impl<'a> ListRowFace<'a> {
             RowMetrics::dense(theme)
         } else if self.outline {
             RowMetrics::outline(theme)
+        } else if self.subtitle.is_some() && self.secondary.is_some() {
+            RowMetrics::preview(theme)
         } else {
             RowMetrics::new(theme)
         }
@@ -1442,6 +1444,8 @@ impl ListRow {
             RowMetrics::dense(theme)
         } else if self.outline {
             RowMetrics::outline(theme)
+        } else if self.subtitle.is_some() && self.secondary.is_some() {
+            RowMetrics::preview(theme)
         } else {
             RowMetrics::new(theme)
         }

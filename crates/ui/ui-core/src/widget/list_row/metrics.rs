@@ -64,6 +64,13 @@ impl RowMetrics {
         }
     }
 
+    /// Keep a preview closer to its own subject than to the next sender.
+    pub(super) fn preview(theme: &Theme) -> Self {
+        let mut m = Self::new(theme);
+        m.pad_y = f64::from(theme.tokens.spacing.s2);
+        m
+    }
+
     /// The metrics of a row shown as a card: the row is its own surface, so nothing of it
     /// bleeds past its box, and the padding inside that surface is its own: the same on every
     /// side, so a card reads as a small document and never as a field one types into.

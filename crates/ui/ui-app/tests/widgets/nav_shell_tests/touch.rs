@@ -232,3 +232,56 @@ fn reading_taps_and_holds_reach_the_page_while_the_controls_are_hidden() {
     assert!(h.root::<NavShell>().next_wake_deadline().is_some());
     assert!(events.take().is_empty());
 }
+
+#[test]
+fn phone_inbox_keeps_compose_in_reach_on_the_first_line() {
+    let shell = NavShell::new()
+        .content_kind(ContentKind::List)
+        .sidebar_collapse(SidebarCollapse::Drawer)
+        .sidebar(TestLeaf::fill("sidebar").boxed().0)
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header(
+            "Inbox",
+            vec![
+                Box::new(
+                    Button::new("compose", "New message")
+                        .with_icon(Icon::Plus)
+                        .role(ButtonRole::Primary)
+                        .on_open(|| {}),
+                ),
+                Box::new(Button::icon_only("find", Icon::Search, "Search")),
+                Box::new(Button::icon_only("sort-inbox", Icon::ArrowUpDown, "Sort").on_open(|| {})),
+            ],
+        );
+    let mut h = harness(shell, 320, 568, Theme::dark());
+    h.set_interaction_environment(InteractionEnvironment::TOUCH);
+    let side = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+    h.present_in_window_bar();
+    h.resize((320, 568)).expect("phone window");
+    settle(&mut h, 320, 568);
+    let g = geometry(&h);
+    let compose = rect_named(&h, "compose").unwrap_or_else(|| panic!("compose visible: {g:?}"));
+    let mut actions: Vec<_> = [
+        Part::Action(Column::Content, 0),
+        Part::Action(Column::Content, 1),
+        Part::Action(Column::Content, 2),
+        Part::More(Column::Content),
+    ]
+    .into_iter()
+    .filter_map(|part| h.root::<NavShell>().test_part(part).map(Widget::get_rect))
+    .filter(|r| r.width() > 0.0)
+    .collect();
+    actions.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+    assert_eq!(actions.len(), 3, "{actions:?}, {g:?}");
+    assert!(actions.contains(&compose));
+    let mut end = g.toggle.x1;
+    for r in actions {
+        assert!(r.width() >= side && r.height() >= side, "{r:?}");
+        assert!(r.x0 >= end && r.y1 <= g.window_controls.y1, "{r:?}, {g:?}");
+        end = r.x1;
+    }
+    assert!(end <= g.window_controls.x0);
+    h.resize((768, 568)).expect("wide window");
+    settle(&mut h, 768, 568);
+    assert!(rect_named(&h, "compose").unwrap().width() > side);
+}

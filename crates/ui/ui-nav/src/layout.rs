@@ -333,6 +333,24 @@ pub(super) fn page_edges(column: Rect, lines: f64, m: &Metrics) -> Option<(f64, 
     Some((x0, x1))
 }
 
+impl Inputs {
+    /// On phones leave room for navigation, a short title, three actions and
+    /// the window control. Spend the outer padding first, then the gaps.
+    /// Keep the targets whole and let longer rows wrap as usual.
+    pub(super) fn header_metrics(&self, width: f64) -> Metrics {
+        let mut m = self.metrics;
+        let room = width - 6.0 * m.chip;
+        if self.window_controls.is_some() && room < 2.0 * m.inset + 5.0 * m.gap {
+            let tight = ((m.header - m.chip) / 2.0).max(0.0);
+            m.inset = ((room - 5.0 * m.gap) / 2.0).floor().max(tight).min(m.inset);
+            m.gap = ((room - 2.0 * m.inset) / 5.0).floor().max(tight).min(m.gap);
+            m.row.inset = m.inset;
+            m.row.gap = m.gap;
+        }
+        m
+    }
+}
+
 /// Compute the geometry for a shell of size `w × h`.
 #[allow(
     clippy::too_many_lines,
@@ -750,6 +768,7 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     let opening = back_home(inputs, &stack);
     let push_back =
         front > opening || (front < opening && stack.first() == Some(&NavPane::Sidebar));
+    let m = inputs.header_metrics(w);
     let mut window_row = Rect::new(0.0, 0.0, w, hh);
     if let Some(width) = inputs.window_controls
         && row_h > 0.0
@@ -935,6 +954,7 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
             );
         }
     }
+    let m = inputs.metrics;
     // A wrapped action is still part of the live window header. Both edge drawers
     // start below its last line, even while sliding in or back out.
     let top = g
