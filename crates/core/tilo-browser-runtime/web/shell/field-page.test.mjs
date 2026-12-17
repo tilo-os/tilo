@@ -1540,7 +1540,10 @@ async function dockFixture(t) {
     Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
       '" style="--grow:0.6;--tile-0:skyblue;--tile-1:blue;--tile-2:navy"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
       '">' + i + '</button></div><div class="w-row" data-at="' + (vertical ? 'leading' : 'bottom') +
-      '"><i style="width:4px;height:4px"></i></div></div>').join('') +
+      '" style="align-items:center;justify-content:center"><div class="w-drawing" data-reading aria-hidden="true" ' +
+      'style="--reading-time:160ms;flex:none;' + (vertical ? 'width:6px;height:16px' : 'width:16px;height:6px') + '">' +
+      '<svg class="w-drawing-svg" width="100%" height="100%"><rect data-idx="0" width="4" height="4" ' +
+      (vertical ? 'x="1" y="6"' : 'x="6" y="1"') + ' rx="2"/></svg></div></div></div>').join('') +
     '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div></div></div></div>';
   const tab = await fixture(t, `
     export default function init() {}
@@ -1584,6 +1587,59 @@ const settledDock = (tab, vertical) => tab.evaluate(`(async () => {
   }
   throw Error('dock did not settle');
 })()`);
+
+test('dock marks stay outside the buttons and animate a change of focus in place', async t => {
+  const tab = await dockFixture(t);
+  const clearance = await tab.evaluate(`(() => {
+    const gaps = [];
+    for (const edge of ['bottom','top','leading','trailing']) {
+      const side = edge === 'leading' || edge === 'trailing';
+      const body = document.querySelectorAll('.w-chrome-body')[+side];
+      body.dataset.edge = edge;
+      const tile = body.querySelector('.w-magnify');
+      const mark = tile.parentElement.querySelector('[data-at]');
+      mark.dataset.at = edge;
+      for (const tiled of [true, false]) {
+        tile.classList.toggle('tiled', tiled);
+        const icon = tile.querySelector('button').getBoundingClientRect();
+        const dot = mark.querySelector('rect').getBoundingClientRect();
+        gaps.push({bottom:dot.top-icon.bottom, top:icon.top-dot.bottom,
+          leading:icon.left-dot.right, trailing:dot.left-icon.right}[edge]);
+      }
+    }
+    return gaps;
+  })()`);
+  assert.ok(clearance.every(gap => gap >= 0), JSON.stringify(clearance));
+  for (const reduce of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion', value:reduce ? 'reduce' : 'no-preference'},
+    ]});
+    const result = await tab.evaluate(`(async () => {
+      const {morphChildren} = await import('/shell/tilolang-view.mjs');
+      const drawing = document.querySelector('.w-drawing[data-reading]');
+      const mark = drawing.querySelector('rect');
+      const next = drawing.cloneNode(true);
+      const shape = next.querySelector('rect');
+      const before = mark.getBoundingClientRect().width;
+      shape.setAttribute('x', ${reduce} ? 6 : 3);
+      shape.setAttribute('width', ${reduce} ? 4 : 10);
+      morphChildren(drawing, next);
+      const motions = mark.getAnimations();
+      for (const motion of motions) {
+        motion.pause();
+        motion.currentTime = motion.effect.getTiming().duration / 2;
+      }
+      const middle = mark.getBoundingClientRect().width;
+      for (const motion of motions) motion.finish();
+      return {before, middle, after:mark.getBoundingClientRect().width,
+        retained:mark === drawing.querySelector('rect'), count:motions.length};
+    })()`);
+    assert.ok(result.retained);
+    assert.equal(result.after, reduce ? 4 : 10);
+    if (reduce) assert.equal(result.count, 0);
+    else assert.ok(result.before < result.middle && result.middle < result.after, JSON.stringify(result));
+  }
+});
 
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
@@ -1774,8 +1830,8 @@ test('dock hover follows distance on both axes without moving its layout or swal
       const run = document.querySelectorAll('.w-drag-run')[+${vertical}];
       const tile = run.children[4];
       const face = tile.querySelector('button').getBoundingClientRect();
-      const mark = tile.querySelector('i').getBoundingClientRect();
-      const rect = run.querySelector('.w-drawing').getBoundingClientRect();
+      const mark = tile.querySelector('rect').getBoundingClientRect();
+      const rect = run.querySelector('.w-drawing[data-drag-start]').getBoundingClientRect();
       return {x:rect.x+rect.width/2, y:rect.y+rect.height/2,
         outside: ${vertical} ? mark.right <= face.left : mark.top >= face.bottom};
     })()`);

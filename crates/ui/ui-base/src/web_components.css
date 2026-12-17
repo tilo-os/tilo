@@ -3246,6 +3246,13 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-clock { display: inline-flex; flex-direction: column; gap: 2px; }
 .w-clock-zone { font-size: 11px; color: var(--tilo-text-dim); }
 .w-drawing { display: inline-flex; align-items: center; justify-content: center; width: 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .w-drawing[data-reading] > .w-drawing-svg > :is(rect, ellipse, path) {
+    transition-property: x, y, width, height, cx, cy, rx, ry, d, fill, fill-opacity, stroke, stroke-width;
+    transition-duration: var(--reading-time);
+    transition-timing-function: var(--tilo-settle, ease-out);
+  }
+}
 .w-drawing-svg { border-radius: var(--tilo-radius, 8px); border: 1px solid var(--tilo-border); overflow: hidden; display: block; }
 .w-drawing:is([aria-hidden], [data-drag-start]) > .w-drawing-svg { border: none; border-radius: 0; }
 .w-drawing:is([data-drag-start],[data-drag],[data-drag-end],[data-press-at],[data-drag-at],[data-release-at]) {
@@ -3371,14 +3378,16 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 .w-layer:has(> .w-magnify) { flex: none; height: auto; overflow: visible; }
 .w-layer > .w-magnify:first-child { flex: none; width: auto; height: auto; align-self: center; }
-/* Keep the indicator on the outward edge. Its layer spans the entire
-   tile so percentage translations follow the same pitch as the icon. */
+/* The shell centres its drawing inside this row. Span the whole tile
+   along the wave so its percentage shift tracks the face, but keep only
+   the drawing's depth across the wave, flush with the outward edge. */
 .w-layer:has(> .w-magnify) > [data-at] {
-  inset: 0; width: 100%; height: 100%; justify-content: center; align-items: end;
+  inset: 0; width: 100%; height: auto; justify-content: center; align-items: center;
 }
-.w-layer:has(> .w-magnify) > [data-at="top"] { align-items: start; }
-.w-layer:has(> .w-magnify) > [data-at="leading"] { justify-content: start; align-items: center; }
-.w-layer:has(> .w-magnify) > [data-at="trailing"] { justify-content: end; align-items: center; }
+.w-layer:has(> .w-magnify) > [data-at="bottom"] { top: auto; }
+.w-layer:has(> .w-magnify) > [data-at="top"] { bottom: auto; }
+.w-layer:has(> .w-magnify) > [data-at="leading"] { right: auto; width: auto; height: 100%; }
+.w-layer:has(> .w-magnify) > [data-at="trailing"] { left: auto; width: auto; height: 100%; }
 .w-layer:has(> .w-magnify) > [data-at], .w-layer:has(> .w-magnify) > [data-at] > * { pointer-events: none; }
 .w-magnify {
   display: inline-flex; position: relative; isolation: isolate; align-items: center; justify-content: center;
@@ -3391,6 +3400,12 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-chrome-body[data-edge="top"] { --tile-inset: 6px 4px 2px; }
 .w-chrome-body[data-edge="leading"] { --tile-inset: 4px 2px 4px 6px; }
 .w-chrome-body[data-edge="trailing"] { --tile-inset: 4px 6px 4px 2px; }
+/* A plain button still needs the running mark's gutter. Keep the
+   spacing between adjacent buttons unchanged along the run. */
+.w-chrome-body[data-edge="top"] .w-magnify:not(.tiled) { padding-top: 8px; }
+.w-chrome-body[data-edge="bottom"] .w-magnify:not(.tiled) { padding-bottom: 8px; }
+.w-chrome-body[data-edge="leading"] .w-magnify:not(.tiled) { padding-left: 8px; }
+.w-chrome-body[data-edge="trailing"] .w-magnify:not(.tiled) { padding-right: 8px; }
 .w-magnify.tiled { padding: var(--tile-inset, 2px 4px 6px); --half: 22px; }
 .w-magnify.tiled > .w-btn.tile {
   width: 36px; height: 36px; border: 0;

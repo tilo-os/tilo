@@ -79,6 +79,19 @@ impl WebRender for Drawing {
         let h = props.height.unwrap_or(48.0).max(1.0);
         let w = props.width.unwrap_or(h).max(1.0);
         let short = w.min(h);
+        // Use the same pace as a native reading. Direct manipulation and
+        // meshes need the latest sampled geometry on the very next frame.
+        let duration = props.motion.over(ctx.theme().motion()).base();
+        let direct = (props.meaning == Meaning::Chart && ctx.has_event("drag"))
+            || ["pointer", "drag_at", "pan_at", "pen", "wheel", "pinch"]
+                .iter()
+                .any(|event| ctx.has_event(event));
+        let animate = !duration.is_zero()
+            && !direct
+            && !props
+                .shapes
+                .iter()
+                .any(|shape| matches!(shape, Shape::Mesh { .. }));
         out.push_str(r#"<div class="w-drawing""#);
         if props.meaning == Meaning::Decoration {
             out.push_str(r#" aria-hidden="true""#);
@@ -86,6 +99,9 @@ impl WebRender for Drawing {
             out.push_str(r#" role="img""#);
         }
         out.push_str(r#" style=""#);
+        if animate {
+            let _ = write!(out, "--reading-time:{}ms;", duration.as_millis());
+        }
         if props.width.is_some() {
             let _ = write!(out, "width:{w}px;height:{h}px;flex:none;");
         }
@@ -108,6 +124,9 @@ impl WebRender for Drawing {
             let _ = write!(out, "cursor:{css}");
         }
         out.push('"');
+        if animate {
+            out.push_str(" data-reading");
+        }
         if props.enabled {
             for event in [
                 "drag_start",

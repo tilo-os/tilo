@@ -427,9 +427,19 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     }
     return;
   }
-  // SVG subtrees replace cleanly when serialized markup differs
   if (existing.namespaceURI === 'http://www.w3.org/2000/svg') {
-    if (existing.innerHTML !== next.innerHTML) existing.innerHTML = next.innerHTML;
+    // A reading keeps the same shapes between values. Update their attributes
+    // in place so a transition can reverse from its current frame. A different
+    // figure lands immediately, as do icons and directly manipulated charts.
+    if (existing.isEqualNode(next)) return;
+    if (existing.matches('.w-drawing[data-reading] > .w-drawing-svg') &&
+        existing.childElementCount === next.childElementCount &&
+        Array.from(existing.children).every((shape, i) =>
+          shape.localName === next.children[i].localName && shape.dataset.idx === next.children[i].dataset.idx)) {
+      morphChildren(existing, next, activeEl, preserveInputValue);
+    } else {
+      existing.innerHTML = next.innerHTML;
+    }
     return;
   }
   morphChildren(existing, next, activeEl, preserveInputValue);
