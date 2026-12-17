@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use collab_types::signer::DeviceSigner;
-use runtime_collab::shell_dispatch;
+use runtime_collab::shell_result;
 use runtime_collab::wire::shell::{
     BRANCH, CREATE, DELETE, FIRST, JOIN, LIST, Listed, MEMBERSHIP, PLACE, Part, RENAME, SHOW,
     UNLIST, part as part_resource, resource,
@@ -1080,12 +1080,12 @@ async fn ask(
             .invoke(&as_device, request)
             .await
             .ok_or_else(|| refusal("the workspace dropped the request"))?
-            .map_err(|error| shell_dispatch::refused(&error))?;
+            .map_err(|error| shell_result::refused(&error))?;
         return match receipt.status {
             ReceiptStatus::Accepted => {
                 follow(provider.as_ref(), &as_device, &receipt.invocation).await
             }
-            status => shell_dispatch::settled(status).map(answered),
+            status => shell_result::settled(status).map(answered),
         };
     }
     // Kept elsewhere: asked of the device keeping it, at the address that device signed.
@@ -1101,8 +1101,8 @@ async fn ask(
         .invoke_until_settled(request, tilo_peer_state::actions::FOLLOW_DEADLINE)
         .await;
     match followed {
-        Some(Ok(update)) => shell_dispatch::finished(update).map(answered),
-        Some(Err(error)) => Err(shell_dispatch::refused(&error)),
+        Some(Ok(update)) => shell_result::finished(update).map(answered),
+        Some(Err(error)) => Err(shell_result::refused(&error)),
         None => Err(refusal(
             "the workspace's keeping device dropped the request",
         )),
@@ -1357,7 +1357,7 @@ async fn follow(
                     | InvocationUpdate::Progress { .. }
                     | InvocationUpdate::Item { .. }
             ) {
-                return shell_dispatch::finished(state.update).map(answered);
+                return shell_result::finished(state.update).map(answered);
             }
             provider
                 .next_change(caller, invocation)

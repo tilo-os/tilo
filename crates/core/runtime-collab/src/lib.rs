@@ -60,6 +60,8 @@ pub use client::*;
 pub mod shell_dispatch;
 #[cfg(all(feature = "shell", unix))]
 mod shell_link;
+#[cfg(feature = "shell")]
+pub mod shell_result;
 #[cfg(feature = "client")]
 pub use live_activity::{LiveActivities, LiveActivityHandle};
 #[cfg(feature = "client")]
