@@ -2159,15 +2159,16 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   opacity: 1;
   pointer-events: auto;
 }
-.w-msg-head > .w-msg-more {
+:is(.w-msg-head, .w-msg.grouped) > .w-msg-more {
   display: none; position: absolute; inset-inline-end: 4px; top: 0;
   width: 44px; height: 44px; color: var(--tilo-text-dim);
 }
 @supports selector(:popover-open) {
   @media (hover: none) {
     .w-msg-head:has(> .w-msg-more) { padding-inline-end: 40px; min-height: 24px; }
-    .w-msg-head > .w-msg-more { display: inline-flex; }
-    .w-msg:has(> .w-msg-head > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
+    :is(.w-msg-head, .w-msg.grouped) > .w-msg-more { display: inline-flex; }
+    .w-msg.grouped:has(> .w-msg-more) { padding-inline-end: 48px; min-height: 44px; }
+    .w-msg:has(> .w-msg-head > .w-msg-more, > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
   }
   .w-msg > .w-hover-toolbar:popover-open {
     position: fixed; inset: auto 0 max(12px, env(safe-area-inset-bottom)); margin: 0 auto;
@@ -2300,7 +2301,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     @supports selector(:popover-open) {
       & .w-msg-head:has(> .w-msg-more) { padding-inline-end: 40px; }
       & .w-msg-more { display: inline-flex; }
-      & > .w-msg:has(> .w-msg-head > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
+      & > .w-msg.grouped:has(> .w-msg-more) { padding-inline-end: 40px; min-height: 44px; }
+      & > .w-msg:has(> .w-msg-head > .w-msg-more, > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
     }
   }
 }

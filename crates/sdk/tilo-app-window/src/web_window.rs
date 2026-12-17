@@ -1964,16 +1964,19 @@ impl WebWindow {
                 if let Some(ts) = formatted_time.as_deref() {
                     write_time(out, "", ts);
                 }
-                if node.children.iter().any(|child| {
-                    component_name(&child.kind) == Some("HoverToolbar")
-                        && !child.children.is_empty()
-                }) {
-                    let _ = write!(
-                        out,
-                        r#"<button type="button" class="w-btn plain icon-only w-msg-more" data-stop-prop="true" aria-label="More actions">{}</button>"#,
-                        tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
-                    );
-                }
+            }
+            // Consecutive messages share an author heading, but their
+            // actions still address the individual message.
+            if node.children.iter().any(|child| {
+                component_name(&child.kind) == Some("HoverToolbar") && !child.children.is_empty()
+            }) {
+                let _ = write!(
+                    out,
+                    r#"<button type="button" class="w-btn plain icon-only w-msg-more" data-stop-prop="true" aria-label="More actions">{}</button>"#,
+                    tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
+                );
+            }
+            if !grouped {
                 out.push_str("</div>");
             }
         } else if let Some(ts) = formatted_time.as_deref() {
@@ -3773,7 +3776,7 @@ mod tests {
             .insert("title".into(), WireVal::Text("Drop files".into()));
 
         let mut col = Node::empty("column", "root-col");
-        col.children = vec![nav_item, msg, drag, drop_target, drop_zone];
+        col.children = vec![nav_item, msg.clone(), drag, drop_target, drop_zone];
 
         let mut win = WebWindow::new((1280, 800), Theme::light());
         win.set_viewer_id(Some("ada"));
@@ -3787,6 +3790,11 @@ mod tests {
             front: None,
             capture_protected: false,
         });
+        let mut continuation = String::new();
+        win.render_list_item(Level::Root, &msg, true, &mut continuation);
+        assert!(continuation.contains("w-msg-more") && continuation.contains("reply-1"));
+        assert!(!continuation.contains("w-msg-head"));
+
         win.open_menu("thread-1");
 
         let html = win.render();

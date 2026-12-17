@@ -2772,8 +2772,9 @@ test('file clicks preview, extend the selection and activate on the second click
 
 test('touch actions open for one message and keep their target across a streaming update', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
-  const body = ['one', 'two'].map(id => `<div class="w-list-item w-msg" data-k="${id}">
-    <div class="w-msg-head">Assistant<button type="button" class="w-btn icon-only w-msg-more" data-stop-prop="true">…</button></div>
+  const more = '<button type="button" class="w-btn icon-only w-msg-more" data-stop-prop="true">…</button>';
+  const body = ['one', 'two'].map((id, i) => `<div class="w-list-item w-msg${i ? ' grouped' : ''}" data-k="${id}">
+    ${i ? more : '<div class="w-msg-head">Assistant' + more + '</div>'}
     <div class="w-reading">Message ${id}</div>
     <div class="w-hover-toolbar" data-stop-prop="true" role="toolbar">
       <button class="w-btn icon-only" data-ev="press" data-k="reply-${id}" aria-label="Reply"></button>
@@ -2808,7 +2809,10 @@ test('touch actions open for one message and keep their target across a streamin
       appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
     const trigger = document.querySelectorAll('.w-msg-more')[1];
     const tools = document.querySelectorAll('.w-hover-toolbar')[1];
-    const compact = !tools.offsetHeight && trigger.offsetHeight >= 44 && trigger.offsetWidth >= 44;
+    const rect = trigger.getBoundingClientRect();
+    const compact = !tools.offsetHeight && rect.height >= 44 && rect.width >= 44 &&
+      document.querySelector('.grouped .w-reading').getBoundingClientRect().right <= rect.left &&
+      document.elementFromPoint(rect.x + 22, rect.y + 22) === trigger;
     trigger.click();
     app.setReading('thread', ${JSON.stringify(body.replace('Message two','Message two continued'))});
     const button = tools.querySelector('button');
