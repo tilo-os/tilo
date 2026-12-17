@@ -612,16 +612,20 @@ fn history_entry<'a>(history: &'a Value, id: &str) -> Option<&'a Value> {
 /// never the original provider's private error text.
 fn history_answer(entry: &Value, id: &str) -> Result<Option<Value>> {
     use tilo_action_services::workspace_invocations::InvocationStatus;
-    let status: InvocationStatus = serde_json::from_value(entry["status"].clone())?;
-    let mut answer = json!({"invocation": id});
+    let status: InvocationStatus =
+        serde_json::from_value(entry.get("status").cloned().unwrap_or_default())?;
+    let mut answer = serde_json::Map::new();
+    answer.insert("invocation".into(), json!(id));
     match status {
         InvocationStatus::Ended => {
-            answer["status"] = json!("ok");
+            answer.insert("status".into(), json!("ok"));
             if let Some(result) = entry.get("output") {
-                answer["result"] = result.clone();
+                answer.insert("result".into(), result.clone());
             }
         }
-        InvocationStatus::Cancelled => answer["status"] = json!("cancelled"),
+        InvocationStatus::Cancelled => {
+            answer.insert("status".into(), json!("cancelled"));
+        }
         InvocationStatus::Failed => {
             let code = entry
                 .get("failure")
@@ -630,15 +634,18 @@ fn history_answer(entry: &Value, id: &str) -> Result<Option<Value>> {
             bail!("invocation {id} failed ({code})");
         }
         InvocationStatus::Undone => {
-            answer["status"] = json!("ok");
-            answer["undone"] = entry["undone"].clone();
+            answer.insert("status".into(), json!("ok"));
+            answer.insert(
+                "undone".into(),
+                entry.get("undone").cloned().unwrap_or_default(),
+            );
         }
         InvocationStatus::Waiting | InvocationStatus::Running => return Ok(None),
     }
     if let Some(action) = entry.get("action") {
-        answer["path"] = action.clone();
+        answer.insert("path".into(), action.clone());
     }
-    Ok(Some(answer))
+    Ok(Some(Value::Object(answer)))
 }
 
 /// A workspace's invocations as a person reads them: how many, one line per
@@ -1625,6 +1632,30 @@ mod tests {
                     assert_eq!(mode(dir.path()), 0o755);
                 });
             },
+        );
+    }
+
+    #[test]
+    fn finished_history_only_answers_an_exact_lookup() {
+        use tilo_action_services::workspace_invocations::InvocationStatus;
+        let history = json!({"fields":{"items":[
+            {"id":"garden-12", "status":InvocationStatus::Ended,"output":{"title":"Basil"}},
+            {"id":"garden-1", "status":InvocationStatus::Running},
+            {"step":"garden-2", "status":InvocationStatus::Failed,"failure":"denied","message":"hidden"}
+        ]}});
+        assert!(history_entry(&history, "garden").is_none());
+        let by_id = |id| history_answer(history_entry(&history, id).unwrap(), id);
+        assert_eq!(
+            by_id("garden-12")
+                .unwrap()
+                .unwrap()
+                .pointer("/result/title"),
+            Some(&json!("Basil"))
+        );
+        assert!(by_id("garden-1").unwrap().is_none());
+        assert_eq!(
+            by_id("garden-2").unwrap_err().to_string(),
+            "invocation garden-2 failed (denied)"
         );
     }
 }
