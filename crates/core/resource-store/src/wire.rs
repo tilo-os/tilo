@@ -629,7 +629,9 @@ fn rebase_words(live: &Json, was: &str, after: &Json) -> Option<Json> {
     let written = after.get("text")?.as_str()?;
     let ours = tilo_actions::splice_between(was, written)?;
     let theirs = tilo_actions::splice_between(was, now)?;
-    if ours.at < theirs.at + theirs.delete && theirs.at < ours.at + ours.delete {
+    if ours.at < theirs.at.checked_add(theirs.delete)?
+        && theirs.at < ours.at.checked_add(ours.delete)?
+    {
         return None;
     }
     let mut block = live.clone();
@@ -638,7 +640,7 @@ fn rebase_words(live: &Json, was: &str, after: &Json) -> Option<Json> {
         return None;
     };
     let start = change.at;
-    let end = start + change.delete;
+    let end = start.checked_add(change.delete)?;
     let count = change.insert.chars().count();
     if let Some(marks) = block.get_mut("marks").and_then(Json::as_array_mut) {
         for mark in marks.iter_mut() {
@@ -648,16 +650,17 @@ fn rebase_words(live: &Json, was: &str, after: &Json) -> Option<Json> {
                 continue;
             }
             let from = if from >= end {
-                from - change.delete + count
+                from.checked_sub(change.delete)?.checked_add(count)?
             } else {
                 from.min(start)
             };
-            mark["start"] = Json::from(from);
-            mark["end"] = Json::from(to.max(end) - change.delete + count);
+            *mark.get_mut("start")? = Json::from(from);
+            *mark.get_mut("end")? =
+                Json::from(to.max(end).checked_sub(change.delete)?.checked_add(count)?);
         }
-        marks.retain(|m| m["start"] != m["end"]);
+        marks.retain(|m| m.get("start") != m.get("end"));
     }
-    block["text"] = Json::String(tilo_actions::merged(was, now, written));
+    *block.get_mut("text")? = Json::String(tilo_actions::merged(was, now, written));
     Some(block)
 }
 
