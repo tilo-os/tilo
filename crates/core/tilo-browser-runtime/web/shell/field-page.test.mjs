@@ -1533,6 +1533,47 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await tab.evaluate('pane.dispose()');
 });
 
+test('window controls share a reveal within one window and remain legible on touch', async t => {
+  const tab = await fixture(t, null, {}, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const bar = '<header class="w-window-bar"><div class="w-row" style="gap:6px">' +
+      ['close','minimize','zoom'].map(name => '<button class="w-btn plain icon-only window-light ' + name +
+        '" aria-label="' + name + '"><svg class="tilo-glyph"></svg></button>').join('') +
+      '<button>Menu</button></div></header>';
+    document.body.innerHTML = bar + bar;
+    window.lights = [...document.querySelectorAll('.window-light')];
+    window.visible = () => lights.map(b => getComputedStyle(b.firstChild).color !== 'rgba(0, 0, 0, 0)');
+    window.roundFaces = () => lights.every(b => {
+      const r = b.firstChild.getBoundingClientRect();
+      return r.width > 0 && r.width === r.height;
+    });
+  })()`);
+  const group = [true, true, true, false, false, false];
+  assert.deepEqual(await tab.evaluate('visible()'), group.map(() => false));
+  const point = await tab.evaluate(`(() => {
+    const r = lights[1].getBoundingClientRect();
+    return {x: r.left + 1, y: r.top + r.height / 2};
+  })()`);
+  await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', ...point});
+  assert.deepEqual(await tab.evaluate('visible()'), group);
+  assert.ok(await tab.evaluate('roundFaces() && lights[0].getBoundingClientRect().right === lights[1].getBoundingClientRect().left'));
+  assert.equal(await tab.evaluate('getComputedStyle(lights[1].firstChild).scale'), 'none');
+  await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 1, y: 1});
+  await tab.send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  assert.deepEqual(await tab.evaluate('visible()'), group);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled: true});
+  await tab.waitFor('matchMedia("(pointer: coarse)").matches');
+  assert.ok(await tab.evaluate(`roundFaces() && visible().every(Boolean) && lights.every(b => {
+    const r = b.getBoundingClientRect();
+    return r.width >= 44 && r.height >= 44;
+  })`));
+});
+
 async function dockFixture(t) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +

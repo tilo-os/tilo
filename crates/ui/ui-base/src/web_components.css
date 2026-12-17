@@ -3318,28 +3318,44 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
   @keyframes dock-label-in { from { opacity: 0; scale: .94; } }
 }
-/* Keep the full window control target around a compact coloured face. */
+/* Close the row gap between lights so the pointer can cross the group
+   without losing the symbols. Leave the adjacent menu separate. */
+.w-window-bar > .w-row > .window-light + .window-light { margin-inline-start: -6px; }
+@media (pointer: coarse) {
+  .w-window-bar .w-btn.window-light.icon-only { width: 44px; height: 44px; }
+}
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
-  .w-btn.window-light.close { --signal: var(--tilo-danger); }
-  .w-btn.window-light.minimize { --signal: var(--tilo-warning); }
-  .w-btn.window-light.zoom { --signal: var(--tilo-success); }
+  /* Keep the theme hues. A signal with dark ink needs a brighter face
+     than the semantic text colour on a light background. */
+  .w-btn.window-light.close { --signal: var(--tilo-danger); --lightness: 71%; }
+  .w-btn.window-light.minimize { --signal: var(--tilo-warning); --lightness: 83%; }
+  .w-btn.window-light.zoom { --signal: var(--tilo-success); --lightness: 74%; }
+  .w-btn.window-light.plain:enabled { background: transparent; }
   .w-btn.window-light.icon-only:enabled > .tilo-glyph {
-    width: 18px; height: 18px; padding: 3px; box-sizing: border-box;
+    flex: none; width: 20px; height: 20px; padding: 3px; box-sizing: border-box;
     border-radius: 50%; background: var(--signal); color: var(--tilo-ground, Canvas);
-    stroke-width: 2;
+    stroke-width: 2.4;
+    @supports (color: oklch(from red l c h)) {
+      background: oklch(from var(--signal) var(--lightness) calc(c * 1.65) h);
+      color: oklch(from var(--signal) 24% .055 h);
+      box-shadow: inset 0 0 0 1px #0002, inset 0 2px 1px #fff3;
+    }
   }
 }
 @media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {
+  .w-window-bar .w-btn.window-light.icon-only { width: 26px; }
   .w-btn.window-light.icon-only:enabled > .tilo-glyph {
-    width: 15px; height: 15px; padding: 2px;
+    width: 16px; height: 16px; padding: 2px;
   }
-  .w-btn.window-light.icon-only:enabled:not(:hover,:active,:focus-visible) > .tilo-glyph {
+  .w-row:not(:has(> .window-light:is(:hover,:active,:focus-visible))) > .w-btn.window-light.icon-only:enabled > .tilo-glyph {
     color: transparent;
   }
 }
 @media (prefers-reduced-motion: no-preference) {
   .w-btn.window-light > .tilo-glyph { transition: scale var(--tilo-fade) ease-out, color var(--tilo-fade) ease-out; }
-  .w-btn.window-light:hover:enabled > .tilo-glyph { scale: 1.1; }
+  @media (hover: hover) {
+    .w-btn.window-light:hover:enabled > .tilo-glyph { scale: 1.1; }
+  }
   .w-btn.window-light:active:enabled > .tilo-glyph { scale: .88; }
 }
 /* Keep a common baseline as the dock grows into the workspace. */
