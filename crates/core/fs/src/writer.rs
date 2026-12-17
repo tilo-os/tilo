@@ -124,9 +124,24 @@ impl WriterResolver {
     /// writers off the threads that serve the kernel ([`crate::QuickFS::serve`]), so a process
     /// slow to read (one faulting in a page from the mount) holds up only its own request.
     pub fn resolve(&self, pid: u32, account: Option<u32>) -> Writer {
+        self.resolve_asked(pid, account, None)
+    }
+
+    /// [`Self::resolve`] for a request taken at `asked` (clock ticks after boot): a thread
+    /// started after it is not the one that asked, but one its id was given to again, and is
+    /// [`Writer::Unnamed`].
+    pub fn resolve_asked(&self, pid: u32, account: Option<u32>, asked: Option<u64>) -> Writer {
         let Some(status) = self.read_proc(pid, "status") else {
             return Writer::Unnamed;
         };
+        // The thread's own start: a thread started in an old process may hold a given-out id.
+        let thread = asked.map(|_| self.read_proc(pid, "stat").as_deref().and_then(parse_stat));
+        if let (Some(asked), Some(thread)) = (asked, &thread)
+            && thread.as_ref().is_none_or(|stat| stat.start > asked)
+        {
+            return Writer::Unnamed;
+        }
+        let thread_id = pid;
         let field = |name: &str| status.lines().find_map(|line| line.strip_prefix(name));
         if let Some(account) = account {
             // The filesystem uid, last of the four: the one the kernel checks file access by.
@@ -139,7 +154,11 @@ impl WriterResolver {
         let pid = field("Tgid:")
             .and_then(|tgid| tgid.trim().parse().ok())
             .unwrap_or(pid);
-        let Some(stat) = self.read_proc(pid, "stat").as_deref().and_then(parse_stat) else {
+        let stat = match thread {
+            Some(Some(stat)) if pid == thread_id => Some(stat),
+            _ => self.read_proc(pid, "stat").as_deref().and_then(parse_stat),
+        };
+        let Some(stat) = stat else {
             return Writer::Unnamed;
         };
         let key = (pid, stat.start);
@@ -201,6 +220,25 @@ impl WriterResolver {
             None
         })
     }
+}
+
+/// Clock ticks after boot now, as a process's start time in its `stat` counts them.
+#[must_use]
+pub fn ticks_since_boot() -> u64 {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `now` is a timespec for the call to fill.
+    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut now) } != 0 {
+        return u64::MAX;
+    }
+    let per_second = rustix::param::clock_ticks_per_second();
+    let seconds = u64::try_from(now.tv_sec).unwrap_or(0);
+    let nanos = u64::try_from(now.tv_nsec).unwrap_or(0);
+    seconds
+        .saturating_mul(per_second)
+        .saturating_add(nanos.saturating_mul(per_second) / 1_000_000_000)
 }
 
 #[derive(Clone, Debug)]

@@ -566,18 +566,27 @@ impl AclVisibleDocumentIndex {
 }
 
 /// Who asks a request of the mount: the process, account and group the kernel's request header
-/// names.
+/// names, and when the mount took the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asker {
     pid: u32,
     uid: u32,
     gid: u32,
+    /// When the mount took the request, in clock ticks after boot: a process started after it
+    /// is not the one that asked ([`crate::writer::WriterResolver::resolve_asked`]).
+    asked: u64,
 }
 
 impl Asker {
+    /// The request of process `pid` of account `uid` and group `gid`, taken now.
     #[must_use]
-    pub const fn new(pid: u32, uid: u32, gid: u32) -> Self {
-        Self { pid, uid, gid }
+    pub fn new(pid: u32, uid: u32, gid: u32) -> Self {
+        Self {
+            pid,
+            uid,
+            gid,
+            asked: crate::writer::ticks_since_boot(),
+        }
     }
     #[must_use]
     pub const fn pid(&self) -> u32 {
@@ -618,12 +627,18 @@ pub(crate) enum Reader {
 pub struct Caller {
     pub pid: u32,
     pub uid: Option<u32>,
+    /// When the request was taken, in clock ticks after boot, when known ([`Asker`]).
+    pub asked: Option<u64>,
 }
 
 /// A process alone: its account is read from the process table.
 impl From<u32> for Caller {
     fn from(pid: u32) -> Self {
-        Self { pid, uid: None }
+        Self {
+            pid,
+            uid: None,
+            asked: None,
+        }
     }
 }
 
@@ -632,6 +647,7 @@ impl From<Asker> for Caller {
         Self {
             pid: asker.pid,
             uid: Some(asker.uid),
+            asked: Some(asker.asked),
         }
     }
 }
@@ -2270,7 +2286,7 @@ impl QuickFS {
     /// `EACCES` for a process the mount cannot name as acting for the person: of another
     /// account, or gone ([`crate::writer::Writer::Unnamed`]).
     fn writing(&self, caller: impl Into<Caller>) -> Result<Writing, i32> {
-        let Caller { pid, uid } = caller.into();
+        let Caller { pid, uid, asked } = caller.into();
         let Some(writers) = &self.writers else {
             return Ok(Writing {
                 resolved: false,
@@ -2289,8 +2305,10 @@ impl QuickFS {
         // The kernel's header names the account of a request it sends with one; the process
         // table, read for the process, names it for one it sends with none.
         let writer = match uid {
-            Some(uid) if uid == account => writers.resolve(pid, None),
-            Some(uid) if Some(uid) == apps => hosted(writers.resolve(pid, None)),
+            Some(uid) if uid == account => writers.resolve_asked(pid, None, asked),
+            // The app's process is its account's still, and started before it asked: a process
+            // id given out again names no app.
+            Some(uid) if Some(uid) == apps => hosted(writers.resolve_asked(pid, Some(uid), asked)),
             Some(_) => return Err(libc::EACCES),
             None => match (writers.resolve(pid, Some(account)), apps) {
                 (crate::writer::Writer::Unnamed, Some(apps)) => {
@@ -2475,8 +2493,13 @@ impl QuickFS {
             return if hosted { Err(libc::EACCES) } else { Ok(None) };
         };
         let _timing = OpTimer::new("app-read");
-        // The account was answered for already, from the kernel's header.
-        let writer = writers.resolve(caller.pid(), None);
+        // The account was answered for already, from the kernel's header; an app's process is
+        // that account's still, and started before it asked.
+        let writer = writers.resolve_asked(
+            caller.pid(),
+            hosted.then_some(caller.uid()),
+            Some(caller.asked),
+        );
         match writer {
             crate::writer::Writer::App { .. } => {}
             crate::writer::Writer::Unnamed => return Err(libc::EACCES),
@@ -2541,11 +2564,9 @@ impl QuickFS {
         if self.apps_uid() != Some(caller.uid()) {
             return Ok(());
         }
-        match self
-            .writers
-            .as_ref()
-            .map(|writers| writers.resolve(caller.pid(), None))
-        {
+        match self.writers.as_ref().map(|writers| {
+            writers.resolve_asked(caller.pid(), Some(caller.uid()), Some(caller.asked))
+        }) {
             Some(crate::writer::Writer::App { .. }) => Ok(()),
             _ => Err(libc::EACCES),
         }
