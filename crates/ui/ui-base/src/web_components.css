@@ -565,6 +565,23 @@ html, body {
   gap: 12px;
   min-width: 0;
 }
+/* The navigation pane already owns the outer gutter. A grid inside
+   its own scroll area needs only clearance for the card focus rings. */
+.w-nav-content[data-kind="grid"] > .w-col > .w-scroll > .w-col:has(> .w-grid:only-child) {
+  padding: 4px !important;
+  container: card-grid / inline-size;
+  @media (pointer: coarse) {
+    & > .w-grid {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, max(128px, var(--grid-min))), 1fr));
+    }
+  }
+}
+@container card-grid (width < 390px) {
+  .w-grid > .w-card.interactive {
+    padding-inline: 10px;
+  }
+}
+
 .w-split { display: grid; grid-template-columns: minmax(0, calc((100% - 12px) * var(--primary, 50) / 100)) minmax(0, 1fr); gap: 12px; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .w-split > * { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; }
 /* The split wraps at the sum of the two declared minima in its actual
@@ -1241,6 +1258,12 @@ html, body {
 .w-row > .w-text.fill { flex: var(--text-fill) 1 0%; min-width: 0; overflow-wrap: anywhere; }
 .w-text.secondary { color: var(--tilo-text-dim); }
 .w-text.numeric { font-variant-numeric: tabular-nums; }
+.w-path-lines {
+  display: flex;
+  flex-wrap: wrap;
+  & > span { flex: none; max-width: 100%; }
+  & > span:first-child { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+}
 .w-path { display: flex; min-width: 0; white-space: nowrap; }
 .w-path > span { overflow: hidden; text-overflow: ellipsis; }
 .w-path > span:last-child { flex: none; max-width: 50%; }
@@ -1629,6 +1652,28 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-card.interactive:active {
   background: var(--tilo-pressed, var(--tilo-selected));
   transition-duration: 0s;
+}
+/* A grid selection is a separate target. Fit the illustration
+   between the corner controls and keep its layout fixed on hover. */
+.w-grid > .w-card.interactive:has(> .w-hover-toolbar) {
+  container: selectable-card / inline-size;
+  & .w-icon.file-preview {
+    width: clamp(28px, 100cqi - 72px, 48px);
+    justify-content: center;
+    align-items: center;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & .w-icon.file-preview { transition: translate var(--tilo-move) var(--tilo-settle); }
+    &:focus-visible .w-icon.file-preview { translate: 0 -3px; }
+    @media (hover: hover) {
+      &:hover:not(:active, :has(> .w-hover-toolbar:hover)) .w-icon.file-preview { translate: 0 -3px; }
+    }
+  }
+  @media (forced-colors: none) and (prefers-contrast: no-preference) {
+    &:not(.selected, :hover, :active) {
+      background-color: color-mix(in srgb, var(--tilo-raised) 42%, var(--tilo-ground));
+    }
+  }
 }
 .w-card.selected { border-color: var(--tilo-accent); background: var(--tilo-selected); }
 .w-card-head { display: flex; align-items: center; gap: 8px; }
@@ -2722,6 +2767,13 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   container: path-bar / inline-size;
   flex-wrap: wrap;
   & > .w-col:has(> .w-breadcrumb) { min-width: min(100%, 7rem); }
+  @media (pointer: coarse) {
+    padding: 0 !important;
+    gap: 0 !important;
+    & > .w-btn.icon-only { width: 44px; height: 44px; }
+    & .w-bc-seg { min-height: 44px; display: inline-flex; align-items: center; }
+    & button.w-bc-seg { min-width: 44px; justify-content: center; }
+  }
 }
 @container path-bar (width < 560px) {
   .w-toggle-group > .w-seg:has(> .tilo-glyph) > span {
@@ -2747,6 +2799,13 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-bc-seg.current { color: var(--tilo-text); font-weight: 500; cursor: default; }
 .w-bc-sep { display: inline-flex; align-items: center; color: var(--tilo-text-dim); }
 .w-bc-sep .tilo-glyph { width: 13px; height: 13px; flex: 0 0 13px; }
+@container path-bar (width < 350px) {
+  .w-breadcrumb {
+    gap: 0; font-size: 12px;
+    & > .w-bc-seg { padding-inline: 0; }
+    & .w-bc-sep .tilo-glyph { width: 10px; }
+  }
+}
 .w-tab-strip { display: flex; align-items: center; gap: 2px; }
 .w-tab { appearance: none; border: 0; background: transparent; color: var(--tilo-text-dim); font: inherit; font-size: 13px; padding: 6px 12px; border-radius: var(--tilo-item-radius, 6px); cursor: pointer; }
 .w-tab.active { background: var(--tilo-selected); color: var(--tilo-text); font-weight: 500; }

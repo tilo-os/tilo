@@ -38,16 +38,45 @@ pub fn escape(text: &str) -> String {
 /// the extension visible. Both pieces remain in reading and copy order.
 #[must_use]
 pub fn path_label(text: &str) -> String {
+    file_label(text, false)
+}
+
+/// Offer a second line at a natural break near the middle of the name.
+/// The browser decides whether both pieces fit together. The final piece
+/// keeps the suffix beside the stem, even when the row must elide it.
+#[must_use]
+pub fn wrapping_path_label(text: &str) -> String {
+    file_label(text, true)
+}
+
+fn file_label(text: &str, wrap: bool) -> String {
     let Some((stem, ext)) = text.rsplit_once('.') else {
         return escape(text);
     };
     if stem.is_empty() || ext.is_empty() || ext.contains(['/', '\\']) {
         return escape(text);
     }
-    format!(
+    let (prefix, rest) = if wrap {
+        crate::text_break::line_break_opportunities(text)
+            .map(|(offset, _)| offset)
+            .filter(|&offset| offset > 0 && offset < stem.len())
+            .min_by_key(|offset| offset.abs_diff(text.len() / 2))
+            .and_then(|offset| stem.split_at_checked(offset))
+            .unwrap_or(("", stem))
+    } else {
+        ("", stem)
+    };
+    let path = format!(
         r#"<span class="w-path"><span>{}</span><span>.{}</span></span>"#,
-        escape(stem),
+        escape(rest),
         escape(ext)
+    );
+    if prefix.is_empty() {
+        return path;
+    }
+    format!(
+        r#"<span class="w-path-lines"><span>{}</span>{path}</span>"#,
+        escape(prefix)
     )
 }
 

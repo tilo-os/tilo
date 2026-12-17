@@ -2190,6 +2190,38 @@ test('a narrow desktop keeps page gutters, card actions and disclosure rows alig
   assert.deepEqual(result, [true,true,true,true,true,true]);
 });
 
+test('a touch file grid keeps two columns, folder navigation and selection separate', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:568,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const nav = '<button class="w-btn plain icon-only">←</button>';
+    const card = '<section class="w-card interactive" tabindex="0"><div class="w-row" style="justify-content:center">' +
+      '<span class="w-icon file-preview"></span></div>Draft.pdf<div class="w-hover-toolbar">' +
+      '<button class="w-btn plain icon-only">○</button></div></section>';
+    document.body.innerHTML = '<div class="w-nav-content" data-kind="grid" style="height:568px">' +
+      '<div class="w-col" style="flex:1"><div class="w-row" style="padding:10px;gap:10px">' + nav.repeat(3) +
+      '<div class="w-col" style="flex:1"><nav class="w-breadcrumb"><button class="w-bc-seg">Files</button>' +
+      '<span class="w-bc-sep"><svg class="tilo-glyph"></svg></span><span class="w-bc-seg current">Workshop</span>' +
+      '</nav></div>' + nav + '</div><div class="w-scroll"><div class="w-col" style="padding:24px">' +
+      '<div class="w-grid" style="--grid-min:8rem">' + card.repeat(12) + '</div></div></div></div></div>';
+    const grid = document.querySelector('.w-grid');
+    const crumb = document.querySelector('.w-breadcrumb');
+    const boxes = [...grid.children].map(el => el.getBoundingClientRect());
+    const controls = [...document.querySelectorAll('button')].slice(0,6).every(button => {
+      const b = button.getBoundingClientRect();
+      return b.width >= 44 && b.height >= 44 && document.elementFromPoint(b.left+5,b.top+5) === button;
+    });
+    const art = grid.querySelector('.file-preview').getBoundingClientRect();
+    return {paired:boxes[0].top === boxes[1].top && boxes[2].top > boxes[1].bottom,
+      controls, path:crumb.clientWidth === crumb.scrollWidth,
+      clear:art.right < grid.querySelector('button').getBoundingClientRect().left};
+  })()`);
+  assert.deepEqual(result, {paired:true, controls:true, path:true, clear:true});
+});
+
 test('a strip keeps the document footer and the last tool reachable under a shared header', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const buttons = Array.from({length:14}, (_,i) => '<button class="w-btn">' + i + '</button>').join('');

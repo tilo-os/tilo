@@ -1525,6 +1525,18 @@ fn files_marks_the_previewed_row_and_formats_its_modification_time() {
     assert!(
         !changed.contains(r#"data-list-value="~/Field guide/Field notes.txt" aria-current="true""#)
     );
+    let compact: Json =
+        serde_json::from_str(&tilolang_web::app_resize(page, 320, 568)).expect("narrow Files");
+    let rows = compact["body"].as_str().expect("compact rows");
+    let inlet = rows
+        .split_once(r#"data-list-value="~/Field guide/North inlet.csv" aria-current="true""#)
+        .expect("selection survives resize")
+        .1
+        .split("w-row-trail")
+        .next()
+        .unwrap();
+    assert!(inlet.contains("w-path-lines"));
+    assert!(inlet.contains("North ") && inlet.contains("inlet</span><span>.csv"));
     assert!(tilolang_web::app_close(page));
 }
 
