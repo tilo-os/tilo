@@ -20,6 +20,10 @@ use tilo_lock::MutexRecover as _;
 /// The directory, under the content store's, the ledgers sit in.
 pub(super) const DIRECTORY: &str = "kept";
 
+/// What a line of a ledger takes at least, its address and member hex and its fields: the
+/// buffer a batch's lines are written into starts roomy enough that it fills once.
+const LINE_BYTES: usize = 384;
+
 /// One piece of content the host kept: its address, the member whose answer it
 /// came from, how many bytes it is, and when it came, milliseconds since the
 /// Unix epoch.
@@ -92,13 +96,19 @@ impl Ledger {
         let Some(path) = self.path(workspace) else {
             return;
         };
-        let mut lines = String::new();
+        // Each piece is a line of its own, as every line of a ledger is one piece, written
+        // straight into the batch's buffer: a build that reads a line a piece reads what this
+        // one noted, and a batch's lines are one write.
+        let mut lines = Vec::with_capacity(entries.len().saturating_mul(LINE_BYTES));
         for entry in entries {
-            let Ok(line) = serde_json::to_string(entry) else {
+            let at = lines.len();
+            if serde_json::to_writer(&mut lines, entry).is_err() {
+                // A line cut short would be read as a piece that was never kept: the bytes it
+                // wrote stand no line.
+                lines.truncate(at);
                 continue;
-            };
-            lines.push_str(&line);
-            lines.push('\n');
+            }
+            lines.push(b'\n');
         }
         let mut open = self.open.lock_recover();
         if !open.contains_key(&path) {
@@ -126,7 +136,7 @@ impl Ledger {
             return;
         };
         // One write for the lines, whole: a host that stops mid-burst leaves every line it wrote.
-        if let Err(error) = file.write_all(lines.as_bytes()) {
+        if let Err(error) = file.write_all(&lines) {
             tracing::warn!(%error, path = %path.display(), "what the host kept was not noted");
             open.remove(&path);
         }
@@ -161,5 +171,57 @@ impl Ledger {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-');
         named.then(|| self.dir.join(format!("{workspace}.jsonl")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(hash: u8) -> Entry {
+        Entry {
+            hash: format!("{hash:02x}").repeat(32),
+            member: "ab".repeat(32),
+            bytes: 1024,
+            at: 1_700_000_000_000,
+            app: "so.tilo.files".to_owned(),
+            held: vec!["cd".repeat(32)],
+        }
+    }
+
+    /// A batch of pieces is noted as one line each, so a build that reads a line as a piece —
+    /// the one this was rolled back to — reads every piece the batch noted.
+    #[test]
+    fn every_line_of_a_noted_batch_stands_for_one_piece() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = Ledger::in_dir(dir.path());
+        let entries = [entry(1), entry(2), entry(3)];
+        ledger.note_all("test-workspace", &entries);
+        let text = std::fs::read_to_string(dir.path().join("test-workspace.jsonl")).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), entries.len(), "a line a piece");
+        for line in lines {
+            let read: Entry = serde_json::from_str(line).expect("a line stands for a piece alone");
+            assert_eq!(read.bytes, 1024);
+        }
+        let kept = ledger.read("test-workspace", |_| true);
+        assert_eq!(kept.len(), entries.len());
+    }
+
+    /// A line that holds a batch, or one a crash cut short, is passed over by a reader that
+    /// takes a line for a piece: what a batch line would cost a build rolled back to is a
+    /// piece not counted, silently. The ledger notes a piece a line for that reason.
+    #[test]
+    fn a_batch_line_is_passed_over_as_a_missing_piece() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test-workspace.jsonl");
+        let piece = serde_json::to_string(&entry(1)).unwrap();
+        let batch = serde_json::to_string(&vec![entry(2), entry(3)]).unwrap();
+        let torn = &serde_json::to_string(&entry(4)).unwrap()[..40];
+        std::fs::write(&path, format!("{piece}\n{batch}\n{torn}\n")).unwrap();
+        let ledger = Ledger::in_dir(dir.path());
+        let kept = ledger.read("test-workspace", |_| true);
+        assert_eq!(kept.len(), 1, "a batch line and a torn line count no piece");
+        assert_eq!(kept[0].hash, entry(1).hash);
     }
 }

@@ -21,7 +21,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{IoSlice, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 /// The largest item kept in a pack; larger ones are files of their own, which a pack would only
@@ -61,6 +61,14 @@ pub(super) struct Packs {
     sizes: HashMap<u64, (u64, u64)>,
     /// The items whose bytes this backend has found to hash to their address.
     verified: HashSet<(u64, u64)>,
+    /// The items kept as files of their own rather than in a pack, by address, as the store's
+    /// shards were last scanned and this backend has kept or let go of them since.
+    files: HashSet<String>,
+    /// Whether [`Self::files`] was read of the shards at all, and the store's write generation
+    /// it stood at: an item absent from both is answered absent only when that is the
+    /// generation the packs were read at too.
+    files_known: bool,
+    files_at: Option<u64>,
     /// The pack this backend appends to.
     writing: Option<Writing>,
     /// The store's write generation the entries were read at, once they were read.
@@ -100,9 +108,9 @@ impl Appending {
         let mut records = Vec::with_capacity(items.len().saturating_mul(RECORD));
         let mut placed = Vec::with_capacity(items.len());
         let mut offset = writing.len;
-        // A batch's bytes reach the pack as they are, through a buffer of their own: a folder's
-        // files are written once, never copied whole into one more allocation first.
-        let mut data = std::io::BufWriter::with_capacity(1 << 20, &writing.data);
+        // A batch's bytes reach the pack as they are, named as the buffers they already are: a
+        // folder's files are written once, never copied whole into one more allocation first.
+        let mut buffers = Vec::with_capacity(items.len());
         for (hash, bytes) in items {
             let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
             let packed = Packed {
@@ -112,17 +120,21 @@ impl Appending {
                 written_ms: now_ms,
             };
             records.extend_from_slice(&encode(hash, &packed, KEPT));
-            data.write_all(bytes)?;
+            if !bytes.is_empty() {
+                buffers.push(IoSlice::new(bytes));
+            }
             offset = offset.saturating_add(len);
             placed.push(packed);
         }
-        data.flush()?;
-        drop(data);
-        // The bytes before the records that name them, and both on the disk before the batch is
-        // answered: a record whose bytes a crash lost fails verification and reads as absent.
-        writing.index.write_all(&records)?;
+        write_vectored_all(&mut &writing.data, &mut buffers)?;
+        // The bytes on the disk before the records that name them are written, so a record a
+        // power cut leaves behind names bytes that are there: what a batch is answered from the
+        // index relies on, and a record whose bytes a crash lost still fails verification.
         if durable {
             writing.data.sync_data()?;
+        }
+        writing.index.write_all(&records)?;
+        if durable {
             writing.index.sync_data()?;
             if self.created {
                 tilo_files::native::atomic::sync_directory(&self.dir)?;
@@ -141,6 +153,9 @@ impl Packs {
             entries: HashMap::new(),
             sizes: HashMap::new(),
             verified: HashSet::new(),
+            files: HashSet::new(),
+            files_known: false,
+            files_at: None,
             writing: None,
             read_at: None,
             read_to: HashMap::new(),
@@ -280,6 +295,42 @@ impl Packs {
         if from.is_some() && self.read_at == from {
             self.read_at = Some(to);
         }
+        // What the shards keep, this backend wrote itself: it stands at the new generation as
+        // well, even when the scan that read it ran before any generation existed.
+        if self.files_known && self.files_at == from {
+            self.files_at = Some(to);
+        }
+    }
+
+    /// Note the items kept as files of their own that the store's shards were scanned for, as
+    /// they stood at write generation `at`.
+    pub(super) fn files_scanned(&mut self, files: HashSet<String>, at: Option<u64>) {
+        self.files = files;
+        self.files_known = true;
+        self.files_at = at;
+    }
+
+    /// Note that `hash` is kept as a file of its own.
+    pub(super) fn file_kept(&mut self, hash: &str) {
+        self.files.insert(hash.to_owned());
+    }
+
+    /// Note that `hash` is no longer kept as a file of its own.
+    pub(super) fn file_gone(&mut self, hash: &str) {
+        self.files.remove(hash);
+    }
+
+    /// Whether `hash` is kept as a file of its own, as the last scan and this backend's writes
+    /// since read the store.
+    pub(super) fn has_file(&self, hash: &str) -> bool {
+        self.files.contains(hash)
+    }
+
+    /// Whether an item absent from both the packs and [`Self::has_file`] is absent from the
+    /// store at write generation `generation`: the shards were scanned at it, and the packs
+    /// were read at it.
+    pub(super) fn files_known_at(&self, generation: Option<u64>) -> bool {
+        generation.is_some() && self.files_known && self.files_at == generation
     }
 
     /// Every item the packs keep, with its length.
@@ -512,6 +563,25 @@ impl Packs {
     }
 }
 
+/// Write `buffers` to `writer`, a kernel-sized group at a time: a batch of a folder's items is
+/// a few writes, not one for each item. A write that takes less than it was asked for is taken
+/// up from where it stopped.
+fn write_vectored_all(writer: &mut impl Write, buffers: &mut [IoSlice<'_>]) -> std::io::Result<()> {
+    /// The most buffers one write takes: the kernel's `IOV_MAX`.
+    const GROUP: usize = 1024;
+    for group in buffers.chunks_mut(GROUP) {
+        let mut left = group;
+        while !left.is_empty() {
+            let written = writer.write_vectored(left)?;
+            if written == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            IoSlice::advance_slices(&mut left, written);
+        }
+    }
+    Ok(())
+}
+
 /// The records of the index at `path` from byte `from` on.
 fn read_index(path: &Path, from: u64) -> std::io::Result<Vec<u8>> {
     let mut index = File::open(path)?;
@@ -579,4 +649,39 @@ fn decode(pack: u64, record: &[u8]) -> Option<(String, Packed, u64)> {
         },
         field(3)?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A writer that takes a few bytes of what it is asked, as a pipe or a file that has to
+    /// wait may: what reaches it is every byte, once, in order.
+    struct Dribble(Vec<u8>);
+
+    impl Write for Dribble {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let take = bytes.len().min(7);
+            self.0
+                .extend_from_slice(bytes.get(..take).unwrap_or_default());
+            Ok(take)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A batch's buffers reach the pack whole, however many of them there are and however
+    /// little of one write's ask is taken.
+    #[test]
+    fn a_batch_reaches_a_writer_that_takes_less_than_it_is_asked() {
+        let items: Vec<Vec<u8>> = (0..3000)
+            .map(|n| format!("item {n}").into_bytes())
+            .collect();
+        let mut buffers: Vec<IoSlice<'_>> = items.iter().map(|bytes| IoSlice::new(bytes)).collect();
+        let mut writer = Dribble(Vec::new());
+        write_vectored_all(&mut writer, &mut buffers).unwrap();
+        assert_eq!(writer.0, items.concat());
+    }
 }

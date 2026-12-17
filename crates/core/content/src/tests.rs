@@ -1008,3 +1008,58 @@ fn a_backend_that_read_the_packs_learns_what_another_wrote_since() {
         assert_eq!(reader.read(hash).as_ref(), Some(item));
     }
 }
+
+/// A batch of addresses is answered from what the store's index names — each item kept in a
+/// pack, as a file of its own, written by this store or another over the same root — and an
+/// address it does not name is answered absent, whichever generation the index was read at.
+#[test]
+fn many_addresses_are_answered_from_the_index_through_packs_files_and_generations() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ContentStore::in_dir(dir.path());
+    let filed = store.put(b"kept as a file of its own").unwrap();
+    let big: Vec<u8> = (0..1_500_000u32)
+        .map(|n| u8::try_from(n % 251).unwrap_or_default())
+        .collect();
+    let large = store
+        .put_reader(&mut big.as_slice(), "application/octet-stream")
+        .unwrap();
+    let small: Vec<Vec<u8>> = (0..40)
+        .map(|n| format!("packed item {n}").into_bytes())
+        .collect();
+    let refs: Vec<&[u8]> = small.iter().map(Vec::as_slice).collect();
+    let packed: Vec<String> = store
+        .put_public_many(&refs)
+        .into_iter()
+        .map(|hash| hash.unwrap())
+        .collect();
+    let missing = hash_bytes(b"never kept here");
+    let asked = [
+        filed.as_str(),
+        large.hash.as_str(),
+        packed[0].as_str(),
+        missing.as_str(),
+        packed[40 - 1].as_str(),
+    ];
+    let wanted = vec![true, true, true, false, true];
+
+    assert_eq!(store.has_many(&asked), wanted, "as this store wrote them");
+
+    // A store that comes up after the content is kept answers the same once it has read the
+    // store for a write of its own, and keeps doing so across its own writes.
+    let later = ContentStore::in_dir(dir.path());
+    assert_eq!(later.has_many(&asked), wanted, "before reading the shards");
+    let more = later.put(b"written by the later store").unwrap();
+    assert_eq!(
+        later.has_many(&asked),
+        wanted,
+        "after a write read the shards at the new generation"
+    );
+    let mut across = asked.to_vec();
+    across.push(more.as_str());
+    assert_eq!(
+        later.has_many(&across),
+        vec![true, true, true, false, true, true]
+    );
+
+    let _ = std::fs::remove_dir_all(dir.path());
+}

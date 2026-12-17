@@ -1,7 +1,7 @@
 //! Content in a local directory, sharded one level on the first two hex digits of the address so
 //! no directory accumulates everything the machine has ever stored.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -237,6 +237,20 @@ impl DirBackend {
         }
     }
 
+    /// Note in the packs' index the items `kept` as files of their own, before the write
+    /// generation moves past them: a batch asking after them is answered from the index rather
+    /// than from a look at each shard. Call only under the root write lock, before its bump.
+    fn note_files_kept(&self, kept: &[String]) {
+        if kept.is_empty() {
+            return;
+        }
+        if let Ok(mut packs) = self.packs.lock() {
+            for hash in kept {
+                packs.file_kept(hash);
+            }
+        }
+    }
+
     /// Bring `index` up to date for a write: trust it when it names the root's current
     /// generation, otherwise rescan. Call only under the root write lock. Returns the generation
     /// read and whether a scan ran.
@@ -270,6 +284,7 @@ impl DirBackend {
         };
         let mut scanned = 0usize;
         let mut entries = BTreeMap::new();
+        let mut files = HashSet::new();
         let mut total = 0usize;
         let mut count = || -> Result<(), ContentError> {
             scanned = scanned.saturating_add(1);
@@ -313,11 +328,16 @@ impl DirBackend {
                 })?;
                 total = total.saturating_add(len);
                 entries.insert(hash.to_string(), len);
+                files.insert(hash.to_string());
             }
         }
         // Read under the root write lock, at the generation the index is brought to.
+        let generation = self.read_generation();
         let mut packs = self.lock_packs()?;
-        packs.load(self.read_generation())?;
+        packs.load(generation)?;
+        // The items the shards name are the ones no pack keeps, which asking after a batch
+        // answers from the packs' index without a look at the disk.
+        packs.files_scanned(files, generation);
         for (hash, len) in packs.kept() {
             count()?;
             if entries.contains_key(hash) {
@@ -331,6 +351,54 @@ impl DirBackend {
         index.bytes = total;
         index.entries = entries;
         Ok(())
+    }
+
+    /// [`Self::has_many`] from the packs' index, answered in the order asked: `None` when the
+    /// index cannot be read, or when an item it does not name may still be kept as a file this
+    /// backend has not read the store's shards for since another writer wrote.
+    fn has_many_in_index(&self, hashes: &[&str]) -> Option<Vec<bool>> {
+        // A store that does not flush its writes keeps content its owner can recreate, which a
+        // crash may leave torn until it is put again: only a durable store's index names bytes
+        // that are on the disk, so only it answers a batch from it.
+        if !self.durable {
+            return None;
+        }
+        let generation = self.read_generation();
+        let mut answered = vec![false; hashes.len()];
+        let mut unread: Vec<(usize, String)> = Vec::new();
+        {
+            let mut packs = self.packs.lock().ok()?;
+            if !packs.read_at(generation) && packs.load(generation).is_err() {
+                return None;
+            }
+            // Items kept where this store only reads (`also_read`) are in no shard the index
+            // was scanned for, and shards no scan has read at this generation may keep a file
+            // the index does not name: those, and only those, are asked of the disk.
+            let whole = self.also_read.is_empty() && packs.files_known_at(generation);
+            for (at, hash) in hashes.iter().enumerate() {
+                let hash = lowercase(hash);
+                let hash = hash.as_ref();
+                if packs
+                    .get(hash)
+                    .is_some_and(|packed| self.within_item_limit(&packed))
+                    || packs.has_file(hash)
+                {
+                    if let Some(answered) = answered.get_mut(at) {
+                        *answered = true;
+                    }
+                } else if !whole {
+                    unread.push((at, hash.to_owned()));
+                }
+            }
+        }
+        for (at, hash) in unread {
+            if let Some(answered) = answered.get_mut(at) {
+                *answered = self
+                    .existing(&hash)
+                    .is_some_and(|path| self.intact(&path, &hash, self.limits.max_item_bytes));
+            }
+        }
+        Some(answered)
     }
 
     /// Whether `packed` is no larger than this store reads an item at.
@@ -746,6 +814,7 @@ impl DirBackend {
             .refresh_index(&mut index)
             .map_err(|error| error.to_string())?;
         let mut shards: BTreeSet<PathBuf> = BTreeSet::new();
+        let mut kept: Vec<String> = Vec::new();
         let mut wrote = false;
         for (at, tmp, hash, len) in received {
             let stored = Stored {
@@ -804,10 +873,12 @@ impl DirBackend {
                 Err(_) => self.forget_intact(&path),
             }
             shards.insert(dir);
+            kept.push(hash.clone());
             wrote = true;
             note(outcomes, *at, Ok(stored));
         }
         if wrote {
+            self.note_files_kept(&kept);
             self.bump_generation(&mut index, generation);
         }
         drop(root_lock);
@@ -915,6 +986,16 @@ fn hash_all<'a>(items: &[(usize, &'a [u8])]) -> Vec<(usize, String, &'a [u8])> {
     })
 }
 
+/// `hash` as the store names content: lowercase hex, borrowed when it already is, so a batch of
+/// addresses the caller already lowered costs no allocation.
+fn lowercase(hash: &str) -> std::borrow::Cow<'_, str> {
+    if hash.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(hash.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(hash)
+    }
+}
+
 /// Now, in milliseconds since the epoch, as a pack records when an item was written.
 fn now_ms() -> u64 {
     tilo_clock::try_unix_now_ns().map_or(0, |ns| ns / 1_000_000)
@@ -1001,6 +1082,7 @@ impl DirBackend {
                 index.bytes = index.bytes.saturating_sub(old_len);
             }
             index.bytes = index.bytes.saturating_add(len);
+            self.note_files_kept(std::slice::from_ref(&hash));
             self.bump_generation(&mut index, generation);
             match std::fs::metadata(&path) {
                 Ok(meta) => self.remember_intact(path.clone(), FileSig::of(&meta)),
@@ -1221,44 +1303,16 @@ impl ContentBackend for DirBackend {
     }
 
     fn has_many(&self, hashes: &[&str]) -> Vec<bool> {
-        // The packs are read once for the batch, not once a content: reading the generation
-        // and the index again for every one of a folder's files was most of what asking after
-        // them cost. A batch whose index cannot be read is answered a content at a time.
-        let generation = self.read_generation();
-        let packed: Option<Vec<Option<Packed>>> = match self.packs.lock() {
-            Ok(mut packs) => {
-                if packs.read_at(generation) || packs.load(generation).is_ok() {
-                    Some(
-                        hashes
-                            .iter()
-                            .map(|hash| {
-                                let hash = hash.to_ascii_lowercase();
-                                valid_hash(&hash).then(|| packs.get(&hash)).flatten()
-                            })
-                            .collect(),
-                    )
-                } else {
-                    None
-                }
-            }
-            // The packs cannot be read here: answer each as a single look does, once the
-            // lock is given back, which that look takes again.
-            Err(_) => None,
-        };
-        let Some(packed) = packed else {
-            return hashes.iter().map(|hash| self.has(hash)).collect();
-        };
-        hashes
-            .iter()
-            .zip(packed)
-            .map(|(hash, packed)| {
-                packed.is_some_and(|packed| {
-                    self.within_item_limit(&packed) && self.packed_intact(hash, &packed)
-                }) || self
-                    .existing(hash)
-                    .is_some_and(|path| self.intact(&path, hash, self.limits.max_item_bytes))
-            })
-            .collect()
+        // The packs' index names every item the store keeps, each in a pack or as a file of its
+        // own, as it stood at the store's write generation; asking it answers a batch without a
+        // look at the disk, which asking after a folder's contents cost once a content. An item
+        // reaches the index only once its bytes and its record are flushed, so a name read from
+        // it is content the store holds; reading that content still checks it against its
+        // address. A batch whose index cannot be read is answered a content at a time.
+        if let Some(answered) = self.has_many_in_index(hashes) {
+            return answered;
+        }
+        hashes.iter().map(|hash| self.has(hash)).collect()
     }
 
     fn size(&self, hash: &str) -> Option<u64> {
@@ -1364,10 +1418,9 @@ impl DirBackend {
                 Err(error) => Err(error),
             }
             .and_then(|()| {
-                self.lock_packs()
-                    .map_err(std::io::Error::other)?
-                    .remove(&hash)
-                    .map(|_| ())
+                let mut packs = self.lock_packs().map_err(std::io::Error::other)?;
+                packs.file_gone(&hash);
+                packs.remove(&hash).map(|_| ())
             });
             if let Err(error) = removed {
                 // What was removed before the failure is a change other writers must see.
