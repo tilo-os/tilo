@@ -961,13 +961,33 @@ function packageAudio(surface, read, send, notify) {
       step = now;
       fire('progress', audio.currentTime / audio.duration);
     }
+    // The media clock drives local motion. Keep resource updates at the
+    // reporting cadence even when the browser paints at 120 Hz.
+    const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+    let slider, elapsed, frame = null;
+    function stop() {
+      if (frame !== null) win.cancelAnimationFrame(frame);
+      frame = null;
+    }
+    function tick() {
+      frame = null;
+      paint();
+      animate();
+    }
+    function animate() {
+      if (frame === null && slider && !failed && !audio.paused && !audio.ended &&
+          audio.readyState >= audio.HAVE_FUTURE_DATA && !reduced.matches) {
+        frame = win.requestAnimationFrame(tick);
+      }
+    }
     function paint() {
       if (!current() || !(audio.duration > 0)) return;
-      const slider = el.querySelector('[data-slide="act_seek"]');
       if (!slider || slider.matches(':active')) return;
       slider.value = audio.currentTime / audio.duration;
       slider.style.setProperty('--w-pct', slider.value * 100 + '%');
       const seconds = Math.floor(audio.currentTime);
+      if (elapsed === seconds) return;
+      elapsed = seconds;
       const mins = Math.floor(seconds / 60);
       const pad = n => String(n).padStart(2,'0');
       slider.parentElement.firstElementChild.textContent =
@@ -976,6 +996,7 @@ function packageAudio(surface, read, send, notify) {
     function fail() {
       if (!current() || failed) return;
       failed = true;
+      stop();
       fire('fail', ['This audio could not be played.', audio.currentTime]);
     }
     function play() {
@@ -994,13 +1015,18 @@ function packageAudio(surface, read, send, notify) {
       if (position > 0) audio.currentTime = Math.min(position, audio.duration);
       fire('length', audio.duration);
     };
-    audio.ontimeupdate = () => { paint(); report(false); };
-    audio.onended = () => { report(true); fire('ended'); };
+    audio.onplaying = animate;
+    audio.onwaiting = stop;
+    audio.onpause = () => { if (audio.paused) stop(); };
+    audio.ontimeupdate = () => { paint(); animate(); report(false); };
+    audio.onended = () => { stop(); report(true); fire('ended'); };
     audio.onerror = fail;
     return {
       audio, medium,
       sync(node) {
         el = node;
+        slider = node.querySelector('[data-slide="act_seek"]');
+        elapsed = undefined;
         const next = Number(node.dataset.position);
         if (position !== next && audio.readyState && Math.abs(audio.currentTime - next) > .3) {
           audio.currentTime = next;
@@ -1016,8 +1042,12 @@ function packageAudio(surface, read, send, notify) {
           if (!audio.paused) { audio.pause(); report(true); }
         }
         paint();
+        if (slider && !audio.paused) animate();
+        else stop();
       },
       close() {
+        stop();
+        audio.onplaying = audio.onwaiting = audio.onpause = null;
         audio.onerror = audio.onended = audio.ontimeupdate = audio.onloadedmetadata = null;
         audio.pause();
         audio.removeAttribute('src');

@@ -2507,6 +2507,8 @@ test('the Music package clip keeps playing through updates and releases its URL 
       '<div class="w-media-transport" data-k="song" data-medium="pkg:media/first-light.wav" data-ended data-length ' +
       'data-playing="' + playing + '" data-position="' + position + '" data-volume="' + volume + '">' +
       '<button data-k="song" data-ev="act_play_pause">Play</button>' +
+      '<div class="w-playhead"><span>0:00</span><input type="range" min="0" max="1" step="any" ' +
+      'data-k="song" data-a="slide" data-slide="act_seek" value="0"><span>0:01</span></div>' +
       '<input type="range" min="0" max="1" step="any" data-k="song" data-a="slide" data-slide="act_volume"></div>'});
     export function web_open_app() {
       window.commands = [];
@@ -2532,7 +2534,14 @@ test('the Music package clip keeps playing through updates and releases its URL 
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
     const AudioElement = window.Audio;
     window.Audio = class extends AudioElement {
-      constructor(url) { super(url); window.track = this; }
+      constructor(url) {
+        super(url);
+        window.track = this;
+        // Exercise playhead motion between the browser's coarse time updates.
+        this.addEventListener('timeupdate', e => {
+          if (!window.resumed) e.stopImmediatePropagation();
+        });
+      }
       play() {
         if (!window.denied) {
           window.denied = true;
@@ -2559,13 +2568,22 @@ test('the Music package clip keeps playing through updates and releases its URL 
   const result = await tab.evaluate(`(async () => {
     const wait = async f => {
       for(let i=0;i<150 && !f();i++) await new Promise(resolve=>setTimeout(resolve,20));
-      if (!f()) throw Error('playback failed: ' + JSON.stringify(commands));
+      if (!f()) throw Error('playback failed: ' + JSON.stringify({
+        commands, time:track.currentTime, duration:track.duration, paused:track.paused,
+        ended:track.ended, ready:track.readyState, error:track.error?.message,
+      }));
     };
+    const seek = () => document.querySelector('[data-slide="act_seek"]');
     await wait(()=>track.currentTime > 0);
+    const first = seek().valueAsNumber;
+    await wait(()=>seek().valueAsNumber > first);
+    window.resumed = true;
     document.querySelector('button').click();
     if (!track.paused) throw Error('pause did not reach the player');
     document.querySelector('button').click();
-    const input = document.querySelector('input');
+    const pausedAt = track.currentTime;
+    await wait(()=>track.currentTime > pausedAt);
+    const input = document.querySelector('[data-slide="act_volume"]');
     input.value = 0.01;
     input.dispatchEvent(new Event('input',{bubbles:true}));
     const volume = track.volume;
