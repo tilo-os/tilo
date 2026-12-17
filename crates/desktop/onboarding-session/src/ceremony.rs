@@ -346,9 +346,7 @@ pub struct Ceremony {
     backup_was_verified: bool,
     backup_export_available: bool,
     backup_capability: BackupCapability,
-    /// Once a backup is verified, keep its success explanation and the
-    /// Continue action in view. The passphrase form returns only when the
-    /// person explicitly asks to make another copy.
+    /// The person chose a file for their first backup or requested another copy.
     backup_copy_form_open: bool,
     /// An unprotected identity is a consequential, but supported, choice.
     /// Keep the explicit acknowledgement process-local: it only checks this
@@ -1632,8 +1630,8 @@ impl Ceremony {
         if self.pressed.take(KEY_BACKUP_ANOTHER)
             && self.flow.screen() == Screen::Done
             && !self.identity_ready_page
-            && !self.portable_backup_only
-            && self.backup_was_verified
+            && self.backup_export_available
+            && self.identity_idle()
         {
             self.backup_copy_form_open = true;
             self.backup_error = None;
@@ -1700,7 +1698,12 @@ impl Ceremony {
             clear_secret(&self.ticket, &self.epoch);
             self.nearby = None;
             self.nearby_failure = None;
-            if !(self.recovery_only && self.flow.screen() == Screen::Existing) {
+            if self.backup_copy_form_open && self.flow.screen() == Screen::Done {
+                self.backup_copy_form_open = false;
+                self.backup_error = None;
+                clear_secret(&self.backup_passphrase, &self.epoch);
+                clear_secret(&self.backup_confirmation, &self.epoch);
+            } else if !(self.recovery_only && self.flow.screen() == Screen::Existing) {
                 self.flow.back();
             }
         }

@@ -2181,6 +2181,27 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase backing_out_of_file_backup_forgets_both_entries;
+    {
+        let (mut ceremony, _) = counted();
+        finish_backup_step(&mut ceremony);
+        act(&mut ceremony, OnboardingEffect::choose("backup-file"));
+        assert!(ceremony.page().backup_copy_form_open);
+        let secret = "a discarded passphrase";
+        enter_secret(&mut ceremony, "new-passphrase", secret);
+        enter_secret(&mut ceremony, "new-passphrase-confirmation", secret);
+        act(&mut ceremony, OnboardingEffect::Back);
+        assert_eq!(ceremony.page().step(), Step::Backup);
+        assert!(!ceremony.page().backup_copy_form_open);
+
+        act(&mut ceremony, OnboardingEffect::choose("backup-file"));
+        act(&mut ceremony, OnboardingEffect::Browse);
+        assert!(ceremony.file_ask().is_none());
+        enter_secret(&mut ceremony, "new-passphrase", secret);
+        act(&mut ceremony, OnboardingEffect::Browse);
+        assert!(ceremony.file_ask().is_none());
+    }
+
     phase verified_backup_reveals_copy_form_only_after_the_optional_action;
     {
         let (mut ceremony, _) = counted();
@@ -2188,7 +2209,7 @@ tilo_test_env::scenario! {
         assert!(!ceremony.page().backup_copy_form_open);
         assert!(
             !ceremony.page().backup_was_verified,
-            "the copy form waits for the verified state as well as the action"
+            "the first backup starts with a choice of methods"
         );
 
         // A verified backup, as an export that read back leaves it.

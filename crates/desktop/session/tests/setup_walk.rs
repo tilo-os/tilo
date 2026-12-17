@@ -25,9 +25,10 @@ const CREATE: &str = "Create local identity";
 /// The backup step's way on while no backup is saved: the offer is never forced.
 const LATER: &str = "Later";
 /// What the backup step says leaving it for later means.
-const BACKUP_OFFERED: &str = "Until you back it up, this identity lives only on this computer. Devices offers the backup whenever you are ready.";
-const BACKUP_STEP: &str = "Step 3 of 4";
-const WELCOME: &str = "Welcome to Tilo";
+const BACKUP_OFFERED: &str =
+    "Your identity is only on this computer. You can back it up later in Devices.";
+const BACKUP_STEP: &str = "Back up your Tilo identity";
+const WELCOME: &str = "Make Tilo yours";
 const FINISH: &str = "Continue to desktop";
 
 /// Setup at its first page, whose identity is made in memory rather than on disk.
@@ -177,9 +178,10 @@ fn keyboard_defers_media_and_takes_the_tour() {
     let mut session = session_with(ceremony.with_codec_setup(codecs));
     create_identity(&mut session);
     shows(&mut session, BACKUP_OFFERED);
-    for code in [KEY_TAB, KEY_TAB, KEY_TAB, KEY_ENTER] {
-        key(&mut session, code);
+    for _ in 0..4 {
+        key(&mut session, KEY_TAB);
     }
+    key(&mut session, KEY_ENTER);
     assert!(offers(&session, "Not now"));
     key(&mut session, KEY_ESCAPE);
     assert!(offers(&session, "Take a tour"));
@@ -365,6 +367,29 @@ fn creating_waits_for_the_acknowledgement_its_words_tick() {
     shows(&mut session, BACKUP_STEP);
 }
 
+/// A file needs its own passphrase. Paper recovery and signing in from another
+/// device should not ask for one.
+#[test]
+fn choosing_an_encrypted_file_reveals_its_passphrase_fields() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (ceremony, _home) = ceremony();
+    let mut session = session_with(ceremony);
+    to_backup(&mut session);
+    assert!(offers(&session, "Save an encrypted file"));
+    press(&mut session, "Save an encrypted file");
+    for label in [
+        "New backup passphrase",
+        "Confirm new backup passphrase",
+        "Save backup…",
+        "Back",
+    ] {
+        assert!(offers(&session, label), "missing {label}");
+    }
+    press(&mut session, "Back");
+    assert!(!offers(&session, "New backup passphrase"));
+    assert!(offers(&session, LATER));
+}
+
 /// Leaving the backup for later is one press, and the page says what that means before the person
 /// makes it: the offer is never forced, and nothing but Later leads on from the step.
 #[test]
@@ -378,10 +403,9 @@ fn leaving_the_backup_for_later_says_what_it_means_and_takes_one_press() {
         says(&session, BACKUP_OFFERED),
         "the backup step says what leaving it for later means"
     );
-    assert!(
-        offers(&session, "New backup passphrase"),
-        "the secret field is named by the caption the person reads, not its placeholder"
-    );
+    assert!(offers(&session, "Write down a recovery key"));
+    assert!(offers(&session, "Already use Tilo?"));
+    assert!(!offers(&session, "New backup passphrase"));
     assert!(
         !offers(&session, "Continue without backup"),
         "no second way passes the backup without saying what that means"

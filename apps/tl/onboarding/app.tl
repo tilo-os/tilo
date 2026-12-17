@@ -35,10 +35,12 @@ fn panel_height(s: session.Setup, large: Bool) -> Float {
         672.0
     } else if s.step == "ready" {
         432.0
+    } else if s.step == "backup" {
+        480.0
     } else if s.step == "intro" {
         520.0
     } else {
-        // Restore, protection, backup, the recovery key, and the formats offer hold
+        // Restore, protection, the recovery key, and the formats offer hold
         // dense decisions and controls.
         560.0
     }
@@ -288,7 +290,9 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
                 content
             }
         } else {
-            let measure = if s.step == "ready" { 528.0 } else { panel_width() }
+            let measure = if s.step == "ready" or s.step == "backup" {
+                528.0
+            } else { panel_width() }
             let width = (space.width * space.rem - 2.0 * gutter()).min(measure).max(0.0)
             let height = (space.height * space.rem - 2.0 * gutter())
                 .min(panel_height(s, space.rem > 16.0))
@@ -601,21 +605,6 @@ template view backup_page(
     } else {
         stack(gap: .section) {
             page_title("Back up your Tilo identity")
-            // A computer set up for someone who already uses Tilo joins the person they have, with
-            // a code from one of their devices, instead of keeping the identity made here.
-            if not s.recovery_only and not s.portable_backup_only {
-                ui.Section {
-                    ui.ListRow(
-                        "I already use Tilo on another device",
-                        icon: .monitor,
-                        secondary: "Use a code from your other device to sign in",
-                        description: "Use a code from your other device to sign in",
-                        disclosure: true,
-                    ) {
-                        on activate: session.choose(s, option: "nearby")
-                    }
-                }
-            }
             if s.backup_error != "" {
                 ui.Banner("The backup was not saved", message: s.backup_error, kind: .error)
             } else if s.backup_saved != "" or s.backup_verified {
@@ -642,77 +631,99 @@ template view backup_page(
                     )
                 }
             }
-            // The quicker way to keep the identity: 24 words on paper. Offered first and beside
-            // the file, never instead of it, because the two suit different people.
-            if not s.key_written and (not s.backup_verified or s.backup_form_open) {
+            if not s.backup_verified or s.backup_form_open {
+                if not s.backup_form_open {
+                    paragraph(
+                        "If you lose this computer, a backup gets you back into your workspaces.",
+                    )
+                }
                 ui.Section {
-                    ui.ListRow(
-                        "Write down a recovery key",
-                        icon: .list_ordered,
-                        secondary: "24 words on paper bring this identity back. No file or passphrase needed.",
-                        description: "24 words on paper bring this identity back. No file or passphrase needed.",
-                        disclosure: true,
-                    ) {
-                        on activate: session.choose(s, option: "write-down-recovery-key")
+                    if not s.key_written and (not s.backup_form_open or s.backup_verified) {
+                        ui.ListRow(
+                            "Write down a recovery key",
+                            icon: .list_ordered,
+                            secondary: "Keep 24 words on paper",
+                            description: "Keep 24 words on paper",
+                            disclosure: true,
+                        ) {
+                            on activate: session.choose(s, option: "write-down-recovery-key")
+                        }
+                    }
+                    if not s.backup_form_open {
+                        ui.ListRow(
+                            "Save an encrypted file",
+                            icon: .save,
+                            secondary: "Protect it with a passphrase",
+                            description: "Protect it with a passphrase",
+                            disclosure: true,
+                        ) {
+                            on activate: session.choose(s, option: "backup-file")
+                        }
+                    }
+                }
+                if s.backup_form_open {
+                    backup_file_form(s, new_passphrase, confirmation)
+                } else if not s.recovery_only and not s.portable_backup_only {
+                    ui.Section {
+                        ui.ListRow(
+                            "Already use Tilo?",
+                            icon: .monitor,
+                            secondary: "Sign in from another device",
+                            description: "Sign in from another device",
+                            disclosure: true,
+                        ) {
+                            on activate: session.choose(s, option: "nearby")
+                        }
                     }
                 }
             }
-            if not s.backup_verified or s.backup_form_open {
-                stack(gap: .sibling) {
-                    paragraph(
-                        "Or save an encrypted backup file and keep it apart from its passphrase.",
+        }
+    }
+}
+
+template view backup_file_form(
+    s: session.Setup,
+    new_passphrase: State<Text>,
+    confirmation: State<Text>,
+) {
+    stack(gap: .sibling) {
+        paragraph(
+            "Keep the file and its passphrase in separate places. You need both to recover your identity.",
+        )
+        stack(gap: .tight) {
+            ui.Text("New backup passphrase", role: .label)
+            // Named by the words above it, not the requirement its placeholder
+            // states: a screen reader reaches the field by what it is for.
+            ui.Labelled("New backup passphrase") {
+                ui.TextInput(
+                    bind: new_passphrase,
+                    placeholder: "At least 12 characters",
+                    secret: true,
+                ) {
+                    on changed(typed): session.enter_secret(
+                        s,
+                        field: "new-passphrase",
+                        value: typed,
                     )
-                    stack(gap: .tight) {
-                        ui.Text("New backup passphrase", role: .label)
-                        // Named by the words above it, not the requirement its placeholder
-                        // states: a screen reader reaches the field by what it is for.
-                        ui.Labelled("New backup passphrase") {
-                            ui.TextInput(
-                                bind: new_passphrase,
-                                placeholder: "At least 12 characters, long and unique",
-                                secret: true,
-                            ) {
-                                on changed(typed): session.enter_secret(
-                                    s,
-                                    field: "new-passphrase",
-                                    value: typed,
-                                )
-                            }
-                        }
-                    }
-                    stack(gap: .tight) {
-                        ui.Text("Confirm new backup passphrase", role: .label)
-                        ui.Labelled("Confirm new backup passphrase") {
-                            ui.TextInput(
-                                bind: confirmation,
-                                placeholder: "Confirm passphrase",
-                                secret: true,
-                            ) {
-                                on changed(typed): session.enter_secret(
-                                    s,
-                                    field: "new-passphrase-confirmation",
-                                    value: typed,
-                                )
-                            }
-                        }
-                    }
-                    actions {
-                        if s.backup_verified {
-                            // Continue stays the clear way on after a verified backup; another
-                            // copy is an optional follow-up.
-                            ui.Button("Save another copy", icon: .save, role: .secondary) {
-                                on press: session.browse(s)
-                            }
-                        } else {
-                            ui.Button(
-                                "Choose location and save backup…",
-                                icon: .save,
-                                role: .primary,
-                            ) {
-                                on press: session.browse(s)
-                            }
-                        }
-                    }
+                }
+            }
+        }
+        stack(gap: .tight) {
+            ui.Text("Confirm new backup passphrase", role: .label)
+            ui.Labelled("Confirm new backup passphrase") {
+                ui.TextInput(bind: confirmation, placeholder: "Confirm passphrase", secret: true) {
+                    on changed(typed): session.enter_secret(
+                        s,
+                        field: "new-passphrase-confirmation",
+                        value: typed,
+                    )
+                }
+            }
+        }
+        if s.backup_verified {
+            actions {
+                ui.Button("Save another copy", icon: .save, role: .secondary) {
+                    on press: session.browse(s)
                 }
             }
         }
@@ -1363,7 +1374,15 @@ view footer(s: session.Setup, full_screen: Bool) {
 /// The backup step's way on: past a verified backup, or past none once the person acknowledged
 /// what that means.
 view backup_footer(s: session.Setup) {
-    if s.portable_backup_only {
+    if s.backup_form_open and not s.backup_verified {
+        row(gap: .related, align: .center) {
+            back_button(s)
+            spacer
+            ui.Button("Save backup…", role: .primary) {
+                on press: session.browse(s)
+            }
+        }
+    } else if s.portable_backup_only {
         actions {
             ui.Button("Cancel") {
                 on press: session.finish(s)
@@ -1396,7 +1415,7 @@ view backup_footer(s: session.Setup) {
         // The backup is offered, never forced: Devices keeps offering it once setup is done.
         stack(gap: .sibling) {
             paragraph(
-                "Until you back it up, this identity lives only on this computer. Devices offers the backup whenever you are ready.",
+                "Your identity is only on this computer. You can back it up later in Devices.",
             )
             actions {
                 ui.Button("Later", description: "Back up from Devices whenever you like") {

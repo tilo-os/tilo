@@ -63,7 +63,7 @@ pub const SETUP_ONLY: [&str; 8] = [
     "Restore from a backup",
     "Restore identity",
     "I wrote it down",
-    "Choose location and save backup…",
+    "New backup passphrase",
     "Save another copy",
 ];
 

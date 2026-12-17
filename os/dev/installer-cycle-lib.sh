@@ -151,9 +151,8 @@ complete_first_login() {
   local prefix="$1"
   # New and returning users reach the same optional workspace choices.
   local media='Play more video and audio formats' ready='Make Tilo yours'
-  # From the first passphrase, pass the confirmation and save controls
-  # to choose Later. No backup is saved on this disposable machine.
-  "$vm" keys tab tab tab ret
+  # Later is the final action. Leave backup for later on this disposable machine.
+  "$vm" keys tab tab tab tab ret
   wait_screen "$prefix-after-backup" "$media|$ready" 60 2 \
     || die "Later did not advance past the backup choice"
   if ocr_flat "$out/$prefix-after-backup.txt" | grep -Eqi "$media"; then

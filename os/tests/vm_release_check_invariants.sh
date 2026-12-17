@@ -164,7 +164,7 @@ mkdir "$tmp/bin"
     esac
   }
   complete_first_login 11 <<'TOUR'
-keys tab tab tab ret|Play more video and audio formats
+keys tab tab tab tab ret|Play more video and audio formats
 keys esc|Make Tilo yours
 keys shift-tab ret|Everything is close at hand
 keys ret|A place for each kind of work
