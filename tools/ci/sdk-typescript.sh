@@ -9,15 +9,11 @@
 # usage: sdk-typescript.sh
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-source_tree=$root/sdk/typescript
 work=$(mktemp -d "${TMPDIR:-/tmp}/sdk-typescript.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-# node_modules is not part of the tree; an install from the image's cache fills the copy.
-mkdir -p "$work/typescript"
-tar -C "$source_tree" --exclude=node_modules -cf - . | tar -C "$work/typescript" -xf -
-bash "$root/tools/ci/sdk-gen.sh" place "$work"
+bash "$root/tools/ci/sdk-gen.sh" typescript "$work"
 cd "$work/typescript"
-export BUN_INSTALL_CACHE_DIR=/opt/tilo-sdk/bun-cache
+export BUN_INSTALL_CACHE_DIR=${BUN_INSTALL_CACHE_DIR:-/opt/tilo-sdk/bun-cache}
 bun install --frozen-lockfile --offline
 bun test
 bun run typecheck

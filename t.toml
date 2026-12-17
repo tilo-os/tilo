@@ -1649,6 +1649,7 @@ on = ["idle:120m", "stable"]
 # key that signs nothing outside this check.
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/ci/sdk-native.sh build /target/sdk-native"
+needs = ["sdk-gen"]
 requires = ["arch=x86_64"]
 outputs = ["/target/sdk-native/**"]
 

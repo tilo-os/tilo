@@ -13,7 +13,7 @@
 #                                   through it)
 #                                 <dir>/app-kit: what the TypeScript suite packs and installs
 #                                   an app of its own from (app_kit, below)
-#                               Needs cargo (the sdk-native-build check, in the builder image),
+#                               Needs cargo and the sdk-gen output (TILO_SDK_GEN or /target/sdk-gen),
 #                               and the network for bun's pinned release asset.
 #                               The dev profile; the binaries a release ships are maturin's and
 #                               napi's release builds of the same crates.
@@ -96,7 +96,9 @@ app_kit() {
   # bundle exactly as its registry package is, with the SDK's addon an app imports from it.
   work=$(mktemp -d "${TMPDIR:-/tmp}/sdk-native-kit.XXXXXX")
   (
-    export TILO_GITHUB_ASSET_CACHE=$work/assets TILO_ASSET_STORE=
+    bash "$root/tools/ci/sdk-gen.sh" typescript "$work/sdk"
+    export TILO_SDK_TYPESCRIPT=$work/sdk/typescript
+    export TILO_GITHUB_ASSET_CACHE=${TILO_GITHUB_ASSET_CACHE:-$work/assets} TILO_ASSET_STORE=
     # shellcheck source=/dev/null
     . tools/apps/runtime_packages.sh
     runtime_package_build bun "$bin/tilo-runtime-bundle" "$bin" "$kit/publisher.json" \
