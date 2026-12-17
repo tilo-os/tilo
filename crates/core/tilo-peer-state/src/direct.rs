@@ -6984,8 +6984,9 @@ mod tests {
                 |message| answer = Some(message),
             );
             sync.take_content(asker, &admit, request).await;
-            let room = sync.content_room(asker).await.unwrap();
-            sync.send_content_in(room, answer.unwrap()).await.unwrap();
+            sync.send_content_in(sync.content_room(asker).await.unwrap(), answer.unwrap())
+                .await
+                .unwrap();
             let (received, _) = answers.try_recv().unwrap();
             assert!(matches!(
                 received.message,
