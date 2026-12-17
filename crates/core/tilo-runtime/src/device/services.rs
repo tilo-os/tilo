@@ -9387,10 +9387,10 @@ impl ActionProvider for RuntimeActionProvider {
                 })
             })
         };
-        // A program is not the person: what this device keeps for them alone is not listed to
-        // it, as its call of one is not answered, so a denial reads as an action nothing here
-        // serves.
-        if caller.handed_program().is_none() {
+        // A program acting as the person is not the person: what this device keeps for them alone
+        // is not listed to it, as its call of one is not answered, so a denial reads as an action
+        // nothing here serves. An agent has its own grants and device-permission asks.
+        if caller.handed_program().is_none() || caller.acting().is_agent() {
             return answer;
         }
         let providers = self.workspaces.copies().providers();
@@ -9507,7 +9507,8 @@ impl ActionProvider for RuntimeActionProvider {
         // asks the host for in [`Self::admitted_session`] rather than from a copy of its own),
         // nor the workspace's own tree, which the workspace's grants for the device decide
         // ([`Self::admitted_session`]) as one of its devices' calls.
-        let answered_here = if (!the_persons_own && caller.handed_program().is_none())
+        let program_as_person = caller.handed_program().is_some() && !caller.acting().is_agent();
+        let answered_here = if (!the_persons_own && !program_as_person)
             || caller.is_system()
             || tilo_actions::remote::asked::is_resolve(&request.target)
             || tilo_action_services::kept_by_workspace_host(&request.target.provider)
@@ -9524,7 +9525,7 @@ impl ActionProvider for RuntimeActionProvider {
             .as_ref()
             .is_some_and(kept_for_the_person_alone)
             && !the_persons_own
-            && caller.handed_program().is_some()
+            && program_as_person
         {
             // A program is not the person, and neither a seat's hand-over nor a dial makes one:
             // what this device serves the person alone is missing to a program, as an action

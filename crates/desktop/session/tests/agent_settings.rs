@@ -57,14 +57,12 @@ fn an_agent_changes_the_appearance_only_once_its_person_lets_it_use_the_device()
         services
     });
     crate::common::kept_in_workspace(&mut session);
-    let api = crate::common::Api::open(&mut session, root.path());
-    let answer = api
-        .send(
-            &format!("resources/{APPEARANCE}/actions/set-mode"),
-            Some(serde_json::json!({"value": "dark"})),
-        )
-        .answer(&mut session);
-    assert!(answer.is_ok(), "the person's program sets dark: {answer:?}");
+    // The person sets the appearance to dark in their own session.
+    let mut dark = serde_json::Map::new();
+    dark.insert("value".into(), serde_json::json!("dark"));
+    session
+        .invoke(APPEARANCE, "set-mode", &dark)
+        .expect("the person sets dark");
     reads_mode(&mut session, "dark");
 
     // This test's own program, which the person says yes to, as `tilo mcp` is.
