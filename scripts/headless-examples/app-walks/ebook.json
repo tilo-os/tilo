@@ -210,6 +210,7 @@
       "id": "contents",
       "said": "Open Contents and return to the first chapter",
       "ops": [
+        {"hover": "Show sidebar"},
         {"press": "Show sidebar"},
         {"wait_for": "The Tide"},
         {"press": "The Tide"},
@@ -590,17 +591,22 @@
     },
     {
       "id": "dark",
-      "said": "The same page in the dark theme",
+      "said": "Keep the chosen Paper palette when the reading controls switch to dark",
       "ops": [
-        {
-          "theme": true
-        }
+        {"press_any": ["Reading settings"]},
+        {"wait_for": "Done"},
+        {"count": {"see": "Paper", "is": 2}},
+        {"theme": true},
+        {"wait_for": "Done"},
+        {"count": {"see": "Paper", "is": 2}}
       ]
     },
     {
       "id": "library-places",
-      "said": "Back from Contents to the library and its reading filters",
+      "said": "Close reading settings and return to the library and its reading filters",
       "ops": [
+        {"press": "Done"},
+        {"must_not": ["Done"]},
         {"press": "Back"},
         {"wait_for": "Favorites"},
         {"click": "Favorites"},
