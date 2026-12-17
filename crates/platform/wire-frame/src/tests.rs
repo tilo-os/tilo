@@ -428,6 +428,75 @@ mod asynchronous {
         }
     }
 
+    #[tokio::test]
+    async fn a_frame_read_as_bytes_matches_the_framing_and_its_limits() {
+        {
+            for framing in [LE, BE] {
+                let mut wire = Vec::new();
+                framing.write_async(&mut wire, b"hello").await.unwrap();
+                framing.write_async(&mut wire, b"").await.unwrap();
+                let mut reader = wire.as_slice();
+                assert_eq!(
+                    framing
+                        .read_bytes_async(&mut reader)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .as_ref(),
+                    b"hello"
+                );
+                assert_eq!(
+                    framing
+                        .read_bytes_async(&mut reader)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .as_ref(),
+                    b""
+                );
+                assert!(
+                    framing
+                        .read_bytes_async(&mut reader)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+        {
+            assert!(matches!(
+                LE.read_bytes_async(&mut &[5_u8, 0][..]).await,
+                Err(FrameError::Truncated)
+            ));
+            assert!(matches!(
+                LE.read_bytes_async(&mut &[2_u8, 0, 0, 0, 1][..]).await,
+                Err(FrameError::Truncated)
+            ));
+            assert!(matches!(
+                LE.read_bytes_async(&mut &[17_u8, 0, 0, 0][..]).await,
+                Err(FrameError::TooLarge(17))
+            ));
+        }
+        {
+            // A stream that hands the frame over one byte per read reads back
+            // whole.
+            let mut wire = Vec::new();
+            LE.write_async(&mut wire, b"across").await.unwrap();
+            let mut reader = Trickle {
+                bytes: wire.into(),
+                ready: false,
+            };
+            assert_eq!(
+                LE.read_bytes_async(&mut reader)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .as_ref(),
+                b"across"
+            );
+        }
+    }
+
     /// Hands out one byte per poll and is pending in between, like a stream
     /// whose frames arrive across several packets.
     struct Trickle {

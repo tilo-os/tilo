@@ -19372,6 +19372,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
+ "bytes",
  "ed25519-dalek 3.0.0",
  "fnv",
  "getrandom 0.4.3",
@@ -23177,6 +23178,7 @@ name = "tilo-wire-frame"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "bytes",
  "postcard",
  "serde",
  "serde_json",

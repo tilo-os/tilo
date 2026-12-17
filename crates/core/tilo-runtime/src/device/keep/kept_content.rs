@@ -229,7 +229,9 @@ struct Arrival {
     app: String,
     hash: String,
     from: [u8; 32],
-    bytes: Vec<u8>,
+    /// The content's bytes: a push that came whole keeps the buffer it was decoded into rather
+    /// than being written into another, until the store has written it.
+    bytes: bytes::Bytes,
 }
 
 /// Content the host keeps: its app, and who holds it, in order. Most content has one holder: a
@@ -1239,7 +1241,7 @@ impl KeptContent {
                     app: piece.app_id,
                     hash: key.1.clone(),
                     from,
-                    bytes: piece.bytes,
+                    bytes: piece.bytes.into(),
                 });
             }
             if state.gathering_bytes.saturating_add(piece.total) > GATHERING_BYTES {
@@ -1289,7 +1291,7 @@ impl KeptContent {
             app: whole.app,
             hash: key.1.clone(),
             from,
-            bytes: whole.bytes,
+            bytes: whole.bytes.into(),
         })
     }
 
@@ -1376,7 +1378,7 @@ impl KeptContent {
             // that address rather than hashing it again to name it.
             let items: Vec<(&str, &[u8])> = allowed
                 .iter()
-                .map(|blob| (blob.hash.as_str(), blob.bytes.as_slice()))
+                .map(|blob| (blob.hash.as_str(), blob.bytes.as_ref()))
                 .collect();
             let outcomes = writing.put_verified_many(&items);
             (allowed, outcomes)

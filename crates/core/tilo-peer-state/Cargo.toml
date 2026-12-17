@@ -33,6 +33,8 @@ tilo-automerge.workspace = true
 tilo-automerge-isolate.workspace = true
 serde.workspace = true
 serde_bytes.workspace = true
+# A link's frame is read as one shared buffer, which a frame's pieces slice.
+bytes.workspace = true
 thiserror.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 postcard = { workspace = true, features = ["alloc", "use-std"] }

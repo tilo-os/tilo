@@ -59,9 +59,10 @@
 //! moment later, and an answer carries only one window of a large content at
 //! a time, which the asker asks on for as each answer lands.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, btree_map::Entry};
 use std::sync::{Arc, Mutex};
 
+use bytes::{Bytes, BytesMut};
 use neighbour_wire::NeighbourMsg;
 use neighbour_wire::content::{Span, answer_pieces};
 /// The route of a record whose content is asked for: its app and workspace name the scope the
@@ -191,7 +192,7 @@ pub struct ContentPiece {
     pub total: u64,
     /// Where these bytes start in it.
     pub offset: u64,
-    pub bytes: Vec<u8>,
+    pub bytes: Bytes,
 }
 
 /// The record's route on the network.
@@ -273,14 +274,13 @@ struct Want {
     lacking: BTreeSet<ContentPeer>,
     /// Where it has got to, as its subscribers last heard.
     state: ContentState,
-    /// The content as it arrives: its length once known, and which bytes
-    /// are in.
+    /// The content as it arrives: its length once known, and the pieces of it that are in, by
+    /// the offset each starts at. The pieces keep the bytes they arrived as rather than being
+    /// copied into a buffer of the whole content, so a content that comes in one piece (most
+    /// files do) is whole without any of its bytes written a second time.
     total: Option<u64>,
-    bytes: Vec<u8>,
+    pieces: BTreeMap<u64, Bytes>,
     received: u64,
-    /// Offsets of the pieces gathered, so a piece two devices both sent
-    /// counts once.
-    pieces: std::collections::BTreeSet<u64>,
     /// When it was last asked of the route, and when the last piece arrived.
     asked_ms: u64,
     last_piece_ms: u64,
@@ -338,12 +338,37 @@ impl Want {
         }
     }
 
-    /// Start gathering afresh, handing back what was gathered.
-    fn restart(&mut self) -> Vec<u8> {
+    /// Whether every piece of the content is in: their bytes add up to its whole length. The
+    /// pieces start at multiples of [`PIECE_BYTES`] and no one runs past the content, so pieces
+    /// whose lengths add up to its length cover it end to end.
+    fn whole(&self) -> bool {
+        self.total.is_some_and(|total| self.received >= total)
+    }
+
+    /// Every piece of the content as one buffer, in order: the piece itself when the content
+    /// came in one, so a small file is never copied again.
+    fn assemble(&mut self) -> Option<Bytes> {
+        let total = usize::try_from(self.total?).ok()?;
+        let mut pieces = std::mem::take(&mut self.pieces).into_values();
+        let first = pieces.next()?;
+        if pieces.len() == 0 {
+            return (first.len() == total).then_some(first);
+        }
+        let mut bytes = BytesMut::with_capacity(total);
+        bytes.extend_from_slice(&first);
+        for piece in pieces {
+            bytes.extend_from_slice(&piece);
+        }
+        Some(bytes.freeze())
+    }
+
+    /// Start gathering afresh, handing back the content when every piece was in.
+    fn restart(&mut self) -> Option<Bytes> {
+        let whole = self.whole().then(|| self.assemble()).flatten();
         self.total = None;
         self.received = 0;
         self.pieces.clear();
-        std::mem::take(&mut self.bytes)
+        whole
     }
 
     /// Follow the devices connected now: forget what those that left said
@@ -365,7 +390,7 @@ impl Want {
             return Vec::new();
         };
         let mut spans: Vec<Span> = Vec::new();
-        for offset in &self.pieces {
+        for offset in self.pieces.keys() {
             let len = total
                 .saturating_sub(*offset)
                 .min(u64::try_from(PIECE_BYTES).unwrap_or(u64::MAX));
@@ -488,9 +513,8 @@ impl RouteContent {
                     lacking: BTreeSet::new(),
                     state: ContentState::Waiting,
                     total: None,
-                    bytes: Vec::new(),
+                    pieces: BTreeMap::new(),
                     received: 0,
-                    pieces: BTreeSet::new(),
                     asked_ms: now_ms,
                     last_piece_ms: now_ms,
                     fresh_since_ask: 0,
@@ -837,7 +861,7 @@ impl RouteContent {
                     hash,
                     total: 0,
                     offset: 0,
-                    bytes: Vec::new(),
+                    bytes: Bytes::new(),
                 },
             );
             return;
@@ -857,7 +881,7 @@ impl RouteContent {
                     hash: hash.clone(),
                     total,
                     offset: span.offset,
-                    bytes: chunk.to_vec(),
+                    bytes: Bytes::copy_from_slice(chunk),
                 },
             );
         }
@@ -890,8 +914,8 @@ impl RouteContent {
             };
             if Self::gather(want, piece) {
                 want.last_piece_ms = now_ms;
-                if want.total.is_some_and(|total| want.received >= total) {
-                    Some(want.restart())
+                if want.whole() {
+                    want.restart()
                 } else if want.fresh_since_ask < PIECES_PER_ANSWER {
                     // An answer that carried less than a window says nothing about the rest:
                     // the want waits for more of the same answer.
@@ -904,7 +928,7 @@ impl RouteContent {
             } else {
                 // A piece that contradicts what arrived before spoils what
                 // was gathered.
-                want.restart();
+                let _ = want.restart();
                 None
             }
         };
@@ -946,16 +970,11 @@ impl RouteContent {
         if piece.total > MAX_CONTENT_BYTES || piece.bytes.len() > PIECE_BYTES {
             return false;
         }
-        match want.total {
-            None => {
-                let Ok(total) = usize::try_from(piece.total) else {
-                    return false;
-                };
-                want.total = Some(piece.total);
-                want.bytes = vec![0; total];
-            }
-            Some(total) if total != piece.total => return false,
-            Some(_) => {}
+        let Ok(total) = usize::try_from(piece.total) else {
+            return false;
+        };
+        if want.total.is_some_and(|known| known != piece.total) {
+            return false;
         }
         let Ok(start) = usize::try_from(piece.offset) else {
             return false;
@@ -963,19 +982,18 @@ impl RouteContent {
         let Some(end) = start.checked_add(piece.bytes.len()) else {
             return false;
         };
-        let Some(slot) = want.bytes.get_mut(start..end) else {
-            return false;
-        };
-        if !piece.offset.is_multiple_of(PIECE_BYTES as u64) {
+        if end > total || !piece.offset.is_multiple_of(PIECE_BYTES as u64) {
             return false;
         }
+        want.total = Some(piece.total);
         // A piece repeated by a second answering device counts once.
-        if want.pieces.insert(piece.offset) {
-            slot.copy_from_slice(&piece.bytes);
-            want.received = want.received.saturating_add(piece.bytes.len() as u64);
-            want.fresh_since_ask = want.fresh_since_ask.saturating_add(1);
-        } else if slot != piece.bytes.as_slice() {
-            return false;
+        match want.pieces.entry(piece.offset) {
+            Entry::Occupied(slot) => return slot.get() == &piece.bytes,
+            Entry::Vacant(slot) => {
+                slot.insert(piece.bytes.clone());
+                want.received = want.received.saturating_add(piece.bytes.len() as u64);
+                want.fresh_since_ask = want.fresh_since_ask.saturating_add(1);
+            }
         }
         true
     }
@@ -1201,7 +1219,7 @@ impl ContentKeeper for MemberContent {
                             hash: piece.hash,
                             total: piece.total,
                             offset: piece.offset,
-                            bytes: piece.bytes,
+                            bytes: piece.bytes.into(),
                         },
                     );
                 }

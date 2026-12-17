@@ -102,7 +102,7 @@ pub fn retained_invitation_link(signed: &[u8], now: u64) -> Option<String> {
 async fn record<R: tokio::io::AsyncRead + Unpin>(
     reader: &mut R,
     max: usize,
-) -> Result<Vec<u8>, WorkspaceJoinError> {
+) -> Result<bytes::Bytes, WorkspaceJoinError> {
     crate::frames::read_frame(reader, max)
         .await
         .map_err(WorkspaceJoinError::Transport)?

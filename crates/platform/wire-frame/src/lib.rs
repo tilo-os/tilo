@@ -15,11 +15,12 @@
 //! one that closed it mid-frame ([`FrameError::Truncated`]).
 //!
 //! The blocking API works on any [`std::io::Read`]/[`std::io::Write`]. The `tokio`
-//! feature adds the same operations for tokio's `AsyncRead` and `AsyncWrite`, the
-//! `postcard` feature adds typed helpers that encode and decode payloads with postcard,
-//! and the `serde_json` feature adds [`wire_json_len`], the JSON text a message
-//! carries, counted before it is sent. [`FrameReader`] owns a payload buffer that is
-//! reused across frames, for receive loops on hot paths.
+//! feature adds the same operations for tokio's `AsyncRead` and `AsyncWrite`, and
+//! `Framing::read_bytes_async`, which reads a payload into the buffer it is handed on as
+//! rather than into memory cleared first; the `postcard` feature adds typed helpers that encode
+//! and decode payloads with postcard, and the `serde_json` feature adds [`wire_json_len`], the
+//! JSON text a message carries, counted before it is sent. [`FrameReader`] owns a payload buffer
+//! that is reused across frames, for receive loops on hot paths.
 //!
 //! ```
 //! use wire_frame::Framing;

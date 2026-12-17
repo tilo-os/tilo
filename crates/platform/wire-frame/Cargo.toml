@@ -16,7 +16,7 @@ path = "src/lib.rs"
 # std-only by default: every socket protocol in the tree frames its messages,
 # including ones in crates that must not pull in an async runtime or serde.
 [features]
-tokio = ["dep:tokio"]
+tokio = ["dep:tokio", "dep:bytes"]
 postcard = ["dep:postcard", "dep:serde"]
 # The canonical postcard encoding everything signed goes through, and the
 # BLAKE3 digest a signature covers.
@@ -26,6 +26,8 @@ serde_json = ["dep:serde_json", "dep:serde"]
 
 [dependencies]
 tokio = { workspace = true, optional = true, features = ["io-util"] }
+# The payload a frame reads into, as one shared buffer a caller slices without copying.
+bytes = { workspace = true, optional = true }
 postcard = { workspace = true, optional = true, features = ["alloc"] }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

@@ -2645,6 +2645,7 @@ impl Device {
         read_frame(&mut recv)
             .await
             .map_err(|error| unavailable(&error))?
+            .map(|answer| answer.to_vec())
             .ok_or_else(|| unavailable("the device closed without answering"))
     }
 
@@ -3157,7 +3158,7 @@ async fn write_frame<W: tokio::io::AsyncWrite + Unpin>(
 
 async fn read_frame<R: tokio::io::AsyncRead + Unpin>(
     recv: &mut R,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<bytes::Bytes>, String> {
     crate::frames::read_frame(recv, MAX_FRAME_BYTES).await
 }
 

@@ -1,5 +1,6 @@
 //! The [`Framing`] operations for tokio's `AsyncRead`/`AsyncWrite`.
 
+use bytes::{Bytes, BytesMut};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::{FrameError, Framing, PREFIX_BYTES, PrefixRead, classify_prefix_error, truncated};
@@ -61,5 +62,36 @@ impl Framing {
         buf.resize(len, 0);
         reader.read_exact(buf).await.map_err(truncated)?;
         Ok(true)
+    }
+
+    /// Read the next frame's payload as one shared buffer, or `None` if the stream ended
+    /// cleanly before the frame began.
+    ///
+    /// The payload is read into the room a [`BytesMut`] holds for it and frozen there, so its
+    /// bytes are written by the read alone: nothing clears the space first, and a caller that
+    /// keeps the payload or slices a part of it out shares that one buffer rather than copying
+    /// its bytes again.
+    ///
+    /// # Errors
+    ///
+    /// As [`read_len_async`](Self::read_len_async), or [`FrameError::Truncated`] if the stream
+    /// ends inside the payload.
+    pub async fn read_bytes_async<R: AsyncRead + Unpin + ?Sized>(
+        self,
+        reader: &mut R,
+    ) -> Result<Option<Bytes>, FrameError> {
+        let Some(len) = self.read_len_async(reader).await? else {
+            return Ok(None);
+        };
+        let mut payload = BytesMut::with_capacity(len);
+        while payload.len() < len {
+            match reader.read_buf(&mut payload).await {
+                Ok(0) => return Err(FrameError::Truncated),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(truncated(error)),
+            }
+        }
+        Ok(Some(payload.freeze()))
     }
 }

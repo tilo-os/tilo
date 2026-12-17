@@ -16,6 +16,7 @@
     allow(dead_code, reason = "the page's session wires these")
 )]
 
+use bytes::Bytes;
 use neighbour_wire::{NeighbourMsg, peer_handle};
 use tokio::io::{AsyncRead, AsyncWrite};
 use wire_frame::Framing;
@@ -207,13 +208,17 @@ pub(crate) fn encode_frame<T: serde::Serialize + ?Sized>(
 
 /// The next record, at most `max` bytes, or `None` once the stream ended
 /// cleanly before one started. An empty record is a peer bug.
+///
+/// The record is read into the room a shared buffer holds for it, cleared by
+/// nothing first, so a caller that keeps the record or a part of it keeps that
+/// buffer with it.
 pub(crate) async fn read_frame<R: AsyncRead + Unpin>(
     reader: &mut R,
     max: usize,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<Bytes>, String> {
     Framing::little_endian(max)
         .reject_empty()
-        .read_async(reader)
+        .read_bytes_async(reader)
         .await
         .map_err(|error| error.to_string())
 }

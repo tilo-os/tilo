@@ -66,7 +66,7 @@ impl ContentPeers for ServingPeers {
                                 hash: piece.hash,
                                 total: piece.total,
                                 offset: piece.offset,
-                                bytes: piece.bytes,
+                                bytes: piece.bytes.into(),
                             },
                         );
                     }
@@ -225,7 +225,7 @@ tilo_test_env::scenario! {
                 hash: hash.clone(),
                 total: 3,
                 offset: 0,
-                bytes: b"bad".to_vec(),
+                bytes: b"bad".to_vec().into(),
             },
         );
         assert!(arrival(&mut arrivals).is_none());
@@ -244,7 +244,7 @@ tilo_test_env::scenario! {
                 hash: hash.clone(),
                 total: 10,
                 offset: 0,
-                bytes,
+                bytes: bytes.into(),
             },
         );
         assert!(arrival(&mut arrivals).is_none());
