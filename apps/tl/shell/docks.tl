@@ -228,6 +228,15 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // Keep the tray clear even at the largest scale. A long run takes
         // the whole scrolling lane, including the unused leading space.
         let tiles = count
+        let tight = compact_width > 0.0 and compact_width < 144.0 + 48.0 * tiles.to_float()
+        // Keep the launcher within thumb reach while the active window
+        // scrolls into view. Respect a custom order, and put it back in
+        // the drag run for editing or a continuous magnification wave.
+        let anchor = if tight and s.editing == "" and not s.dock_zoom {
+            if let first = s.dock_items.first() {
+                if first.key == "launcher" and (first.pinned or s.dock_running) { first }
+            }
+        }
         let shown = if preview > 0.0 {
             preview
         } else if compact_width > 0.0 {
@@ -251,6 +260,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 1dp * (16.0 + 40.0 * shown)
             } else {
                 1dp * (16.0 + 32.0 * shown).max(48.0 * shown + 2.0)
+            }
+            if let start = anchor {
+                dock_tile(s, start, front, preview: shown)
             }
             ui.Scroll(
                 strip: true,
@@ -277,9 +289,15 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                             .none
                         } else if s.dock_look == .tiles { .tight } else { .sibling },
                     ) {
-                        on drop(moved: DockItem, at: Int): place_item(s, moved, at)
+                        on drop(moved: DockItem, at: Int): place_item(
+                            s,
+                            moved,
+                            at,
+                            after_launcher: anchor != .none,
+                        )
                         for item in s.dock_items {
-                            if item.pinned or s.dock_running {
+                            if (anchor == .none or item.key != "launcher")
+                                and (item.pinned or s.dock_running) {
                                 ui.DragItem(item, title: dock_item_name(item)) {
                                     on activate: if s.editing != "" {
                                         edit_desktop(s, "dock")
@@ -311,13 +329,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         on press: edit_desktop(s, "dock")
                     }
                 }
-                clock_or_news(
-                    space.compact,
-                    bar_is_narrow(space.width),
-                    true,
-                    tight_tray: compact_width > 0.0
-                        and compact_width < 144.0 + 48.0 * tiles.to_float(),
-                )
+                clock_or_news(space.compact, bar_is_narrow(space.width), true, tight_tray: tight)
             }
         }
     } else {

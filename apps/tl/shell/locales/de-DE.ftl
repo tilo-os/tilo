@@ -454,6 +454,8 @@ d-tv7bsor6-item = Eintrag
 
 d-tv7bsor6-position = Position
 
+d-tv7bsor6-after_launcher = Nach dem Launcher
+
 d-utk4ewgf = Ans Dock anheften
     .doc = Heftet eine Ressource oder eine App an das Dock, vor `next` (oder am Ende, wenn kein Nachbar genannt ist): was das Ziehen einer Sache auf das Dock tut und was die Person aus einem Menü tut.
     .w-is-on-the-dock-already = { $title } ist schon auf dem Dock

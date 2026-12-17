@@ -344,7 +344,8 @@ impl StagedWindow {
         assert!(
             self.harness
                 .settle_for_capture(tilo_process_services::time::Duration::from_secs(30)),
-            "the window comes to rest"
+            "the window comes to rest: {:?}",
+            self.harness.capture_blockers()
         );
     }
 

@@ -517,6 +517,21 @@ impl Widget for Magnify {
         self.run_growth = growth;
         let scroll = tilo_ui_base::widget::layout::scroll_translation();
         self.clip = tilo_ui_base::widget::layout_clip();
+        // A taskbar can scroll the old selection entirely out of the
+        // painted strip. Its last paint will never arrive there. Finish
+        // paint-only effects now, leaving the wave to settle the layout.
+        if self
+            .clip
+            .is_some_and(|clip| clip.intersect(rect).is_zero_area())
+        {
+            self.selection.snap(f64::from(self.active));
+            self.selection_pending = false;
+            self.lift.snap(0.0);
+            self.painted_lift = 0.0;
+            self.compression.snap(0.0);
+            self.painted_compression = 0.0;
+            self.release = tilo_ui_base::motion::Attention::default();
+        }
         if let Some(picture) = &mut self.preview {
             let well = Miniature::new(rect).well;
             // A live picture is composited above the shell. Never let it
@@ -688,6 +703,22 @@ impl Widget for Magnify {
 
     fn magnification(&self) -> f64 {
         1.0 + self.applied
+    }
+
+    fn animation_detail(&self) -> Option<String> {
+        Some(format!(
+            "rect {:?} clip {:?}, selection {}, lift {} -> {}, press {} -> {}, growth {} -> {}, retarget {}",
+            self.rect,
+            self.clip,
+            self.selection_pending,
+            self.painted_lift,
+            self.lift_target(),
+            self.painted_compression,
+            self.compression.target(),
+            self.applied,
+            self.extra.target(),
+            self.retarget
+        ))
     }
 
     fn needs_animation_frame(&self) -> bool {

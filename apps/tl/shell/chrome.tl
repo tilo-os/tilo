@@ -656,10 +656,17 @@ action move_item(s: Shell, item: DockItem, before: DockItem) (icon: .arrow_up_do
 /// place gives. An item the person's document does not hold yet — an app running on the dock
 /// that they never pinned, which the dock drew from the shell — is pinned where it lands, so
 /// moving an app they already run keeps it on the dock after it closes.
-action place_item(s: Shell, item: DockItem, position: Int) (icon: .arrow_up_down, label: "Move") {
+action place_item(s: Shell, item: DockItem, position: Int, after_launcher: Bool = false) (
+    icon: .arrow_up_down,
+    label: "Move",
+) {
+    // Only count the fixed launcher if it still leads the list at drop time.
+    let at = if after_launcher and s.dock_items.first()?.key == .some("launcher") {
+        position + 1
+    } else { position }
     if s.dock_items.any(i -> i.key == item.key) {
         let held = s.dock_items.find(i -> i.key == item.key)
-        if let known = held { s.dock_items.move(known, to: position) }
+        if let known = held { s.dock_items.move(known, to: at) }
     } else {
         let made = DockItem(
             key: item.key,
@@ -671,7 +678,7 @@ action place_item(s: Shell, item: DockItem, position: Int) (icon: .arrow_up_down
             attention: item.attention,
         )
         s.dock_items.insert(made)
-        s.dock_items.move(made, to: position)
+        s.dock_items.move(made, to: at)
     }
     s.tuned = true
 }

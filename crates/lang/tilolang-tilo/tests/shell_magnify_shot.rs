@@ -871,6 +871,21 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
         control(name)
             .is_some_and(|rect| rect.x0 >= 0. && rect.x1 <= clock.x0 && rect.x1 - rect.x0 >= 40.)
     };
+    let launcher = |shell: &StagedWindow| {
+        let items: Vec<_> = shell
+            .accessible()
+            .into_iter()
+            .filter_map(|node| {
+                let bounds = node.bounds?;
+                (node.name.as_deref() == Some("Launcher") && bounds.y0 > 480.).then_some(bounds)
+            })
+            .collect();
+        assert_eq!(items.len(), 1, "one launcher on the taskbar");
+        let rect = items[0];
+        assert!(rect.x0 >= 0. && rect.x1 - rect.x0 >= 48., "{rect:?}");
+        rect
+    };
+    let start = launcher(&shell);
     assert!(visible(&shell, "Notes"));
     assert!(!visible(&shell, "Tasks"));
     // The layout change a window switch publishes, without touching the dock.
@@ -894,6 +909,7 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
     shell
         .harness
         .render_png(&out.join("taskbar-active-dark.png"));
+    assert_eq!(launcher(&shell), start);
     assert!(visible(&shell, "Tasks"), "{:?}", shell.said());
     let tap = |shell: &mut StagedWindow, label: &str| {
         let r = shell
@@ -912,7 +928,9 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
     };
     tap(&mut shell, "Minimize");
     assert!(visible(&shell, "Restore Tasks"), "{:?}", shell.said());
+    assert_eq!(launcher(&shell), start);
     tap(&mut shell, "Restore Tasks");
+    assert_eq!(launcher(&shell), start);
     assert!(visible(&shell, "Tasks"));
 
     // Mouse motion changes the target sizes before a click. Find the
