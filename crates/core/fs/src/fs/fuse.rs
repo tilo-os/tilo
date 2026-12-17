@@ -469,6 +469,12 @@ impl Filesystem for QuickFS {
         reason = "one dispatch point owns the bounded collaborative extended-attribute protocol"
     )]
     fn getxattr(&self, req: &Request, ino: INodeNo, name: &OsStr, size: u32, reply: ReplyXattr) {
+        // An app the device hosts is told no attribute of anything: an app reads what a file
+        // holds, never its sync state or the daemon's signal.
+        if self.apps_uid() == Some(req.uid()) {
+            reply.error(to_errno(libc::ENODATA));
+            return;
+        }
         only_the_person!(self, req, reply);
         let _answering = self.activity.begin();
         let ino = match self.layout.node(ino.0) {
@@ -668,10 +674,14 @@ impl Filesystem for QuickFS {
     /// List the extended attributes on `ino`: just `user.tilo.sync` (NUL terminated), so
     /// `getfattr` and `listxattr` discover it.
     fn listxattr(&self, req: &Request, ino: INodeNo, size: u32, reply: ReplyXattr) {
-        only_the_person!(self, req, reply);
+        let hosted = self.apps_uid() == Some(req.uid());
+        if !hosted {
+            only_the_person!(self, req, reply);
+        }
         let _answering = self.activity.begin();
-        let Node::Tree(ino) = self.layout.node(ino.0) else {
-            // The device's folders list nothing: the change signal is the daemon's alone.
+        let (Node::Tree(ino), false) = (self.layout.node(ino.0), hosted) else {
+            // The device's folders list nothing: the change signal is the daemon's alone. An app
+            // the device hosts is listed no attribute of anything, as `getxattr` tells it none.
             if size == 0 {
                 reply.size(0);
             } else {
@@ -1069,8 +1079,7 @@ impl QuickFS {
                 noreplace,
             )
         } else {
-            self.answers_apps(req.uid())
-                .and_then(|()| Err(libc::ENOTSUP))
+            self.answers_apps(req.uid()).and(Err(libc::ENOTSUP))
         };
         match renamed {
             Ok(()) => reply.ok(),
@@ -1229,12 +1238,11 @@ impl QuickFS {
     /// What `opendir` of `ino` opens: the handle its listing is read through.
     fn opened_dir(&self, caller: Asker, reader: Reader, ino: u64) -> Result<u64, i32> {
         self.answers_apps(caller.uid())?;
-        let app = match self.layout.node(ino) {
-            Node::Tree(ino) => self.reads(caller, reader, ino)?,
-            _ => {
-                self.named_if_hosted(caller)?;
-                None
-            }
+        let app = if let Node::Tree(ino) = self.layout.node(ino) {
+            self.reads(caller, reader, ino)?
+        } else {
+            self.named_if_hosted(caller)?;
+            None
         };
         // A listing an app opens lists what that app may read: its handle names the app.
         Ok(app.map_or(0, |app| {
@@ -1263,21 +1271,18 @@ impl QuickFS {
         self.answers_apps(caller.uid())?;
         let _answering = self.activity.begin();
         note_request("getattr");
-        // An app the device hosts is told of what its grant lets it read, and of nothing for a
-        // process of its account no launch names.
-        match self.layout.node(ino) {
-            Node::Tree(ino) => {
-                let reader = self.reader_for(caller.uid());
-                if reader != Reader::Person {
-                    self.reads(caller, reader, ino)?;
-                }
-                self.attr_for_request(ino, fh)
-                    .map(|attr| self.presented_to(caller, attr))
+        // An app is told of what its grant lets it read, and a process of the apps' account no
+        // launch names of nothing.
+        if let Node::Tree(ino) = self.layout.node(ino) {
+            let reader = self.reader_for(caller.uid());
+            if reader != Reader::Person {
+                self.reads(caller, reader, ino)?;
             }
-            _ => {
-                self.named_if_hosted(caller)?;
-                Ok(self.device_folder_attr(caller, ino))
-            }
+            self.attr_for_request(ino, fh)
+                .map(|attr| self.presented_to(caller, attr))
+        } else {
+            self.named_if_hosted(caller)?;
+            Ok(self.device_folder_attr(caller, ino))
         }
     }
 

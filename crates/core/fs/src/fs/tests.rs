@@ -3459,6 +3459,7 @@ mod one_account {
         );
         assert!(tree.lookup(secret, b"planted").is_none());
         assert!(tree.lookup(docs, b"mine").is_some());
+        drop(tree);
     }
 
     /// What an app is refused is not listed to it, its size and times included, and nothing of
