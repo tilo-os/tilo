@@ -2,7 +2,7 @@
 # USB-free installation round trip on one OVMF guest (design spec §9).
 #
 #   ./os/dev/test-internal-install-cycle.sh --fedora-sha256 SHA256 \
-#       (--fedora-image PATH | --fedora-url URL) \
+#       (--fedora-image PATH | --fedora-url URL | --prepared-dir DIR) \
 #       (--bundle-dir EXPORT_DIR | --installer-disk DISK) [--imager PATH] \
 #       [--release-tag imager-vX.Y.Z] [--scenario NAME] [--graphics gl|software] \
 #       [--out DIRECTORY]
@@ -49,11 +49,12 @@ evidence_py="$dev_dir/internal_cycle_evidence.py"
 die() { printf 'internal install cycle: %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,43p' "$0" >&2; exit 2; }
 
-fedora_image="" fedora_url="" fedora_sha256="" bundle_dir="" installer_disk="" imager=""
+prepared="" fedora_image="" fedora_url="" fedora_sha256="" bundle_dir="" installer_disk="" imager=""
 release_tag="${TILO_INTERNAL_CYCLE_RELEASE_TAG:-imager-v0.0.0}"
 scenario=round-trip graphics=gl out=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --prepared-dir) prepared="${2:-}"; shift 2 ;;
     --fedora-image) fedora_image="${2:-}"; shift 2 ;;
     --fedora-url) fedora_url="${2:-}"; shift 2 ;;
     --fedora-sha256) fedora_sha256="${2:-}"; shift 2 ;;
@@ -71,14 +72,21 @@ done
 case "$scenario" in round-trip|interrupt-resume|remove|boot-next-busy) ;; *) die "unknown scenario: $scenario" ;; esac
 case "$graphics" in gl) display_arg=--gl ;; software) display_arg=--2d ;; *) die "graphics must be gl or software" ;; esac
 [[ "$fedora_sha256" =~ ^[0-9a-f]{64}$ ]] || die "--fedora-sha256 must pin the Fedora Cloud Base image"
-[ -n "$fedora_image$fedora_url" ] && [ -z "$fedora_image" -o -z "$fedora_url" ] \
-  || die "pass exactly one of --fedora-image or --fedora-url"
+if [[ -n $prepared ]]; then
+  [[ -z $fedora_image$fedora_url ]] || die "a prepared disk cannot be combined with a raw Fedora input"
+else
+  [ -n "$fedora_image$fedora_url" ] && [ -z "$fedora_image" -o -z "$fedora_url" ] \
+    || die "pass exactly one of --fedora-image or --fedora-url"
+fi
 [ -n "$bundle_dir$installer_disk" ] && [ -z "$bundle_dir" -o -z "$installer_disk" ] \
   || die "pass exactly one of --bundle-dir or --installer-disk"
 [[ "$release_tag" =~ ^imager-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--release-tag must be imager-vMAJOR.MINOR.PATCH"
 
 export TILO_VM_ARCH="${TILO_VM_ARCH:-$(uname -m)}"
-[ "$TILO_VM_ARCH" = x86_64 ] || die "the round trip uses the x86_64 Fedora Cloud Base image; run it on an x86_64 KVM host"
+case "$TILO_VM_ARCH" in
+  x86_64|aarch64) ;;
+  *) die "unsupported guest architecture: $TILO_VM_ARCH" ;;
+esac
 
 # --- prerequisites: fail, never skip -------------------------------------------
 required=(qemu-img sfdisk mkfs.vfat mcopy ssh ssh-keygen scp python3 sha256sum truncate socat jq)
@@ -242,44 +250,45 @@ fi
 [[ "$imager" = /* ]] && [ -f "$imager" ] && [ -x "$imager" ] || die "--imager must be an absolute executable"
 grep -aFq "$manifest_sha256" "$imager" \
   || die "the imager's compiled-in catalog does not name this bundle (build it with os/dev/build-internal-cycle-imager.sh)"
-jq -n --arg tag "$release_tag" --arg manifest "$manifest_sha256" \
+jq -n --arg arch "$TILO_VM_ARCH" --arg tag "$release_tag" --arg manifest "$manifest_sha256" \
   --arg imager "$(sha256sum "$imager" | awk '{print $1}')" --arg fedora "$fedora_sha256" \
   --arg scenario "$scenario" --argjson target "$target_bytes" --argjson free "$free_gib" \
-  '{release_tag:$tag,manifest_sha256:$manifest,imager_sha256:$imager,fedora_image_sha256:$fedora,
+  '{architecture:$arch,release_tag:$tag,manifest_sha256:$manifest,imager_sha256:$imager,fedora_image_sha256:$fedora,
     scenario:$scenario,target_bytes:$target,unallocated_gib:$free}' > "$evidence/01-inputs.json"
 record_step 01-inputs ok evidence/01-inputs.json
 
 # --- 2. retained Fedora disk --------------------------------------------------
 phase=retained-setup
-if [ -n "$fedora_url" ]; then
-  fedora_image="$storage/fedora-cloud-base.qcow2"
-  curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 -o "$fedora_image" "$fedora_url"
+if [[ -z $prepared ]]; then
+  prepared="$storage/prepared"
+  if [[ -n $fedora_image ]]; then
+    source_args=(--fedora-image "$fedora_image")
+  else
+    source_args=(--fedora-url "$fedora_url")
+  fi
+  TILO_RUN="$storage/prep-run" TILO_VM_CYCLE="prep-$$" \
+    bash "$dev_dir/prepare-server-plan-retained.sh" "${source_args[@]}" \
+      --out "$prepared" --fedora-sha256 "$fedora_sha256" --root-growth-gib "$root_growth_gib"
 fi
-[ -f "$fedora_image" ] || die "Fedora image not found: $fedora_image"
-[ "$(sha256sum "$fedora_image" | awk '{print $1}')" = "$fedora_sha256" ] \
-  || die "Fedora Cloud Base image does not match its pinned SHA-256"
-
-# Grow a qcow2 by GIB and move the backup GPT to the new end, host-side on a
-# sparse raw copy, so the guest never sees a misplaced alternate header.
-grow_disk() {
-  local image="$1" gib="$2" raw="$cycle_dir/grow.raw"
-  qemu-img convert -f qcow2 -O raw "$image" "$raw"
-  truncate -s "+${gib}G" "$raw"
-  sfdisk --quiet --relocate gpt-bak-std "$raw"
-  qemu-img convert -f raw -O qcow2 "$raw" "$image.new"
-  mv -f "$image.new" "$image"
-  rm -f -- "$raw"
-}
-qemu-img convert -f qcow2 -O qcow2 "$fedora_image" "$retained"
-grow_disk "$retained" "$root_growth_gib"
+# The preparation job verifies Fedora's digest before booting and records the
+# flattened disk's own digest. Check both identities before opening a backing file.
+base="$prepared/prepared.qcow2"
+[[ -f $base && ! -L $base ]] || die "missing prepared Fedora disk"
+jq -e --arg original "$fedora_sha256" --arg disk "$(sha256sum "$base" | awk '{print $1}')" \
+  '.fedora_image_sha256 == $original and .prepared_sha256 == $disk' "$prepared/receipt.json" >/dev/null \
+  || die "prepared disk or Fedora image does not match the receipt"
+cp "$prepared/receipt.json" "$evidence/02-prepared.json"
+bytes=$(jq -er '.virtual_size' "$prepared/receipt.json")
+[[ $bytes =~ ^[0-9]+$ ]] || die "invalid retained disk size"
+qemu-img create -f qcow2 -F qcow2 -b "$(realpath "$base")" "$retained" \
+  "$((bytes + (free_gib << 30)))" >/dev/null
 
 mkdir -p "$storage/ssh" "$cycle_dir/seed"
 chmod 0700 "$storage/ssh"
 rm -f "$key" "$key.pub"
 ssh-keygen -q -t ed25519 -N '' -C "tilo-internal-cycle-$TILO_VM_CYCLE" -f "$key"
-# growpart/resize_rootfs are off: cloud-init would otherwise grow the root into
-# the unallocated space on every boot. The root grows exactly once, by
-# $root_growth_gib, room for the bundle; the free extent is added afterwards.
+# Give this overlay a fresh SSH key. Move the backup GPT to the new end,
+# leaving the space after Fedora's already-grown root free for the installer.
 cat > "$cycle_dir/seed/user-data" <<EOF
 #cloud-config
 growpart: {mode: 'off'}
@@ -292,7 +301,7 @@ users:
     sudo: 'ALL=(ALL) NOPASSWD:ALL'
     ssh_authorized_keys: ['$(cat "$key.pub")']
 runcmd:
-  - [bash, -c, 'set -e; src=\$(findmnt -no SOURCE / | sed "s/\\[.*//"); disk=/dev/\$(lsblk -no PKNAME "\$src"); part=\$(cat /sys/class/block/\$(basename "\$src")/partition); growpart "\$disk" "\$part"; case \$(findmnt -no FSTYPE /) in btrfs) btrfs filesystem resize max / ;; ext4) resize2fs "\$src" ;; xfs) xfs_growfs / ;; esac; touch /var/lib/tilo-cycle-root-grown']
+  - [bash, -c, 'set -eu; src=\$(findmnt -no SOURCE / | sed "s/\\[.*//"); disk=/dev/\$(lsblk -no PKNAME "\$src"); sfdisk --relocate gpt-bak-std --no-reread --no-tell-kernel "\$disk"; touch /var/lib/tilo-cycle-gpt-ready; sync']
 power_state: {mode: poweroff, timeout: 120, condition: true}
 EOF
 printf 'instance-id: tilo-cycle-%s\nlocal-hostname: retained-fedora\n' "$TILO_VM_CYCLE" > "$cycle_dir/seed/meta-data"
@@ -309,18 +318,20 @@ wait_stopped "${TILO_INTERNAL_CYCLE_FIRSTBOOT_SECONDS:-1200}" \
   || die "retained Fedora did not finish cloud-init and power off"
 copy_serial fedora-firstboot
 "$vm" stop >/dev/null 2>&1 || true
-grow_disk "$retained" "$free_gib"
 record_step 02-retained-disk ok
 
 # --- 2b. baseline evidence -----------------------------------------------------
 phase=retained
 "$vm" boot --disk "$retained" --serial "$disk_serial" "$display_arg" --no-tpm
 wait_ssh 180 || die "retained Fedora did not accept SSH"
-guest "test -e /var/lib/tilo-cycle-root-grown" || die "cloud-init did not grow the retained root"
+guest "test -e /var/lib/tilo-cycle-root-grown && test -e /var/lib/tilo-cycle-gpt-ready" \
+  || die "Fedora did not finish preparing its root and partition table"
 guest "command -v efibootmgr >/dev/null" || die "the retained Fedora lacks efibootmgr"
 guest "install -d -m 0755 $guest_dir"
 guest_copy "$evidence_py" "$guest_dir/internal_cycle_evidence.py"
 collect 02-baseline
+[ "$(jq -r .architecture "$evidence/02-baseline.json")" = "$TILO_VM_ARCH" ] \
+  || die "retained Fedora architecture does not match $TILO_VM_ARCH"
 
 # --- 3. copy in the imager and bundle -----------------------------------------
 need=$(( $(stat -c %s "$imager") + $(stat -c %s "$esp_image") + $(stat -c %s "$root_image") + (1 << 30) ))

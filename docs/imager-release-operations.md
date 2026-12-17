@@ -304,9 +304,19 @@ the same exported bundle the package job will upload. It checks refusal when
 another system has scheduled a boot, removal, interruption and resume, and a
 full install followed by a cold boot of the retained Fedora system. Compare
 `package.sha256` and each scenario’s `evidence/01-inputs.json` with the
-candidate tarball, executable and manifest. The development check
-`medium/internal-cycle-x86_64` builds a test executable and cannot qualify
-a release. Neither check qualifies Windows or ARM hardware.
+candidate tarball, executable and manifest.
+
+For iteration, run `t test internal-install-cycle-aarch64` or
+`t test internal-install-cycle-x86_64`. These use development media and the
+local runtime. They can run before the signed offline runtime is published.
+The prepared Fedora disk is shared with the server install test on x86-64.
+Compare each scenario’s `evidence/02-prepared.json` with its
+`evidence/01-inputs.json` to identify the original Fedora image and the
+prepared disk used as the overlay’s backing file.
+
+Use `medium/internal-cycle-x86_64` to rehearse the distribution medium with a
+test executable. Only the tagged check tests the packaged Imager. None of
+these VM checks qualifies Windows or a physical ARM device.
 
 Publishing a bundle does not enable Full Tilo. Builds offer it only when
 compiled with `TILO_IMAGER_INTERNAL_INSTALL=1` after the VM round trip

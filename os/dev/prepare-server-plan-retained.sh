@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The prepared retained Fedora the server plan install proof boots: Fedora Cloud
+# The retained Fedora the desktop and server install proofs boot: Fedora Cloud
 # Base (UEFI, pinned by SHA-256) grown into the machine the proof stages from,
 # with cloud-init done, its root grown, the staging tools installed and its user
 # present, powered off clean.
@@ -28,9 +28,8 @@ vm="$dev_dir/vm.sh"
 die() { printf 'server plan retained: %s\n' "$*" >&2; exit 1; }
 note() { printf 'server plan retained: %s\n' "$*" >&2; }
 
-# The same Fedora Cloud Base the Linux VM end-to-end check pins.
-default_fedora_url="https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2"
-default_fedora_sha256="28680fe5b371a5a82ebf43a31926e086a168e59949d03969c5093e7071f90b7f"
+export TILO_VM_ARCH="${TILO_VM_ARCH:-$(uname -m)}"
+source "$dev_dir/fedora-cloud-base.sh"
 
 fedora_image="" fedora_url="" fedora_sha256="" root_growth_gib=50 out=""
 while [ "$#" -gt 0 ]; do
@@ -51,9 +50,6 @@ done
 [ -n "$fedora_image" ] || fedora_url="${fedora_url:-$default_fedora_url}"
 [[ "$root_growth_gib" =~ ^[0-9]+$ ]] && [ "$root_growth_gib" -ge 1 ] \
   || die '--root-growth-gib must be a positive number of GiB'
-
-export TILO_VM_ARCH="${TILO_VM_ARCH:-$(uname -m)}"
-[ "$TILO_VM_ARCH" = x86_64 ] || die 'the server plan retained image is the x86_64 Fedora Cloud Base image'
 
 required=(qemu-img sfdisk mkfs.vfat mcopy curl sha256sum truncate jq)
 for tool in "${required[@]}"; do
@@ -90,7 +86,7 @@ trap cleanup EXIT
 if [ -z "$fedora_image" ]; then
   fedora_image="$storage/fedora-cloud-base.qcow2"
   note "fetching the pinned Fedora Cloud Base image"
-  curl --fail --location --silent --show-error --proto '=https' --tlsv1.2 -o "$fedora_image" "$fedora_url"
+  curl --retry 3 --max-time 600 --fail --location --silent --show-error --proto '=https' --tlsv1.2 -o "$fedora_image" "$fedora_url"
 fi
 [ -f "$fedora_image" ] || die "Fedora image not found: $fedora_image"
 [ "$(sha256sum "$fedora_image" | awk '{print $1}')" = "$fedora_sha256" ] \
@@ -117,7 +113,7 @@ users:
     lock_passwd: true
     sudo: 'ALL=(ALL) NOPASSWD:ALL'
 runcmd:
-  - [bash, -c, 'set -e; src=\$(findmnt -no SOURCE / | sed "s/\\[.*//"); disk=/dev/\$(lsblk -no PKNAME "\$src"); sfdisk --relocate gpt-bak-std --no-reread --no-tell-kernel "\$disk" || true; part=\$(cat /sys/class/block/\$(basename "\$src")/partition); growpart "\$disk" "\$part"; case \$(findmnt -no FSTYPE /) in btrfs) btrfs filesystem resize max / ;; ext4) resize2fs "\$src" ;; xfs) xfs_growfs / ;; esac; for try in 1 2 3; do dnf install -y --setopt=install_weak_deps=False podman util-linux efibootmgr >/dev/null && break; [ "\$try" = 3 ] && exit 1; sleep 10; done; command -v podman >/dev/null; command -v efibootmgr >/dev/null; touch /var/lib/tilo-cycle-root-grown; printf "tilo-server-plan-retained: ready\n" > /dev/ttyS0 || printf "tilo-server-plan-retained: ready\n" > /dev/console; sync']
+  - [bash, -c, 'set -e; src=\$(findmnt -no SOURCE / | sed "s/\\[.*//"); disk=/dev/\$(lsblk -no PKNAME "\$src"); sfdisk --relocate gpt-bak-std --no-reread --no-tell-kernel "\$disk" || true; part=\$(cat /sys/class/block/\$(basename "\$src")/partition); growpart "\$disk" "\$part"; case \$(findmnt -no FSTYPE /) in btrfs) btrfs filesystem resize max / ;; ext4) resize2fs "\$src" ;; xfs) xfs_growfs / ;; esac; for try in 1 2 3; do dnf install -y --setopt=install_weak_deps=False podman util-linux efibootmgr >/dev/null && break; [ "\$try" = 3 ] && exit 1; sleep 10; done; command -v podman >/dev/null; command -v efibootmgr >/dev/null; touch /var/lib/tilo-cycle-root-grown; printf "tilo-server-plan-retained: ready\n" > /dev/console; sync']
 power_state: {mode: poweroff, timeout: 120, condition: true}
 EOF
 printf 'instance-id: tilo-server-plan-prepared\nlocal-hostname: retained-fedora\n' > "$seed/meta-data"

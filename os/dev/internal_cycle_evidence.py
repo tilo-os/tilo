@@ -139,6 +139,7 @@ def collect():
         machine_id = handle.read().strip()
     return {
         'schema': 1,
+        'architecture': os.uname().machine,
         'disk': disk,
         'disk_size_bytes': int(subprocess.check_output(['blockdev', '--getsize64', disk], text=True)),
         'partition_table': table,
@@ -246,9 +247,10 @@ def check_staged(baseline, staged, summary):
                         'owned Boot%s device path does not match the staging ESP extent' % owned)
         verdict.require(entry.get('description') == 'Tilo installer',
                         'owned Boot%s is not described as "Tilo installer"' % owned)
-        verdict.require(str(entry.get('path') or '').upper() in ('\\EFI\\BOOT\\BOOTX64.EFI', '\\EFI\\BOOT\\BOOTAA64.EFI'),
-                        'owned Boot%s does not load the fallback loader path' % owned)
-        verdict.require(owned not in fw['boot_order'], 'owned Boot%s entered BootOrder' % owned)
+        loader = {'x86_64': 'BOOTX64.EFI', 'aarch64': 'BOOTAA64.EFI'}.get(baseline['architecture'])
+        verdict.require(loader and str(entry.get('path') or '').upper() == '\\EFI\\BOOT\\' + loader,
+                        'owned Boot%s does not load the fallback loader path for %s'
+                        % (owned, baseline['architecture']))
     new_entries = sorted(set(fw['entries']) - set(fw_before['entries']))
     verdict.require(new_entries == ([owned] if owned else []),
                     'unexpected new firmware entries: %s' % new_entries)

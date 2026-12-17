@@ -3,6 +3,7 @@
 # development and tagged release checks.
 #
 #   ./os/dev/ci-internal-install-cycle.sh INSTALLER_DISK OUT_DIR
+#   ./os/dev/ci-internal-install-cycle.sh --development EXPORT_DIR OUT_DIR IMAGER RETAINED_DIR
 #
 #   ./os/dev/ci-internal-install-cycle.sh EXPORT_DIR OUT_DIR SIGNED_PACKAGES
 #
@@ -23,10 +24,25 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 die() { printf 'ci-internal-install-cycle: %s\n' "$*" >&2; exit 1; }
-[ "$#" -eq 2 ] || [ "$#" -eq 3 ] || { sed -n '2,20p' "$0" >&2; exit 2; }
+if [[ ${1:-} == --development ]]; then
+  [[ ${T_REF:-} != tag:* ]] || die "development inputs require a branch"
+  [[ $# == 5 ]] || die "expected --development EXPORT_DIR OUT_DIR IMAGER RETAINED_DIR"
+  shift
+  mode=development
+elif [[ $# == 3 ]]; then
+  mode=package
+elif [[ $# == 2 ]]; then
+  mode=disk
+else
+  sed -n '2,21p' "$0" >&2
+  exit 2
+fi
 input="$1" out="$2"
-FEDORA_URL="${FEDORA_URL:-https://download.fedoraproject.org/pub/fedora/linux/releases/44/Cloud/x86_64/images/Fedora-Cloud-Base-Generic-44-1.7.x86_64.qcow2}"
-FEDORA_SHA256="${FEDORA_SHA256:-28680fe5b371a5a82ebf43a31926e086a168e59949d03969c5093e7071f90b7f}"
+export TILO_VM_ARCH="${TILO_VM_ARCH:-$(uname -m)}"
+arch=$TILO_VM_ARCH
+source "$repo/os/dev/fedora-cloud-base.sh"
+FEDORA_URL=${FEDORA_URL:-$default_fedora_url}
+FEDORA_SHA256=${FEDORA_SHA256:-$default_fedora_sha256}
 [[ "${FEDORA_URL:-}" == https://* ]] || die "FEDORA_URL must pin the Fedora Cloud Base image (https)"
 [[ "${FEDORA_SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || die "FEDORA_SHA256 must pin the Fedora Cloud Base image"
 tag="${TILO_INTERNAL_CYCLE_RELEASE_TAG:?set TILO_INTERNAL_CYCLE_RELEASE_TAG}"
@@ -40,14 +56,19 @@ case "$scenario" in
 esac
 
 if [[ ${T_REF:-} == tag:imager-v* ]]; then
-  [ "$#" -eq 3 ] && [ "$tag" = "${T_REF#tag:}" ] && [ "$scenario" = all ] \
+  [[ $mode == package ]] && [ "$tag" = "${T_REF#tag:}" ] && [ "$scenario" = all ] \
     || die "a release must exercise the packaged Imager and all scenarios for its tag"
 fi
-if [ "$#" -eq 3 ]; then
+if [[ $mode == development ]]; then
+  retained=$4
+  export_dir="$input"
+  imager="$3"
+  [[ -x $imager ]] || die "missing development Imager: $imager"
+elif [[ $mode == package ]]; then
   export_dir="$input"
   packages="$3"
-  base=tilo-imager-linux-x86_64
-  manifest="$export_dir/bundle/tilo-internal-installer-x86_64.json"
+  base=tilo-imager-linux-$arch
+  manifest="$export_dir/bundle/tilo-internal-installer-$arch.json"
   [ "$(jq -er .release_id "$manifest")" = "$tag" ] || die "wrong release bundle"
   (cd "$packages" && sha256sum --check --strict --quiet "$base.tar.gz.sha256")
   [ -s "$packages/$base.tar.gz.asc" ] || die "missing package signature"
@@ -55,42 +76,63 @@ else
   [ -f "$input" ] || die "installer disk not found: $input"
 fi
 
-# QEMU, its firmware and the tools the guest is driven with, where the job's image
-# lacks them: the same lists the other VM checks install from.
-bash "$repo/tools/ci/install-packages.sh" \
-  "$repo/tools/ci/packages/os-vm.txt" "$repo/tools/ci/packages/qemu-x86_64.txt" \
-  "$repo/tools/ci/packages/installer-cycle.txt" >/dev/null
-
+# Development runs inside the prebuilt OS VM image. It needs no compiler
+# or package manager and reads the bundle and executable from its dependencies.
 mkdir -p "$out" "$storage_root"
-imager="$storage_root/imager"
-rm -f "$imager"
-if [ "$#" -eq 3 ]; then
-  # Extract only the executable. Its embedded manifest digest is checked by
-  # test-internal-install-cycle.sh before it is copied into the retained OS.
-  tar -xOzf "$packages/$base.tar.gz" "$base/tilo-imager-bin" >"$imager"
-  chmod 0755 "$imager"
-  sha256sum "$packages/$base.tar.gz" >"$out/package.sha256"
-else
-  export_dir="$out/export"
-  rm -rf "$export_dir"
-  # Never remove inputs from the release check's read-only bundle.
-  trap 'rm -f -- "$export_dir"/bundle/*.img' EXIT
-  "$repo/os/dev/export-internal-bundle.sh" "$input" x86_64 "$tag" "$export_dir"
-  "$repo/os/dev/build-internal-cycle-imager.sh" "$export_dir" "$tag" "$imager"
+work=$(mktemp -d /var/tmp/ic.XXXXXXXX)
+cleanup() {
+  rm -rf -- "$work"
+  if [[ -n ${scratch:-} ]]; then rm -rf -- "$scratch"; fi
+  if [[ -n ${temporary_export:-} ]]; then
+    rm -f -- "$temporary_export"/bundle/*.img
+  fi
+}
+temporary_export=
+scratch=
+trap cleanup EXIT
+# Keep the firmware variables off the small /run mount, especially on ARM.
+# vm.sh derives and validates its private directory from this root and the cycle.
+export XDG_RUNTIME_DIR=$work
+unset TILO_RUN TILO_CYCLE_DIR
+if [[ $mode != development ]]; then
+  bash "$repo/tools/ci/install-packages.sh" \
+    "$repo/tools/ci/packages/os-vm.txt" "$repo/tools/ci/packages/qemu-$arch.txt" \
+    "$repo/tools/ci/packages/installer-cycle.txt" >/dev/null
+  imager="$storage_root/imager"
+  rm -f "$imager"
+  if [[ $mode == package ]]; then
+    # Extract only the executable. Its embedded manifest digest is checked by
+    # test-internal-install-cycle.sh before it is copied into the retained OS.
+    tar -xOzf "$packages/$base.tar.gz" "$base/tilo-imager-bin" >"$imager"
+    chmod 0755 "$imager"
+    sha256sum "$packages/$base.tar.gz" >"$out/package.sha256"
+  else
+    export_dir="$out/export"
+    rm -rf "$export_dir"
+    temporary_export=$export_dir
+    "$repo/os/dev/export-internal-bundle.sh" "$input" "$arch" "$tag" "$export_dir"
+    "$repo/os/dev/build-internal-cycle-imager.sh" "$export_dir" "$tag" "$imager"
+  fi
+  retained="$work/retained"
+  bash "$repo/os/dev/prepare-server-plan-retained.sh" --out "$retained" \
+    --fedora-url "$FEDORA_URL" --fedora-sha256 "$FEDORA_SHA256"
 fi
-
 failed=()
 port="${TILO_INTERNAL_CYCLE_FIRST_SSH_PORT:-22220}"
 for name in "${scenarios[@]}"; do
+  # A completed run leaves the evidence, never its temporary disk or SSH key.
+  scratch=$(mktemp -d "$storage_root/$name.XXXXXXXX")
   port=$((port + 1))
   if ! TILO_VM_CYCLE="internal-$run_id-$name" TILO_SSH_PORT="$port" \
-      TILO_INTERNAL_CYCLE_STORAGE="$storage_root/$name" \
+      TILO_INTERNAL_CYCLE_STORAGE="$scratch" \
       "$repo/os/dev/test-internal-install-cycle.sh" \
-        --fedora-url "$FEDORA_URL" --fedora-sha256 "$FEDORA_SHA256" \
+        --prepared-dir "$retained" --fedora-sha256 "$FEDORA_SHA256" \
         --bundle-dir "$export_dir" --imager "$imager" --release-tag "$tag" \
         --scenario "$name" --graphics software --out "$out/$name"; then
     failed+=("$name")
   fi
+  rm -rf -- "$scratch"
+  scratch=
 done
 [ "${#failed[@]}" -eq 0 ] || die "failed scenarios: ${failed[*]}"
 printf 'internal install cycle passed: %s\n' "${scenarios[*]}"

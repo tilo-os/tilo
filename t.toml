@@ -7071,20 +7071,25 @@ default = false
 # backs its per-cycle overlay with it instead of repeating the first boot and a dnf install.
 # It holds no key: a run adds its own through a NoCloud seed on its boot.
 [[check]]
-name = "server-plan-retained"
+name = "{retained}"
 # The pinned Fedora Cloud Base image comes from Fedora's download service and the guest's dnf
 # from Fedora's mirrors; no fixed host list names them.
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
-run = "TILO_DISTROBOX= TILO_ACCEL=kvm bash os/dev/prepare-server-plan-retained.sh --out /target/server-plan-retained"
-needs = ["tilo-vm-tool-x86_64"]
+run = "TILO_VM_ARCH={arch} TILO_DISTROBOX= TILO_ACCEL=kvm bash os/dev/prepare-server-plan-retained.sh --out /target/server-plan-retained"
+needs = ["tilo-vm-tool-{arch}"]
 # QEMU runs in the job sandbox, as the proof's does.
-image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
-requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/server-plan-retained/**"]
 timeout_secs = 1800
 default = false
+[check.matrix]
+arch = [
+    { arch = "x86_64", retained = "server-plan-retained" },
+    { arch = "aarch64", retained = "server-plan-retained-aarch64" },
+]
 
 # The retry itself: the proof run on the fetched base with this tree's layers in
 # the installed server and the owner's device (tools/ci/server-plan-retry.sh proof), from a
@@ -7314,6 +7319,56 @@ default = false
 on = ["dispatch"]
 id_token = ["sts.amazonaws.com"]
 dispatch_inputs = { live_base_image = "" }
+
+# Keep the live disk export and native executable out of the KVM guest. A change
+# to the driver or evidence comparisons reuses both, and neither needs a signed
+# release runtime. Only release/internal-cycle uses the packaged release binary.
+[[check]]
+name = "internal-cycle-bundle-{arch}"
+run = "TMPDIR=/var/tmp bash os/dev/export-internal-bundle.sh /target/publish/dev-installer-medium/{arch}/disk.qcow2 {arch} imager-v0.0.0 /target/internal-cycle/bundle-{arch}"
+needs = ["dev-installer-medium-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+requires = ["arch={arch}", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/internal-cycle/bundle-{arch}/**"]
+timeout_secs = 3600
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "internal-cycle-imager-{arch}"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = "bash os/dev/build-internal-cycle-imager.sh /target/internal-cycle/bundle-{arch} imager-v0.0.0 /target/internal-cycle/imager-{arch}"
+needs = ["internal-cycle-bundle-{arch}"]
+env = { CARGO_PROFILE_RELEASE_LTO = "off", CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16" }
+requires = ["arch={arch}"]
+outputs = ["/target/internal-cycle/imager-{arch}"]
+timeout_secs = 7200
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "internal-install-cycle-{arch}"
+run = "bash os/dev/ci-internal-install-cycle.sh --development /target/internal-cycle/bundle-{arch} /target/internal-cycle/evidence-{arch} /target/internal-cycle/imager-{arch} /target/server-plan-retained"
+needs = ["{retained}", "internal-cycle-bundle-{arch}", "internal-cycle-imager-{arch}", "tilo-vm-tool-{arch}"]
+image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_RELEASE_TAG = "imager-v0.0.0", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }
+requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
+isolation = "nested"
+outputs = ["/target/internal-cycle/evidence-{arch}/**"]
+evidence = ["/target/internal-cycle/evidence-{arch}/**"]
+cache = false
+timeout_secs = 14400
+heavy = true
+default = false
+on = ["dispatch"]
+[check.matrix]
+arch = [
+    { arch = "x86_64", retained = "server-plan-retained" },
+    { arch = "aarch64", retained = "server-plan-retained-aarch64" },
+]
 
 # The USB-free installation round trip on the x86-64 release medium: a retained Fedora stages the
 # internal bundle, reboots into the staged installer, installs Tilo beside it, and comes back to

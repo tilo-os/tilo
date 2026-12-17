@@ -324,23 +324,27 @@ mapping, and its filesystem into the freed space. Any mismatch leaves every
 partition untouched and logs why; an interrupted reclaim resumes from the
 disk's actual state on the next run.
 
-The VM round trip `os/dev/test-internal-install-cycle.sh` (CI: the opt-in
-`internal-install-cycle` job of the release workflow) exercises this path end to
-end. It uses a real Fedora Cloud Base guest pinned by SHA-256, with at least
-120 GiB unallocated after its root:
-1. The real Imager stages the bundle from Fedora.
-2. The firmware's BootNext starts the staged installer, which is driven by
-   keyboard, pointer and OCR, including the Review lines above.
-3. The installed Tilo boots once, completes its first sign-in and reclaims the
+To rehearse a USB-free installation on Fedora, run
+`t test internal-install-cycle-aarch64` or
+`t test internal-install-cycle-x86_64`. Each uses native KVM, a development
+installer and a Fedora Cloud Base image pinned by SHA-256. The guest starts
+with at least 120 GiB of unallocated space after its root partition.
+
+1. Imager stages the bundle on the disk Fedora is using. The test verifies
+   the staging partitions and the firmware entry for the guest architecture.
+2. BootNext starts the staged installer. The test drives the installer through
+   its published actions and checks the review screen and disk plan.
+3. The installed system boots once, completes first sign-in and reclaims the
    staging space.
-4. A cold boot without BootNext must start Fedora again, with its BootOrder,
+4. A cold boot without BootNext must start Fedora again with its boot order,
    ESP loaders and partitions unchanged.
 
-Separate scenarios cover an interrupted helper resuming, `remove`, and a
-foreign BootNext refused with `boot-next-busy`. The helper accepts only
-releases in the Imager's compiled-in catalog, so the harness builds a test
-Imager for the exported bundle with `os/dev/build-internal-cycle-imager.sh`,
-which uses the production catalog merger. Every step leaves JSON evidence.
+Separate scenarios interrupt and resume a write, remove a staged installer,
+and verify that Imager refuses to overwrite another system’s pending boot.
+Each starts from a fresh disk overlay and uses its own SSH key. The prepared
+Fedora disk, exported bundle and matching Imager executable can be reused
+between runs. See [release operations](imager-release-operations.md) for
+the separate checks on the distribution medium and signed package.
 
 ## Account setup and first boot
 

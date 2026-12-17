@@ -65,7 +65,7 @@ def part(uuid_, kind, first, last, name=''):
 def baseline():
     fedora = entry(FEDORA_ESP, 4096, 204800, '\\EFI\\fedora\\shimx64.efi', 'Fedora')
     return {
-        'schema': 1, 'disk': '/dev/vda', 'disk_size_bytes': (S_ROOT[1] + 10 * GIB) * 512,
+        'schema': 1, 'architecture': 'x86_64', 'disk': '/dev/vda', 'disk_size_bytes': (S_ROOT[1] + 10 * GIB) * 512,
         'partition_table': {'sectorsize': 512, 'partitions': [
             part('11111111-0000-4000-8000-000000000001', '21686148-6449-6e6f-744e-656564454649', 2048, 4095),
             part(FEDORA_ESP, evidence.ESP_TYPE, 4096, 208895),
@@ -155,6 +155,14 @@ class EvidenceTests(unittest.TestCase):
                                      capture_output=True, text=True)
                 self.assertEqual(bad.returncode, 1)
                 self.assertFalse(json.loads(bad.stdout)['ok'])
+
+    def test_boot_next_must_start_the_retained_machines_architecture(self):
+        before, after = baseline(), staged()
+        before['architecture'] = after['architecture'] = 'aarch64'
+        wrong = evidence.check_staged(before, after, summary())
+        self.assertTrue(any('fallback loader' in failure for failure in wrong.failures))
+        after['firmware']['entries']['0100']['path'] = r'\EFI\BOOT\BOOTAA64.EFI'
+        self.assertEqual(self.failures(evidence.check_staged(before, after, summary())), [])
 
     def test_layout_contracts(self):
         with self.subTest(phase="staged_contract_accepts_the_spec_layout"):
@@ -251,6 +259,14 @@ if [ {done} = 1 ]; then exec sleep 10; fi
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn('no partial write-root', result.stderr)
 
+    def test_release_refuses_development_executable(self):
+        cycle = HARNESS.with_name('ci-internal-install-cycle.sh')
+        result = subprocess.run(['bash', cycle, '--development', 'bundle', 'out', '/bin/true', 'retained'],
+                                env=dict(os.environ, T_REF='tag:imager-v1.2.3'),
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('development inputs require a branch', result.stderr)
+
     def test_release_requires_the_packaged_binary_and_matching_bundle(self):
         cycle = REPO / 'os/dev/ci-internal-install-cycle.sh'
         with tempfile.TemporaryDirectory() as directory:
@@ -265,7 +281,7 @@ if [ {done} = 1 ]; then exec sleep 10; fi
                 ('all', [root], 'wrong release bundle'),
             ]:
                 with self.subTest(scenario=scenario, packages=packages):
-                    env = dict(os.environ, T_REF='tag:imager-v1.2.3',
+                    env = dict(os.environ, T_REF='tag:imager-v1.2.3', TILO_VM_ARCH='x86_64',
                                TILO_INTERNAL_CYCLE_RELEASE_TAG='imager-v1.2.3', SCENARIO=scenario)
                     result = subprocess.run(['bash', cycle, root, out, *packages],
                                             env=env, capture_output=True, text=True)
