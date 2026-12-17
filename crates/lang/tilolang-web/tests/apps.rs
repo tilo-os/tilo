@@ -647,9 +647,9 @@ fn typing_in_a_note_offers_only_the_edited_paragraph_of_its_bound_body() {
         &options.to_string(),
     );
     let page = handle(&answer);
-    let editor = answer["body"]
-        .as_str()
-        .expect("a note")
+    let body = answer["body"].as_str().expect("a note");
+    assert!(body.contains("<strong>First</strong>"));
+    let editor = body
         .split_once(r#"<textarea class="w-block-editor""#)
         .expect("body editor")
         .1

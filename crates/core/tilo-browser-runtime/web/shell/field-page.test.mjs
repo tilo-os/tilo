@@ -191,6 +191,85 @@ test('peer paragraphs follow a live note without moving the selection to other w
   });
 });
 
+test('styled paragraphs follow peer edits and send the text surrounding a real keystroke', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_set_reading(_, id, heading) {
+      return JSON.stringify({ok:true, handle:1, body:'<div class="w-prose-field">'
+        + '<textarea class="w-block-editor" data-a="edit" data-k="words" data-field="body"'
+        + ' data-record="tl:so.tilo.notes:root-book/one">' + heading + '\\nGreen lake</textarea>'
+        + '<div class="w-block-prose" hidden><div role="heading">' + heading + '</div>'
+        + '<div><strong>Green</strong> lake</div></div></div>'});
+    }
+    export function web_open_app() { return web_set_reading(1, 'body', 'Oak'); }
+    export function web_act(_, raw) {
+      window.sent = JSON.parse(raw);
+      return web_set_reading(1, 'body', 'Old answer');
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const client = {workspace:'garden', peer:{userPublicKey:'editor'}, onChanges(){return ()=>{};}};
+    await new Promise(onReady => window.pane = mountTilolangApp({client, container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady}));
+    window.prose = pane.surface.querySelector('.w-block-prose');
+    prose.focus();
+    document.getSelection().collapse(prose.querySelector('strong').firstChild, 5);
+    pane.setReading('body', 'Oak tree');
+  })()`);
+  await tab.send('Input.insertText', {text:'🌿'});
+  assert.deepEqual(await tab.evaluate(`[sent.note.before, sent.text, prose.innerText,
+    prose === document.activeElement, prose.querySelector('strong').textContent]`),
+    ['Oak tree\nGreen lake', 'Oak tree\nGreen🌿 lake', 'Oak tree\nGreen🌿 lake', true, 'Green🌿']);
+  await tab.evaluate('document.getSelection().collapse(prose.lastChild, prose.lastChild.childNodes.length)');
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  assert.equal(await tab.evaluate('sent.text'), 'Oak tree\nGreen🌿 lake\n');
+  await tab.evaluate('document.getSelection().selectAllChildren(prose.firstChild)');
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Backspace',code:'Backspace',windowsVirtualKeyCode:8});
+  assert.equal(await tab.evaluate('sent.text'), '\nGreen🌿 lake\n');
+});
+
+test('standalone touch document pages tools without clipping the document or covering actions', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const buttons = Array.from({length:14}, (_,i) => '<button class="w-btn icon-only">' + i + '</button>').join('');
+  const html = '<div style="width:320px"><header class="w-nav-head"><div class="w-nav-head-lead">' +
+    '<button class="w-btn w-sidebar-toggle">☰</button></div><div class="w-toolbar">' + buttons +
+    '</div><div class="w-nav-actions"><button class="w-btn icon-only">+</button></div></header>' +
+    '<textarea rows="1" class="w-block-editor" data-autogrow>' + 'Line\n'.repeat(30) + '</textarea></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}, css:${JSON.stringify(css)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const layout = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady}));
+    const root = pane.surface;
+    const tools = root.querySelector('.w-toolbar');
+    const note = root.querySelector('textarea');
+    const [prev, next] = root.querySelectorAll('.w-tool-page');
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const rect = el => el.getBoundingClientRect();
+    const start = prev.disabled && !next.disabled;
+    for (let i = 0; i < 15 && !next.disabled; i++) {
+      next.click();
+      await new Promise(requestAnimationFrame);
+    }
+    return [start, next.offsetWidth, next.disabled, !prev.disabled,
+      rect(tools.lastElementChild).right <= rect(next).left + 1,
+      rect(next).right <= rect(root.querySelector('.w-nav-actions')).left + 1,
+      note.clientHeight > 180 && note.scrollHeight <= note.clientHeight + 1];
+  })()`);
+  assert.deepEqual(layout, [true, 44, true, true, true, true, true]);
+});
+
 test('a paragraph offer that arrives after a workspace switch cannot write the note', async t => {
   const tab = await fixture(t, `
     export default function init() {}

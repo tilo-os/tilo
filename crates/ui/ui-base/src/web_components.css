@@ -1361,7 +1361,21 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   resize: none;
   overflow: hidden;
 }
-.w-block-editor[data-autogrow] { min-height: 36px; overflow-y: auto; }
+.w-block-editor[data-autogrow] { min-height: 36px; overflow-y: auto; field-sizing: content; flex: none; }
+.w-prose-field { display: contents; }
+.w-block-prose {
+  flex: none; padding-block: 6px; min-height: 36px;
+  font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+  caret-color: var(--tilo-accent); outline: none; cursor: text;
+  & > div + div { margin-block-start: .5em; }
+  & > [role="heading"] { font-weight: 650; font-size: 1.1em; line-height: 1.25; }
+  & > [aria-level="1"] { font-size: 1.375em; }
+  & > [aria-level="2"] { font-size: 1.2em; }
+  & > div + [role="heading"] { margin-block-start: 1.15em; }
+}
+.w-page[data-layout-page]:has(.w-block-prose:not([hidden])) .w-input.title {
+  font-size: 26px; line-height: 1.25; height: auto;
+}
 .w-block-editor::placeholder {
   color: var(--tilo-text-tertiary, var(--tilo-text-dim));
 }
@@ -3266,8 +3280,19 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 .w-window-frame.controls-leading { --window-insets: var(--window-controls) 10px; }
 .w-nav-head > .w-tool-page { display: none; }
-@container app-window (width >= 260px) {
-  .w-nav-head.shares-document[data-paged] > .w-tool-page {
+/* A standalone document has the same scrollable commands as an embedded
+   one. Reserve the navigation and action targets before sizing the strip. */
+.w-nav-head.document-tools {
+  container: document-tools / inline-size;
+  gap: 0;
+  & > .w-nav-head-lead { flex: none; }
+  & > .w-nav-head-lead:empty { display: none; }
+  & > .w-toolbar {
+    min-width: 0; gap: 2px; padding-inline: 0; flex-wrap: nowrap; overflow-x: auto;
+    scrollbar-width: none; border: none; background: transparent;
+    @media (forced-colors: active) { scrollbar-width: auto; }
+  }
+  &[data-paged] > .w-tool-page {
     display: inline-flex; flex: none; width: 32px; height: 36px; padding: 0;
     color: var(--tilo-text); border-radius: var(--tilo-control-radius, 8px);
     &:disabled { opacity: .28; }
@@ -3275,10 +3300,30 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       content: ""; width: 7px; height: 7px; border: solid currentColor;
       border-width: 1.5px 1.5px 0 0; rotate: 45deg;
     }
-    &[data-step="-1"] { order: -1; }
     &[data-step="-1"]::before { rotate: -135deg; }
     &:dir(rtl)::before { scale: -1 -1; }
   }
+  &:not(.shares-document) {
+    padding: 4px 10px;
+    & > .w-nav-actions { margin-inline-start: auto; padding-inline-start: 6px; }
+  }
+  @media (pointer: coarse) {
+    & > .w-toolbar > .w-btn.icon-only, &[data-paged] > .w-tool-page,
+    & :is(.w-sidebar-toggle, .w-nav-actions .w-btn.icon-only) {
+      width: 44px; height: 44px;
+    }
+  }
+}
+@container document-tools (width < 600px) {
+  .w-nav-actions .w-kbd { display: none; }
+}
+@container document-tools (width < 440px) {
+  .w-nav-actions > .w-btn.primary:has(> svg) {
+    width: 44px; height: 44px; padding: 0;
+    & > span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  }
+}
+@container app-window (width >= 260px) {
   .w-window-bar.shares-document,
   .w-window-bar:has(+ .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead:empty + .w-toolbar) {
     position: absolute; inset: 0 0 auto auto; z-index: 2;
@@ -3291,12 +3336,6 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   .w-nav-head.shares-document,
   .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head:has(> .w-nav-head-lead:empty + .w-toolbar) {
     height: 56px; padding-inline: var(--window-insets); justify-content: start; gap: 0;
-    & > .w-nav-head-lead:empty { display: none; }
-    & > .w-toolbar {
-      gap: 2px; padding-inline: 0; flex-wrap: nowrap; overflow-x: auto;
-      scrollbar-width: none; border: none; background: transparent;
-      @media (forced-colors: active) { scrollbar-width: auto; }
-    }
   }
 }
 /* With the sidebar folded, the overview title and actions are the
@@ -3991,7 +4030,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 @keyframes strip-start { from { --strip-start-fade: 0px; } to { --strip-start-fade: 24px; } }
 @keyframes strip-end { from { --strip-end-fade: 24px; } to { --strip-end-fade: 0px; } }
 @supports (animation-timeline: scroll(self inline)) {
-  .w-nav-head.shares-document > .w-toolbar,
+  .w-nav-head.document-tools > .w-toolbar,
   .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm),
   .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room]) {
     --run-direction: to bottom;

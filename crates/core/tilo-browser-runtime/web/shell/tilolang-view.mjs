@@ -361,6 +361,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     return;
   }
 
+  if (next.heldEditor === existing) return;
   // Keep brief feedback while unrelated parts of an answer stream in.
   if (existing.hasAttribute('data-copied') && next.hasAttribute('data-copy-code') &&
       existing.dataset.copyDone === next.dataset.copyDone &&
@@ -382,7 +383,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'open' && keepOpen) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
-    if (attr === 'data-paged' && existing.classList.contains('shares-document')) continue;
+    if (attr === 'data-paged' && existing.classList.contains('document-tools')) continue;
     if (attr === 'data-show' && existing.classList.contains('w-history-jump')) continue;
     if (attr === 'popover' && existing.matches('.w-msg > .w-hover-toolbar')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
@@ -821,19 +822,22 @@ function navigateStrip(event, lane, shortcut, vertical = false) {
 // Measure against the space without the arrows so widening a window always restores it.
 function documentTools(surface) {
   const win = surface.ownerDocument.defaultView;
-  const selector = '.w-nav-head.shares-document > .w-toolbar';
+  const selector = '.w-nav-head.document-tools > .w-toolbar';
   function update(strip) {
     const head = strip.parentElement;
-    const next = head?.lastElementChild;
-    if (!next?.matches('.w-tool-page')) return;
+    const next = head.querySelector(':scope > .w-tool-page[data-step="1"]');
+    if (!next) return;
     const prev = head.querySelector(':scope > .w-tool-page');
     const width = strip.clientWidth, total = strip.scrollWidth;
     const room = width + prev.offsetWidth + next.offsetWidth;
     const at = Math.abs(strip.scrollLeft);
-    // Keep at least 80px of commands between the two 32px buttons.
-    head.toggleAttribute('data-paged', room >= 144 && total > room);
+    // Reserve at least 80px for commands between the paging buttons.
+    const paged = room >= (win.matchMedia('(pointer: coarse)').matches ? 168 : 144) && total > room;
+    if (paged !== head.hasAttribute('data-paged')) {
+      head.toggleAttribute('data-paged', paged);
+    }
     prev.toggleAttribute('disabled', at < 1);
-    next.toggleAttribute('disabled', at >= total - width - 1);
+    next.toggleAttribute('disabled', at >= total - strip.clientWidth - 1);
   }
   const observer = new win.ResizeObserver(entries => {
     // Observe the header. Showing the buttons changes the strip's own width.
@@ -880,14 +884,6 @@ function composePageHeaders(root) {
       if (docHead?.querySelector(':scope > .w-nav-head-lead:empty + .w-toolbar')) {
         bar.classList.add('shares-document');
         docHead.classList.add('shares-document');
-        for (const [step, label] of [[-1, 'Previous tools'], [1, 'Next tools']]) {
-          const page = docHead.ownerDocument.createElement('button');
-          page.type = 'button';
-          page.className = 'w-btn plain icon-only w-tool-page';
-          page.dataset.step = step;
-          page.setAttribute('aria-label', label);
-          docHead.appendChild(page);
-        }
       }
     }
     if (!shell.matches('.overview-only')) continue;
@@ -898,6 +894,19 @@ function composePageHeaders(root) {
     }
   }
   for (const header of root.querySelectorAll('.w-nav-head')) {
+    const commands = header.querySelector(':scope > .w-toolbar');
+    if (commands && !commands.querySelector(':scope > :not(button,.w-toolbar-sep)')) {
+      header.classList.add('document-tools');
+      for (const [step, label] of [[-1, 'Previous tools'], [1, 'Next tools']]) {
+        const page = header.ownerDocument.createElement('button');
+        page.type = 'button';
+        page.className = 'w-btn plain icon-only w-tool-page';
+        page.dataset.step = step;
+        page.setAttribute('aria-label', label);
+        if (step < 0) commands.before(page);
+        else commands.after(page);
+      }
+    }
     // Prefer the toolbar shortcut (which can also navigate to the new
     // resource) over its generated command in this same header.
     const toolbar = header.querySelector(':scope > .w-nav-actions');
@@ -2684,6 +2693,68 @@ export function mountTilolangApp({
   const noteEditor = 'textarea.w-block-editor[data-record][data-field]';
   const deferredParagraphs = new WeakMap();
 
+  const deferredProse = new WeakMap();
+  const boundEditor = node => node?.matches?.('.w-block-prose') ? node.parentElement.firstElementChild : node;
+
+  // Reading innerText here would force layout on every keystroke and save
+  // Chromium's caret placeholder (<br> or a second terminal newline).
+  function proseText(prose) {
+    const lines = [];
+    for (const node of prose.childNodes) {
+      const text = node.textContent.replace(/\n\n$/, '\n');
+      if (node.nodeName === 'DIV') lines.push(text);
+      else if (!lines.length) lines.push(text);
+      else lines[lines.length - 1] += text;
+    }
+    return lines.join('\n');
+  }
+
+  // Keep the textarea as the single signed binding. Enable styled editing
+  // only where pasted HTML is stripped by the browser and each block maps
+  // exactly to one line. A draft owns its DOM selection and native undo stack.
+  function prepareProse(root) {
+    if (resolvedAppId !== 'so.tilo.notes' || !client?.peer) return;
+    for (const field of root.querySelectorAll(noteEditor)) {
+      let wrap = field.parentElement;
+      if (!wrap?.matches('.w-prose-field')) {
+        wrap = doc.createElement('div');
+        wrap.className = 'w-prose-field';
+        field.before(wrap);
+        wrap.append(field);
+      }
+      wrap.dataset.k = field.dataset.k + '~prose';
+      const prose = wrap.querySelector(':scope > .w-block-prose');
+      if (prose) {
+        try { prose.contentEditable = 'plaintext-only'; } catch { continue; }
+        prose.hidden = false;
+        field.hidden = true;
+      }
+      const current = noteDraft?.control ?? boundEditor(doc.activeElement);
+      if (!current?.matches?.(noteEditor) || !surface.contains(current)
+          || current.dataset.record !== field.dataset.record || current.dataset.field !== field.dataset.field
+          || current.dataset.k !== field.dataset.k || (!prose && !current.hidden)) continue;
+      wrap.heldEditor = current.parentElement;
+      if (noteDraft) continue;
+      deferredProse.set(current, wrap);
+      // A peer can edit a different paragraph without invalidating this
+      // selection. Structural changes and selected blocks wait until blur.
+      const live = current.parentElement.querySelector(':scope > .w-block-prose');
+      const selection = doc.getSelection();
+      if (!live || !prose || !selection?.rangeCount || live.childElementCount !== prose.childElementCount
+          || live.childNodes.length !== live.childElementCount) continue;
+      const lines = current.value.split('\n');
+      if (lines.length !== live.childElementCount) continue;
+      const range = selection.getRangeAt(0);
+      for (const [i, block] of [...live.children].entries()) {
+        const incoming = prose.children[i];
+        if (range.intersectsNode(block) || block.isEqualNode(incoming)) continue;
+        block.replaceWith(incoming.cloneNode(true));
+        lines[i] = incoming.textContent;
+      }
+      current.value = lines.join('\n');
+    }
+  }
+
   // Morphing normally leaves a focused textarea alone. Let other paragraphs
   // catch up without moving the selection within the person's own paragraph.
   // A change to the selection itself waits until the person leaves the field.
@@ -2854,12 +2925,13 @@ export function mountTilolangApp({
 
   const nativeSizing = doc.defaultView?.CSS?.supports('field-sizing', 'content');
   function autogrowTextarea(ta) {
-    if (!ta || ta.tagName !== 'TEXTAREA') return;
+    if (!ta || ta.hidden || ta.tagName !== 'TEXTAREA') return;
     // Let the browser wrap and shrink the composer, including on a pane resize.
-    if (nativeSizing && ta.matches('.w-docked-foot textarea.w-input') &&
+    const documentBody = ta.matches('.w-block-editor[data-autogrow]');
+    if (nativeSizing && (documentBody || ta.matches('.w-docked-foot textarea.w-input')) &&
         !ta.hasAttribute('data-autogrow-max') && !ta.hasAttribute('data-autogrow-min')) return;
     ta.style.height = 'auto';
-    const max = Number(ta.dataset?.autogrowMax) || 180;
+    const max = Number(ta.dataset?.autogrowMax) || (documentBody ? Infinity : 180);
     const min = Number(ta.dataset?.autogrowMin) || 36;
     const next = Math.min(max, Math.max(min, ta.scrollHeight || min));
     ta.style.height = `${next}px`;
@@ -3800,6 +3872,7 @@ export function mountTilolangApp({
     const active = doc.activeElement;
     if (wasEmpty && !isBrowser()) {
       surface.innerHTML = html;
+      if (html.includes('w-block-editor')) prepareProse(surface);
       if (reorder) prepareRuns(surface);
       if (html.includes('w-nav-head')) composePageHeaders(surface);
       if (html.includes('data-opens-item')) composeOverview(surface);
@@ -3807,6 +3880,7 @@ export function mountTilolangApp({
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
+      if (html.includes('w-block-editor')) prepareProse(tpl.content);
       if (isBrowser()) prepareBrowserPage(surface, tpl.content, submitted);
       if (reorder) prepareRuns(tpl.content);
       if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
@@ -3815,7 +3889,7 @@ export function mountTilolangApp({
       if (resolvedAppId === 'so.tilo.notes' && !noteDraft && active?.matches?.(noteEditor)
           && surface.contains(active)) {
         const next = tpl.content.querySelector(noteEditor);
-        if (next && next.dataset.record === active.dataset.record && next.dataset.field === active.dataset.field
+        if (next && !next.hidden && next.dataset.record === active.dataset.record && next.dataset.field === active.dataset.field
             && next.dataset.k === active.dataset.k) refreshParagraphs(active, next.value);
       }
       flights?.before(tpl.content);
@@ -4544,7 +4618,7 @@ export function mountTilolangApp({
   // horizontal gestures, zoom, and scrolling the surrounding page at a stop.
   surface.addEventListener('wheel', ev => {
     if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-    const strip = ev.target.closest?.('.w-scroll, .w-nav-head.shares-document > .w-toolbar');
+    const strip = ev.target.closest?.('.w-scroll, .w-nav-head.document-tools > .w-toolbar');
     if (dock && strip?.matches('.w-chrome-body .strip:has(.w-magnify)')) return dock.wheel(ev, strip);
     if (ev.deltaX || !ev.deltaY) return;
     if (!strip?.matches('.strip.across, .w-toolbar') || strip.scrollWidth <= strip.clientWidth) return;
@@ -4696,13 +4770,16 @@ export function mountTilolangApp({
   // Input & change handling for `<input>`, `<textarea>`, `<select>`, `<input type="range">`
   const noteBefore = new WeakMap();
   surface.addEventListener('beforeinput', ({target}) => {
+    target = boundEditor(target);
     if (resolvedAppId === 'so.tilo.notes' && target.matches?.(noteEditor)) {
+      deferredProse.delete(target);
       deferredParagraphs.delete(target);
       noteBefore.set(target, {record: target.dataset.record, field: target.dataset.field, before: target.value});
     }
   });
   surface.addEventListener('input', ev => {
-    const el = ev.target;
+    const el = boundEditor(ev.target);
+    if (el !== ev.target) el.value = proseText(ev.target);
     pendingQuestions.delete(el);
     if (el?.matches?.(recordEditor)) lastEditorKey = el.dataset.k;
     if (el?.tagName === 'TEXTAREA' && (el.hasAttribute?.('data-autogrow') || el.closest?.('.w-docked-foot'))) {
@@ -4791,6 +4868,13 @@ export function mountTilolangApp({
 
   surface.addEventListener('focusout', ({target}) => {
     flushPendingEditPressed();
+    target = boundEditor(target);
+    const next = deferredProse.get(target);
+    deferredProse.delete(target);
+    if (!noteDraft && next && surface.contains(target)) {
+      morphChildren(target.parentElement, next, null, false);
+      autogrowTextarea(target);
+    }
     if (!noteDraft && deferredParagraphs.has(target)) target.value = deferredParagraphs.get(target);
     deferredParagraphs.delete(target);
   });

@@ -44,6 +44,11 @@ impl WebRender for BlockEditor {
             .or_else(|| props.value.as_ref().map(rich_plain_text))
             .unwrap_or_else(|| props.markdown.state.get());
         let ph = props.placeholder.as_deref().unwrap_or("Start writing…");
+        let rich = props.rich.state.get();
+        let prose = ctx.has_binding() && editable_prose(&rich, &text);
+        if prose {
+            out.push_str(r#"<div class="w-prose-field">"#);
+        }
         out.push_str(
             "<textarea class=\"w-block-editor\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\"",
         );
@@ -54,7 +59,64 @@ impl WebRender for BlockEditor {
             escape(ph),
             escape(&text)
         );
+        if prose {
+            // One browser editing host preserves selection across paragraphs.
+            // The bound textarea remains the fallback and the action receiver.
+            let _ = write!(
+                out,
+                r#"<div class="w-block-prose" hidden role="textbox" aria-multiline="true" aria-label="{}">"#,
+                escape(ph)
+            );
+            for block in &rich.blocks {
+                if let Some(level) = heading_level(block) {
+                    let _ = write!(out, r#"<div role="heading" aria-level="{level}">"#);
+                } else {
+                    out.push_str("<div>");
+                }
+                render_rich_inline(&block.text, &block.marks, &rich, out);
+                out.push_str("</div>");
+            }
+            out.push_str("</div></div>");
+        }
     }
+}
+
+// The browser's signed paragraph edits address one line per block. Never
+// substitute a display label for a resource reference or flatten a table.
+fn editable_prose(doc: &tilo_ui_graph::rich::RichText, text: &str) -> bool {
+    let mut styled = false;
+    let mut lines = text.split('\n');
+    for block in &doc.blocks {
+        let heading = heading_level(block).is_some();
+        if (!heading && !matches!(block.kind.as_str(), "paragraph" | "text" | ""))
+            || block.text.is_empty()
+            || lines.next() != Some(block.text.as_str())
+            || block.marks.iter().any(|mark| {
+                !matches!(
+                    mark.name.as_str(),
+                    "bold" | "strong" | "italic" | "em" | "code" | "strikethrough" | "strike"
+                )
+            })
+        {
+            return false;
+        }
+        styled |= heading || !block.marks.is_empty();
+    }
+    styled && lines.next().is_none()
+}
+
+fn heading_level(block: &tilo_ui_graph::rich::Block) -> Option<i64> {
+    Some(match block.kind.as_str() {
+        "heading1" => 1,
+        "heading2" => 2,
+        "heading3" => 3,
+        "heading4" => 4,
+        "heading" => match block.attrs.get("level") {
+            Some(tilo_ui_graph::rich::Attr::Int(n)) => (*n).clamp(1, 4),
+            _ => 2,
+        },
+        _ => return None,
+    })
 }
 
 impl WebRender for Reading {
@@ -136,23 +198,14 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
             continue;
         }
         close_lists(&mut in_ul, &mut in_ol, out);
+        if let Some(lvl) = heading_level(block) {
+            let _ = write!(out, "<h{lvl}>");
+            render_rich_inline(&block.text, &block.marks, doc, out);
+            let _ = write!(out, "</h{lvl}>");
+            idx += 1;
+            continue;
+        }
         match kind {
-            "heading" | "heading1" | "heading2" | "heading3" | "heading4" => {
-                let lvl = match kind {
-                    "heading1" => 1,
-                    "heading2" => 2,
-                    "heading3" => 3,
-                    "heading4" => 4,
-                    _ => match block.attrs.get("level") {
-                        Some(tilo_ui_graph::rich::Attr::Int(n)) => (*n).clamp(1, 4),
-                        _ => 2,
-                    },
-                };
-                let _ = write!(out, "<h{lvl}>");
-                render_rich_inline(&block.text, &block.marks, doc, out);
-                let _ = write!(out, "</h{lvl}>");
-                idx += 1;
-            }
             "code" | "code_block" => {
                 let language = match block
                     .attrs
