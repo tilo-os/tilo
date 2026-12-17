@@ -327,7 +327,7 @@ html, body {
   background: transparent;
   padding: 6px 0;
   line-height: 1.45;
-  font-size: 14px;
+  font-size: 15px;
 }
 @media (pointer: coarse) {
   .w-docked-foot textarea.w-input { font-size: 16px; }
@@ -1566,7 +1566,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-disclosure-header:hover { background: var(--tilo-hover); }
 .w-disclosure.dense > .w-disclosure-header {
   padding: 5px 4px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--tilo-text-dim);
 }
 .w-disclosure-chevron {
@@ -1644,11 +1644,24 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-msg > .w-reading { overflow-wrap: anywhere; font-size: 15px; gap: 0.75em; }
 .w-msg .w-msg-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-msg .w-msg-time { flex: none; }
+@media (pointer: coarse) {
+  .w-msg .w-row > .w-btn.small {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 14px;
+  }
+}
 /* Keep the browser from anchoring a conversation to the growing contents
    of a disclosure. The reader opened it from its heading. */
 .w-vlist[data-follow-end] > .w-msg:has(.w-disclosure[open]) { overflow-anchor: none; }
 .w-vlist[data-page-column][data-follow-end] { padding-block: 16px; flex: none; }
 .w-docked-content:has(.w-vlist[data-follow-end]) { overscroll-behavior-y: contain; }
+/* The unread action can remain visible at the very end. Leave the final
+   row and its actions clear of it. Keep this space stable while scrolling
+   between the unread marker and the most recent page. */
+.w-vlist[data-follow-end][data-has-unread] + .w-history-jump {
+  margin-block-start: var(--jump-size);
+}
 /* A sticky zero-height rail keeps the way back over the transcript, within
    its reading width and clear of the composer even when the draft wraps. */
 .w-docked-content > .w-col:has(> .w-vlist[data-follow-end]) { min-height: min-content; }
@@ -1658,6 +1671,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   background: color-mix(in srgb, currentColor 34%, transparent);
 }
 .w-history-jump {
+  --jump-size: 36px;
+  @media (pointer: coarse) { --jump-size: 44px; }
   height: 0;
   flex: none;
   position: sticky;
@@ -1677,7 +1692,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   font-size: 13px;
   padding-inline: 14px;
   gap: 7px;
-  height: 36px;
+  height: var(--jump-size);
+  min-width: var(--jump-size);
   border-radius: 999px;
   background: var(--tilo-ground);
   border: 1px solid var(--tilo-border);
@@ -1702,9 +1718,6 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-history-jump > .w-btn:hover {
   background: color-mix(in srgb, var(--tilo-text) 5%, var(--tilo-ground));
 }
-@media (pointer: coarse) {
-  .w-history-jump > .w-btn { height: 44px; min-width: 44px; }
-}
 @media (prefers-reduced-motion: no-preference) {
   .w-history-jump > .w-btn {
     transition: transform var(--tilo-move, 160ms) var(--tilo-settle, ease),
@@ -1714,6 +1727,13 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     .w-history-jump > .w-btn { transform: translateY(6px); opacity: 0; }
   }
   .w-history-jump > .w-btn:active { transform: translateY(1px); }
+  @media (hover: hover) {
+    .w-history-jump > .w-btn .tilo-glyph {
+      transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    }
+    .w-history-jump > [data-jump="unread"]:hover .tilo-glyph { translate: 0 -2px; }
+    .w-history-jump > [data-jump="latest"]:hover .tilo-glyph { translate: 0 2px; }
+  }
 }
 .w-msg > .w-hover-toolbar { top: 0; }
 @media (hover: hover) {
@@ -1996,6 +2016,16 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   & .w-msg-author { font-size: 14px; }
   & .w-msg-time { font-size: 12px; }
   & .w-msg-more { inset-inline-end: -6px; top: -4px; }
+  /* Line up step descriptions with the disclosure labels, including
+     the active step while completed work is collapsed. */
+  & > .w-msg[data-agent] {
+    & .w-disclosure.dense > .w-disclosure-header { padding-inline-start: 0; gap: 6px; }
+    & .w-disclosure-chevron { width: 16px; }
+    & .w-disclosure.dense > .w-disclosure-body { margin-inline-start: 8px; }
+    & .w-row > .w-text.role-caption { font-size: 13px; }
+    & .w-spinner.inline { width: 16px; }
+    & .w-spinner.inline + .w-text.role-caption { font-size: 14px; }
+  }
   & > .w-msg:not([data-agent]) > .w-reading {
     align-self: flex-end;
     box-sizing: border-box;

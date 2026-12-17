@@ -2212,7 +2212,10 @@ test('conversation history keeps the reading position and offers unread and late
       const rows = Array.from({length:40}, (_, i) => i + start).map(n =>
         (n === unreadAt ? '<div data-unread>New messages</div>' : '') +
         '<div class="w-list-item w-msg" data-k="m' + n + '" style="flex:none;height:' +
-        (n % 2 ? 60 : 90) + 'px">Message ' + n + '</div>').join('');
+        (n % 2 ? 60 : 90) + 'px">Message ' + n +
+        (n === 99 ? '<div class="w-row" style="align-self:flex-end;margin-top:auto">' +
+          '<button class="w-btn small plain">Undo</button></div>' : '') +
+        '</div>').join('');
       const body = '<div class="w-docked" style="width:340px;height:360px;flex:none">' +
         '<div class="w-docked-content"><div class="w-col" style="flex:1 1 0%;gap:0">' +
         '<div class="w-vlist" data-page-column data-has-unread data-follow-end="true" data-k="conversation" ' +
@@ -2234,6 +2237,7 @@ test('conversation history keeps the reading position and offers unread and late
     }
     export function web_close_app() {}
   `);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   const result = await tab.evaluate(`(async () => {
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
@@ -2256,6 +2260,10 @@ test('conversation history keeps the reading position and offers unread and late
       await wait();
       const unread = pane.querySelector('[data-jump=unread]');
       const first = jump() === 'unread' && visible(unread);
+      const undo = row(99).querySelector('button');
+      const action = box(undo);
+      const clear = action.height >= 44 && box(unread).height >= 44 && action.bottom <= box(unread).top &&
+        document.elementFromPoint(action.x + action.width/2, action.y + action.height/2) === undo;
       unread.click();
       await wait();
       const reached = visible(row(70)) && jump() === 'latest';
@@ -2278,11 +2286,11 @@ test('conversation history keeps the reading position and offers unread and late
         Math.abs(offset(pane.querySelector('[data-unread]')) - 12) <= 1 && jump() === 'latest';
       latest.click();
       await wait();
-      return {first, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
+      return {first, clear, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
         pages:requests.length, still:latest.getAnimations().length === 0};
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result, {first:true, reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
+  assert.deepEqual(result, {first:true, clear:true, reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
 });
 
 test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {
