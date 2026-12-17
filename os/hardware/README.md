@@ -128,7 +128,10 @@ the Intel or AMD models, or the Yoga Slim 7x.
 
 Both builds use the pinned Fedora `qcom-firmware` package for the GPU,
 the six firmware files under `qcom/x1e80100/LENOVO/21N1/` named by the
-kernel trees, and the T14s audio topology. The board build checks the
+kernel trees, and the T14s audio topology. Fedora links the T14s topology
+name to `X1E80100-Romulus-tplg.bin`. The profiles name that regular file
+directly for the initramfs. The installed RPM keeps the aliases for the
+audio driver. The board build checks the
 embedded controller and I²C keyboard drivers before sealing the image.
 It does not apply the Yoga keyboard or Wi-Fi quirks.
 

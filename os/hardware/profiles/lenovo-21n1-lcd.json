@@ -19,7 +19,7 @@
     "qcom/x1e80100/LENOVO/21N1/adsp_dtbs.elf",
     "qcom/x1e80100/LENOVO/21N1/qccdsp8380.mbn",
     "qcom/x1e80100/LENOVO/21N1/cdsp_dtbs.elf",
-    "qcom/x1e80100/LENOVO/21N1/X1E80100-LENOVO-Thinkpad-T14s-tplg.bin"
+    "qcom/x1e80100/X1E80100-Romulus-tplg.bin"
   ],
   "firmware_exclude": [
     "nvidia-gpu-firmware",
