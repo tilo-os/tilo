@@ -1357,6 +1357,15 @@ test('a phone gives each workspace view the full width and preserves the other d
       const draft = pane.querySelector('textarea');
       draft.value = 'Keep this';
       const opened = both.hidden && primary.hidden && pane.offsetWidth === content.offsetWidth;
+      const travel = async direction => {
+        const changed = new Promise(resolve => window.addEventListener('popstate', resolve, {once:true}));
+        history[direction]();
+        await changed;
+      };
+      await travel('back');
+      if (!pane.hidden || primary.hidden) throw Error('Back lost the thread');
+      await travel('forward');
+      if (pane.hidden || !primary.hidden || !draft.isConnected) throw Error('Forward lost the draft');
       first.click();
       const switched = pane.hidden && !primary.hidden && primary.offsetWidth === content.offsetWidth;
       second.click();

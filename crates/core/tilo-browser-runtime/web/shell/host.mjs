@@ -406,15 +406,32 @@ const SPLIT_STAGE_CSS = `
   flex: 0 0 6px;
   width: 6px;
   cursor: col-resize;
-  background: transparent;
-  border-left: 1px solid var(--tilo-border, rgba(255,255,255,0.1));
-  transition: background 120ms ease;
+  position: relative;
   touch-action: none;
   z-index: 15;
 }
-.w-split-resizer:hover,
-.w-split-resizer[data-dragging="true"] {
-  background: color-mix(in srgb, var(--tilo-accent, #5474d6) 32%, transparent);
+.w-split-resizer::before, .w-split-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+  background: linear-gradient(var(--tilo-border),var(--tilo-border)) center / 1px 100% no-repeat;
+}
+.w-split-resizer::after {
+  inset: 0;
+  margin: auto;
+  width: 4px;
+  height: 32px;
+  border-radius: 4px;
+  background: var(--tilo-text-dim);
+  opacity: .45;
+}
+.w-split-resizer:is(:hover,:focus-visible,[data-dragging])::after {
+  background: var(--tilo-accent);
+  opacity: 1;
+  scale: 1.25 1.5;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-split-resizer::after { transition: scale 160ms ease-out, opacity 120ms ease; }
 }
 .w-split-pane {
   flex: 0 0 44%;

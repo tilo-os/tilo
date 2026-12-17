@@ -57,7 +57,8 @@ export const STAGE_CSS = `
 // with an open keyboard, so two stacked half-height viewports are not enough.
 export function workspaceStage({stage, rail, primary, pane, divider, open, close, locale}) {
   const doc = stage.ownerDocument;
-  const narrow = doc.defaultView.matchMedia('(max-width: 900px)');
+  const win = doc.defaultView;
+  const narrow = win.matchMedia('(max-width: 900px)');
   function element(tag, cls) {
     const el = doc.createElement(tag);
     el.className = cls;
@@ -121,12 +122,31 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     }
     labels();
   }
+  // Browser Back on a phone returns to the live thread. Keep only a
+  // transient view marker in history, never a draft or resource identifier.
+  const viewId = win.crypto.getRandomValues(new Uint32Array(2)).join('-');
+  function rememberSide() {
+    if (!narrow.matches) return;
+    const history = win.history;
+    const state = history.state;
+    if (state?.tiloView?.id === viewId && state.tiloView.side) return;
+    history.replaceState({...state, tiloView:{id:viewId, side:false}}, '');
+    history.pushState({...state, tiloView:{id:viewId, side:true}}, '');
+  }
+  function navigate(event) {
+    if (!companion || event.state?.tiloView?.id !== viewId) return;
+    show(event.state.tiloView.side ? 'both' : 'first');
+  }
+  win.addEventListener('popstate', navigate);
   function layoutChanged() {
-    if (mode === 'both') show('first');
-    else show(mode);
+    if (mode !== 'both') return;
+    const activeSide = pane.contains(doc.activeElement);
+    if (activeSide) rememberSide();
+    show(activeSide ? 'second' : 'first');
   }
   narrow.addEventListener('change', layoutChanged);
   function focusView(next) {
+    if (next === 'second') rememberSide();
     show(next);
     bar.hidePopover();
     toggle.focus();
@@ -134,7 +154,13 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   first.onclick = () => focusView('first');
   second.onclick = () => focusView('second');
   both.onclick = () => focusView('both');
-  end.onclick = () => { close(); bar.hidePopover(); toggle.focus(); };
+  end.onclick = () => {
+    const marker = win.history.state?.tiloView;
+    close();
+    bar.hidePopover();
+    toggle.focus();
+    if (marker?.id === viewId && marker.side) win.history.back();
+  };
   choose.onchange = () => {
     const app = choose.value;
     choose.value = '';
@@ -150,7 +176,8 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   }
   resize(ratio);
   divider.onkeydown = event => {
-    const next = {ArrowLeft: ratio - 5, ArrowRight: ratio + 5, Home: 30, End: 70, Enter: 50};
+    const step = win.getComputedStyle(content).direction === 'rtl' ? -5 : 5;
+    const next = {ArrowLeft: ratio - step, ArrowRight: ratio + step, Home: 30, End: 70, Enter: 50};
     if (!Object.hasOwn(next, event.key)) return;
     event.preventDefault();
     resize(next[event.key]);
@@ -165,7 +192,9 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   divider.onpointermove = e => {
     if (e.pointerId !== drag) return;
     const rect = content.getBoundingClientRect();
-    if (rect.width) resize((e.clientX - rect.left) * 100 / rect.width);
+    const fromStart = win.getComputedStyle(content).direction === 'rtl'
+      ? rect.right - e.clientX : e.clientX - rect.left;
+    if (rect.width) resize(fromStart * 100 / rect.width);
   };
   divider.onlostpointercapture = divider.onpointercancel = divider.onpointerup = e => {
     if (drag === e.pointerId) {
@@ -204,8 +233,13 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
       companion = Boolean(title);
       second.textContent = second.title = title;
       pane.setAttribute('aria-label', title);
+      if (companion) rememberSide();
       show(companion ? 'both' : 'first');
     },
-    dispose() { toggle.remove(); narrow.removeEventListener('change', layoutChanged); },
+    dispose() {
+      toggle.remove();
+      narrow.removeEventListener('change', layoutChanged);
+      win.removeEventListener('popstate', navigate);
+    },
   };
 }
