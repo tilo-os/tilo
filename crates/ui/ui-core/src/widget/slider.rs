@@ -145,6 +145,7 @@ pub struct Slider {
     stops: Vec<f64>,
     /// How the value is spoken; a percentage of a `0..1` range otherwise.
     value_text: Option<ValueText>,
+    percentage: bool,
     binding: Option<BoxedBinding<f64>>,
     /// What hears each value the person moves it to.
     on_change: Option<Box<dyn FnMut(f64)>>,
@@ -174,6 +175,7 @@ pub struct Slider {
     layout_target: Option<f32>,
     /// Show the value in words beside the track ([`Self::shows_value`]).
     shows_value: bool,
+    level: bool,
     /// Show the value in words over the knob while it is held
     /// ([`Self::reads_out_while_held`]).
     reads_out: bool,
@@ -234,6 +236,7 @@ impl Slider {
             step: None,
             stops: Vec::new(),
             value_text: None,
+            percentage: false,
             binding: Some(tilo_ui_base::doc_source::number_key(on_change_path)),
             on_change: None,
             settles: false,
@@ -250,6 +253,7 @@ impl Slider {
             interaction: tilo_ui_base::interaction::InteractionEnvironment::default(),
             layout_target: None,
             shows_value: false,
+            level: false,
             value_area: 0.0,
             touch: SliderTouch::default(),
             reads_out: false,
@@ -441,6 +445,13 @@ impl Slider {
         self
     }
 
+    /// Use a broad track and an upright handle for an adjustable level.
+    #[must_use]
+    pub fn level(mut self, level: bool) -> Self {
+        self.level = level;
+        self
+    }
+
     pub fn track_rect(&self) -> Rect {
         Rect::new(
             self.rect.x0,
@@ -544,8 +555,8 @@ impl Slider {
         if let Some(format) = &self.value_text {
             return format(value);
         }
-        if self.range == (0.0, 1.0) {
-            percent_text(value.clamp(0.0, 1.0))
+        if self.percentage || self.range == (0.0, 1.0) {
+            percent_text(value)
         } else {
             plain_number(value)
         }
@@ -828,6 +839,7 @@ pub struct SliderFace {
     hover: f64,
     press: f64,
     thickness: f64,
+    level: bool,
     focused: bool,
     disabled: bool,
 }
@@ -841,6 +853,7 @@ impl SliderFace {
             hover: 0.0,
             press: 0.0,
             thickness: TRACK_HEIGHT,
+            level: false,
             focused: false,
             disabled: false,
         }
@@ -899,7 +912,11 @@ impl SliderFace {
     /// The track rect this face paints, so a caller hit-tests the geometry it
     /// actually draws.
     pub fn track_rect(&self) -> Rect {
-        let height = self.thickness + (HELD_TRACK_HEIGHT - self.thickness) * self.activity();
+        let height = if self.level {
+            18.0 + 4.0 * self.activity()
+        } else {
+            self.thickness + (HELD_TRACK_HEIGHT - self.thickness) * self.activity()
+        };
         Rect::new(
             self.rect.x0 + TRACK_PADDING,
             self.rect.y0 + (self.rect.height() - height) / 2.0,
@@ -956,17 +973,44 @@ impl Slider {
             track_rect.x0 + face.value * track_rect.width(),
             track_rect.y1,
         );
-        scene.fill(
-            vello::peniko::Fill::NonZero,
-            transform,
-            filled,
-            None,
-            &RoundedRect::from_rect(active, track_radius),
-        );
+        if face.level {
+            // A straight boundary under the narrow handle, clipped to the
+            // rail even when the filled portion is shorter than its radius.
+            if active.width() > 0.0 {
+                scene.push_clip_layer(vello::peniko::Fill::NonZero, transform, &active);
+                scene.fill(
+                    vello::peniko::Fill::NonZero,
+                    transform,
+                    filled,
+                    None,
+                    &track_shape,
+                );
+                scene.pop_layer();
+            }
+        } else {
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                transform,
+                filled,
+                None,
+                &RoundedRect::from_rect(active, track_radius),
+            );
+        }
 
         let knob_radius = face.knob_radius();
         let knob_center = Point::new(active.x1, face.rect.center().y);
-        let knob_shape = Circle::new(knob_center, knob_radius);
+        let knob = |extra: f64| {
+            let (width, height) = if face.level {
+                (8.0 + 2.0 * face.activity(), track_rect.height() + 8.0)
+            } else {
+                (knob_radius * 2.0, knob_radius * 2.0)
+            };
+            RoundedRect::from_rect(
+                Rect::from_center_size(knob_center, (width, height)).inflate(extra, extra),
+                width * 0.5 + extra,
+            )
+        };
+        let knob_shape = knob(0.0);
         // One thumb colour held across rest / hover / drag; hover and drag read from the radius
         // (above) and the halo.
         let (fill_color, border_color) = thumb_colors(theme, filled, unfilled);
@@ -983,7 +1027,7 @@ impl Slider {
                 transform,
                 filled.with_alpha(alpha),
                 None,
-                &Circle::new(knob_center, knob_radius + 4.0 * face.press),
+                &knob(4.0 * face.press),
             );
         }
         scene.fill(
@@ -1007,7 +1051,7 @@ impl Slider {
                 transform,
                 theme.tokens.colors.intent.accent_ink,
                 None,
-                &Circle::new(knob_center, knob_radius + 2.0),
+                &knob(2.0),
             );
         }
         if face.disabled {
@@ -1285,9 +1329,8 @@ impl Widget for Slider {
                 ink,
                 transform.pre_translate(
                     (
-                        // Leading in its area, beside the knob's end of travel: the value reads
-                        // with the track rather than off at the row's far edge.
-                        self.rect.x1 - widest.max(f64::from(width)),
+                        // Keep the units aligned down a bank of levels.
+                        self.rect.x1 - f64::from(width),
                         self.rect.y0 + (self.rect.height() - f64::from(height)) / 2.0,
                     )
                         .into(),
@@ -1324,6 +1367,7 @@ impl Widget for Slider {
         } else {
             self.emphasis.get(now)
         };
+        face.level = self.level;
         face.hover = (amount * 2.0).min(1.0);
         face.press = (amount * 2.0 - 1.0).max(0.0);
         if !self.interaction.supports_hover() {
@@ -1506,6 +1550,7 @@ impl Widget for Slider {
             .step
             .unwrap_or_else(|| ((self.range.1 - self.range.0).abs() / 100.0).max(0.01));
         let mut node = AccessNode::new(Role::Slider)
+            .with_bounds(self.track_rect())
             .with_semantic_key(self.identity().unwrap_or("slider"))
             .with_optional_name(name)
             .with_value(self.spoken_value())
@@ -1553,15 +1598,17 @@ impl Widget for Slider {
                 // which would otherwise slip a non-finite value into the
                 // CRDT and any serialiser downstream that (rightly) refuses
                 // non-finite floats.
-                let Ok(parsed) = v.trim().trim_end_matches('%').parse::<f64>() else {
+                let Ok(parsed) = v.trim().trim_end_matches('%').trim_end().parse::<f64>() else {
                     return false;
                 };
                 if !parsed.is_finite() {
                     return false;
                 }
-                // A 0..1 slider takes a fraction or a percentage; a ranged
-                // one its own units.
-                let target = if self.range == (0.0, 1.0) && (parsed > 1.0 || v.contains('%')) {
+                // A scale accepts its spoken percentage and the original
+                // numeric value sent by an accessibility bridge (e.g. 1.45).
+                let target = if (self.percentage && v.contains('%'))
+                    || (self.range == (0.0, 1.0) && (parsed > 1.0 || v.contains('%')))
+                {
                     parsed / 100.0
                 } else {
                     parsed

@@ -339,6 +339,16 @@ tilo_test_env::scenario! {
         assert_eq!(slider.accessibility().unwrap().value.as_deref(), Some("150%"));
         assert!(slider.set_props(props(true, 0.899999999)));
         assert_eq!(slider.accessibility().unwrap().value.as_deref(), Some("90%"));
+        let mut doc = AutoCommit::new();
+        for (input, expected) in [("145%", "145%"), ("1.25", "125%"), ("95 %", "95%")] {
+            assert!(slider.perform_action(
+                &tilo_ui_base::a11y::Action::SetValue(input.into()),
+                &[],
+                &mut tilo_ui_base::widget::Edits::lend(&mut doc),
+                &automerge::ROOT,
+            ));
+            assert_eq!(slider.accessibility().unwrap().value.as_deref(), Some(expected));
+        }
         assert!(slider.set_props(props(false, 1.5)));
         assert_eq!(slider.accessibility().unwrap().value.as_deref(), Some("1.5"));
     }

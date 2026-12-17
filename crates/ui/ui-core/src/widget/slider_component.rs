@@ -8,6 +8,10 @@ use tilo_ui_base::{
 
 /// A value along a track (a level, a volume, a share), set by dragging the knob or pressing the
 /// track and stepped by the arrow keys, finely with Shift.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "level shape, readout, units and availability are independent component properties"
+)]
 #[derive(Component)]
 #[component(name = "Slider", role = "Slider", label = "label")]
 pub struct SliderProps {
@@ -25,6 +29,8 @@ pub struct SliderProps {
     /// The values it stops at, marked along the track: a drag lands on the nearest, the arrow
     /// keys go from one to the next (the versions along a history).
     pub stops: Vec<f64>,
+    /// A broad track with an upright handle for volume, brightness and other levels.
+    pub level: bool,
     /// Show the value in words beside the track: "72%".
     pub shows_value: bool,
     /// Read and display the value as a percentage even outside the unit range,
@@ -46,6 +52,7 @@ impl Default for SliderProps {
             max: None,
             step: None,
             stops: Vec::new(),
+            level: false,
             shows_value: false,
             percentage: false,
             enabled: true,
@@ -65,6 +72,7 @@ impl Described for Slider {
             max,
             step,
             stops,
+            level,
             shows_value,
             percentage,
             enabled,
@@ -73,6 +81,7 @@ impl Described for Slider {
         let edits = value.clone();
         let mut slider = Self::from_state(&value.state)
             .with_id(key)
+            .level(level)
             .on_change(move |number| {
                 edits.edited(Value::Float(number));
                 change.fire(Some(Value::Float(number)));
@@ -94,9 +103,7 @@ impl Described for Slider {
         if !stops.is_empty() {
             slider = slider.stops(stops);
         }
-        if percentage {
-            slider = slider.value_text(super::percent_text);
-        }
+        slider.percentage = percentage;
         if shows_value {
             slider = slider.shows_value();
         }
@@ -113,12 +120,15 @@ impl Described for Slider {
         {
             return false;
         }
-        self.shows_value = props.shows_value;
-        if props.percentage != self.value_text.is_some() {
-            self.value_text = props
-                .percentage
-                .then(|| Box::new(super::percent_text) as super::ValueText);
+        if self.level != props.level
+            || self.shows_value != props.shows_value
+            || props.percentage != self.percentage
+        {
+            self.painted = None;
         }
+        self.level = props.level;
+        self.shows_value = props.shows_value;
+        self.percentage = props.percentage;
         self.accessible_name = props.label;
         self.set_enabled(props.enabled);
         self.set_value(props.value.state.get());

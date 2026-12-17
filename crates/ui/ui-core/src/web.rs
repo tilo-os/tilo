@@ -691,6 +691,7 @@ impl WebRender for Slider {
             .unwrap_or_else(|| props.value.state.get());
         let label = props.label.clone().unwrap_or_default();
         let enabled = props.enabled;
+        let level = props.level;
         let shows_value = props.shows_value;
         let slider = <Slider as tilo_ui_base::component::Described>::from_props(ctx.key(), props);
         let (min, max, val, spoken) = slider.presentation(val);
@@ -702,7 +703,11 @@ impl WebRender for Slider {
         } else {
             0.0
         };
-        out.push_str(r#"<div class="w-slider""#);
+        out.push_str(if level {
+            r#"<div class="w-slider level""#
+        } else {
+            r#"<div class="w-slider""#
+        });
         ctx.write_key_attr(out);
         out.push('>');
         if !label.is_empty() {

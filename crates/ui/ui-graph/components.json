@@ -4156,6 +4156,11 @@
           }
         },
         {
+          "name": "level",
+          "doc": "A broad track with an upright handle for volume, brightness and other levels.",
+          "type": "bool"
+        },
+        {
           "name": "shows_value",
           "doc": "Show the value in words beside the track: \"72%\".",
           "type": "bool"
