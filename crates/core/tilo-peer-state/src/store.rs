@@ -1889,6 +1889,59 @@ impl Store {
     /// order the store kept them ([`Self::keep_channel`]).
     #[must_use]
     pub fn channels(&self, workspace: WorkspaceId) -> Vec<([u8; 32], NeighbourMsg)> {
+        self.read_channels(workspace, |_| true).collect()
+    }
+
+    /// Reassemble this member's workspace changes in storage order. The store keeps
+    /// only the unseen suffix of each cumulative update. Sending those suffixes one
+    /// at a time lets the host compact a prefix and replace the history the next
+    /// suffix builds on. Send the signed changes together, as a normal workspace
+    /// update does, within the receiver's document limits.
+    pub(crate) fn member_changes(
+        &self,
+        workspace: WorkspaceId,
+        device: [u8; 32],
+    ) -> Vec<NeighbourMsg> {
+        let saved = self.read_channels(workspace, |meta| {
+            meta.workspace_change && meta.author == device
+        });
+        let mut batches = Vec::new();
+        let mut bytes = 0_usize;
+        let limits = tilo_automerge_isolate::Isolate::shared().limits();
+        for (author, message) in saved {
+            let NeighbourMsg::SyncResp {
+                workspace: named,
+                changes,
+            } = message
+            else {
+                continue;
+            };
+            if author != device || WorkspaceId::parse(&named) != Some(workspace) {
+                continue;
+            }
+            let size = changes.iter().map(Vec::len).sum::<usize>();
+            if let Some(NeighbourMsg::SyncResp { changes: batch, .. }) = batches.last_mut()
+                && batch.len().saturating_add(changes.len()) <= limits.max_chunks
+                && bytes.saturating_add(size) <= limits.max_input_bytes
+            {
+                batch.extend(changes);
+                bytes += size;
+            } else {
+                bytes = size;
+                batches.push(NeighbourMsg::SyncResp {
+                    workspace: named,
+                    changes,
+                });
+            }
+        }
+        batches
+    }
+
+    fn read_channels(
+        &self,
+        workspace: WorkspaceId,
+        take: impl Fn(&ChannelMeta) -> bool,
+    ) -> impl Iterator<Item = ([u8; 32], NeighbourMsg)> {
         let mut kept: Vec<([u8; 32], u64)> = self
             .held
             .lock_recover()
@@ -1898,6 +1951,7 @@ impl Store {
                 stored
                     .channels
                     .iter()
+                    .filter(|(_, meta)| take(meta))
                     .map(|(route, meta)| (*route, meta.order))
                     .collect()
             })
@@ -1905,7 +1959,7 @@ impl Store {
         kept.sort_by_key(|(_, order)| *order);
         let dir = channels_dir(&self.disk.root, workspace);
         kept.into_iter()
-            .filter_map(|(route, _)| {
+            .filter_map(move |(route, _)| {
                 let path = dir.join(hex::encode(route));
                 let raw = match self.disk.read(&path) {
                     Ok(raw) => raw,
@@ -1929,7 +1983,6 @@ impl Store {
                     }
                 }
             })
-            .collect()
     }
 
     /// The segments `workspace` keeps, and their bytes: what a diagnostic
@@ -4130,7 +4183,7 @@ mod tests {
         );
         assert!(
             store
-                .keep_workspace_change(workspace(), [1; 32], &second)
+                .keep_workspace_change(workspace(), [2; 32], &second)
                 .unwrap()
         );
         assert!(
@@ -4170,7 +4223,7 @@ mod tests {
             .collect();
         assert_eq!(
             kept,
-            vec![first, second],
+            vec![first.clone(), second.clone()],
             "the changes are served in the order they were made"
         );
         drop(store);
@@ -4180,6 +4233,9 @@ mod tests {
             2,
             "a restart serves them still"
         );
+        assert_eq!(reopened.member_changes(workspace(), [1; 32]), [first]);
+        assert_eq!(reopened.member_changes(workspace(), [2; 32]), [second]);
+        assert!(reopened.member_changes(other, [1; 32]).is_empty());
     }
 
     #[test]
@@ -4238,6 +4294,36 @@ mod tests {
             "redundant cumulative SyncResp file is removed on open"
         );
         assert_eq!(reopened.channels(ws).len(), 2);
+        assert_eq!(
+            reopened.member_changes(ws, [1; 32]),
+            [cumulative],
+            "the member reassembles its cumulative update after a restart"
+        );
+    }
+
+    #[test]
+    fn a_members_saved_changes_stay_in_order_across_the_document_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let ws = workspace();
+        let store = Store::open(dir.path(), Appetite::StoreAll).unwrap();
+        let limit = tilo_automerge_isolate::Isolate::shared()
+            .limits()
+            .max_chunks;
+        let update = |range: std::ops::Range<usize>| NeighbourMsg::SyncResp {
+            workspace: ws.to_string(),
+            changes: range.map(|i| i.to_le_bytes().to_vec()).collect(),
+        };
+        for message in [
+            update(0..limit - 1),
+            update(limit - 1..limit),
+            update(limit..limit + 1),
+        ] {
+            assert!(store.keep_workspace_change(ws, [1; 32], &message).unwrap());
+        }
+        assert_eq!(
+            store.member_changes(ws, [1; 32]),
+            [update(0..limit), update(limit..limit + 1)]
+        );
     }
 
     /// Two frames with other bytes at one author's sequence number are both

@@ -2613,8 +2613,9 @@ impl Workspaces {
         }
     }
 
-    /// Say `workspace`'s link to the device serving it is up, and send that device first what this
-    /// device wrote while it was away, in the order it was written.
+    /// Send what waited in this process while the link was down. The direct link itself
+    /// carries the member's stored workspace changes and unacknowledged record writes
+    /// before it takes live traffic.
     fn member_link_reached(&self, workspace: WorkspaceId) {
         let Some(link) = self.member_link(workspace) else {
             return;
@@ -2639,36 +2640,6 @@ impl Workspaces {
                 tracing::debug!(%workspace, %error, "a write made while the serving device was away did not go");
             }
         }
-        drop(away);
-        // What this device wrote before the link was made went to the device store, which keeps
-        // it: the queue above holds only this run's, so a copy that restarted before its link
-        // was made sends them from the store, as it sends the ones it made while away.
-        let workspaces = self.downgrade();
-        tokio::spawn(async move {
-            let Some(workspaces) = workspaces.upgrade() else {
-                return;
-            };
-            let Ok(retained) = workspaces.inner.records.retained(workspace).await else {
-                return;
-            };
-            let own = workspaces.inner.records.device();
-            for frame in retained {
-                if frame.author != own {
-                    continue;
-                }
-                let Ok(message) = NeighbourMsg::decode(&frame.body) else {
-                    continue;
-                };
-                // The workspace's own document's changes, which no record sync carries: a
-                // record's write is the link's own to bring.
-                if !matches!(message, NeighbourMsg::SyncResp { .. }) {
-                    continue;
-                }
-                if let Err(error) = link.send(message) {
-                    tracing::debug!(%workspace, %error, "a write this device kept for the serving device did not go");
-                }
-            }
-        });
     }
 
     /// Say `workspace`'s link to the device serving it is down, as when that device cannot be
@@ -4273,6 +4244,7 @@ impl MemberDial {
         // How long to wait before the next dial: none after a link that served, doubling up
         // to [`REDIAL`] after a dial that failed or a link that dropped at once.
         let mut backoff = std::time::Duration::ZERO;
+        let mut retry = 0_u64;
         loop {
             // The link the serving device dialled carries the pair while this device's key is
             // the greater: a link dialled here would end as its duplicate. Wait for that one.
@@ -4293,6 +4265,10 @@ impl MemberDial {
                     };
                     reached.member_link_reached(workspace_id);
                     drop(reached);
+                    if retry != 0 {
+                        tracing::info!(%workspace_id, retry, "the workspace host accepted a new connection");
+                        retry = 0;
+                    }
                     let made = tilo_clock::now();
                     let ended = dialed.run(&link).await;
                     up.send_replace(false);
@@ -4330,6 +4306,15 @@ impl MemberDial {
                     // The dial itself failed: wait longer each time it does, up to [`REDIAL`].
                     backoff = next_redial(backoff);
                 }
+            }
+            // Announce the first retry and the increasing waits. At the five-second
+            // ceiling, a host offline for hours needs at most one reminder a minute.
+            retry = retry.saturating_add(1);
+            if retry == 1 || backoff < REDIAL || retry.is_multiple_of(12) {
+                tracing::info!(
+                    %workspace_id, retry, wait_ms = backoff.as_millis(),
+                    "this device will try the workspace host again"
+                );
             }
             if !backoff.is_zero() {
                 tokio::time::sleep(backoff).await;

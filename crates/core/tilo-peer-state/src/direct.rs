@@ -1392,7 +1392,7 @@ struct Inner {
     /// apart from the workspace's frames, on a stream of its own per link, so
     /// a bulk transfer never holds a record's write back and no content frame
     /// is dropped for a link that falls behind.
-    content_links: Arc<std::sync::Mutex<Vec<ContentLink>>>,
+    content_links: ContentLinks,
     /// Where each [`Reader`] takes the content frames the links bring: every
     /// frame reaches every reader, and a reader that falls behind holds the
     /// links back rather than losing one.
@@ -2108,11 +2108,7 @@ impl DirectSync {
         // Content goes on each link's own content stream, never kept: one that
         // sends much of it waits for room with [`Self::send_content`].
         if content_frame(&message) {
-            let authored = Authored {
-                from: self.device(),
-                message,
-                published: true,
-            };
+            let authored = self.own_content(message);
             // An ask no link can carry yet is kept for the first one that can: the link a session
             // asks on is dialled before its content stream starts.
             if !self.route_content_now(&authored, None) {
@@ -2146,11 +2142,7 @@ impl DirectSync {
         if !content_frame(&message) {
             return Err(format!("{} is no content frame", message.kind()));
         }
-        let authored = Authored {
-            from: self.device(),
-            message,
-            published: true,
-        };
+        let authored = self.own_content(message);
         if let Some(unsent) = self.route_content(authored, None).await {
             self.hold_content(unsent, None);
         }
@@ -2164,15 +2156,27 @@ impl DirectSync {
     /// and a slow one fewer. `None` when no link to `asker` carries content: an
     /// answer would go nowhere, and the asker asks again on its next link.
     pub async fn content_room(&self, asker: [u8; 32]) -> Option<ContentRoom> {
-        let link = self
-            .0
-            .content_links
-            .lock_recover()
-            .iter()
-            .find(|link| link.remote == asker)
-            .cloned()?;
-        let room = Arc::clone(&link.room).acquire_owned().await.ok()?;
-        Some(ContentRoom { link, room })
+        // Subscribe before choosing a link. A device can reconnect while the
+        // previous connection is still full and waiting for its idle timeout.
+        let mut linked = self.content_linked();
+        loop {
+            let link = self
+                .0
+                .content_links
+                .lock_recover()
+                .get(&asker)?
+                .last()?
+                .clone();
+            tokio::select! {
+                room = Arc::clone(&link.room).acquire_owned() => {
+                    if let Ok(room) = room {
+                        return Some(ContentRoom { link, room });
+                    }
+                    // The link ended. Another one may still carry this device.
+                }
+                changed = linked.changed() => changed.ok()?,
+            }
+        }
     }
 
     /// [`Self::send_content`] in `room`, taken on the link to its asker
@@ -2190,11 +2194,7 @@ impl DirectSync {
         if !content_frame(&message) {
             return Err(format!("{} is no content frame", message.kind()));
         }
-        let authored = Authored {
-            from: self.device(),
-            message,
-            published: true,
-        };
+        let authored = self.own_content(message);
         let targets = self.content_targets(&authored, None);
         if targets.is_empty() {
             self.hold_content(authored, None);
@@ -2233,14 +2233,51 @@ impl DirectSync {
         self.0.content_linked.subscribe()
     }
 
-    /// The links `authored`, a content frame, goes to: an ask to every link
-    /// but the one it came by (`came_by`) and its asker's, an answer to its
-    /// asker's link alone.
+    /// An answer from this host can satisfy an ask that waited for another device.
+    /// Only the host's own answers retire those asks, never frames a link brought.
+    fn own_content(&self, message: NeighbourMsg) -> Authored {
+        let from = self.device();
+        if self.fans_out()
+            && let NeighbourMsg::DocumentContentPieces {
+                responder,
+                requester,
+                cluster_id,
+                pieces,
+            } = &message
+            && *responder == peer_handle(&from)
+        {
+            self.0.content_waiting.lock_recover().retain_mut(|held| {
+                if held.asker.is_some()
+                    && let NeighbourMsg::DocumentContentWants {
+                        requester: asking,
+                        cluster_id: workspace,
+                        wants,
+                    } = &mut held.authored.message
+                    && asking == requester
+                    && workspace == cluster_id
+                {
+                    wants.retain(|want| !answered_in(want, pieces));
+                    return !wants.is_empty();
+                }
+                true
+            });
+        }
+        Authored {
+            from,
+            message,
+            published: true,
+        }
+    }
+
+    /// The links `authored`, a content frame, goes to: an ask to every device
+    /// but the one it came by (`came_by`) and its asker, an answer to its
+    /// asker's link alone. Use the same link as [`Self::content_room`].
     fn content_targets(&self, authored: &Authored, came_by: Option<[u8; 32]>) -> Vec<ContentLink> {
         self.0
             .content_links
             .lock_recover()
-            .iter()
+            .values()
+            .filter_map(|links| links.last())
             .filter(|link| {
                 Some(link.remote) != came_by
                     && !already_theirs(authored, link.remote)
@@ -2292,6 +2329,11 @@ impl DirectSync {
             return;
         }
         let mut waiting = self.0.content_waiting.lock_recover();
+        // A link may have registered since the first routing attempt. Check this
+        // ask again under the lock its registration takes to flush the others.
+        if self.route_content_now(&authored, asker) {
+            return;
+        }
         if !waiting.iter().any(|held| {
             held.authored.from == authored.from && held.authored.message == authored.message
         }) {
@@ -2304,39 +2346,21 @@ impl DirectSync {
     /// pace, and the one that keeps what an ask names may link after it. An ask
     /// still with no link to carry it keeps waiting.
     fn flush_content(&self) {
-        let waiting = std::mem::take(&mut *self.0.content_waiting.lock_recover());
+        let mut waiting = self.0.content_waiting.lock_recover();
         if waiting.is_empty() {
             return;
         }
-        let linked: Vec<[u8; 32]> = self
+        let linked: BTreeSet<_> = self
             .0
             .content_links
             .lock_recover()
-            .iter()
-            .map(|link| link.remote)
+            .keys()
+            .copied()
             .collect();
-        let mut kept = Vec::new();
-        for held in waiting {
-            if held.asker.is_some_and(|asker| !linked.contains(&asker)) {
-                continue;
-            }
-            if !self.route_content_now(&held.authored, None) {
-                kept.push(held);
-            }
-        }
-        if kept.is_empty() {
-            return;
-        }
-        let mut waiting = self.0.content_waiting.lock_recover();
-        for held in kept {
-            // An ask another task held in the meantime is kept once.
-            if !waiting.iter().any(|there| {
-                there.authored.from == held.authored.from
-                    && there.authored.message == held.authored.message
-            }) {
-                waiting.push(held);
-            }
-        }
+        waiting.retain(|held| {
+            held.asker.is_none_or(|asker| linked.contains(&asker))
+                && !self.route_content_now(&held.authored, held.asker)
+        });
     }
 
     /// Hand `heard`, a content frame a link brought, to every reader, waiting
@@ -3245,6 +3269,32 @@ impl DirectSync {
         if dialing {
             catch_up.push(self.holds_tell());
         }
+        // The member may have stopped after keeping changes to the workspace document
+        // but before its host saw them. Send the originals on this dial, after the hello
+        // and the history request. Publishing them on the live broadcast instead can
+        // overflow it before the first read, ending every subsequent dial the same way.
+        #[cfg(not(target_arch = "wasm32"))]
+        if dialing
+            && !opens
+            && !self.fans_out()
+            && self.0.placed.is_none()
+            && self.0.certificate.is_some()
+            && let Some(store) = &self.0.store
+        {
+            let workspace = self.workspace()?;
+            let store = Arc::clone(store);
+            let changes = tokio::task::spawn_blocking(move || store.member_changes(workspace, own))
+                .await
+                .map_err(|error| error.to_string())?;
+            catch_up.extend(changes.into_iter().map(|message| Authored {
+                from: own,
+                message,
+                published: true,
+            }));
+        }
+        // A restarted host may still lack this device's signed membership changes.
+        // Send them before its records: the host judges each record when it arrives,
+        // and a refusal at that point can retire the pending write.
         // This device's writes no device keeping the workspace answered yet go
         // once more, after what the link opens with: the other device answers
         // each, so a write made while it was away reaches it and says so. A
@@ -4594,7 +4644,6 @@ impl DirectSync {
                 if held_until_linked(&carried.message) {
                     self.hold_content(carried.clone(), Some(remote));
                 }
-                self.flush_content();
             } else {
                 queue_content(targets, carried.clone()).await;
             }
@@ -6106,6 +6155,27 @@ fn content_answer(message: &NeighbourMsg) -> bool {
     )
 }
 
+/// Whether this answer carries the whole content in order. A partial answer
+/// leaves the ask available to a device that links later.
+fn answered_in(
+    want: &neighbour_wire::content::Wanted,
+    pieces: &[neighbour_wire::content::Piece],
+) -> bool {
+    let mut end = 0_u64;
+    for piece in pieces {
+        if piece.offset == end
+            && piece.app_id == want.app_id
+            && piece.hash.eq_ignore_ascii_case(&want.hash)
+        {
+            end = end.saturating_add(u64::try_from(piece.bytes.len()).unwrap_or(u64::MAX));
+            if end == piece.total {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// An ask for content no link could carry when it came: kept until a link that
 /// carries content registers ([`DirectSync::flush_content`]), so an ask made as
 /// a workspace's devices link is not dropped before the one that keeps what it
@@ -6166,21 +6236,35 @@ impl ContentLink {
     }
 }
 
+/// Content travels once per device, over its most recently opened link. A
+/// reconnect can overlap a stale connection to the same authenticated device.
+/// Sending to both would let the old queue hold up every read on the new one.
+/// Keep the earlier links in order in case a duplicate ends first.
+type ContentLinks = Arc<std::sync::Mutex<BTreeMap<[u8; 32], Vec<ContentLink>>>>;
+
 /// A link's [`ContentLink`] among its device's, for as long as the link runs.
 struct ContentLinked {
-    links: Arc<std::sync::Mutex<Vec<ContentLink>>>,
+    links: ContentLinks,
+    remote: [u8; 32],
     room: Arc<tokio::sync::Semaphore>,
 }
 
 impl ContentLinked {
     fn new(sync: &DirectSync, link: ContentLink) -> Self {
         let room = Arc::clone(&link.room);
-        sync.0.content_links.lock_recover().push(link);
+        let remote = link.remote;
+        sync.0
+            .content_links
+            .lock_recover()
+            .entry(remote)
+            .or_default()
+            .push(link);
         sync.0.content_linked.send_modify(bump);
         // The asks that waited for a link that carries content go on this one.
         sync.flush_content();
         Self {
             links: Arc::clone(&sync.0.content_links),
+            remote,
             room,
         }
     }
@@ -6188,9 +6272,14 @@ impl ContentLinked {
 
 impl Drop for ContentLinked {
     fn drop(&mut self) {
-        self.links
-            .lock_recover()
-            .retain(|link| !Arc::ptr_eq(&link.room, &self.room));
+        let mut links = self.links.lock_recover();
+        if let Some(pair) = links.get_mut(&self.remote) {
+            pair.retain(|link| !Arc::ptr_eq(&link.room, &self.room));
+            if pair.is_empty() {
+                links.remove(&self.remote);
+            }
+        }
+        drop(links);
         // A sender waiting for room on the link that ended waits no more.
         self.room.close();
     }
@@ -6365,10 +6454,10 @@ async fn send_authored(
     // not handed back what it wrote itself, the workspace changes it signed among them. A device
     // under this one's own key is the one case the name does not tell apart: it gets them all.
     let own = link.device();
-    for authored in catch_up.iter().filter(|authored| {
+    for authored in catch_up.into_iter().filter(|authored| {
         takes(&authored.message) && (remote == own || !already_theirs(authored, remote))
     }) {
-        write_authored(&mut send, authored).await?;
+        write_authored(&mut send, &authored).await?;
     }
     link.0.catch_up_written.send_replace(true);
     // The device that told this one what it holds is answered before this
@@ -6809,6 +6898,176 @@ mod tests {
             },
             published: false,
         }
+    }
+
+    /// A restarted reader dials while its previous link still holds a full
+    /// queue of answers. The host must be able to answer it immediately.
+    #[tokio::test]
+    async fn a_reconnected_reader_does_not_wait_for_its_previous_link() {
+        let root = SigningKey::from_bytes(&[1; 32]);
+        let roster = [device(&root, 2), device(&root, 3), device(&root, 4)];
+        let asker = roster[1].1.device_public_key;
+        let sync = link(&roster, RevocationList::new());
+        sync.host();
+        let (old, mut backlog) = ContentLink::new(asker);
+        let _old = ContentLinked::new(&sync, old);
+        let (other, mut unrelated) = ContentLink::new(roster[2].1.device_public_key);
+        let _other = ContentLinked::new(&sync, other);
+        let answer = |hash| lacks(sync.device(), sync.device(), asker, hash).message;
+        for _ in 0..LINK_CONTENT {
+            sync.send_content(answer("aa")).await.unwrap();
+        }
+        let waiting = sync.content_room(asker);
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("the old link is full"),
+            () = std::future::ready(()) => {}
+        }
+
+        let (new, mut current) = ContentLink::new(asker);
+        let new = ContentLinked::new(&sync, new);
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            sync.send_content_in(waiting.await.unwrap(), answer("bb"))
+                .await
+                .unwrap();
+            sync.send_content(answer("cc")).await.unwrap();
+        })
+        .await
+        .expect("the old queue held up the reconnected reader");
+        assert_eq!(current.try_recv().unwrap().0.message, answer("bb"));
+        assert_eq!(current.try_recv().unwrap().0.message, answer("cc"));
+        assert!(unrelated.try_recv().is_err());
+
+        // The newer link can itself end as a duplicate. Its predecessor can
+        // carry the device again without leaking answers to another reader.
+        drop(new);
+        for _ in 0..LINK_CONTENT {
+            assert_eq!(backlog.try_recv().unwrap().0.message, answer("aa"));
+        }
+        sync.send_content(answer("dd")).await.unwrap();
+        assert_eq!(backlog.try_recv().unwrap().0.message, answer("dd"));
+        assert!(unrelated.try_recv().is_err());
+    }
+
+    /// A host can answer a member reading a tree on its own. The next member to
+    /// connect is asked only for content the first could not get from the host.
+    #[tokio::test]
+    async fn a_late_link_is_asked_only_for_content_still_wanted() {
+        let root = SigningKey::from_bytes(&[1; 32]);
+        let roster = [device(&root, 2), device(&root, 3), device(&root, 4)];
+        let asker = roster[1].1.device_public_key;
+        let other = roster[2].1.device_public_key;
+        let sync = link(&roster, RevocationList::new());
+        sync.host();
+        let (first, mut answers) = ContentLink::new(asker);
+        let _first = ContentLinked::new(&sync, first);
+        let admit = LinkAdmit {
+            carries: Carries::OwnFrames,
+            ..LinkAdmit::dialling()
+        };
+        let missing = blake3::hash(b"on another device").to_hex();
+        for _ in 0..2 {
+            sync.take_content(asker, &admit, want(asker, asker, &missing))
+                .await;
+        }
+        for n in 0_u32..512 {
+            let bytes = n.to_le_bytes();
+            let hash = blake3::hash(&bytes).to_hex();
+            let request = want(asker, asker, &hash);
+            let mut answer = None;
+            neighbour_wire::content::answer_each(
+                &sync.device(),
+                &asker,
+                &request.message,
+                |_, _, _| Some(bytes.to_vec()),
+                |message| answer = Some(message),
+            );
+            sync.take_content(asker, &admit, request).await;
+            let room = sync.content_room(asker).await.unwrap();
+            sync.send_content_in(room, answer.unwrap()).await.unwrap();
+            let (received, _) = answers.try_recv().unwrap();
+            assert!(matches!(
+                received.message,
+                NeighbourMsg::DocumentContentPieces { .. }
+            ));
+        }
+        let (late, mut asks) = ContentLink::new(other);
+        let _late = ContentLinked::new(&sync, late);
+        let (pending, _) = asks.try_recv().unwrap();
+        assert_eq!(pending.message, want(asker, asker, &missing).message);
+        assert!(
+            asks.try_recv().is_err(),
+            "the host already answered the rest"
+        );
+    }
+
+    /// A partial reply and content with the same hash in another app still need a holder.
+    #[tokio::test]
+    async fn a_late_link_gets_the_unanswered_part_of_a_mixed_ask() {
+        use neighbour_wire::content::{PIECE_BYTES, Wanted, answer_each};
+
+        let root = SigningKey::from_bytes(&[1; 32]);
+        let roster = [device(&root, 2), device(&root, 3), device(&root, 4)];
+        let asker = roster[1].1.device_public_key;
+        let other = roster[2].1.device_public_key;
+        let sync = link(&roster, RevocationList::new());
+        sync.host();
+        let (first, mut answers) = ContentLink::new(asker);
+        let _first = ContentLinked::new(&sync, first);
+        let bytes = vec![7; PIECE_BYTES + 1];
+        let hash = blake3::hash(&bytes).to_hex();
+        let mut request = want(asker, asker, &hash);
+        let NeighbourMsg::DocumentContentWants { wants, .. } = &mut request.message else {
+            panic!("expected a request")
+        };
+        wants.push(Wanted {
+            app_id: "another".into(),
+            hash: hash.to_string(),
+            have: Vec::new(),
+        });
+        let mut reply = None;
+        answer_each(
+            &sync.device(),
+            &asker,
+            &request.message,
+            |app, _, _| (app == "files").then(|| bytes.clone()),
+            |message| {
+                if matches!(message, NeighbourMsg::DocumentContentPieces { .. }) {
+                    reply = Some(message);
+                }
+            },
+        );
+        let reply = reply.unwrap();
+        let mut partial = reply.clone();
+        let NeighbourMsg::DocumentContentPieces { pieces, .. } = &mut partial else {
+            panic!("expected the two pieces")
+        };
+        assert_eq!(pieces.len(), 2);
+        pieces.pop();
+        let admit = LinkAdmit {
+            carries: Carries::OwnFrames,
+            ..LinkAdmit::dialling()
+        };
+        sync.take_content(asker, &admit, request.clone()).await;
+        sync.send_content(partial).await.unwrap();
+        answers.try_recv().unwrap();
+        {
+            let (late, mut asks) = ContentLink::new(other);
+            let _late = ContentLinked::new(&sync, late);
+            assert_eq!(asks.try_recv().unwrap().0.message, request.message);
+        }
+        sync.take_content(asker, &admit, request).await;
+        sync.send_content(reply).await.unwrap();
+        answers.try_recv().unwrap();
+        let (late, mut asks) = ContentLink::new(other);
+        let _late = ContentLinked::new(&sync, late);
+        let (pending, _) = asks.try_recv().unwrap();
+        let NeighbourMsg::DocumentContentWants { wants, .. } = pending.message else {
+            panic!("expected the unanswered request")
+        };
+        assert!(matches!(wants.as_slice(), [left] if left.app_id == "another"));
+        assert!(asks.try_recv().is_err());
     }
 
     /// Each content frame a link brings is judged on its own: a stranger's ask,

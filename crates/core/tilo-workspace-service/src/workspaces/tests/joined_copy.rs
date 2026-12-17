@@ -2335,6 +2335,77 @@ async fn takes_in(desk: &TestHost, home: &TestHost, workspace: &str) -> Workspac
     workspace_id
 }
 
+/// A member's saved workspace changes can outnumber the live frames a link buffers. After
+/// a restart its host still receives the last change, and new writes travel both ways.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_members_saved_changes_after_restart_leave_the_link_live() {
+    use tilo_peer_state::workspace_membership::{SettingsChange, WorkspaceMembershipCommand};
+
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    desk_keys.hand_group_of(&home_keys, &workspace, &own_readers(home.workspaces()));
+    let (key, cert) = device_cert(
+        &ed25519_dalek::SigningKey::from_bytes(&[1; 32]),
+        "desk",
+        DeviceCapabilities::member(),
+    );
+    let desk =
+        test_host_holding_as_member(desk_dir.path(), &key, &cert, Arc::clone(&desk_keys)).await;
+    let id = takes_in(&desk, &home, &workspace).await;
+    tilo_test_env::within("the desk receives the first note", async {
+        while !reads_note(desk.workspaces(), &workspace, "home").await {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+
+    desk.workspaces().set_member_link(id, false);
+    for revision in 1..=300 {
+        desk.workspaces()
+            .commit_own_change(
+                &workspace,
+                WorkspaceMembershipCommand::Settings(SettingsChange::Rename {
+                    name: format!("Studio {revision}"),
+                }),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+    write_note(desk.workspaces(), &workspace, "away", "while offline").await;
+    assert!(!reads_note(home.workspaces(), &workspace, "away").await);
+    desk.shutdown().await;
+    let state = home.workspaces().workspace(&workspace).await.unwrap();
+    let name = || async { state.lock().await.peer().governance().workspace_name() };
+    assert_ne!(name().await.as_deref(), Some("Studio 300"));
+
+    let desk = test_host_holding_as_member(desk_dir.path(), &key, &cert, desk_keys).await;
+    declare_app(&desk, APP, &surface());
+    tilo_test_env::within("the home device receives all the saved changes", async {
+        while name().await.as_deref() != Some("Studio 300")
+            || !reads_note(home.workspaces(), &workspace, "away").await
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    write_note(home.workspaces(), &workspace, "later", "from home").await;
+    write_note(desk.workspaces(), &workspace, "back", "from the desk").await;
+    tilo_test_env::within("both devices receive new notes", async {
+        while !reads_note(desk.workspaces(), &workspace, "later").await
+            || !reads_note(home.workspaces(), &workspace, "back").await
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
 /// A part's own thread asks whether `workspace`'s copy caught up, as the first to ask: the watch
 /// starts on the service's runtime, not the asker's, which has none.
 fn watches_from_a_plain_thread(workspaces: &Workspaces, workspace: WorkspaceId) {
