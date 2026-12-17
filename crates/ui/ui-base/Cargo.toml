@@ -149,7 +149,7 @@ settings-model = { package = "tilo-settings-model", version = "0.1.0", path = ".
 # Dates, clocks and numbers as the person set them, without the toolkit, so a host
 # that has no toolkit answers the same as a window (tilo-formats).
 tilo-formats = { version = "0.1.0", path = "../tilo-formats" }
-tilo-i18n = { version = "0.1.0", path = "../tilo-i18n" }
+tilo-i18n = { version = "0.1.0", path = "../../platform/tilo-i18n" }
 # `storage`: app files through tilo-files in tilo-paths' per-app locations.
 tilo-files = { version = "0.1.0", path = "../../platform/tilo-files", features = ["json"] }
 tilo-paths.workspace = true

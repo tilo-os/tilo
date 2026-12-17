@@ -880,7 +880,7 @@ def english_words(value: str) -> bool:
 
 # Crates whose words resolve through another crate's catalogue, by the crate that holds it:
 # the toolkit's widgets speak through the toolkit's catalogue.
-CATALOGUE_USERS = {"crates/ui/tilo-i18n": ("crates/ui/ui-core",)}
+CATALOGUE_USERS = {"crates/platform/tilo-i18n": ("crates/ui/ui-core",)}
 
 
 def translated_units(root: Path) -> list[str]:

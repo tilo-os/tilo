@@ -43,7 +43,7 @@ settings-model = { package = "tilo-settings-model", version = "0.1.0", path = ".
 # Settings' pages and the settings on them, found by what they are called while Settings is
 # closed: the rows a palette and the device's search both read.
 tilo-search = { version = "0.1.0", path = "../../platform/search", optional = true }
-tilo-i18n = { version = "0.1.0", path = "../../ui/tilo-i18n", optional = true }
+tilo-i18n = { version = "0.1.0", path = "../../platform/tilo-i18n", optional = true }
 
 [features]
 # Directory watches: the identity and dictionary directories.

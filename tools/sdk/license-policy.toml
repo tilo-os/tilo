@@ -181,7 +181,7 @@ toolkit_reaches = [
     "tilo-headless-schema",             # crates/platform/headless-schema
     "tilo-highlight-grammars",          # crates/ui/highlight-grammars
     "tilo-history",                     # crates/core/tilo-history
-    "tilo-i18n",                        # crates/ui/tilo-i18n
+    "tilo-i18n",                        # crates/platform/tilo-i18n
     "tilo-identity-client",             # crates/core/tilo-identity-client
     "tilo-image-codec",                 # crates/platform/image-codec
     "tilo-image-info",                  # crates/platform/image-info
@@ -215,7 +215,7 @@ toolkit_reaches = [
     "tilo-runtime-collab",              # crates/core/runtime-collab
     "tilo-runtime-portal",              # crates/core/runtime-portal
     "tilo-sandbox-core",                # crates/platform/sandbox-core
-    "tilo-seal",                        # crates/core/tilo-seal
+    "tilo-seal",                        # crates/platform/tilo-seal
     "tilo-search",                      # crates/platform/search
     "tilo-secrets",                     # crates/platform/tilo-secrets
     "tilo-selector",                    # crates/core/tilo-selector

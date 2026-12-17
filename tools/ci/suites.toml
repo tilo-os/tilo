@@ -715,7 +715,7 @@ inputs = [
   "crates/ui/themes/liquid-glass/theme.json",
   "crates/ui/themes/liquid-glass-light/theme.json",
   # The base's catalogue and finish fixtures, which the widgets' tests read.
-  "crates/ui/tilo-i18n/locales/",
+  "crates/platform/tilo-i18n/locales/",
   "crates/ui/ui-base/tests/fixtures/finishes/",
   # The component catalogue scans the controls' sources beside the toolkit's.
   "crates/ui/ui-controls/src/",
@@ -732,14 +732,14 @@ readers = [
 [[cargo]]
 package = "tilo-ui-input-widgets"
 # The colour picker's German test reads the base's catalogue.
-inputs = ["crates/ui/tilo-i18n/locales/"]
+inputs = ["crates/platform/tilo-i18n/locales/"]
 readers = ["crates/ui/ui-input-widgets/src/color_picker.rs"]
 
 
 [[cargo]]
 package = "tilo-ui-chrome"
 # The tab bar's German test reads the base's catalogue.
-inputs = ["crates/ui/tilo-i18n/locales/"]
+inputs = ["crates/platform/tilo-i18n/locales/"]
 readers = ["crates/ui/ui-chrome/src/widget/tabs_new_tab_tests.rs"]
 
 
@@ -753,14 +753,14 @@ readers = ["crates/ui/ui-webview/src/paint.rs"]
 [[cargo]]
 package = "tilo-ui-video"
 # The transport's German test reads the base's catalogue.
-inputs = ["crates/ui/tilo-i18n/locales/"]
+inputs = ["crates/platform/tilo-i18n/locales/"]
 readers = ["crates/ui/ui-video/src/tests.rs"]
 
 
 [[cargo]]
 package = "tilo-ui-model"
 # History's digest and system search are worded from the base's catalogue.
-inputs = ["crates/ui/tilo-i18n/locales/"]
+inputs = ["crates/platform/tilo-i18n/locales/"]
 readers = [
   "crates/ui/ui-model/src/history_source/digest.rs",
   "crates/ui/ui-model/src/search/system/tests.rs",
@@ -773,7 +773,7 @@ package = "tilo-ui-app"
 # Bauhaus theme, and the typography goldens resolve their baselines through the asset tool.
 inputs = [
   "crates/ui/ui-base/tests/fixtures/finishes/",
-  "crates/ui/tilo-i18n/locales/",
+  "crates/platform/tilo-i18n/locales/",
   "crates/ui/themes/bauhaus/theme.json",
   "tools/test-assets.py",
   # The startup probe compiles the toolkit's startup cache fixture by path.
@@ -1200,7 +1200,7 @@ inputs = [
   "crates/lang/tilolang-tilo/tests/native-tasks/surface.json",
   "crates/lang/tilolang-tilo/tests/fixtures/",
   "crates/sdk/tilo-app-window/locales/",
-  "crates/ui/tilo-i18n/locales/",
+  "crates/platform/tilo-i18n/locales/",
   "scripts/headless-examples/agent-tilolang/release.json",
   "crates/core/workspace-records/accounts-package.json",
   # The Rust-app tests run the rust-tally example from its sources.
@@ -1831,7 +1831,7 @@ inputs = [
   "apps/*/Cargo.toml",
   # The catalogues the locale-leak test reads words of: the toolkit's, which
   # every window carries, and the Settings index's, which every window offers.
-  "crates/ui/tilo-i18n/locales/en-US.ftl",
+  "crates/platform/tilo-i18n/locales/en-US.ftl",
   "crates/desktop/settings/locales/en-US.ftl",
   "crates/desktop/settings/locales/de-DE.ftl",
   # The page the page-track tests' engine shows: a snapshot the paint stream's own tests keep.

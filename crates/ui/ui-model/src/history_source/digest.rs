@@ -542,11 +542,11 @@ mod tests {
             &[
                 (
                     "en-US",
-                    include_str!("../../../tilo-i18n/locales/en-US.ftl"),
+                    include_str!("../../../../platform/tilo-i18n/locales/en-US.ftl"),
                 ),
                 (
                     "de-DE",
-                    include_str!("../../../tilo-i18n/locales/de-DE.ftl"),
+                    include_str!("../../../../platform/tilo-i18n/locales/de-DE.ftl"),
                 ),
             ],
         )

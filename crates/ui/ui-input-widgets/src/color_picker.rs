@@ -2042,7 +2042,7 @@ mod tests {
                     if language == "de-DE" {
                         tilo_ui_base::i18n::I18nManager::add_resource(
                             language,
-                            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../tilo-i18n/locales/de-DE.ftl"))
+                            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../platform/tilo-i18n/locales/de-DE.ftl"))
                                 .to_owned(),
                         );
                     }
