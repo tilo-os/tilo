@@ -3095,8 +3095,14 @@ mod tests {
 
         let (_, mut staged) = staged_over("contacts", "a contact", (1280, 800));
         staged.freshen().expect("the window comes to rest");
+        let root = &staged.harness().inspection().root;
+        assert_eq!(named(root, "Add phone"), 0, "the card opens for reading");
+        let edit = crate::layout_check::button_named(root, "Edit").expect("the card offers Edit");
+        staged.press(&edit, true).expect("Edit presses");
+        staged.freshen().expect("the editor comes to rest");
         // The card's own phone row, already there: a new one is what the press adds.
         let removes_before = named(&staged.harness().inspection().root, "Remove phone");
+        assert_eq!(removes_before, 1, "the editor shows the existing number");
         let id =
             crate::layout_check::button_named(&staged.harness().inspection().root, "Add phone")
                 .expect("the starred card offers Add phone");
@@ -3310,7 +3316,7 @@ mod maps_layout {
         let root = &staged.harness().inspection().root;
         let map = widget(root, "Map");
         let (controls, zoom_in) = holding(root, "Zoom in");
-        let (footer, copyright) = holding(root, "© OpenStreetMap contributors");
+        let (footer, copyright) = holding(root, "© OpenStreetMap contributors · Standard");
 
         assert!(
             same(right(controls), right(map)),

@@ -761,21 +761,32 @@ fn its_windows_show_their_apps_content_under_one_bar_each(staged: &stage::Staged
             content.height() > window.height() * 0.8,
             "the app's window fills the frame: {content:?} in {window:?}"
         );
-        // The frame's controls stand in the app's own header row, at its trailing end, so the
+        // The frame's controls stand at the leading end of the app's header row, so the
         // window has one bar: no bar of the frame's above the app's.
         assert!(
             (content.y0 - window.y0).abs() < 1.0,
             "no bar of the frame's stands over the app's header: {content:?} in {window:?}"
         );
         let buttons = named(frame, "Button");
-        let close = buttons
+        // The traditional preset uses macOS window buttons. The app also has buttons
+        // in this row, so identify the frame's Close by what a screen reader announces.
+        let closes: Vec<_> = buttons
             .iter()
+            .filter(|b| {
+                b.accessibility()
+                    .is_some_and(|node| node.answers_to("Close"))
+            })
             .map(|b| b.get_rect())
-            .max_by(|a, b| a.x1.total_cmp(&b.x1))
-            .expect("the frame's close");
+            .collect();
+        let [close] = closes[..] else {
+            panic!("one Close button in the frame: {closes:?}");
+        };
         assert!(
-            close.y1 < window.y0 + 64.0 && window.x1 - close.x1 < 24.0,
-            "the close stands at the end of the window's bar: {close:?} in {window:?}"
+            window.contains_rect(close)
+                && close.area() > 0.0
+                && close.y1 < window.y0 + 64.0
+                && (close.x0 - window.x0 - 12.0).abs() < 1.0,
+            "Close leads the traditional window's bar: {close:?} in {window:?}"
         );
         let overlapping: Vec<Rect> = buttons
             .iter()
@@ -1115,15 +1126,31 @@ fn bar_and_content_in(frame: &dyn Widget, window: Rect) {
     }
 }
 
-/// A strip's places are its window's tabs, the place in front under them: a strip of several
-/// places shows each as a tab, and a strip of one wears its one tab too, the app's glyph and name
-/// saying what the window shows, so another place opens from the same bar.
+/// Three notes share a tab bar. The single Tasks place uses its own header.
 fn the_places_of_a_strip_are_its_tabs(group: &[&dyn Widget]) {
+    let mut counts = Vec::new();
     for frame in group {
         let window = frame.get_rect();
         let strips = tab_strips(*frame);
         match &strips[..] {
-            [] => {}
+            [] => {
+                let shells = named(*frame, "NavShell");
+                let [shell] = shells[..] else {
+                    panic!("the single place shows its app");
+                };
+                let content = shell.get_rect();
+                assert!(
+                    (content.y0 - window.y0).abs() < 1.0 && (content.y1 - window.y1).abs() < 1.0,
+                    "the app fills the single window without a tab bar: {content:?} in {window:?}"
+                );
+                assert!(
+                    frame
+                        .accessibility()
+                        .is_some_and(|node| node.answers_to("Tasks")),
+                    "Tasks is the single place"
+                );
+                counts.push(0);
+            }
             [bar] => {
                 let tabs = bar.get_rect();
                 assert!(
@@ -1138,18 +1165,10 @@ fn the_places_of_a_strip_are_its_tabs(group: &[&dyn Widget]) {
                     tabs.width() > window.width() / 2.0,
                     "the tabs are the window's bar, not a chip in it: {tabs:?} in {window:?}"
                 );
-                assert!(
-                    tabs_of(*bar) >= 1,
-                    "the window's place is a tab of its bar: {tabs:?}"
-                );
-                // The place in front is one app under the bar, filling the window; a place of a
-                // kind this build has no app for (the terminal) draws no app's shell at all.
+                assert!(tabs_of(*bar) > 1, "only grouped places have tabs");
+                counts.push(tabs_of(*bar));
                 let shells = named(*frame, "NavShell");
-                assert!(
-                    shells.len() <= 1,
-                    "one app in front of the tabs, not {}",
-                    shells.len()
-                );
+                assert_eq!(shells.len(), 1, "the active note fills the tabbed window");
                 for shell in shells {
                     let content = shell.get_rect();
                     assert!(
@@ -1161,18 +1180,8 @@ fn the_places_of_a_strip_are_its_tabs(group: &[&dyn Widget]) {
             _ => panic!("one tab bar to a window, not {}", strips.len()),
         }
     }
-    // The strip of three notes shows each as a tab; the terminal's strip, its one.
-    let mut counts: Vec<usize> = group
-        .iter()
-        .flat_map(|frame| tab_strips(*frame))
-        .map(tabs_of)
-        .collect();
     counts.sort_unstable();
-    assert_eq!(
-        counts,
-        [1, 3],
-        "every place of a strip is a tab of its window's bar, each strip's its own"
-    );
+    assert_eq!(counts, [0, 3], "only the three grouped notes need tabs");
 }
 
 /// The controls under `root` outside any window, with their names: the shell's own.
@@ -1508,7 +1517,15 @@ fn a_notebook_is_a_tree_beside_the_note_it_opens() {
         .expect("the window lays out");
 
     let mut laid = Vec::new();
-    rows_with_depth(&staged.harness().inspection().root, &mut laid);
+    // The open note also lists its children in the page, without tree indentation.
+    let inspection = staged.harness().inspection();
+    let tree = inspection
+        .root
+        .nodes()
+        .into_iter()
+        .find(|node| node.widget == "TreeView")
+        .expect("the sidebar holds the notebook tree");
+    rows_with_depth(tree, &mut laid);
     let of = |title: &str| {
         laid.iter().find(|(name, _, _)| name == title).map_or_else(
             || {
@@ -2042,9 +2059,8 @@ fn a_task_that_changed_since_you_looked_says_so_on_its_page() {
     );
 }
 
-/// Chat's header offers one way to make a channel, and it says so: the window's primary action,
-/// named "New channel", in the row's actions. Every other control the row holds names itself
-/// too, so no bare glyph stands beside it where a person reads it as a second "add".
+/// The Channels sidebar offers the primary channel action once. Each icon in its
+/// header has a spoken name, including the keyboard help button with no visible label.
 #[test]
 fn chats_header_offers_one_named_way_to_make_a_channel() {
     tilo_app_window::i18n::ensure();
@@ -2083,8 +2099,8 @@ fn chats_header_offers_one_named_way_to_make_a_channel() {
         let header = tree
             .of_kind("part")
             .into_iter()
-            .find(|part| name(part).as_deref() == Some("actions"))
-            .unwrap_or_else(|| panic!("the window's header row stands: {tree:?}"));
+            .find(|part| name(part).as_deref() == Some("sidebar_actions"))
+            .unwrap_or_else(|| panic!("the Channels header stands: {tree:?}"));
         let controls: Vec<&tilo_app_window::UiNode> = header
             .children
             .iter()
@@ -2121,13 +2137,40 @@ fn chats_header_offers_one_named_way_to_make_a_channel() {
             Some("New channel"),
             "the one control says what it makes: {new_channel:?}"
         );
+        let action = packages
+            .compiled
+            .last()
+            .expect("Chat")
+            .meta
+            .actions
+            .iter()
+            .find(|action| action.name == "new_channel")
+            .expect("the published action");
         assert_eq!(
-            new_channel[0].props.get("role"),
-            Some(&tilo_render_protocol::patch::Value::text("primary")),
-            "it is the window's primary action, not one more among its menu"
+            action.role.as_deref(),
+            Some("primary"),
+            "the primary channel action"
         );
+        let inspection = chat.harness().inspection();
+        let buttons: Vec<_> = inspection
+            .root
+            .nodes()
+            .into_iter()
+            .filter(|node| {
+                node.semantics.as_ref().is_some_and(|access| {
+                    access.role == tilo_ui_base::a11y::Role::Button
+                        && access.answers_to("New channel")
+                })
+            })
+            .collect();
+        assert_eq!(buttons.len(), 1, "one named button across both headers");
         for control in &controls {
-            let named = label(control).is_some_and(|label| !label.trim().is_empty());
+            let named = ["label", "accessible_name"].iter().any(|key| {
+                matches!(
+                    control.props.get(*key),
+                    Some(tilo_render_protocol::patch::Value::Text(text)) if !text.trim().is_empty()
+                )
+            });
             assert!(
                 named,
                 "every control the row holds says what it does, never a bare glyph: {control:?}"
