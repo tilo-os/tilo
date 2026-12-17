@@ -2996,6 +2996,43 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
   }
 });
 
+test('reply details stay inside a narrow transcript above or below their button', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>'}); }
+    export function web_set_reading(handle, key, body) { return JSON.stringify({ok:true, body}); }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const placements = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => {
+      app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant', appId:'so.tilo.assistant',
+        client:{onChanges() { return () => {}; }}, onReady});
+    });
+    const result = [];
+    for (const gap of [0,150]) {
+      app.setReading('thread', '<div class="w-docked-content" style="width:280px;height:230px;flex:none;overflow:auto">' +
+        '<div class="w-list-item w-msg" style="padding-top:' + gap + 'px">' +
+        '<div class="w-row">Answered by GPT-5<div class="w-menu-wrap open">' +
+        '<button class="w-btn">Usage</button><div class="w-popover-body" data-side="above">' +
+        '1.5k tokens (1.2k in / 300 out) · $0.0123</div></div></div></div></div>');
+      const pane = document.querySelector('.w-docked-content');
+      const area = pane.getBoundingClientRect();
+      const popup = pane.querySelector('.w-popover-body').getBoundingClientRect();
+      const row = pane.querySelector('.w-row').getBoundingClientRect();
+      result.push([pane.scrollWidth === pane.clientWidth, popup.top >= area.top && popup.bottom <= area.bottom,
+        popup.top >= row.bottom, popup.bottom <= row.top]);
+    }
+    app.dispose();
+    return result;
+  })()`);
+  assert.deepEqual(placements, [[true,true,true,false],[true,true,false,true]]);
+});
+
 test('result titles use a second line only when needed and keep the resource type in view', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

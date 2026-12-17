@@ -2237,25 +2237,39 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     answer(&ada, &answering, "Hello! How can I help?", "turn-plain");
     let runtime = ada.host.runtime();
     open.poll_patches().unwrap();
-    assert_shows(&mut open, "Model unavailable");
-    runtime.set_invoked(
-        "turn-plain",
-        Some(&Invoked {
-            provider: "openai".to_owned(),
-            model: "gpt-5".to_owned(),
-            duration_ms: 350,
-            ..invoked(
-                "turn-plain",
-                "ended",
-                "agents.agent:assistant#answer",
-                "",
-                &[],
-            )
-        }),
+    let pending = shown(&mut open);
+    assert!(
+        !pending
+            .iter()
+            .any(|s| s == "Model unavailable" || s.starts_with("Answered by ")),
+        "a pending caption must not claim a failure or attribute the reply to the picker"
     );
+    let receipt = serde_json::from_value(json!({
+        "status": "ended",
+        "action": "agents.agent:assistant#answer",
+        "started_ms": 1000,
+        "ended_ms": 1350,
+        "output": {
+            "provider": "openai",
+            "model": "gpt-5",
+            "input_tokens": 1200,
+            "output_tokens": 300,
+            "cost_usd": 0.0123
+        }
+    }))
+    .unwrap();
+    let reply = tilolang_tilo::invocations::invoked("workspace", "turn-plain", &receipt);
+    runtime.set_invoked("turn-plain", Some(&reply));
     open.poll_patches().unwrap();
     assert_shows(&mut open, "Hello! How can I help?");
     assert_shows(&mut open, "Answered by gpt-5");
+    assert_shows(&mut open, "Usage");
+    assert_shows(&mut open, "350 ms");
+    assert_shows(&mut open, "1.5k tokens (1.2k in / 300 out) · $0.0123");
+    assert!(
+        !shown(&mut open).iter().any(|s| s.starts_with("GPT-5 ·")),
+        "duration and usage must not repeat the model caption"
+    );
     let disclosures_after_plain: Vec<UiNode> = drawn_all(&mut open)
         .iter()
         .flat_map(|t| t.of_kind("ui.DisclosureRow"))
@@ -2268,6 +2282,25 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     assert!(
         !shown(&mut open).iter().any(|s| s.contains("Switched to")),
         "first assistant turn must not show a model handoff"
+    );
+
+    answer(&ada, &answering, "One more detail.", "turn-plain");
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "One more detail.");
+    assert_shows(&mut open, "1.5k tokens · $0.0123");
+    let parts: Vec<_> = rows(&mut open)
+        .iter()
+        .map(crate::fixtures::text_words)
+        .collect();
+    let captions: Vec<_> = parts
+        .iter()
+        .enumerate()
+        .filter_map(|(i, words)| words.iter().any(|s| s == "Answered by gpt-5").then_some(i))
+        .collect();
+    assert_eq!(
+        captions,
+        [2],
+        "only the final part carries the receipt: {parts:?}"
     );
 
     // 3. Second turn switches to Claude Sonnet 4 with live streaming reasoning -> model handoff +

@@ -1794,6 +1794,34 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     .w-history-jump > [data-jump="latest"]:hover .tilo-glyph { translate: 0 2px; }
   }
 }
+/* An inline popover can be wider than the space after its button.
+   Keep it in the message column, including in a narrow split pane. */
+.w-msg .w-row:has(> .w-menu-wrap.open > .w-popover-body[data-side="above"]) {
+  position: relative;
+  anchor-scope: --message-tool;
+  & > .w-menu-wrap.open {
+    position: static;
+    & > .w-btn { anchor-name: --message-tool; }
+    & > .w-popover-body[data-side="above"] {
+      position-anchor: --message-tool;
+      box-sizing: border-box;
+      width: min(292px, 100%);
+      min-width: 0;
+      max-width: 100%;
+      left: 0;
+      right: auto;
+      left: clamp(0px, anchor(center) - 146px, 100% - 292px);
+      overflow-wrap: anywhere;
+      padding: 12px;
+      &[data-flipped] { top: calc(100% + 6px); bottom: auto; transform-origin: top; }
+      @media (prefers-reduced-motion: no-preference) {
+        transform-origin: bottom;
+        transition: opacity var(--tilo-fade, 120ms) ease, transform var(--tilo-move, 160ms) var(--tilo-settle, ease);
+        @starting-style { opacity: 0; transform: translateY(4px) scale(.985); }
+      }
+    }
+  }
+}
 .w-msg > .w-hover-toolbar { top: 0; }
 @media (hover: hover) {
   .w-msg > .w-hover-toolbar:not(:popover-open) {

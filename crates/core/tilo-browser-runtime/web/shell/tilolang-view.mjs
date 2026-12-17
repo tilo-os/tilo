@@ -3338,6 +3338,17 @@ export function mountTilolangApp({
   function positionOpenMenus() {
     const vw = globalThis.innerWidth || 1280;
     const vh = globalThis.innerHeight || 800;
+    // A reply can be at the top of a scrolled conversation. Flip its
+    // inline popover inside the pane without moving the reader's position.
+    for (const popover of surface.querySelectorAll('.w-msg .w-row > .w-menu-wrap.open > .w-popover-body[data-side="above"]')) {
+      const pane = popover.closest('.w-docked-content, .w-scroll, .w-nav-content')?.getBoundingClientRect();
+      const row = popover.closest('.w-row').getBoundingClientRect();
+      const above = row.top - Math.max(0, pane?.top ?? 0) - 6;
+      const below = Math.min(vh, pane?.bottom ?? vh) - row.bottom - 6;
+      const flip = above < popover.scrollHeight + 2 && below > above;
+      popover.toggleAttribute('data-flipped', flip);
+      popover.style.maxHeight = Math.max(0, Math.min(360, flip ? below : above)) + 'px';
+    }
     for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
       const key = menu.dataset?.menuFor;
       if (key && menu.classList.contains('w-ctx-popup') && ctxMenuAnchor && ctxMenuAnchor.key === key) {

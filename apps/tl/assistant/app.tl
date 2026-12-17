@@ -1568,8 +1568,6 @@ view sub_agent_pane(
     let unseen = if let d = held { first_unseen(d) } else { .none }
     let turn = active_turn(said)
     let failed_turn = last_failed_turn(said)
-    let cost = recent_cost(said)
-    let tokens = recent_tokens(said)
     let stop: Option<Action> = if let t = turn {
         .some(host.cancel(t.record).then(set(pending_scope, "")))
     } else { .none }
@@ -1609,10 +1607,7 @@ view sub_agent_pane(
                             .then(set(replying, .none))
                     },
                     stop,
-                    said.last(),
-                    turn,
-                    cost,
-                    tokens,
+                    said,
                     place,
                     pending_scope,
                     pending_timed_out,
@@ -1978,8 +1973,6 @@ view conversation(
     } else if let d = held { first_unseen(d) } else { .none }
     let turn = active_turn(said)
     let failed_turn = last_failed_turn(said)
-    let cost = recent_cost(said)
-    let tokens = recent_tokens(said)
     let stop: Option<Action> = if let t = turn {
         .some(host.cancel(t.record).then(set(pending_scope, "")))
     } else { .none }
@@ -2050,10 +2043,7 @@ view conversation(
                                 .then(set(replying, .none))
                         },
                         stop,
-                        said.last(),
-                        turn,
-                        cost,
-                        tokens,
+                        said,
                         place,
                         pending_scope,
                         pending_timed_out,
@@ -2116,7 +2106,10 @@ view conversation(
                     edit_scope,
                     revised,
                 )
-                if turn == .none and pending_scope != scope {
+                if not archived_view
+                    and ag.state != .paused
+                    and turn == .none
+                    and pending_scope != scope {
                     let prev_label = last_assistant_model_label(said)
                     let next_label = active_agent_model_label(ag)
                     if prev_label != "" and next_label != "" and prev_label != next_label {
@@ -2156,10 +2149,7 @@ view composer_bar(
     placeholder: Text,
     send_action: Action,
     stop: Option<Action>,
-    last_msg: Option<chat.Message>,
-    turn: Option<host.Invoked>,
-    cost: Float,
-    tokens: Int,
+    said: List<chat.Message>,
     place: State<Text>,
     pending_scope: State<Text>,
     pending_timed_out: State<Text>,
@@ -2171,6 +2161,11 @@ view composer_bar(
     } else if let d = held {
         chat.draft_for(chat.conversations, d, invoker)
     } else { .none }
+    let recent = recent_turns(said)
+    let cost = recent.map(t -> t.cost).sum()
+    let tokens = recent
+        .map(t -> if t.tokens > 0 { t.tokens } else { t.input_tokens + t.output_tokens })
+        .sum()
     let skills = chat.conversations.skills.filter(s -> s.name.trim() != "")
     stack(gap: .tight) {
         if let r = active_reply {
@@ -2454,17 +2449,43 @@ view answer(
             } else {
                 invoked("reply-model/{m.turn}/{who.agent()}/{conversation_id}")
             }
+            // A caption can arrive later than the reply, or be private. Never
+            // infer the answering model from the current picker selection.
             if let t = attribution {
-                if t.state == "ended" {
+                if t.state == "ended" and t.calls.is_empty() and t.output == "" {
                     let model = t.model.trim()
-                    if model == "" {
-                        ui.Text("Model unavailable", role: .caption, secondary: true)
-                    } else if t.calls.is_empty() and t.output == "" {
-                        ui.Text(std.say("Answered by {model}"), role: .caption, secondary: true)
+                    let usage = turn_meta_caption(t)
+                    if model != "" or usage != "" or t.duration_ms > 0 {
+                        row(gap: .tight, align: .center, wrap: true) {
+                            if model != "" {
+                                ui.Text(
+                                    std.say("Answered by {model}"),
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                            }
+                            if t.duration_ms > 0 {
+                                ui.Text(
+                                    if model != "" {
+                                        "· {chat.format_duration(t.duration_ms)}"
+                                    } else { chat.format_duration(t.duration_ms) },
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                            }
+                            if usage != "" {
+                                ui.PopoverButton(
+                                    "Usage",
+                                    icon: .info,
+                                    icon_only: true,
+                                    side: .above,
+                                ) {
+                                    ui.Text(usage, role: .caption)
+                                }
+                            }
+                        }
                     }
                 }
-            } else {
-                ui.Text("Model unavailable", role: .caption, secondary: true)
             }
         }
         turn_trace(m, held, thread, place, composer_turn)
@@ -2541,7 +2562,6 @@ view turn_trace(
         let made_items = chat.turn_results(t, m)
         // A search can reveal results without editing the workspace.
         let has_changes = edited_count > 0 or t.undoable
-        let meta_line = if not active { turn_meta_caption(t) } else { "" }
         // Archived chats have no composer. An older concurrent run needs
         // its own control too, even when it streams text without a tool.
         let separate_stop = active and composer_turn?.record != .some(t.record)
@@ -2553,7 +2573,6 @@ view turn_trace(
             or not made_items.is_empty()
             or t.state == "failed"
             or t.state == "cancelled"
-            or meta_line != ""
         if show_trace {
             stack(gap: .tight) {
                 if separate_stop and total == 0 {
@@ -2647,6 +2666,10 @@ view turn_trace(
                                     chat.turn_step(c, s, t.undoable)
                                 }
                             }
+                            let usage = turn_meta_caption(t)
+                            if usage != "" {
+                                ui.Text(usage, role: .caption, secondary: true)
+                            }
                             if t.output != "" {
                                 ui.DisclosureRow(std.say("Turn output"), dense: true) {
                                     ui.Text(t.output, role: .code)
@@ -2698,15 +2721,7 @@ view turn_trace(
                     }
                 }
                 chat.result_rows(made_items, t)
-                if meta_line != ""
-                    and total == 0
-                    and t.output == ""
-                    and t.state != "failed"
-                    and t.state != "cancelled" {
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.Text(meta_line, role: .caption, secondary: true)
-                    }
-                } else if active and total == 0 and t.duration_ms >= 1000 {
+                if active and total == 0 and t.duration_ms >= 1000 {
                     row(gap: .tight, align: .center, wrap: true) {
                         ui.Text(
                             chat.format_duration(t.duration_ms),
@@ -3488,10 +3503,12 @@ fn last_failed_turn(said: List<chat.Message>) -> Option<host.Invoked> {
     .none
 }
 
-/// Recent assistant turn cost in `said` (same-module O(1) tail scan, never materializes 100k items).
-fn recent_cost(said: List<chat.Message>) -> Float {
+/// The last 32 messages may include several parts of one answer. Read
+/// each invocation once, even when another agent replied between parts.
+fn recent_turns(said: List<chat.Message>) -> List<host.Invoked> {
     let n = said.len()
-    let total = 0.0
+    let seen: List<Text> = []
+    let recent: List<host.Invoked> = []
     for offset in [
         1,
         2,
@@ -3528,72 +3545,16 @@ fn recent_cost(said: List<chat.Message>) -> Float {
     ] {
         if n >= offset {
             if let m = said.at(n - offset) {
-                if m.turn != "" {
+                if m.turn != "" and not seen.contains(m.turn) {
+                    seen = seen + [m.turn]
                     if let t = invoked(m.turn) {
-                        total = total + t.cost
+                        recent = recent + [t]
                     }
                 }
             }
         }
     }
-    total
-}
-
-/// Recent token count across the last 32 messages in `said` (O(1) bounded tail scan, skipping
-/// consecutive messages from the same turn so multi-message turns are counted once).
-fn recent_tokens(said: List<chat.Message>) -> Int {
-    let n = said.len()
-    let total = 0
-    let last_turn = ""
-    for offset in [
-        1,
-        2,
-        3,
-        4,
-        5,
-        6,
-        7,
-        8,
-        9,
-        10,
-        11,
-        12,
-        13,
-        14,
-        15,
-        16,
-        17,
-        18,
-        19,
-        20,
-        21,
-        22,
-        23,
-        24,
-        25,
-        26,
-        27,
-        28,
-        29,
-        30,
-        31,
-        32,
-    ] {
-        if n >= offset {
-            if let m = said.at(n - offset) {
-                if m.turn != "" and m.turn != last_turn {
-                    last_turn = m.turn
-                    if let t = invoked(m.turn) {
-                        let used = if t.tokens > 0 {
-                            t.tokens
-                        } else { t.input_tokens + t.output_tokens }
-                        total = total + used
-                    }
-                }
-            }
-        }
-    }
-    total
+    recent
 }
 
 view model_management(a: Assistant, p: models.ModelProviders) {
@@ -3951,27 +3912,18 @@ fn turn_header(t: host.Invoked, steps: Int) -> Text {
     } else if steps == 1 {
         std.say("1 step")
     } else if steps > 1 { std.say("{steps} steps") } else { turn_state_label(t.state) }
-    let meta_text = turn_meta_caption(t)
-    if meta_text != "" { "{lead} · {meta_text}" } else { lead }
+    let model = friendly_model_name(t.provider, t.model)
+    let heading = if model != "" { "{lead} · {model}" } else { lead }
+    if t.duration_ms > 0 {
+        "{heading} · {chat.format_duration(t.duration_ms)}"
+    } else { heading }
 }
 
-/// Compact metadata line for a completed turn: model name, working duration, used tokens, and cost.
+/// Technical usage belongs with the expanded steps or the reply's info button.
 fn turn_meta_caption(t: host.Invoked) -> Text {
-    let model_name = friendly_model_name(t.provider, t.model)
-    let dur = if t.duration_ms > 0 { chat.format_duration(t.duration_ms) } else { "" }
     let tok = format_turn_tokens(t.tokens, t.input_tokens, t.output_tokens)
     let cost = if t.cost > 0.0 { "${t.cost.round(4)}" } else { "" }
-    let out = model_name
-    if dur != "" {
-        out = if out != "" { "{out} · {dur}" } else { dur }
-    }
-    if tok != "" {
-        out = if out != "" { "{out} · {tok}" } else { tok }
-    }
-    if cost != "" {
-        out = if out != "" { "{out} · {cost}" } else { cost }
-    }
-    out
+    if tok == "" { cost } else if cost == "" { tok } else { "{tok} · {cost}" }
 }
 
 /// Compact token counter (`420`, `1.8k`, `1.2M`).

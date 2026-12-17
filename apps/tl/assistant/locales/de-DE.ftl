@@ -91,6 +91,10 @@ d-usrn4eqr = Durchlauf-Kopfzeile
     .w-1-step = 1 Schritt
     .w-steps = { $steps } Schritte
 
+d-clmnq2wn = Token-Verbrauch
+    .w-tokens-in-out = { $format_token_count } Token ({ $format_token_count2 } Eingabe / { $format_token_count3 } Ausgabe)
+    .w-tokens = { $format_token_count } Token
+
 d-crgbkhdr = Durchlauf-Fortschritt
     .w-finishing-up = Wird abgeschlossen…
     .w-running-step-of = Schritt { $value } von { $total } läuft
@@ -257,7 +261,7 @@ d-t6uhjun5 = Arbeitsbereich
     .w-tokens = { $format_token_count } Token
     .w-pinned = Angepinnt
     .w-edit-message = Nachricht bearbeiten
-    .w-model-unavailable = Modell nicht verfügbar
+    .w-usage = Verbrauch
     .w-answered-by = Geantwortet hat { $model }
     .w-reply = Antworten
     .w-regenerate = Neu generieren
