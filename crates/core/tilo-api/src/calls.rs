@@ -1545,7 +1545,11 @@ impl Calls {
     pub async fn upload_file(&self, workspace: &str, path: &Path) -> Result<String> {
         if let At::Daemon { line, again, .. } = &self.at {
             let (line, again, path) = (Arc::clone(line), *again, path.to_owned());
-            return tokio::task::spawn_blocking(move || upload_over(&line, again, &path)).await?;
+            let workspace = workspace.to_owned();
+            return tokio::task::spawn_blocking(move || {
+                upload_over(&line, again, &workspace, &path)
+            })
+            .await?;
         }
         let mut file = std::fs::File::open(path)?;
         let size = usize::try_from(file.metadata()?.len())?;
@@ -1655,13 +1659,15 @@ impl Calls {
 /// Put the file at `path` into the workspace the daemon behind `line` serves, piece by piece: its
 /// `tilo.content:` reference. A piece that fails is sent again from where the daemon says the
 /// upload stands, on a connection made `again` at its socket.
-fn upload_over(line: &LineClient, again: bool, path: &Path) -> Result<String> {
+fn upload_over(line: &LineClient, again: bool, workspace: &str, path: &Path) -> Result<String> {
     use std::io::{Read as _, Seek as _, SeekFrom};
     use tilo_actions::remote::ContentPut as _;
     let refused = |error: tilo_actions::remote::ActionCallError| anyhow!("{error}");
     let mut file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();
-    let mut put = line.begin_put(size).map_err(refused)?;
+    let mut put = line
+        .begin_put_in(Some(workspace), size, None)
+        .map_err(refused)?;
     let mut piece = vec![0_u8; PUT_BYTES];
     let mut failed = 0_usize;
     while put.written() < size {
@@ -1682,7 +1688,7 @@ fn upload_over(line: &LineClient, again: bool, path: &Path) -> Result<String> {
                 let stream = tilo_files::native::socket::connect(&socket)
                     .map_err(|_| refused(error.clone()))?;
                 put = LineClient::of_stream(stream)?
-                    .resume_put(put.upload(), size)
+                    .resume_put_in(Some(workspace), put.upload(), size)
                     .map_err(|_| refused(error))?;
             }
             Err(error) => return Err(refused(error)),

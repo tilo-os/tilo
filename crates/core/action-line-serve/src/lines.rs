@@ -810,7 +810,16 @@ mod tests {
         std::thread::spawn(move || {
             let output = far.try_clone().unwrap();
             serve_lines(
-                |_| Ok((provider.clone(), caller.clone())),
+                |frame| {
+                    if matches!(
+                        frame.message,
+                        RemoteActionMessage::ContentPutRequest { .. }
+                            | RemoteActionMessage::ContentGetRequest { .. }
+                    ) {
+                        assert_eq!(frame.workspace(), caller.workspace());
+                    }
+                    Ok((provider.clone(), caller.clone()))
+                },
                 &HostedContentPuts::default(),
                 None,
                 BufReader::new(far),
@@ -951,6 +960,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_resumed_upload_names_the_selected_workspace_on_every_frame() {
+        let caller = Caller::local_person("ada").in_workspace("garden");
+        let client = connected(
+            Kept {
+                actions: Arc::new(TestProvider::new()),
+                store: Arc::default(),
+            },
+            caller.clone(),
+        );
+        let mut first = client.begin_put_in(caller.workspace(), 8, None).unwrap();
+        first.append(0, b"mint").unwrap();
+        let mut resumed = client
+            .resume_put_in(caller.workspace(), first.upload(), 8)
+            .unwrap();
+        assert_eq!(resumed.written(), 4);
+        resumed.append(4, b" tea").unwrap();
+        let content = Box::new(resumed).finish().unwrap();
+        assert_eq!(
+            client.get(&caller, &content, 0, 8).unwrap().bytes,
+            b"mint tea"
+        );
+    }
+
     /// A file larger than a frame goes up in pieces on one open upload, small files go up
     /// together, and each comes back whole, read a piece at a time.
     #[test]
@@ -959,8 +992,8 @@ mod tests {
             actions: Arc::new(TestProvider::new()),
             store: Arc::default(),
         };
-        let client = connected(kept, Caller::local_person("ada"));
-        let caller = Caller::local_person("ada");
+        let caller = Caller::local_person("ada").in_workspace("garden");
+        let client = connected(kept, caller.clone());
         let large: Vec<u8> = (0..1_000_000_u32).map(|at| (at % 251) as u8).collect();
         let small = vec![b"one".to_vec(), b"two".to_vec(), large.clone()];
         let puts = client.content_puts().unwrap();

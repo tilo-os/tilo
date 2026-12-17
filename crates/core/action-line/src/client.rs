@@ -362,11 +362,16 @@ impl LineClient {
     }
 
     /// One step of an upload, waited for.
-    fn put_step(&self, step: ContentPutStep) -> Answered<ContentPutAnswer> {
+    fn put_step(
+        &self,
+        workspace: Option<&str>,
+        step: ContentPutStep,
+    ) -> Answered<ContentPutAnswer> {
         let correlation = self.correlation();
-        match self.asked(
+        match self.asked_in(
             Key::Correlation(correlation),
             RemoteActionMessage::ContentPutRequest { correlation, step },
+            workspace,
         )? {
             RemoteActionMessage::ContentPutResponse { result, .. } => result,
             other => Err(unexpected(&other)),
@@ -374,9 +379,15 @@ impl LineClient {
     }
 
     /// One piece of `content` from `offset`, at most `length` bytes, waited for.
-    fn get_piece(&self, content: &str, offset: u64, length: u64) -> Answered<ContentGetAnswer> {
+    fn get_piece(
+        &self,
+        workspace: Option<&str>,
+        content: &str,
+        offset: u64,
+        length: u64,
+    ) -> Answered<ContentGetAnswer> {
         let correlation = self.correlation();
-        match self.asked(
+        match self.asked_in(
             Key::Correlation(correlation),
             RemoteActionMessage::ContentGetRequest {
                 correlation,
@@ -384,6 +395,7 @@ impl LineClient {
                 offset,
                 length,
             },
+            workspace,
         )? {
             RemoteActionMessage::ContentGetResponse { result, .. } => result,
             other => Err(unexpected(&other)),
@@ -1035,14 +1047,17 @@ struct TargetedPuts {
 }
 
 impl ContentPuts for TargetedPuts {
-    fn begin(&self, _caller: &Caller, size: u64) -> Answered<Box<dyn ContentPut>> {
-        Ok(Box::new(
-            self.client.begin_put_for(size, self.target.clone())?,
-        ))
+    fn begin(&self, caller: &Caller, size: u64) -> Answered<Box<dyn ContentPut>> {
+        Ok(Box::new(self.client.begin_put_in(
+            caller.workspace(),
+            size,
+            self.target.clone(),
+        )?))
     }
 
-    fn put_many(&self, _caller: &Caller, files: &[Vec<u8>]) -> Answered<Vec<String>> {
-        self.client.put_many_for(files, self.target.as_ref())
+    fn put_many(&self, caller: &Caller, files: &[Vec<u8>]) -> Answered<Vec<String>> {
+        self.client
+            .put_many_in(caller.workspace(), files, self.target.as_ref())
     }
 
     fn have(&self, caller: &Caller, hashes: &[String]) -> Answered<Vec<bool>> {
@@ -1078,9 +1093,23 @@ impl LineClient {
         size: u64,
         target: Option<RemoteActionTarget>,
     ) -> Answered<LinePut> {
-        match self.put_step(ContentPutStep::Begin { size, target })? {
+        self.begin_put_in(None, size, target)
+    }
+
+    /// Begin a put in the selected workspace. Every step uses the same workspace.
+    ///
+    /// # Errors
+    /// The other end refused it or stopped answering.
+    pub fn begin_put_in(
+        &self,
+        workspace: Option<&str>,
+        size: u64,
+        target: Option<RemoteActionTarget>,
+    ) -> Answered<LinePut> {
+        match self.put_step(workspace, ContentPutStep::Begin { size, target })? {
             ContentPutAnswer::Begun { upload } => Ok(LinePut {
                 client: self.clone(),
+                workspace: workspace.map(str::to_owned),
                 upload,
                 size,
                 written: 0,
@@ -1095,9 +1124,23 @@ impl LineClient {
     /// # Errors
     /// The other end keeps no such upload for this caller, or stopped answering.
     pub fn resume_put(&self, upload: u64, size: u64) -> Answered<LinePut> {
-        match self.put_step(ContentPutStep::Progress { upload })? {
+        self.resume_put_in(None, upload, size)
+    }
+
+    /// Continue the upload on a new connection to its original workspace.
+    ///
+    /// # Errors
+    /// The other end keeps no such upload for this caller or stopped answering.
+    pub fn resume_put_in(
+        &self,
+        workspace: Option<&str>,
+        upload: u64,
+        size: u64,
+    ) -> Answered<LinePut> {
+        match self.put_step(workspace, ContentPutStep::Progress { upload })? {
             ContentPutAnswer::Appended { written } => Ok(LinePut {
                 client: self.clone(),
+                workspace: workspace.map(str::to_owned),
                 upload,
                 size,
                 written,
@@ -1591,20 +1634,27 @@ impl LineClient {
 }
 
 impl ContentPuts for LineClient {
-    fn begin(&self, _caller: &Caller, size: u64) -> Answered<Box<dyn ContentPut>> {
-        Ok(Box::new(self.begin_put(size)?))
+    fn begin(&self, caller: &Caller, size: u64) -> Answered<Box<dyn ContentPut>> {
+        Ok(Box::new(self.begin_put_in(
+            caller.workspace(),
+            size,
+            None,
+        )?))
     }
 
-    fn put_many(&self, _caller: &Caller, files: &[Vec<u8>]) -> Answered<Vec<String>> {
-        self.put_many_for(files, None)
+    fn put_many(&self, caller: &Caller, files: &[Vec<u8>]) -> Answered<Vec<String>> {
+        self.put_many_in(caller.workspace(), files, None)
     }
 
-    fn have(&self, _caller: &Caller, hashes: &[String]) -> Answered<Vec<bool>> {
+    fn have(&self, caller: &Caller, hashes: &[String]) -> Answered<Vec<bool>> {
         let mut present = Vec::with_capacity(hashes.len());
         for chunk in hashes.chunks(MAX_HAVE_HASHES) {
-            match self.put_step(ContentPutStep::Have {
-                hashes: chunk.to_vec(),
-            })? {
+            match self.put_step(
+                caller.workspace(),
+                ContentPutStep::Have {
+                    hashes: chunk.to_vec(),
+                },
+            )? {
                 ContentPutAnswer::Have { present: answered } if answered.len() == chunk.len() => {
                     present.extend(answered);
                 }
@@ -1625,16 +1675,28 @@ impl LineClient {
         files: &[Vec<u8>],
         target: Option<&RemoteActionTarget>,
     ) -> Answered<Vec<String>> {
+        self.put_many_in(None, files, target)
+    }
+
+    fn put_many_in(
+        &self,
+        workspace: Option<&str>,
+        files: &[Vec<u8>],
+        target: Option<&RemoteActionTarget>,
+    ) -> Answered<Vec<String>> {
         let mut contents = Vec::with_capacity(files.len());
         let mut group: Vec<String> = Vec::new();
         let mut bytes = 0_usize;
         let send = |group: &mut Vec<String>, contents: &mut Vec<String>| {
             let files = std::mem::take(group);
             let count = files.len();
-            match self.put_step(ContentPutStep::Many {
-                files,
-                target: target.cloned(),
-            })? {
+            match self.put_step(
+                workspace,
+                ContentPutStep::Many {
+                    files,
+                    target: target.cloned(),
+                },
+            )? {
                 ContentPutAnswer::Many { contents: answered } if answered.len() == count => {
                     contents.extend(answered);
                     Ok(())
@@ -1649,7 +1711,8 @@ impl LineClient {
                     send(&mut group, &mut contents)?;
                     bytes = 0;
                 }
-                let mut put = self.begin_put_for(
+                let mut put = self.begin_put_in(
+                    workspace,
                     u64::try_from(file.len()).unwrap_or(u64::MAX),
                     target.cloned(),
                 )?;
@@ -1677,6 +1740,7 @@ impl LineClient {
 /// One upload the other end keeps open.
 pub struct LinePut {
     client: LineClient,
+    workspace: Option<String>,
     upload: u64,
     size: u64,
     written: u64,
@@ -1703,10 +1767,10 @@ impl ContentPut for LinePut {
     fn append(&mut self, offset: u64, chunk: &[u8]) -> Answered<u64> {
         let mut at = offset;
         for piece in chunk.chunks(MAX_CONTENT_FRAME_BYTES) {
-            match self
-                .client
-                .put_step(ContentPutStep::append(self.upload, at, piece))?
-            {
+            match self.client.put_step(
+                self.workspace.as_deref(),
+                ContentPutStep::append(self.upload, at, piece),
+            )? {
                 ContentPutAnswer::Appended { written } => {
                     self.written = written;
                     at = written;
@@ -1718,9 +1782,12 @@ impl ContentPut for LinePut {
     }
 
     fn finish(self: Box<Self>) -> Answered<String> {
-        match self.client.put_step(ContentPutStep::Finish {
-            upload: self.upload,
-        })? {
+        match self.client.put_step(
+            self.workspace.as_deref(),
+            ContentPutStep::Finish {
+                upload: self.upload,
+            },
+        )? {
             ContentPutAnswer::Finished { content } => Ok(content),
             other => Err(unexpected_step(&other)),
         }
@@ -1732,7 +1799,7 @@ impl ContentGets for LineClient {
     /// zero asks for one piece.
     fn get(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         content: &str,
         offset: u64,
         length: u64,
@@ -1748,7 +1815,7 @@ impl ContentGets for LineClient {
             } else {
                 left.min(piece_bytes)
             };
-            let answer = self.get_piece(content, at, wanted)?;
+            let answer = self.get_piece(caller.workspace(), content, at, wanted)?;
             let piece = answer.bytes().ok_or_else(|| ActionCallError::Unavailable {
                 reason: format!("the other end answered {content} with bytes that are not hex"),
             })?;
