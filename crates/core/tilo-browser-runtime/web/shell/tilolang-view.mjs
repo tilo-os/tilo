@@ -291,22 +291,35 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
 
 // Use the same signed workspace action as desktop. A display name does not bind a recipient.
 export async function issueWorkspaceInvitation(client, argument = {}) {
+  return (await requestInvitation(client, argument)).link;
+}
+
+export async function inviteWaitingPerson(client, requestId) {
+  if (typeof requestId !== 'string' || !/^[a-f0-9]{64}$/i.test(requestId)) {
+    throw new Error('Open the wait list again to check this request.');
+  }
+  const issued = await requestInvitation(client, {role: 'editor'}, requestId);
+  return issued.sent === true ? {sent: true} : {sent: false, link: issued.short_link || issued.link};
+}
+
+async function requestInvitation(client, argument, requestId) {
   const workspace = String(argument?.workspace || client.workspace || '').trim();
   if (!workspace || workspace !== client.workspace) {
     throw new Error('Open the workspace you want to invite someone to.');
   }
   const role = String(argument?.role || 'editor').trim().toLowerCase();
   const name = String(argument?.invitee_name ?? '').trim();
-  const inviter = client.peer?.member?.label?.trim();
+  const inviter = client.peer?.displayName?.trim() || client.peer?.member?.label?.trim();
   const issued = unwrapActionOutput(await client.invoke('tilo.workspace', 'invite', {
     role,
     ...(name ? {invitee_name: name} : {}),
+    ...(requestId ? {wait_list_entry: requestId} : {}),
     ...(inviter ? {inviter_name: inviter} : {}),
   }));
   if (issued.workspace !== workspace || typeof issued.link !== 'string' || !issued.link.trim()) {
     throw new Error('The workspace did not return an invitation link. Check pending invitations.');
   }
-  return issued.link;
+  return issued;
 }
 
 function unwrapActionOutput(out) {
@@ -2806,12 +2819,12 @@ export function mountTilolangApp({
         text: el.value,
         mode: bind,
       }, {debounceForward: true});
-    } else if (el.dataset.ev) {
+    } else if (el.dataset.inputEvent || el.dataset.ev) {
       sendWebCmd({
         kind: 'fire',
         level: el.dataset.lvl || 'root',
         key: el.dataset.k,
-        event: el.dataset.ev,
+        event: el.dataset.inputEvent || el.dataset.ev,
         value: el.value,
       }, {debounceForward: true});
     }

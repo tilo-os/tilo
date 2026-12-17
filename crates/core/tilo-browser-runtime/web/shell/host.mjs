@@ -7,6 +7,7 @@
  */
 
 import {createWorkspaceClient, normalizeAppId} from './client.mjs';
+import {openWorkspaceCommand, workspaceCommands} from './workspace-commands.mjs';
 import {openNativeEditor} from './native-editor.mjs';
 import {workspaceStage, STAGE_CSS} from './stage.mjs';
 import {sharedPages, SHARED_PAGES_CSS} from './shared-pages.mjs';
@@ -939,16 +940,17 @@ export function mountWebShell({
     shellHandle?.setReading('session:live', {rows});
   }
 
+  let commandDialog;
   async function refreshMayInvite() {
+    const peer = activePeer;
+    let allowed = false;
     try {
-      if (typeof activePeer?.membership?.mayInvite === 'function') {
-        cachedMayInvite = Boolean(await activePeer.membership.mayInvite());
-      } else {
-        cachedMayInvite = false;
-      }
+      allowed = await peer?.membership?.mayInvite?.() === true;
     } catch {
-      cachedMayInvite = false;
+      // Hide privileged commands when the host cannot confirm access.
     }
+    if (peer !== activePeer) return false;
+    cachedMayInvite = allowed;
     syncPeopleReading();
     return cachedMayInvite;
   }
@@ -1019,12 +1021,19 @@ export function mountWebShell({
     );
     const rows = [];
     const groups = [];
+    // The device.SearchResult reading requires both strings, even for rows
+    // that inherit the group icon and have no resource preview.
+    function result(hit, key, title, subtitle) {
+      const index = rows.push(hit) - 1;
+      return {key, index, title, subtitle, icon: '', resource: '', facts: []};
+    }
+    const commands = workspaceCommands(needle, cachedMayInvite);
+    if (commands.length) {
+      const actions = commands.map(command => result({command}, command.id, command.title, command.subtitle));
+      groups.push({kind: 'Actions', icon: 'settings-2', rows: actions});
+    }
     if (appHits.length > 0) {
-      const appRows = appHits.slice(0, 8).map(a => {
-        const index = rows.length;
-        rows.push({kind: 'app', app: a.key});
-        return {key: `app:${a.key}`, index, title: a.name, subtitle: a.key, facts: []};
-      });
+      const appRows = appHits.slice(0, 8).map(a => result({kind: 'app', app: a.key}, `app:${a.key}`, a.name, a.key));
       groups.push({kind: 'Apps', icon: 'layout-grid', rows: appRows});
     }
     lastSearchRows = rows;
@@ -1047,9 +1056,8 @@ export function mountWebShell({
         const app = String(r?.app || '');
         if (!title && !app) continue;
         if (title.toLowerCase().includes(needle) || app.toLowerCase().includes(needle)) {
-          const index = rows.length;
-          rows.push({kind: 'resource', app, record: r?.record || r?.id || ''});
-          resHits.push({key: `res:${index}`, index, title: title || app, subtitle: app, facts: []});
+          const hit = {kind: 'resource', app, record: r?.record || r?.id || ''};
+          resHits.push(result(hit, `res:${rows.length}`, title || app, app));
           if (resHits.length >= 10) break;
         }
       }
@@ -1313,6 +1321,8 @@ export function mountWebShell({
     closeSplitPane();
     for (const h of mountedApps.values()) h.dispose();
     mountedApps.clear();
+    commandDialog?.close();
+    ++searchSeq;
     cachedMayInvite = false;
     lastSearchRows = [];
 
@@ -1457,7 +1467,14 @@ export function mountWebShell({
     if (action === 'choose-search-row') {
       const idx = Number(arg.row ?? -1);
       const hit = Number.isInteger(idx) ? lastSearchRows[idx] : null;
-      if (hit?.app) {
+      if (hit?.command) {
+        setOverlay('none');
+        const dialog = openWorkspaceCommand(doc, client, hit.command);
+        commandDialog = dialog;
+        dialog.addEventListener('close', () => {
+          if (commandDialog === dialog) commandDialog = null;
+        }, {once: true});
+      } else if (hit?.app) {
         openApp(hit.app);
       }
       return true;
@@ -1560,6 +1577,7 @@ export function mountWebShell({
 
   // Global Ctrl+K / Cmd+K opens real `apps/tl/shell/launcher.tl`
   const onKeyDown = ev => {
+    if (commandDialog?.open) return;
     if ((ev.metaKey || ev.ctrlKey) && String(ev.key || '').toLowerCase() === 'k') {
       ev.preventDefault();
       setOverlay('launcher');
@@ -1622,6 +1640,7 @@ export function mountWebShell({
       openApp(cur);
     },
     dispose() {
+      commandDialog?.close();
       if (resizeRaf) {
         (globalThis.cancelAnimationFrame || clearTimeout)(resizeRaf);
         resizeRaf = 0;

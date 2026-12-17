@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {workspaceCommands} from './workspace-commands.mjs';
 
 import {
   createWorkspaceClient,
@@ -17,6 +18,7 @@ import {
   formatFriendlyError,
   hydratePlatformReadings,
   issueWorkspaceInvitation,
+  inviteWaitingPerson,
   mergePendingEdits,
   parseTargetApp,
   resolveSettingsPane,
@@ -120,6 +122,36 @@ test('Settings sends a named invitation once to the active workspace and uses it
   assert.equal(calls.length, 1);
   await assert.rejects(issueWorkspaceInvitation(client, request), /Permission denied/);
   assert.equal(calls.length, 2);
+});
+
+test('wait-list invites require a request and confirm email only on explicit success', async t => {
+  assert.deepEqual(workspaceCommands('waiting', false), []);
+  assert.equal(workspaceCommands('wait list', true)[0].title, 'Waiting to join');
+  const request = 'ab'.repeat(32);
+  const link = 'https://example.test/#/w/ws?invite=fixture';
+  const calls = [];
+  const client = createWorkspaceClient({
+    workspace: 'ws',
+    displayName: 'Lin',
+    actions: {
+      async catalogue() {
+        return {rows: [{provider: 'tilo.workspace', address: {resource: 'workspace.permissions:ws', action: 'invite'}}]};
+      },
+      async once(address, args) {
+        calls.push(args);
+        if (calls.length > 2) return {state: 'failed', error: {message: 'Permission denied'}};
+        const sent = calls.length === 1 ? true : undefined;
+        return {state: 'succeeded', output: {value: JSON.stringify({workspace: 'ws', link, sent})}};
+      },
+    },
+  });
+  t.after(() => client.dispose());
+  await assert.rejects(inviteWaitingPerson(client, ''), /request/);
+  assert.deepEqual(await inviteWaitingPerson(client, request), {sent: true});
+  assert.deepEqual(calls, [{role: 'editor', inviter_name: 'Lin', wait_list_entry: request}]);
+  assert.deepEqual(await inviteWaitingPerson(client, request), {sent: false, link});
+  await assert.rejects(inviteWaitingPerson(client, request), /Permission denied/);
+  assert.equal(calls.length, 3);
 });
 
 test('createWorkspaceClient uploadFile aborts partial upload when append fails', async () => {

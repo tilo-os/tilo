@@ -785,7 +785,12 @@ impl WebRender for Autocomplete {
         out.push_str("<div class=\"w-autocomplete\"");
         ctx.write_key_attr(out);
         out.push('>');
-        out.push_str("<input type=\"text\" class=\"w-input\" role=\"combobox\" data-a=\"edit\"");
+        out.push_str("<input type=\"text\" class=\"w-input\" role=\"combobox\"");
+        if !ctx.has_binding() && ctx.has_event("change") {
+            out.push_str(" data-input-event=\"change\"");
+        } else {
+            out.push_str(" data-a=\"edit\"");
+        }
         ctx.write_key_attr(out);
         let _ = write!(out, " value=\"{}\"", escape(&val));
         if let Some(ph) = props.placeholder.as_deref() {
