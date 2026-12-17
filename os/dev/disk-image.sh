@@ -269,7 +269,7 @@ if [ -n "$OFFLINE_TARGET_DIR" ]; then
   esac
   [ -d "$OFFLINE_TARGET_DIR" ] && [ ! -L "$OFFLINE_TARGET_DIR" ] \
     || die "--offline-target-dir must name a regular directory"
-  python3 "$(dirname "${BASH_SOURCE[0]}")/installer-offline-target.py" \
+  python3 -I "$(dirname "${BASH_SOURCE[0]}")/installer-offline-target.py" \
     verify "$OFFLINE_TARGET_DIR" "${OFFLINE_TARGET_FLAGS[@]}" \
     || die "offline target OCI layout failed validation"
 fi
@@ -277,7 +277,7 @@ fi
 if [ -n "$BOOTC_HELPER" ]; then
   [ -f "$BOOTC_HELPER" ] && [ ! -L "$BOOTC_HELPER" ] && [ -x "$BOOTC_HELPER" ] \
     || die "--bootc-helper must name an executable regular, non-symlink file"
-  python3 - "$BOOTC_HELPER" <<'PY' \
+  python3 -I - "$BOOTC_HELPER" <<'PY' \
     || die "--bootc-helper must be an ELF executable for $(uname -m)"
 import platform
 import struct
@@ -569,7 +569,7 @@ REG=""; SRC_REF=""; RUNREF="$IMAGE"; TLS_ARGS=(); SOURCE_POLICY=""
 # the policy shipped in the image.
 source_policy() {
   SOURCE_POLICY="$OUTDIR/.source-policy.json"
-  python3 - "$SOURCE_POLICY" "$1" <<'PY'
+  python3 -I - "$SOURCE_POLICY" "$1" <<'PY'
 import json
 import sys
 
@@ -644,7 +644,7 @@ encrypted_layout() {
   LOOP="$(sudo -n losetup -fP --show "$RAW")"
   # Partitions appear as the helper writes them, and no udev daemon is needed.
   coproc LOOP_NODE_HOLDER {
-    sudo -n python3 -u "$SCRIPT_DIR/hold-loop-partition-nodes.py" "$LOOP" "$want" 120
+    sudo -n python3 -I -u "$SCRIPT_DIR/hold-loop-partition-nodes.py" "$LOOP" "$want" 120
   }
   LOOP_NODE_HOLDER_PID=$!
   LOOP_NODE_HOLDER_IN=${LOOP_NODE_HOLDER[1]}
@@ -735,7 +735,7 @@ else
   sudo -n systemd-repart --empty=force --dry-run=no --discard=no --offline=false \
     --sector-size=512 --definitions="$DEFS" --size="$SIZE" "$RAW"
 fi
-python3 "$SCRIPT_DIR/check-disk-sectors.py" "$RAW" >&2 \
+python3 -I "$SCRIPT_DIR/check-disk-sectors.py" "$RAW" >&2 \
   || die "systemd-repart did not lay out $RAW with 512-byte sectors"
 
 LOOP="$(sudo -n losetup -fP --show "$RAW")"
@@ -761,7 +761,7 @@ holder_args=("$LOOP")
 if [ -n "$BOOT_GAP" ]; then
   holder_args+=("3")
 fi
-coproc LOOP_NODE_HOLDER { sudo -n python3 -u "$SCRIPT_DIR/hold-loop-partition-nodes.py" "${holder_args[@]}"; }
+coproc LOOP_NODE_HOLDER { sudo -n python3 -I -u "$SCRIPT_DIR/hold-loop-partition-nodes.py" "${holder_args[@]}"; }
 LOOP_NODE_HOLDER_PID=$!
 LOOP_NODE_HOLDER_IN=${LOOP_NODE_HOLDER[1]}
 LOOP_NODE_HOLDER_OUT=${LOOP_NODE_HOLDER[0]}
@@ -946,7 +946,7 @@ fi
 # digest"). bootc installs such a repository without a word when the kernel it
 # runs on lacks fs-verity, so check every object here.
 if [ "$COMPOSEFS" = yes ]; then
-  sudo -n python3 "$SCRIPT_DIR/check-composefs-verity.py" "$MNT/composefs/objects" \
+  sudo -n python3 -I "$SCRIPT_DIR/check-composefs-verity.py" "$MNT/composefs/objects" \
     || die "the installed composefs objects lack fs-verity: check $ROOTFS feature flags and kernel $(uname -r) support"
 fi
 
@@ -1107,7 +1107,7 @@ if [ -n "$ETC_OVERLAY" ]; then
   # The label is read as the xattr itself: a runner without SELinux enabled
   # still stores and copies it, and stat's %C would only print "?" there.
   dir_metadata() {
-    sudo -n python3 - "${existing_dirs[@]}" <<'PY'
+    sudo -n python3 -I - "${existing_dirs[@]}" <<'PY'
 import os, sys
 for path in sys.argv[1:]:
     st = os.stat(path)
@@ -1152,7 +1152,7 @@ if [ -n "$OFFLINE_TARGET_DIR" ]; then
   [ -n "$t_var" ] || die "could not find the installed live medium's /var"
   sudo -n mount -o remount,rw "$MNT"
   sudo -n install -d -m 0700 "$t_var/lib/tilo-installer"
-  sudo -n python3 "$(dirname "${BASH_SOURCE[0]}")/installer-offline-target.py" \
+  sudo -n python3 -I "$(dirname "${BASH_SOURCE[0]}")/installer-offline-target.py" \
     install "$OFFLINE_TARGET_DIR" "$t_var/lib/tilo-installer/target-oci" "${OFFLINE_TARGET_FLAGS[@]}" \
     || die "could not stage the verified offline target into the live medium"
   # The host runner may have no SELinux policy or restorecon at all. Use the
@@ -1295,7 +1295,7 @@ fi
 
 if [ -n "$ROCKCHIP_LOADER" ]; then
   msg "installing the Rockchip loader into the leading gap of $RAW"
-  python3 "$SCRIPT_DIR/install-rockchip-loader.py" \
+  python3 -I "$SCRIPT_DIR/install-rockchip-loader.py" \
     "$RAW" "$ROCKCHIP_LOADER/idbloader.img" "$ROCKCHIP_LOADER/u-boot.itb"
 fi
 

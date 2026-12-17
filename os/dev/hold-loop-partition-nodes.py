@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Hold validated Kata loop partition nodes until the disk installer releases them."""
 
+import importlib.util
+from pathlib import Path
 import sys
 
-from private_disk_image import loop_partition_nodes
+# Load only the trusted helper, without putting the source directory on root's import path.
+spec = importlib.util.spec_from_file_location("private_disk_image", Path(__file__).with_name("private_disk_image.py"))
+disk = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(disk)
 
 
 if len(sys.argv) not in (2, 3, 4):
@@ -29,7 +34,7 @@ if len(sys.argv) == 4:
     if timeout <= 0:
         raise SystemExit('timeout must be positive')
 
-with loop_partition_nodes(sys.argv[1], numbers, timeout=timeout):
+with disk.loop_partition_nodes(sys.argv[1], numbers, timeout=timeout):
     print('READY', flush=True)
     if sys.stdin.readline() != 'release\n':
         raise SystemExit('loop partition node holder ended without release')

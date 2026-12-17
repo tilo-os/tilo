@@ -7,6 +7,7 @@ The release catalog/signatures authenticate the packaged media independently.
 
 import argparse
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import re
@@ -16,11 +17,11 @@ import sys
 import tempfile
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / "os/dev"))
-from hardware_profile import (  # noqa: E402
-    ARCH_CONFIG, PROFILE_FIELDS, load_definition, profile_id,
-    validate_definition, validate_target_imgref,
-)
+# Import this file directly. Searching os/dev for modules makes unrelated scripts
+# inputs to every installer build.
+spec = importlib.util.spec_from_file_location("hardware_profile", REPO / "os/dev/hardware_profile.py")
+hardware = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(hardware)
 
 FIELDS = {"schema_version", "source_image_id", "architecture", "hardware_profile",
           "profile_json", "profile_sha256", "definition", "qcow2_sha256", "qcow2_size"}
@@ -45,7 +46,7 @@ def digest(path):
 
 
 def snapshot_profile(snapshot, architecture):
-    if architecture not in ARCH_CONFIG:
+    if architecture not in hardware.ARCH_CONFIG:
         raise ValueError("unsupported media architecture")
     payload = snapshot["profile_json"]
     definition = snapshot["definition"]
@@ -56,17 +57,17 @@ def snapshot_profile(snapshot, architecture):
     if not isinstance(payload, str) or len(payload.encode()) > 16384:
         raise ValueError("invalid generated hardware profile payload")
     data = json.loads(payload)
-    definition = validate_definition(definition)
-    if not isinstance(data, dict) or set(data) != PROFILE_FIELDS:
+    definition = hardware.validate_definition(definition)
+    if not isinstance(data, dict) or set(data) != hardware.PROFILE_FIELDS:
         raise ValueError("generated hardware profile has missing or unknown fields")
     if type(data["schema_version"]) is not int or data["schema_version"] != 1:
         raise ValueError("unsupported generated hardware profile schema")
-    name = profile_id(data["id"])
+    name = hardware.profile_id(data["id"])
     if name != definition["id"] or data["architecture"] != architecture or definition["architecture"] != architecture:
         raise ValueError("generated hardware profile identity does not match the image architecture")
-    if load_definition(name) != definition:
+    if hardware.load_definition(name) != definition:
         raise ValueError("final image hardware definition differs from the reviewed packaging definition")
-    origin = validate_target_imgref(data["target_update_ref"])
+    origin = hardware.validate_target_imgref(data["target_update_ref"])
     return name, hashlib.sha256(payload.encode()).hexdigest(), origin
 
 
@@ -111,10 +112,10 @@ def create(image, qcow, expected_profile=None):
 
 
 def validate(qcow, architecture, name):
-    profile_id(name)
-    if architecture not in ARCH_CONFIG:
+    hardware.profile_id(name)
+    if architecture not in hardware.ARCH_CONFIG:
         raise ValueError("unsupported media architecture")
-    if name != "generic" and load_definition(name)["architecture"] != architecture:
+    if name != "generic" and hardware.load_definition(name)["architecture"] != architecture:
         raise ValueError("hardware profile requires its declared media architecture")
     sidecar = Path(str(qcow) + ".hardware.json")
     if sidecar.is_symlink():

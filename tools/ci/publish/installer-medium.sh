@@ -141,7 +141,7 @@ elif [ -n "${TILO_INSTALLER_TARGET_OCI:-}" ]; then
   # image's reads no Git and names none.
   target_revision=$(skopeo inspect --config "oci:$target_dir/oci:target" \
     | jq -r '.config.Labels["org.opencontainers.image.revision"] // ""')
-  python3 - "$target_dir/target.json" \
+  python3 -I - "$target_dir/target.json" \
     "$TILO_INSTALLER_TARGET_REPOSITORY" "$TILO_INSTALLER_TARGET_DIGEST" \
     "$TILO_INSTALLER_TARGET_ARCHITECTURE" "$TILO_INSTALLER_TARGET_PROFILE" \
     "$TILO_INSTALLER_TARGET_UPDATE_ORIGIN" "$target_revision" "${source_epoch:-1}" <<'PY'
@@ -238,12 +238,12 @@ rm -rf "$work"
 # The canonical provenance validator reads the finished qcow2 again and names its installer
 # image and update origin. It records build provenance, never a signature or boot proof.
 phase provenance
-validated=$(python3 apps/imager/packaging/media-provenance.py validate "$medium" "$arch" generic) \
+validated=$(python3 -I apps/imager/packaging/media-provenance.py validate "$medium" "$arch" generic) \
   || die "the medium does not match the media provenance the disk step recorded"
 
 # The validator just hashed the finished disk. Use that result for both records
 # instead of streaming another two full copies. Packaging checks the bytes afresh.
-python3 - "$validated" "$medium" "$medium.hardware.json" "$out/source.json" "$arch" "$actual_digest" "$rootfs" "$target_json" <<'PY'
+python3 -I - "$validated" "$medium" "$medium.hardware.json" "$out/source.json" "$arch" "$actual_digest" "$rootfs" "$target_json" <<'PY'
 import hashlib
 import json
 import os

@@ -27,19 +27,7 @@ cat >"$work/bin/losetup" <<'EOF'
 #!/bin/sh
 case " $* " in *' -fP '*) printf '/dev/loop-test\n';; esac
 EOF
-cat >"$work/bin/python3" <<'EOF'
-#!/bin/bash
-if [[ ${1:-} == -u && ${2:-} == */hold-loop-partition-nodes.py ]]; then shift; fi
-if [[ ${1:-} == */check-composefs-verity.py ]]; then exit 0; fi
-if [[ ${1:-} == */check-disk-sectors.py ]]; then exit 0; fi
-if [[ ${1:-} == */hold-loop-partition-nodes.py ]]; then
-  printf 'READY\n'
-  read -r release
-  [[ $release == release ]]
-else
-  exec "$TILO_TEST_REAL_PYTHON" "$@"
-fi
-EOF
+cp "$repo/os/tests/disk-image-python-stub.sh" "$work/bin/python3"
 cat >"$work/bin/mount" <<'EOF'
 #!/bin/sh
 [ "${1:-}" != -o ] || shift 2

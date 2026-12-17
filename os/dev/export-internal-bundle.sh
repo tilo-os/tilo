@@ -38,15 +38,15 @@ mkdir -p "$out"
 exporter="$repo/os/dev/internal-bundle.py"
 as_root=()
 [ "$(id -u)" = 0 ] || as_root=(sudo -n)
-${as_root[@]+"${as_root[@]}"} python3 "$exporter" export --image "$disk" --arch "$arch" --release "$release" \
+${as_root[@]+"${as_root[@]}"} python3 -I "$exporter" export --image "$disk" --arch "$arch" --release "$release" \
   --output "$out/bundle" >"$out/export.json" \
   || die "export failed; see the message above"
 ${as_root[@]+"${as_root[@]}"} chown -R "$(id -u):$(id -g)" "$out/bundle"
 
 manifest="$out/bundle/tilo-internal-installer-$arch.json"
-python3 "$exporter" inspect --manifest "$manifest" >/dev/null \
+python3 -I "$exporter" inspect --manifest "$manifest" >/dev/null \
   || die "exported bundle does not inspect clean as $(id -un)"
-python3 - "$manifest" "$arch" "$release" "$owner" "$out/internal-catalog-$arch.json" <<'PY'
+python3 -I - "$manifest" "$arch" "$release" "$owner" "$out/internal-catalog-$arch.json" <<'PY'
 import hashlib, json, os, sys
 manifest, arch, release, owner, fragment = sys.argv[1:]
 raw = open(manifest, 'rb').read()

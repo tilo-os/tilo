@@ -92,7 +92,7 @@ case "${TILO_INSTALLER_DEV_KEY:-0}" in
 esac
 if [ -n "$OFFLINE_TARGET_DIR" ]; then
   [ "$COMPACT_EXT4" = 0 ] || die "--compact-ext4 cannot hold an offline target image"
-  python3 "$TILO_OS_DIR/dev/installer-offline-target.py" verify "$OFFLINE_TARGET_DIR" "${OFFLINE_TARGET_FLAGS[@]}" >/dev/null \
+  python3 -I "$TILO_OS_DIR/dev/installer-offline-target.py" verify "$OFFLINE_TARGET_DIR" "${OFFLINE_TARGET_FLAGS[@]}" >/dev/null \
     || die "TILO_INSTALLER_OFFLINE_TARGET_DIR is not a verified OCI transport"
 fi
 
@@ -331,7 +331,7 @@ seal_image_for_install "$TILO_INSTALLER_IMAGE"
 # An installer may be assembled on another machine with no profile in its
 # environment. Bind both disk passes to the board in the sealed image.
 provenance="$TILO_REPO/apps/imager/packaging/media-provenance.py"
-media_profile="$(python3 "$provenance" profile "$TILO_INSTALLER_IMAGE")"
+media_profile="$(python3 -I "$provenance" profile "$TILO_INSTALLER_IMAGE")"
 case "$media_profile" in
   raspberry-pi-*) DISK_ARGS+=(--raspberry-pi "$media_profile") ;;
 esac
@@ -361,7 +361,7 @@ fi
 
 # Bind the completed qcow2 to the final installer image after all resealing and
 # prediction sidecars. This is build provenance, separate from boot acceptance.
-python3 "$provenance" create "$TILO_INSTALLER_IMAGE" "$TILO_INSTALLER_DISK" \
+python3 -I "$provenance" create "$TILO_INSTALLER_IMAGE" "$TILO_INSTALLER_DISK" \
   --expected-profile "$media_profile"
 
 msg "DONE: $TILO_INSTALLER_DISK"
