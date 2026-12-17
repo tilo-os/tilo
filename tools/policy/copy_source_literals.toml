@@ -45,11 +45,6 @@ text = "Change one field: {path: [{field: name} | {item: id} | {key: k} | {cell:
 reason = "What the field-edit tool answers an agent, never shown in a window."
 
 [[allow]]
-file = "tilo-session/src/app_wire.rs"
-text = "the arguments are not a JSON object: {error}"
-reason = "What the action service answers the app that sent arguments that are not a JSON object; the caller reads it, never a person in a window."
-
-[[allow]]
 file = "tilo-ui/src/composition/page/testing.rs"
 text = "New note"
 reason = "The composition fixture the page and app-runner tests draw; no window paints it."

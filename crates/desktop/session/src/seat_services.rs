@@ -350,10 +350,7 @@ impl SeatProvider {
                 Box::pin(std::future::ready(Ok(Value::Null)))
             }
             (calls::CONTINUATIONS, call) => {
-                let workspace = match field::<String>(&arguments, "workspace").and_then(|id| {
-                    tilo_desktop_model::WorkspaceId::parse(&id)
-                        .ok_or_else(|| "the call names no workspace".to_owned())
-                }) {
+                let workspace = match field(&arguments, "workspace") {
                     Ok(workspace) => workspace,
                     Err(why) => return failed(why),
                 };
