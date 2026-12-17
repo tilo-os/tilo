@@ -1890,111 +1890,37 @@ view feed(yt: YouTube) {
             }
         }
         content: {
-            scroll {
-                page(full) {
-                    // YouTube unreachable says so over whichever place the person stands on, in
-                    // the service's own words, and the way to ask again: what the workspace
-                    // keeps is still here to watch, queue and read.
-                    if yt.notice != "" {
-                        ui.Banner("YouTube", message: yt.notice, kind: .info, action: "Dismiss") {
-                            on act: dismiss_notice(yt)
-                        }
+            stack(fill, padding: .section, gap: .group) {
+                // YouTube unreachable says so over whichever place the person stands on, in
+                // the service's own words, and the way to ask again: what the workspace
+                // keeps is still here to watch, queue and read.
+                if yt.notice != "" {
+                    ui.Banner("YouTube", message: yt.notice, kind: .info, action: "Dismiss") {
+                        on act: dismiss_notice(yt)
                     }
-                    if not yt.online or yt.trouble != "" {
-                        // The notice keeps the page's gutter under it: the line that says what is
-                        // still here belongs to the feed, and stands a gutter off the notice.
-                        stack(gap: .group) {
-                            std.service_banner(
-                                "YouTube",
-                                yt.online,
-                                yt.trouble,
-                                retry: refresh_feed(yt),
-                            )
-                            if not yt.online {
-                                text(
-                                    "Your queue and history are still here.",
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                            }
-                        }
-                    }
-                    if here == "search" {
-                        search_results(yt)
-                    } else if here == "history" {
-                        history_list(yt, in_column: false)
-                    } else if here == "later" {
-                        if later.len() < yt.queue.len() {
+                }
+                if not yt.online or yt.trouble != "" {
+                    // The notice keeps the page's gutter under it: the line that says what is
+                    // still here belongs to the feed, and stands a gutter off the notice.
+                    stack(gap: .group) {
+                        std.service_banner(
+                            "YouTube",
+                            yt.online,
+                            yt.trouble,
+                            retry: refresh_feed(yt),
+                        )
+                        if not yt.online {
                             text(
-                                "{yt.queue.len() - later.len()} more queued videos will show once their details load.",
+                                "Your queue and history are still here.",
                                 role: .caption,
                                 secondary: true,
                             )
                         }
-                        if later.is_empty() {
-                            ui.EmptyState(
-                                "Nothing on the watch queue",
-                                message: "Videos you keep for later wait here, oldest first",
-                                icon: .bookmark,
-                            )
-                        } else {
-                            // The queue is played from what was put on it first, and the heading
-                            // says how many wait, so a video added later is never lost out of
-                            // sight at the end of a long grid.
-                            stack(gap: .group) {
-                                if later.len() > 1 {
-                                    text("{later.len()} videos, oldest first", role: .caption)
-                                }
-                                if let first = later.first() {
-                                    row(gap: .related, align: .center) {
-                                        ui.Button("Play all", icon: .play, role: .primary) {
-                                            on press: play_queue(yt).then(open(first))
-                                        }
-                                        ui.Button("Clear queue", icon: .trash) {
-                                            on press: clear_watch_queue(yt)
-                                        }
-                                    }
-                                }
-                                video_grid(later, "")
-                            }
-                        }
-                    } else if here == "playlists" {
-                        if yt.playlists.is_empty() {
-                            ui.EmptyState(
-                                "No playlists yet",
-                                message: "Open a playlist from a channel or search results.",
-                                icon: .list,
-                            )
-                        } else {
-                            ui.MediaGrid {
-                                for pl in yt.playlists.sort_by(.title) {
-                                    ui.MediaCard(
-                                        pl,
-                                        title: pl.title,
-                                        picture: pl.thumbnail,
-                                        meta: [pl.channel_name, "{pl.video_count} videos"],
-                                        aspect: .wide,
-                                    )
-                                }
-                            }
-                        }
-                    } else if here == "settings" {
-                        settings_page(yt)
-                    } else if here == "liked" {
-                        video_grid(liked, "Nothing liked yet")
-                    } else if here == "trending" {
-                        if trending.is_empty() {
-                            ui.EmptyState(
-                                "Nothing trending yet",
-                                icon: .flame,
-                                action: "Refresh trending",
-                            ) {
-                                on act: load_trending(yt)
-                            }
-                        } else {
-                            video_grid(trending, "")
-                        }
-                    } else if subs.is_empty() {
+                    }
+                }
+                // The subscription grid scrolls its own rows within the remaining height.
+                if here == "subscriptions" or here == "channel" {
+                    if subs.is_empty() {
                         if yt.subscriptions.is_empty() {
                             ui.EmptyState("No subscriptions yet", icon: .rss)
                         } else {
@@ -2003,7 +1929,91 @@ view feed(yt: YouTube) {
                             }
                         }
                     } else {
-                        video_grid(subs, "")
+                        video_grid(subs, "", fill)
+                    }
+                } else {
+                    scroll(fill) {
+                        page(full) {
+                            if here == "search" {
+                                search_results(yt)
+                            } else if here == "history" {
+                                history_list(yt, in_column: false)
+                            } else if here == "later" {
+                                if later.len() < yt.queue.len() {
+                                    text(
+                                        "{yt.queue.len() - later.len()} more queued videos will show once their details load.",
+                                        role: .caption,
+                                        secondary: true,
+                                    )
+                                }
+                                if later.is_empty() {
+                                    ui.EmptyState(
+                                        "Nothing on the watch queue",
+                                        message: "Videos you keep for later wait here, oldest first",
+                                        icon: .bookmark,
+                                    )
+                                } else {
+                                    // The queue is played from what was put on it first, and the heading
+                                    // says how many wait, so a video added later is never lost out of
+                                    // sight at the end of a long grid.
+                                    stack(gap: .group) {
+                                        if later.len() > 1 {
+                                            text(
+                                                "{later.len()} videos, oldest first",
+                                                role: .caption,
+                                            )
+                                        }
+                                        if let first = later.first() {
+                                            row(gap: .related, align: .center) {
+                                                ui.Button("Play all", icon: .play, role: .primary) {
+                                                    on press: play_queue(yt).then(open(first))
+                                                }
+                                                ui.Button("Clear queue", icon: .trash) {
+                                                    on press: clear_watch_queue(yt)
+                                                }
+                                            }
+                                        }
+                                        video_grid(later, "")
+                                    }
+                                }
+                            } else if here == "playlists" {
+                                if yt.playlists.is_empty() {
+                                    ui.EmptyState(
+                                        "No playlists yet",
+                                        message: "Open a playlist from a channel or search results.",
+                                        icon: .list,
+                                    )
+                                } else {
+                                    ui.MediaGrid {
+                                        for pl in yt.playlists.sort_by(.title) {
+                                            ui.MediaCard(
+                                                pl,
+                                                title: pl.title,
+                                                picture: pl.thumbnail,
+                                                meta: [pl.channel_name, "{pl.video_count} videos"],
+                                                aspect: .wide,
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if here == "settings" {
+                                settings_page(yt)
+                            } else if here == "liked" {
+                                video_grid(liked, "Nothing liked yet")
+                            } else if here == "trending" {
+                                if trending.is_empty() {
+                                    ui.EmptyState(
+                                        "Nothing trending yet",
+                                        icon: .flame,
+                                        action: "Refresh trending",
+                                    ) {
+                                        on act: load_trending(yt)
+                                    }
+                                } else {
+                                    video_grid(trending, "")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2019,7 +2029,7 @@ view video_grid(videos: List<Video>, empty: Text) {
     if videos.is_empty() {
         ui.EmptyState(empty)
     } else {
-        ui.MediaGrid(size: .regular) {
+        ui.MediaGrid(size: .regular, fill) {
             for v in videos {
                 ui.MediaCard(
                     v,
