@@ -49,7 +49,7 @@ use tilo_actions::{
     ActionAddress, ActionContext, ActionInvoker, ActionOutput, ApiError, ResourceSpec,
 };
 use tilo_resource::search_index::IndexEntry;
-use tilo_workspace_service::tl_records::Records;
+use tilo_workspace_service::tl_records::{ActionFiles, Records};
 use tilo_workspace_service::workspaces::Workspaces;
 
 use tilolang_tilo::action::{ACTION_TYPE, DynAction};
@@ -843,7 +843,18 @@ fn on_record(
     record: Record,
     open: impl FnOnce(ResourceStore) -> Result<Opened, String>,
 ) -> Result<Opened, String> {
-    let files = WorkspaceFiles(record.clone());
+    open_record(record, None, open)
+}
+
+fn open_record(
+    record: Record,
+    generated: Option<Rc<ActionFiles>>,
+    open: impl FnOnce(ResourceStore) -> Result<Opened, String>,
+) -> Result<Opened, String> {
+    let files = WorkspaceFiles {
+        record: record.clone(),
+        generated,
+    };
     let agents = record.workspace_agents_reading();
     let opened = open(store(record))?;
     opened.host.runtime().set_blobs(files);
@@ -861,10 +872,28 @@ fn on_record(
     Ok(opened)
 }
 
-/// What an app's code reads of files on this device with no window of it open: the content its
-/// record's workspace holds, through the workspace's one reader of it, and nothing else. Nobody
-/// is at a window to choose a file or name where one is saved.
-struct WorkspaceFiles(Record);
+/// A headless action reads workspace files and the files it has made so far.
+/// Nobody is at a window to choose a file or name where one is saved.
+struct WorkspaceFiles {
+    record: Record,
+    generated: Option<Rc<ActionFiles>>,
+}
+
+/// File answers, including lists of files, use the same reference as an input.
+fn deliver_files(files: &ActionFiles, value: &Json) -> Result<(), String> {
+    if let Some(items) = value.as_array() {
+        for item in items {
+            deliver_files(files, item)?;
+        }
+    } else if let Some(hash) = value
+        .get("content")
+        .and_then(Json::as_str)
+        .and_then(tilo_actions::content_hash)
+    {
+        files.deliver(hash)?;
+    }
+    Ok(())
+}
 
 /// What an app running with no window is told when it asks a person for a file.
 const NOBODY_AT_A_WINDOW: &str =
@@ -872,10 +901,29 @@ const NOBODY_AT_A_WINDOW: &str =
 
 impl runtime::blob::BlobHost for WorkspaceFiles {
     fn read(&self, hash: &str) -> Option<Vec<u8>> {
-        self.0
+        if let Some(bytes) = self.generated.as_ref().and_then(|files| files.read(hash)) {
+            return Some(bytes);
+        }
+        self.record
             .content(hash)
             .inspect_err(|why| tracing::debug!(hash, why, "an app's file is not read here"))
             .ok()
+    }
+
+    fn keep(
+        &self,
+        name: &str,
+        media: &str,
+        bytes: &[u8],
+    ) -> Result<runtime::blob::FileValue, String> {
+        let files = self.generated.as_ref().ok_or("this host keeps no files")?;
+        let hash = files.keep(bytes)?;
+        Ok(runtime::blob::FileValue::new(
+            name,
+            media,
+            i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+            hash,
+        ))
     }
 
     fn choose(
@@ -1208,11 +1256,16 @@ impl Records for crate::Service {
                     code: "runs_elsewhere".into(),
                     reason: runs_elsewhere(app),
                 })?;
-        on_record(record, |store| {
+        let files = record.action_files().map(Rc::new);
+        let mut opened = open_record(record, files.clone(), |store| {
             Opened::open_with(store, &packages, viewer, Some(access), Some(policy))
         })
-        .map_err(ApiError::Failed)?
-        .invoke_published(&address, &arguments, &invoker, &context)
+        .map_err(ApiError::Failed)?;
+        let output = opened.invoke_published(&address, &arguments, &invoker, &context)?;
+        if let (Some(files), Some(value)) = (files, &output.value) {
+            deliver_files(&files, value).map_err(ApiError::Failed)?;
+        }
+        Ok(output)
     }
 
     fn serve(&self, workspaces: &Workspaces) {

@@ -281,6 +281,12 @@ impl Workspaces {
         let _ = self.inner.content.shelf.set(kept);
     }
 
+    /// The shelf on which a built-in record action keeps its generated files.
+    #[cfg(feature = "content")]
+    pub(crate) fn record_shelf(&self) -> Option<Arc<dyn crate::content::ContentShelf>> {
+        self.inner.content.shelf.get().cloned()
+    }
+
     /// The bytes of the content `hash` names in `workspace`, as an app's own code running on
     /// this device reads a file its workspace holds: what was put into the workspace, and a file
     /// of its tree as the file, read where the workspace's files are read

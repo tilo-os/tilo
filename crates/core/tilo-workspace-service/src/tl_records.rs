@@ -375,6 +375,58 @@ pub struct Record {
     refused: Arc<Mutex<Option<String>>>,
 }
 
+/// Files made during one built-in action. An archive can read its parts
+/// while it is being made. Only files in the successful answer leave the app.
+#[cfg(feature = "content")]
+pub struct ActionFiles {
+    shelf: Arc<dyn crate::content::ContentShelf>,
+    scope: crate::content::ContentScope,
+    made: std::cell::RefCell<std::collections::BTreeSet<String>>,
+}
+
+#[cfg(feature = "content")]
+impl ActionFiles {
+    /// Keep an intermediate file in this app's scope.
+    ///
+    /// # Errors
+    /// The file exceeds the content limit or the store could not keep it.
+    pub fn keep(&self, bytes: &[u8]) -> Result<String, String> {
+        if bytes.len() as u64 > crate::content::MAX_CONTENT_BYTES {
+            return Err("content is larger than a record may reference".into());
+        }
+        let hash = tilo_content::hash_bytes(bytes);
+        self.shelf.keep(&self.scope, &hash, bytes)?;
+        self.made.borrow_mut().insert(hash.clone());
+        Ok(hash)
+    }
+
+    /// Read a file made by this action, including a part of an archive.
+    #[must_use]
+    pub fn read(&self, hash: &str) -> Option<Vec<u8>> {
+        if !self.made.borrow().contains(hash) {
+            return None;
+        }
+        self.shelf.read(&self.scope, hash)
+    }
+
+    /// Deliver a generated file named by the action's answer to its workspace.
+    ///
+    /// # Errors
+    /// The store could not hand over a file the action generated.
+    pub fn deliver(&self, hash: &str) -> Result<(), String> {
+        if self.made.borrow().contains(hash)
+            && !crate::content::shelf_puts(Arc::clone(&self.shelf)).hand_over(
+                &self.scope.workspace,
+                &self.scope.app,
+                hash,
+            )?
+        {
+            return Err("the file this action made is no longer available".into());
+        }
+        Ok(())
+    }
+}
+
 impl Record {
     /// Which service holds this reading and when its store stops serving.
     #[must_use]
@@ -406,6 +458,24 @@ impl Record {
     #[must_use]
     pub fn writes(&self) -> tokio::sync::broadcast::Receiver<crate::workspaces::ResourceWrite> {
         self.workspaces.document_writes()
+    }
+
+    /// The files one action of this record creates on a device with a shelf.
+    #[cfg(feature = "content")]
+    #[must_use]
+    pub fn action_files(&self) -> Option<ActionFiles> {
+        let scope = crate::content::ContentScope {
+            workspace: self.workspace.clone(),
+            app: self.app.clone(),
+        };
+        if !scope.names_a_store() {
+            return None;
+        }
+        Some(ActionFiles {
+            shelf: self.workspaces.record_shelf()?,
+            scope,
+            made: std::cell::RefCell::default(),
+        })
     }
 
     /// The bytes of the content `hash` names that the record's workspace holds: what the app's
