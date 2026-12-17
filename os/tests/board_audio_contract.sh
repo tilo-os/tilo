@@ -27,7 +27,7 @@ dmi='LENOVO-Yoga Slim 7 14Q8X9-LNVNB161216'
 topology='qcom/x1e80100/X1E80100-LENOVO-Yoga-Slim7x-tplg.bin'
 
 check_sources() {
-  local repo containerfile board profile
+  local repo containerfile board profile recipe reposdir
   repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   containerfile="$repo/os/Containerfile"
   board="$repo/os/Containerfile.board"
@@ -44,17 +44,16 @@ check_sources() {
   fi
 
   # Fedora's qcom-firmware carries the AudioReach topology for the 83ED.
-  if grep -q 'TILO_HARDWARE_PROFILE" = lenovo-83ed' "$containerfile" \
-    && grep -q 'dnf install -y --setopt=reposdir=/etc/tilo-swap.d qcom-firmware' "$containerfile"; then
-    ok 'the release image installs qcom-firmware for lenovo-83ed'
-  else
-    bad 'the release image does not install qcom-firmware for lenovo-83ed'
-  fi
-  if grep -q 'TILO_HARDWARE_PROFILE" != lenovo-83ed ] || dnf install -y --setopt=reposdir=/repo qcom-firmware' "$board"; then
-    ok 'the board dev image installs qcom-firmware for lenovo-83ed'
-  else
-    bad 'the board dev image does not install qcom-firmware for lenovo-83ed'
-  fi
+  for recipe in "$containerfile" "$board"; do
+    reposdir=/etc/tilo-swap.d
+    [[ $recipe == "$board" ]] && reposdir=/repo
+    if grep -A1 -F 'case "$TILO_HARDWARE_PROFILE" in lenovo-83ed|' "$recipe" \
+      | grep -Fq "dnf install -y --setopt=reposdir=$reposdir qcom-firmware"; then
+      ok "$(basename "$recipe") installs qcom-firmware for lenovo-83ed"
+    else
+      bad "$(basename "$recipe") does not install qcom-firmware for lenovo-83ed"
+    fi
+  done
 
   # The audio DSP firmware is the board's own, from its pinned artifact.
   for name in qcadsp8380.mbn adsp_dtbs.elf; do

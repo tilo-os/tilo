@@ -111,6 +111,32 @@ a firmware whose mssecapp refuses the TPM costs nothing at boot. Boards whose
 TPM driver is a module (an I2C or SPI TPM) still need the wait, so it stays on
 everywhere else.
 
+### ThinkPad T14s Gen 6 with Snapdragon X Elite
+
+Check the machine type and the installed panel before choosing a development
+image. These profiles target Lenovo **21N1** with the X1E-78-100. The
+[LCD](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/x1e78100-lenovo-thinkpad-t14s.dts)
+and [OLED](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/x1e78100-lenovo-thinkpad-t14s-oled.dts)
+panels use different device trees. If the panel is unknown, confirm the part
+with Lenovo before preparing a disk. Do not use these images on the X13s,
+the Intel or AMD models, or the Yoga Slim 7x.
+
+| Panel | Build and check the development disk | Kernel tree under `qcom/` |
+| --- | --- | --- |
+| LCD | `t test os-board-size-lenovo-21n1-lcd` | `x1e78100-lenovo-thinkpad-t14s.dtb` |
+| OLED | `t test os-board-size-lenovo-21n1-oled` | `x1e78100-lenovo-thinkpad-t14s-oled.dtb` |
+
+Both builds use the pinned Fedora `qcom-firmware` package for the GPU,
+the six firmware files under `qcom/x1e80100/LENOVO/21N1/` named by the
+kernel trees, and the T14s audio topology. The board build checks the
+embedded controller and I²C keyboard drivers before sealing the image.
+It does not apply the Yoga keyboard or Wi-Fi quirks.
+
+These are development targets. Neither panel has a verified public installer.
+Before offering installation, verify the boot screen and brightness on the
+actual panel, keyboard input at unlock, NVMe, wireless, battery reporting,
+audio, suspend and recovery on each model. Keep the original system intact.
+
 ### Every board says what it keeps
 
 A hang leaves nothing behind unless the board was set up to record it, so each

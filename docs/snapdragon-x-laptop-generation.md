@@ -5,6 +5,10 @@ Tilo's first ARM64 board is a Snapdragon X Elite laptop, the Lenovo Yoga Slim
 the 2nd-generation Oryon cores — is coming on new machines, and a person with
 one has to be told plainly whether this release runs on their computer.
 
+For the ThinkPad T14s Gen 6, check the [21N1 panel and firmware
+requirements](../os/hardware/README.md#thinkpad-t14s-gen-6-with-snapdragon-x-elite).
+The LCD and OLED variants have separate development images.
+
 This page answers three questions and says where each answer comes from:
 
 1. Which generation a machine is (hardware and firmware only, no DT needed).

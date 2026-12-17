@@ -48,8 +48,8 @@ ARG TILO_HARDWARE_PROFILE=generic
 # before this ARG stay cached. The shell below reads it, so the layer reruns
 # when the kernel image identity changes.
 ARG KERNEL_RPMS_REF
-# The Lenovo profile needs the Adreno SQE firmware from Fedora's qcom-firmware
-# RPM. Keep it in the frozen ARM package set, but install it only in that image.
+# The Snapdragon profiles use Fedora's Adreno firmware. The ThinkPad also
+# gets its model-specific DSP files from this pinned package.
 # tilo-rpm-snapshot-package[aarch64]: qcom-firmware
 # Hash only this profile's firmware. Later board imports must not rebuild the
 # generic kernel/initramfs when the runner seed publishes the same rootfs.
@@ -62,9 +62,9 @@ RUN --mount=type=bind,from=rpms,source=/repo,target=/frozen-repo \
         > /etc/tilo-swap.d/frozen.repo; \
     printf '[tilo-kernel]\nname=tilo-kernel\nbaseurl=file:///qkernel-repo\ngpgcheck=0\nenabled=1\n' \
         > /etc/tilo-swap.d/tilo-kernel.repo; \
-    if [ "$TILO_HARDWARE_PROFILE" = lenovo-83ed ]; then \
-        dnf install -y --setopt=reposdir=/etc/tilo-swap.d qcom-firmware; \
-    fi; \
+    case "$TILO_HARDWARE_PROFILE" in lenovo-83ed|lenovo-21n1-lcd|lenovo-21n1-oled) \
+        dnf install -y --setopt=reposdir=/etc/tilo-swap.d qcom-firmware;; \
+    esac; \
     # --allowerasing lets the swap drop the base's `kernel` meta-package
     # (it hard-requires kernel-core-uname-r = <exact-fedora-version>,
     # which our tilo-kernel-core doesn't satisfy since it carries a

@@ -74,6 +74,11 @@ for package in dbus-tools harfbuzz-icu libatomic wine wine-dxvk qemu-kvm-core \
 done
 
 arm_packages="$("$derive" --arch aarch64)"
+if grep -Fxq qcom-firmware <<<"$arm_packages" && ! grep -Fxq qcom-firmware <<<"$all_packages"; then
+  ok 'only the ARM snapshot includes Snapdragon firmware'
+else
+  bad 'qcom-firmware must be in the ARM snapshot alone'
+fi
 if grep -Fxq edk2-aarch64 <<<"$arm_packages" \
   && ! grep -Fxq edk2-ovmf <<<"$arm_packages" \
   && ! grep -Fxq edk2-aarch64 <<<"$all_packages"; then

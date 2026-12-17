@@ -45,6 +45,12 @@ usr_bytes = 9_000_000_000
 [flavour.board-lenovo-83ed]
 usr_bytes = 8_800_000_000
 
+[flavour.board-lenovo-21n1-lcd]
+usr_bytes = 8_800_000_000
+
+[flavour.board-lenovo-21n1-oled]
+usr_bytes = 8_800_000_000
+
 [flavour.board-orangepi-3b-v2-1]
 usr_bytes = 8_800_000_000
 
